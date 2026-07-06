@@ -1,0 +1,132 @@
+package com.smartpatch.panel.rack;
+
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.smartpatch.panel.model.entity.Device;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.mockito.ArgumentMatchers;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
+import org.springframework.web.server.ResponseStatusException;
+
+class DevicePlacementServiceTest {
+
+    private final DevicePlacementService service = new DevicePlacementService(null);
+
+    @Test
+    void acceptsPlacementInsideRackWithoutOverlap() {
+        assertDoesNotThrow(() -> service.validatePlacement(42, 10, 2, List.of(
+            new DevicePlacementService.OccupiedRange(20, 2)
+        )));
+    }
+
+    @Test
+    void rejectsPlacementOutsideRackCapacity() {
+        assertThrows(ResponseStatusException.class, () ->
+            service.validatePlacement(42, 42, 2, List.of())
+        );
+    }
+
+    @Test
+    void rejectsNonPositiveHeight() {
+        assertThrows(ResponseStatusException.class, () ->
+            service.validatePlacement(42, 1, 0, List.of())
+        );
+    }
+
+    @Test
+    void rejectsPlacementOverlappingExistingDevice() {
+        assertThrows(ResponseStatusException.class, () ->
+            service.validatePlacement(42, 10, 3, List.of(
+                new DevicePlacementService.OccupiedRange(12, 2)
+            ))
+        );
+    }
+
+    @Test
+    void validateCreateDeviceUsesPostgresFriendlyOccupiedQueryWithoutNullTypeProbe() {
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+        DevicePlacementService placementService = new DevicePlacementService(jdbcTemplate);
+        Device device = new Device();
+        device.setRackId(9L);
+        device.setStartU(12);
+        device.setUHeight(1);
+        when(jdbcTemplate.queryForObject("select capacity_u from racks where id = ?", Integer.class, 9L)).thenReturn(42);
+        when(jdbcTemplate.query(
+            anyString(),
+            ArgumentMatchers.<RowMapper<DevicePlacementService.OccupiedRange>>any(),
+            ArgumentMatchers.<Object[]>any()
+        )).thenReturn(List.of());
+
+        placementService.validate(device, null);
+
+        ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
+        verify(jdbcTemplate).query(
+            sql.capture(),
+            ArgumentMatchers.<RowMapper<DevicePlacementService.OccupiedRange>>any(),
+            eq(9L)
+        );
+        assertFalse(sql.getValue().contains("? is null"));
+    }
+
+    @Test
+    void validateUsesTemplateUHeightInsteadOfEditableDeviceHeight() {
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+        DevicePlacementService placementService = new DevicePlacementService(jdbcTemplate);
+        Device device = new Device();
+        device.setRackId(9L);
+        device.setModelId(3L);
+        device.setStartU(41);
+        device.setUHeight(1);
+        when(jdbcTemplate.queryForObject("select capacity_u from racks where id = ?", Integer.class, 9L)).thenReturn(42);
+        when(jdbcTemplate.queryForObject("select u_height from device_models where id = ?", Integer.class, 3L)).thenReturn(2);
+        when(jdbcTemplate.query(
+            anyString(),
+            ArgumentMatchers.<RowMapper<DevicePlacementService.OccupiedRange>>any(),
+            ArgumentMatchers.<Object[]>any()
+        )).thenReturn(List.of());
+
+        placementService.validate(device, null);
+
+        assertEquals(2, device.getUHeight());
+    }
+
+    @Test
+    void validateExistingOccupancyUsesTemplateUHeightJoin() {
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+        DevicePlacementService placementService = new DevicePlacementService(jdbcTemplate);
+        Device device = new Device();
+        device.setRackId(9L);
+        device.setStartU(10);
+        device.setUHeight(1);
+        when(jdbcTemplate.queryForObject("select capacity_u from racks where id = ?", Integer.class, 9L)).thenReturn(42);
+        when(jdbcTemplate.query(
+            anyString(),
+            ArgumentMatchers.<RowMapper<DevicePlacementService.OccupiedRange>>any(),
+            ArgumentMatchers.<Object[]>any()
+        )).thenReturn(List.of());
+
+        placementService.validate(device, 5L);
+
+        ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
+        verify(jdbcTemplate).query(
+            sql.capture(),
+            ArgumentMatchers.<RowMapper<DevicePlacementService.OccupiedRange>>any(),
+            eq(9L),
+            eq(5L)
+        );
+        assertTrue(sql.getValue().contains("coalesce(dm.u_height, d.u_height)"));
+        assertTrue(sql.getValue().contains("left join device_models dm"));
+    }
+}

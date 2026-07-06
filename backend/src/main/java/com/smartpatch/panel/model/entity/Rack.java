@@ -22,5 +22,15 @@ public class Rack extends BaseEntity {
 
     private String status;
 
+    private String rackSide;
+
+    private Integer displayOrder;
+
+    private Integer widthMm;
+
+    private Integer depthMm;
+
+    private Integer heightMm;
+
     private String remark;
 }

@@ -1,0 +1,47 @@
+package com.smartpatch.panel.controller;
+
+import java.util.Map;
+import lombok.RequiredArgsConstructor;
+import org.springframework.dao.EmptyResultDataAccessException;
+import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.server.ResponseStatusException;
+
+@RestController
+@RequestMapping("/api/mobile")
+@RequiredArgsConstructor
+public class MobileInfoPointController {
+
+    private final JdbcTemplate jdbcTemplate;
+
+    @GetMapping("/info-points/{code}")
+    public Map<String, Object> detail(@PathVariable String code) {
+        try {
+            Map<String, Object> point = jdbcTemplate.queryForMap(
+                """
+                    select ip.*, f.name as floor_name, b.name as building_name, r.name as room_name,
+                           p.person_name, p.phone, p.department, p.ip_address, p.mac_address
+                    from info_points ip
+                    left join floors f on f.id = ip.floor_id
+                    left join buildings b on b.id = f.building_id
+                    left join rooms r on r.id = ip.room_id
+                    left join info_point_profiles p on p.info_point_id = ip.id
+                    where ip.code = ?
+                    """,
+                code
+            );
+            var staticLinks = jdbcTemplate.queryForList("select * from static_links where info_point_id = ? order by id desc", point.get("id"));
+            var inspections = jdbcTemplate.queryForList(
+                "select * from inspection_records where qr_code = ? order by checked_at desc limit 10",
+                code
+            );
+            return Map.of("point", point, "staticLinks", staticLinks, "recentInspections", inspections);
+        } catch (EmptyResultDataAccessException ex) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Info point not found");
+        }
+    }
+}

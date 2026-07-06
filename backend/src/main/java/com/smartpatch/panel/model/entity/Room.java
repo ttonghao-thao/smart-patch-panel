@@ -12,13 +12,16 @@ public class Room extends BaseEntity {
 
     private Long floorId;
 
-    @NotBlank
     private String code;
 
     @NotBlank
     private String name;
 
     private String roomType;
+
+    private Boolean normalRoom;
+
+    private Boolean wiringRoom;
 
     private String remark;
 }

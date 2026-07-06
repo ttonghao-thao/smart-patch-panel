@@ -1,61 +1,590 @@
 # smart-patch-panel
 
-前后端分离的智能配线架管理系统一期工程。
+`smart-patch-panel` 是一个面向智能电子配线架、DTU、交换机、机柜、楼层弱电资源和 NMS 运维闭环的前后端分离系统。系统以 PostgreSQL 持久化业务主数据，以 MQTT 对接现场 DTU 和配线架状态，以 Web 工作台完成资源台账、链路追踪、端口状态、告警、工单、报表和可视化运维。
+
+核心协议与行为约束以 `docs/线架系统功能需求与MQTT协议设计.md` 为准。README 只描述当前工程实现和使用方式。
 
 ## 技术栈
 
 - 前端：Vue 3、TypeScript、Vite、Element Plus、Pinia、Vue Router
-- 后端：Spring Boot 3、Java 17、MyBatis-Plus、Spring Security、JWT
-- 数据库：PostgreSQL
-- 缓存：Redis
-- 文件存储：本地上传实现，预留 MinIO 配置与接口
-- 缓存：Spring Cache 使用 Redis，首页统计带缓存并在 CRUD 变更后清理
-- 部署：Docker Compose、Nginx
+- 可视化：ECharts、Three.js、OpenLayers
+- 后端：Spring Boot 3、Java 17、MyBatis-Plus、Spring Security、JWT、Flyway
+- 数据：PostgreSQL、Redis、Spring Cache
+- 通信：MQTT over TCP/IP，默认集成 Mosquitto Broker
+- 文件与导入：本地上传、MinIO 配置预留、CSV / XLSX 导入导出、DXF 解析与 GeoJSON 转换
+- 部署：Docker Compose、Nginx、后端非 root 运行
 
-## 功能范围
+## 已实现功能
 
-- 登录认证
-- 用户、楼栋、楼层、房间、机柜、设备、端口、信息点、链路 CRUD
-- 楼层底图上传和信息点坐标标注
-- 42U 机柜 2D 可视化
-- 从信息点或端口进行链路追踪
-- 首页统计仪表盘
+### 账号、安全与系统配置
+
+- 登录认证、JWT 鉴权、当前用户查询、首次登录强制改密。
+- 默认管理员初始化，支持用户管理、启用停用和密码变更。
+- CORS 白名单、上传文件类型与大小限制、健康检查接口。
+- 系统配置页维护 MQTT 客户端配置、Broker 地址、Root Topic、`customer_id`、QoS、KeepAlive、TLS 开关等参数。
+- 一个 MQTT 服务可维护多个 `customer_id`；`customer_type = 0` 为系统默认租户，`customer_type = 1` 为普通租户。
+
+### 楼栋、楼层、房间与信息点
+
+- 楼栋工作台统一维护楼栋、楼层、房间、户型图和标记。
+- 楼层支持非 0 整数楼层号，房间支持普通房间、配线间或两者兼具。
+- 楼层户型图支持图片上传，CAD/DXF 文件可通过导入模块解析和转换。
+- 户型图标记支持信息点、普通房间、配线间，标记可持久化、删除和双击跳转。
+- 信息点支持台账、二维码、导入导出、房间聚合详情、扫码移动端详情和扫码巡检。
+- 信息点详情弹窗展示信息点上联配线架端口、配线架到交换机端口的逻辑关系；没有数据库关系时保持配线架和交换机描述为空，不展示 DTU 图示。
+
+### 设备模板、端口识别与前面板
+
+- 设备品牌、设备型号、设备模板、前面板图片和端口坐标管理。
+- 内置 DTU、电子配线架、交换机默认模板，默认模板不可删除。
+- 当前设备模板 `rackFrontImageUrl` 统一使用 `1000×120` 标准前面板画布；上传图片不强制原始尺寸，系统负责生成机柜使用的标准前面板。
+- 端口坐标使用 `xRatio`、`yRatio`、`widthRatio`、`heightRatio`，取值范围 `0~1`。
+- 端口识别页按 `1000×120` 坐标系编辑并保存端口热区，图片和 overlay 同步缩放，不使用固定像素复用到机柜页面。
+- 机柜页面按设备模板的 U 高度展示设备，端口 overlay 在设备图片容器内使用比例坐标渲染。
+
+### 机柜可视化与链路状态
+
+- 机柜支持 42U、37U 和自定义容量。
+- 机柜可视化工作台使用动态左右布局，左侧为机柜主视图，右侧为设备详情。
+- `1U` 标准高度为 `60px`，标准 1U 设备前面板按 `500×60` 等比例展示；紧凑和放大模式按比例同步调整 U 位高度和宽度。
+- 点击空闲 U 位弹出上架设备窗口，双击已有设备弹出编辑窗口；设备高度来自设备模板 U 高度，后端校验 U 位越界和冲突。
+- 设备前面板、端口状态、端口点击区域和链路线使用同一当前 DOM 几何重新计算，窗口缩放、浏览器缩放、滚动和 U 位高度切换后端口不偏移。
+- 支持规划链路、实际链路、端口状态、端口选中、设备选中、链路过滤和 WebSocket 增量推送。
+- 端口链路状态包含 `IDLE`、`CORRECT`、`ERROR`、`UNKNOWN`。
+- 支持房间 3D 机柜视图、机柜状态颜色、告警闪烁、点击详情和双击进入 2D 机柜页。
+
+### NMS、DTU 与智能跳线
+
+- 标准 NMS 数据模型覆盖客户、交换机、交换机端口、电子配线架、配线架端口、DTU RS-485 节点、端口关联、终端 MAC、MAC 事件、MIB 模板和 VCT 记录。
+- DTU 控制器管理支持 `customer_id`、在线状态、心跳、RS-485 状态、机柜位置、U 位、环境读数、寄存器、状态记录和 RS-485 链路。
+- MQTT 上行消息同步写入 DTU 表、NMS 配线架表、NMS 配线架端口表、RS-485 节点表、环境读数、命令日志和告警。
+- NMS 核心页支持 SNMP 全量采集、单交换机采集、关联分析、DTU 发现、DTU 配置广播、RS-485 拓扑和端口关联状态聚合。
+- 端口关联导入通过信息点编号、配线架编号、配线架端口、交换机编号和交换机端口建立静态关系。
+- 智能跳线支持连接、断开、移动、非法连接、非法断开、静态/动态链路对比、告警和待核查指令。
+
+### SNMP、MAC、VCT 与运维健康
+
+- SNMP 配置管理和真实 SNMP 采集，支持交换机系统信息、端口状态、速率和 MAC 表快照。
+- MAC 监控支持新增、丢失、漂移、变化、超限和震荡分析。
+- VCT 支持手动检测、告警触发检测、历史记录和结果展示。
+- 运维健康展示 MQTT Consumer、SNMP Worker、关联分析和调度任务状态。
+- NMS 审计记录运维动作。
+
+### GIS、CAD、光缆与大屏
+
+- OpenLayers 园区 GIS 支持楼栋、管井、光缆路径、自定义图层和要素。
+- DXF 导入支持任务记录、图层解析、图层选择、坐标校准、转换失败明细和产物下载。
+- 光缆、纤芯、纤芯占用和跨楼栋链路绑定。
+- 运营大屏 `/screen` 汇总资产、链路、告警、DTU、纤芯、工单和容量建议。
+
+### 报表、工单、巡检与集成
+
+- 信息点、静态链路、设备信息、NMS 端口关联等模板下载、导入校验、导入提交和失败明细。
+- 报表中心支持筛选、表格、ECharts 图表、钻取明细和 XLSX 导出。
+- 告警中心支持确认、忽略、处理、恢复、关闭、导出和详情定位。
+- 告警转工单、手动工单、派发、处理、关闭和日志。
+- 巡检任务、巡检记录、扫码巡检和异常转工单。
+- Webhook、第三方告警推送记录、CMDB / ITSM / LDAP 配置预留、邮件通知配置和通知事件。
+
+## MQTT 接口与协议实现
+
+MQTT 是 DTU 与 NMS 的正式设备交互通道；REST 接口主要用于后台管理页面、人工触发和运维查询。Broker 只负责连接管理和消息转发，不保存业务主数据，不判断端口是否合法，不替代设备管理模块。
+
+### 基础配置
+
+默认环境变量：
+
+```bash
+APP_MQTT_ENABLED=true
+APP_MQTT_BROKER_URI=tcp://mosquitto:1883
+APP_MQTT_CLIENT_ID=smart-patch-panel-nms
+APP_MQTT_USERNAME=
+APP_MQTT_PASSWORD=
+APP_MQTT_ROOT_TOPIC=线架系统
+APP_MQTT_DEFAULT_CUSTOMER_ID=CUST_001
+APP_MQTT_QOS=1
+MQTT_PORT=1883
+```
+
+后端优先读取数据库中的 `mqtt_client_configs` 活跃配置；如果配置不可用，则回退到 `application.yml` / 环境变量。每个活跃配置维护一个 `customer_id`，DTU 入站消息按 `customer_id + dtu_id` 识别，同一个 `dtu_id` 可归属不同租户。
+
+### Topic 约定
+
+后端启动 MQTT 后订阅：
+
+```text
+线架系统/+/dtu/+/register
+线架系统/+/dtu/+/status
+线架系统/+/dtu/+/response
+线架系统/+/patchpanel/+/+/event
+线架系统/+/patchpanel/+/+/alarm
+线架系统/+/patchpanel/+/+/status
+线架系统/+/jumper/+/status
+线架系统/+/env/+/sensor
+```
+
+平台下发：
+
+```text
+线架系统/{customer_id}/dtu/{dtu_id}/control
+线架系统/broadcast/dtu/discover
+线架系统/broadcast/dtu/config
+```
+
+Topic 解析规则：
+
+- `线架系统/{customer_id}/dtu/{dtu_id}/register` → DTU 注册。
+- `线架系统/{customer_id}/dtu/{dtu_id}/status` → DTU 在线、网络、RS-485 或 OTA 状态。
+- `线架系统/{customer_id}/dtu/{dtu_id}/response` → DTU 对控制指令的响应。
+- `线架系统/{customer_id}/patchpanel/{dtu_id}/{panel_id}/event` → 配线架端口连接、断开、移动事件。
+- `线架系统/{customer_id}/patchpanel/{dtu_id}/{panel_id}/alarm` → 非法连接或非法断开告警。
+- `线架系统/{customer_id}/patchpanel/{dtu_id}/{panel_id}/status` → 单配线架状态快照。
+- `线架系统/{customer_id}/jumper/{dtu_id}/status` → 多配线架跳线状态快照。
+- `线架系统/{customer_id}/env/{dtu_id}/sensor` → DTU 环境传感器数据。
+
+### 统一消息信封
+
+除 DTU LWT 简化状态外，消息体使用统一 JSON 信封：
+
+```json
+{
+  "msg_id": "MSG-001",
+  "timestamp": 1760000000000,
+  "dtu_id": "DTU-001",
+  "type": "STATUS",
+  "payload": {}
+}
+```
+
+约束：
+
+- `timestamp` 为 Unix 毫秒时间戳。
+- `type` 必须与 Topic 类型匹配：`REGISTER`、`STATUS`、`EVENT`、`ALARM`、`CONTROL`、`RESPONSE`、`DISCOVER`、`CONFIG`。
+- Topic 中的 `dtu_id` 必须等于信封中的 `dtu_id`。
+- Topic 中的 `panel_id` 如与 payload 中 `panel_id` 同时出现，二者必须一致。
+- `jumper_uid` 为 16 位大写十六进制，`0000000000000000` 等价于 `null`，不得用 `"UNKNOWN"` 表示 UID。
+- `panel_uid` 为 24 位大写十六进制。
+- `port_id` 当前协议约束为 `1~24`。
+
+### 入站消息处理
+
+| Topic 类型 | `type` | 关键 payload | 系统处理 |
+| --- | --- | --- | --- |
+| DTU 注册 | `REGISTER` | `firmware_version`、`network_type`、`panel_count`、`uptime`、`panels[]` | upsert DTU、配线架、NMS 配线架和 RS-485 节点 |
+| DTU 状态 | `STATUS` | `network_status`、`panel_online`、`panel_offline`、`mqtt_connected`、`rs485_status`，或 OTA 字段 | 更新 DTU 在线、心跳、RS-485 和 OTA 状态 |
+| 配线架事件 | `EVENT` | `panel_id`、`port_id`、`event_id`、`event_type`、`jumper_uid`、`previous_jumper_uid` | 更新 DTU 端口状态和 NMS 配线架端口事件 |
+| 配线架告警 | `ALARM` | `panel_id`、`port_id`、`alarm_type`、`severity`、`expected_jumper_uid`、`actual_jumper_uid` | 更新端口异常状态，写入 NMS 端口告警并创建告警中心记录 |
+| 配线架状态 | `STATUS` | `panel_id`、`address`、`position`、`online`、`last_poll_time`、`ports[]` | 更新配线架、RS-485 节点和端口状态快照 |
+| 跳线状态 | `STATUS` | `panels[].ports[]` | 批量刷新多配线架端口状态 |
+| 环境传感器 | `STATUS` | `temperature`、`humidity`、`sensor_update_time` | 写入 DTU 环境读数 |
+| 指令响应 | `RESPONSE` | `original_msg_id`、`command`、`success`、`result`、`error_code`、`error_message` | 根据 `original_msg_id` 更新指令状态和指令日志 |
+
+入站消息会先写入 `mqtt_messages`，通过 `msg_id` 去重；重复消息直接返回 duplicate，不重复执行业务写入。
+
+### 事件、告警和端口状态
+
+允许的端口事件：
+
+```text
+CONNECT, DISCONNECT, MOVE
+```
+
+事件字段约束：
+
+- `CONNECT`：必须有 `jumper_uid`，`previous_jumper_uid` 必须为 `null`。
+- `DISCONNECT`：`jumper_uid` 必须为 `null`，必须有 `previous_jumper_uid`。
+- `MOVE`：必须同时有 `jumper_uid` 和 `previous_jumper_uid`，且两者不同。
+
+允许的告警类型：
+
+```text
+ILLEGAL_CONNECT, ILLEGAL_DISCONNECT
+```
+
+允许的告警级别：
+
+```text
+WARNING, CRITICAL
+```
+
+允许的端口状态：
+
+```text
+DISCONNECTED, CONNECTED, ILLEGAL, UNKNOWN
+```
+
+当端口状态为 `UNKNOWN` 时，`jumper_uid` 必须为 `null`。
+
+### 控制指令
+
+后台通过 `POST /api/commands/{id}/run` 将指令发布到：
+
+```text
+线架系统/{customer_id}/dtu/{dtu_id}/control
+```
+
+控制消息结构：
+
+```json
+{
+  "msg_id": "CMD-001",
+  "timestamp": 1760000000000,
+  "dtu_id": "DTU-001",
+  "type": "CONTROL",
+  "payload": {
+    "command": "QUERY_DTU_STATUS",
+    "target": "dtu",
+    "params": {}
+  }
+}
+```
+
+已实现命令：
+
+| command | target | params |
+| --- | --- | --- |
+| `SET_PORT_LED` | `panel_id` | `port_id`、`led_mode` |
+| `READ_PANEL_STATUS` | `panel_id` 或 `all` | `{}` |
+| `QUERY_JUMPER_STATUS` | `all` | `{}` |
+| `QUERY_ENV_SENSOR` | `all` | `{}` |
+| `SYNC_PORT_MAPPING` | `panel_id` | `port_id`、`jumper_uid` |
+| `SYNC_ALL_MAPPING` | `all` | `mappings[]`，每项含 `panel_id`、`port_id`、`jumper_uid` |
+| `QUERY_DTU_STATUS` | `dtu` | `{}` |
+| `OTA_UPGRADE` | `dtu` | `firmware_url`、`firmware_version`、`file_size`、`checksum`、`checksum_type`、可选 `force_upgrade` |
+| `REBOOT` | `dtu` | `{}` |
+
+`led_mode` 取值：
+
+```text
+OFF, BLINK_RED, BLINK_GREEN, BLINK_BLUE
+```
+
+### 广播接口
+
+REST 接口：
+
+- `POST /api/mqtt/broadcast/discover`
+- `POST /api/mqtt/broadcast/config`
+
+主动发现请求体必须携带已启用的 `customerId` 或 `customer_id`：
+
+```json
+{
+  "customer_id": "CUST_001"
+}
+```
+
+平台发布到：
+
+```text
+线架系统/broadcast/dtu/discover
+```
+
+配置广播发布到：
+
+```text
+线架系统/broadcast/dtu/config
+```
+
+配置广播 payload 必须包含：
+
+```json
+{
+  "customer_id": "CUST_001",
+  "config_version": "2026070601",
+  "force_apply": false,
+  "items": {
+    "heartbeat_interval": 60,
+    "poll_interval_ms": 1000,
+    "modbus_timeout_ms": 1000,
+    "mqtt_keepalive": 60,
+    "event_debounce_ms": 200,
+    "alarm_enabled": true
+  }
+}
+```
+
+配置项范围：
+
+- `heartbeat_interval`：`10~3600`
+- `poll_interval_ms`：`100~10000`
+- `modbus_timeout_ms`：`200~5000`
+- `mqtt_keepalive`：`10~300`
+- `event_debounce_ms`：`0~5000`
+- `alarm_enabled`：布尔值
+
+### 与 MQTT 相关的 REST 管理接口
+
+- `GET/POST/PUT/DELETE /api/phase2/mqtt-configs`：维护 MQTT 客户端配置。
+- `GET/POST/PUT/DELETE /api/dtus`：维护 DTU 台账和 `customer_id`。
+- `POST /api/dtus/{id}/query-status`：生成并发布 `QUERY_DTU_STATUS`。
+- `POST /api/dtus/{id}/query-env-sensor`：生成并发布 `QUERY_ENV_SENSOR`。
+- `POST /api/dtus/{id}/query-jumpers`：生成并发布 `QUERY_JUMPER_STATUS`。
+- `POST /api/commands/{id}/run`：发布任意已入库控制指令。
+- `POST /api/commands/{id}/cancel`：取消未完成指令。
+- `GET /api/nms-health/overview`、`/components`、`/scheduler-runs`：查看 MQTT Consumer、SNMP Worker 和关联分析健康状态。
+
+## 主要 API
+
+### 认证与用户
+
+- `POST /api/auth/login`
+- `GET /api/auth/me`
+- `POST /api/auth/change-password`
+- `GET/POST/PUT/DELETE /api/users`
+
+### 基础资源
+
+- `GET/POST/PUT/DELETE /api/buildings`
+- `GET /api/buildings/{buildingId}/floors`
+- `GET/POST/PUT/DELETE /api/floors`
+- `GET /api/floors/options`
+- `GET /api/floors/{floorId}/rooms`
+- `GET /api/floors/{floorId}/markers`
+- `POST /api/floors/{floorId}/markers`
+- `DELETE /api/floors/{floorId}/markers/{markerId}`
+- `GET/POST/PUT/DELETE /api/rooms`
+- `GET/POST/PUT/DELETE /api/racks`
+- `GET/POST/PUT/DELETE /api/devices`
+- `GET/POST/PUT/DELETE /api/ports`
+- `GET/POST/PUT/DELETE /api/info-points`
+- `GET /api/info-points/room-summary`
+- `GET /api/info-points/{id}/operation-detail`
+- `GET/POST/PUT/DELETE /api/links`
+- `GET /api/dashboard/summary`
+
+### 机柜与设备模板
+
+- `GET /api/racks/{id}/visualization`
+- `GET/POST /api/racks/{rackId}/planned-links`
+- `DELETE /api/racks/{rackId}/planned-links/{linkId}`
+- `GET /api/racks/{rackId}/actual-links`
+- `GET /api/racks/{rackId}/port-statuses`
+- `POST /api/racks/{rackId}/demo/events`
+- `GET /api/device-models/{id}/visual-editor`
+- `GET /api/device-models/supported-types`
+- `POST /api/device-models/templates`
+- `PUT /api/device-models/templates/{id}`
+- `DELETE /api/device-models/templates/{id}`
+- `POST /api/device-models/panel-image`
+- `POST /api/device-models/{id}/ports/detect`
+- `POST /api/device-models/{id}/generate-ports`
+- `PUT /api/device-models/{id}/ports`
+- `POST /api/device-models/{id}/ports/detected`
+- `POST /api/device-models/{modelId}/apply-to-device/{deviceId}`
+
+### NMS 与 DTU
+
+- `GET/POST/PUT/DELETE /api/nms/{resource}`
+- `GET /api/nms-topology/overview`
+- `GET /api/nms-topology/relation-status`
+- `GET /api/nms-topology/rs485-topology`
+- `POST /api/nms-operations/snmp/switches/{id}/poll`
+- `POST /api/nms-operations/snmp/poll-all`
+- `POST /api/nms-operations/correlation/evaluate-all`
+- `GET /api/dtus/{id}/rs485-chain`
+- `GET /api/dtus/{id}/registers`
+- `GET /api/dtus/{id}/status-records`
+- `GET /api/dtus/{id}/env-readings`
+- `POST /api/dtus/{id}/location`
+- `DELETE /api/dtus/{id}/location`
+
+常用 NMS 资源名：
+
+```text
+customers, switches, switch-ports, patch-panels, patch-panel-ports,
+dtu-rs485-nodes, port-relations, mib-profiles, terminal-macs,
+mac-events, vct-tests
+```
+
+### 地图、GIS 与 CAD/DXF
+
+- `POST /api/maps/upload`
+- `GET /api/maps`
+- `GET /api/maps/{id}`
+- `DELETE /api/maps/{id}`
+- `GET /api/gis/overview`
+- `GET /api/gis/floors/{floorId}/overview`
+- `GET/POST/PUT/DELETE /api/gis/layers`
+- `GET /api/gis/layers/{id}/features`
+- `POST /api/gis/layers/{id}/features`
+- `PUT/DELETE /api/gis/features/{id}`
+- `POST /api/cad/imports`
+- `GET /api/cad/imports`
+- `GET /api/cad/imports/{id}`
+- `POST /api/cad/imports/{id}/parse`
+- `PUT /api/cad/imports/{id}/layers`
+- `PUT /api/cad/imports/{id}/calibration`
+- `POST /api/cad/imports/{id}/convert`
+- `GET /api/cad/imports/{id}/failures`
+- `GET /api/cad/imports/{id}/artifacts/{type}`
+
+### 链路、导入导出、报表与移动端
+
+- `GET /api/links/trace?type=INFO_POINT&id=1`
+- `GET /api/static-links/{id}/trace`
+- `GET /api/static-links/{id}/trace/detail`
+- `GET /api/static-links/trace?infoPointId=1`
+- `POST /api/dynamic-events/mock`
+- `GET /api/imports/templates/{module}`
+- `POST /api/imports/{module}`
+- `GET /api/imports/jobs/{id}/failures`
+- `GET /api/exports/{module}`
+- `GET /api/reports/{type}`
+- `GET /api/reports/{type}/export`
+- `GET /api/reports/{type}/drilldown`
+- `GET /api/qrcodes/info-points/{id}.png`
+- `POST /api/qrcodes/batches/download`
+- `GET /api/mobile/info-points/{code}`
+
+### 告警、工单、巡检、大屏与集成
+
+- `GET /api/alerts`
+- `POST /api/alerts/{id}/ack`
+- `POST /api/alerts/{id}/ignore`
+- `POST /api/alerts/{id}/resolve`
+- `POST /api/alerts/{id}/process`
+- `POST /api/alerts/{id}/recover`
+- `POST /api/alerts/{id}/close`
+- `GET /api/alerts/{id}/detail`
+- `GET /api/alerts/{id}/actions`
+- `GET /api/alerts/summary`
+- `GET /api/alerts/export`
+- `POST /api/alerts/{id}/to-work-order`
+- `POST /api/work-orders/{id}/assign`
+- `POST /api/work-orders/{id}/process`
+- `POST /api/work-orders/{id}/close`
+- `GET /api/work-orders/{id}/logs`
+- `GET /api/inspection/qr-lookup`
+- `POST /api/inspection/exceptions/{id}/to-work-order`
+- `GET /api/screen/overview`
+- `GET /api/screen/config`
+- `PUT /api/screen/config`
+- `GET /api/analysis/overview`
+- `POST /api/analysis/rebuild-snapshots`
+- `POST /api/webhooks/{id}/test`
+- `WebSocket /ws/alerts`
+- `WebSocket /ws/racks?rackId={id}`
+
+通用资源接口：
+
+- `GET/POST/PUT/DELETE /api/phase2/{resource}`
+- `GET/POST/PUT/DELETE /api/phase3/{resource}`
 
 ## 默认账号
 
 - 用户名：`admin`
-- 密码：`admin123`
+- Docker Compose 默认初始密码：`admin123`
 
-后端首次启动时如果用户表为空，会自动创建默认管理员。
+后端首次启动且用户表为空时，会自动创建默认管理员。默认管理员会被标记为首次登录必须修改密码；生产环境请通过 `APP_BOOTSTRAP_ADMIN_PASSWORD` 设置更强初始密码。
+
+关键环境变量见 `.env.example`。最少需要关注：
+
+```bash
+JWT_SECRET=replace-with-at-least-32-byte-secret
+APP_BOOTSTRAP_ADMIN_USERNAME=admin
+APP_BOOTSTRAP_ADMIN_PASSWORD=replace-with-initial-admin-password
+APP_BOOTSTRAP_ADMIN_PASSWORD_CHANGE_REQUIRED=true
+APP_CORS_ALLOWED_ORIGINS=http://localhost:8088,http://localhost:5173,http://127.0.0.1:5173
+APP_UPLOAD_DIR=/app/uploads
+APP_MQTT_ENABLED=true
+APP_MQTT_BROKER_URI=tcp://mosquitto:1883
+APP_MQTT_ROOT_TOPIC=线架系统
+APP_MQTT_DEFAULT_CUSTOMER_ID=CUST_001
+APP_MQTT_QOS=1
+NGINX_HTTP_PORT=8088
+BACKEND_HTTP_PORT=8080
+```
 
 ## Docker Compose 启动
 
-在项目根目录执行：
+推荐使用项目脚本创建宿主机目录、构建业务镜像并重建前后端：
 
 ```bash
-docker compose up --build
+./scripts/prepare-host-volumes.sh
+./scripts/build-and-redeploy.sh .env
 ```
 
-访问：
-
-- 管理后台：http://localhost
-- 后端健康检查：http://localhost/api/health
-- MinIO 控制台：http://localhost:9001
-
-PostgreSQL、Redis、MinIO、后端、前端和 Nginx 都由 `docker-compose.yml` 启动。
-
-## 本地开发启动
-
-先启动 PostgreSQL 和 Redis，或直接使用 Compose 中的基础服务：
+脚本会读取 `.env` 中的 `BACKEND_IMAGE`、`FRONTEND_IMAGE`、`VITE_GIS_TILE_URL` 和 `NGINX_HTTP_PORT`，重新构建后端与前端镜像，并执行：
 
 ```bash
-docker compose up postgres redis minio
+docker compose --env-file .env up -d --force-recreate backend frontend
+```
+
+手动构建示例：
+
+```bash
+docker build --build-arg APP_BUILD_VERSION="$(date -u +%Y%m%d%H%M%S)" -t "${BACKEND_IMAGE:-smart-patch-panel-backend:latest}" ./backend
+docker build --build-arg APP_BUILD_VERSION="$(date -u +%Y%m%d%H%M%S)" --build-arg VITE_GIS_TILE_URL="${VITE_GIS_TILE_URL:-}" -t "${FRONTEND_IMAGE:-smart-patch-panel-frontend:latest}" ./frontend
+docker compose --env-file .env up -d --force-recreate backend frontend
+curl http://127.0.0.1:${NGINX_HTTP_PORT:-8088}/build-info.json
+curl http://127.0.0.1:${NGINX_HTTP_PORT:-8088}/api/health
+```
+
+访问地址：
+
+- 管理后台：http://localhost:8088
+- 运营大屏：http://localhost:8088/screen
+- 后端健康检查：http://localhost:8088/api/health
+- MinIO 控制台：http://localhost:9001
+- MQTT Broker：tcp://localhost:1883
+
+默认持久化目录：
+
+- PostgreSQL：`./data/postgres`
+- Redis：`./data/redis`
+- MinIO：`./data/minio`
+- Mosquitto：`./data/mosquitto`
+- 上传文件和 CAD/DXF 源文件：`./data/uploads`
+- 后端日志：`./logs/backend`
+- 前端 Nginx 日志：`./logs/frontend`
+- Mosquitto 日志：`./logs/mosquitto`
+
+生产环境建议把 `.env` 中的 `HOST_*` 路径改成服务器固定目录，例如 `/data/smart-patch-panel/postgres`、`/data/smart-patch-panel/logs/backend`。首次部署前执行：
+
+```bash
+./scripts/prepare-host-volumes.sh
+```
+
+如果上传楼层图片时报 `AccessDeniedException: /app/uploads/maps`，说明宿主机上传目录不可写。先修复目录权限，再重建后端：
+
+```bash
+./scripts/prepare-host-volumes.sh
+docker compose --env-file .env up -d --force-recreate backend
+```
+
+Linux 服务器部署 Redis 前建议启用内存 overcommit：
+
+```bash
+sudo sysctl -w vm.overcommit_memory=1
+echo 'vm.overcommit_memory = 1' | sudo tee /etc/sysctl.d/99-smart-patch-redis.conf
+```
+
+离线迁移业务镜像：
+
+```bash
+./scripts/export-business-images.sh .env smart-patch-panel-business-images.tar.gz
+
+# 服务器上
+gzip -dc smart-patch-panel-business-images.tar.gz | docker load
+docker compose --env-file .env pull postgres redis mosquitto minio
+docker compose --env-file .env up -d
+```
+
+## 本地开发
+
+启动基础服务：
+
+```bash
+docker compose up postgres redis mosquitto minio
 ```
 
 后端：
 
 ```bash
 cd backend
+export JWT_SECRET=replace-with-at-least-32-byte-secret
+export APP_BOOTSTRAP_ADMIN_PASSWORD=replace-with-initial-admin-password
 mvn spring-boot:run
 ```
 
@@ -67,43 +596,27 @@ npm install
 npm run dev
 ```
 
-前端开发服务默认地址为 http://localhost:5173，并通过 Vite proxy 转发 `/api` 和 `/uploads` 到后端 `8080` 端口。
+前端开发服务默认地址为 http://localhost:5173，并通过 Vite proxy 转发 `/api`、`/uploads` 和 `/ws` 到后端 `8080`。
 
 ## 数据库迁移
 
-建表脚本位于：
+Flyway 迁移脚本位于：
 
 ```text
-backend/src/main/resources/db/migration/V1__init_schema.sql
+backend/src/main/resources/db/migration/
 ```
 
-后端启动时 Flyway 会自动执行迁移并创建基础示例数据。
+后端启动时自动执行 `V*.sql` 迁移并创建基础示例数据。
 
-## 主要 API
+## 验收建议
 
-- `POST /api/auth/login`
-- `GET /api/auth/me`
-- `GET/POST/PUT/DELETE /api/users`
-- `GET/POST/PUT/DELETE /api/buildings`
-- `GET/POST/PUT/DELETE /api/floors`
-- `GET/POST/PUT/DELETE /api/rooms`
-- `GET/POST/PUT/DELETE /api/racks`
-- `GET /api/racks/{id}/visualization`
-- `GET/POST/PUT/DELETE /api/devices`
-- `GET/POST/PUT/DELETE /api/ports`
-- `GET/POST/PUT/DELETE /api/info-points`
-- `GET/POST/PUT/DELETE /api/links`
-- `GET /api/links/trace?type=INFO_POINT&id=1`
-- `GET /api/dashboard/summary`
-- `POST /api/maps/upload`
-- `GET /api/maps`
-
-## 目录结构
-
-```text
-backend/          Spring Boot 后端
-frontend/         Vue 3 前端
-nginx/            网关 Nginx 配置
-docker-compose.yml
-README.md
-```
+1. 登录后台，按首次登录提示修改默认密码。
+2. 在楼栋工作台创建楼栋、楼层、普通房间和配线间，上传户型图并添加信息点/房间/配线间标记。
+3. 在设备模板中查看默认 DTU、交换机和电子配线架模板，执行端口识别、保存坐标，再切换模板确认坐标持久化。
+4. 在机柜工作台点击空 U 位上架设备，双击设备编辑，切换紧凑/标准/放大，确认设备和端口 overlay 同步缩放。
+5. 维护 MQTT 客户端配置和 `customer_id`，新增 DTU 并执行主动发现、查询状态、查询环境、查询跳线状态。
+6. 使用 Mosquitto 或真实 DTU 发布 register/status/event/alarm/status 快照消息，确认 NMS 表、机柜端口状态、告警中心和命令日志同步更新。
+7. 导入 NMS 端口关联模板，执行关联分析，检查信息点 → 配线架端口 → 交换机端口拓扑。
+8. 执行 SNMP 采集、MAC 分析和 VCT 检测，检查 NMS 核心、MAC 监控、VCT 历史和运维健康页面。
+9. 测试链路追踪、静态/动态链路对比、告警转工单、扫码巡检和报表导出。
+10. 访问 `/screen` 验证运营大屏统计和图表展示。

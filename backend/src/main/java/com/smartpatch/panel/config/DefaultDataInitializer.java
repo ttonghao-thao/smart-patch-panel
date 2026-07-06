@@ -14,20 +14,25 @@ public class DefaultDataInitializer implements CommandLineRunner {
 
     private final UserMapper userMapper;
     private final PasswordEncoder passwordEncoder;
+    private final BootstrapAdminProperties bootstrapAdminProperties;
 
     @Override
     public void run(String... args) {
+        if (!bootstrapAdminProperties.isEnabled()) {
+            return;
+        }
         Long count = userMapper.selectCount(new QueryWrapper<User>());
         if (count != null && count > 0) {
             return;
         }
 
         User admin = new User();
-        admin.setUsername("admin");
-        admin.setPassword(passwordEncoder.encode("admin123"));
+        admin.setUsername(bootstrapAdminProperties.getUsername());
+        admin.setPassword(passwordEncoder.encode(bootstrapAdminProperties.requiredPassword()));
         admin.setName("系统管理员");
         admin.setRole("ADMIN");
         admin.setActive(true);
+        admin.setPasswordChangeRequired(bootstrapAdminProperties.isPasswordChangeRequired());
         userMapper.insert(admin);
     }
 }

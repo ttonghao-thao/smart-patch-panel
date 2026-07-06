@@ -12,7 +12,7 @@ const formRef = ref<FormInstance>();
 const loading = ref(false);
 const form = reactive({
   username: 'admin',
-  password: 'admin123'
+  password: ''
 });
 
 async function submit() {
@@ -20,7 +20,7 @@ async function submit() {
   loading.value = true;
   try {
     await auth.login(form.username, form.password);
-    await router.push('/dashboard');
+    await router.push(auth.user?.passwordChangeRequired ? '/change-password' : '/screen');
   } catch {
     ElMessage.error('用户名或密码错误');
   } finally {
@@ -50,7 +50,7 @@ async function submit() {
           登录
         </el-button>
       </el-form>
-      <p class="login-hint">默认账号 admin / admin123</p>
+      <p class="login-hint">初始密码由部署环境配置，首次登录后需要修改</p>
     </section>
   </main>
 </template>

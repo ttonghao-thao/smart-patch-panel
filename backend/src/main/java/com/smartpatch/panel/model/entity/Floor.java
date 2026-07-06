@@ -2,6 +2,7 @@ package com.smartpatch.panel.model.entity;
 
 import com.baomidou.mybatisplus.annotation.TableName;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
 
@@ -15,6 +16,7 @@ public class Floor extends BaseEntity {
     @NotBlank
     private String name;
 
+    @NotNull
     private Integer floorNo;
 
     private String remark;

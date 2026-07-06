@@ -1,0 +1,208 @@
+package com.smartpatch.panel.service;
+
+import com.smartpatch.panel.service.snmp.NmsSnmpSnapshot;
+import com.smartpatch.panel.service.snmp.NmsSnmpSwitchCollector;
+import com.smartpatch.panel.service.snmp.NmsSnmpTarget;
+import com.smartpatch.panel.service.snmp.SnmpMacEntry;
+import com.smartpatch.panel.service.snmp.SnmpPortSnapshot;
+import com.smartpatch.panel.nms.NmsOperationAuditService;
+import com.smartpatch.panel.nms.NmsServiceHealthService;
+import java.util.List;
+import java.util.Map;
+import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+@Service
+@RequiredArgsConstructor
+public class NmsSnmpPollingService {
+
+    private final JdbcTemplate jdbcTemplate;
+    private final NmsSnmpSwitchCollector collector;
+    private final NmsCorrelationService correlationService;
+    private final NmsServiceHealthService healthService;
+    private final NmsOperationAuditService auditService;
+
+    @Value("${app.nms.snmp.enabled:false}")
+    private boolean enabled;
+
+    @Transactional
+    public Map<String, Object> pollSwitch(Long switchId) {
+        Map<String, Object> switchRow = jdbcTemplate.queryForMap("select * from nms_switches where id = ?", switchId);
+        NmsSnmpSnapshot snapshot = collector.collect(target(switchRow));
+        jdbcTemplate.update(
+            """
+            update nms_switches
+            set sys_name = ?,
+                sys_descr = ?,
+                sys_object_id = ?,
+                online_status = ?,
+                last_poll_time = now(),
+                updated_at = now()
+            where id = ?
+            """,
+            snapshot.sysName(),
+            snapshot.sysDescr(),
+            snapshot.sysObjectId(),
+            "ONLINE",
+            switchId
+        );
+        Long customerId = number(switchRow.get("customer_id"));
+        int ports = 0;
+        for (SnmpPortSnapshot port : snapshot.ports()) {
+            upsertPort(customerId, switchId, port);
+            ports++;
+        }
+        int macs = 0;
+        for (SnmpMacEntry mac : snapshot.macEntries()) {
+            insertMacSnapshot(customerId, switchId, mac);
+            macs++;
+        }
+        correlationService.evaluateAll();
+        return Map.of("switchId", switchId, "ports", ports, "macs", macs, "status", "ONLINE");
+    }
+
+    @Transactional
+    public Map<String, Object> pollAllEnabled() {
+        long started = System.currentTimeMillis();
+        List<Long> ids = jdbcTemplate.queryForList(
+            "select id from nms_switches where polling_enabled = true",
+            Long.class
+        );
+        int success = 0;
+        int failure = 0;
+        for (Long id : ids) {
+            try {
+                pollSwitch(id);
+                success++;
+            } catch (RuntimeException ex) {
+                failure++;
+                healthService.markFailure("SNMP_WORKER", "SNMP Worker", ex, Map.of("switchId", id));
+                jdbcTemplate.update(
+                    """
+                    update nms_switches
+                    set online_status = 'OFFLINE',
+                        last_poll_time = now(),
+                        updated_at = now()
+                    where id = ?
+                    """,
+                    id
+                );
+            }
+        }
+        Map<String, Object> result = Map.of("total", ids.size(), "success", success, "failure", failure);
+        if (failure == 0) {
+            healthService.markSuccess("SNMP_WORKER", "SNMP Worker", result);
+        } else {
+            healthService.markFailure("SNMP_WORKER", "SNMP Worker", new IllegalStateException("SNMP poll failures: " + failure), result);
+        }
+        recordSchedulerRun("SNMP_POLL_ALL", failure == 0 ? "SUCCESS" : "PARTIAL_FAILED", started, result, failure == 0 ? null : "failure=" + failure);
+        auditService.log("system", "SNMP_POLL_ALL", "NMS", null, result, failure == 0 ? "SUCCESS" : "PARTIAL_FAILED", "SNMP 采集完成");
+        return result;
+    }
+
+    @Scheduled(fixedDelayString = "${app.nms.snmp.fixed-delay-ms:120000}")
+    public void scheduledPoll() {
+        if (enabled) {
+            pollAllEnabled();
+        }
+    }
+
+    private NmsSnmpTarget target(Map<String, Object> switchRow) {
+        return new NmsSnmpTarget(
+            number(switchRow.get("id")),
+            String.valueOf(switchRow.get("mgmt_ip")),
+            string(switchRow.get("snmp_version"), "v2c"),
+            string(switchRow.get("snmp_community"), "public")
+        );
+    }
+
+    private void upsertPort(Long customerId, Long switchId, SnmpPortSnapshot port) {
+        jdbcTemplate.update(
+            """
+            insert into nms_switch_ports(customer_id, switch_id, if_index, if_name, if_descr, admin_status, oper_status, speed_mbps, status, last_poll_time, updated_at)
+            values (?, ?, ?, ?, ?, ?, ?, ?, ?, now(), now())
+            on conflict (switch_id, if_index) do update set
+                customer_id = coalesce(excluded.customer_id, nms_switch_ports.customer_id),
+                if_name = excluded.if_name,
+                if_descr = excluded.if_descr,
+                admin_status = excluded.admin_status,
+                oper_status = excluded.oper_status,
+                speed_mbps = excluded.speed_mbps,
+                status = excluded.status,
+                last_poll_time = now(),
+                updated_at = now()
+            """,
+            customerId,
+            switchId,
+            port.ifIndex(),
+            port.ifName(),
+            port.ifDescr(),
+            port.adminStatus(),
+            port.operStatus(),
+            port.speedMbps(),
+            "UP".equals(port.operStatus()) ? "ACTIVE" : "DOWN"
+        );
+    }
+
+    private void insertMacSnapshot(Long customerId, Long switchId, SnmpMacEntry mac) {
+        jdbcTemplate.update(
+            """
+            insert into nms_mac_snapshots(customer_id, switch_id, switch_port_id, mac_address, vlan_id, source)
+            values (?, ?, (select id from nms_switch_ports where switch_id = ? and if_index = ?), ?, ?, 'SNMP')
+            """,
+            customerId,
+            switchId,
+            switchId,
+            mac.ifIndex(),
+            mac.macAddress(),
+            mac.vlanId()
+        );
+        jdbcTemplate.update(
+            """
+            update nms_switch_ports
+            set last_mac = ?,
+                mac_count = (
+                    select count(distinct mac_address)
+                    from nms_mac_snapshots
+                    where switch_port_id = nms_switch_ports.id
+                      and snapshot_time > now() - interval '10 minutes'
+                ),
+                updated_at = now()
+            where switch_id = ? and if_index = ?
+            """,
+            mac.macAddress(),
+            switchId,
+            mac.ifIndex()
+        );
+    }
+
+    private void recordSchedulerRun(String jobName, String status, long started, Map<String, Object> result, String errorMessage) {
+        jdbcTemplate.update(
+            """
+            insert into nms_scheduler_runs(job_name, status, started_at, finished_at, duration_ms, result_json, error_message)
+            values (?, ?, to_timestamp(? / 1000.0), now(), ?, ?::jsonb, ?)
+            """,
+            jobName,
+            status,
+            started,
+            System.currentTimeMillis() - started,
+            "{\"total\":" + result.get("total") + ",\"success\":" + result.get("success") + ",\"failure\":" + result.get("failure") + "}",
+            errorMessage
+        );
+    }
+
+    private Long number(Object value) {
+        return value instanceof Number number ? number.longValue() : null;
+    }
+
+    private String string(Object value, String defaultValue) {
+        if (value == null || String.valueOf(value).isBlank()) {
+            return defaultValue;
+        }
+        return String.valueOf(value);
+    }
+}

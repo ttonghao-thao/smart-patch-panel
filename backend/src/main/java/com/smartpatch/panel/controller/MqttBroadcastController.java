@@ -1,0 +1,31 @@
+package com.smartpatch.panel.controller;
+
+import com.smartpatch.panel.mqtt.MqttBroadcastService;
+import java.util.Map;
+import lombok.RequiredArgsConstructor;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+@RestController
+@RequestMapping("/api/mqtt/broadcast")
+@RequiredArgsConstructor
+public class MqttBroadcastController {
+
+    private final MqttBroadcastService broadcastService;
+
+    @PostMapping("/discover")
+    public Map<String, Object> discover(@RequestBody(required = false) Map<String, Object> payload) {
+        Object customerId = payload == null ? null : payload.get("customerId");
+        if (customerId == null && payload != null) {
+            customerId = payload.get("customer_id");
+        }
+        return broadcastService.discover(customerId == null ? null : String.valueOf(customerId));
+    }
+
+    @PostMapping("/config")
+    public Map<String, Object> config(@RequestBody(required = false) Map<String, Object> payload) {
+        return broadcastService.config(payload);
+    }
+}

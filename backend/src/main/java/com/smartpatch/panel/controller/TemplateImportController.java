@@ -1,0 +1,61 @@
+package com.smartpatch.panel.controller;
+
+import com.smartpatch.panel.service.TemplateExcelImportService;
+import java.io.IOException;
+import java.util.Map;
+import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
+
+@RestController
+@RequestMapping("/api")
+@RequiredArgsConstructor
+public class TemplateImportController {
+
+    private final TemplateExcelImportService templateExcelImportService;
+
+    @PostMapping("/rack/static-links/import/validate")
+    public Map<String, Object> validateStaticLinks(@RequestParam("file") MultipartFile file) throws IOException {
+        return templateExcelImportService.validateStaticLinks(file);
+    }
+
+    @GetMapping("/rack/static-links/import/template")
+    public ResponseEntity<byte[]> staticLinkTemplate() throws IOException {
+        return xlsx("static-links-template.xlsx", templateExcelImportService.staticLinkTemplate());
+    }
+
+    @PostMapping("/rack/static-links/import/commit")
+    public Map<String, Object> commitStaticLinks(@RequestBody Map<String, Object> payload) {
+        return templateExcelImportService.commitStaticLinks(payload);
+    }
+
+    @PostMapping("/information-points/import/validate")
+    public Map<String, Object> validateInfoPoints(@RequestParam("file") MultipartFile file) throws IOException {
+        return templateExcelImportService.validateInfoPoints(file);
+    }
+
+    @GetMapping("/information-points/import/template")
+    public ResponseEntity<byte[]> infoPointTemplate() throws IOException {
+        return xlsx("info-points-template.xlsx", templateExcelImportService.infoPointTemplate());
+    }
+
+    @PostMapping("/information-points/import/commit")
+    public Map<String, Object> commitInfoPoints(@RequestBody Map<String, Object> payload) {
+        return templateExcelImportService.commitInfoPoints(payload);
+    }
+
+    private ResponseEntity<byte[]> xlsx(String filename, byte[] content) {
+        return ResponseEntity.ok()
+            .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + filename + "\"")
+            .contentType(MediaType.parseMediaType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
+            .body(content);
+    }
+}

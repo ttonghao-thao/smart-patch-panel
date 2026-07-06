@@ -1,0 +1,583 @@
+package com.smartpatch.panel.mqtt;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.smartpatch.panel.phase2.AlertService;
+import java.util.Iterator;
+import java.util.Map;
+import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+@Service
+@RequiredArgsConstructor
+public class MqttMessageProcessor {
+
+    private final JdbcTemplate jdbcTemplate;
+    private final AlertService alertService;
+    private final ObjectMapper objectMapper;
+    private final MqttTopicRouter topicRouter;
+
+    @Transactional
+    public Map<String, Object> process(String topicName, String jsonPayload) {
+        MqttTopic topic = topicRouter.parse(topicName);
+        if (topic.kind() == MqttTopic.Kind.DTU_CONTROL) {
+            throw new MqttProtocolException("Inbound MQTT control topic is not processed by NMS consumer");
+        }
+        JsonNode root = parse(jsonPayload);
+        MqttEnvelope envelope = envelope(root);
+        MqttProtocolValidator.validateEnvelope(topic, root, envelope);
+        validatePayload(topic, root, envelope);
+        try {
+            insertMessage(topicName, topic, envelope, jsonPayload);
+        } catch (DuplicateKeyException duplicate) {
+            return Map.of("duplicate", true, "msgId", envelope.msgId());
+        }
+        switch (topic.kind()) {
+            case DTU_REGISTER -> handleRegister(topic, envelope);
+            case DTU_STATUS -> handleDtuStatus(topic, envelope);
+            case PATCH_PANEL_EVENT -> handlePanelEvent(topic, envelope);
+            case PATCH_PANEL_ALARM -> handlePanelAlarm(topic, envelope);
+            case PATCH_PANEL_STATUS -> handlePanelStatus(topic, envelope);
+            case JUMPER_STATUS -> handleJumperStatus(topic, envelope);
+            case ENV_SENSOR -> handleEnvSensor(topic, envelope);
+            case DTU_RESPONSE -> handleResponse(topic, envelope);
+            default -> {
+            }
+        }
+        return Map.of("duplicate", false, "msgId", envelope.msgId(), "kind", topic.kind().name());
+    }
+
+    private JsonNode parse(String jsonPayload) {
+        try {
+            return objectMapper.readTree(jsonPayload);
+        } catch (JsonProcessingException e) {
+            throw new MqttProtocolException("Invalid MQTT JSON payload", e);
+        }
+    }
+
+    private MqttEnvelope envelope(JsonNode root) {
+        String dtuId = requiredText(root, "dtu_id");
+        String type = requiredText(root, "type");
+        String msgId = root.hasNonNull("msg_id") && !root.get("msg_id").asText().isBlank()
+            ? root.get("msg_id").asText()
+            : "lwt-" + dtuId + "-" + System.currentTimeMillis();
+        Long timestamp = root.hasNonNull("timestamp") ? root.get("timestamp").asLong() : null;
+        JsonNode payload = root.has("payload") && root.get("payload").isObject() ? root.get("payload") : objectMapper.createObjectNode();
+        return new MqttEnvelope(msgId, timestamp, dtuId, type, payload);
+    }
+
+    private void validatePayload(MqttTopic topic, JsonNode root, MqttEnvelope envelope) {
+        switch (topic.kind()) {
+            case DTU_REGISTER -> MqttProtocolValidator.validateRegisterPayload(envelope.payload());
+            case DTU_STATUS -> MqttProtocolValidator.validateDtuStatusPayload(root, envelope.payload());
+            case PATCH_PANEL_EVENT -> MqttProtocolValidator.validatePanelEventPayload(envelope.payload());
+            case PATCH_PANEL_ALARM -> MqttProtocolValidator.validatePanelAlarmPayload(envelope.payload());
+            case PATCH_PANEL_STATUS -> MqttProtocolValidator.validatePanelStatusPayload(envelope.payload());
+            case JUMPER_STATUS -> MqttProtocolValidator.validateJumperStatusPayload(envelope.payload());
+            case ENV_SENSOR -> MqttProtocolValidator.validateEnvSensorPayload(envelope.payload());
+            case DTU_RESPONSE -> MqttProtocolValidator.validateResponsePayload(envelope.payload());
+            default -> {
+            }
+        }
+    }
+
+    private void insertMessage(String topicName, MqttTopic topic, MqttEnvelope envelope, String jsonPayload) {
+        jdbcTemplate.update(
+            """
+            insert into mqtt_messages(topic, msg_id, customer_id, dtu_code, message_type, direction, payload)
+            values (?, ?, ?, ?, ?, 'UPLINK', ?::jsonb)
+            """,
+            topicName,
+            envelope.msgId(),
+            topic.customerId(),
+            envelope.dtuId(),
+            envelope.type(),
+            jsonPayload
+        );
+    }
+
+    private void handleRegister(MqttTopic topic, MqttEnvelope envelope) {
+        JsonNode payload = envelope.payload();
+        jdbcTemplate.update(
+            """
+            insert into dtu_controllers(code, customer_id, name, firmware_version, hardware_version, panel_count, network_type, signal_strength, uptime_ms, online_status, alarm_status, mqtt_connected, last_register_at, heartbeat_time, updated_at)
+            values (?, ?, ?, ?, ?, ?, ?, ?, ?, 'ONLINE', 'NORMAL', true, now(), now(), now())
+            on conflict (customer_id, code) do update set
+                firmware_version = excluded.firmware_version,
+                hardware_version = excluded.hardware_version,
+                panel_count = excluded.panel_count,
+                network_type = excluded.network_type,
+                signal_strength = excluded.signal_strength,
+                uptime_ms = excluded.uptime_ms,
+                online_status = 'ONLINE',
+                alarm_status = 'NORMAL',
+                mqtt_connected = true,
+                last_register_at = now(),
+                heartbeat_time = now(),
+                updated_at = now()
+            """,
+            envelope.dtuId(),
+            topic.customerId(),
+            envelope.dtuId(),
+            nullableText(payload, "firmware_version"),
+            nullableText(payload, "hardware_version"),
+            intValue(payload, "panel_count"),
+            nullableText(payload, "network_type"),
+            nullableInt(payload, "signal_strength"),
+            longValue(payload, "uptime")
+        );
+        Long dtuId = dtuDbId(topic.customerId(), envelope.dtuId());
+        JsonNode panels = payload.get("panels");
+        if (panels != null && panels.isArray()) {
+            for (JsonNode panel : panels) {
+                String panelId = requiredText(panel, "panel_id");
+                Integer address = intValue(panel, "address");
+                Integer position = intValue(panel, "position");
+                upsertPanel(dtuId, panelId, address, position, true, null);
+                String panelUid = nullablePanelUid(panel, "panel_uid");
+                Long nmsPanelId = upsertNmsPanel(topic.customerId(), dtuId, panelId, panelUid, address, position, true, null);
+                upsertRs485Node(topic.customerId(), dtuId, nmsPanelId, panelId, panelUid, address, position, true, null);
+            }
+        }
+    }
+
+    private void handleDtuStatus(MqttTopic topic, MqttEnvelope envelope) {
+        JsonNode payload = envelope.payload();
+        String networkStatus = nullableText(payload, "network_status");
+        boolean online = payload.hasNonNull("online")
+            ? payload.get("online").asBoolean()
+            : !"offline".equalsIgnoreCase(networkStatus);
+        jdbcTemplate.update(
+            """
+            update dtu_controllers
+            set online_status = ?,
+                heartbeat_time = now(),
+                mqtt_connected = ?,
+                rs485_status = ?,
+                panel_online = ?,
+                panel_offline = ?,
+                updated_at = now()
+            where code = ?
+              and customer_id = ?
+            """,
+            online ? "ONLINE" : "OFFLINE",
+            boolValue(payload, "mqtt_connected", online),
+            nullableText(payload, "rs485_status"),
+            intValue(payload, "panel_online"),
+            intValue(payload, "panel_offline"),
+            envelope.dtuId(),
+            topic.customerId()
+        );
+    }
+
+    private void handlePanelEvent(MqttTopic topic, MqttEnvelope envelope) {
+        JsonNode payload = envelope.payload();
+        Long dtuId = dtuDbId(topic.customerId(), envelope.dtuId());
+        String panelId = panelId(topic, payload);
+        upsertPortState(
+            dtuId,
+            panelId,
+            intValue(payload, "port_id"),
+            eventToPortStatus(requiredText(payload, "event_type")),
+            nullableJumperUid(payload, "jumper_uid"),
+            nullableJumperUid(payload, "previous_jumper_uid"),
+            nullableText(payload, "event_id")
+        );
+        upsertNmsPortState(
+            topic.customerId(),
+            dtuId,
+            panelId,
+            intValue(payload, "port_id"),
+            nullableJumperUid(payload, "jumper_uid"),
+            eventToPortStatus(requiredText(payload, "event_type")),
+            "UNKNOWN",
+            null,
+            false,
+            requiredText(payload, "event_type"),
+            nullableText(payload, "event_id"),
+            envelope.timestamp()
+        );
+    }
+
+    private void handlePanelAlarm(MqttTopic topic, MqttEnvelope envelope) {
+        JsonNode payload = envelope.payload();
+        Long dtuId = dtuDbId(topic.customerId(), envelope.dtuId());
+        String panelId = panelId(topic, payload);
+        Integer portId = intValue(payload, "port_id");
+        upsertPortState(dtuId, panelId, portId, "ILLEGAL", nullableJumperUid(payload, "actual_jumper_uid"), null, envelope.msgId());
+        upsertNmsPortState(
+            topic.customerId(),
+            dtuId,
+            panelId,
+            portId,
+            nullableJumperUid(payload, "actual_jumper_uid"),
+            "UNKNOWN",
+            requiredText(payload, "alarm_type"),
+            requiredText(payload, "alarm_type"),
+            true,
+            "ALARM",
+            envelope.msgId(),
+            envelope.timestamp()
+        );
+        String severity = nullableText(payload, "severity");
+        alertService.createAlert(
+            requiredText(payload, "alarm_type"),
+            severity == null ? "warning" : severity.toLowerCase(),
+            "DTU",
+            dtuId,
+            "DTU 非法跳线告警",
+            nullableText(payload, "description")
+        );
+    }
+
+    private void handlePanelStatus(MqttTopic topic, MqttEnvelope envelope) {
+        JsonNode payload = envelope.payload();
+        Long dtuId = dtuDbId(topic.customerId(), envelope.dtuId());
+        String panelId = requiredText(payload, "panel_id");
+        Integer address = intValue(payload, "address");
+        Integer position = intValue(payload, "position");
+        boolean online = boolValue(payload, "online", true);
+        Long lastPollTime = longValue(payload, "last_poll_time");
+        upsertPanel(dtuId, panelId, address, position, online, lastPollTime);
+        String panelUid = nullablePanelUid(payload, "panel_uid");
+        Long nmsPanelId = upsertNmsPanel(topic.customerId(), dtuId, panelId, panelUid, address, position, online, lastPollTime);
+        upsertRs485Node(topic.customerId(), dtuId, nmsPanelId, panelId, panelUid, address, position, online, lastPollTime);
+        JsonNode ports = payload.get("ports");
+        if (ports != null && ports.isArray()) {
+            for (JsonNode port : ports) {
+                Integer portId = intValue(port, "port_id");
+                String status = requiredText(port, "status");
+                String jumperUid = nullableJumperUid(port, "jumper_uid");
+                upsertPortState(dtuId, panelId, portId, status, jumperUid, null, null);
+                upsertNmsPortState(
+                    topic.customerId(),
+                    dtuId,
+                    panelId,
+                    portId,
+                    jumperUid,
+                    status,
+                    "NORMAL",
+                    null,
+                    false,
+                    "STATUS",
+                    null,
+                    envelope.timestamp()
+                );
+            }
+        }
+    }
+
+    private void handleJumperStatus(MqttTopic topic, MqttEnvelope envelope) {
+        Long dtuId = dtuDbId(topic.customerId(), envelope.dtuId());
+        JsonNode panels = envelope.payload().get("panels");
+        if (panels == null || !panels.isArray()) {
+            return;
+        }
+        for (JsonNode panel : panels) {
+            String panelId = requiredText(panel, "panel_id");
+            upsertPanel(dtuId, panelId, null, intValue(panel, "position"), true, null);
+            String panelUid = nullablePanelUid(panel, "panel_uid");
+            Long nmsPanelId = upsertNmsPanel(topic.customerId(), dtuId, panelId, panelUid, null, intValue(panel, "position"), true, null);
+            upsertRs485Node(topic.customerId(), dtuId, nmsPanelId, panelId, panelUid, null, intValue(panel, "position"), true, null);
+            JsonNode ports = panel.get("ports");
+            if (ports != null && ports.isArray()) {
+                for (JsonNode port : ports) {
+                    Integer portId = intValue(port, "port_id");
+                    String status = requiredText(port, "status");
+                    String jumperUid = nullableJumperUid(port, "jumper_uid");
+                    upsertPortState(dtuId, panelId, portId, status, jumperUid, null, null);
+                    upsertNmsPortState(topic.customerId(), dtuId, panelId, portId, jumperUid, status, "NORMAL", null, false, "JUMPER_STATUS", null, envelope.timestamp());
+                }
+            }
+        }
+    }
+
+    private void handleEnvSensor(MqttTopic topic, MqttEnvelope envelope) {
+        jdbcTemplate.update(
+            "insert into dtu_env_readings(dtu_id, temperature, humidity, sensor_update_time) values (?, ?, ?, to_timestamp(? / 1000.0))",
+            dtuDbId(topic.customerId(), envelope.dtuId()),
+            nullableDouble(envelope.payload(), "temperature"),
+            nullableDouble(envelope.payload(), "humidity"),
+            longValue(envelope.payload(), "sensor_update_time")
+        );
+    }
+
+    private void handleResponse(MqttTopic topic, MqttEnvelope envelope) {
+        JsonNode payload = envelope.payload();
+        boolean success = boolValue(payload, "success", false);
+        jdbcTemplate.update(
+            """
+            update commands
+            set status = ?,
+                responded_at = now(),
+                finished_at = case when ? then now() else finished_at end,
+                error_code = ?,
+                error_message = ?,
+                result_message = ?,
+                updated_at = now()
+            where mqtt_msg_id = ?
+            """,
+            success ? "success" : "failed",
+            success,
+            intValue(payload, "error_code"),
+            nullableText(payload, "error_message"),
+            success ? "MQTT command success" : nullableText(payload, "error_message"),
+            requiredText(payload, "original_msg_id")
+        );
+        jdbcTemplate.update(
+            "insert into command_logs(command_id, status, message) select id, ?, ? from commands where mqtt_msg_id = ?",
+            success ? "success" : "failed",
+            success ? "MQTT command success" : nullableText(payload, "error_message"),
+            requiredText(payload, "original_msg_id")
+        );
+    }
+
+    private void upsertPanel(Long dtuId, String panelId, Integer address, Integer position, boolean online, Long lastPollTime) {
+        jdbcTemplate.update(
+            """
+            insert into dtu_panels(dtu_id, panel_id, address, position, online, updated_at)
+            values (?, ?, ?, ?, ?, now())
+            on conflict (dtu_id, panel_id) do update set
+                address = coalesce(excluded.address, dtu_panels.address),
+                position = coalesce(excluded.position, dtu_panels.position),
+                online = excluded.online,
+                last_poll_time = coalesce(case when ?::bigint is null then null else to_timestamp(?::bigint / 1000.0) end, dtu_panels.last_poll_time),
+                updated_at = now()
+            """,
+            dtuId,
+            panelId,
+            address,
+            position,
+            online,
+            lastPollTime,
+            lastPollTime
+        );
+    }
+
+    private void upsertPortState(Long dtuId, String panelId, Integer portId, String status, String jumperUid, String previousJumperUid, String eventId) {
+        jdbcTemplate.update(
+            """
+            insert into dtu_port_states(dtu_id, panel_id, port_id, status, jumper_uid, previous_jumper_uid, last_event_id, last_seen_at, updated_at)
+            values (?, ?, ?, ?, ?, ?, ?, now(), now())
+            on conflict (dtu_id, panel_id, port_id) do update set
+                status = excluded.status,
+                jumper_uid = excluded.jumper_uid,
+                previous_jumper_uid = excluded.previous_jumper_uid,
+                last_event_id = coalesce(excluded.last_event_id, dtu_port_states.last_event_id),
+                last_seen_at = now(),
+                updated_at = now()
+            """,
+            dtuId,
+            panelId,
+            portId,
+            status,
+            jumperUid,
+            previousJumperUid,
+            eventId
+        );
+    }
+
+    private Long upsertNmsPanel(String customerCode, Long dtuId, String panelId, String panelUid, Integer address, Integer position, boolean online, Long lastPollTime) {
+        Long customerId = customerDbId(customerCode);
+        return jdbcTemplate.queryForObject(
+            """
+            insert into nms_patch_panels(customer_id, panel_code, panel_name, panel_uid, dtu_id, port_count, modbus_address, chain_position, online_status, rs485_status, last_poll_time, updated_at)
+            values (?, ?, ?, ?, ?, 24, ?, ?, ?, 'UNKNOWN', case when ?::bigint is null then null else to_timestamp(?::bigint / 1000.0) end, now())
+            on conflict (panel_code) do update set
+                customer_id = coalesce(excluded.customer_id, nms_patch_panels.customer_id),
+                panel_uid = coalesce(excluded.panel_uid, nms_patch_panels.panel_uid),
+                dtu_id = excluded.dtu_id,
+                modbus_address = coalesce(excluded.modbus_address, nms_patch_panels.modbus_address),
+                chain_position = coalesce(excluded.chain_position, nms_patch_panels.chain_position),
+                online_status = excluded.online_status,
+                last_poll_time = coalesce(excluded.last_poll_time, nms_patch_panels.last_poll_time),
+                updated_at = now()
+            returning id
+            """,
+            Long.class,
+            customerId,
+            panelId,
+            panelId,
+            panelUid,
+            dtuId,
+            address,
+            position,
+            online ? "ONLINE" : "OFFLINE",
+            lastPollTime,
+            lastPollTime
+        );
+    }
+
+    private void upsertRs485Node(String customerCode, Long dtuId, Long patchPanelId, String panelId, String panelUid, Integer address, Integer position, boolean online, Long lastPollTime) {
+        jdbcTemplate.update(
+            """
+            insert into nms_dtu_rs485_nodes(customer_id, dtu_id, bus_no, patch_panel_id, panel_id, panel_uid, modbus_address, chain_position, online, last_poll_time, status, updated_at)
+            values (?, ?, 1, ?, ?, ?, ?, coalesce(?, 1), ?, case when ?::bigint is null then null else to_timestamp(?::bigint / 1000.0) end, ?, now())
+            on conflict (dtu_id, bus_no, panel_id) do update set
+                customer_id = coalesce(excluded.customer_id, nms_dtu_rs485_nodes.customer_id),
+                patch_panel_id = coalesce(excluded.patch_panel_id, nms_dtu_rs485_nodes.patch_panel_id),
+                panel_uid = coalesce(excluded.panel_uid, nms_dtu_rs485_nodes.panel_uid),
+                modbus_address = coalesce(excluded.modbus_address, nms_dtu_rs485_nodes.modbus_address),
+                chain_position = excluded.chain_position,
+                online = excluded.online,
+                last_poll_time = coalesce(excluded.last_poll_time, nms_dtu_rs485_nodes.last_poll_time),
+                status = excluded.status,
+                updated_at = now()
+            """,
+            customerDbId(customerCode),
+            dtuId,
+            patchPanelId,
+            panelId,
+            panelUid,
+            address,
+            position,
+            online,
+            lastPollTime,
+            lastPollTime,
+            online ? "ONLINE" : "OFFLINE"
+        );
+    }
+
+    private void upsertNmsPortState(
+        String customerCode,
+        Long dtuId,
+        String panelId,
+        Integer portNo,
+        String jumperUid,
+        String physicalStatus,
+        String complianceStatus,
+        String activeAlarmType,
+        boolean alarmActive,
+        String eventType,
+        String eventId,
+        Long payloadTimestamp
+    ) {
+        jdbcTemplate.update(
+            """
+            insert into nms_patch_panel_ports(customer_id, patch_panel_id, dtu_id, panel_id, port_no, port_label, actual_jumper_uid, raw_dtu_status, physical_status, compliance_status, active_alarm_type, alarm_active, last_event_type, last_event_id, last_payload_timestamp, last_seen_at, status, updated_at)
+            values (?, (select id from nms_patch_panels where panel_code = ?), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, now(), ?, now())
+            on conflict (panel_id, port_no) do update set
+                customer_id = coalesce(excluded.customer_id, nms_patch_panel_ports.customer_id),
+                patch_panel_id = coalesce(excluded.patch_panel_id, nms_patch_panel_ports.patch_panel_id),
+                dtu_id = excluded.dtu_id,
+                actual_jumper_uid = excluded.actual_jumper_uid,
+                raw_dtu_status = excluded.raw_dtu_status,
+                physical_status = excluded.physical_status,
+                compliance_status = excluded.compliance_status,
+                active_alarm_type = excluded.active_alarm_type,
+                alarm_active = excluded.alarm_active,
+                last_event_type = excluded.last_event_type,
+                last_event_id = coalesce(excluded.last_event_id, nms_patch_panel_ports.last_event_id),
+                last_payload_timestamp = coalesce(excluded.last_payload_timestamp, nms_patch_panel_ports.last_payload_timestamp),
+                last_seen_at = now(),
+                status = excluded.status,
+                updated_at = now()
+            where nms_patch_panel_ports.last_payload_timestamp is null
+                or excluded.last_payload_timestamp is null
+                or excluded.last_payload_timestamp >= nms_patch_panel_ports.last_payload_timestamp
+            """,
+            customerDbId(customerCode),
+            panelId,
+            dtuId,
+            panelId,
+            portNo,
+            "P" + portNo,
+            jumperUid,
+            physicalStatus,
+            normalizePhysicalStatus(physicalStatus),
+            complianceStatus,
+            activeAlarmType,
+            alarmActive,
+            eventType,
+            eventId,
+            payloadTimestamp,
+            "NORMAL".equals(complianceStatus) ? normalizePhysicalStatus(physicalStatus) : complianceStatus
+        );
+    }
+
+    private Long customerDbId(String customerCode) {
+        String effectiveCode = customerCode == null || customerCode.isBlank() ? "CUST_001" : customerCode;
+        return jdbcTemplate.queryForObject(
+            """
+            insert into nms_customers(customer_code, customer_name, updated_at)
+            values (?, ?, now())
+            on conflict (customer_code) do update set updated_at = now()
+            returning id
+            """,
+            Long.class,
+            effectiveCode,
+            effectiveCode
+        );
+    }
+
+    private String panelId(MqttTopic topic, JsonNode payload) {
+        String fromPayload = nullableText(payload, "panel_id");
+        return fromPayload == null ? topic.panelId() : fromPayload;
+    }
+
+    private String normalizePhysicalStatus(String status) {
+        if (status == null) {
+            return "UNKNOWN";
+        }
+        return switch (status.toUpperCase()) {
+            case "CONNECT", "CONNECTED", "ONLINE", "NORMAL", "OCCUPIED" -> "CONNECTED";
+            case "DISCONNECT", "DISCONNECTED", "OFFLINE", "FREE" -> "DISCONNECTED";
+            default -> status.toUpperCase();
+        };
+    }
+
+    private Long dtuDbId(String customerId, String dtuCode) {
+        return jdbcTemplate.queryForObject("select id from dtu_controllers where customer_id = ? and code = ?", Long.class, customerId, dtuCode);
+    }
+
+    private String eventToPortStatus(String eventType) {
+        return switch (eventType) {
+            case "CONNECT", "MOVE" -> "CONNECTED";
+            case "DISCONNECT" -> "DISCONNECTED";
+            default -> "UNKNOWN";
+        };
+    }
+
+    private String requiredText(JsonNode node, String field) {
+        if (node == null || !node.hasNonNull(field) || node.get(field).asText().isBlank()) {
+            throw new MqttProtocolException("Missing MQTT field: " + field);
+        }
+        return node.get(field).asText();
+    }
+
+    private String nullableText(JsonNode node, String field) {
+        return node != null && node.hasNonNull(field) ? node.get(field).asText() : null;
+    }
+
+    private String nullableJumperUid(JsonNode node, String field) {
+        return MqttProtocolValidator.nullableJumperUid(node, field);
+    }
+
+    private String nullablePanelUid(JsonNode node, String field) {
+        return MqttProtocolValidator.nullablePanelUid(node, field);
+    }
+
+    private Integer nullableInt(JsonNode node, String field) {
+        return node != null && node.hasNonNull(field) ? node.get(field).asInt() : null;
+    }
+
+    private Integer intValue(JsonNode node, String field) {
+        return node != null && node.hasNonNull(field) ? node.get(field).asInt() : null;
+    }
+
+    private Long longValue(JsonNode node, String field) {
+        return node != null && node.hasNonNull(field) ? node.get(field).asLong() : null;
+    }
+
+    private Double nullableDouble(JsonNode node, String field) {
+        return node != null && node.hasNonNull(field) ? node.get(field).asDouble() : null;
+    }
+
+    private boolean boolValue(JsonNode node, String field, boolean defaultValue) {
+        return node != null && node.hasNonNull(field) ? node.get(field).asBoolean() : defaultValue;
+    }
+}

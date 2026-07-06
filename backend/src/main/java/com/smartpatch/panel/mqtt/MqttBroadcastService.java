@@ -1,0 +1,125 @@
+package com.smartpatch.panel.mqtt;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.time.Instant;
+import java.util.Iterator;
+import java.util.Map;
+import java.util.UUID;
+import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.web.server.ResponseStatusException;
+
+@Service
+@RequiredArgsConstructor
+public class MqttBroadcastService {
+
+    private final MqttGateway mqttGateway;
+    private final MqttClientConfigService configService;
+    private final ObjectMapper objectMapper;
+
+    public Map<String, Object> discover(String customerId) {
+        MqttRuntimeConfig mqttConfig = configService.current();
+        String effectiveCustomerId = requireConfiguredCustomer(customerId, mqttConfig);
+        ObjectNode envelope = baseEnvelope("DISCOVER");
+        ObjectNode payload = envelope.putObject("payload");
+        payload.put("request_id", envelope.get("msg_id").asText());
+        payload.put("customer_id", effectiveCustomerId);
+        String topic = mqttConfig.rootTopic() + "/broadcast/dtu/discover";
+        publish(topic, envelope, mqttConfig.qos(), false);
+        return Map.of("topic", topic, "msgId", envelope.get("msg_id").asText(), "type", "DISCOVER");
+    }
+
+    private String requireConfiguredCustomer(String customerId, MqttRuntimeConfig mqttConfig) {
+        String effectiveCustomerId = customerId == null ? "" : customerId.trim();
+        if (effectiveCustomerId.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "主动发现 DTU 前必须选择 customer_id");
+        }
+        if (!mqttConfig.customerIds().contains(effectiveCustomerId)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "customer_id 未在 MQTT 客户端配置中启用");
+        }
+        return effectiveCustomerId;
+    }
+
+    public Map<String, Object> config(Map<String, Object> payload) {
+        MqttRuntimeConfig mqttConfig = configService.current();
+        ObjectNode envelope = baseEnvelope("CONFIG");
+        ObjectNode body = objectMapper.valueToTree(payload == null ? Map.of() : payload);
+        validateConfigPayload(body);
+        envelope.set("payload", body);
+        String topic = mqttConfig.rootTopic() + "/broadcast/dtu/config";
+        publish(topic, envelope, mqttConfig.qos(), false);
+        return Map.of("topic", topic, "msgId", envelope.get("msg_id").asText(), "type", "CONFIG");
+    }
+
+    private ObjectNode baseEnvelope(String type) {
+        ObjectNode envelope = objectMapper.createObjectNode();
+        envelope.put("msg_id", "BCAST-" + UUID.randomUUID());
+        envelope.put("timestamp", Instant.now().toEpochMilli());
+        envelope.put("dtu_id", "PLATFORM");
+        envelope.put("type", type);
+        return envelope;
+    }
+
+    private void validateConfigPayload(ObjectNode payload) {
+        requireStringField(payload, "customer_id", true);
+        MqttProtocolValidator.requireText(payload, "config_version");
+        if (payload.hasNonNull("force_apply") && !payload.get("force_apply").isBoolean()) {
+            throw new MqttProtocolException("Invalid MQTT config field: force_apply");
+        }
+        if (!payload.has("items") || !payload.get("items").isObject()) {
+            throw new MqttProtocolException("Missing MQTT config field: items");
+        }
+        Iterator<Map.Entry<String, JsonNode>> fields = payload.get("items").fields();
+        while (fields.hasNext()) {
+            Map.Entry<String, JsonNode> field = fields.next();
+            validateConfigItem(field.getKey(), field.getValue());
+        }
+    }
+
+    private void validateConfigItem(String key, JsonNode value) {
+        switch (key) {
+            case "heartbeat_interval" -> requireIntRange(key, value, 10, 3600);
+            case "poll_interval_ms" -> requireIntRange(key, value, 100, 10000);
+            case "modbus_timeout_ms" -> requireIntRange(key, value, 200, 5000);
+            case "mqtt_keepalive" -> requireIntRange(key, value, 10, 300);
+            case "event_debounce_ms" -> requireIntRange(key, value, 0, 5000);
+            case "alarm_enabled" -> {
+                if (value == null || !value.isBoolean()) {
+                    throw new MqttProtocolException("Invalid MQTT config item alarm_enabled");
+                }
+            }
+            default -> throw new MqttProtocolException("Unsupported MQTT config item: " + key);
+        }
+    }
+
+    private void requireIntRange(String key, JsonNode value, int min, int max) {
+        if (value == null || !value.canConvertToInt()) {
+            throw new MqttProtocolException("Invalid MQTT config item " + key);
+        }
+        int intValue = value.asInt();
+        if (intValue < min || intValue > max) {
+            throw new MqttProtocolException("MQTT config item " + key + " out of range [" + min + ", " + max + "]");
+        }
+    }
+
+    private void requireStringField(JsonNode payload, String field, boolean allowBlank) {
+        if (payload == null || !payload.hasNonNull(field) || !payload.get(field).isTextual()) {
+            throw new MqttProtocolException("Missing MQTT field: " + field);
+        }
+        if (!allowBlank && payload.get(field).asText().isBlank()) {
+            throw new MqttProtocolException("Missing MQTT field: " + field);
+        }
+    }
+
+    private void publish(String topic, ObjectNode envelope, int qos, boolean retained) {
+        try {
+            mqttGateway.publish(topic, objectMapper.writeValueAsString(envelope), qos, retained);
+        } catch (JsonProcessingException e) {
+            throw new MqttProtocolException("Failed to serialize MQTT broadcast message", e);
+        }
+    }
+}

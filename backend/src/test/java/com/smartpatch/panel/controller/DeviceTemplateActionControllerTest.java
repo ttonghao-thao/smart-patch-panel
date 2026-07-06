@@ -1,0 +1,388 @@
+package com.smartpatch.panel.controller;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+
+import com.smartpatch.panel.config.StorageProperties;
+import com.smartpatch.panel.mapper.DeviceMapper;
+import com.smartpatch.panel.rack.DevicePanelTemplateService;
+import com.smartpatch.panel.rack.DevicePortProvisioningService;
+import com.smartpatch.panel.rack.Rj45PortDetector;
+import java.awt.Color;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
+import java.util.List;
+import java.util.Map;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import javax.imageio.ImageIO;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.mockito.ArgumentCaptor;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mock.web.MockMultipartFile;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.contains;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.never;
+
+class DeviceTemplateActionControllerTest {
+
+    @TempDir
+    Path tempDir;
+
+    @Test
+    void uploadPanelImagePreservesOriginalAndCreatesStandardRackFrontImage() throws Exception {
+        StorageProperties properties = new StorageProperties();
+        properties.setLocalPath(tempDir.toString());
+        DeviceTemplateActionController controller = new DeviceTemplateActionController(
+            mock(JdbcTemplate.class),
+            mock(DeviceMapper.class),
+            new DevicePanelTemplateService(),
+            mock(DevicePortProvisioningService.class),
+            properties,
+            new Rj45PortDetector()
+        );
+        BufferedImage source = new BufferedImage(120, 40, BufferedImage.TYPE_INT_RGB);
+        source.getGraphics().setColor(Color.BLACK);
+        source.getGraphics().fillRect(0, 0, 120, 40);
+        ByteArrayOutputStream output = new ByteArrayOutputStream();
+        ImageIO.write(source, "png", output);
+        MockMultipartFile file = new MockMultipartFile("file", "sample.png", "image/png", output.toByteArray());
+
+        var result = controller.uploadPanelImage("SWITCH", "switch-s", file);
+
+        assertEquals("/uploads/device-panels/switch-switch-s.png", result.get("url"));
+        assertEquals("/uploads/device-panels/switch-switch-s-rack-front.png", result.get("rackFrontImageUrl"));
+        Path stored = tempDir.resolve("device-panels/switch-switch-s.png");
+        assertTrue(Files.exists(stored));
+        BufferedImage image = ImageIO.read(stored.toFile());
+        assertEquals(120, image.getWidth());
+        assertEquals(40, image.getHeight());
+        Path rackFront = tempDir.resolve("device-panels/switch-switch-s-rack-front.png");
+        assertTrue(Files.exists(rackFront));
+        BufferedImage rackFrontImage = ImageIO.read(rackFront.toFile());
+        assertEquals(1000, rackFrontImage.getWidth());
+        assertEquals(120, rackFrontImage.getHeight());
+        assertEquals(1000, result.get("width"));
+        assertEquals(120, result.get("height"));
+        assertEquals(120, result.get("originalWidth"));
+        assertEquals(40, result.get("originalHeight"));
+    }
+
+    @Test
+    void detectPanelPortsCanSaveDetectedCoordinatesToModel() throws Exception {
+        StorageProperties properties = new StorageProperties();
+        properties.setLocalPath(tempDir.toString());
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+        DevicePortProvisioningService provisioningService = mock(DevicePortProvisioningService.class);
+        DeviceTemplateActionController controller = new DeviceTemplateActionController(
+            jdbcTemplate,
+            mock(DeviceMapper.class),
+            new DevicePanelTemplateService(),
+            provisioningService,
+            properties,
+            new Rj45PortDetector()
+        );
+        BufferedImage source = new BufferedImage(2172, 724, BufferedImage.TYPE_INT_RGB);
+        var graphics = source.createGraphics();
+        graphics.setColor(Color.WHITE);
+        graphics.fillRect(0, 0, 2172, 724);
+        graphics.setColor(Color.BLACK);
+        graphics.fillRect(300, 300, 52, 46);
+        graphics.dispose();
+        ByteArrayOutputStream output = new ByteArrayOutputStream();
+        ImageIO.write(source, "png", output);
+        MockMultipartFile file = new MockMultipartFile("file", "panel.png", "image/png", output.toByteArray());
+
+        var result = controller.detectPanelPorts(7L, true, file);
+
+        assertEquals(1, result.get("detected"));
+        verify(jdbcTemplate).update("delete from device_model_ports where model_id = ?", 7L);
+        ArgumentCaptor<String> insertSql = ArgumentCaptor.forClass(String.class);
+        verify(jdbcTemplate, atLeastOnce()).update(
+            insertSql.capture(),
+            eq(7L),
+            eq("1"),
+            eq("RJ45"),
+            eq(1),
+            any(),
+            any(),
+            eq(1),
+            eq(1),
+            any(),
+            any(),
+            eq(2172),
+            eq(724),
+            any(),
+            any(),
+            any(),
+            any(),
+            any(),
+            any(),
+            any(),
+            any()
+        );
+        assertEquals(20, countPlaceholders(insertSql.getValue()));
+        verify(jdbcTemplate).update("update device_models set port_count = ?, updated_at = now() where id = ?", 1, 7L);
+        verify(provisioningService).provisionPortsForModel(7L);
+    }
+
+    @Test
+    void detectPanelPortsAcceptsBundledDtuImage() throws Exception {
+        StorageProperties properties = new StorageProperties();
+        properties.setLocalPath(tempDir.toString());
+        DeviceTemplateActionController controller = new DeviceTemplateActionController(
+            mock(JdbcTemplate.class),
+            mock(DeviceMapper.class),
+            new DevicePanelTemplateService(),
+            mock(DevicePortProvisioningService.class),
+            properties,
+            new Rj45PortDetector()
+        );
+        MockMultipartFile file = new MockMultipartFile(
+            "file",
+            "dtu.png",
+            "image/png",
+            Files.readAllBytes(Path.of("../frontend/public/device-panels/dtu.png"))
+        );
+
+        var result = controller.detectPanelPorts(7L, false, file);
+
+        assertTrue(((Number) result.get("detected")).intValue() >= 3);
+    }
+
+    @Test
+    void supportedTypesUsesPanelPngForDefaultPatchPanelImage() {
+        StorageProperties properties = new StorageProperties();
+        properties.setLocalPath(tempDir.toString());
+        DeviceTemplateActionController controller = new DeviceTemplateActionController(
+            mock(JdbcTemplate.class),
+            mock(DeviceMapper.class),
+            new DevicePanelTemplateService(),
+            mock(DevicePortProvisioningService.class),
+            properties,
+            new Rj45PortDetector()
+        );
+
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> types = (List<Map<String, Object>>) controller.supportedTypes().get("types");
+        Map<String, Object> patchPanelType = types.stream()
+            .filter(type -> "ELECTRONIC_PATCH_PANEL".equals(type.get("value")))
+            .findFirst()
+            .orElseThrow();
+
+        assertEquals("/device-panels/panel.png", patchPanelType.get("defaultImage"));
+        assertFalse(types.toString().contains("electronic-patch-panel.png"));
+    }
+
+    @Test
+    void visualEditorRestoresPercentCoordinatesToOriginalPixels() {
+        StorageProperties properties = new StorageProperties();
+        properties.setLocalPath(tempDir.toString());
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+        DeviceTemplateActionController controller = new DeviceTemplateActionController(
+            jdbcTemplate,
+            mock(DeviceMapper.class),
+            new DevicePanelTemplateService(),
+            mock(DevicePortProvisioningService.class),
+            properties,
+            new Rj45PortDetector()
+        );
+        when(jdbcTemplate.queryForMap(org.mockito.ArgumentMatchers.any(String.class), eq(7L))).thenReturn(Map.of(
+            "id", 7L,
+            "model_code", "switch-s",
+            "name", "交换机"
+        ));
+        when(jdbcTemplate.queryForList("select * from device_model_ports where model_id = ? order by row_no, port_order, id", 7L))
+            .thenReturn(List.of(Map.of(
+                "id", 1L,
+                "port_name", "1",
+                "x_percent", 50.0,
+                "y_percent", 50.0,
+                "width_percent", 2.4,
+                "height_percent", 6.0
+            )));
+
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> ports = (List<Map<String, Object>>) controller.visualEditor(7L).get("ports");
+        Map<String, Object> port = ports.get(0);
+
+        assertEquals(1086.0, ((Number) port.get("center_x")).doubleValue());
+        assertEquals(362.0, ((Number) port.get("center_y")).doubleValue());
+        assertEquals(52.13, ((Number) port.get("width")).doubleValue());
+        assertEquals(43.44, ((Number) port.get("height")).doubleValue());
+    }
+
+    @Test
+    void visualEditorPublishesRatioCoordinatesAndRackFrontImageUrlForFrontend() {
+        StorageProperties properties = new StorageProperties();
+        properties.setLocalPath(tempDir.toString());
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+        DeviceTemplateActionController controller = new DeviceTemplateActionController(
+            jdbcTemplate,
+            mock(DeviceMapper.class),
+            new DevicePanelTemplateService(),
+            mock(DevicePortProvisioningService.class),
+            properties,
+            new Rj45PortDetector()
+        );
+        when(jdbcTemplate.queryForMap(org.mockito.ArgumentMatchers.any(String.class), eq(7L))).thenReturn(Map.of(
+            "id", 7L,
+            "model_code", "switch-s",
+            "name", "交换机",
+            "panel_image_url", "/device-panels/switch.png"
+        ));
+        when(jdbcTemplate.queryForList("select * from device_model_ports where model_id = ? order by row_no, port_order, id", 7L))
+            .thenReturn(List.of(Map.of(
+                "id", 1L,
+                "port_name", "1",
+                "x_ratio", 0.1,
+                "y_ratio", 0.2,
+                "width_ratio", 0.03,
+                "height_ratio", 0.08,
+                "original_width", 1200,
+                "original_height", 400
+            )));
+
+        Map<String, Object> editor = controller.visualEditor(7L);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> model = (Map<String, Object>) editor.get("model");
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> ports = (List<Map<String, Object>>) editor.get("ports");
+        Map<String, Object> port = ports.get(0);
+
+        assertEquals("/device-panels/switch.png", model.get("originalImageUrl"));
+        assertEquals("/device-panels/switch.png", model.get("rackFrontImageUrl"));
+        assertEquals(1000, model.get("standard_width"));
+        assertEquals(120, model.get("standard_height"));
+        assertEquals(0.1, ((Number) port.get("xRatio")).doubleValue(), 0.0001);
+        assertEquals(0.2, ((Number) port.get("yRatio")).doubleValue(), 0.0001);
+        assertEquals(0.03, ((Number) port.get("widthRatio")).doubleValue(), 0.0001);
+        assertEquals(0.08, ((Number) port.get("heightRatio")).doubleValue(), 0.0001);
+        assertFalse(port.containsKey("x_percent"));
+        assertFalse(port.containsKey("width_percent"));
+    }
+
+    @Test
+    void replacePortsUsesMatchingInsertPlaceholdersForSavedCoordinates() {
+        StorageProperties properties = new StorageProperties();
+        properties.setLocalPath(tempDir.toString());
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+        DevicePortProvisioningService provisioningService = mock(DevicePortProvisioningService.class);
+        when(jdbcTemplate.update(any(String.class), any(Object[].class))).thenAnswer(invocation -> {
+            String sql = invocation.getArgument(0);
+            Object[] args = java.util.Arrays.copyOfRange(invocation.getArguments(), 1, invocation.getArguments().length);
+            if (sql.contains("insert into device_model_ports")) {
+                assertEquals(args.length, countPlaceholders(sql), "insert placeholders must match bound arguments");
+            }
+            return 1;
+        });
+        when(jdbcTemplate.queryForMap(org.mockito.ArgumentMatchers.any(String.class), eq(7L))).thenReturn(Map.of(
+            "id", 7L,
+            "model_code", "switch-s",
+            "name", "默认交换机",
+            "panel_image_url", "/device-panels/switch.png"
+        ));
+        when(jdbcTemplate.queryForList("select * from device_model_ports where model_id = ? order by row_no, port_order, id", 7L))
+            .thenReturn(List.of(Map.of(
+                "id", 1L,
+                "port_name", "1",
+                "x_ratio", 0.15,
+                "y_ratio", 0.24,
+                "width_ratio", 0.025,
+                "height_ratio", 0.15
+            )));
+        DeviceTemplateActionController controller = new DeviceTemplateActionController(
+            jdbcTemplate,
+            mock(DeviceMapper.class),
+            new DevicePanelTemplateService(),
+            provisioningService,
+            properties,
+            new Rj45PortDetector()
+        );
+
+        var result = controller.replacePorts(7L, Map.of("ports", List.of(Map.ofEntries(
+            Map.entry("port_name", "1"),
+            Map.entry("port_type", "RJ45"),
+            Map.entry("port_order", 1),
+            Map.entry("x", 150),
+            Map.entry("y", 29),
+            Map.entry("width", 25),
+            Map.entry("height", 18),
+            Map.entry("xRatio", 0.15),
+            Map.entry("yRatio", 0.24),
+            Map.entry("widthRatio", 0.025),
+            Map.entry("heightRatio", 0.15),
+            Map.entry("originalWidth", 1000),
+            Map.entry("originalHeight", 120)
+        ))));
+
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> savedPorts = (List<Map<String, Object>>) result.get("ports");
+        assertEquals(1, savedPorts.size());
+        verify(provisioningService).provisionPortsForModel(7L);
+    }
+
+    @Test
+    void createTemplateAllowsBlankVendorAndReturnsInsertedTemplate() {
+        StorageProperties properties = new StorageProperties();
+        properties.setLocalPath(tempDir.toString());
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+        DeviceTemplateActionController controller = new DeviceTemplateActionController(
+            jdbcTemplate,
+            mock(DeviceMapper.class),
+            new DevicePanelTemplateService(),
+            mock(DevicePortProvisioningService.class),
+            properties,
+            new Rj45PortDetector()
+        );
+        when(jdbcTemplate.queryForObject(
+            contains("insert into device_models"),
+            eq(Long.class),
+            eq(null),
+            eq("custom-switch"),
+            eq("自定义交换机"),
+            eq("SWITCH"),
+            eq("/uploads/device-panels/custom.png"),
+            eq(24),
+            eq(1),
+            eq("SWITCH_24_4"),
+            eq(1200),
+            eq(400),
+            eq("")
+        )).thenReturn(8L);
+        when(jdbcTemplate.queryForMap(org.mockito.ArgumentMatchers.any(String.class), eq(8L))).thenReturn(Map.of(
+            "id", 8L,
+            "model_code", "custom-switch",
+            "name", "自定义交换机"
+        ));
+        when(jdbcTemplate.queryForList("select * from device_model_ports where model_id = ? order by row_no, port_order, id", 8L))
+            .thenReturn(List.of());
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> model = (Map<String, Object>) controller.createTemplate(Map.of(
+            "model_code", "custom-switch",
+            "name", "自定义交换机",
+            "device_category", "SWITCH",
+            "panel_image_url", "/uploads/device-panels/custom.png",
+            "port_count", 24,
+            "u_height", 1,
+            "standard_width", 1200,
+            "standard_height", 400,
+            "panel_layout", "SWITCH_24_4"
+        )).get("model");
+
+        assertEquals(8L, model.get("id"));
+        verify(jdbcTemplate, never()).queryForList("select id from device_brands where name = ? order by id limit 1", Long.class, "");
+    }
+
+    private long countPlaceholders(String sql) {
+        return sql.chars().filter(ch -> ch == '?').count();
+    }
+}

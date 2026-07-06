@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Smart Patch Panel UI/UX Options</title>
+  <style>
+    :root {
+      color: #172033;
+      background: #eef3f8;
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 28px; }
+    .page { max-width: 1420px; margin: 0 auto; }
+    .intro { margin-bottom: 22px; }
+    h1 { margin: 0; font-size: 28px; }
+    .intro p { margin: 8px 0 0; color: #5e6a7d; }
+    .options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; }
+    .option {
+      display: flex;
+      flex-direction: column;
+      min-height: 780px;
+      overflow: hidden;
+      border: 1px solid #d9e2ee;
+      border-radius: 8px;
+      background: #fff;
+      box-shadow: 0 18px 50px rgba(20, 33, 61, .08);
+    }
+    .option-header { padding: 18px 18px 12px; border-bottom: 1px solid #e7edf5; }
+    .option-header h2 { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0; font-size: 19px; }
+    .option-header p { min-height: 44px; margin: 8px 0 0; color: #64748b; line-height: 1.55; }
+    .badge { padding: 4px 8px; border-radius: 6px; background: #e8f5ef; color: #14734f; font-size: 12px; white-space: nowrap; }
+    .mock { flex: 1; padding: 14px; background: #f7f9fc; }
+    .shell { display: grid; grid-template-columns: 92px 1fr; min-height: 480px; border: 1px solid #dce5f0; border-radius: 8px; overflow: hidden; background: #fff; }
+    .side { padding: 12px 8px; background: #17233a; color: #dbeafe; }
+    .brand { height: 30px; margin-bottom: 14px; border-radius: 6px; background: #2f6fed; color: #fff; display: grid; place-items: center; font-weight: 800; }
+    .nav-title { margin: 12px 4px 6px; color: #89a4cd; font-size: 10px; }
+    .nav { height: 20px; margin: 5px 0; border-radius: 5px; background: rgba(255,255,255,.12); }
+    .nav.active { background: #2f6fed; }
+    .main { display: flex; flex-direction: column; min-width: 0; }
+    .top { display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 48px; padding: 0 14px; border-bottom: 1px solid #e7edf5; background: #fff; }
+    .search { width: 42%; height: 28px; border-radius: 6px; background: #eef3f8; }
+    .alert { width: 28px; height: 28px; border-radius: 50%; background: #fee2e2; }
+    .content { padding: 14px; }
+    .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 12px; }
+    .kpi { min-height: 58px; padding: 10px; border: 1px solid #e1e8f2; border-radius: 7px; background: #fbfdff; }
+    .kpi strong { display: block; margin-top: 4px; font-size: 20px; }
+    .split { display: grid; grid-template-columns: 1.2fr .8fr; gap: 10px; }
+    .panel { min-height: 150px; border: 1px solid #e1e8f2; border-radius: 7px; background: #fff; }
+    .toolbar { height: 42px; border-bottom: 1px solid #e1e8f2; background: #fbfdff; }
+    .rows { padding: 10px; }
+    .row { height: 22px; margin-bottom: 7px; border-radius: 5px; background: #edf3fa; }
+    .map { position: relative; min-height: 150px; margin: 10px; border-radius: 7px; background: linear-gradient(135deg, #eff6ff, #f0fdf4); }
+    .pin { position: absolute; width: 13px; height: 13px; border-radius: 50%; background: #dc2626; box-shadow: 0 0 0 6px rgba(220,38,38,.14); }
+    .pin.a { left: 28%; top: 38%; }
+    .pin.b { left: 62%; top: 55%; background: #14a06f; box-shadow: 0 0 0 6px rgba(20,160,111,.16); }
+    .screen-mock { min-height: 480px; padding: 16px; border-radius: 8px; background: #10151f; color: #e5eefb; }
+    .screen-head { display: flex; align-items: center; justify-content: space-between; height: 42px; margin-bottom: 14px; }
+    .screen-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+    .screen-card { min-height: 95px; border: 1px solid rgba(148,163,184,.24); border-radius: 8px; background: #182132; }
+    .screen-card.wide { grid-column: span 2; min-height: 170px; }
+    .chart { height: 110px; margin: 14px; border-radius: 999px; background: conic-gradient(#2f6fed 0 40%, #14a06f 40% 70%, #c24168 70% 100%); }
+    .light-shell { min-height: 480px; border: 1px solid #dce5f0; border-radius: 8px; overflow: hidden; background: #fff; }
+    .light-top { height: 58px; padding: 14px; border-bottom: 1px solid #e7edf5; }
+    .light-body { padding: 16px; }
+    .light-card { min-height: 96px; margin-bottom: 12px; border: 1px solid #e1e8f2; border-radius: 8px; background: #fbfdff; }
+    .option-body { padding: 14px 18px 18px; }
+    .option-body h3 { margin: 0 0 8px; font-size: 15px; }
+    .option-body ul { margin: 0; padding-left: 18px; color: #48556a; line-height: 1.8; }
+    .decision { margin-top: 22px; padding: 18px; border: 1px solid #d9e2ee; border-radius: 8px; background: #fff; }
+  </style>
+</head>
+<body>
+  <main class="page">
+    <section class="intro">
+      <h1>UI/体验专项优化方向</h1>
+      <p>目标是让已经完成的一二三期功能更像一个统一产品，而不是功能堆叠。建议优先选择 A。</p>
+    </section>
+
+    <section class="options">
+      <article class="option">
+        <header class="option-header">
+          <h2>A. 运维工作台优先 <span class="badge">推荐</span></h2>
+          <p>把后台按真实工作流重组：总览、资源、链路、告警工单、可视化、报表集成。适合长期使用。</p>
+        </header>
+        <div class="mock">
+          <div class="shell">
+            <aside class="side">
+              <div class="brand">SPP</div>
+              <div class="nav-title">工作台</div>
+              <div class="nav active"></div>
+              <div class="nav"></div>
+              <div class="nav-title">资源台账</div>
+              <div class="nav"></div>
+              <div class="nav"></div>
+              <div class="nav-title">运维闭环</div>
+              <div class="nav"></div>
+              <div class="nav"></div>
+              <div class="nav-title">可视化</div>
+              <div class="nav"></div>
+            </aside>
+            <section class="main">
+              <div class="top"><div class="search"></div><div class="alert"></div></div>
+              <div class="content">
+                <div class="kpis">
+                  <div class="kpi">告警<strong>12</strong></div>
+                  <div class="kpi">DTU<strong>96%</strong></div>
+                  <div class="kpi">端口<strong>384</strong></div>
+                  <div class="kpi">工单<strong>7</strong></div>
+                </div>
+                <div class="split">
+                  <div class="panel"><div class="toolbar"></div><div class="rows"><div class="row"></div><div class="row"></div><div class="row"></div><div class="row"></div></div></div>
+                  <div class="panel"><div class="map"><i class="pin a"></i><i class="pin b"></i></div></div>
+                </div>
+              </div>
+            </section>
+          </div>
+        </div>
+        <div class="option-body">
+          <h3>会改什么</h3>
+          <ul>
+            <li>导航从阶段分组改为业务域分组。</li>
+            <li>通用 CRUD 增加密度、状态标签、批量入口和空状态。</li>
+            <li>首页变成真正的运维工作台，告警、搜索、待办更突出。</li>
+            <li>地图、机柜、链路页面增强上下文信息和定位反馈。</li>
+          </ul>
+        </div>
+      </article>
+
+      <article class="option">
+        <header class="option-header">
+          <h2>B. 大屏可视化优先</h2>
+          <p>优先打磨运营大屏、3D 机房、GIS 园区，演示效果更强，但后台日常效率提升有限。</p>
+        </header>
+        <div class="mock">
+          <div class="screen-mock">
+            <div class="screen-head"><strong>综合布线运营大屏</strong><span>全屏 / 后台</span></div>
+            <div class="screen-grid">
+              <div class="screen-card"></div>
+              <div class="screen-card"></div>
+              <div class="screen-card"></div>
+              <div class="screen-card"></div>
+              <div class="screen-card wide"><div class="chart"></div></div>
+              <div class="screen-card wide"></div>
+              <div class="screen-card"></div>
+              <div class="screen-card"></div>
+            </div>
+          </div>
+        </div>
+        <div class="option-body">
+          <h3>会改什么</h3>
+          <ul>
+            <li>大屏图表视觉、动效和全屏适配增强。</li>
+            <li>3D 机柜状态和 GIS 路径视觉更醒目。</li>
+            <li>首页与 CRUD 只做基础统一。</li>
+            <li>适合汇报展示，不是最优先的日常操作体验。</li>
+          </ul>
+        </div>
+      </article>
+
+      <article class="option">
+        <header class="option-header">
+          <h2>C. 轻量样式统一</h2>
+          <p>只统一间距、颜色、按钮、表格和响应式断点，风险最低，但产品感提升有限。</p>
+        </header>
+        <div class="mock">
+          <div class="light-shell">
+            <div class="light-top"></div>
+            <div class="light-body">
+              <div class="light-card"></div>
+              <div class="light-card"></div>
+              <div class="light-card"></div>
+              <div class="light-card"></div>
+            </div>
+          </div>
+        </div>
+        <div class="option-body">
+          <h3>会改什么</h3>
+          <ul>
+            <li>保留现有菜单和页面结构。</li>
+            <li>统一页面标题、按钮、表格、表单弹窗。</li>
+            <li>补充移动端基础适配。</li>
+            <li>适合赶时间，但不会解决功能入口割裂。</li>
+          </ul>
+        </div>
+      </article>
+    </section>
+
+    <section class="decision">
+      <strong>建议选择 A：</strong>
+      这个系统最终是运维管理后台，核心体验应该是“快速发现问题、定位资源、处理告警/工单、追踪链路”。A 能把一二三期功能收成一个统一的工作台，同时仍能保留大屏作为展示入口。
+    </section>
+  </main>
+</body>
+</html>

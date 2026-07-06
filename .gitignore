@@ -1,8 +1,47 @@
+# OS / editor
 .DS_Store
-node_modules/
-dist/
-target/
-*.log
-uploads/
 .idea/
 .vscode/
+*.swp
+*.swo
+
+# Local environment and secrets
+.env
+.env.*
+!.env.example
+!.env.*.example
+
+# Dependencies and local caches
+node_modules/
+.m2/
+.gradle/
+.npm/
+.pnpm-store/
+.yarn/
+.pycache/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Build outputs
+dist/
+build/
+target/
+coverage/
+.nyc_output/
+
+# Runtime data and uploads
+uploads/
+data/
+logs/
+*.log
+*.pid
+*.tmp
+
+# Local assistant artifacts
+.superpowers/
+
+# Local copies
+README_副本.md
+docs/ttt

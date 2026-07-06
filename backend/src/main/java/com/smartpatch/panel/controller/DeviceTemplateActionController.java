@@ -1,0 +1,948 @@
+package com.smartpatch.panel.controller;
+
+import com.smartpatch.panel.config.StorageProperties;
+import java.awt.Graphics2D;
+import java.awt.Rectangle;
+import java.awt.RenderingHints;
+import java.awt.image.BufferedImage;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import com.smartpatch.panel.mapper.DeviceMapper;
+import com.smartpatch.panel.rack.DevicePanelTemplateService;
+import com.smartpatch.panel.rack.DevicePortProvisioningService;
+import com.smartpatch.panel.rack.Rj45PortDetector;
+import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.util.StringUtils;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.server.ResponseStatusException;
+
+import javax.imageio.ImageIO;
+
+@RestController
+@RequestMapping("/api/device-models")
+@RequiredArgsConstructor
+public class DeviceTemplateActionController {
+
+    private static final double PANEL_IMAGE_WIDTH = 2172.0;
+    private static final double PANEL_IMAGE_HEIGHT = 724.0;
+    private static final int RACK_FRONT_WIDTH = 1000;
+    private static final int RACK_FRONT_HEIGHT = 120;
+    private static final String RACK_FRONT_SUFFIX = "-rack-front";
+
+    private final JdbcTemplate jdbcTemplate;
+    private final DeviceMapper deviceMapper;
+    private final DevicePanelTemplateService devicePanelTemplateService;
+    private final DevicePortProvisioningService devicePortProvisioningService;
+    private final StorageProperties storageProperties;
+    private final Rj45PortDetector rj45PortDetector;
+
+    private record PortGeometry(
+        int originalWidth,
+        int originalHeight,
+        double x,
+        double y,
+        double width,
+        double height,
+        double centerXPercent,
+        double centerYPercent,
+        double widthPercent,
+        double heightPercent,
+        double xRatio,
+        double yRatio,
+        double widthRatio,
+        double heightRatio
+    ) {
+    }
+
+    @GetMapping("/{id}/visual-editor")
+    public Map<String, Object> visualEditor(@PathVariable Long id) {
+        Map<String, Object> model = withImageAliases(jdbcTemplate.queryForMap(
+            """
+                select dm.*, db.name as vendor
+                from device_models dm
+                left join device_brands db on db.id = dm.brand_id
+                where dm.id = ?
+                """,
+            id
+        ));
+        return Map.of(
+            "model", model,
+            "ports", jdbcTemplate.queryForList("select * from device_model_ports where model_id = ? order by row_no, port_order, id", id)
+                .stream()
+                .map(this::withOriginalCoordinates)
+                .toList()
+        );
+    }
+
+    @GetMapping("/supported-types")
+    public Map<String, Object> supportedTypes() {
+        return Map.of(
+            "types", java.util.List.of(
+                Map.of("label", "DTU", "value", "DTU", "defaultModelCode", "ws-0", "defaultImage", "/device-panels/dtu.png"),
+                Map.of("label", "配线架", "value", "ELECTRONIC_PATCH_PANEL", "defaultModelCode", "panel-x", "defaultImage", "/device-panels/panel.png"),
+                Map.of("label", "交换机", "value", "SWITCH", "defaultModelCode", "switch-s", "defaultImage", "/device-panels/switch.png")
+            )
+        );
+    }
+
+    private Map<String, Object> withImageAliases(Map<String, Object> model) {
+        Map<String, Object> result = new LinkedHashMap<>(model);
+        Object imageUrl = model.get("panel_image_url");
+        result.put("originalImageUrl", imageUrl);
+        result.put("rackFrontImageUrl", rackFrontImageUrl(string(imageUrl)));
+        result.put("standard_width", RACK_FRONT_WIDTH);
+        result.put("standard_height", RACK_FRONT_HEIGHT);
+        return result;
+    }
+
+    @PostMapping("/templates")
+    public Map<String, Object> createTemplate(@RequestBody Map<String, Object> payload) {
+        Map<String, Object> values = validateTemplatePayload(payload, false);
+        try {
+            Long id = jdbcTemplate.queryForObject(
+                """
+                    insert into device_models(
+                        brand_id, model_code, name, device_category, panel_image_url, port_count,
+                        u_height, panel_layout, system_default, standard_width, standard_height, remark
+                    )
+                    values (?, ?, ?, ?, ?, ?, ?, ?, false, ?, ?, ?)
+                    returning id
+                    """,
+                Long.class,
+                values.get("brand_id"),
+                values.get("model_code"),
+                values.get("name"),
+                values.get("device_category"),
+                values.get("panel_image_url"),
+                values.get("port_count"),
+                values.get("u_height"),
+                values.get("panel_layout"),
+                values.get("standard_width"),
+                values.get("standard_height"),
+                values.get("remark")
+            );
+            return visualEditor(id);
+        } catch (DataIntegrityViolationException ex) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "型号ID已存在，请更换型号ID", ex);
+        }
+    }
+
+    @PutMapping("/templates/{id}")
+    public Map<String, Object> updateTemplate(@PathVariable Long id, @RequestBody Map<String, Object> payload) {
+        Map<String, Object> existing = jdbcTemplate.queryForMap("select * from device_models where id = ?", id);
+        Map<String, Object> merged = new LinkedHashMap<>(existing);
+        merged.putAll(payload);
+        Map<String, Object> values = validateTemplatePayload(merged, Boolean.TRUE.equals(existing.get("system_default")));
+        jdbcTemplate.update(
+            """
+                update device_models
+                set brand_id = ?,
+                    model_code = ?,
+                    name = ?,
+                    device_category = ?,
+                    panel_image_url = ?,
+                    port_count = ?,
+                    u_height = ?,
+                    panel_layout = ?,
+                    standard_width = ?,
+                    standard_height = ?,
+                    remark = ?,
+                    updated_at = now()
+                where id = ?
+                """,
+            values.get("brand_id"),
+            values.get("model_code"),
+            values.get("name"),
+            values.get("device_category"),
+            values.get("panel_image_url"),
+            values.get("port_count"),
+            values.get("u_height"),
+            values.get("panel_layout"),
+            values.get("standard_width"),
+            values.get("standard_height"),
+            values.get("remark"),
+            id
+        );
+        jdbcTemplate.update("update devices set u_height = ?, updated_at = now() where model_id = ?", values.get("u_height"), id);
+        return visualEditor(id);
+    }
+
+    @DeleteMapping("/templates/{id}")
+    public Map<String, Object> deleteTemplate(@PathVariable Long id) {
+        Long count = jdbcTemplate.queryForObject("select count(*) from device_models where id = ? and system_default = true", Long.class, id);
+        if (count != null && count > 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "系统默认设备模板不可删除");
+        }
+        int deleted = jdbcTemplate.update("delete from device_models where id = ?", id);
+        if (deleted == 0) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "设备模板不存在");
+        }
+        return Map.of("deleted", true, "id", id);
+    }
+
+    @PostMapping("/panel-image")
+    public Map<String, Object> uploadPanelImage(
+        @RequestParam String deviceType,
+        @RequestParam String modelCode,
+        @RequestParam("file") MultipartFile file
+    ) throws IOException {
+        String normalizedType = normalizeType(deviceType).toLowerCase(Locale.ROOT).replace("electronic_patch_panel", "panel");
+        String normalizedModelCode = required(modelCode, "型号ID不能为空").toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9_-]", "-");
+        BufferedImage source = ImageIO.read(file.getInputStream());
+        if (source == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "设备样张必须是图片文件");
+        }
+        Path directory = Path.of(storageProperties.getLocalPath(), "device-panels").toAbsolutePath().normalize();
+        Files.createDirectories(directory);
+        String fileName = normalizedType + "-" + normalizedModelCode + ".png";
+        Path target = directory.resolve(fileName).normalize();
+        if (!target.startsWith(directory)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid upload path");
+        }
+        ImageIO.write(source, "png", target.toFile());
+        String rackFrontFileName = rackFrontFileName(fileName);
+        Path rackFrontTarget = directory.resolve(rackFrontFileName).normalize();
+        if (!rackFrontTarget.startsWith(directory)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid rack front upload path");
+        }
+        writeStandardRackFrontImage(source, rackFrontTarget);
+        return Map.of(
+            "url", "/uploads/device-panels/" + fileName,
+            "originalImageUrl", "/uploads/device-panels/" + fileName,
+            "rackFrontImageUrl", "/uploads/device-panels/" + rackFrontFileName,
+            "fileName", fileName,
+            "width", RACK_FRONT_WIDTH,
+            "height", RACK_FRONT_HEIGHT,
+            "originalWidth", source.getWidth(),
+            "originalHeight", source.getHeight()
+        );
+    }
+
+    private void writeStandardRackFrontImage(BufferedImage source, Path target) throws IOException {
+        Rectangle effective = effectiveBounds(source);
+        BufferedImage canvas = new BufferedImage(RACK_FRONT_WIDTH, RACK_FRONT_HEIGHT, BufferedImage.TYPE_INT_ARGB);
+        Graphics2D graphics = canvas.createGraphics();
+        try {
+            graphics.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
+            graphics.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);
+            graphics.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            double scale = Math.min(
+                RACK_FRONT_WIDTH / Math.max(1.0, effective.getWidth()),
+                RACK_FRONT_HEIGHT / Math.max(1.0, effective.getHeight())
+            );
+            int drawWidth = Math.max(1, (int) Math.round(effective.getWidth() * scale));
+            int drawHeight = Math.max(1, (int) Math.round(effective.getHeight() * scale));
+            int x = (RACK_FRONT_WIDTH - drawWidth) / 2;
+            int y = (RACK_FRONT_HEIGHT - drawHeight) / 2;
+            graphics.drawImage(
+                source,
+                x,
+                y,
+                x + drawWidth,
+                y + drawHeight,
+                effective.x,
+                effective.y,
+                effective.x + effective.width,
+                effective.y + effective.height,
+                null
+            );
+        } finally {
+            graphics.dispose();
+        }
+        ImageIO.write(canvas, "png", target.toFile());
+    }
+
+    private Rectangle effectiveBounds(BufferedImage image) {
+        boolean hasTransparency = hasTransparentPixels(image);
+        int background = averageCornerColor(image);
+        int minX = image.getWidth();
+        int minY = image.getHeight();
+        int maxX = -1;
+        int maxY = -1;
+        for (int y = 0; y < image.getHeight(); y++) {
+            for (int x = 0; x < image.getWidth(); x++) {
+                int argb = image.getRGB(x, y);
+                boolean meaningful = hasTransparency
+                    ? ((argb >>> 24) & 0xff) > 16
+                    : colorDistance(argb, background) > 24;
+                if (!meaningful) {
+                    continue;
+                }
+                minX = Math.min(minX, x);
+                minY = Math.min(minY, y);
+                maxX = Math.max(maxX, x);
+                maxY = Math.max(maxY, y);
+            }
+        }
+        if (maxX < minX || maxY < minY) {
+            return new Rectangle(0, 0, image.getWidth(), image.getHeight());
+        }
+        Rectangle bounds = new Rectangle(minX, minY, maxX - minX + 1, maxY - minY + 1);
+        double sourceArea = Math.max(1.0, image.getWidth() * image.getHeight());
+        double boundsArea = bounds.getWidth() * bounds.getHeight();
+        if (boundsArea / sourceArea < 0.40) {
+            return new Rectangle(0, 0, image.getWidth(), image.getHeight());
+        }
+        return bounds;
+    }
+
+    private boolean hasTransparentPixels(BufferedImage image) {
+        if (!image.getColorModel().hasAlpha()) {
+            return false;
+        }
+        int stepX = Math.max(1, image.getWidth() / 80);
+        int stepY = Math.max(1, image.getHeight() / 80);
+        for (int y = 0; y < image.getHeight(); y += stepY) {
+            for (int x = 0; x < image.getWidth(); x += stepX) {
+                if (((image.getRGB(x, y) >>> 24) & 0xff) < 250) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private int averageCornerColor(BufferedImage image) {
+        int[][] points = {
+            {0, 0},
+            {Math.max(0, image.getWidth() - 1), 0},
+            {0, Math.max(0, image.getHeight() - 1)},
+            {Math.max(0, image.getWidth() - 1), Math.max(0, image.getHeight() - 1)}
+        };
+        int r = 0;
+        int g = 0;
+        int b = 0;
+        for (int[] point : points) {
+            int argb = image.getRGB(point[0], point[1]);
+            r += (argb >> 16) & 0xff;
+            g += (argb >> 8) & 0xff;
+            b += argb & 0xff;
+        }
+        return (0xff << 24) | ((r / 4) << 16) | ((g / 4) << 8) | (b / 4);
+    }
+
+    private int colorDistance(int left, int right) {
+        int red = ((left >> 16) & 0xff) - ((right >> 16) & 0xff);
+        int green = ((left >> 8) & 0xff) - ((right >> 8) & 0xff);
+        int blue = (left & 0xff) - (right & 0xff);
+        return Math.abs(red) + Math.abs(green) + Math.abs(blue);
+    }
+
+    private String rackFrontImageUrl(String imageUrl) {
+        if (!StringUtils.hasText(imageUrl) || imageUrl.contains(RACK_FRONT_SUFFIX)) {
+            return imageUrl;
+        }
+        if (imageUrl.startsWith("/device-panels/")) {
+            return imageUrl;
+        }
+        if (imageUrl.startsWith("/uploads/device-panels/")) {
+            String fileName = imageUrl.substring("/uploads/device-panels/".length());
+            return "/uploads/device-panels/" + rackFrontFileName(fileName);
+        }
+        return imageUrl;
+    }
+
+    private String rackFrontFileName(String fileName) {
+        int dot = fileName.lastIndexOf('.');
+        if (dot <= 0) {
+            return fileName + RACK_FRONT_SUFFIX + ".png";
+        }
+        return fileName.substring(0, dot) + RACK_FRONT_SUFFIX + ".png";
+    }
+
+    @PostMapping("/{id}/ports/detect")
+    public Map<String, Object> detectPanelPorts(
+        @PathVariable Long id,
+        @RequestParam(defaultValue = "true") boolean save,
+        @RequestParam("file") MultipartFile file
+    ) throws IOException {
+        BufferedImage source = ImageIO.read(file.getInputStream());
+        if (source == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "设备样张必须是图片文件");
+        }
+        List<Rj45PortDetector.DetectedPort> detections = rj45PortDetector.detect(source);
+        validateDetections(detections, source.getWidth(), source.getHeight());
+        if (save) {
+            saveDetectedPorts(id, detections, source.getWidth(), source.getHeight());
+        }
+        return Map.of(
+            "modelId", id,
+            "saved", save,
+            "detected", detections.size(),
+            "ports", detections.stream().map(this::detectedPortMap).toList()
+        );
+    }
+
+    @PostMapping("/{id}/generate-ports")
+    public Map<String, Object> generatePorts(
+        @PathVariable Long id,
+        @RequestParam(defaultValue = "24") int count,
+        @RequestParam(required = false) String layout
+    ) {
+        Map<String, Object> model = jdbcTemplate.queryForMap("select * from device_models where id = ?", id);
+        String resolvedLayout = devicePanelTemplateService.resolveLayout(
+            layout,
+            String.valueOf(model.getOrDefault("device_category", "")),
+            String.valueOf(model.getOrDefault("name", ""))
+        );
+        var ports = devicePanelTemplateService.generate(resolvedLayout, count);
+        double originalWidth = toDouble(model.get("standard_width"), PANEL_IMAGE_WIDTH);
+        double originalHeight = toDouble(model.get("standard_height"), PANEL_IMAGE_HEIGHT);
+        jdbcTemplate.update("delete from device_model_ports where model_id = ?", id);
+        for (var port : ports) {
+            PortGeometry geometry = geometryFromPercent(port.xPercent(), port.yPercent(), port.widthPercent(), port.heightPercent(), originalWidth, originalHeight);
+            jdbcTemplate.update(
+                """
+                    insert into device_model_ports(
+                        model_id, port_name, port_type, port_order, x_percent, y_percent, row_no, col_no,
+                        width_percent, height_percent, original_width, original_height, x_px, y_px, width_px, height_px,
+                        x_ratio, y_ratio, width_ratio, height_ratio,
+                        indicator_x_percent, indicator_y_percent, indicator_size_percent, visual_role
+                    )
+                    values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PORT')
+                    """,
+                id,
+                port.portName(),
+                port.portType(),
+                port.portOrder(),
+                geometry.centerXPercent(),
+                geometry.centerYPercent(),
+                port.rowNo(),
+                port.colNo(),
+                geometry.widthPercent(),
+                geometry.heightPercent(),
+                geometry.originalWidth(),
+                geometry.originalHeight(),
+                geometry.x(),
+                geometry.y(),
+                geometry.width(),
+                geometry.height(),
+                geometry.xRatio(),
+                geometry.yRatio(),
+                geometry.widthRatio(),
+                geometry.heightRatio(),
+                port.indicatorXPercent(),
+                port.indicatorYPercent(),
+                port.indicatorSizePercent()
+            );
+        }
+        jdbcTemplate.update("update device_models set port_count = ?, panel_layout = ?, updated_at = now() where id = ?", ports.size(), resolvedLayout, id);
+        devicePortProvisioningService.provisionPortsForModel(id);
+        return Map.of("generated", ports.size(), "modelId", id, "layout", resolvedLayout);
+    }
+
+    @PostMapping("/{modelId}/apply-to-device/{deviceId}")
+    public Map<String, Object> applyToDevice(@PathVariable Long modelId, @PathVariable Long deviceId) {
+        jdbcTemplate.update(
+            """
+                update devices
+                set model_id = ?,
+                    u_height = (select u_height from device_models where id = ?),
+                    updated_at = now()
+                where id = ?
+                """,
+            modelId,
+            modelId,
+            deviceId
+        );
+        devicePortProvisioningService.provisionMissingPorts(deviceMapper.selectById(deviceId));
+        return jdbcTemplate.queryForMap("select * from devices where id = ?", deviceId);
+    }
+
+    @PutMapping("/{id}/ports")
+    public Map<String, Object> replacePorts(@PathVariable Long id, @RequestBody Map<String, Object> payload) {
+        @SuppressWarnings("unchecked")
+        var ports = (java.util.List<Map<String, Object>>) payload.getOrDefault("ports", java.util.List.of());
+        jdbcTemplate.update("delete from device_model_ports where model_id = ?", id);
+        int order = 1;
+        for (Map<String, Object> port : ports) {
+            PortGeometry geometry = geometryFromPayload(port);
+            jdbcTemplate.update(
+                """
+                    insert into device_model_ports(
+                        model_id, port_name, port_type, port_order, x_percent, y_percent, row_no, col_no,
+                        width_percent, height_percent, original_width, original_height, x_px, y_px, width_px, height_px,
+                        x_ratio, y_ratio, width_ratio, height_ratio,
+                        indicator_x_percent, indicator_y_percent, indicator_size_percent, visual_role, status
+                    )
+                    values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PORT', 'TEMPLATE')
+                    """,
+                id,
+                String.valueOf(port.getOrDefault("port_name", "P" + order)),
+                String.valueOf(port.getOrDefault("port_type", "RJ45")),
+                toInt(port.get("port_order"), order),
+                geometry.centerXPercent(),
+                geometry.centerYPercent(),
+                toInt(port.get("row_no"), 1),
+                toInt(port.get("col_no"), order),
+                geometry.widthPercent(),
+                geometry.heightPercent(),
+                geometry.originalWidth(),
+                geometry.originalHeight(),
+                geometry.x(),
+                geometry.y(),
+                geometry.width(),
+                geometry.height(),
+                geometry.xRatio(),
+                geometry.yRatio(),
+                geometry.widthRatio(),
+                geometry.heightRatio(),
+                toNullablePercent(port, "indicator_center_x", "indicator_x_percent", geometry.originalWidth()),
+                toNullablePercent(port, "indicator_center_y", "indicator_y_percent", geometry.originalHeight()),
+                toNullableDouble(port.get("indicator_size_percent"))
+            );
+            order++;
+        }
+        int standardWidth = ports.isEmpty() ? (int) PANEL_IMAGE_WIDTH : originalWidth(ports.get(0));
+        int standardHeight = ports.isEmpty() ? (int) PANEL_IMAGE_HEIGHT : originalHeight(ports.get(0));
+        jdbcTemplate.update(
+            "update device_models set port_count = ?, standard_width = ?, standard_height = ?, updated_at = now() where id = ?",
+            ports.size(),
+            standardWidth,
+            standardHeight,
+            id
+        );
+        devicePortProvisioningService.provisionPortsForModel(id);
+        return visualEditor(id);
+    }
+
+    @PostMapping("/{id}/ports/detected")
+    public Map<String, Object> importDetectedPorts(@PathVariable Long id, @RequestBody Map<String, Object> payload) {
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> detections = (List<Map<String, Object>>) payload.getOrDefault("ports", List.of());
+        if (detections.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "识别结果不能为空");
+        }
+        jdbcTemplate.update("delete from device_model_ports where model_id = ?", id);
+        int order = 1;
+        for (Map<String, Object> detection : detections) {
+            String role = string(detection.get("role"));
+            String portName = "aux".equalsIgnoreCase(role)
+                ? "AUX" + order
+                : String.valueOf(detection.getOrDefault("port", order));
+            double width = toDouble(detection.get("width"), 52.0);
+            double height = toDouble(detection.get("height"), 48.0);
+            double centerX = toDouble(detection.get("center_x"), toDouble(detection.get("x"), 0.0) + width / 2);
+            double centerY = toDouble(detection.get("center_y"), toDouble(detection.get("y"), 0.0) + height / 2);
+            double originalWidth = toDouble(detection.get("originalWidth"), toDouble(detection.get("image_width"), PANEL_IMAGE_WIDTH));
+            double originalHeight = toDouble(detection.get("originalHeight"), toDouble(detection.get("image_height"), PANEL_IMAGE_HEIGHT));
+            PortGeometry geometry = geometryFromStartAndSize(
+                toDouble(detection.get("x"), centerX - width / 2),
+                toDouble(detection.get("y"), centerY - height / 2),
+                width,
+                height,
+                originalWidth,
+                originalHeight
+            );
+            jdbcTemplate.update(
+                """
+                    insert into device_model_ports(
+                        model_id, port_name, port_type, port_order, x_percent, y_percent, row_no, col_no,
+                        width_percent, height_percent, original_width, original_height, x_px, y_px, width_px, height_px,
+                        x_ratio, y_ratio, width_ratio, height_ratio, visual_role, status
+                    )
+                    values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PORT', 'TEMPLATE')
+                    """,
+                id,
+                portName,
+                String.valueOf(detection.getOrDefault("type", "RJ45")),
+                order,
+                geometry.centerXPercent(),
+                geometry.centerYPercent(),
+                toInt(detection.get("row"), 1),
+                order,
+                geometry.widthPercent(),
+                geometry.heightPercent(),
+                geometry.originalWidth(),
+                geometry.originalHeight(),
+                geometry.x(),
+                geometry.y(),
+                geometry.width(),
+                geometry.height(),
+                geometry.xRatio(),
+                geometry.yRatio(),
+                geometry.widthRatio(),
+                geometry.heightRatio()
+            );
+            order++;
+        }
+        int standardWidth = detections.isEmpty() ? (int) PANEL_IMAGE_WIDTH : originalWidth(detections.get(0));
+        int standardHeight = detections.isEmpty() ? (int) PANEL_IMAGE_HEIGHT : originalHeight(detections.get(0));
+        jdbcTemplate.update(
+            "update device_models set port_count = ?, standard_width = ?, standard_height = ?, updated_at = now() where id = ?",
+            detections.size(),
+            standardWidth,
+            standardHeight,
+            id
+        );
+        devicePortProvisioningService.provisionPortsForModel(id);
+        return visualEditor(id);
+    }
+
+    private void saveDetectedPorts(Long id, List<Rj45PortDetector.DetectedPort> detections, int originalWidth, int originalHeight) {
+        jdbcTemplate.update("delete from device_model_ports where model_id = ?", id);
+        int order = 1;
+        for (Rj45PortDetector.DetectedPort detection : detections) {
+            PortGeometry geometry = geometryFromStartAndSize(
+                detection.x(),
+                detection.y(),
+                detection.width(),
+                detection.height(),
+                originalWidth,
+                originalHeight
+            );
+            jdbcTemplate.update(
+                """
+                    insert into device_model_ports(
+                        model_id, port_name, port_type, port_order, x_percent, y_percent, row_no, col_no,
+                        width_percent, height_percent, original_width, original_height, x_px, y_px, width_px, height_px,
+                        x_ratio, y_ratio, width_ratio, height_ratio, visual_role, status
+                    )
+                    values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PORT', 'TEMPLATE')
+                    """,
+                id,
+                detection.port(),
+                detection.type(),
+                order,
+                geometry.centerXPercent(),
+                geometry.centerYPercent(),
+                detection.row(),
+                order,
+                geometry.widthPercent(),
+                geometry.heightPercent(),
+                geometry.originalWidth(),
+                geometry.originalHeight(),
+                geometry.x(),
+                geometry.y(),
+                geometry.width(),
+                geometry.height(),
+                geometry.xRatio(),
+                geometry.yRatio(),
+                geometry.widthRatio(),
+                geometry.heightRatio()
+            );
+            order++;
+        }
+        jdbcTemplate.update("update device_models set port_count = ?, updated_at = now() where id = ?", detections.size(), id);
+        jdbcTemplate.update("update device_models set standard_width = ?, standard_height = ?, updated_at = now() where id = ?", originalWidth, originalHeight, id);
+        devicePortProvisioningService.provisionPortsForModel(id);
+    }
+
+    private void validateDetections(List<Rj45PortDetector.DetectedPort> detections, int originalWidth, int originalHeight) {
+        if (detections.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "未识别到端口，请确认样张清晰且为设备正面图");
+        }
+        double maxPortWidth = Math.max(20.0, 180.0 * Math.max(1, originalWidth) / PANEL_IMAGE_WIDTH);
+        double maxPortHeight = Math.max(20.0, 220.0 * Math.max(1, originalHeight) / PANEL_IMAGE_HEIGHT);
+        boolean invalid = detections.stream().anyMatch(detection ->
+            detection.x() < 0
+                || detection.y() < 0
+                || detection.width() <= 0
+                || detection.height() <= 0
+                || detection.x() + detection.width() > originalWidth
+                || detection.y() + detection.height() > originalHeight
+                || detection.width() > maxPortWidth
+                || detection.height() > maxPortHeight
+        );
+        if (invalid) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "端口识别结果异常，请使用清晰的设备正面样张重新识别");
+        }
+    }
+
+    private Map<String, Object> detectedPortMap(Rj45PortDetector.DetectedPort detection) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("port", detection.port());
+        result.put("x", detection.x());
+        result.put("y", detection.y());
+        result.put("width", detection.width());
+        result.put("height", detection.height());
+        result.put("center_x", detection.centerX());
+        result.put("center_y", detection.centerY());
+        result.put("row", detection.row());
+        result.put("role", detection.role());
+        result.put("type", detection.type());
+        result.put("score", detection.score());
+        return result;
+    }
+
+    private Map<String, Object> withOriginalCoordinates(Map<String, Object> row) {
+        Map<String, Object> result = new LinkedHashMap<>(row);
+        int originalWidth = toInt(row.get("original_width"), (int) PANEL_IMAGE_WIDTH);
+        int originalHeight = toInt(row.get("original_height"), (int) PANEL_IMAGE_HEIGHT);
+        Double storedXRatio = toNullableDouble(row.get("x_ratio"));
+        Double storedYRatio = toNullableDouble(row.get("y_ratio"));
+        Double storedWidthRatio = toNullableDouble(row.get("width_ratio"));
+        Double storedHeightRatio = toNullableDouble(row.get("height_ratio"));
+        double width = storedWidthRatio == null
+            ? toDouble(row.get("width_px"), percentToPixel(row.get("width_percent"), 2.4, originalWidth))
+            : storedWidthRatio * originalWidth;
+        double height = storedHeightRatio == null
+            ? toDouble(row.get("height_px"), percentToPixel(row.get("height_percent"), 18.0, originalHeight))
+            : storedHeightRatio * originalHeight;
+        double x = storedXRatio == null
+            ? toDouble(row.get("x_px"), percentToPixel(row.get("x_percent"), 50.0, originalWidth) - width / 2.0)
+            : storedXRatio * originalWidth;
+        double y = storedYRatio == null
+            ? toDouble(row.get("y_px"), percentToPixel(row.get("y_percent"), 50.0, originalHeight) - height / 2.0)
+            : storedYRatio * originalHeight;
+        double centerX = x + width / 2.0;
+        double centerY = y + height / 2.0;
+        result.put("image_width", originalWidth);
+        result.put("image_height", originalHeight);
+        result.put("originalWidth", originalWidth);
+        result.put("originalHeight", originalHeight);
+        result.put("center_x", decimal(centerX));
+        result.put("center_y", decimal(centerY));
+        result.put("width", decimal(width));
+        result.put("height", decimal(height));
+        result.put("x", decimal(x));
+        result.put("y", decimal(y));
+        result.put("xRatio", ratioDecimal(storedXRatio == null ? x / originalWidth : storedXRatio));
+        result.put("yRatio", ratioDecimal(storedYRatio == null ? y / originalHeight : storedYRatio));
+        result.put("widthRatio", ratioDecimal(storedWidthRatio == null ? width / originalWidth : storedWidthRatio));
+        result.put("heightRatio", ratioDecimal(storedHeightRatio == null ? height / originalHeight : storedHeightRatio));
+        if (row.get("indicator_x_percent") != null) {
+            result.put("indicator_center_x", decimal(percentToPixel(row.get("indicator_x_percent"), 0.0, originalWidth)));
+        }
+        if (row.get("indicator_y_percent") != null) {
+            result.put("indicator_center_y", decimal(percentToPixel(row.get("indicator_y_percent"), 0.0, originalHeight)));
+        }
+        removePercentFields(result);
+        return result;
+    }
+
+    private PortGeometry geometryFromPayload(Map<String, Object> row) {
+        double originalWidth = toDouble(row.get("originalWidth"), toDouble(row.get("original_width"), PANEL_IMAGE_WIDTH));
+        double originalHeight = toDouble(row.get("originalHeight"), toDouble(row.get("original_height"), PANEL_IMAGE_HEIGHT));
+        double width = row.get("widthRatio") != null
+            ? toDouble(row.get("widthRatio"), 0.0) * originalWidth
+            : toDouble(row.get("width"), percentToPixel(row.get("width_percent"), 2.4, originalWidth));
+        double height = row.get("heightRatio") != null
+            ? toDouble(row.get("heightRatio"), 0.0) * originalHeight
+            : toDouble(row.get("height"), percentToPixel(row.get("height_percent"), 18.0, originalHeight));
+        double x;
+        if (row.get("xRatio") != null) {
+            x = toDouble(row.get("xRatio"), 0.0) * originalWidth;
+        } else if (row.get("x") != null) {
+            x = toDouble(row.get("x"), 0.0);
+        } else if (row.get("center_x") != null) {
+            x = toDouble(row.get("center_x"), originalWidth / 2.0) - width / 2.0;
+        } else {
+            x = percentToPixel(row.get("x_percent"), 50.0, originalWidth) - width / 2.0;
+        }
+        double y;
+        if (row.get("yRatio") != null) {
+            y = toDouble(row.get("yRatio"), 0.0) * originalHeight;
+        } else if (row.get("y") != null) {
+            y = toDouble(row.get("y"), 0.0);
+        } else if (row.get("center_y") != null) {
+            y = toDouble(row.get("center_y"), originalHeight / 2.0) - height / 2.0;
+        } else {
+            y = percentToPixel(row.get("y_percent"), 50.0, originalHeight) - height / 2.0;
+        }
+        return geometryFromStartAndSize(x, y, width, height, originalWidth, originalHeight);
+    }
+
+    private int originalWidth(Map<String, Object> row) {
+        return Math.max(1, (int) Math.round(toDouble(row.get("originalWidth"), toDouble(row.get("original_width"), PANEL_IMAGE_WIDTH))));
+    }
+
+    private int originalHeight(Map<String, Object> row) {
+        return Math.max(1, (int) Math.round(toDouble(row.get("originalHeight"), toDouble(row.get("original_height"), PANEL_IMAGE_HEIGHT))));
+    }
+
+    private PortGeometry geometryFromPercent(double centerXPercent, double centerYPercent, double widthPercent, double heightPercent, double originalWidth, double originalHeight) {
+        double width = percentToPixel(widthPercent, 2.4, originalWidth);
+        double height = percentToPixel(heightPercent, 18.0, originalHeight);
+        double x = percentToPixel(centerXPercent, 50.0, originalWidth) - width / 2.0;
+        double y = percentToPixel(centerYPercent, 50.0, originalHeight) - height / 2.0;
+        return geometryFromStartAndSize(x, y, width, height, originalWidth, originalHeight);
+    }
+
+    private void removePercentFields(Map<String, Object> row) {
+        row.remove("x_percent");
+        row.remove("y_percent");
+        row.remove("width_percent");
+        row.remove("height_percent");
+        row.remove("indicator_x_percent");
+        row.remove("indicator_y_percent");
+        row.remove("indicator_size_percent");
+    }
+
+    private PortGeometry geometryFromStartAndSize(double x, double y, double width, double height, double originalWidth, double originalHeight) {
+        double safeWidth = Math.max(1.0, width);
+        double safeHeight = Math.max(1.0, height);
+        double safeOriginalWidth = Math.max(1.0, originalWidth);
+        double safeOriginalHeight = Math.max(1.0, originalHeight);
+        double safeX = Math.max(0.0, Math.min(safeOriginalWidth - safeWidth, x));
+        double safeY = Math.max(0.0, Math.min(safeOriginalHeight - safeHeight, y));
+        return new PortGeometry(
+            (int) Math.round(safeOriginalWidth),
+            (int) Math.round(safeOriginalHeight),
+            decimal(safeX),
+            decimal(safeY),
+            decimal(safeWidth),
+            decimal(safeHeight),
+            percent(safeX + safeWidth / 2.0, safeOriginalWidth),
+            percent(safeY + safeHeight / 2.0, safeOriginalHeight),
+            percent(safeWidth, safeOriginalWidth),
+            percent(safeHeight, safeOriginalHeight),
+            ratioDecimal(safeX / safeOriginalWidth),
+            ratioDecimal(safeY / safeOriginalHeight),
+            ratioDecimal(safeWidth / safeOriginalWidth),
+            ratioDecimal(safeHeight / safeOriginalHeight)
+        );
+    }
+
+    private double percentToPixel(Object value, double fallbackPercent, double fullSize) {
+        return toDouble(value, fallbackPercent) * fullSize / 100.0;
+    }
+
+    private double toPercent(Map<String, Object> row, String centerKey, String startKey, String sizeKey, String percentKey, double fullSize, double fallback) {
+        if (row.get(centerKey) != null) {
+            return percent(toDouble(row.get(centerKey), fullSize * fallback / 100.0), fullSize);
+        }
+        if (row.get(startKey) != null) {
+            return percent(toDouble(row.get(startKey), 0.0) + toDouble(row.get(sizeKey), 0.0) / 2.0, fullSize);
+        }
+        return toDouble(row.get(percentKey), fallback);
+    }
+
+    private double toSizePercent(Map<String, Object> row, String sizeKey, String percentKey, double fullSize, double fallback) {
+        return row.get(sizeKey) == null ? toDouble(row.get(percentKey), fallback) : percent(toDouble(row.get(sizeKey), fullSize * fallback / 100.0), fullSize);
+    }
+
+    private Double toNullablePercent(Map<String, Object> row, String originalKey, String percentKey, double fullSize) {
+        if (row.get(originalKey) != null) {
+            return percent(toDouble(row.get(originalKey), 0.0), fullSize);
+        }
+        return toNullableDouble(row.get(percentKey));
+    }
+
+    private double decimal(double value) {
+        return Math.round(value * 100.0) / 100.0;
+    }
+
+    private double ratioDecimal(double value) {
+        return Math.round(Math.max(0.0, Math.min(1.0, value)) * 100000000.0) / 100000000.0;
+    }
+
+    private int toInt(Object value, int fallback) {
+        if (value == null || String.valueOf(value).isBlank()) {
+            return fallback;
+        }
+        return value instanceof Number number ? number.intValue() : Integer.parseInt(String.valueOf(value));
+    }
+
+    private double toDouble(Object value, double fallback) {
+        if (value == null || String.valueOf(value).isBlank()) {
+            return fallback;
+        }
+        return value instanceof Number number ? number.doubleValue() : Double.parseDouble(String.valueOf(value));
+    }
+
+    private Double toNullableDouble(Object value) {
+        if (value == null || String.valueOf(value).isBlank()) {
+            return null;
+        }
+        return value instanceof Number number ? number.doubleValue() : Double.parseDouble(String.valueOf(value));
+    }
+
+    private Map<String, Object> validateTemplatePayload(Map<String, Object> payload, boolean systemDefault) {
+        String modelCode = required(string(payload.get("model_code")), "型号ID不能为空");
+        String name = required(string(payload.get("name")), "设备名称不能为空");
+        String deviceCategory = normalizeType(string(payload.get("device_category")));
+        String panelImageUrl = required(string(payload.get("panel_image_url")), "设备样张不能为空");
+        Object brandId = payload.get("brand_id");
+        if (brandId == null || String.valueOf(brandId).isBlank()) {
+            brandId = resolveBrandId(string(payload.get("vendor")));
+        }
+        Map<String, Object> values = new LinkedHashMap<>();
+        values.put("brand_id", brandId);
+        values.put("model_code", systemDefault ? modelCode : modelCode.trim());
+        values.put("name", name);
+        values.put("device_category", deviceCategory);
+        values.put("panel_image_url", panelImageUrl);
+        values.put("port_count", toInt(payload.get("port_count"), defaultPortCount(deviceCategory)));
+        values.put("u_height", toInt(payload.get("u_height"), 1));
+        values.put("panel_layout", StringUtils.hasText(string(payload.get("panel_layout"))) ? string(payload.get("panel_layout")).trim() : defaultLayout(deviceCategory));
+        values.put("standard_width", Math.max(1, toInt(payload.get("standard_width"), RACK_FRONT_WIDTH)));
+        values.put("standard_height", Math.max(1, toInt(payload.get("standard_height"), RACK_FRONT_HEIGHT)));
+        values.put("remark", string(payload.get("remark")));
+        return values;
+    }
+
+    private Long resolveBrandId(String vendor) {
+        if (!StringUtils.hasText(vendor)) {
+            return null;
+        }
+        String name = vendor.trim();
+        List<Long> existing = jdbcTemplate.queryForList("select id from device_brands where name = ? order by id limit 1", Long.class, name);
+        if (!existing.isEmpty()) {
+            return existing.get(0);
+        }
+        jdbcTemplate.update("insert into device_brands(name, remark) values (?, '设备模板自动创建')", name);
+        return jdbcTemplate.queryForObject("select id from device_brands where name = ? order by id desc limit 1", Long.class, name);
+    }
+
+    private double percent(double value, double denominator) {
+        return Math.round(value * 10000.0 / denominator) / 100.0;
+    }
+
+    private String normalizeType(String value) {
+        String raw = required(value, "设备类型不能为空").trim();
+        if ("配线架".equals(raw) || "PATCH".equalsIgnoreCase(raw) || "PANEL".equalsIgnoreCase(raw)) {
+            return "ELECTRONIC_PATCH_PANEL";
+        }
+        if ("交换机".equals(raw)) {
+            return "SWITCH";
+        }
+        return raw.toUpperCase(Locale.ROOT);
+    }
+
+    private String defaultLayout(String deviceCategory) {
+        return switch (deviceCategory) {
+            case "DTU" -> "DTU_RACK_1U";
+            case "SWITCH" -> "SWITCH_24_4";
+            case "ELECTRONIC_PATCH_PANEL" -> "ELECTRONIC_PATCH_24";
+            default -> "GENERIC";
+        };
+    }
+
+    private int defaultPortCount(String deviceCategory) {
+        return switch (deviceCategory) {
+            case "DTU" -> 4;
+            case "SWITCH" -> 28;
+            case "ELECTRONIC_PATCH_PANEL" -> 24;
+            default -> 24;
+        };
+    }
+
+    private String required(String value, String message) {
+        if (!StringUtils.hasText(value)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, message);
+        }
+        return value.trim();
+    }
+
+    private String string(Object value) {
+        return value == null ? "" : String.valueOf(value);
+    }
+}

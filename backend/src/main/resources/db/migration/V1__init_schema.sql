@@ -136,22 +136,49 @@ insert into buildings(code, name, address, remark)
 values ('B001', '一号楼', '园区北侧', '默认示例楼栋');
 
 insert into floors(building_id, name, floor_no, remark)
-values (1, '一层', 1, '默认示例楼层');
+select id, '一层', 1, '默认示例楼层'
+from buildings
+where code = 'B001';
 
 insert into rooms(floor_id, code, name, room_type, remark)
-values (1, '101', '弱电间 101', 'MDF', '默认示例房间');
+select id, '101', '弱电间 101', 'MDF', '默认示例房间'
+from floors
+where name = '一层'
+order by id
+limit 1;
 
 insert into racks(room_id, code, name, capacity_u, status, remark)
-values (1, 'RACK-001', '核心机柜', 42, 'ACTIVE', '默认 42U 机柜');
+select id, 'RACK-001', '核心机柜', 42, 'ACTIVE', '默认 42U 机柜'
+from rooms
+where code = '101'
+order by id
+limit 1;
 
 insert into devices(rack_id, name, device_type, vendor, model, ip_address, start_u, u_height, status)
-values (1, '核心交换机', 'Switch', 'Demo', 'S5700', '192.168.1.1', 38, 2, 'ACTIVE');
+select id, '核心交换机', 'Switch', 'Demo', 'S5700', '192.168.1.1', 38, 2, 'ACTIVE'
+from racks
+where code = 'RACK-001'
+order by id
+limit 1;
 
 insert into ports(device_id, name, port_type, speed, status)
-values (1, 'GE0/0/1', 'RJ45', '1G', 'USED');
+select id, 'GE0/0/1', 'RJ45', '1G', 'USED'
+from devices
+where name = '核心交换机'
+order by id
+limit 1;
 
 insert into info_points(floor_id, room_id, code, name, point_type, x_percent, y_percent, status)
-values (1, 1, 'IP-001', '信息点 001', 'Network', 50.0000, 50.0000, 'ACTIVE');
+select f.id, r.id, 'IP-001', '信息点 001', 'Network', 50.0000, 50.0000, 'ACTIVE'
+from floors f
+join rooms r on r.floor_id = f.id
+where f.name = '一层' and r.code = '101'
+order by f.id, r.id
+limit 1;
 
 insert into links(cable_code, source_type, source_id, source_label, target_type, target_id, target_label, status)
-values ('CABLE-001', 'INFO_POINT', 1, '信息点 001', 'PORT', 1, 'GE0/0/1', 'ACTIVE');
+select 'CABLE-001', 'INFO_POINT', ip.id, '信息点 001', 'PORT', p.id, 'GE0/0/1', 'ACTIVE'
+from info_points ip
+cross join ports p
+where ip.code = 'IP-001' and p.name = 'GE0/0/1'
+limit 1;

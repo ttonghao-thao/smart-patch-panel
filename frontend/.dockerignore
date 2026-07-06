@@ -3,3 +3,16 @@ dist
 .idea
 .vscode
 *.log
+.git
+.gitignore
+.DS_Store
+.npm-cache
+coverage
+*.tmp
+*.tar
+*.tar.gz
+*.zip
+README*
+docs
+src/**/*.test.ts
+src/**/*.spec.ts

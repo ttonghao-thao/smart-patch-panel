@@ -1,0 +1,786 @@
+package com.smartpatch.panel.service;
+
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Pattern;
+import lombok.RequiredArgsConstructor;
+import org.apache.poi.ss.usermodel.Cell;
+import org.apache.poi.ss.usermodel.DataFormatter;
+import org.apache.poi.ss.usermodel.Row;
+import org.apache.poi.ss.usermodel.Sheet;
+import org.apache.poi.ss.usermodel.Workbook;
+import org.apache.poi.ss.usermodel.WorkbookFactory;
+import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
+import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.server.ResponseStatusException;
+
+@Service
+@RequiredArgsConstructor
+public class TemplateExcelImportService {
+
+    public static final List<String> STATIC_LINK_HEADERS = List.of(
+        "楼栋名称", "楼层名称", "房间名称", "房间类型", "交换机ID", "交换机端口ID", "交换机端口名",
+        "楼栋名称", "楼层名称", "房间名称", "房间类型", "配线架ID", "配线架端口",
+        "楼栋名称", "楼层名称", "房间名称", "房间类型", "信息点ID"
+    );
+
+    public static final List<String> INFO_POINT_HEADERS = List.of(
+        "楼栋名称", "楼层名称", "房间名称", "房间类型", "信息点ID", "信息点IP", "信息点MAC",
+        "信息点主机名称", "部门", "联系人", "电话", "类型", "重要程度"
+    );
+
+    private static final Pattern IPV4 = Pattern.compile(
+        "^(25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)(\\.(25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)){3}$"
+    );
+    private static final Pattern MAC = Pattern.compile("^[0-9A-Fa-f]{2}([:-][0-9A-Fa-f]{2}){5}$");
+
+    private final JdbcTemplate jdbcTemplate;
+    private final Map<String, ImportPreview> previews = new ConcurrentHashMap<>();
+
+    public Map<String, Object> validateStaticLinks(MultipartFile file) throws IOException {
+        List<ExcelRow> excelRows = readRows(file, "静态链路信息", STATIC_LINK_HEADERS);
+        List<ImportRow> rows = new ArrayList<>();
+        Map<String, Integer> switchKeys = new LinkedHashMap<>();
+        Map<String, Integer> panelKeys = new LinkedHashMap<>();
+        Map<String, Integer> pointKeys = new LinkedHashMap<>();
+        for (ExcelRow excelRow : excelRows) {
+            List<String> errors = new ArrayList<>();
+            Map<String, String> data = excelRow.data();
+            requireAll(data, STATIC_LINK_HEADERS, errors);
+
+            String switchRoomType = data.get("D 房间类型");
+            String panelRoomType = data.get("K 房间类型");
+            String pointRoomType = data.get("Q 房间类型");
+            if (StringUtils.hasText(switchRoomType) && !"配线间".equals(switchRoomType)) {
+                errors.add("交换机房间类型必须为配线间");
+            }
+            if (StringUtils.hasText(panelRoomType) && !"配线间".equals(panelRoomType)) {
+                errors.add("配线架房间类型必须为配线间");
+            }
+            if (StringUtils.hasText(pointRoomType) && !isRoomType(pointRoomType)) {
+                errors.add("信息点房间类型必须为普通房间或配线间");
+            }
+            if (!StringUtils.hasText(data.get("F 交换机端口ID"))) {
+                errors.add("交换机端口ID不能为空");
+            }
+            if (!StringUtils.hasText(data.get("M 配线架端口"))) {
+                errors.add("配线架端口不能为空");
+            }
+
+            duplicateInFile(switchKeys, data.get("E 交换机ID") + "|" + data.get("F 交换机端口ID"), excelRow.rowIndex(), "同一交换机端口在文件内重复绑定", errors);
+            duplicateInFile(panelKeys, data.get("L 配线架ID") + "|" + data.get("M 配线架端口"), excelRow.rowIndex(), "同一配线架端口在文件内重复绑定", errors);
+            duplicateInFile(pointKeys, data.get("N 楼栋名称") + "|" + data.get("O 楼层名称") + "|" + data.get("P 房间名称") + "|" + data.get("R 信息点ID"), excelRow.rowIndex(), "同一信息点在文件内重复绑定", errors);
+
+            Map<String, Object> refs = new LinkedHashMap<>();
+            if (errors.isEmpty()) {
+                LocationRef switchLocation = resolveLocation(data.get("A 楼栋名称"), data.get("B 楼层名称"), data.get("C 房间名称"), "配线间", "交换机", errors);
+                LocationRef panelLocation = resolveLocation(data.get("H 楼栋名称"), data.get("I 楼层名称"), data.get("J 房间名称"), "配线间", "配线架", errors);
+                LocationRef pointLocation = resolveLocation(data.get("N 楼栋名称"), data.get("O 楼层名称"), data.get("P 房间名称"), pointRoomType, "信息点", errors);
+                DeviceRef switchDevice = switchLocation == null ? null : resolveDevice(switchLocation.roomId(), data.get("E 交换机ID"), "SWITCH", "交换机", errors);
+                DeviceRef panelDevice = panelLocation == null ? null : resolveDevice(panelLocation.roomId(), data.get("L 配线架ID"), "PATCH_PANEL", "配线架", errors);
+                PortRef switchPort = switchDevice == null ? null : resolvePort(switchDevice.deviceId(), data.get("F 交换机端口ID"), data.get("G 交换机端口名"), "交换机端口", errors);
+                PortRef panelPort = panelDevice == null ? null : resolvePort(panelDevice.deviceId(), data.get("M 配线架端口"), data.get("M 配线架端口"), "配线架端口", errors);
+                InfoPointRef infoPoint = pointLocation == null ? null : resolveInfoPoint(pointLocation, data.get("R 信息点ID"), errors);
+                if (switchDevice != null && panelDevice != null && !switchDevice.rackId().equals(panelDevice.rackId())) {
+                    errors.add("交换机端口和配线架端口必须位于同一机柜");
+                }
+                putRef(refs, "switchDeviceId", switchDevice == null ? null : switchDevice.deviceId());
+                putRef(refs, "switchRackId", switchDevice == null ? null : switchDevice.rackId());
+                putRef(refs, "switchPortId", switchPort == null ? null : switchPort.portId());
+                putRef(refs, "panelDeviceId", panelDevice == null ? null : panelDevice.deviceId());
+                putRef(refs, "panelRackId", panelDevice == null ? null : panelDevice.rackId());
+                putRef(refs, "panelPortId", panelPort == null ? null : panelPort.portId());
+                putRef(refs, "infoPointId", infoPoint == null ? null : infoPoint.infoPointId());
+            }
+            rows.add(new ImportRow(excelRow.rowIndex(), errors.isEmpty(), data, errors, refs));
+        }
+        return storePreview("static-links", rows);
+    }
+
+    public byte[] staticLinkTemplate() throws IOException {
+        return templateWorkbook("静态链路信息", STATIC_LINK_HEADERS);
+    }
+
+    public byte[] infoPointTemplate() throws IOException {
+        return templateWorkbook("信息点", INFO_POINT_HEADERS);
+    }
+
+    public Map<String, Object> validateInfoPoints(MultipartFile file) throws IOException {
+        List<ExcelRow> excelRows = readRows(file, "信息点", INFO_POINT_HEADERS);
+        List<ImportRow> rows = new ArrayList<>();
+        Map<String, Integer> keys = new LinkedHashMap<>();
+        for (ExcelRow excelRow : excelRows) {
+            List<String> errors = new ArrayList<>();
+            Map<String, String> data = excelRow.data();
+            require(data, "A 楼栋名称", "楼栋名称不能为空", errors);
+            require(data, "B 楼层名称", "楼层名称不能为空", errors);
+            require(data, "C 房间名称", "房间名称不能为空", errors);
+            require(data, "D 房间类型", "房间类型不能为空", errors);
+            require(data, "E 信息点ID", "信息点ID不能为空", errors);
+            String roomType = data.get("D 房间类型");
+            if (StringUtils.hasText(roomType) && !isRoomType(roomType)) {
+                errors.add("房间类型必须为普通房间或配线间");
+            }
+            String serviceType = data.get("L 类型");
+            if (StringUtils.hasText(serviceType) && normalizeServiceType(serviceType) == null) {
+                errors.add("类型必须为 Data 或 Voice");
+            }
+            String importance = data.get("M 重要程度");
+            if (StringUtils.hasText(importance) && normalizeImportance(importance) == null) {
+                errors.add("重要程度必须为普通、重要、Common 或 Important");
+            }
+            String ip = data.get("F 信息点IP");
+            if (StringUtils.hasText(ip) && !IPV4.matcher(ip).matches()) {
+                errors.add("信息点IP格式不正确");
+            }
+            String mac = data.get("G 信息点MAC");
+            if (StringUtils.hasText(mac) && !MAC.matcher(mac).matches()) {
+                errors.add("信息点MAC格式不正确");
+            }
+            duplicateInFile(keys, data.get("A 楼栋名称") + "|" + data.get("B 楼层名称") + "|" + data.get("C 房间名称") + "|" + data.get("E 信息点ID"), excelRow.rowIndex(), "同一信息点在文件内重复", errors);
+            Map<String, Object> refs = new LinkedHashMap<>();
+            if (errors.isEmpty()) {
+                LocationRef location = resolveLocation(data.get("A 楼栋名称"), data.get("B 楼层名称"), data.get("C 房间名称"), roomType, "信息点", errors);
+                putRef(refs, "floorId", location == null ? null : location.floorId());
+                putRef(refs, "roomId", location == null ? null : location.roomId());
+            }
+            rows.add(new ImportRow(excelRow.rowIndex(), errors.isEmpty(), data, errors, refs));
+        }
+        return storePreview("info-points", rows);
+    }
+
+    @Transactional
+    public Map<String, Object> commitStaticLinks(Map<String, Object> payload) {
+        ImportPreview preview = requirePreview(payload, "static-links");
+        boolean onlyValid = Boolean.parseBoolean(String.valueOf(payload.getOrDefault("onlyValid", "true")));
+        String duplicateStrategy = normalizeDuplicateStrategy(payload.get("duplicateStrategy"));
+        int imported = 0;
+        int failed = 0;
+        List<Map<String, Object>> failures = new ArrayList<>();
+        for (ImportRow row : preview.rows()) {
+            if (!row.valid()) {
+                if (!onlyValid) {
+                    failed++;
+                    failures.add(row.toMap());
+                }
+                continue;
+            }
+            try {
+                importStaticLink(row, duplicateStrategy);
+                imported++;
+            } catch (RuntimeException ex) {
+                failed++;
+                failures.add(row.withError(ex.getMessage()).toMap());
+            }
+        }
+        previews.remove(preview.importId());
+        return commitResponse(preview.rows().size(), imported, failed, failures);
+    }
+
+    @Transactional
+    public Map<String, Object> commitInfoPoints(Map<String, Object> payload) {
+        ImportPreview preview = requirePreview(payload, "info-points");
+        boolean onlyValid = Boolean.parseBoolean(String.valueOf(payload.getOrDefault("onlyValid", "true")));
+        String duplicateStrategy = normalizeDuplicateStrategy(payload.get("duplicateStrategy"));
+        int imported = 0;
+        int failed = 0;
+        List<Map<String, Object>> failures = new ArrayList<>();
+        for (ImportRow row : preview.rows()) {
+            if (!row.valid()) {
+                if (!onlyValid) {
+                    failed++;
+                    failures.add(row.toMap());
+                }
+                continue;
+            }
+            try {
+                importInfoPoint(row, duplicateStrategy);
+                imported++;
+            } catch (RuntimeException ex) {
+                failed++;
+                failures.add(row.withError(ex.getMessage()).toMap());
+            }
+        }
+        previews.remove(preview.importId());
+        return commitResponse(preview.rows().size(), imported, failed, failures);
+    }
+
+    private void importInfoPoint(ImportRow row, String duplicateStrategy) {
+        Map<String, String> data = row.data();
+        Long floorId = number(row.refs().get("floorId"));
+        Long roomId = number(row.refs().get("roomId"));
+        String code = data.get("E 信息点ID");
+        String location = String.join("｜", data.get("A 楼栋名称"), data.get("B 楼层名称"), data.get("C 房间名称"));
+        String name = StringUtils.hasText(data.get("H 信息点主机名称")) ? data.get("H 信息点主机名称") : code;
+        List<Long> existing = jdbcTemplate.queryForList(
+            "select id from info_points where floor_id = ? and room_id = ? and code = ? order by id limit 1",
+            Long.class,
+            floorId,
+            roomId,
+            code
+        );
+        if (existing.isEmpty()) {
+            existing = jdbcTemplate.queryForList("select id from info_points where code = ? order by id limit 1", Long.class, code);
+        }
+        Long infoPointId;
+        if (!existing.isEmpty()) {
+            if ("skip".equals(duplicateStrategy)) {
+                return;
+            }
+            if ("error".equals(duplicateStrategy)) {
+                throw new IllegalArgumentException("信息点已存在: " + code);
+            }
+            infoPointId = existing.get(0);
+            jdbcTemplate.update(
+                """
+                    update info_points
+                    set floor_id = ?, room_id = ?, code = ?, name = ?, location = ?,
+                        point_type = ?, importance_level = ?, service_type = ?, status = 'ACTIVE', updated_at = now()
+                    where id = ?
+                    """,
+                floorId,
+                roomId,
+                code,
+                name,
+                location,
+                data.get("L 类型"),
+                normalizeImportanceOrDefault(data.get("M 重要程度")),
+                normalizeServiceTypeOrDefault(data.get("L 类型")),
+                infoPointId
+            );
+        } else {
+            infoPointId = jdbcTemplate.queryForObject(
+                """
+                    insert into info_points(floor_id, room_id, code, name, location, point_type, importance_level, service_type, status)
+                    values (?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE')
+                    returning id
+                    """,
+                Long.class,
+                floorId,
+                roomId,
+                code,
+                name,
+                location,
+                data.get("L 类型"),
+                normalizeImportanceOrDefault(data.get("M 重要程度")),
+                normalizeServiceTypeOrDefault(data.get("L 类型"))
+            );
+        }
+        jdbcTemplate.update(
+            """
+                insert into info_point_profiles(info_point_id, person_name, phone, department, ip_address, mac_address, search_text)
+                values (?, ?, ?, ?, ?, ?, ?)
+                on conflict (info_point_id)
+                do update set person_name = excluded.person_name,
+                              phone = excluded.phone,
+                              department = excluded.department,
+                              ip_address = excluded.ip_address,
+                              mac_address = excluded.mac_address,
+                              search_text = excluded.search_text,
+                              updated_at = now()
+                """,
+            infoPointId,
+            data.get("J 联系人"),
+            data.get("K 电话"),
+            data.get("I 部门"),
+            data.get("F 信息点IP"),
+            data.get("G 信息点MAC"),
+            buildSearchText(code, name, location, data.get("F 信息点IP"), data.get("G 信息点MAC"), data.get("I 部门"), data.get("J 联系人"), data.get("K 电话"))
+        );
+    }
+
+    private void importStaticLink(ImportRow row, String duplicateStrategy) {
+        Map<String, String> data = row.data();
+        Long rackId = number(row.refs().get("switchRackId"));
+        Long switchPortId = number(row.refs().get("switchPortId"));
+        Long panelPortId = number(row.refs().get("panelPortId"));
+        Long infoPointId = number(row.refs().get("infoPointId"));
+        if ("error".equals(duplicateStrategy) && endpointOccupied(rackId, switchPortId, panelPortId, infoPointId)) {
+            throw new IllegalArgumentException("静态链路端点已存在绑定");
+        }
+        if ("skip".equals(duplicateStrategy) && endpointOccupied(rackId, switchPortId, panelPortId, infoPointId)) {
+            return;
+        }
+        deleteStaticLinksForEndpoints(switchPortId, panelPortId, infoPointId);
+        jdbcTemplate.update(
+            """
+                update planned_port_links
+                set status = 'INACTIVE', updated_at = now()
+                where rack_id = ? and status = 'ACTIVE'
+                  and (port_a_id in (?, ?) or port_b_id in (?, ?))
+                """,
+            rackId,
+            switchPortId,
+            panelPortId,
+            switchPortId,
+            panelPortId
+        );
+        String linkCode = "SL-" + sanitize(data.get("E 交换机ID")) + "-" + sanitize(data.get("F 交换机端口ID")) + "-" + sanitize(data.get("L 配线架ID")) + "-" + sanitize(data.get("M 配线架端口")) + "-" + infoPointId;
+        String pointLabel = String.join("｜", data.get("N 楼栋名称"), data.get("O 楼层名称"), data.get("P 房间名称"), data.get("R 信息点ID"));
+        String panelLabel = String.join("｜", data.get("H 楼栋名称"), data.get("I 楼层名称"), data.get("J 房间名称"), data.get("L 配线架ID"), data.get("M 配线架端口"));
+        String switchLabel = String.join("｜", data.get("A 楼栋名称"), data.get("B 楼层名称"), data.get("C 房间名称"), data.get("E 交换机ID"), data.get("F 交换机端口ID"));
+        Long linkId = jdbcTemplate.queryForObject(
+            """
+                insert into static_links(link_code, name, info_point_id, start_label, end_label, status)
+                values (?, ?, ?, ?, ?, 'ACTIVE')
+                returning id
+                """,
+            Long.class,
+            linkCode,
+            data.get("R 信息点ID") + " 静态链路",
+            infoPointId,
+            pointLabel,
+            switchLabel
+        );
+        Long infoNodeId = createStaticNode(linkId, 1, "INFO_POINT", infoPointId, pointLabel);
+        Long panelNodeId = createStaticNode(linkId, 2, "PATCH_PANEL_PORT", panelPortId, panelLabel);
+        Long switchNodeId = createStaticNode(linkId, 3, "SWITCH_PORT", switchPortId, switchLabel);
+        createStaticSegment(linkId, infoNodeId, panelNodeId, linkCode + "-POINT-PANEL");
+        createStaticSegment(linkId, panelNodeId, switchNodeId, linkCode + "-PANEL-SWITCH");
+        jdbcTemplate.update(
+            """
+                insert into planned_port_links(rack_id, port_a_id, port_b_id, link_label, status)
+                values (?, ?, ?, ?, 'ACTIVE')
+                """,
+            rackId,
+            panelPortId,
+            switchPortId,
+            data.get("R 信息点ID") + " 配线链路"
+        );
+    }
+
+    private List<ExcelRow> readRows(MultipartFile file, String sheetName, List<String> headers) throws IOException {
+        String filename = file.getOriginalFilename() == null ? "" : file.getOriginalFilename().toLowerCase(Locale.ROOT);
+        if (!filename.endsWith(".xlsx")) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "只允许上传 xlsx 文件");
+        }
+        DataFormatter formatter = new DataFormatter(Locale.CHINA, false);
+        try (var workbook = WorkbookFactory.create(file.getInputStream())) {
+            Sheet sheet = workbook.getSheet(sheetName);
+            if (sheet == null) {
+                for (int i = 0; i < workbook.getNumberOfSheets(); i++) {
+                    Sheet candidate = workbook.getSheetAt(i);
+                    if (candidate.getSheetName().contains(sheetName)) {
+                        sheet = candidate;
+                        break;
+                    }
+                }
+            }
+            if (sheet == null) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Excel 缺少 Sheet：" + sheetName);
+            }
+            validateHeaders(sheet.getRow(0), formatter, headers);
+            List<ExcelRow> rows = new ArrayList<>();
+            for (int rowIndex = 1; rowIndex <= sheet.getLastRowNum(); rowIndex++) {
+                Row row = sheet.getRow(rowIndex);
+                if (row == null) {
+                    continue;
+                }
+                Map<String, String> values = new LinkedHashMap<>();
+                boolean hasText = false;
+                for (int column = 0; column < headers.size(); column++) {
+                    String value = text(row.getCell(column), formatter);
+                    hasText = hasText || StringUtils.hasText(value);
+                    String key = columnLabel(column) + " " + headers.get(column);
+                    values.put(key, value);
+                    values.putIfAbsent(headers.get(column), value);
+                }
+                if (hasText) {
+                    rows.add(new ExcelRow(rowIndex + 1, values));
+                }
+            }
+            return rows;
+        }
+    }
+
+    private byte[] templateWorkbook(String sheetName, List<String> headers) throws IOException {
+        try (Workbook workbook = new XSSFWorkbook(); var output = new java.io.ByteArrayOutputStream()) {
+            Sheet sheet = workbook.createSheet(sheetName);
+            Row row = sheet.createRow(0);
+            for (int index = 0; index < headers.size(); index++) {
+                row.createCell(index).setCellValue(headers.get(index));
+                sheet.setColumnWidth(index, 18 * 256);
+            }
+            workbook.write(output);
+            return output.toByteArray();
+        }
+    }
+
+    private void validateHeaders(Row headerRow, DataFormatter formatter, List<String> expected) {
+        if (headerRow == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Excel 表头不能为空");
+        }
+        List<String> actual = new ArrayList<>();
+        for (int i = 0; i < expected.size(); i++) {
+            actual.add(text(headerRow.getCell(i), formatter));
+        }
+        if (!actual.equals(expected)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Excel 表头必须严格匹配模板字段：" + String.join("，", expected));
+        }
+    }
+
+    private String text(Cell cell, DataFormatter formatter) {
+        return cell == null ? "" : formatter.formatCellValue(cell).trim();
+    }
+
+    private void requireAll(Map<String, String> data, List<String> headers, List<String> errors) {
+        for (int i = 0; i < headers.size(); i++) {
+            String key = columnLabel(i) + " " + headers.get(i);
+            require(data, key, headers.get(i) + "不能为空", errors);
+        }
+    }
+
+    private void require(Map<String, String> data, String key, String message, List<String> errors) {
+        if (!StringUtils.hasText(data.get(key))) {
+            errors.add(message);
+        }
+    }
+
+    private LocationRef resolveLocation(String buildingName, String floorName, String roomName, String expectedRoomType, String role, List<String> errors) {
+        List<Map<String, Object>> rows = jdbcTemplate.queryForList(
+            """
+                select f.id as floor_id, r.id as room_id, r.room_type, r.normal_room, r.wiring_room
+                from buildings b
+                join floors f on f.building_id = b.id
+                join rooms r on r.floor_id = f.id
+                where b.name = ? and f.name = ? and (r.name = ? or r.code = ?)
+                order by r.id
+                limit 1
+                """,
+            buildingName,
+            floorName,
+            roomName,
+            roomName
+        );
+        if (rows.isEmpty()) {
+            errors.add(role + "位置不存在：" + String.join("｜", buildingName, floorName, roomName));
+            return null;
+        }
+        Map<String, Object> row = rows.get(0);
+        if ("配线间".equals(expectedRoomType) && !roomSupports(row, true)) {
+            errors.add(role + "所在房间必须是配线间：" + roomName);
+        }
+        if ("普通房间".equals(expectedRoomType) && !roomSupports(row, false)) {
+            errors.add(role + "所在房间必须是普通房间：" + roomName);
+        }
+        return new LocationRef(number(row.get("floor_id")), number(row.get("room_id")));
+    }
+
+    private DeviceRef resolveDevice(Long roomId, String deviceIdentifier, String expectedType, String role, List<String> errors) {
+        List<Map<String, Object>> rows = jdbcTemplate.queryForList(
+            """
+                select d.id as device_id, d.rack_id, d.device_type
+                from devices d
+                join racks r on r.id = d.rack_id
+                where r.room_id = ?
+                  and (cast(d.id as text) = ? or d.asset_no = ? or d.name = ? or d.device_alias = ?)
+                order by d.id
+                limit 1
+                """,
+            roomId,
+            deviceIdentifier,
+            deviceIdentifier,
+            deviceIdentifier,
+            deviceIdentifier
+        );
+        if (rows.isEmpty()) {
+            errors.add(role + "不存在：" + deviceIdentifier);
+            return null;
+        }
+        Map<String, Object> row = rows.get(0);
+        if (!deviceTypeMatches(String.valueOf(row.get("device_type")), expectedType)) {
+            errors.add(role + "类型不匹配：" + deviceIdentifier);
+        }
+        return new DeviceRef(number(row.get("device_id")), number(row.get("rack_id")));
+    }
+
+    private PortRef resolvePort(Long deviceId, String portId, String portName, String role, List<String> errors) {
+        List<Map<String, Object>> rows = jdbcTemplate.queryForList(
+            """
+                select id, name
+                from ports
+                where device_id = ?
+                  and (cast(id as text) = ? or name = ? or name = ?)
+                order by id
+                limit 1
+                """,
+            deviceId,
+            portId,
+            portId,
+            portName
+        );
+        if (rows.isEmpty()) {
+            errors.add(role + "不存在：" + (StringUtils.hasText(portName) ? portName : portId));
+            return null;
+        }
+        return new PortRef(number(rows.get(0).get("id")), String.valueOf(rows.get(0).get("name")));
+    }
+
+    private InfoPointRef resolveInfoPoint(LocationRef location, String code, List<String> errors) {
+        List<Map<String, Object>> rows = jdbcTemplate.queryForList(
+            "select id from info_points where floor_id = ? and room_id = ? and code = ? order by id limit 1",
+            location.floorId(),
+            location.roomId(),
+            code
+        );
+        if (rows.isEmpty()) {
+            errors.add("信息点不存在，请先导入信息点：" + code);
+            return null;
+        }
+        return new InfoPointRef(number(rows.get(0).get("id")));
+    }
+
+    private void deleteStaticLinksForEndpoints(Long switchPortId, Long panelPortId, Long infoPointId) {
+        jdbcTemplate.update(
+            """
+                delete from static_links
+                where id in (
+                    select static_link_id
+                    from static_link_nodes
+                    where (node_type in ('SWITCH_PORT', 'PATCH_PANEL_PORT', 'IDF_PATCH_PORT', 'SWITCH_PATCH_PORT') and ref_id in (?, ?))
+                       or (node_type = 'INFO_POINT' and ref_id = ?)
+                )
+                """,
+            switchPortId,
+            panelPortId,
+            infoPointId
+        );
+    }
+
+    private boolean endpointOccupied(Long rackId, Long switchPortId, Long panelPortId, Long infoPointId) {
+        Integer planned = jdbcTemplate.queryForObject(
+            """
+                select count(*)
+                from planned_port_links
+                where rack_id = ? and status = 'ACTIVE'
+                  and (port_a_id in (?, ?) or port_b_id in (?, ?))
+                """,
+            Integer.class,
+            rackId,
+            switchPortId,
+            panelPortId,
+            switchPortId,
+            panelPortId
+        );
+        Integer staticLinks = jdbcTemplate.queryForObject(
+            """
+                select count(*)
+                from static_link_nodes
+                where (node_type in ('SWITCH_PORT', 'PATCH_PANEL_PORT', 'IDF_PATCH_PORT', 'SWITCH_PATCH_PORT') and ref_id in (?, ?))
+                   or (node_type = 'INFO_POINT' and ref_id = ?)
+                """,
+            Integer.class,
+            switchPortId,
+            panelPortId,
+            infoPointId
+        );
+        return (planned != null && planned > 0) || (staticLinks != null && staticLinks > 0);
+    }
+
+    private Long createStaticNode(Long linkId, int order, String type, Long refId, String label) {
+        return jdbcTemplate.queryForObject(
+            "insert into static_link_nodes(static_link_id, node_order, node_type, ref_id, label) values (?, ?, ?, ?, ?) returning id",
+            Long.class,
+            linkId,
+            order,
+            type,
+            refId,
+            label
+        );
+    }
+
+    private void createStaticSegment(Long linkId, Long fromNodeId, Long toNodeId, String cableCode) {
+        jdbcTemplate.update(
+            "insert into static_link_segments(static_link_id, from_node_id, to_node_id, cable_code, medium, status) values (?, ?, ?, ?, 'copper', 'ACTIVE')",
+            linkId,
+            fromNodeId,
+            toNodeId,
+            cableCode
+        );
+    }
+
+    private Map<String, Object> storePreview(String module, List<ImportRow> rows) {
+        String importId = UUID.randomUUID().toString();
+        ImportPreview preview = new ImportPreview(importId, module, rows);
+        previews.put(importId, preview);
+        return preview.toMap();
+    }
+
+    private ImportPreview requirePreview(Map<String, Object> payload, String module) {
+        String importId = String.valueOf(payload.getOrDefault("importId", ""));
+        ImportPreview preview = previews.get(importId);
+        if (preview == null || !module.equals(preview.module())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "导入预校验结果不存在或已过期，请重新上传校验");
+        }
+        return preview;
+    }
+
+    private Map<String, Object> commitResponse(int total, int imported, int failed, List<Map<String, Object>> failures) {
+        Map<String, Object> response = new LinkedHashMap<>();
+        response.put("success", failed == 0);
+        response.put("total", total);
+        response.put("imported", imported);
+        response.put("failed", failed);
+        response.put("failures", failures);
+        return response;
+    }
+
+    private String normalizeDuplicateStrategy(Object value) {
+        String strategy = value == null ? "overwrite" : String.valueOf(value).trim().toLowerCase(Locale.ROOT);
+        if (List.of("overwrite", "skip", "error").contains(strategy)) {
+            return strategy;
+        }
+        return "overwrite";
+    }
+
+    private boolean isRoomType(String value) {
+        return "普通房间".equals(value) || "配线间".equals(value);
+    }
+
+    private String normalizeServiceType(String value) {
+        if (!StringUtils.hasText(value)) {
+            return null;
+        }
+        return switch (value.trim().toUpperCase(Locale.ROOT)) {
+            case "DATA" -> "DATA";
+            case "VOICE" -> "VOICE";
+            default -> null;
+        };
+    }
+
+    private String normalizeServiceTypeOrDefault(String value) {
+        String result = normalizeServiceType(value);
+        return result == null ? "DATA" : result;
+    }
+
+    private String normalizeImportance(String value) {
+        if (!StringUtils.hasText(value)) {
+            return null;
+        }
+        return switch (value.trim().toUpperCase(Locale.ROOT)) {
+            case "普通", "COMMON" -> "NORMAL";
+            case "重要", "IMPORTANT" -> "IMPORTANT";
+            default -> null;
+        };
+    }
+
+    private String normalizeImportanceOrDefault(String value) {
+        String result = normalizeImportance(value);
+        return result == null ? "NORMAL" : result;
+    }
+
+    private boolean roomSupports(Map<String, Object> row, boolean wiring) {
+        Object explicit = row.get(wiring ? "wiring_room" : "normal_room");
+        if (explicit instanceof Boolean bool) {
+            return bool;
+        }
+        String type = String.valueOf(row.getOrDefault("room_type", "")).toUpperCase(Locale.ROOT);
+        if (wiring) {
+            return type.contains("WIRING") || type.contains("MDF") || type.contains("IDF") || type.contains("配线") || type.contains("弱电");
+        }
+        return type.contains("NORMAL") || type.contains("普通") || type.contains("办公室");
+    }
+
+    private boolean deviceTypeMatches(String value, String expectedType) {
+        String type = value == null ? "" : value.toUpperCase(Locale.ROOT);
+        if ("SWITCH".equals(expectedType)) {
+            return type.contains("SWITCH") || type.contains("交换机");
+        }
+        return type.contains("PATCH") || type.contains("PANEL") || type.contains("配线");
+    }
+
+    private void duplicateInFile(Map<String, Integer> seen, String key, int rowIndex, String message, List<String> errors) {
+        if (!StringUtils.hasText(key.replace("|", ""))) {
+            return;
+        }
+        Integer first = seen.putIfAbsent(key, rowIndex);
+        if (first != null) {
+            errors.add(message + "，首次出现在第 " + first + " 行");
+        }
+    }
+
+    private void putRef(Map<String, Object> refs, String key, Object value) {
+        if (value != null) {
+            refs.put(key, value);
+        }
+    }
+
+    private Long number(Object value) {
+        if (value == null || String.valueOf(value).isBlank()) {
+            return null;
+        }
+        return value instanceof Number number ? number.longValue() : Long.parseLong(String.valueOf(value));
+    }
+
+    private String columnLabel(int index) {
+        return String.valueOf((char) ('A' + index));
+    }
+
+    private String sanitize(String value) {
+        return (StringUtils.hasText(value) ? value : "NA").replaceAll("[^A-Za-z0-9_-]", "-");
+    }
+
+    private String buildSearchText(String... values) {
+        return Arrays.stream(values)
+            .filter(StringUtils::hasText)
+            .reduce((left, right) -> left + " " + right)
+            .orElse("");
+    }
+
+    private record ExcelRow(int rowIndex, Map<String, String> data) {
+    }
+
+    private record LocationRef(Long floorId, Long roomId) {
+    }
+
+    private record DeviceRef(Long deviceId, Long rackId) {
+    }
+
+    private record PortRef(Long portId, String name) {
+    }
+
+    private record InfoPointRef(Long infoPointId) {
+    }
+
+    private record ImportPreview(String importId, String module, List<ImportRow> rows) {
+        Map<String, Object> toMap() {
+            int valid = (int) rows.stream().filter(ImportRow::valid).count();
+            Map<String, Object> result = new LinkedHashMap<>();
+            result.put("importId", importId);
+            result.put("total", rows.size());
+            result.put("validCount", valid);
+            result.put("invalidCount", rows.size() - valid);
+            result.put("rows", rows.stream().map(ImportRow::toMap).toList());
+            return result;
+        }
+    }
+
+    private record ImportRow(int rowIndex, boolean valid, Map<String, String> data, List<String> errors, Map<String, Object> refs) {
+        Map<String, Object> toMap() {
+            Map<String, Object> result = new LinkedHashMap<>();
+            result.put("rowIndex", rowIndex);
+            result.put("valid", valid);
+            result.put("data", data);
+            result.put("errors", errors);
+            return result;
+        }
+
+        ImportRow withError(String message) {
+            List<String> nextErrors = new ArrayList<>(errors);
+            nextErrors.add(message);
+            return new ImportRow(rowIndex, false, data, nextErrors, refs);
+        }
+    }
+}

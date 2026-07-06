@@ -2,3 +2,16 @@ target
 .idea
 .vscode
 *.iml
+.git
+.gitignore
+.DS_Store
+logs
+uploads
+*.log
+*.tmp
+*.tar
+*.tar.gz
+*.zip
+README*
+docs
+src/test

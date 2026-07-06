@@ -34,13 +34,53 @@ mybatis-plus:
       id-type: auto
 
 app:
+  security:
+    cors:
+      allowed-origins: ${APP_CORS_ALLOWED_ORIGINS:http://localhost:8088,http://localhost:5173,http://127.0.0.1:5173}
+  bootstrap-admin:
+    enabled: ${APP_BOOTSTRAP_ADMIN_ENABLED:true}
+    username: ${APP_BOOTSTRAP_ADMIN_USERNAME:admin}
+    password: ${APP_BOOTSTRAP_ADMIN_PASSWORD:}
+    password-change-required: ${APP_BOOTSTRAP_ADMIN_PASSWORD_CHANGE_REQUIRED:true}
   jwt:
-    secret: ${JWT_SECRET:smart-patch-panel-secret-key-change-me-2026}
+    secret: ${JWT_SECRET:}
     expiration-ms: ${JWT_EXPIRATION_MS:86400000}
   storage:
     local-path: ${APP_UPLOAD_DIR:./uploads}
+    max-file-size-bytes: ${APP_UPLOAD_MAX_FILE_SIZE_BYTES:20971520}
+    allowed-image-content-types:
+      - image/png
+      - image/jpeg
+      - image/webp
+      - image/gif
+    allowed-image-extensions:
+      - png
+      - jpg
+      - jpeg
+      - webp
+      - gif
   minio:
     endpoint: ${MINIO_ENDPOINT:http://localhost:9000}
-    access-key: ${MINIO_ACCESS_KEY:minioadmin}
-    secret-key: ${MINIO_SECRET_KEY:minioadmin}
+    access-key: ${MINIO_ACCESS_KEY:}
+    secret-key: ${MINIO_SECRET_KEY:}
     bucket: ${MINIO_BUCKET:smart-patch-panel}
+  cad-import:
+    converter-url: ${CAD_CONVERTER_URL:embedded}
+    max-file-size-bytes: ${CAD_IMPORT_MAX_FILE_SIZE_BYTES:52428800}
+    allowed-extensions: ${CAD_IMPORT_ALLOWED_EXTENSIONS:dxf}
+    enable-dwg: ${CAD_IMPORT_ENABLE_DWG:false}
+  mqtt:
+    enabled: ${APP_MQTT_ENABLED:false}
+    broker-uri: ${APP_MQTT_BROKER_URI:tcp://localhost:1883}
+    client-id: ${APP_MQTT_CLIENT_ID:smart-patch-panel-nms}
+    username: ${APP_MQTT_USERNAME:}
+    password: ${APP_MQTT_PASSWORD:}
+    root-topic: ${APP_MQTT_ROOT_TOPIC:线架系统}
+    default-customer-id: ${APP_MQTT_DEFAULT_CUSTOMER_ID:CUST_001}
+    qos: ${APP_MQTT_QOS:1}
+  nms:
+    snmp:
+      enabled: ${APP_NMS_SNMP_ENABLED:false}
+      fixed-delay-ms: ${APP_NMS_SNMP_FIXED_DELAY_MS:120000}
+    correlation:
+      fixed-delay-ms: ${APP_NMS_CORRELATION_FIXED_DELAY_MS:60000}

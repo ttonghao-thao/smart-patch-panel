@@ -1,0 +1,58 @@
+package com.smartpatch.panel.controller;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import lombok.RequiredArgsConstructor;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+@RestController
+@RequestMapping("/api/search")
+@RequiredArgsConstructor
+public class SearchController {
+
+    private final JdbcTemplate jdbcTemplate;
+
+    @GetMapping
+    public Map<String, Object> search(@RequestParam(name = "q", required = false) String q, @RequestParam(name = "keyword", required = false) String keyword) {
+        return global(q == null || q.isBlank() ? keyword : q);
+    }
+
+    @GetMapping("/global")
+    public Map<String, Object> global(@RequestParam String keyword) {
+        if (keyword == null || keyword.isBlank()) {
+            return Map.of("records", List.of());
+        }
+        String like = "%" + keyword + "%";
+        List<Map<String, Object>> results = new ArrayList<>();
+        results.addAll(jdbcTemplate.queryForList(
+            """
+                select 'INFO_POINT' as type, p.id, p.code as code, p.name as label, p.floor_id, p.x_percent, p.y_percent
+                from info_points p
+                left join info_point_profiles profile on profile.info_point_id = p.id
+                where p.code ilike ? or p.name ilike ? or coalesce(profile.search_text, '') ilike ?
+                limit 20
+                """,
+            like,
+            like,
+            like
+        ));
+        results.addAll(jdbcTemplate.queryForList(
+            "select 'DEVICE' as type, id, ip_address as code, name as label, null as floor_id, null as x_percent, null as y_percent from devices where name ilike ? or coalesce(ip_address, '') ilike ? or coalesce(model, '') ilike ? limit 20",
+            like,
+            like,
+            like
+        ));
+        results.addAll(jdbcTemplate.queryForList(
+            "select 'SCAN_RESULT' as type, id, ip_address as code, coalesce(hostname, mac_address) as label, null as floor_id, null as x_percent, null as y_percent from scan_results where coalesce(ip_address, '') ilike ? or coalesce(mac_address, '') ilike ? or coalesce(hostname, '') ilike ? limit 20",
+            like,
+            like,
+            like
+        ));
+        return Map.of("records", results);
+    }
+}

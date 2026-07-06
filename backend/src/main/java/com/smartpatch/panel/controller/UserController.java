@@ -60,6 +60,9 @@ public class UserController {
         if (user.getActive() == null) {
             user.setActive(true);
         }
+        if (user.getPasswordChangeRequired() == null) {
+            user.setPasswordChangeRequired(false);
+        }
         user.setPassword(passwordEncoder.encode(user.getPassword()));
         userMapper.insert(user);
         return user;
@@ -74,6 +77,12 @@ public class UserController {
         }
         if (StringUtils.hasText(request.getName())) {
             existing.setName(request.getName());
+        }
+        if (request.getEmail() != null) {
+            existing.setEmail(request.getEmail());
+        }
+        if (request.getPhone() != null) {
+            existing.setPhone(request.getPhone());
         }
         if (StringUtils.hasText(request.getRole())) {
             existing.setRole(request.getRole());

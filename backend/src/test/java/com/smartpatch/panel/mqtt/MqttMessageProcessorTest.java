@@ -1,0 +1,401 @@
+package com.smartpatch.panel.mqtt;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.contains;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.smartpatch.panel.phase2.AlertService;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.jdbc.core.JdbcTemplate;
+
+class MqttMessageProcessorTest {
+
+    private final JdbcTemplate jdbcTemplate = org.mockito.Mockito.mock(JdbcTemplate.class);
+    private final AlertService alertService = org.mockito.Mockito.mock(AlertService.class);
+    private final ObjectMapper objectMapper = new ObjectMapper();
+    private final MqttMessageProcessor processor = new MqttMessageProcessor(
+        jdbcTemplate,
+        alertService,
+        objectMapper,
+        new MqttTopicRouter("线架系统")
+    );
+
+    @Test
+    void upsertsDtuRegisterAndPanelMappings() {
+        String json = """
+            {
+              "msg_id":"reg_001",
+              "timestamp":1718092800000,
+              "dtu_id":"DTU_001",
+              "type":"REGISTER",
+              "payload":{
+                "firmware_version":"v1.2.3",
+                "hardware_version":"v2.0",
+                "panel_count":2,
+                "network_type":"ethernet",
+                "signal_strength":null,
+                "uptime":3600000,
+                "panels":[
+                  {"panel_id":"PANEL_001","address":1,"position":1},
+                  {"panel_id":"PANEL_002","address":2,"position":2}
+                ]
+              }
+            }
+            """;
+        when(jdbcTemplate.queryForObject("select id from dtu_controllers where customer_id = ? and code = ?", Long.class, "CUST_001", "DTU_001")).thenReturn(7L);
+
+        processor.process("线架系统/CUST_001/dtu/DTU_001/register", json);
+
+        verify(jdbcTemplate).update(eq("""
+            insert into mqtt_messages(topic, msg_id, customer_id, dtu_code, message_type, direction, payload)
+            values (?, ?, ?, ?, ?, 'UPLINK', ?::jsonb)
+            """), eq("线架系统/CUST_001/dtu/DTU_001/register"), eq("reg_001"), eq("CUST_001"), eq("DTU_001"), eq("REGISTER"), any(String.class));
+        verify(jdbcTemplate).update(eq("""
+            insert into dtu_controllers(code, customer_id, name, firmware_version, hardware_version, panel_count, network_type, signal_strength, uptime_ms, online_status, alarm_status, mqtt_connected, last_register_at, heartbeat_time, updated_at)
+            values (?, ?, ?, ?, ?, ?, ?, ?, ?, 'ONLINE', 'NORMAL', true, now(), now(), now())
+            on conflict (customer_id, code) do update set
+                firmware_version = excluded.firmware_version,
+                hardware_version = excluded.hardware_version,
+                panel_count = excluded.panel_count,
+                network_type = excluded.network_type,
+                signal_strength = excluded.signal_strength,
+                uptime_ms = excluded.uptime_ms,
+                online_status = 'ONLINE',
+                alarm_status = 'NORMAL',
+                mqtt_connected = true,
+                last_register_at = now(),
+                heartbeat_time = now(),
+                updated_at = now()
+            """), eq("DTU_001"), eq("CUST_001"), eq("DTU_001"), eq("v1.2.3"), eq("v2.0"), eq(2), eq("ethernet"), eq(null), eq(3600000L));
+        verify(jdbcTemplate).update(contains("insert into dtu_panels"), eq(7L), eq("PANEL_001"), eq(1), eq(1), eq(true), eq(null), eq(null));
+        verify(jdbcTemplate).update(contains("insert into dtu_panels"), eq(7L), eq("PANEL_002"), eq(2), eq(2), eq(true), eq(null), eq(null));
+        verify(jdbcTemplate).update(contains("insert into nms_dtu_rs485_nodes"), eq(null), eq(7L), eq(null), eq("PANEL_001"), eq(null), eq(1), eq(1), eq(true), eq(null), eq(null), eq("ONLINE"));
+        verify(jdbcTemplate).update(contains("insert into nms_dtu_rs485_nodes"), eq(null), eq(7L), eq(null), eq("PANEL_002"), eq(null), eq(2), eq(2), eq(true), eq(null), eq(null), eq("ONLINE"));
+    }
+
+    @Test
+    void convertsAlarmToAlertAndSkipsDuplicateMessages() {
+        String json = """
+            {
+              "msg_id":"alm_001",
+              "timestamp":1718092800000,
+              "dtu_id":"DTU_001",
+              "type":"ALARM",
+              "payload":{
+                "panel_id":"PANEL_001",
+                "port_id":8,
+                "alarm_type":"ILLEGAL_DISCONNECT",
+                "severity":"CRITICAL",
+                "expected_jumper_uid":"32E59506090104E0",
+                "actual_jumper_uid":null,
+                "description":"端口8期望跳线，实际未读到"
+              }
+            }
+            """;
+        when(jdbcTemplate.update(any(String.class), any(Object[].class))).thenThrow(new DuplicateKeyException("duplicate"));
+
+        Map<String, Object> result = processor.process("线架系统/CUST_001/patchpanel/DTU_001/PANEL_001/alarm", json);
+
+        assertThat(result.get("duplicate")).isEqualTo(true);
+    }
+
+    @Test
+    void acceptsLwtStatusWithoutMsgIdAndMarksDtuOffline() {
+        String json = """
+            {
+              "dtu_id":"DTU_001",
+              "type":"STATUS",
+              "payload":{
+                "online":false,
+                "reason":"CONNECTION_LOST"
+              }
+            }
+            """;
+
+        Map<String, Object> result = processor.process("线架系统/CUST_001/dtu/DTU_001/status", json);
+
+        assertThat(result.get("duplicate")).isEqualTo(false);
+        verify(jdbcTemplate).update(eq("""
+            update dtu_controllers
+            set online_status = ?,
+                heartbeat_time = now(),
+                mqtt_connected = ?,
+                rs485_status = ?,
+                panel_online = ?,
+                panel_offline = ?,
+                updated_at = now()
+            where code = ?
+              and customer_id = ?
+            """), eq("OFFLINE"), eq(false), eq(null), eq(null), eq(null), eq("DTU_001"), eq("CUST_001"));
+    }
+
+    @Test
+    void acceptsBroadcastConfigResponseCommand() {
+        String json = """
+            {
+              "msg_id":"rsp_cfg_001",
+              "timestamp":1718092800000,
+              "dtu_id":"DTU_001",
+              "type":"RESPONSE",
+              "payload":{
+                "original_msg_id":"cfg_001",
+                "command":"BROADCAST_CONFIG",
+                "success":true,
+                "result":{"config_version":"2026061701"},
+                "error_code":0,
+                "error_message":null
+              }
+            }
+            """;
+
+        Map<String, Object> result = processor.process("线架系统/CUST_001/dtu/DTU_001/response", json);
+
+        assertThat(result.get("duplicate")).isEqualTo(false);
+        verify(jdbcTemplate).update(eq("""
+            update commands
+            set status = ?,
+                responded_at = now(),
+                finished_at = case when ? then now() else finished_at end,
+                error_code = ?,
+                error_message = ?,
+                result_message = ?,
+                updated_at = now()
+            where mqtt_msg_id = ?
+            """), eq("success"), eq(true), eq(0), eq(null), eq("MQTT command success"), eq("cfg_001"));
+        verify(jdbcTemplate).update("insert into command_logs(command_id, status, message) select id, ?, ? from commands where mqtt_msg_id = ?", "success", "MQTT command success", "cfg_001");
+    }
+
+    @Test
+    void rejectsControlTopicAsInboundMessage() {
+        String json = """
+            {
+              "msg_id":"ctrl_001",
+              "timestamp":1718092800000,
+              "dtu_id":"DTU_001",
+              "type":"CONTROL",
+              "payload":{
+                "command":"QUERY_DTU_STATUS",
+                "target":"dtu",
+                "params":{}
+              }
+            }
+            """;
+
+        assertThatThrownBy(() -> processor.process("线架系统/CUST_001/dtu/DTU_001/control", json))
+            .isInstanceOf(MqttProtocolException.class)
+            .hasMessageContaining("control");
+    }
+
+    @Test
+    void acceptsOtaProgressStatusPayload() {
+        String json = """
+            {
+              "msg_id":"ota_status_001",
+              "timestamp":1718092800000,
+              "dtu_id":"DTU_001",
+              "type":"STATUS",
+              "payload":{
+                "ota_status":"DOWNLOADING",
+                "ota_progress":45,
+                "firmware_version":"v1.2.4"
+              }
+            }
+            """;
+
+        Map<String, Object> result = processor.process("线架系统/CUST_001/dtu/DTU_001/status", json);
+
+        assertThat(result.get("duplicate")).isEqualTo(false);
+        verify(jdbcTemplate).update(eq("""
+            update dtu_controllers
+            set online_status = ?,
+                heartbeat_time = now(),
+                mqtt_connected = ?,
+                rs485_status = ?,
+                panel_online = ?,
+                panel_offline = ?,
+                updated_at = now()
+            where code = ?
+              and customer_id = ?
+            """), eq("ONLINE"), eq(true), eq(null), eq(null), eq(null), eq("DTU_001"), eq("CUST_001"));
+    }
+
+    @Test
+    void rejectsEnvelopeTypeThatDoesNotMatchTopic() {
+        String json = """
+            {
+              "msg_id":"evt_bad_type",
+              "timestamp":1718092800000,
+              "dtu_id":"DTU_001",
+              "type":"STATUS",
+              "payload":{
+                "panel_id":"PANEL_001",
+                "port_id":5,
+                "event_type":"CONNECT",
+                "event_id":"evt_bad_type",
+                "jumper_uid":"32E59506090104E0",
+                "previous_jumper_uid":null
+              }
+            }
+            """;
+
+        assertThatThrownBy(() -> processor.process("线架系统/CUST_001/patchpanel/DTU_001/PANEL_001/event", json))
+            .isInstanceOf(MqttProtocolException.class)
+            .hasMessageContaining("type");
+    }
+
+    @Test
+    void rejectsPatchPanelPayloadThatDoesNotMatchTopicPanelId() {
+        String json = """
+            {
+              "msg_id":"evt_wrong_panel",
+              "timestamp":1718092800000,
+              "dtu_id":"DTU_001",
+              "type":"EVENT",
+              "payload":{
+                "panel_id":"PANEL_002",
+                "port_id":5,
+                "event_type":"CONNECT",
+                "event_id":"evt_wrong_panel",
+                "jumper_uid":"32E59506090104E0",
+                "previous_jumper_uid":null
+              }
+            }
+            """;
+
+        assertThatThrownBy(() -> processor.process("线架系统/CUST_001/patchpanel/DTU_001/PANEL_001/event", json))
+            .isInstanceOf(MqttProtocolException.class)
+            .hasMessageContaining("panel_id");
+    }
+
+    @Test
+    void rejectsInvalidPanelEventType() {
+        String json = """
+            {
+              "msg_id":"evt_bad_event",
+              "timestamp":1718092800000,
+              "dtu_id":"DTU_001",
+              "type":"EVENT",
+              "payload":{
+                "panel_id":"PANEL_001",
+                "port_id":5,
+                "event_type":"NONE",
+                "event_id":"evt_bad_event",
+                "jumper_uid":null,
+                "previous_jumper_uid":null
+              }
+            }
+            """;
+        when(jdbcTemplate.queryForObject("select id from dtu_controllers where customer_id = ? and code = ?", Long.class, "CUST_001", "DTU_001")).thenReturn(7L);
+
+        assertThatThrownBy(() -> processor.process("线架系统/CUST_001/patchpanel/DTU_001/PANEL_001/event", json))
+            .isInstanceOf(MqttProtocolException.class)
+            .hasMessageContaining("event_type");
+    }
+
+    @Test
+    void rejectsUnknownLiteralAsJumperUid() {
+        String json = """
+            {
+              "msg_id":"pst_bad_uid",
+              "timestamp":1718092800000,
+              "dtu_id":"DTU_001",
+              "type":"STATUS",
+              "payload":{
+                "panel_id":"PANEL_001",
+                "position":1,
+                "address":1,
+                "online":true,
+                "last_poll_time":1718092795000,
+                "ports":[
+                  {"port_id":1,"status":"UNKNOWN","jumper_uid":"UNKNOWN"}
+                ]
+              }
+            }
+            """;
+        when(jdbcTemplate.queryForObject("select id from dtu_controllers where customer_id = ? and code = ?", Long.class, "CUST_001", "DTU_001")).thenReturn(7L);
+
+        assertThatThrownBy(() -> processor.process("线架系统/CUST_001/patchpanel/DTU_001/PANEL_001/status", json))
+            .isInstanceOf(MqttProtocolException.class)
+            .hasMessageContaining("jumper_uid");
+    }
+
+    @Test
+    void rejectsConnectEventWithoutJumperUid() {
+        String json = """
+            {
+              "msg_id":"evt_missing_uid",
+              "timestamp":1718092800000,
+              "dtu_id":"DTU_001",
+              "type":"EVENT",
+              "payload":{
+                "panel_id":"PANEL_001",
+                "port_id":5,
+                "event_type":"CONNECT",
+                "event_id":"evt_missing_uid",
+                "jumper_uid":null,
+                "previous_jumper_uid":null
+              }
+            }
+            """;
+
+        assertThatThrownBy(() -> processor.process("线架系统/CUST_001/patchpanel/DTU_001/PANEL_001/event", json))
+            .isInstanceOf(MqttProtocolException.class)
+            .hasMessageContaining("CONNECT");
+    }
+
+    @Test
+    void rejectsAlarmWithoutExpectedJumperUid() {
+        String json = """
+            {
+              "msg_id":"alm_missing_expected",
+              "timestamp":1718092800000,
+              "dtu_id":"DTU_001",
+              "type":"ALARM",
+              "payload":{
+                "panel_id":"PANEL_001",
+                "port_id":8,
+                "alarm_type":"ILLEGAL_DISCONNECT",
+                "severity":"WARNING",
+                "expected_jumper_uid":null,
+                "actual_jumper_uid":null
+              }
+            }
+            """;
+
+        assertThatThrownBy(() -> processor.process("线架系统/CUST_001/patchpanel/DTU_001/PANEL_001/alarm", json))
+            .isInstanceOf(MqttProtocolException.class)
+            .hasMessageContaining("expected_jumper_uid");
+    }
+
+    @Test
+    void rejectsMissingMsgIdOutsideLwtStatus() {
+        String json = """
+            {
+              "timestamp":1718092800000,
+              "dtu_id":"DTU_001",
+              "type":"EVENT",
+              "payload":{
+                "panel_id":"PANEL_001",
+                "port_id":5,
+                "event_type":"CONNECT",
+                "event_id":"evt_missing_msg",
+                "jumper_uid":"32E59506090104E0",
+                "previous_jumper_uid":null
+              }
+            }
+            """;
+
+        assertThatThrownBy(() -> processor.process("线架系统/CUST_001/patchpanel/DTU_001/PANEL_001/event", json))
+            .isInstanceOf(MqttProtocolException.class)
+            .hasMessageContaining("msg_id");
+    }
+}

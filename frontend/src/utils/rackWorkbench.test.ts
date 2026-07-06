@@ -1,0 +1,299 @@
+import { describe, expect, it } from 'vitest';
+import type { PortLink, RackVisualizationSnapshot } from '../types/rackVisualization';
+import rackCanvasSource from '../components/rack/RackCanvas.vue?raw';
+import rackDeviceItemSource from '../components/rack/RackDeviceItem.vue?raw';
+import rackWorkbenchSource from '../components/rack/RackWorkbench.vue?raw';
+import deviceTemplatePanelSource from '../components/rack/DeviceTemplatePanel.vue?raw';
+import linkOverlaySource from '../components/rack/LinkOverlay.vue?raw';
+import devicePortImageSource from '../components/DevicePortImage.vue?raw';
+import deviceTemplatePageSource from '../pages/DeviceTemplatePage.vue?raw';
+import rackPageSource from '../pages/RackPage.vue?raw';
+import appCssSource from '../styles/app.css?raw';
+import {
+  DEFAULT_UNIT_HEIGHT,
+  UNIT_HEIGHT_PRESETS,
+  isRackRangeAvailable,
+  linkVisibleForMode,
+  mapPortStatus,
+  rackDeviceStyle,
+  toRackWorkbenchModel
+} from './rackWorkbench';
+
+const snapshot: RackVisualizationSnapshot = {
+  rack: { id: 1, code: 'RACK-001', name: '核心机柜', capacityU: 42 },
+  devices: [
+    { id: 10, name: '交换机', deviceType: 'SWITCH', startU: 38, uHeight: 2 },
+    { id: 20, name: '配线架', deviceType: 'ELECTRONIC_PATCH_PANEL', startU: 35, uHeight: 1 }
+  ],
+  deviceDetails: [
+    {
+      device: { id: 10, name: '交换机', deviceType: 'SWITCH', startU: 38, uHeight: 2 },
+      ports: [
+        { id: 101, device_id: 10, name: 'GE1', port_type: 'RJ45', link_state: 'CORRECT' },
+        { id: 102, device_id: 10, name: 'GE2', port_type: 'RJ45', link_state: 'ERROR' }
+      ],
+      modelPorts: []
+    },
+    {
+      device: { id: 20, name: '配线架', deviceType: 'ELECTRONIC_PATCH_PANEL', startU: 35, uHeight: 1 },
+      ports: [
+        { id: 201, device_id: 20, name: 'P1', port_type: 'RJ45', link_state: 'IDLE' }
+      ],
+      modelPorts: []
+    }
+  ],
+  plannedLinks: [{ id: 1, rack_id: 1, port_a_id: 101, port_b_id: 201 }],
+  actualLinks: [{ id: 2, rack_id: 1, port_a_id: 102, port_b_id: 201, status: 'ERROR' }],
+  portStatuses: [],
+  alerts: []
+};
+
+describe('rack workbench model', () => {
+  it('places devices from bottom-based U coordinates', () => {
+    expect(rackDeviceStyle({ uStart: 38, uHeight: 2 }, 42, 30)).toEqual({
+      top: 90,
+      height: 60
+    });
+  });
+
+  it('uses 60px as the default 1U height for 500px rack front scaling', () => {
+    expect(UNIT_HEIGHT_PRESETS).toEqual({ compact: 48, normal: 60, large: 72 });
+    expect(DEFAULT_UNIT_HEIGHT).toBe(60);
+    expect(rackDeviceStyle({ uStart: 38, uHeight: 1 }, 42, DEFAULT_UNIT_HEIGHT).height).toBe(60);
+  });
+
+  it('renders rack devices as installed front panels without right-side device labels', () => {
+    expect(rackDeviceItemSource).toContain('rack-device-front-image');
+    expect(rackDeviceItemSource).toContain('rack-device-port-overlay');
+    expect(rackDeviceItemSource).toContain('rack-port-hotspot');
+    expect(rackDeviceItemSource).toContain('rack-device-image-box');
+    expect(rackDeviceItemSource).toContain('object-fit: contain');
+    expect(rackDeviceItemSource).toContain('object-position: left center');
+    expect(rackDeviceItemSource).toContain('left: `${port.xRatio * 100}%`');
+    expect(rackDeviceItemSource).toContain('top: `${port.yRatio * 100}%`');
+    expect(rackDeviceItemSource).toContain('width: `${port.widthRatio * 100}%`');
+    expect(rackDeviceItemSource).toContain('height: `${port.heightRatio * 100}%`');
+    expect(rackDeviceItemSource).toContain('--device-image-height');
+    expect(rackDeviceItemSource).toContain('--device-image-width');
+    expect(rackDeviceItemSource).not.toContain('rack-device-name-badge');
+    expect(rackDeviceItemSource).not.toContain('rack-device-header');
+    expect(rackDeviceItemSource).not.toContain('rack-device-panel');
+    expect(rackDeviceItemSource).not.toContain('rack-device-summary');
+    expect(rackCanvasSource).toContain('rack-frame');
+    expect(rackCanvasSource).toContain('const rackFrameWidth = computed(() => Math.round(unitHeight.value * 1000 / 120))');
+    expect(rackCanvasSource).toContain('width: var(--rack-frame-width)');
+    expect(rackCanvasSource).toContain('--rack-frame-width');
+    expect(rackCanvasSource).toContain('--rack-stage-min-width');
+    expect(rackCanvasSource).toContain('min-width: var(--rack-stage-min-width)');
+    expect(rackCanvasSource).not.toContain('--rack-frame-min-width');
+    expect(rackCanvasSource).toContain('rack-u-label-badge');
+    expect(rackCanvasSource).not.toContain('rack-device-label');
+    expect(rackCanvasSource).not.toContain('availableHeight');
+    expect(deviceTemplatePageSource).not.toContain('object-fit: fill');
+  });
+
+  it('uses a dynamic 2:1 rack workbench layout without stretching device images', () => {
+    expect(rackWorkbenchSource).toContain('grid-template-columns: minmax(560px, 2fr) minmax(360px, 1fr)');
+    expect(rackWorkbenchSource).toContain('height: calc(100vh - 260px)');
+    expect(rackWorkbenchSource).toContain('class="rack-left-panel"');
+    expect(rackWorkbenchSource).toContain('class="rack-right-panel"');
+    expect(rackWorkbenchSource).toContain('min-width: 560px');
+    expect(rackWorkbenchSource).toContain('min-width: 360px');
+    expect(rackWorkbenchSource).toContain('max-width: 800px');
+    expect(rackDeviceItemSource).toContain('const imageHeight = computed(() => props.device.uHeight * props.unitHeight)');
+    expect(rackDeviceItemSource).toContain('const imageWidth = computed(() => imageHeight.value * (frontWidth.value / frontHeight.value))');
+    expect(rackDeviceItemSource).toContain('max-width: 100%');
+    expect(rackDeviceItemSource).toContain('overflow: hidden');
+    expect(rackDeviceItemSource).not.toContain('object-fit: fill');
+  });
+
+  it('uses only U height presets for proportional rack scaling', () => {
+    expect(rackWorkbenchSource).not.toContain('ZoomIn');
+    expect(rackWorkbenchSource).not.toContain('Minus');
+    expect(rackWorkbenchSource).not.toContain('RefreshLeft');
+    expect(rackWorkbenchSource).not.toContain('rackScale');
+    expect(rackWorkbenchSource).not.toContain('zoomIn');
+    expect(rackWorkbenchSource).not.toContain('zoomOut');
+    expect(rackWorkbenchSource).not.toContain('resetZoom');
+    expect(rackWorkbenchSource).toContain('const actualUnitHeight = computed(() => UNIT_HEIGHT_PRESETS[unitHeightPreset.value])');
+  });
+
+  it('keeps the device detail panel port labels small', () => {
+    expect(deviceTemplatePanelSource).toContain('font-size: 10px');
+    expect(deviceTemplatePanelSource).not.toContain('font-size: 28px');
+    expect(deviceTemplatePanelSource).not.toContain('stroke-width: 4px');
+  });
+
+  it('uses template standard front dimensions for rack images instead of legacy port source dimensions', () => {
+    const withLegacyPortGeometry = {
+      ...snapshot,
+      deviceDetails: [{
+        ...snapshot.deviceDetails[0],
+        model: { panel_image_url: '/device-panels/panel.png', standard_width: 1000, standard_height: 120 },
+        ports: [{
+          ...snapshot.deviceDetails[0].ports[0],
+          originalWidth: 2172,
+          originalHeight: 724,
+          image_width: 2172,
+          image_height: 724,
+          xRatio: 0.43,
+          yRatio: 0.2,
+          widthRatio: 0.08,
+          heightRatio: 0.18
+        }]
+      }]
+    } as RackVisualizationSnapshot;
+
+    const rack = toRackWorkbenchModel(withLegacyPortGeometry);
+
+    expect(rack.devices[0].frontImageUrl).toBe('/device-panels/panel.png');
+    expect(rack.devices[0].originalWidth).toBe(1000);
+    expect(rack.devices[0].originalHeight).toBe(120);
+    expect(rack.devices[0].ports[0].xRatio).toBeCloseTo(0.43);
+  });
+
+  it('opens add dialogs from empty rack units but not from U labels', () => {
+    expect(rackCanvasSource).toContain('rack-unit-hit');
+    expect(rackCanvasSource).toContain('@click.stop="emit(\'unitClick\', unit)"');
+    expect(rackCanvasSource).toContain('<div');
+    expect(rackCanvasSource).toContain('class="rack-u-label"');
+    expect(rackCanvasSource).not.toContain('class="rack-u-label" @click');
+    expect(rackCanvasSource).not.toContain('@click.stop="emit(\'unitClick\', unit)"\n      >\n        <span class="rack-u-label-badge"');
+  });
+
+  it('selects installed rack devices on click and opens the edit dialog on double click', () => {
+    expect(rackDeviceItemSource).toContain('@click.stop="emit(\'deviceClick\', device)"');
+    expect(rackDeviceItemSource).toContain('@dblclick.stop="emit(\'deviceEdit\', device)"');
+    expect(rackCanvasSource).toContain('@device-edit="emit(\'deviceEdit\', $event)"');
+    expect(rackWorkbenchSource).toContain('@device-edit="emit(\'deviceEdit\', $event)"');
+    expect(rackPageSource).toContain('function onDeviceClick');
+    expect(rackPageSource).toContain('function onDeviceEdit');
+    expect(rackPageSource).toContain('@device-edit="onDeviceEdit"');
+    expect(rackPageSource).not.toContain('function onDeviceClick(device: SnapshotRackDevice | WorkbenchDevice) {\n  const deviceId = Number(\'sourceId\' in device && device.sourceId ? device.sourceId : device.id);\n  rackStore.selectPort();\n  rackStore.selectDevice(deviceId);\n  openEditDeviceDialog(deviceId);\n}');
+  });
+
+  it('keeps template port editing non-distorted and separate from rack fill rendering', () => {
+    expect(devicePortImageSource).toContain('imageWidth?: number');
+    expect(devicePortImageSource).toContain('imageHeight?: number');
+    expect(devicePortImageSource).toContain('naturalSize');
+    expect(devicePortImageSource).toContain('imageReady');
+    expect(devicePortImageSource).toContain('v-if="imageReady"');
+    expect(devicePortImageSource).toContain(':viewBox="viewBox"');
+    expect(devicePortImageSource).toContain('class="port-editor-preview-card"');
+    expect(devicePortImageSource).toContain('class="port-editor-scroll"');
+    expect(devicePortImageSource).toContain('class="port-image-wrapper"');
+    expect(devicePortImageSource).toContain('class="port-editor-image"');
+    expect(devicePortImageSource).toContain('class="port-overlay"');
+    expect(devicePortImageSource).toContain('width: 1000px');
+    expect(devicePortImageSource).toContain('height: 120px');
+    expect(devicePortImageSource).toContain('padding: 8px');
+    expect(devicePortImageSource).toContain('overflow-x: auto');
+    expect(devicePortImageSource).toContain('overflow-y: hidden');
+    expect(devicePortImageSource).toContain('font-size: 10px');
+    expect(devicePortImageSource).toContain('object-fit: contain');
+    expect(devicePortImageSource).not.toContain('object-fit: fill');
+    expect(devicePortImageSource).not.toContain('viewBox="0 0 2172 724"');
+    expect(devicePortImageSource).not.toContain('min-height: 240px');
+    expect(devicePortImageSource).not.toContain('font-size: 30px');
+    expect(devicePortImageSource).not.toContain('stroke-width: 5');
+    expect(devicePortImageSource).not.toContain('x_percent');
+    expect(devicePortImageSource).not.toContain('width_percent');
+    expect(deviceTemplatePageSource).toContain(':image-width="frontImageWidth"');
+    expect(deviceTemplatePageSource).toContain(':image-height="frontImageHeight"');
+    expect(deviceTemplatePageSource).toContain('@image-load="setPanelImageSize"');
+    expect(deviceTemplatePageSource).toContain('rackFrontImageUrl');
+    expect(deviceTemplatePageSource).toContain('RACK_FRONT_WIDTH = 1000');
+    expect(deviceTemplatePageSource).toContain('RACK_FRONT_HEIGHT = 120');
+    expect(deviceTemplatePageSource).not.toContain('standard_width: 2172');
+    expect(deviceTemplatePageSource).not.toContain('standard_height: 724');
+    expect(deviceTemplatePageSource).not.toContain('x_percent');
+    expect(deviceTemplatePageSource).not.toContain('width_percent');
+    expect(deviceTemplatePageSource).toContain('template-editor-layout--stacked');
+    expect(deviceTemplatePageSource).toContain('class="port-coordinate-table-card"');
+    expect(deviceTemplatePageSource).toContain('class="port-coordinate-table-scroll"');
+    expect(deviceTemplatePageSource).toContain('class="port-coordinate-table"');
+    expect(deviceTemplatePageSource).toContain('max-height="calc(100vh - 360px)"');
+    expect(deviceTemplatePageSource).toContain('min-width="140"');
+    expect(deviceTemplatePageSource).not.toContain('样张统一优化为 2172×724');
+    expect(appCssSource).not.toContain('aspect-ratio: 2172 / 724');
+    expect(appCssSource).not.toContain('.template-panel-editor img');
+  });
+
+  it('keeps rack page U height controlled by the selected device template', () => {
+    expect(rackPageSource).toContain('selectedTemplateUHeight');
+    expect(rackPageSource).toContain('uHeight: selectedTemplateUHeight.value');
+    expect(rackPageSource).toContain('高度来自设备模板');
+    expect(rackPageSource).not.toContain('v-model="switchForm.uHeight"');
+  });
+
+  it('keeps rack links anchored to current port DOM centers', () => {
+    expect(rackDeviceItemSource).toContain('data-rack-port-id');
+    expect(rackCanvasSource).toContain('ResizeObserver');
+    expect(rackCanvasSource).toContain('getBoundingClientRect');
+    expect(rackCanvasSource).toContain(':port-centers="portCenters"');
+    expect(linkOverlaySource).toContain('portCenters');
+    expect(linkOverlaySource).not.toContain('portMeta.xRatio');
+    expect(linkOverlaySource).not.toContain('rackDeviceStyle');
+  });
+
+  it('maps backend port states to workbench colors states', () => {
+    expect(mapPortStatus('IDLE')).toBe('idle');
+    expect(mapPortStatus('CORRECT')).toBe('normal');
+    expect(mapPortStatus('ERROR')).toBe('error');
+    expect(mapPortStatus('UNKNOWN')).toBe('unknown');
+  });
+
+  it('builds data-driven rack devices and port links', () => {
+    const rack = toRackWorkbenchModel(snapshot, '弱电间');
+    expect(rack.devices[0].type).toBe('switch');
+    expect(rack.devices[1].type).toBe('patchPanel');
+    expect(rack.devices[0].ports[0].plannedLinkedTo).toEqual({ deviceId: '20', portId: '201' });
+    expect(rack.devices[0].ports[1].linkedTo).toEqual({ deviceId: '20', portId: '201' });
+  });
+
+  it('keeps template port coordinates as ratios for rack overlays', () => {
+    const withCoordinates = {
+      ...snapshot,
+      deviceDetails: [{
+        ...snapshot.deviceDetails[0],
+        model: { panel_image_url: '/panel.png', standard_width: 2172, standard_height: 724 },
+        ports: [{
+          ...snapshot.deviceDetails[0].ports[0],
+          x: 217.2,
+          y: 72.4,
+          width: 108.6,
+          height: 36.2,
+          image_width: 2172,
+          image_height: 724
+        }]
+      }]
+    } as RackVisualizationSnapshot;
+
+    const rack = toRackWorkbenchModel(withCoordinates);
+    expect(rack.devices[0].frontImageUrl).toBe('/panel.png');
+    expect(rack.devices[0].ports[0].xRatio).toBeCloseTo(0.1);
+    expect(rack.devices[0].ports[0].yRatio).toBeCloseTo(0.1);
+    expect(rack.devices[0].ports[0].widthRatio).toBeCloseTo(0.05);
+    expect(rack.devices[0].ports[0].heightRatio).toBeCloseTo(0.05);
+  });
+
+  it('validates contiguous rack U ranges before saving device placement', () => {
+    const devices = [
+      { id: '10', uStart: 38, uHeight: 2 },
+      { id: '20', uStart: 7, uHeight: 1 }
+    ];
+
+    expect(isRackRangeAvailable(42, devices, 35, 2)).toBe(true);
+    expect(isRackRangeAvailable(42, devices, 39, 1)).toBe(false);
+    expect(isRackRangeAvailable(42, devices, 42, 2)).toBe(false);
+    expect(isRackRangeAvailable(42, devices, 38, 2, '10')).toBe(true);
+  });
+
+  it('defaults link visibility to selected port mode', () => {
+    const link = snapshot.plannedLinks[0] as PortLink;
+    expect(linkVisibleForMode(link, 'selectedPort', '101', undefined, snapshot)).toBe(true);
+    expect(linkVisibleForMode(link, 'selectedPort', '102', undefined, snapshot)).toBe(false);
+    expect(linkVisibleForMode(link, 'selectedDevice', undefined, '10', snapshot)).toBe(true);
+    expect(linkVisibleForMode(link, 'none', '101', '10', snapshot)).toBe(false);
+  });
+});

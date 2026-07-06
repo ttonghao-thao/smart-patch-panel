@@ -1,0 +1,428 @@
+package com.smartpatch.panel.mqtt;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import java.util.Set;
+import java.util.regex.Pattern;
+
+final class MqttProtocolValidator {
+
+    private static final Pattern JUMPER_UID = Pattern.compile("^[0-9A-F]{16}$");
+    private static final Pattern PANEL_UID = Pattern.compile("^[0-9A-F]{24}$");
+
+    private static final Set<String> COMMANDS = Set.of(
+        "SET_PORT_LED",
+        "READ_PANEL_STATUS",
+        "QUERY_JUMPER_STATUS",
+        "QUERY_ENV_SENSOR",
+        "SYNC_PORT_MAPPING",
+        "SYNC_ALL_MAPPING",
+        "QUERY_DTU_STATUS",
+        "OTA_UPGRADE",
+        "REBOOT"
+    );
+    private static final Set<String> RESPONSE_COMMANDS = Set.of(
+        "SET_PORT_LED",
+        "READ_PANEL_STATUS",
+        "QUERY_JUMPER_STATUS",
+        "QUERY_ENV_SENSOR",
+        "SYNC_PORT_MAPPING",
+        "SYNC_ALL_MAPPING",
+        "QUERY_DTU_STATUS",
+        "OTA_UPGRADE",
+        "REBOOT",
+        "BROADCAST_CONFIG"
+    );
+    private static final Set<String> LED_MODES = Set.of("OFF", "BLINK_RED", "BLINK_GREEN", "BLINK_BLUE");
+    private static final Set<String> EVENT_TYPES = Set.of("CONNECT", "DISCONNECT", "MOVE");
+    private static final Set<String> ALARM_TYPES = Set.of("ILLEGAL_CONNECT", "ILLEGAL_DISCONNECT");
+    private static final Set<String> ALARM_SEVERITIES = Set.of("WARNING", "CRITICAL");
+    private static final Set<String> PORT_STATUSES = Set.of("DISCONNECTED", "CONNECTED", "ILLEGAL", "UNKNOWN");
+    private static final Set<String> OTA_STATUSES = Set.of("IDLE", "DOWNLOADING", "VERIFYING", "FLASHING", "SUCCESS", "FAILED");
+    private static final Set<String> CHECKSUM_TYPES = Set.of("MD5", "SHA256");
+    private static final Set<String> NETWORK_TYPES = Set.of("ethernet", "wifi", "4g", "5g");
+    private static final Set<String> NETWORK_STATUSES = Set.of("online", "offline", "weak");
+    private static final Set<String> RS485_STATUSES = Set.of("normal", "error", "busy");
+
+    private MqttProtocolValidator() {
+    }
+
+    static void validateEnvelope(MqttTopic topic, JsonNode root, MqttEnvelope envelope) {
+        boolean lwtStatus = topic.kind() == MqttTopic.Kind.DTU_STATUS
+            && (!hasText(root, "msg_id") || !root.hasNonNull("timestamp"));
+        if (!lwtStatus) {
+            requireText(root, "msg_id");
+            if (!root.hasNonNull("timestamp")) {
+                throw new MqttProtocolException("Missing MQTT field: timestamp");
+            }
+        }
+        String expectedType = expectedType(topic.kind());
+        if (expectedType != null && !expectedType.equals(envelope.type())) {
+            throw new MqttProtocolException("MQTT type " + envelope.type() + " does not match topic kind " + topic.kind() + ", expected " + expectedType);
+        }
+        if (topic.dtuId() != null && !topic.dtuId().equals(envelope.dtuId())) {
+            throw new MqttProtocolException("MQTT dtu_id does not match topic dtu_id");
+        }
+        if (topic.panelId() != null && root.has("payload") && root.get("payload").isObject() && hasText(root.get("payload"), "panel_id")
+            && !topic.panelId().equals(root.get("payload").get("panel_id").asText())) {
+            throw new MqttProtocolException("MQTT panel_id does not match topic panel_id");
+        }
+    }
+
+    static String expectedType(MqttTopic.Kind kind) {
+        return switch (kind) {
+            case DTU_REGISTER -> "REGISTER";
+            case DTU_STATUS, PATCH_PANEL_STATUS, JUMPER_STATUS, ENV_SENSOR -> "STATUS";
+            case DTU_CONTROL -> "CONTROL";
+            case DTU_RESPONSE -> "RESPONSE";
+            case PATCH_PANEL_EVENT -> "EVENT";
+            case PATCH_PANEL_ALARM -> "ALARM";
+            case BROADCAST_DISCOVER -> "DISCOVER";
+            case BROADCAST_CONFIG -> "CONFIG";
+        };
+    }
+
+    static void validateRegisterPayload(JsonNode payload) {
+        requireText(payload, "firmware_version");
+        String networkType = requireText(payload, "network_type");
+        if (!NETWORK_TYPES.contains(networkType)) {
+            throw new MqttProtocolException("Invalid MQTT network_type: " + networkType);
+        }
+        requireInt(payload, "panel_count");
+        requireLong(payload, "uptime");
+        JsonNode panels = requireArray(payload, "panels");
+        if (payload.get("panel_count").asInt() != panels.size()) {
+            throw new MqttProtocolException("MQTT panel_count must match panels length");
+        }
+        for (JsonNode panel : panels) {
+            requireText(panel, "panel_id");
+            requireRange("address", requireInt(panel, "address"), 1, 247);
+            requireRange("position", requireInt(panel, "position"), 1, 128);
+            nullablePanelUid(panel, "panel_uid");
+        }
+    }
+
+    static void validateDtuStatusPayload(JsonNode root, JsonNode payload) {
+        boolean lwtStatus = !hasText(root, "msg_id") || !root.hasNonNull("timestamp");
+        if (lwtStatus) {
+            return;
+        }
+        if (payload != null && payload.hasNonNull("ota_status")) {
+            validateOtaStatusPayload(payload);
+            return;
+        }
+        String networkStatus = requireText(payload, "network_status");
+        if (!NETWORK_STATUSES.contains(networkStatus)) {
+            throw new MqttProtocolException("Invalid MQTT network_status: " + networkStatus);
+        }
+        requireRange("panel_online", requireInt(payload, "panel_online"), 0, 128);
+        requireRange("panel_offline", requireInt(payload, "panel_offline"), 0, 128);
+        requireBoolean(payload, "mqtt_connected");
+        String rs485Status = requireText(payload, "rs485_status");
+        if (!RS485_STATUSES.contains(rs485Status)) {
+            throw new MqttProtocolException("Invalid MQTT rs485_status: " + rs485Status);
+        }
+    }
+
+    static void validatePanelEventPayload(JsonNode payload) {
+        requireText(payload, "panel_id");
+        requirePortId(payload, "port_id");
+        requireText(payload, "event_id");
+        String eventType = requireText(payload, "event_type");
+        validateEventType(eventType);
+        String jumperUid = requiredNullableJumperUid(payload, "jumper_uid");
+        String previousJumperUid = requiredNullableJumperUid(payload, "previous_jumper_uid");
+        switch (eventType) {
+            case "CONNECT" -> {
+                if (jumperUid == null || previousJumperUid != null) {
+                    throw new MqttProtocolException("MQTT CONNECT event requires jumper_uid and null previous_jumper_uid");
+                }
+            }
+            case "DISCONNECT" -> {
+                if (jumperUid != null || previousJumperUid == null) {
+                    throw new MqttProtocolException("MQTT DISCONNECT event requires null jumper_uid and previous_jumper_uid");
+                }
+            }
+            case "MOVE" -> {
+                if (jumperUid == null || previousJumperUid == null || jumperUid.equals(previousJumperUid)) {
+                    throw new MqttProtocolException("MQTT MOVE event requires different jumper_uid and previous_jumper_uid");
+                }
+            }
+            default -> {
+            }
+        }
+    }
+
+    static void validatePanelAlarmPayload(JsonNode payload) {
+        requireText(payload, "panel_id");
+        requirePortId(payload, "port_id");
+        validateAlarmType(requireText(payload, "alarm_type"));
+        String severity = requireText(payload, "severity");
+        if (!ALARM_SEVERITIES.contains(severity)) {
+            throw new MqttProtocolException("Invalid MQTT severity: " + severity);
+        }
+        requiredJumperUid(payload, "expected_jumper_uid");
+        requiredNullableJumperUid(payload, "actual_jumper_uid");
+    }
+
+    static void validatePanelStatusPayload(JsonNode payload) {
+        requireText(payload, "panel_id");
+        requireRange("position", requireInt(payload, "position"), 1, 128);
+        requireRange("address", requireInt(payload, "address"), 1, 247);
+        requireBoolean(payload, "online");
+        requireLong(payload, "last_poll_time");
+        JsonNode ports = requireArray(payload, "ports");
+        for (JsonNode port : ports) {
+            validatePortSnapshot(port);
+        }
+    }
+
+    static void validateJumperStatusPayload(JsonNode payload) {
+        JsonNode panels = requireArray(payload, "panels");
+        for (JsonNode panel : panels) {
+            requireText(panel, "panel_id");
+            requireRange("position", requireInt(panel, "position"), 1, 128);
+            JsonNode ports = requireArray(panel, "ports");
+            for (JsonNode port : ports) {
+                validatePortSnapshot(port);
+            }
+        }
+    }
+
+    static void validateEnvSensorPayload(JsonNode payload) {
+        requireLong(payload, "sensor_update_time");
+    }
+
+    static void validateResponsePayload(JsonNode payload) {
+        requireText(payload, "original_msg_id");
+        validateResponseCommandName(requireText(payload, "command"));
+        requireBoolean(payload, "success");
+        requireField(payload, "result");
+        requireInt(payload, "error_code");
+        requireField(payload, "error_message");
+    }
+
+    static void validateCommand(String command, String target, JsonNode params) {
+        validateCommandName(command);
+        switch (command) {
+            case "SET_PORT_LED" -> {
+                requirePanelTarget(target, command);
+                requirePortId(params, "port_id");
+                String ledMode = requireText(params, "led_mode");
+                if (!LED_MODES.contains(ledMode)) {
+                    throw new MqttProtocolException("Invalid MQTT led_mode: " + ledMode);
+                }
+            }
+            case "READ_PANEL_STATUS" -> {
+                if (target == null || target.isBlank() || "dtu".equals(target)) {
+                    throw new MqttProtocolException("MQTT command READ_PANEL_STATUS target must be panel_id or all");
+                }
+            }
+            case "QUERY_JUMPER_STATUS", "QUERY_ENV_SENSOR", "SYNC_ALL_MAPPING" -> requireExactTarget(target, "all", command);
+            case "QUERY_DTU_STATUS", "REBOOT" -> requireExactTarget(target, "dtu", command);
+            case "OTA_UPGRADE" -> {
+                requireExactTarget(target, "dtu", command);
+                validateOtaUpgradeParams(params);
+            }
+            case "SYNC_PORT_MAPPING" -> {
+                requirePanelTarget(target, command);
+                requirePortId(params, "port_id");
+                requiredNullableJumperUid(params, "jumper_uid");
+            }
+            default -> {
+            }
+        }
+        if ("SYNC_ALL_MAPPING".equals(command)) {
+            JsonNode mappings = requireArray(params, "mappings");
+            for (JsonNode mapping : mappings) {
+                requireText(mapping, "panel_id");
+                requirePortId(mapping, "port_id");
+                requiredNullableJumperUid(mapping, "jumper_uid");
+            }
+        }
+    }
+
+    private static void validateOtaUpgradeParams(JsonNode params) {
+        String firmwareUrl = requireText(params, "firmware_url");
+        if (!firmwareUrl.startsWith("https://") && !firmwareUrl.startsWith("http://")) {
+            throw new MqttProtocolException("Invalid MQTT firmware_url: " + firmwareUrl);
+        }
+        requireText(params, "firmware_version");
+        long fileSize = requireLong(params, "file_size");
+        if (fileSize <= 0) {
+            throw new MqttProtocolException("Invalid MQTT file_size: " + fileSize);
+        }
+        requireText(params, "checksum");
+        String checksumType = requireText(params, "checksum_type");
+        if (!CHECKSUM_TYPES.contains(checksumType)) {
+            throw new MqttProtocolException("Invalid MQTT checksum_type: " + checksumType);
+        }
+        if (params.hasNonNull("force_upgrade") && !params.get("force_upgrade").isBoolean()) {
+            throw new MqttProtocolException("Invalid MQTT force_upgrade");
+        }
+    }
+
+    static String requiredJumperUid(JsonNode node, String field) {
+        String uid = requiredNullableJumperUid(node, field);
+        if (uid == null) {
+            throw new MqttProtocolException("Missing MQTT field: " + field);
+        }
+        return uid;
+    }
+
+    static String requiredNullableJumperUid(JsonNode node, String field) {
+        if (node == null || !node.has(field)) {
+            throw new MqttProtocolException("Missing MQTT field: " + field);
+        }
+        return nullableJumperUid(node, field);
+    }
+
+    static String nullableJumperUid(JsonNode node, String field) {
+        String uid = nullableText(node, field);
+        if (uid == null || "0000000000000000".equals(uid)) {
+            return null;
+        }
+        if ("UNKNOWN".equalsIgnoreCase(uid) || !JUMPER_UID.matcher(uid).matches()) {
+            throw new MqttProtocolException("Invalid MQTT jumper_uid field " + field + ": " + uid);
+        }
+        return uid;
+    }
+
+    static String nullablePanelUid(JsonNode node, String field) {
+        String uid = nullableText(node, field);
+        if (uid == null) {
+            return null;
+        }
+        if (!PANEL_UID.matcher(uid).matches()) {
+            throw new MqttProtocolException("Invalid MQTT panel_uid field " + field + ": " + uid);
+        }
+        return uid;
+    }
+
+    static int requirePortId(JsonNode node, String field) {
+        int portId = requireInt(node, field);
+        if (portId < 1 || portId > 24) {
+            throw new MqttProtocolException("Invalid MQTT port_id: " + portId);
+        }
+        return portId;
+    }
+
+    static String requireText(JsonNode node, String field) {
+        if (!hasText(node, field)) {
+            throw new MqttProtocolException("Missing MQTT field: " + field);
+        }
+        return node.get(field).asText();
+    }
+
+    private static void validatePortSnapshot(JsonNode port) {
+        requirePortId(port, "port_id");
+        String status = requireText(port, "status");
+        validatePortStatus(status);
+        String jumperUid = requiredNullableJumperUid(port, "jumper_uid");
+        if ("UNKNOWN".equals(status) && jumperUid != null) {
+            throw new MqttProtocolException("MQTT UNKNOWN port status must use null jumper_uid");
+        }
+    }
+
+    private static void validateOtaStatusPayload(JsonNode payload) {
+        String otaStatus = requireText(payload, "ota_status");
+        if (!OTA_STATUSES.contains(otaStatus)) {
+            throw new MqttProtocolException("Invalid MQTT ota_status: " + otaStatus);
+        }
+        requireText(payload, "firmware_version");
+        if (payload.hasNonNull("ota_progress")) {
+            int progress = requireInt(payload, "ota_progress");
+            if (progress < 0 || progress > 100) {
+                throw new MqttProtocolException("Invalid MQTT ota_progress: " + progress);
+            }
+        }
+    }
+
+    private static void validateCommandName(String command) {
+        if (!COMMANDS.contains(command)) {
+            throw new MqttProtocolException("Unsupported MQTT command: " + command);
+        }
+    }
+
+    private static void validateResponseCommandName(String command) {
+        if (!RESPONSE_COMMANDS.contains(command)) {
+            throw new MqttProtocolException("Unsupported MQTT response command: " + command);
+        }
+    }
+
+    private static void validateEventType(String eventType) {
+        if (!EVENT_TYPES.contains(eventType)) {
+            throw new MqttProtocolException("Invalid MQTT event_type: " + eventType);
+        }
+    }
+
+    private static void validateAlarmType(String alarmType) {
+        if (!ALARM_TYPES.contains(alarmType)) {
+            throw new MqttProtocolException("Invalid MQTT alarm_type: " + alarmType);
+        }
+    }
+
+    private static void validatePortStatus(String status) {
+        if (!PORT_STATUSES.contains(status)) {
+            throw new MqttProtocolException("Invalid MQTT port status: " + status);
+        }
+    }
+
+    private static void requirePanelTarget(String target, String command) {
+        if (target == null || target.isBlank() || "all".equals(target) || "dtu".equals(target)) {
+            throw new MqttProtocolException("MQTT command " + command + " target must be panel_id");
+        }
+    }
+
+    private static void requireExactTarget(String target, String expected, String command) {
+        if (!expected.equals(target)) {
+            throw new MqttProtocolException("MQTT command " + command + " target must be " + expected);
+        }
+    }
+
+    private static JsonNode requireArray(JsonNode node, String field) {
+        if (node == null || !node.has(field) || !node.get(field).isArray()) {
+            throw new MqttProtocolException("Missing MQTT array field: " + field);
+        }
+        return node.get(field);
+    }
+
+    private static void requireField(JsonNode node, String field) {
+        if (node == null || !node.has(field)) {
+            throw new MqttProtocolException("Missing MQTT field: " + field);
+        }
+    }
+
+    private static int requireInt(JsonNode node, String field) {
+        if (node == null || !node.hasNonNull(field) || !node.get(field).canConvertToInt()) {
+            throw new MqttProtocolException("Missing MQTT field: " + field);
+        }
+        return node.get(field).asInt();
+    }
+
+    private static long requireLong(JsonNode node, String field) {
+        if (node == null || !node.hasNonNull(field) || !node.get(field).canConvertToLong()) {
+            throw new MqttProtocolException("Missing MQTT field: " + field);
+        }
+        return node.get(field).asLong();
+    }
+
+    private static void requireBoolean(JsonNode node, String field) {
+        if (node == null || !node.hasNonNull(field) || !node.get(field).isBoolean()) {
+            throw new MqttProtocolException("Missing MQTT field: " + field);
+        }
+    }
+
+    private static void requireRange(String field, int value, int min, int max) {
+        if (value < min || value > max) {
+            throw new MqttProtocolException("Invalid MQTT " + field + ": " + value);
+        }
+    }
+
+    private static boolean hasText(JsonNode node, String field) {
+        return node != null && node.hasNonNull(field) && !node.get(field).asText().isBlank();
+    }
+
+    private static String nullableText(JsonNode node, String field) {
+        return node != null && node.hasNonNull(field) ? node.get(field).asText() : null;
+    }
+}

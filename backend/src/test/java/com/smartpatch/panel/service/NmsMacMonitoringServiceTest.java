@@ -1,0 +1,54 @@
+package com.smartpatch.panel.service;
+
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.smartpatch.panel.nms.NmsOperationAuditService;
+import com.smartpatch.panel.nms.NmsServiceHealthService;
+import java.util.ArrayList;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.core.JdbcTemplate;
+
+class NmsMacMonitoringServiceTest {
+
+    @Test
+    void analyzeRecentSnapshotsWritesColumnsThatExistInMigration() {
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+        NmsServiceHealthService healthService = mock(NmsServiceHealthService.class);
+        NmsOperationAuditService auditService = mock(NmsOperationAuditService.class);
+        List<String> updateSql = new ArrayList<>();
+        doAnswer(invocation -> {
+            updateSql.add(invocation.getArgument(0));
+            return 0;
+        }).when(jdbcTemplate).update(anyString());
+        doAnswer(invocation -> {
+            updateSql.add(invocation.getArgument(0));
+            return 1;
+        }).when(jdbcTemplate).update(anyString(), any(Object[].class));
+        when(jdbcTemplate.queryForObject(anyString(), eq(Long.class))).thenReturn(12L);
+
+        NmsMacMonitoringService service = new NmsMacMonitoringService(jdbcTemplate, healthService, auditService);
+        service.analyzeRecentSnapshots();
+
+        String analysisInsert = updateSql.stream()
+            .filter(sql -> sql.contains("insert into nms_mac_analysis_runs"))
+            .findFirst()
+            .orElseThrow();
+        assertTrue(analysisInsert.contains("snapshots_scanned"));
+        assertTrue(analysisInsert.contains("events_created"));
+        assertTrue(analysisInsert.contains("alerts_created"));
+        assertFalse(analysisInsert.contains("duration_ms"));
+        assertFalse(analysisInsert.contains("snapshot_count"));
+        assertFalse(analysisInsert.contains("event_count"));
+        assertFalse(analysisInsert.contains("result_json"));
+        verify(healthService).markSuccess(eq("MAC_ANALYZER"), eq("MAC 监控"), any());
+    }
+}

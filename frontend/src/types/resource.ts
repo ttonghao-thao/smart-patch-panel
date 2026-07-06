@@ -13,6 +13,8 @@ export interface CrudField {
   placeholder?: string;
   min?: number;
   options?: SelectOption[];
+  optionsApiPath?: string;
+  optionLabelFields?: string[];
 }
 
 export interface CrudColumn {
@@ -20,6 +22,9 @@ export interface CrudColumn {
   label: string;
   width?: number | string;
   type?: 'boolean' | 'datetime';
+  options?: SelectOption[];
+  lookupApiPath?: string;
+  lookupLabelFields?: string[];
 }
 
 export interface CrudConfig {
@@ -28,6 +33,7 @@ export interface CrudConfig {
   columns: CrudColumn[];
   fields: CrudField[];
   defaults?: Record<string, unknown>;
+  description?: string;
 }
 
 export interface PageResponse<T> {

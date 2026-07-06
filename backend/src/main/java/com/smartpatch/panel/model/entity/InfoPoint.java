@@ -1,6 +1,7 @@
 package com.smartpatch.panel.model.entity;
 
 import com.baomidou.mybatisplus.annotation.TableName;
+import com.baomidou.mybatisplus.annotation.TableField;
 import jakarta.validation.constraints.NotBlank;
 import java.math.BigDecimal;
 import lombok.Data;
@@ -20,10 +21,15 @@ public class InfoPoint extends BaseEntity {
     @NotBlank
     private String code;
 
-    @NotBlank
     private String name;
 
+    private String location;
+
     private String pointType;
+
+    private String importanceLevel;
+
+    private String serviceType;
 
     private BigDecimal xPercent;
 
@@ -32,4 +38,19 @@ public class InfoPoint extends BaseEntity {
     private String status;
 
     private String remark;
+
+    @TableField(exist = false)
+    private String macAddress;
+
+    @TableField(exist = false)
+    private String ipAddress;
+
+    @TableField(exist = false)
+    private String department;
+
+    @TableField(exist = false)
+    private String personName;
+
+    @TableField(exist = false)
+    private String phone;
 }

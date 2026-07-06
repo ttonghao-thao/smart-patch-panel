@@ -1,0 +1,75 @@
+package com.smartpatch.panel.controller;
+
+import com.smartpatch.panel.rack.LinkDiscoveryAdapter;
+import com.smartpatch.panel.rack.MockLinkDiscoveryAdapter;
+import com.smartpatch.panel.rack.PortLinkStatusService;
+import com.smartpatch.panel.rack.PortTopologyService;
+import java.util.List;
+import java.util.Map;
+import lombok.RequiredArgsConstructor;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+@RestController
+@RequestMapping("/api/racks/{rackId}")
+@RequiredArgsConstructor
+public class RackTopologyController {
+
+    private final PortTopologyService topologyService;
+    private final PortLinkStatusService statusService;
+    private final MockLinkDiscoveryAdapter mockAdapter;
+
+    @GetMapping("/planned-links")
+    public List<Map<String, Object>> plannedLinks(@PathVariable Long rackId) {
+        return topologyService.plannedLinks(rackId);
+    }
+
+    @PostMapping("/planned-links")
+    public Map<String, Object> createPlannedLink(
+        @PathVariable Long rackId,
+        @RequestBody Map<String, Object> payload
+    ) {
+        return topologyService.createPlannedLink(
+            rackId,
+            number(payload, "portAId", "port_a_id"),
+            number(payload, "portBId", "port_b_id"),
+            String.valueOf(payload.getOrDefault("label", payload.getOrDefault("link_label", ""))),
+            String.valueOf(payload.getOrDefault("linkType", payload.getOrDefault("link_type", "SWITCH_PATCH")))
+        );
+    }
+
+    @DeleteMapping("/planned-links/{linkId}")
+    public Map<String, Object> deletePlannedLink(@PathVariable Long rackId, @PathVariable Long linkId) {
+        topologyService.deletePlannedLink(rackId, linkId);
+        return Map.of("deleted", true, "id", linkId);
+    }
+
+    @GetMapping("/actual-links")
+    public List<Map<String, Object>> actualLinks(@PathVariable Long rackId) {
+        return topologyService.actualLinks(rackId);
+    }
+
+    @GetMapping("/port-statuses")
+    public Object portStatuses(@PathVariable Long rackId) {
+        return statusService.statusesForRack(rackId);
+    }
+
+    @PostMapping("/demo/events")
+    public Map<String, Object> mockEvent(@PathVariable Long rackId, @RequestBody Map<String, Object> payload) {
+        LinkDiscoveryAdapter.DiscoveryEvent event = mockAdapter.normalize(rackId, payload);
+        return topologyService.applyDiscoveryEvent(event);
+    }
+
+    private Long number(Map<String, Object> payload, String camel, String snake) {
+        Object value = payload.containsKey(camel) ? payload.get(camel) : payload.get(snake);
+        if (value == null || String.valueOf(value).isBlank()) {
+            return null;
+        }
+        return value instanceof Number number ? number.longValue() : Long.parseLong(String.valueOf(value));
+    }
+}

@@ -7,6 +7,7 @@ interface UserProfile {
   name: string;
   role: string;
   active: boolean;
+  passwordChangeRequired?: boolean;
 }
 
 interface LoginResponse {
@@ -44,8 +45,11 @@ export const useAuthStore = defineStore('auth', {
     },
     async fetchMe() {
       const { data } = await http.get<UserProfile>('/auth/me');
-      this.user = data;
-      localStorage.setItem('smart_patch_user', JSON.stringify(data));
+      this.setUser(data);
+    },
+    setUser(user: UserProfile) {
+      this.user = user;
+      localStorage.setItem('smart_patch_user', JSON.stringify(user));
     },
     logout() {
       this.token = '';
