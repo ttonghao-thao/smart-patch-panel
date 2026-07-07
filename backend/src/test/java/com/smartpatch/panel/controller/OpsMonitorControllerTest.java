@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -16,6 +17,7 @@ import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.mockito.ArgumentCaptor;
 
 class OpsMonitorControllerTest {
 
@@ -82,5 +84,22 @@ class OpsMonitorControllerTest {
         verify(commandDispatchService).dispatchDtuCommand(eq(9L), eq("QUERY_ENV_SENSOR"), eq("all"), any(), eq("operator"));
         assertThat(result.get("statusCommand")).isEqualTo(Map.of("commandNo", "CMD-STATUS"));
         assertThat(result.get("envCommand")).isEqualTo(Map.of("commandNo", "CMD-ENV"));
+    }
+
+    @Test
+    void trendBuildsExecutableSqlWithRequiredWhitespace() {
+        controller.trend(9L, "1h");
+
+        ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
+        verify(jdbcTemplate, times(2)).queryForList(sqlCaptor.capture(), eq(9L));
+        String hardwareSql = sqlCaptor.getAllValues().get(0);
+        String environmentSql = sqlCaptor.getAllValues().get(1);
+
+        assertThat(hardwareSql).contains("select date_trunc('minute', sample_time)");
+        assertThat(hardwareSql).contains("now() - interval '1 hour'");
+        assertThat(hardwareSql).contains("interval '1 hour'\ngroup by 1");
+        assertThat(hardwareSql).doesNotContain("selectdate_trunc", "-interval", "'1 hour'group");
+        assertThat(environmentSql).contains("select date_trunc('minute', coalesce(sensor_update_time, created_at))");
+        assertThat(environmentSql).doesNotContain("selectdate_trunc", "-interval", "'1 hour'group");
     }
 }

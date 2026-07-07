@@ -9,9 +9,11 @@
 - 2026-07-07: 新增 DTU 硬件状态指标历史表，DTU 状态报文中的 CPU、内存和硬件温度会写入历史记录。
 - 2026-07-07: 增加 DTU 状态指标和环境传感器记录的 7 天自动老化任务。
 - 2026-07-07: 增加后端和前端测试覆盖综合运维大屏接口、指标入库、菜单路由和 DTU ID 显示约束。
+- 2026-07-07: 修复综合运维大屏趋势接口 SQL 拼接缺少空格导致 PostgreSQL `selectdate_trunc` 语法错误的问题，并增加回归测试。
 
 ## Verified
 
 - `mvn test`
 - `npm test`
 - `npm run build`
+- `mvn -Dtest=OpsMonitorControllerTest test`

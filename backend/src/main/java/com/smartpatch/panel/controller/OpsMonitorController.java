@@ -144,31 +144,29 @@ public class OpsMonitorController {
         RangeSpec spec = RangeSpec.of(range);
         List<Map<String, Object>> hardware = jdbcTemplate.queryForList(
             """
-            select """ + spec.bucketSql() + """
-                   as sample_time,
+            select %s as sample_time,
                    round(avg(cpu_usage)::numeric, 2) as cpu_usage,
                    round(avg(memory_usage)::numeric, 2) as memory_usage,
                    round(avg(hardware_temperature)::numeric, 2) as hardware_temperature
             from dtu_status_metric_readings
             where dtu_id = ?
-              and sample_time >= now() - """ + spec.windowSql() + """
+              and sample_time >= now() - %s
             group by 1
             order by 1 asc
-            """,
+            """.formatted(spec.bucketSql(), spec.windowSql()),
             id
         );
         List<Map<String, Object>> environment = jdbcTemplate.queryForList(
             """
-            select """ + spec.envBucketSql() + """
-                   as sample_time,
+            select %s as sample_time,
                    round(avg(temperature)::numeric, 2) as environment_temperature,
                    round(avg(humidity)::numeric, 2) as humidity
             from dtu_env_readings
             where dtu_id = ?
-              and coalesce(sensor_update_time, created_at) >= now() - """ + spec.windowSql() + """
+              and coalesce(sensor_update_time, created_at) >= now() - %s
             group by 1
             order by 1 asc
-            """,
+            """.formatted(spec.envBucketSql(), spec.windowSql()),
             id
         );
         Map<String, Object> result = ordered();
