@@ -229,6 +229,35 @@ class MqttMessageProcessorTest {
     }
 
     @Test
+    void storesDtuStatusMetricsForOperationsMonitor() {
+        String json = """
+            {
+              "msg_id":"hbt_metric_001",
+              "timestamp":1718092800000,
+              "dtu_id":"DTU_001",
+              "type":"STATUS",
+              "payload":{
+                "cpu_usage":35,
+                "memory_usage":42,
+                "temperature":45.5,
+                "network_status":"online",
+                "panel_online":3,
+                "panel_offline":0,
+                "screen_connected":false,
+                "mqtt_connected":true,
+                "rs485_status":"normal"
+              }
+            }
+            """;
+        when(jdbcTemplate.queryForObject("select id from dtu_controllers where customer_id = ? and code = ?", Long.class, "CUST_001", "DTU_001")).thenReturn(7L);
+
+        Map<String, Object> result = processor.process("线架系统/CUST_001/dtu/DTU_001/status", json);
+
+        assertThat(result.get("duplicate")).isEqualTo(false);
+        verify(jdbcTemplate).update(contains("insert into dtu_status_metric_readings"), eq(7L), eq("CUST_001"), eq(35.0), eq(42.0), eq(45.5), eq("online"), eq(true), eq("normal"), eq(3), eq(0), eq("hbt_metric_001"), eq(1718092800000L));
+    }
+
+    @Test
     void rejectsEnvelopeTypeThatDoesNotMatchTopic() {
         String json = """
             {

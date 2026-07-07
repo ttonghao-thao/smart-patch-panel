@@ -25,6 +25,7 @@ import NmsHealthPage from '../pages/NmsHealthPage.vue';
 import NmsSwitchOpsPage from '../pages/NmsSwitchOpsPage.vue';
 import NmsVctPage from '../pages/NmsVctPage.vue';
 import OperationsScreenPage from '../pages/OperationsScreenPage.vue';
+import OpsMonitorPage from '../pages/OpsMonitorPage.vue';
 import OpticalFiberPage from '../pages/OpticalFiberPage.vue';
 import Phase2OperationPage from '../pages/Phase2OperationPage.vue';
 import RackPage from '../pages/RackPage.vue';
@@ -83,6 +84,7 @@ const router = createRouter({
         { path: 'phase2/static-links', component: StaticLinkTracePage, meta: { title: '静态链接管理' } },
         { path: 'phase2/dynamic-patch', component: DynamicPatchPage, meta: { title: '动态链接 / 智能跳线' } },
         { path: 'system/config', component: SystemConfigPage, meta: { title: '系统配置' } },
+        { path: 'system/ops-monitor', component: OpsMonitorPage, meta: { title: '综合运维大屏' } },
         { path: 'system/mqtt-configs', redirect: '/system/config' },
         { path: 'system/dtus', component: DtuManagePage, meta: { title: 'DTU 管理' } },
         { path: 'phase2/dtus', component: DtuManagePage, meta: { title: 'DTU 管理' } },

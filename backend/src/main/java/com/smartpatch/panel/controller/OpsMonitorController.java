@@ -1,0 +1,231 @@
+package com.smartpatch.panel.controller;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.smartpatch.panel.service.NmsCommandDispatchService;
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import lombok.RequiredArgsConstructor;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+@RestController
+@RequestMapping("/api/ops-monitor")
+@RequiredArgsConstructor
+public class OpsMonitorController {
+
+    private final JdbcTemplate jdbcTemplate;
+    private final NmsCommandDispatchService commandDispatchService;
+    private final ObjectMapper objectMapper;
+
+    @GetMapping("/dtus")
+    public Map<String, Object> dtus() {
+        return Map.of("records", jdbcTemplate.queryForList(
+            """
+            select id,
+                   code,
+                   name,
+                   customer_id,
+                   firmware_version,
+                   hardware_version,
+                   network_type,
+                   signal_strength,
+                   online_status,
+                   heartbeat_time,
+                   panel_count,
+                   panel_online,
+                   panel_offline,
+                   rs485_status
+            from dtu_controllers
+            order by coalesce(heartbeat_time, last_register_at, updated_at, created_at) desc, id desc
+            """
+        ));
+    }
+
+    @GetMapping("/dtus/{id}/snapshot")
+    public Map<String, Object> snapshot(@PathVariable Long id) {
+        Map<String, Object> dtu = jdbcTemplate.queryForMap(
+            """
+            select id,
+                   code,
+                   name,
+                   customer_id,
+                   firmware_version,
+                   hardware_version,
+                   network_type,
+                   signal_strength,
+                   online_status,
+                   heartbeat_time,
+                   panel_count,
+                   panel_online,
+                   panel_offline,
+                   rs485_status,
+                   uptime_ms
+            from dtu_controllers
+            where id = ?
+            """,
+            id
+        );
+        Map<String, Object> status = first(jdbcTemplate.queryForList(
+            """
+            select cpu_usage,
+                   memory_usage,
+                   hardware_temperature,
+                   network_status,
+                   mqtt_connected,
+                   rs485_status,
+                   panel_online,
+                   panel_offline,
+                   sample_time
+            from dtu_status_metric_readings
+            where dtu_id = ?
+            order by sample_time desc
+            limit ?
+            """,
+            id,
+            1
+        ));
+        Map<String, Object> env = first(jdbcTemplate.queryForList(
+            """
+            select temperature as environment_temperature,
+                   humidity,
+                   coalesce(sensor_update_time, created_at) as sample_time
+            from dtu_env_readings
+            where dtu_id = ?
+            order by coalesce(sensor_update_time, created_at) desc
+            limit ?
+            """,
+            id,
+            1
+        ));
+        Map<String, Object> device = ordered();
+        device.put("id", dtu.get("id"));
+        device.put("deviceId", dtu.get("code"));
+        device.put("name", dtu.get("name"));
+        device.put("customerId", dtu.get("customer_id"));
+        device.put("firmwareVersion", dtu.get("firmware_version"));
+        device.put("hardwareVersion", dtu.get("hardware_version"));
+        device.put("networkType", dtu.get("network_type"));
+        device.put("signalStrength", dtu.get("signal_strength"));
+        device.put("onlineStatus", dtu.get("online_status"));
+        device.put("heartbeatTime", iso(dtu.get("heartbeat_time")));
+        device.put("panelCount", dtu.get("panel_count"));
+        device.put("panelOnline", coalesce(status.get("panel_online"), dtu.get("panel_online")));
+        device.put("panelOffline", coalesce(status.get("panel_offline"), dtu.get("panel_offline")));
+        device.put("rs485Status", coalesce(status.get("rs485_status"), dtu.get("rs485_status")));
+        device.put("uptimeMs", dtu.get("uptime_ms"));
+
+        Map<String, Object> latest = ordered();
+        latest.put("cpuUsage", status.get("cpu_usage"));
+        latest.put("memoryUsage", status.get("memory_usage"));
+        latest.put("hardwareTemperature", status.get("hardware_temperature"));
+        latest.put("networkStatus", status.get("network_status"));
+        latest.put("mqttConnected", status.get("mqtt_connected"));
+        latest.put("statusSampleTime", iso(status.get("sample_time")));
+        latest.put("environmentTemperature", env.get("environment_temperature"));
+        latest.put("humidity", env.get("humidity"));
+        latest.put("envSampleTime", iso(env.get("sample_time")));
+
+        Map<String, Object> result = ordered();
+        result.put("device", device);
+        result.put("latest", latest);
+        return result;
+    }
+
+    @GetMapping("/dtus/{id}/trend")
+    public Map<String, Object> trend(@PathVariable Long id, @RequestParam(defaultValue = "1h") String range) {
+        RangeSpec spec = RangeSpec.of(range);
+        List<Map<String, Object>> hardware = jdbcTemplate.queryForList(
+            """
+            select """ + spec.bucketSql() + """
+                   as sample_time,
+                   round(avg(cpu_usage)::numeric, 2) as cpu_usage,
+                   round(avg(memory_usage)::numeric, 2) as memory_usage,
+                   round(avg(hardware_temperature)::numeric, 2) as hardware_temperature
+            from dtu_status_metric_readings
+            where dtu_id = ?
+              and sample_time >= now() - """ + spec.windowSql() + """
+            group by 1
+            order by 1 asc
+            """,
+            id
+        );
+        List<Map<String, Object>> environment = jdbcTemplate.queryForList(
+            """
+            select """ + spec.envBucketSql() + """
+                   as sample_time,
+                   round(avg(temperature)::numeric, 2) as environment_temperature,
+                   round(avg(humidity)::numeric, 2) as humidity
+            from dtu_env_readings
+            where dtu_id = ?
+              and coalesce(sensor_update_time, created_at) >= now() - """ + spec.windowSql() + """
+            group by 1
+            order by 1 asc
+            """,
+            id
+        );
+        Map<String, Object> result = ordered();
+        result.put("range", spec.range());
+        result.put("hardware", hardware);
+        result.put("environment", environment);
+        return result;
+    }
+
+    @PostMapping("/dtus/{id}/refresh")
+    public Map<String, Object> refresh(@PathVariable Long id) {
+        Map<String, Object> statusCommand = commandDispatchService.dispatchDtuCommand(
+            id,
+            "QUERY_DTU_STATUS",
+            "dtu",
+            objectMapper.createObjectNode(),
+            "operator"
+        );
+        Map<String, Object> envCommand = commandDispatchService.dispatchDtuCommand(
+            id,
+            "QUERY_ENV_SENSOR",
+            "all",
+            objectMapper.createObjectNode(),
+            "operator"
+        );
+        return Map.of("statusCommand", statusCommand, "envCommand", envCommand);
+    }
+
+    private Map<String, Object> first(List<Map<String, Object>> rows) {
+        return rows.isEmpty() ? ordered() : rows.get(0);
+    }
+
+    private Map<String, Object> ordered() {
+        return new LinkedHashMap<>();
+    }
+
+    private Object coalesce(Object primary, Object fallback) {
+        return primary == null ? fallback : primary;
+    }
+
+    private String iso(Object value) {
+        if (value instanceof Timestamp timestamp) {
+            return timestamp.toInstant().toString();
+        }
+        if (value instanceof Instant instant) {
+            return instant.toString();
+        }
+        return value == null ? null : String.valueOf(value);
+    }
+
+    private record RangeSpec(String range, String windowSql, String bucketSql, String envBucketSql) {
+        static RangeSpec of(String range) {
+            return switch (range == null ? "" : range) {
+                case "24h" -> new RangeSpec("24h", "interval '24 hours'", "date_trunc('hour', sample_time)", "date_trunc('hour', coalesce(sensor_update_time, created_at))");
+                case "7d" -> new RangeSpec("7d", "interval '7 days'", "date_trunc('day', sample_time)", "date_trunc('day', coalesce(sensor_update_time, created_at))");
+                default -> new RangeSpec("1h", "interval '1 hour'", "date_trunc('minute', sample_time)", "date_trunc('minute', coalesce(sensor_update_time, created_at))");
+            };
+        }
+    }
+}

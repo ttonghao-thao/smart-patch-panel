@@ -172,6 +172,31 @@ public class MqttMessageProcessor {
             envelope.dtuId(),
             topic.customerId()
         );
+        if (hasDtuStatusMetric(payload) && envelope.timestamp() != null) {
+            jdbcTemplate.update(
+                """
+                insert into dtu_status_metric_readings(dtu_id, customer_id, cpu_usage, memory_usage, hardware_temperature, network_status, mqtt_connected, rs485_status, panel_online, panel_offline, msg_id, sample_time, updated_at)
+                values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, to_timestamp(? / 1000.0), now())
+                """,
+                dtuDbId(topic.customerId(), envelope.dtuId()),
+                topic.customerId(),
+                nullableDouble(payload, "cpu_usage"),
+                nullableDouble(payload, "memory_usage"),
+                nullableDouble(payload, "temperature"),
+                networkStatus,
+                boolValue(payload, "mqtt_connected", online),
+                nullableText(payload, "rs485_status"),
+                intValue(payload, "panel_online"),
+                intValue(payload, "panel_offline"),
+                envelope.msgId(),
+                envelope.timestamp()
+            );
+        }
+    }
+
+    private boolean hasDtuStatusMetric(JsonNode payload) {
+        return payload != null
+            && (payload.hasNonNull("cpu_usage") || payload.hasNonNull("memory_usage") || payload.hasNonNull("temperature"));
     }
 
     private void handlePanelEvent(MqttTopic topic, MqttEnvelope envelope) {

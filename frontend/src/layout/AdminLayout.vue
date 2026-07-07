@@ -124,6 +124,7 @@ const menuGroups = [
     title: '系统',
     items: [
       { path: '/system/config', label: '系统配置', icon: Connection },
+      { path: '/system/ops-monitor', label: '综合运维大屏', icon: TrendCharts },
       { path: '/system/dtus', label: 'DTU 管理', icon: Monitor },
       { path: '/users', label: '用户管理', icon: User },
       { path: '/phase2/notification-configs', label: '邮件通知', icon: Promotion },
