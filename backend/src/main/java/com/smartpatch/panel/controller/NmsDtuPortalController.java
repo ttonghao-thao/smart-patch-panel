@@ -1,15 +1,23 @@
 package com.smartpatch.panel.controller;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.smartpatch.panel.mqtt.MqttClientConfigService;
+import com.smartpatch.panel.service.DtuFirmwarePackageService;
 import com.smartpatch.panel.service.NmsCommandDispatchService;
 import com.smartpatch.panel.service.NmsTopologyService;
+import jakarta.servlet.http.HttpServletRequest;
+import java.io.IOException;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -19,7 +27,9 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.server.ResponseStatusException;
+import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 
 @RestController
 @RequestMapping("/api/dtus")
@@ -30,6 +40,7 @@ public class NmsDtuPortalController {
     private final NmsTopologyService topologyService;
     private final NmsCommandDispatchService commandDispatchService;
     private final MqttClientConfigService mqttClientConfigService;
+    private final DtuFirmwarePackageService firmwarePackageService;
     private final ObjectMapper objectMapper;
 
     @GetMapping
@@ -230,6 +241,9 @@ public class NmsDtuPortalController {
                    payload #>> '{payload,rs485_status}' as rs485_status,
                    payload #>> '{payload,panel_online}' as panel_online,
                    payload #>> '{payload,panel_offline}' as panel_offline,
+                   payload #>> '{payload,ota_status}' as ota_status,
+                   payload #>> '{payload,ota_progress}' as ota_progress,
+                   payload #>> '{payload,firmware_version}' as firmware_version,
                    payload #>> '{payload,reason}' as reason,
                    received_at
             from mqtt_messages
@@ -274,6 +288,85 @@ public class NmsDtuPortalController {
         return commandDispatchService.dispatchDtuCommand(id, "QUERY_JUMPER_STATUS", "all", objectMapper.createObjectNode(), "operator");
     }
 
+    @PostMapping(value = "/firmware/upload", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public Map<String, Object> uploadFirmware(
+        @RequestParam("file") MultipartFile file,
+        @RequestParam(required = false) String publicBaseUrl,
+        HttpServletRequest request
+    ) throws IOException {
+        String baseUrl = StringUtils.hasText(publicBaseUrl) ? publicBaseUrl.trim() : requestBaseUrl(request);
+        return firmwarePackageService.parseAndStore(file, baseUrl).toMap();
+    }
+
+    @PostMapping("/{id}/ota-upgrade")
+    public Map<String, Object> otaUpgrade(@PathVariable Long id, @RequestBody Map<String, Object> body) {
+        ObjectNode params = objectMapper.createObjectNode();
+        params.put("firmware_url", requiredAnyText(body, "固件下载地址不能为空", "firmwareUrl", "firmware_url"));
+        params.put("firmware_version", requiredAnyText(body, "目标固件版本不能为空", "firmwareVersion", "firmware_version"));
+        params.put("file_size", requiredAnyLong(body, "固件文件大小不能为空", "fileSize", "file_size"));
+        params.put("checksum", requiredAnyText(body, "固件校验值不能为空", "checksum"));
+        params.put("checksum_type", requiredAnyText(body, "固件校验算法不能为空", "checksumType", "checksum_type"));
+        params.put("force_upgrade", booleanValue(body, false, "forceUpgrade", "force_upgrade"));
+        return commandDispatchService.dispatchDtuCommand(id, "OTA_UPGRADE", "dtu", params, "operator");
+    }
+
+    @GetMapping("/{id}/ota-status")
+    public Map<String, Object> otaStatus(@PathVariable Long id) {
+        Map<String, Object> dtu = jdbcTemplate.queryForMap(
+            "select id, code, firmware_version, hardware_version, online_status, heartbeat_time from dtu_controllers where id = ?",
+            id
+        );
+        String code = String.valueOf(dtu.get("code"));
+        Map<String, Object> status = first(jdbcTemplate.queryForList(
+            """
+            select payload #>> '{payload,ota_status}' as ota_status,
+                   payload #>> '{payload,ota_progress}' as ota_progress,
+                   payload #>> '{payload,firmware_version}' as target_firmware_version,
+                   received_at
+            from mqtt_messages
+            where dtu_code = ?
+              and topic like ?
+              and payload #>> '{payload,ota_status}' is not null
+            order by received_at desc
+            limit 1
+            """,
+            code,
+            "%/dtu/" + code + "/status"
+        ));
+        Map<String, Object> response = first(jdbcTemplate.queryForList(
+            """
+            select payload #>> '{payload,original_msg_id}' as original_msg_id,
+                   payload #>> '{payload,success}' as success,
+                   payload #>> '{payload,result,ota_status}' as ota_status,
+                   payload #>> '{payload,result,firmware_version}' as target_firmware_version,
+                   payload #>> '{payload,error_code}' as error_code,
+                   payload #>> '{payload,error_message}' as error_message,
+                   received_at
+            from mqtt_messages
+            where dtu_code = ?
+              and topic like ?
+              and payload #>> '{payload,command}' = 'OTA_UPGRADE'
+            order by received_at desc
+            limit 1
+            """,
+            code,
+            "%/dtu/" + code + "/response"
+        ));
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("dtuId", dtu.get("id"));
+        result.put("deviceId", code);
+        result.put("currentFirmwareVersion", dtu.get("firmware_version"));
+        result.put("hardwareVersion", dtu.get("hardware_version"));
+        result.put("onlineStatus", dtu.get("online_status"));
+        result.put("heartbeatTime", dtu.get("heartbeat_time"));
+        result.put("otaStatus", coalesce(status.get("ota_status"), response.get("ota_status")));
+        result.put("otaProgress", numberOrNull(status.get("ota_progress")));
+        result.put("targetFirmwareVersion", coalesce(status.get("target_firmware_version"), response.get("target_firmware_version")));
+        result.put("lastStatusAt", status.get("received_at"));
+        result.put("lastResponse", response);
+        return result;
+    }
+
     private Object[] likeArgs(String keyword) {
         String like = "%" + keyword.trim() + "%";
         return new Object[]{like, like, like, like, like, like, like, like, like, like, like};
@@ -286,6 +379,10 @@ public class NmsDtuPortalController {
 
     private String dtuCode(Long id) {
         return jdbcTemplate.queryForObject("select code from dtu_controllers where id = ?", String.class, id);
+    }
+
+    private Map<String, Object> first(List<Map<String, Object>> rows) {
+        return rows.isEmpty() ? new LinkedHashMap<>() : rows.get(0);
     }
 
     private void requireActiveCustomer(String customerId) {
@@ -308,6 +405,33 @@ public class NmsDtuPortalController {
                    rm.name as room_name,
                    rk.code as rack_code,
                    rk.name as rack_name,
+                   (
+                       select mm.payload #>> '{payload,ota_status}'
+                       from mqtt_messages mm
+                       where mm.dtu_code = d.code
+                         and mm.topic like '%/dtu/' || d.code || '/status'
+                         and mm.payload #>> '{payload,ota_status}' is not null
+                       order by mm.received_at desc
+                       limit 1
+                   ) as ota_status,
+                   (
+                       select mm.payload #>> '{payload,ota_progress}'
+                       from mqtt_messages mm
+                       where mm.dtu_code = d.code
+                         and mm.topic like '%/dtu/' || d.code || '/status'
+                         and mm.payload #>> '{payload,ota_status}' is not null
+                       order by mm.received_at desc
+                       limit 1
+                   ) as ota_progress,
+                   (
+                       select mm.payload #>> '{payload,firmware_version}'
+                       from mqtt_messages mm
+                       where mm.dtu_code = d.code
+                         and mm.topic like '%/dtu/' || d.code || '/status'
+                         and mm.payload #>> '{payload,ota_status}' is not null
+                       order by mm.received_at desc
+                       limit 1
+                   ) as target_firmware_version,
                    concat_ws('｜',
                        nullif(b.name, ''),
                        nullif(f.name, ''),
@@ -348,6 +472,65 @@ public class NmsDtuPortalController {
         }
     }
 
+    private String requiredAnyText(Map<String, Object> body, String message, String... keys) {
+        String value = nullableText(body, keys);
+        if (value == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, message);
+        }
+        return value;
+    }
+
+    private long requiredAnyLong(Map<String, Object> body, String message, String... keys) {
+        Object value = firstValue(body, keys);
+        if (value == null || String.valueOf(value).isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, message);
+        }
+        try {
+            return Long.parseLong(String.valueOf(value));
+        } catch (NumberFormatException e) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, message, e);
+        }
+    }
+
+    private boolean booleanValue(Map<String, Object> body, boolean fallback, String... keys) {
+        Object value = firstValue(body, keys);
+        if (value == null || String.valueOf(value).isBlank()) {
+            return fallback;
+        }
+        if (value instanceof Boolean bool) {
+            return bool;
+        }
+        return "true".equalsIgnoreCase(String.valueOf(value)) || "1".equals(String.valueOf(value));
+    }
+
+    private Object firstValue(Map<String, Object> body, String... keys) {
+        Map<String, Object> safeBody = body == null ? new HashMap<>() : body;
+        for (String key : keys) {
+            if (safeBody.containsKey(key)) {
+                return safeBody.get(key);
+            }
+        }
+        return null;
+    }
+
+    private Object coalesce(Object primary, Object fallback) {
+        return primary == null ? fallback : primary;
+    }
+
+    private Long numberOrNull(Object value) {
+        if (value instanceof Number number) {
+            return number.longValue();
+        }
+        if (value == null || String.valueOf(value).isBlank()) {
+            return null;
+        }
+        try {
+            return Long.parseLong(String.valueOf(value));
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
     private Integer requiredInt(Map<String, Object> body, String key, String message) {
         Object value = body == null ? null : body.get(key);
         if (value == null || String.valueOf(value).isBlank()) {
@@ -379,5 +562,13 @@ public class NmsDtuPortalController {
             }
         }
         return null;
+    }
+
+    private String requestBaseUrl(HttpServletRequest request) {
+        return ServletUriComponentsBuilder.fromRequestUri(request)
+            .replacePath(null)
+            .replaceQuery(null)
+            .build()
+            .toUriString();
     }
 }

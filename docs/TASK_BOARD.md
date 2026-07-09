@@ -2,6 +2,11 @@
 
 ## Done
 
+- 2026-07-09: 改造【DTU 管理】页面为固件版本与升级工作台，展示 DTU 当前硬件版本、固件版本、在线状态和 OTA 状态。
+- 2026-07-09: 新增 DTU 固件 ZIP 上传解析接口，后端校验 `manifest.yml`、固件 `.bin`、文件大小和 MD5/SHA256 checksum 后生成 DTU 可下载的 HTTP 固件地址。
+- 2026-07-09: 新增 DTU `OTA_UPGRADE` 下发接口，按照 MQTT 协议传递 `firmware_url`、`firmware_version`、`file_size`、`checksum`、`checksum_type` 和 `force_upgrade`。
+- 2026-07-09: DTU 管理页面支持单台升级、批量升级、状态查询、固件包解析结果展示、升级进度展示和操作结果提示。
+- 2026-07-09: 增加固件包解析服务单测、OTA 下发接口单测和前端固件升级状态工具测试。
 - 2026-07-07: 新增【系统 > 综合运维大屏】菜单和页面。
 - 2026-07-07: 综合运维大屏支持选择 DTU，设备标识统一显示 `DTU ID`，不使用 SN 码。
 - 2026-07-07: 大屏展示 DTU 注册信息、心跳状态、RS-485 状态、配线架在线/离线数量、CPU、内存、硬件温度、环境温度、环境湿度。
@@ -16,4 +21,6 @@
 - `mvn test`
 - `npm test`
 - `npm run build`
+- `mvn -Dtest=DtuFirmwarePackageServiceTest,NmsDtuPortalControllerTest test`
+- `npm test -- dtuFirmware.test.ts`
 - `mvn -Dtest=OpsMonitorControllerTest test`

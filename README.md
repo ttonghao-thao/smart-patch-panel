@@ -320,6 +320,9 @@ REST 接口：
 - `POST /api/dtus/{id}/query-status`：生成并发布 `QUERY_DTU_STATUS`。
 - `POST /api/dtus/{id}/query-env-sensor`：生成并发布 `QUERY_ENV_SENSOR`。
 - `POST /api/dtus/{id}/query-jumpers`：生成并发布 `QUERY_JUMPER_STATUS`。
+- `POST /api/dtus/firmware/upload`：上传 DTU 固件 ZIP，后端解析 `manifest.yml` 和 `.bin`，校验文件大小与 MD5/SHA256 checksum，并返回 DTU 可下载的 `firmware_url`。
+- `POST /api/dtus/{id}/ota-upgrade`：生成并发布 `OTA_UPGRADE`，参数包含 `firmware_url`、`firmware_version`、`file_size`、`checksum`、`checksum_type` 和可选 `force_upgrade`。
+- `GET /api/dtus/{id}/ota-status`：查看 DTU 当前硬件版本、固件版本、最近 OTA 状态和命令响应。
 - `POST /api/commands/{id}/run`：发布任意已入库控制指令。
 - `POST /api/commands/{id}/cancel`：取消未完成指令。
 - `GET /api/nms-health/overview`、`/components`、`/scheduler-runs`：查看 MQTT Consumer、SNMP Worker 和关联分析健康状态。
@@ -386,6 +389,9 @@ REST 接口：
 - `GET /api/dtus/{id}/registers`
 - `GET /api/dtus/{id}/status-records`
 - `GET /api/dtus/{id}/env-readings`
+- `GET /api/dtus/{id}/ota-status`
+- `POST /api/dtus/firmware/upload`
+- `POST /api/dtus/{id}/ota-upgrade`
 - `POST /api/dtus/{id}/location`
 - `DELETE /api/dtus/{id}/location`
 
@@ -615,8 +621,9 @@ backend/src/main/resources/db/migration/
 3. 在设备模板中查看默认 DTU、交换机和电子配线架模板，执行端口识别、保存坐标，再切换模板确认坐标持久化。
 4. 在机柜工作台点击空 U 位上架设备，双击设备编辑，切换紧凑/标准/放大，确认设备和端口 overlay 同步缩放。
 5. 维护 MQTT 客户端配置和 `customer_id`，新增 DTU 并执行主动发现、查询状态、查询环境、查询跳线状态。
-6. 使用 Mosquitto 或真实 DTU 发布 register/status/event/alarm/status 快照消息，确认 NMS 表、机柜端口状态、告警中心和命令日志同步更新。
-7. 导入 NMS 端口关联模板，执行关联分析，检查信息点 → 配线架端口 → 交换机端口拓扑。
-8. 执行 SNMP 采集、MAC 分析和 VCT 检测，检查 NMS 核心、MAC 监控、VCT 历史和运维健康页面。
-9. 测试链路追踪、静态/动态链路对比、告警转工单、扫码巡检和报表导出。
-10. 访问 `/screen` 验证运营大屏统计和图表展示。
+6. 在 DTU 管理上传固件 ZIP，确认后端返回 HTTP/HTTPS `firmware_url`，再对单台或多台 DTU 下发 `OTA_UPGRADE`，检查 DTU status 上报中的 `ota_status`、`ota_progress` 和 `firmware_version`。
+7. 使用 Mosquitto 或真实 DTU 发布 register/status/event/alarm/status 快照消息，确认 NMS 表、机柜端口状态、告警中心和命令日志同步更新。
+8. 导入 NMS 端口关联模板，执行关联分析，检查信息点 → 配线架端口 → 交换机端口拓扑。
+9. 执行 SNMP 采集、MAC 分析和 VCT 检测，检查 NMS 核心、MAC 监控、VCT 历史和运维健康页面。
+10. 测试链路追踪、静态/动态链路对比、告警转工单、扫码巡检和报表导出。
+11. 访问 `/screen` 验证运营大屏统计和图表展示。
