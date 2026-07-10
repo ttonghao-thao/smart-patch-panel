@@ -2,6 +2,9 @@
 
 ## Done
 
+- 2026-07-10: 审计并修复【综合运维大屏】和【DTU 管理】DTU 接口闭环，确保写操作按钮对应真实后端 API、返回可验证命令号，并按 `ADMIN/OPERATOR` 角色开放。
+- 2026-07-10: 修复 DTU 管理 MQTT 历史读取的租户隔离问题，注册、心跳和 OTA 状态统一按 `customer_id + dtu_id` 查询。
+- 2026-07-10: 修复 OTA 进度状态报文处理，避免缺少配线架在线数字段时覆盖数据库非空字段；前端将 `SUCCESS` OTA 状态识别为已升级。
 - 2026-07-09: 改造【DTU 管理】页面为固件版本与升级工作台，展示 DTU 当前硬件版本、固件版本、在线状态和 OTA 状态。
 - 2026-07-09: 新增 DTU 固件 ZIP 上传解析接口，后端校验 `manifest.yml`、固件 `.bin`、文件大小和 MD5/SHA256 checksum 后生成 DTU 可下载的 HTTP 固件地址。
 - 2026-07-09: 新增 DTU `OTA_UPGRADE` 下发接口，按照 MQTT 协议传递 `firmware_url`、`firmware_version`、`file_size`、`checksum`、`checksum_type` 和 `force_upgrade`。
@@ -21,6 +24,8 @@
 - `mvn test`
 - `npm test`
 - `npm run build`
+- `mvn -Dtest=MqttMessageProcessorTest,NmsDtuPortalControllerTest,OpsMonitorControllerTest test`
+- `npm test -- dtuFirmware.test.ts opsMonitor.test.ts`
 - `mvn -Dtest=DtuFirmwarePackageServiceTest,NmsDtuPortalControllerTest test`
 - `npm test -- dtuFirmware.test.ts`
 - `mvn -Dtest=OpsMonitorControllerTest test`

@@ -4,6 +4,7 @@ import * as echarts from 'echarts';
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue';
 import { ElMessage } from 'element-plus';
 import http from '../api/http';
+import { useAuthStore } from '../stores/auth';
 import {
   formatMonitorUptime,
   networkLabel,
@@ -24,6 +25,7 @@ type DtuOption = Record<string, any> & {
 
 const loading = ref(false);
 const refreshing = ref(false);
+const auth = useAuthStore();
 const dtus = ref<DtuOption[]>([]);
 const selectedDtuId = ref<number>();
 const snapshot = ref<Record<string, any>>({});
@@ -41,6 +43,7 @@ const panelTotal = computed(() => Number(device.value.panelCount || 0));
 const panelOnline = computed(() => Number(device.value.panelOnline || 0));
 const panelOffline = computed(() => Number(device.value.panelOffline || 0));
 const deviceOnlineStatus = computed(() => String(latest.value.networkStatus || device.value.onlineStatus || '').toLowerCase());
+const canOperate = computed(() => ['ADMIN', 'OPERATOR'].includes(String(auth.user?.role || '').toUpperCase()));
 
 const metricCards = computed(() => [
   { key: 'cpu', label: 'CPU 使用率', value: normalizePercent(latest.value.cpuUsage), unit: '%', tone: 'blue' },
@@ -101,8 +104,10 @@ async function refreshDtu() {
   }
   refreshing.value = true;
   try {
-    await http.post(`/ops-monitor/dtus/${selectedDtuId.value}/refresh`);
-    ElMessage.success('已下发 DTU 状态与环境查询指令');
+    const { data } = await http.post(`/ops-monitor/dtus/${selectedDtuId.value}/refresh`);
+    const statusCommandNo = data.statusCommand?.commandNo || data.statusCommand?.publish?.mqttMsgId || '-';
+    const envCommandNo = data.envCommand?.commandNo || data.envCommand?.publish?.mqttMsgId || '-';
+    ElMessage.success(`已下发 DTU 状态与环境查询指令：${statusCommandNo} / ${envCommandNo}`);
     window.setTimeout(() => {
       void loadCurrentData();
     }, 2500);
@@ -218,7 +223,7 @@ onUnmounted(() => {
         <el-select v-model="selectedDtuId" class="dtu-select" placeholder="选择 DTU" filterable @change="changeDtu">
           <el-option v-for="item in dtus" :key="item.id" :label="`${item.code} · ${item.name || item.code}`" :value="Number(item.id)" />
         </el-select>
-        <el-button type="primary" :icon="Refresh" :loading="refreshing" @click="refreshDtu">刷新</el-button>
+        <el-button v-if="canOperate" type="primary" :icon="Refresh" :loading="refreshing" @click="refreshDtu">刷新</el-button>
       </div>
     </div>
 

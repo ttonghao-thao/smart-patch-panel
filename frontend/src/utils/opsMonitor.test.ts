@@ -18,6 +18,14 @@ describe('operations monitor page contract', () => {
     expect(adminLayoutSource).toContain("label: '综合运维大屏'");
   });
 
+  it('uses real refresh API and guards command buttons by operator role', () => {
+    expect(opsMonitorPageSource).toContain('/ops-monitor/dtus/${selectedDtuId.value}/refresh');
+    expect(opsMonitorPageSource).toContain('statusCommand');
+    expect(opsMonitorPageSource).toContain('envCommand');
+    expect(opsMonitorPageSource).toContain('canOperate');
+    expect(opsMonitorPageSource).toContain("['ADMIN', 'OPERATOR']");
+  });
+
   it('formats DTU metrics for display', () => {
     expect(formatMonitorUptime(280000)).toBe('4分钟');
     expect(formatMonitorUptime(280000000)).toBe('3天 5小时 46分钟');

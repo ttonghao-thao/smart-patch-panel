@@ -12,6 +12,8 @@ export type FirmwarePackageInfo = {
 type FirmwareRow = {
   firmware_version?: string;
   firmwareVersion?: string;
+  target_firmware_version?: string;
+  targetFirmwareVersion?: string;
   otaStatus?: string;
   ota_status?: string;
 };
@@ -24,8 +26,11 @@ export function otaUiStatus(row: FirmwareRow, uploaded?: FirmwarePackageInfo): O
   if (otaStatus === 'FAILED') {
     return 'failed';
   }
+  if (otaStatus === 'SUCCESS') {
+    return 'done';
+  }
   const currentVersion = String(row.firmware_version || row.firmwareVersion || '').trim();
-  const targetVersion = String(uploaded?.firmwareVersion || '').trim();
+  const targetVersion = String(uploaded?.firmwareVersion || row.target_firmware_version || row.targetFirmwareVersion || '').trim();
   if (!targetVersion) {
     return 'idle';
   }

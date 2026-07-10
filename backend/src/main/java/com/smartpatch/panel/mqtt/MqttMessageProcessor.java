@@ -148,24 +148,25 @@ public class MqttMessageProcessor {
     private void handleDtuStatus(MqttTopic topic, MqttEnvelope envelope) {
         JsonNode payload = envelope.payload();
         String networkStatus = nullableText(payload, "network_status");
-        boolean online = payload.hasNonNull("online")
-            ? payload.get("online").asBoolean()
-            : !"offline".equalsIgnoreCase(networkStatus);
+        String onlineStatus = dtuOnlineStatus(payload, networkStatus);
+        Boolean mqttConnected = payload.hasNonNull("mqtt_connected")
+            ? payload.get("mqtt_connected").asBoolean()
+            : "ONLINE".equals(onlineStatus);
         jdbcTemplate.update(
             """
             update dtu_controllers
-            set online_status = ?,
+            set online_status = coalesce(?::varchar, online_status),
                 heartbeat_time = now(),
-                mqtt_connected = ?,
-                rs485_status = ?,
-                panel_online = ?,
-                panel_offline = ?,
+                mqtt_connected = coalesce(?::boolean, mqtt_connected),
+                rs485_status = coalesce(?::varchar, rs485_status),
+                panel_online = coalesce(?::integer, panel_online),
+                panel_offline = coalesce(?::integer, panel_offline),
                 updated_at = now()
             where code = ?
               and customer_id = ?
             """,
-            online ? "ONLINE" : "OFFLINE",
-            boolValue(payload, "mqtt_connected", online),
+            onlineStatus,
+            mqttConnected,
             nullableText(payload, "rs485_status"),
             intValue(payload, "panel_online"),
             intValue(payload, "panel_offline"),
@@ -184,7 +185,7 @@ public class MqttMessageProcessor {
                 nullableDouble(payload, "memory_usage"),
                 nullableDouble(payload, "temperature"),
                 networkStatus,
-                boolValue(payload, "mqtt_connected", online),
+                boolValue(payload, "mqtt_connected", "ONLINE".equals(onlineStatus)),
                 nullableText(payload, "rs485_status"),
                 intValue(payload, "panel_online"),
                 intValue(payload, "panel_offline"),
@@ -197,6 +198,16 @@ public class MqttMessageProcessor {
     private boolean hasDtuStatusMetric(JsonNode payload) {
         return payload != null
             && (payload.hasNonNull("cpu_usage") || payload.hasNonNull("memory_usage") || payload.hasNonNull("temperature"));
+    }
+
+    private String dtuOnlineStatus(JsonNode payload, String networkStatus) {
+        if (payload != null && payload.hasNonNull("online")) {
+            return payload.get("online").asBoolean() ? "ONLINE" : "OFFLINE";
+        }
+        if ("offline".equalsIgnoreCase(networkStatus)) {
+            return "OFFLINE";
+        }
+        return "ONLINE";
     }
 
     private void handlePanelEvent(MqttTopic topic, MqttEnvelope envelope) {

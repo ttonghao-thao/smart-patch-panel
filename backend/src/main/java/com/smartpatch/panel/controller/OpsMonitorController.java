@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -177,6 +178,7 @@ public class OpsMonitorController {
     }
 
     @PostMapping("/dtus/{id}/refresh")
+    @PreAuthorize("hasAnyRole('ADMIN','OPERATOR')")
     public Map<String, Object> refresh(@PathVariable Long id) {
         Map<String, Object> statusCommand = commandDispatchService.dispatchDtuCommand(
             id,

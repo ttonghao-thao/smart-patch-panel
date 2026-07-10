@@ -4,6 +4,7 @@ import { ElMessage, ElMessageBox } from 'element-plus';
 import type { UploadRequestOptions } from 'element-plus';
 import { computed, onMounted, reactive, ref } from 'vue';
 import http from '../api/http';
+import { useAuthStore } from '../stores/auth';
 import {
   firmwareStats,
   formatFirmwareSize,
@@ -42,6 +43,7 @@ type FirmwareTableRow = DtuRow & {
 const loading = ref(false);
 const sideLoading = ref(false);
 const saving = ref(false);
+const auth = useAuthStore();
 const firmwareUploading = ref(false);
 const actionLoading = ref('');
 const firmwareActionLoading = ref('');
@@ -68,6 +70,7 @@ const form = reactive({
 });
 
 const selectedDtu = computed(() => dtus.value.find((item) => Number(item.id) === selectedDtuId.value));
+const canOperate = computed(() => ['ADMIN', 'OPERATOR'].includes(String(auth.user?.role || '').toUpperCase()));
 const firmwareRows = computed<FirmwareTableRow[]>(() =>
   dtus.value.map((row) => {
     const uiStatus = otaUiStatus(row, firmwarePackage.value);
@@ -362,8 +365,9 @@ async function batchUpgrade() {
   });
   firmwareActionLoading.value = 'batch';
   try {
+    const commandNos: string[] = [];
     for (const row of targets) {
-      await http.post(`/dtus/${row.id}/ota-upgrade`, {
+      const { data } = await http.post(`/dtus/${row.id}/ota-upgrade`, {
         firmwareUrl: firmwarePackage.value.firmwareUrl,
         firmwareVersion: firmwarePackage.value.firmwareVersion,
         fileSize: firmwarePackage.value.fileSize,
@@ -371,8 +375,11 @@ async function batchUpgrade() {
         checksumType: firmwarePackage.value.checksumType,
         forceUpgrade: firmwarePackage.value.forceUpgrade
       });
+      if (data.commandNo) {
+        commandNos.push(data.commandNo);
+      }
     }
-    ElMessage.success(`已下发 ${targets.length} 条固件升级指令`);
+    ElMessage.success(`已下发 ${targets.length} 条固件升级指令${commandNos.length ? `：${commandNos.join('，')}` : ''}`);
     await loadDtus();
   } finally {
     firmwareActionLoading.value = '';
@@ -391,6 +398,10 @@ function otaProgress(row: DtuRow, uiStatus: OtaUiStatus) {
   }
   const progress = Number(row.ota_progress);
   return Number.isFinite(progress) ? Math.max(0, Math.min(100, Math.round(progress))) : 0;
+}
+
+function targetFirmware(row?: DtuRow) {
+  return firmwarePackage.value?.firmwareVersion || row?.target_firmware_version || '-';
 }
 
 function statusTag(status?: string) {
@@ -443,14 +454,14 @@ onMounted(async () => {
         </el-input>
         <el-button :icon="Search" @click="loadDtus">搜索</el-button>
         <el-button :icon="Refresh" @click="loadDtus">刷新</el-button>
-        <el-button type="primary" :icon="Plus" @click="openCreateDialog">新增 DTU</el-button>
-        <el-button type="danger" :icon="Delete" :disabled="!selectedDtu" :loading="actionLoading === 'delete'" @click="deleteSelectedDtu">删除 DTU</el-button>
+        <el-button v-if="canOperate" type="primary" :icon="Plus" @click="openCreateDialog">新增 DTU</el-button>
+        <el-button v-if="canOperate" type="danger" :icon="Delete" :disabled="!selectedDtu" :loading="actionLoading === 'delete'" @click="deleteSelectedDtu">删除 DTU</el-button>
       </div>
     </div>
 
     <section class="firmware-upload-panel">
       <div class="firmware-upload-left">
-        <el-upload :show-file-list="false" accept=".zip" :http-request="uploadFirmware">
+        <el-upload v-if="canOperate" :show-file-list="false" accept=".zip" :http-request="uploadFirmware">
           <el-button type="primary" :icon="Upload" :loading="firmwareUploading">上传固件包</el-button>
         </el-upload>
         <div class="firmware-package-info">
@@ -470,8 +481,8 @@ onMounted(async () => {
             :value="customer.customer_code"
           />
         </el-select>
-        <el-button :icon="Share" :loading="actionLoading === 'discover'" :disabled="!discoverCustomerId" @click="discoverDtus">发现 DTU</el-button>
-        <el-button type="success" :icon="Upload" :disabled="!firmwarePackage" :loading="firmwareActionLoading === 'batch'" @click="batchUpgrade">批量升级</el-button>
+        <el-button v-if="canOperate" :icon="Share" :loading="actionLoading === 'discover'" :disabled="!discoverCustomerId" @click="discoverDtus">发现 DTU</el-button>
+        <el-button v-if="canOperate" type="success" :icon="Upload" :disabled="!firmwarePackage" :loading="firmwareActionLoading === 'batch'" @click="batchUpgrade">批量升级</el-button>
       </div>
     </section>
 
@@ -527,8 +538,8 @@ onMounted(async () => {
           </template>
         </el-table-column>
         <el-table-column label="目标固件" width="130">
-          <template #default>
-            <el-tag :type="firmwarePackage ? 'warning' : 'info'">{{ firmwarePackage?.firmwareVersion || '-' }}</el-tag>
+          <template #default="{ row }">
+            <el-tag :type="targetFirmware(row) !== '-' ? 'warning' : 'info'">{{ targetFirmware(row) }}</el-tag>
           </template>
         </el-table-column>
         <el-table-column label="固件包" min-width="210">
@@ -557,9 +568,10 @@ onMounted(async () => {
         <el-table-column label="操作" width="390" fixed="right">
           <template #default="{ row }">
             <el-button size="small" :icon="View" @click.stop="openDetail(row)">详情</el-button>
-            <el-button size="small" :icon="Edit" @click.stop="openEditDialog(row)">编辑</el-button>
-            <el-button size="small" :icon="Monitor" :loading="actionLoading === 'status' && selectedDtuId === Number(row.id)" @click.stop="sendDtuCommand('status', row)">查状态</el-button>
+            <el-button v-if="canOperate" size="small" :icon="Edit" @click.stop="openEditDialog(row)">编辑</el-button>
+            <el-button v-if="canOperate" size="small" :icon="Monitor" :loading="actionLoading === 'status' && selectedDtuId === Number(row.id)" @click.stop="sendDtuCommand('status', row)">查状态</el-button>
             <el-button
+              v-if="canOperate"
               size="small"
               type="primary"
               :icon="Upload"
@@ -642,7 +654,7 @@ onMounted(async () => {
       <el-descriptions-item label="DTU 名称">{{ selectedDtu.name || '-' }}</el-descriptions-item>
       <el-descriptions-item label="硬件版本">{{ selectedDtu.hardware_version || '-' }}</el-descriptions-item>
       <el-descriptions-item label="当前固件">{{ selectedDtu.firmware_version || '-' }}</el-descriptions-item>
-      <el-descriptions-item label="目标固件">{{ firmwarePackage?.firmwareVersion || '-' }}</el-descriptions-item>
+      <el-descriptions-item label="目标固件">{{ targetFirmware(selectedDtu) }}</el-descriptions-item>
       <el-descriptions-item label="文件大小">{{ formatFirmwareSize(firmwarePackage?.fileSize) }}</el-descriptions-item>
       <el-descriptions-item label="校验算法">{{ firmwarePackage?.checksumType || '-' }}</el-descriptions-item>
       <el-descriptions-item label="强制升级">{{ firmwarePackage?.forceUpgrade ? '是' : '否' }}</el-descriptions-item>

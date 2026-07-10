@@ -17,6 +17,7 @@ import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -91,6 +92,7 @@ public class NmsDtuPortalController {
     }
 
     @PostMapping
+    @PreAuthorize("hasAnyRole('ADMIN','OPERATOR')")
     public Map<String, Object> create(@RequestBody Map<String, Object> body) {
         String code = requiredText(body, "code", "DTU 编码不能为空");
         String name = requiredText(body, "name", "DTU 名称不能为空");
@@ -117,6 +119,7 @@ public class NmsDtuPortalController {
     }
 
     @PutMapping("/{id}")
+    @PreAuthorize("hasAnyRole('ADMIN','OPERATOR')")
     public Map<String, Object> update(@PathVariable Long id, @RequestBody Map<String, Object> body) {
         String name = requiredText(body, "name", "DTU 名称不能为空");
         String customerId = requiredText(body, "customerId", "请选择租户 ID");
@@ -149,6 +152,7 @@ public class NmsDtuPortalController {
     }
 
     @DeleteMapping("/{id}")
+    @PreAuthorize("hasAnyRole('ADMIN','OPERATOR')")
     public Map<String, Object> delete(@PathVariable Long id) {
         int deleted = jdbcTemplate.update("delete from dtu_controllers where id = ?", id);
         if (deleted == 0) {
@@ -158,6 +162,7 @@ public class NmsDtuPortalController {
     }
 
     @PostMapping("/{id}/location")
+    @PreAuthorize("hasAnyRole('ADMIN','OPERATOR')")
     public Map<String, Object> bindLocation(@PathVariable Long id, @RequestBody Map<String, Object> body) {
         Long rackId = requiredLong(body, "rackId", "请选择机柜");
         Integer uPosition = requiredInt(body, "uPosition", "请输入 U 位");
@@ -186,6 +191,7 @@ public class NmsDtuPortalController {
     }
 
     @DeleteMapping("/{id}/location")
+    @PreAuthorize("hasAnyRole('ADMIN','OPERATOR')")
     public Map<String, Object> clearLocation(@PathVariable Long id) {
         int updated = jdbcTemplate.update("update dtu_controllers set rack_id = null, u_position = null, updated_at = now() where id = ?", id);
         if (updated == 0) {
@@ -201,7 +207,7 @@ public class NmsDtuPortalController {
 
     @GetMapping("/{id}/registers")
     public Map<String, Object> registers(@PathVariable Long id, @RequestParam(defaultValue = "50") int size) {
-        String code = dtuCode(id);
+        DtuIdentity identity = dtuIdentity(id);
         int safeSize = Math.min(Math.max(size, 1), 200);
         return Map.of("records", jdbcTemplate.queryForList(
             """
@@ -217,18 +223,20 @@ public class NmsDtuPortalController {
                    received_at
             from mqtt_messages
             where dtu_code = ? and topic like ?
+              and customer_id = ?
             order by received_at desc
             limit ?
             """,
-            code,
-            "%/dtu/" + code + "/register",
+            identity.code(),
+            "%/dtu/" + identity.code() + "/register",
+            identity.customerId(),
             safeSize
         ));
     }
 
     @GetMapping("/{id}/status-records")
     public Map<String, Object> statusRecords(@PathVariable Long id, @RequestParam(defaultValue = "50") int size) {
-        String code = dtuCode(id);
+        DtuIdentity identity = dtuIdentity(id);
         int safeSize = Math.min(Math.max(size, 1), 200);
         return Map.of("records", jdbcTemplate.queryForList(
             """
@@ -248,11 +256,13 @@ public class NmsDtuPortalController {
                    received_at
             from mqtt_messages
             where dtu_code = ? and topic like ?
+              and customer_id = ?
             order by received_at desc
             limit ?
             """,
-            code,
-            "%/dtu/" + code + "/status",
+            identity.code(),
+            "%/dtu/" + identity.code() + "/status",
+            identity.customerId(),
             safeSize
         ));
     }
@@ -274,21 +284,25 @@ public class NmsDtuPortalController {
     }
 
     @PostMapping("/{id}/query-status")
+    @PreAuthorize("hasAnyRole('ADMIN','OPERATOR')")
     public Map<String, Object> queryStatus(@PathVariable Long id) {
         return commandDispatchService.dispatchDtuCommand(id, "QUERY_DTU_STATUS", "dtu", objectMapper.createObjectNode(), "operator");
     }
 
     @PostMapping("/{id}/query-env-sensor")
+    @PreAuthorize("hasAnyRole('ADMIN','OPERATOR')")
     public Map<String, Object> queryEnvSensor(@PathVariable Long id) {
         return commandDispatchService.dispatchDtuCommand(id, "QUERY_ENV_SENSOR", "all", objectMapper.createObjectNode(), "operator");
     }
 
     @PostMapping("/{id}/query-jumpers")
+    @PreAuthorize("hasAnyRole('ADMIN','OPERATOR')")
     public Map<String, Object> queryJumpers(@PathVariable Long id) {
         return commandDispatchService.dispatchDtuCommand(id, "QUERY_JUMPER_STATUS", "all", objectMapper.createObjectNode(), "operator");
     }
 
     @PostMapping(value = "/firmware/upload", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @PreAuthorize("hasAnyRole('ADMIN','OPERATOR')")
     public Map<String, Object> uploadFirmware(
         @RequestParam("file") MultipartFile file,
         @RequestParam(required = false) String publicBaseUrl,
@@ -299,6 +313,7 @@ public class NmsDtuPortalController {
     }
 
     @PostMapping("/{id}/ota-upgrade")
+    @PreAuthorize("hasAnyRole('ADMIN','OPERATOR')")
     public Map<String, Object> otaUpgrade(@PathVariable Long id, @RequestBody Map<String, Object> body) {
         ObjectNode params = objectMapper.createObjectNode();
         params.put("firmware_url", requiredAnyText(body, "固件下载地址不能为空", "firmwareUrl", "firmware_url"));
@@ -313,10 +328,11 @@ public class NmsDtuPortalController {
     @GetMapping("/{id}/ota-status")
     public Map<String, Object> otaStatus(@PathVariable Long id) {
         Map<String, Object> dtu = jdbcTemplate.queryForMap(
-            "select id, code, firmware_version, hardware_version, online_status, heartbeat_time from dtu_controllers where id = ?",
+            "select id, code, customer_id, firmware_version, hardware_version, online_status, heartbeat_time from dtu_controllers where id = ?",
             id
         );
         String code = String.valueOf(dtu.get("code"));
+        String customerId = String.valueOf(dtu.get("customer_id"));
         Map<String, Object> status = first(jdbcTemplate.queryForList(
             """
             select payload #>> '{payload,ota_status}' as ota_status,
@@ -326,12 +342,14 @@ public class NmsDtuPortalController {
             from mqtt_messages
             where dtu_code = ?
               and topic like ?
+              and customer_id = ?
               and payload #>> '{payload,ota_status}' is not null
             order by received_at desc
             limit 1
             """,
             code,
-            "%/dtu/" + code + "/status"
+            "%/dtu/" + code + "/status",
+            customerId
         ));
         Map<String, Object> response = first(jdbcTemplate.queryForList(
             """
@@ -345,12 +363,14 @@ public class NmsDtuPortalController {
             from mqtt_messages
             where dtu_code = ?
               and topic like ?
+              and customer_id = ?
               and payload #>> '{payload,command}' = 'OTA_UPGRADE'
             order by received_at desc
             limit 1
             """,
             code,
-            "%/dtu/" + code + "/response"
+            "%/dtu/" + code + "/response",
+            customerId
         ));
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("dtuId", dtu.get("id"));
@@ -377,8 +397,9 @@ public class NmsDtuPortalController {
         return new Object[]{like, like, like, like, like, like, like, like, like, like, like, safeSize, offset};
     }
 
-    private String dtuCode(Long id) {
-        return jdbcTemplate.queryForObject("select code from dtu_controllers where id = ?", String.class, id);
+    private DtuIdentity dtuIdentity(Long id) {
+        Map<String, Object> row = jdbcTemplate.queryForMap("select code, customer_id from dtu_controllers where id = ?", id);
+        return new DtuIdentity(String.valueOf(row.get("code")), String.valueOf(row.get("customer_id")));
     }
 
     private Map<String, Object> first(List<Map<String, Object>> rows) {
@@ -409,6 +430,7 @@ public class NmsDtuPortalController {
                        select mm.payload #>> '{payload,ota_status}'
                        from mqtt_messages mm
                        where mm.dtu_code = d.code
+                         and mm.customer_id = d.customer_id
                          and mm.topic like '%/dtu/' || d.code || '/status'
                          and mm.payload #>> '{payload,ota_status}' is not null
                        order by mm.received_at desc
@@ -418,6 +440,7 @@ public class NmsDtuPortalController {
                        select mm.payload #>> '{payload,ota_progress}'
                        from mqtt_messages mm
                        where mm.dtu_code = d.code
+                         and mm.customer_id = d.customer_id
                          and mm.topic like '%/dtu/' || d.code || '/status'
                          and mm.payload #>> '{payload,ota_status}' is not null
                        order by mm.received_at desc
@@ -427,6 +450,7 @@ public class NmsDtuPortalController {
                        select mm.payload #>> '{payload,firmware_version}'
                        from mqtt_messages mm
                        where mm.dtu_code = d.code
+                         and mm.customer_id = d.customer_id
                          and mm.topic like '%/dtu/' || d.code || '/status'
                          and mm.payload #>> '{payload,ota_status}' is not null
                        order by mm.received_at desc
@@ -570,5 +594,8 @@ public class NmsDtuPortalController {
             .replaceQuery(null)
             .build()
             .toUriString();
+    }
+
+    private record DtuIdentity(String code, String customerId) {
     }
 }

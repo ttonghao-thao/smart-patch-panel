@@ -8,6 +8,8 @@ describe('dtu firmware helpers', () => {
     expect(otaUiStatus({ firmware_version: 'v1.2.0' }, { firmwareVersion: 'v1.2.0' })).toBe('done');
     expect(otaUiStatus({ otaStatus: 'DOWNLOADING', firmware_version: 'v1.0.0' }, { firmwareVersion: 'v1.2.0' })).toBe('upgrading');
     expect(otaUiStatus({ otaStatus: 'FAILED', firmware_version: 'v1.0.0' }, { firmwareVersion: 'v1.2.0' })).toBe('failed');
+    expect(otaUiStatus({ otaStatus: 'SUCCESS', firmware_version: 'v1.0.0' }, { firmwareVersion: 'v1.2.0' })).toBe('done');
+    expect(otaUiStatus({ firmware_version: 'v1.0.0', target_firmware_version: 'v1.2.0' })).toBe('pending');
   });
 
   it('computes dashboard stats for firmware rollout', () => {
@@ -28,6 +30,8 @@ describe('dtu firmware helpers', () => {
   it('uses backend firmware upload and OTA upgrade APIs instead of browser blob URLs', () => {
     expect(dtuManageSource).toContain('/dtus/firmware/upload');
     expect(dtuManageSource).toContain('/ota-upgrade');
+    expect(dtuManageSource).toContain('canOperate');
+    expect(dtuManageSource).toContain("['ADMIN', 'OPERATOR']");
     expect(dtuManageSource).not.toContain('URL.createObjectURL');
     expect(dtuManageSource).not.toContain('blob:');
   });

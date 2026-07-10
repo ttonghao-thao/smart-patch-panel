@@ -126,12 +126,12 @@ class MqttMessageProcessorTest {
         assertThat(result.get("duplicate")).isEqualTo(false);
         verify(jdbcTemplate).update(eq("""
             update dtu_controllers
-            set online_status = ?,
+            set online_status = coalesce(?::varchar, online_status),
                 heartbeat_time = now(),
-                mqtt_connected = ?,
-                rs485_status = ?,
-                panel_online = ?,
-                panel_offline = ?,
+                mqtt_connected = coalesce(?::boolean, mqtt_connected),
+                rs485_status = coalesce(?::varchar, rs485_status),
+                panel_online = coalesce(?::integer, panel_online),
+                panel_offline = coalesce(?::integer, panel_offline),
                 updated_at = now()
             where code = ?
               and customer_id = ?
@@ -216,12 +216,12 @@ class MqttMessageProcessorTest {
         assertThat(result.get("duplicate")).isEqualTo(false);
         verify(jdbcTemplate).update(eq("""
             update dtu_controllers
-            set online_status = ?,
+            set online_status = coalesce(?::varchar, online_status),
                 heartbeat_time = now(),
-                mqtt_connected = ?,
-                rs485_status = ?,
-                panel_online = ?,
-                panel_offline = ?,
+                mqtt_connected = coalesce(?::boolean, mqtt_connected),
+                rs485_status = coalesce(?::varchar, rs485_status),
+                panel_online = coalesce(?::integer, panel_online),
+                panel_offline = coalesce(?::integer, panel_offline),
                 updated_at = now()
             where code = ?
               and customer_id = ?

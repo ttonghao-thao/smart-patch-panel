@@ -83,4 +83,19 @@ class NmsDtuPortalControllerTest {
         assertThat(paramsCaptor.getValue().get("force_upgrade").asBoolean()).isTrue();
         assertThat(result.get("commandNo")).isEqualTo("NMS-OTA-001");
     }
+
+    @Test
+    void statusRecordsScopeMqttHistoryByCustomerAndDtuId() {
+        when(jdbcTemplate.queryForMap("select code, customer_id from dtu_controllers where id = ?", 9L))
+            .thenReturn(Map.of("code", "DTU_001", "customer_id", "CUST_A"));
+        when(jdbcTemplate.queryForList(any(String.class), eq("DTU_001"), eq("%/dtu/DTU_001/status"), eq("CUST_A"), eq(50)))
+            .thenReturn(java.util.List.of(Map.of("msg_id", "hbt-1")));
+
+        Map<String, Object> result = controller.statusRecords(9L, 50);
+
+        ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
+        verify(jdbcTemplate).queryForList(sqlCaptor.capture(), eq("DTU_001"), eq("%/dtu/DTU_001/status"), eq("CUST_A"), eq(50));
+        assertThat(sqlCaptor.getValue()).contains("and customer_id = ?");
+        assertThat(result.get("records")).isEqualTo(java.util.List.of(Map.of("msg_id", "hbt-1")));
+    }
 }
