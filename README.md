@@ -4,7 +4,7 @@
 
 核心协议与行为约束以 `docs/线架系统功能需求与MQTT协议设计.md` 为准。README 只描述当前工程实现和使用方式。
 
-跨设备继续开发时，先阅读 [项目实现快照](docs/PROJECT_SNAPSHOT.md)、`AGENTS.md`、`docs/DECISIONS.md` 和 `docs/TASK_BOARD.md`，再进入相应模块。
+跨设备继续开发时，以 [项目核心文档](docs/PROJECT_CORE.md) 为入口，并依次核对 `AGENTS.md`、`docs/DECISIONS.md` 和 `docs/TASK_BOARD.md` 后再进入相应模块。
 
 ## 技术栈
 
