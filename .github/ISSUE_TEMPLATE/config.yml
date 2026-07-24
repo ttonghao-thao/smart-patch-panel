@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 项目协作说明
+    url: https://github.com/ttonghao-thao/thao/blob/main/CONTRIBUTING.md
+    about: 提交需求前先阅读分支、文档和验证规则。

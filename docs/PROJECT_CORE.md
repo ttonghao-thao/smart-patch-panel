@@ -13,8 +13,10 @@
 3. `AGENTS.md`：Codex 在本项目中的工作流程和验证约束。
 4. 本文档：跨设备协作入口、当前系统边界和模块索引。
 5. `README.md`：已实现功能、接口、配置、运行和部署说明。
-6. `docs/TASK_BOARD.md`：近期完成项、修复记录和已经执行的验证。
-7. `docs/superpowers/`：历史设计和实施过程，仅在当前任务相关时查阅，不能覆盖上述已确认规则。
+6. `docs/FEATURES.md` 与 `docs/features/`：当前功能事实和模块边界。
+7. `docs/changes/`、`docs/decisions/`、`docs/regression/`：单次变更、长期决定和重点回归。
+8. `docs/TASK_BOARD.md`：近期完成项、修复记录和已经执行的验证。
+9. `docs/superpowers/`：历史设计和实施过程，仅在当前任务相关时查阅，不能覆盖上述已确认规则。
 
 功能工作簿 `docs/smart-patch-panel功能描述表-v1.xlsx` 和 `docs/smart-patch-panel功能描述表-all.xlsx` 是辅助清单，不替代源码和上述 Markdown 文档。
 
@@ -64,7 +66,7 @@ git log -1 --oneline
 
 只有在工作区干净且本地 `main` 已与 `origin/main` 同步后才开始新任务。若存在未提交改动，先确认改动来源并完成提交，不能用覆盖或强制拉取丢弃另一台设备的工作。
 
-每个任务开始时，Codex 必须先读取 `AGENTS.md`、本文档、核心协议相关章节、当前决策摘要和任务板，再检查对应源码调用链。
+每个任务开始时，Codex 必须先读取 `AGENTS.md`、本文档、核心协议相关章节、当前决策摘要、任务板、功能索引和相关回归清单，再检查对应源码调用链。
 
 ### 3.3 结束编码或准备换设备前
 
@@ -83,11 +85,15 @@ git status --short --branch
 
 ### 3.4 每次交接必须落盘的信息
 
-- 已完成内容、主要文件和验证结果写入 `docs/TASK_BOARD.md`。
-- 新的长期架构或产品决定写入 `docs/DECISIONS.md`。
+- 当前有效功能行为更新到 `docs/features/`，每次需求或修复建立 `docs/changes/` 独立记录。
+- 高风险、跨模块或反复修改点更新到 `docs/regression/`。
+- 已完成内容和验证结果摘要写入 `docs/TASK_BOARD.md`。
+- 新的长期架构或产品决定建立 ADR，并更新 `docs/DECISIONS.md` 摘要。
 - 核心模块、同步流程或稳定边界发生变化时更新本文档。
 - MQTT Topic、字段或行为改变时必须先更新核心协议，再同步代码、README 和测试。
 - 不确定或尚未完成的事项明确写为待办，不以 Codex 对话作为唯一记录。
+
+具体多人协作、分支、Pull Request、Flyway 迁移和交接规则见根目录 `CONTRIBUTING.md`。多人或多终端并行时必须使用独立分支；直接修改 `main` 只适用于明确串行的单终端工作。
 
 ## 4. 当前工程基线
 
@@ -184,6 +190,12 @@ npm run build
 - `opsMonitor.test.ts`
 
 仅修改 Markdown 文档时至少执行 `git diff --check` 并检查文档引用；修改 Docker 配置时增加 `docker compose config`；修改数据库时检查 migration 顺序并运行后端测试。
+
+仓库资料、敏感文件、Flyway 版本和协议发布副本统一检查：
+
+```text
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/check-repository-governance.ps1
+```
 
 ## 9. Codex 每次任务的最小交付格式
 

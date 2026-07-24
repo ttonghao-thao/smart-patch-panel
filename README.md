@@ -6,6 +6,16 @@
 
 跨设备继续开发时，以 [项目核心文档](docs/PROJECT_CORE.md) 为入口，并依次核对 `AGENTS.md`、`docs/DECISIONS.md` 和 `docs/TASK_BOARD.md` 后再进入相应模块。
 
+## 项目资料与协作入口
+
+- [功能说明索引](docs/FEATURES.md)：当前系统行为和模块边界。
+- [变更记录](docs/changes/README.md)：每次需求、修复及反复修改原因。
+- [架构决策记录](docs/decisions/README.md)：长期产品、架构和协作决定。
+- [回归清单](docs/regression/README.md)：高风险业务链路的发布前验收。
+- [参与开发](CONTRIBUTING.md)：多人、多终端、分支、提交、Pull Request、迁移和交接规范。
+
+多人或多终端并行修改时必须使用独立分支和 Pull Request；仅在确认同一时间只有一个终端修改主线时才可直接修改 `main`。开始工作前执行 `git pull --ff-only`，结束或换终端前提交并推送全部预期改动。
+
 ## 技术栈
 
 - 前端：Vue 3、TypeScript、Vite、Element Plus、Pinia、Vue Router

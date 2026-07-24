@@ -5,6 +5,8 @@
 - GitHub 仓库是 Mac 与 Windows 两台开发设备之间唯一的项目同步来源；Codex 对话、本地 `.env`、数据库、上传文件和运行目录不视为已同步的项目记忆。`smart-patch-panel` 是统一的本地仓库根目录，禁止再嵌套 `thao`；重新克隆时必须显式指定目标目录。
 - Windows 开发基线为 JDK 17、Maven 3 和兼容锁文件的 Node.js/npm；Docker 只用于按需基础设施或部署，不是本地编译和单元测试前置条件。
 - `docs/PROJECT_CORE.md` 是跨设备开发的核心入口；稳定约束写入该文件或 `AGENTS.md`，架构/产品决定写入本文件，完成记录和当前验证写入 `docs/TASK_BOARD.md`。
+- 项目知识按四层维护：`docs/features/` 保存当前功能，`docs/changes/` 保存每次变化，`docs/decisions/` 保存长期决定，`docs/regression/` 保存高风险回归；README、核心文档、决策摘要和任务板只承担入口或近期摘要。详见 ADR-002。
+- GitHub 是多人多终端协作的唯一共享事实源；并行工作必须使用独立分支和 Pull Request，直接修改 `main` 仅限明确串行的单终端工作。详见 ADR-001 和 `CONTRIBUTING.md`。
 - 设备切换前必须提交并推送当前工作，切换后的设备必须先执行 `git pull --ff-only`；禁止两台设备在未同步的情况下同时直接修改 `main`。
 - 核心功能和 MQTT 协议约束以 `docs/线架系统功能需求与MQTT协议设计.md` 为准。
 - 【设备信息管理】是 `device_models` 设备型号主数据，不是机柜中具体设备实例；【设备端口管理】只为已存在的设备型号维护样张、端口数量和坐标，设备名称及型号不得在该页自由新建。

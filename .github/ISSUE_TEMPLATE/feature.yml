@@ -1,0 +1,47 @@
+name: 功能需求
+description: 记录可验收的新功能或优化
+title: "[功能] "
+labels:
+  - enhancement
+body:
+  - type: textarea
+    id: background
+    attributes:
+      label: 背景与目标
+      description: 说明用户、场景、问题和期望价值。
+    validations:
+      required: true
+  - type: textarea
+    id: current
+    attributes:
+      label: 当前行为
+      description: 已实现什么、哪里不满足，附页面路径或接口。
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 目标行为与业务规则
+      description: 列出字段、唯一性、状态、权限、异常和兼容要求。
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: 验收标准
+      placeholder: |
+        - [ ] 正常流程
+        - [ ] 权限和失败结果
+        - [ ] 数据持久化与刷新
+    validations:
+      required: true
+  - type: textarea
+    id: impact
+    attributes:
+      label: 影响范围
+      description: 菜单、页面、API、数据表、MQTT、部署或历史数据。
+  - type: textarea
+    id: references
+    attributes:
+      label: 样张与参考资料
+      description: 附件、原型、协议章节或相关 Issue/PR。

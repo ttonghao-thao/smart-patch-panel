@@ -2,6 +2,7 @@
 
 ## Done
 
+- 2026-07-24: 建立多人、多终端项目治理体系：新增当前功能、单次变更、ADR 和重点回归四层文档及模板，补充贡献与交接规范、Issue/PR 模板和 GitHub Actions；治理脚本统一检查必需资料、敏感/临时文件、Flyway 重复版本和 MQTT 协议发布副本。
 - 2026-07-23: 完成【信息点管理 / 楼栋管理】信息点闭环：信息点ID全链路仅允许英文字母、数字和短横线并保持全局唯一，取消“信息点名称”，楼栋/楼层/房间位置必选且由后端校验生成，IP、MAC、主机名称、部门、联系人、电话、类型和重要程度均允许为空；列表按完整位置组合展示。
 - 2026-07-23: 【楼栋管理】移除当前房间重复展示和既有信息点下拉，选中资源树房间后点击地图仅输入信息点ID即可新增并落图，同一普通房间或配线间可连续新增多个信息点；双击点位可编辑资料，上方只展示静态链路的交换机—配线架—信息点线路，无链路时不泄露动态关系ID或端口。
 - 2026-07-22: 修复【设备端口管理】在启用代理的电脑上执行端口识别时 `multipart/form-data` 请求被代理重置的问题；上传目录样张继续由后端按路径直接读取，内置/兼容样张改为受限 JSON Data URL 传输，后端校验 PNG/JPG/JPEG、上传大小、文件签名和图片可解码性，不再由浏览器重新提交 multipart 识别请求。
@@ -55,6 +56,10 @@
 
 ## Verified
 
+- `powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/check-repository-governance.ps1`（通过：32 个 Flyway 版本；协议副本、敏感/临时文件和必需资料检查通过）
+- `mvn test`（199 项通过）
+- `npm.cmd test`（10 个测试文件、61 项通过）
+- `npm.cmd run build`（通过；保留现有 Rollup PURE 注释和大包体积警告）
 - `mvn test`（全量通过）
 - `mvn -Dtest=InfoPointControllerTest,TemplateExcelImportServiceTest test`（11 项通过）
 - `npm test -- --run`（10 个测试文件、61 项通过）

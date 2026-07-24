@@ -1,0 +1,48 @@
+name: 缺陷报告
+description: 记录可复现的问题和回归要求
+title: "[缺陷] "
+labels:
+  - bug
+body:
+  - type: textarea
+    id: symptom
+    attributes:
+      label: 问题现象
+      description: 页面提示、日志、错误码和是否已产生数据库写入。
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1. 使用角色……
+        2. 进入菜单……
+        3. 点击……
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 预期结果
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: 环境差异
+      description: 浏览器、操作系统、代理、部署版本、数据库 migration 和相关环境变量；不要粘贴密码或 token。
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: 日志与附件
+      description: 脱敏后粘贴关键日志，或上传截图/录屏。
+  - type: checkboxes
+    id: regression
+    attributes:
+      label: 回归范围
+      options:
+        - label: 已说明权限和写操作结果
+        - label: 已说明是否需要补充回归清单
