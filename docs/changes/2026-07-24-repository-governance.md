@@ -13,6 +13,7 @@
 - 建立 `docs/features/`、`docs/changes/`、`docs/decisions/`、`docs/regression/` 四层资料。
 - 增加统一模板、`CONTRIBUTING.md` 和多人/多终端工作流。
 - 增加 GitHub Issue、PR 模板与 CI。
+- CI 使用 GitHub 官方 Node 24 运行时 action，并以 Node.js 24 验证前端。
 - 增加仓库治理脚本，检查必需资料、敏感/临时文件、Flyway 重复版本和协议发布副本。
 - README、核心文档、决策摘要和任务板只保留入口与摘要，详细信息通过链接分散维护。
 
