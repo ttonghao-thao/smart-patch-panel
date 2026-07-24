@@ -1,39 +1,79 @@
 import { describe, expect, it } from 'vitest';
+import adminLayoutSource from '../layout/AdminLayout.vue?raw';
+import routerSource from '../router/index.ts?raw';
 import buildingWorkbenchSource from '../pages/BuildingWorkbenchPage.vue?raw';
+import infoPointManageSource from '../pages/InfoPointManagePage.vue?raw';
+import mapEditorSource from '../pages/MapEditorPage.vue?raw';
 
-function countMatches(source: string, pattern: string) {
-  return source.split(pattern).length - 1;
-}
-
-describe('building workbench info point details', () => {
-  it('shows each info point detail label once and keeps inspector values below heading size', () => {
-    const sectionStart = buildingWorkbenchSource.indexOf('<section v-if="shouldShowInfoPointDetail"');
-    const sectionEnd = buildingWorkbenchSource.indexOf('</aside>', sectionStart);
-    const infoPointDetailSection = buildingWorkbenchSource.slice(sectionStart, sectionEnd);
-
-    expect(countMatches(infoPointDetailSection, '<dt>信息点名称</dt>')).toBe(1);
-    expect(infoPointDetailSection).toContain('<dt>信息点数量</dt>');
-    expect(infoPointDetailSection).toContain('<dt>位置</dt>');
-
-    const inspectorStyles = buildingWorkbenchSource.slice(
-      buildingWorkbenchSource.indexOf('.inspector-section h3'),
-      buildingWorkbenchSource.indexOf('.tree-context-menu')
-    );
-    expect(inspectorStyles).toContain('font-size: 16px');
-    expect(inspectorStyles).toContain('.inspector-section dl');
-    expect(inspectorStyles).toContain('font-size: 14px');
+describe('building management workbench', () => {
+  it('keeps one building management menu and redirects legacy list routes', () => {
+    expect(adminLayoutSource).toContain("{ path: '/building-workbench', label: '楼栋管理'");
+    expect(adminLayoutSource).not.toContain("label: '楼栋工作台'");
+    expect(adminLayoutSource).not.toContain("label: '楼栋列表'");
+    expect(adminLayoutSource).not.toContain("label: '楼层列表'");
+    expect(adminLayoutSource).not.toContain("label: '房间列表'");
+    expect(routerSource).toContain("{ path: 'buildings', redirect: '/building-workbench' }");
+    expect(routerSource).toContain("{ path: 'floors', redirect: '/building-workbench' }");
+    expect(routerSource).toContain("{ path: 'rooms', redirect: '/building-workbench' }");
   });
 
-  it('renders the info point operation topology without DTU nodes or fallback device descriptions', () => {
-    expect(buildingWorkbenchSource).not.toContain('dtuName?:');
-    expect(buildingWorkbenchSource).not.toContain('hasTopologyDtu');
-    expect(buildingWorkbenchSource).not.toContain('patchToDtuOk');
-    expect(buildingWorkbenchSource).not.toContain('topology-dtu');
-    expect(buildingWorkbenchSource).toContain(
-      'grid-template-columns: minmax(170px, 1fr) 70px minmax(170px, 1fr) 70px minmax(170px, 1fr)'
-    );
-    expect(buildingWorkbenchSource).toContain(':class="{ missing: !hasTopologyPatchPanel }"');
-    expect(buildingWorkbenchSource).toContain('{{ activeInfoPointTopology.patchPanelName || \'\' }}');
-    expect(buildingWorkbenchSource).toContain('{{ activeInfoPointTopology.patchPanelPort || \'\' }}');
+  it('supports only JPG JPEG PNG floor maps and preserves map business bindings', () => {
+    expect(buildingWorkbenchSource).toContain('accept=".png,.jpg,.jpeg"');
+    expect(buildingWorkbenchSource).not.toContain('.dxf');
+    expect(buildingWorkbenchSource).not.toContain('.dwg');
+    expect(buildingWorkbenchSource).toContain('业务数据和图标坐标已保留');
+    expect(mapEditorSource).toContain('accept=".png,.jpg,.jpeg"');
+    expect(mapEditorSource).toContain('replace: true');
+  });
+
+  it('drags room and real information-point icons and persists percent coordinates', () => {
+    expect(buildingWorkbenchSource).toContain("startIconDrag($event, 'marker', marker.id)");
+    expect(buildingWorkbenchSource).toContain("startIconDrag($event, 'info-point', Number(point.id))");
+    expect(buildingWorkbenchSource).toContain('/markers/${id}');
+    expect(buildingWorkbenchSource).toContain('/info-points/${point.id}/position');
+    expect(buildingWorkbenchSource).toContain('xPercent');
+    expect(buildingWorkbenchSource).toContain('yPercent');
+    expect(mapEditorSource).toContain('/info-points/${point.id}/position');
+    expect(mapEditorSource).toContain('v-if="canOperate"');
+  });
+
+  it('renders the static-link switch patch-panel and information-point topology', () => {
+    expect(buildingWorkbenchSource).not.toContain('class="info-point-topology dtu-topology"');
+    expect(buildingWorkbenchSource).toContain("'交换机'");
+    expect(buildingWorkbenchSource).toContain("'配线架'");
+    expect(buildingWorkbenchSource).toContain("'信息点'");
+    expect(buildingWorkbenchSource).toContain('activeInfoPointTopology.patchPanelName');
+    expect(buildingWorkbenchSource).toContain('activeInfoPointTopology.switchName');
+  });
+
+  it('uses fuzzy name search and exactly one room type', () => {
+    expect(buildingWorkbenchSource).toContain('v-model="searchForm.buildingName"');
+    expect(buildingWorkbenchSource).toContain('v-model="searchForm.floorName"');
+    expect(buildingWorkbenchSource).toContain('v-model="roomForm.roomType"');
+    expect(buildingWorkbenchSource).not.toContain('v-model="roomForm.normalRoom"');
+    expect(buildingWorkbenchSource).not.toContain('v-model="roomForm.wiringRoom"');
+  });
+
+  it('uses the resource-tree room for repeatable information points and one room marker', () => {
+    expect(buildingWorkbenchSource).not.toContain('placeholder="选择房间号/房间名称"');
+    expect(buildingWorkbenchSource).not.toContain('DTU位置关联');
+    expect(buildingWorkbenchSource).toContain('infoPointCreateDialogVisible');
+    expect(buildingWorkbenchSource).toContain('createMarkedInfoPoint');
+    expect(buildingWorkbenchSource).toContain("http.post<InfoPointDetail>('/info-points'");
+    expect(buildingWorkbenchSource).not.toContain('placeholder="选择信息点"');
+    expect(buildingWorkbenchSource).not.toContain('class="selected-marker-room"');
+    expect(buildingWorkbenchSource).toContain("['NORMAL_ROOM', 'WIRING_ROOM'].includes(marker.markerType)");
+    expect(buildingWorkbenchSource).toContain("router.push({ path: '/racks', query: { roomId: String(marker.targetId) } })");
+  });
+
+  it('uses information-point ID and required location while keeping other attributes optional', () => {
+    expect(infoPointManageSource).toContain('label="信息点ID" required');
+    expect(infoPointManageSource).toContain('/^[A-Za-z0-9-]+$/');
+    expect(infoPointManageSource).not.toContain('label="信息点名称"');
+    expect(infoPointManageSource).toContain('label="所属楼栋" required');
+    expect(infoPointManageSource).toContain('label="所属楼层" required');
+    expect(infoPointManageSource).toContain('label="所属房间" required');
+    expect(infoPointManageSource).toContain('label="位置信息"');
+    expect(infoPointManageSource).toContain('prop="hostName" label="主机名称"');
   });
 });

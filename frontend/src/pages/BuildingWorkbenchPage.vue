@@ -10,7 +10,6 @@ import {
   Plus,
   Refresh,
   Search,
-  SetUp,
   UploadFilled
 } from '@element-plus/icons-vue';
 import type { UploadRequestOptions } from 'element-plus';
@@ -18,6 +17,7 @@ import { ElMessage, ElMessageBox } from 'element-plus';
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import http, { listResource } from '../api/http';
+import { useAuthStore } from '../stores/auth';
 
 interface Building {
   id: number;
@@ -86,8 +86,12 @@ interface ResourceTreeNode {
 
 interface InfoPointDetail {
   id?: number;
+  floorId?: number;
+  roomId?: number;
+  mapAssetId?: number;
   code?: string;
   name?: string;
+  hostName?: string;
   location?: string;
   department?: string;
   personName?: string;
@@ -97,6 +101,14 @@ interface InfoPointDetail {
   importanceLevel?: string;
   serviceType?: string;
   status?: string;
+  xPercent?: number;
+  yPercent?: number;
+  buildingName?: string;
+  floorName?: string;
+  floorNo?: number;
+  roomName?: string;
+  roomCode?: string;
+  roomType?: string;
 }
 
 interface InfoPointSummary {
@@ -106,6 +118,10 @@ interface InfoPointSummary {
 }
 
 interface InfoPointTopology {
+  dtuName?: string;
+  dtuCode?: string;
+  rs485PanelId?: string;
+  rs485BusNo?: number;
   switchName?: string;
   switchPort?: string;
   patchPanelName?: string;
@@ -119,6 +135,8 @@ interface InfoPointTopology {
   hasSwitch?: boolean;
   hasPatchPanel?: boolean;
   hasInfoPoint?: boolean;
+  hasDtu?: boolean;
+  dtuToPatchOk?: boolean;
   switchToPatchOk?: boolean;
   patchToInfoPointOk?: boolean;
 }
@@ -128,28 +146,15 @@ interface InfoPointOperationDetail {
   topology: InfoPointTopology;
 }
 
-interface DtuLocationOption {
-  id: number;
-  code: string;
-  name: string;
-  rackId?: number;
-  uPosition?: number;
-  displayLocation?: string;
-}
-
-interface RackLocationOption {
-  id: number;
-  code: string;
-  name: string;
-  capacityU: number;
-}
-
 const router = useRouter();
+const auth = useAuthStore();
+const canOperate = computed(() => ['SUPER_ADMIN', 'ADMIN'].includes(String(auth.user?.role || '').toUpperCase()));
 const buildings = ref<Building[]>([]);
 const floors = ref<Floor[]>([]);
 const rooms = ref<Room[]>([]);
 const maps = ref<MapAsset[]>([]);
 const markers = ref<FloorMarker[]>([]);
+const infoPoints = ref<InfoPointDetail[]>([]);
 const infoPointDetail = ref<InfoPointDetail>();
 const infoPointSummary = ref<InfoPointSummary>({ count: 0, names: [], records: [] });
 const infoPointOperationDetail = ref<InfoPointOperationDetail>();
@@ -159,6 +164,7 @@ const selectedFloorId = ref<number>();
 const selectedMapId = ref<number>();
 const selectedMarkerId = ref<number>();
 const selectedMarkerRoomId = ref<number>();
+const selectedInfoPointId = ref<number>();
 const activeMarkerType = ref<MarkerType>('INFO_POINT');
 const loading = ref(false);
 const uploading = ref(false);
@@ -170,40 +176,47 @@ const buildingDialogVisible = ref(false);
 const floorDialogVisible = ref(false);
 const roomDialogVisible = ref(false);
 const infoPointDialogVisible = ref(false);
+const infoPointCreateDialogVisible = ref(false);
 const floorDialogMode = ref<'create' | 'edit'>('create');
 const roomDialogMode = ref<'create' | 'edit'>('create');
 const editingFloorId = ref<number>();
 const editingRoomId = ref<number>();
 const planStage = ref<HTMLElement>();
-const searchFloorOptions = ref<Floor[]>([]);
-const searchFloorLoading = ref(false);
 const infoPointDetailLoading = ref(false);
 const infoPointTopologyLoading = ref(false);
 const infoPointDialogSaving = ref(false);
-const dtuLocationLoading = ref(false);
-const dtuLocationSaving = ref(false);
-const dtuLocationOptions = ref<DtuLocationOption[]>([]);
-const dtuLocationRacks = ref<RackLocationOption[]>([]);
+const infoPointCreateSaving = ref(false);
 
 const searchForm = reactive<{
-  buildingId?: number;
-  floorId?: number;
+  buildingName: string;
+  floorName: string;
   roomType: string;
 }>({
-  buildingId: undefined,
-  floorId: undefined,
+  buildingName: '',
+  floorName: '',
   roomType: ''
 });
+const resourceTreeData = ref<ResourceTreeNode[]>([]);
 
-const activeFilters = reactive<{
-  buildingId?: number;
-  floorId?: number;
-  roomType: string;
+const dragState = reactive<{
+  active: boolean;
+  kind?: 'marker' | 'info-point';
+  id?: number;
+  pointerId?: number;
+  originX: number;
+  originY: number;
+  startClientX: number;
+  startClientY: number;
+  moved: boolean;
 }>({
-  buildingId: undefined,
-  floorId: undefined,
-  roomType: ''
+  active: false,
+  originX: 0,
+  originY: 0,
+  startClientX: 0,
+  startClientY: 0,
+  moved: false
 });
+const suppressPlanClick = ref(false);
 
 const contextMenu = reactive<{
   visible: boolean;
@@ -236,19 +249,8 @@ const floorForm = reactive<{
 const roomForm = reactive({
   code: '',
   name: '',
-  normalRoom: true,
-  wiringRoom: false,
+  roomType: 'NORMAL' as 'NORMAL' | 'WIRING',
   remark: ''
-});
-
-const dtuLocationForm = reactive<{
-  dtuId?: number;
-  rackId?: number;
-  uPosition: number;
-}>({
-  dtuId: undefined,
-  rackId: undefined,
-  uPosition: 1
 });
 
 const infoPointDialogForm = reactive({
@@ -257,11 +259,17 @@ const infoPointDialogForm = reactive({
   macAddress: '',
   ipAddress: '',
   department: '',
-  importanceLevel: 'NORMAL',
-  name: '',
+  importanceLevel: '',
+  hostName: '',
   personName: '',
   phone: '',
-  serviceType: 'DATA'
+  serviceType: ''
+});
+
+const infoPointCreateForm = reactive({
+  code: '',
+  xPercent: 0,
+  yPercent: 0
 });
 
 const treeProps = {
@@ -273,6 +281,8 @@ const selectedBuilding = computed(() => buildings.value.find((item) => item.id =
 const selectedFloor = computed(() => floors.value.find((item) => item.id === selectedFloorId.value));
 const selectedMap = computed(() => maps.value.find((item) => item.id === selectedMapId.value));
 const selectedMarker = computed(() => markers.value.find((item) => item.id === selectedMarkerId.value));
+const selectedInfoPoint = computed(() => infoPoints.value.find((item) => item.id === selectedInfoPointId.value));
+const visibleInfoPoints = computed(() => infoPoints.value.filter((item) => item.xPercent != null && item.yPercent != null));
 const selectedMarkerRoom = computed(() => rooms.value.find((item) => item.id === selectedMarkerRoomId.value));
 const currentLocationText = computed(() => {
   const buildingName = selectedBuilding.value?.name || '未选择楼栋';
@@ -280,30 +290,13 @@ const currentLocationText = computed(() => {
   const roomName = selectedMarkerRoom.value ? ` / ${selectedMarkerRoom.value.code || '未编号'} ${selectedMarkerRoom.value.name}` : '';
   return `${buildingName} / ${floorName}${roomName}`;
 });
-const effectiveMarkerType = computed<MarkerType>(() => selectedMarker.value?.markerType || activeMarkerType.value);
 const detailRoom = computed(() => {
-  const markerRoomId = selectedMarker.value?.targetId;
+  const markerRoomId = selectedInfoPoint.value?.roomId || selectedMarker.value?.targetId;
   if (markerRoomId) {
     return rooms.value.find((room) => room.id === markerRoomId) || selectedMarkerRoom.value;
   }
   return selectedMarkerRoom.value;
 });
-const markerDetailTypeText = computed(() => {
-  const room = detailRoom.value;
-  const type = effectiveMarkerType.value;
-  if (!room) {
-    return type === 'INFO_POINT' ? '信息点 · 普通房间内的信息点' : markerTypes.find((item) => item.type === type)?.label || '-';
-  }
-  if (type === 'INFO_POINT') {
-    return '信息点';
-  }
-  if (room.normalRoom && room.wiringRoom) {
-    return '普通房间 · 配线间';
-  }
-  return type === 'WIRING_ROOM' ? '配线间' : '普通房间';
-});
-const markerDetailRoomText = computed(() => (detailRoom.value ? roomOptionLabel(detailRoom.value) : '未选择'));
-const shouldShowInfoPointDetail = computed(() => Boolean(detailRoom.value));
 const infoPointDialogTitle = computed(() => `信息点详情 · ${detailRoom.value ? roomOptionLabel(detailRoom.value) : ''}`);
 const activeDialogInfoPoint = computed(() => infoPointOperationDetail.value?.point || infoPointSummary.value.records.find((item) => item.id === selectedDialogInfoPointId.value) || infoPointSummary.value.records[0]);
 const activeInfoPointTopology = computed(() => infoPointOperationDetail.value?.topology || {});
@@ -314,16 +307,13 @@ const switchToPatchOk = computed(() => Boolean(activeInfoPointTopology.value.swi
 const patchToInfoPointOk = computed(() => Boolean(activeInfoPointTopology.value.patchToInfoPointOk ?? (hasTopologyPatchPanel.value && hasTopologyInfoPoint.value)));
 const floorDialogTitle = computed(() => (floorDialogMode.value === 'edit' ? '修改楼层名称' : '创建楼层'));
 const roomDialogTitle = computed(() => (roomDialogMode.value === 'edit' ? '修改房间' : '创建房间'));
-const canManageDtuLocation = computed(() => Boolean(detailRoom.value?.wiringRoom));
-const selectedDtuLocationOption = computed(() => dtuLocationOptions.value.find((item) => item.id === dtuLocationForm.dtuId));
-const selectedDtuLocationRack = computed(() => dtuLocationRacks.value.find((item) => item.id === dtuLocationForm.rackId));
 const canUsePlanImage = computed(() => {
   const asset = selectedMap.value;
   if (!asset) {
     return false;
   }
   const type = asset.contentType || '';
-  return type.startsWith('image/') || /\.(png|jpe?g|webp|gif)$/i.test(asset.fileName);
+  return ['image/png', 'image/jpeg'].includes(type.toLowerCase()) || /\.(png|jpe?g)$/i.test(asset.fileName);
 });
 
 const markerTypes: Array<{ type: MarkerType; label: string; icon: string; hint: string }> = [
@@ -332,72 +322,53 @@ const markerTypes: Array<{ type: MarkerType; label: string; icon: string; hint: 
   { type: 'WIRING_ROOM', label: '配线间', icon: '配', hint: '配线间位置，双击进入机柜管理' }
 ];
 
-const filteredBuildings = computed(() => {
-  if (activeFilters.buildingId) {
-    return buildings.value.filter((item) => item.id === activeFilters.buildingId);
-  }
-  return buildings.value;
-});
-
-const filteredFloors = computed(() => {
-  if (activeFilters.floorId) {
-    return floors.value.filter((item) => item.id === activeFilters.floorId);
-  }
-  return floors.value;
-});
-
-const filteredRooms = computed(() => {
-  const roomType = activeFilters.roomType;
-  return rooms.value.filter((room) => {
-    if (roomType === 'NORMAL') {
-      return Boolean(room.normalRoom);
+async function loadResourceTree() {
+  const { data } = await http.get<{ records: Record<string, unknown>[] }>('/buildings/workbench-tree', {
+    params: {
+      buildingName: searchForm.buildingName.trim() || undefined,
+      floorName: searchForm.floorName.trim() || undefined,
+      roomType: searchForm.roomType || undefined
     }
-    if (roomType === 'WIRING') {
-      return Boolean(room.wiringRoom);
-    }
-    if (roomType === 'BOTH') {
-      return Boolean(room.normalRoom && room.wiringRoom);
-    }
-    return true;
   });
-});
-
-const resourceTreeData = computed<ResourceTreeNode[]>(() =>
-  filteredBuildings.value.map((building) => ({
-    key: `building-${building.id}`,
-    id: building.id,
-    type: 'building',
-    label: building.name,
-    building,
-    children: building.id === selectedBuildingId.value
-      ? filteredFloors.value.map((floor) => ({
-        key: `floor-${floor.id}`,
-        id: floor.id,
-        type: 'floor',
-        label: floor.name,
-        floor,
-        children: floor.id === selectedFloorId.value
-          ? filteredRooms.value.map((room) => ({
-            key: `room-${room.id}`,
-            id: room.id,
-            type: 'room',
-            label: roomTreeLabel(room),
-            room
-          }))
-          : []
-      }))
-      : []
-  }))
-);
+  resourceTreeData.value = (data.records || []).map((buildingValue) => {
+    const buildingRecord = record(buildingValue);
+    const building = normalizeBuilding(buildingRecord);
+    const floorValues = Array.isArray(buildingRecord.floors) ? buildingRecord.floors : [];
+    return {
+      key: `building-${building.id}`,
+      id: building.id,
+      type: 'building' as const,
+      label: building.name,
+      building,
+      children: floorValues.map((floorValue) => {
+        const floorRecord = record(floorValue);
+        const floor = normalizeFloor(floorRecord);
+        const roomValues = Array.isArray(floorRecord.rooms) ? floorRecord.rooms : [];
+        return {
+          key: `floor-${floor.id}`,
+          id: floor.id,
+          type: 'floor' as const,
+          label: floor.name,
+          floor,
+          children: roomValues.map((roomValue) => {
+            const room = normalizeRoom(roomValue);
+            return {
+              key: `room-${room.id}`,
+              id: room.id,
+              type: 'room' as const,
+              label: roomTreeLabel(room),
+              room
+            };
+          })
+        };
+      })
+    };
+  });
+}
 
 async function loadBuildings(preferredId?: number) {
   const data = await listResource<Building>('/buildings', 1, 500);
   buildings.value = data.records.map(normalizeBuilding);
-  if (searchForm.buildingId && !buildings.value.some((item) => item.id === searchForm.buildingId)) {
-    searchForm.buildingId = undefined;
-    searchForm.floorId = undefined;
-    searchFloorOptions.value = [];
-  }
   if (preferredId && buildings.value.some((item) => item.id === preferredId)) {
     selectedBuildingId.value = preferredId;
   } else if (!selectedBuildingId.value && buildings.value.length) {
@@ -431,12 +402,13 @@ async function loadFloorDetails() {
     rooms.value = [];
     maps.value = [];
     markers.value = [];
+    infoPoints.value = [];
     selectedMapId.value = undefined;
     selectedMarkerId.value = undefined;
     selectedMarkerRoomId.value = undefined;
     return;
   }
-  await Promise.all([loadRooms(), loadMaps(), loadMarkers()]);
+  await Promise.all([loadRooms(), loadMaps(), loadMarkers(), loadInfoPoints()]);
 }
 
 async function loadRooms() {
@@ -477,10 +449,41 @@ async function loadMarkers() {
     return;
   }
   const { data } = await http.get<Record<string, unknown>[]>(`/floors/${selectedFloorId.value}/markers`);
-  markers.value = (data || []).map(normalizeMarker);
+  markers.value = (data || []).map(normalizeMarker).filter((marker) => marker.markerType !== 'INFO_POINT');
   if (selectedMarkerId.value && !markers.value.some((item) => item.id === selectedMarkerId.value)) {
     selectedMarkerId.value = undefined;
   }
+}
+
+async function loadInfoPoints() {
+  if (!selectedFloorId.value) {
+    infoPoints.value = [];
+    selectedInfoPointId.value = undefined;
+    return;
+  }
+  const { data } = await http.get<{ records: Record<string, unknown>[] }>('/info-points', {
+    params: { current: 1, size: 1000, floorId: selectedFloorId.value }
+  });
+  infoPoints.value = (data.records || []).map(normalizeInfoPoint);
+  if (selectedInfoPointId.value && !infoPoints.value.some((point) => point.id === selectedInfoPointId.value)) {
+    selectedInfoPointId.value = undefined;
+  }
+}
+
+function handleMarkerTypeChange() {
+  selectedMarkerId.value = undefined;
+  selectedInfoPointId.value = undefined;
+}
+
+function markerTypeDisabled(type: MarkerType) {
+  const room = selectedMarkerRoom.value;
+  if (!room) {
+    return true;
+  }
+  if (type === 'INFO_POINT') {
+    return false;
+  }
+  return !markerRoomCompatible(type, room);
 }
 
 async function loadInfoPointDetail() {
@@ -518,123 +521,6 @@ async function loadInfoPointDetail() {
   }
 }
 
-async function loadDtuLocationOptions() {
-  const room = detailRoom.value;
-  if (!room || !room.wiringRoom) {
-    dtuLocationOptions.value = [];
-    dtuLocationRacks.value = [];
-    Object.assign(dtuLocationForm, { dtuId: undefined, rackId: undefined, uPosition: 1 });
-    return;
-  }
-  dtuLocationLoading.value = true;
-  try {
-    const [dtuResult, rackResult] = await Promise.all([
-      http.get<{ records: Record<string, unknown>[] }>('/dtus', { params: { current: 1, size: 500 } }),
-      http.get<{ records: Record<string, unknown>[] }>('/racks', { params: { current: 1, size: 200, roomId: room.id } })
-    ]);
-    dtuLocationOptions.value = (dtuResult.data.records || []).map(normalizeDtuLocationOption);
-    dtuLocationRacks.value = (rackResult.data.records || []).map(normalizeRackLocationOption);
-    if (dtuLocationForm.dtuId && !dtuLocationOptions.value.some((item) => item.id === dtuLocationForm.dtuId)) {
-      dtuLocationForm.dtuId = undefined;
-    }
-    if (dtuLocationForm.rackId && !dtuLocationRacks.value.some((item) => item.id === dtuLocationForm.rackId)) {
-      dtuLocationForm.rackId = undefined;
-    }
-    if (!dtuLocationForm.rackId && dtuLocationRacks.value.length) {
-      dtuLocationForm.rackId = dtuLocationRacks.value[0].id;
-    }
-    syncSelectedDtuLocation();
-  } catch (error) {
-    ElMessage.error(readError(error));
-  } finally {
-    dtuLocationLoading.value = false;
-  }
-}
-
-function syncSelectedDtuLocation() {
-  const dtu = selectedDtuLocationOption.value;
-  if (!dtu) {
-    return;
-  }
-  if (dtu.rackId && dtuLocationRacks.value.some((rack) => rack.id === dtu.rackId)) {
-    dtuLocationForm.rackId = dtu.rackId;
-  }
-  if (dtu.uPosition) {
-    dtuLocationForm.uPosition = dtu.uPosition;
-  }
-}
-
-function handleDtuLocationDtuChange() {
-  syncSelectedDtuLocation();
-}
-
-function handleDtuLocationRackChange() {
-  const rack = selectedDtuLocationRack.value;
-  if (rack && dtuLocationForm.uPosition > rack.capacityU) {
-    dtuLocationForm.uPosition = rack.capacityU;
-  }
-}
-
-async function saveDtuLocation() {
-  const room = detailRoom.value;
-  if (!room?.wiringRoom) {
-    ElMessage.warning('请选择配线间房间');
-    return;
-  }
-  if (!dtuLocationForm.dtuId) {
-    ElMessage.warning('请选择 DTU');
-    return;
-  }
-  if (!dtuLocationForm.rackId) {
-    ElMessage.warning('请选择机柜');
-    return;
-  }
-  if (!Number.isInteger(dtuLocationForm.uPosition) || dtuLocationForm.uPosition < 1) {
-    ElMessage.warning('请输入有效 U 位');
-    return;
-  }
-  dtuLocationSaving.value = true;
-  try {
-    await http.post(`/dtus/${dtuLocationForm.dtuId}/location`, {
-      rackId: dtuLocationForm.rackId,
-      uPosition: dtuLocationForm.uPosition
-    });
-    ElMessage.success('DTU 位置已关联');
-    await loadDtuLocationOptions();
-  } catch (error) {
-    ElMessage.error(readError(error));
-  } finally {
-    dtuLocationSaving.value = false;
-  }
-}
-
-async function clearDtuLocation() {
-  if (!dtuLocationForm.dtuId) {
-    ElMessage.warning('请选择 DTU');
-    return;
-  }
-  dtuLocationSaving.value = true;
-  try {
-    await http.delete(`/dtus/${dtuLocationForm.dtuId}/location`);
-    Object.assign(dtuLocationForm, { rackId: dtuLocationRacks.value[0]?.id, uPosition: 1 });
-    ElMessage.success('DTU 位置关联已清除');
-    await loadDtuLocationOptions();
-  } catch (error) {
-    ElMessage.error(readError(error));
-  } finally {
-    dtuLocationSaving.value = false;
-  }
-}
-
-function goRackManageForDtuLocation() {
-  const room = detailRoom.value;
-  if (!room) {
-    ElMessage.warning('请先选择配线间房间');
-    return;
-  }
-  router.push({ path: '/racks', query: { roomId: String(room.id) } });
-}
-
 async function loadInfoPointOperationDetail(pointId?: number) {
   if (!pointId) {
     infoPointOperationDetail.value = undefined;
@@ -670,11 +556,11 @@ function syncInfoPointDialogForm(point?: InfoPointDetail) {
     macAddress: point?.macAddress || '',
     ipAddress: point?.ipAddress || '',
     department: point?.department || '',
-    importanceLevel: point?.importanceLevel || 'NORMAL',
-    name: point?.name || '',
+    importanceLevel: point?.importanceLevel || '',
+    hostName: point?.hostName || point?.name || '',
     personName: point?.personName || '',
     phone: point?.phone || '',
-    serviceType: point?.serviceType || 'DATA'
+    serviceType: point?.serviceType || ''
   });
 }
 
@@ -683,8 +569,8 @@ async function saveInfoPointDialog() {
   if (!point?.id || infoPointDialogSaving.value) {
     return;
   }
-  if (!infoPointDialogForm.name.trim()) {
-    ElMessage.warning('请输入信息点名称');
+  if (!/^[A-Za-z0-9-]+$/.test(infoPointDialogForm.code.trim())) {
+    ElMessage.warning('信息点ID仅支持英文字母、数字和短横线');
     return;
   }
   infoPointDialogSaving.value = true;
@@ -693,8 +579,8 @@ async function saveInfoPointDialog() {
       floorId: selectedFloorId.value,
       roomId: detailRoom.value?.id,
       code: infoPointDialogForm.code,
-      name: infoPointDialogForm.name.trim(),
-      macAddress: infoPointDialogForm.macAddress,
+      hostName: infoPointDialogForm.hostName.trim(),
+      macAddress: infoPointDialogForm.macAddress.trim(),
       ipAddress: infoPointDialogForm.ipAddress.trim(),
       department: infoPointDialogForm.department.trim(),
       personName: infoPointDialogForm.personName.trim(),
@@ -704,7 +590,8 @@ async function saveInfoPointDialog() {
       status: point.status || 'ACTIVE'
     });
     ElMessage.success('信息点已保存');
-    await loadInfoPointDetail();
+    await loadInfoPoints();
+    await loadInfoPointOperationDetail(point.id);
   } catch (error) {
     ElMessage.error(readError(error));
   } finally {
@@ -721,63 +608,25 @@ async function reloadAll() {
   try {
     await loadBuildings(selectedBuildingId.value);
     await loadFloors(selectedFloorId.value);
+    await loadResourceTree();
   } finally {
     loading.value = false;
   }
-}
-
-async function loadSearchFloors(buildingId?: number) {
-  searchFloorOptions.value = [];
-  if (!buildingId) {
-    return;
-  }
-  searchFloorLoading.value = true;
-  try {
-    const { data } = await http.get<{ records: Record<string, unknown>[] }>(`/buildings/${buildingId}/floors`);
-    searchFloorOptions.value = (data.records || []).map(normalizeFloor);
-  } catch (error) {
-    ElMessage.error(readError(error));
-  } finally {
-    searchFloorLoading.value = false;
-  }
-}
-
-async function handleSearchBuildingChange(value: unknown) {
-  const buildingId = numberOrUndefined(value);
-  searchForm.buildingId = buildingId;
-  searchForm.floorId = undefined;
-  await loadSearchFloors(buildingId);
 }
 
 async function applySearch() {
   if (loading.value) {
     return;
   }
-  if (!searchForm.buildingId) {
-    ElMessage.warning('请选择楼栋名称');
-    return;
-  }
-  if (!searchForm.floorId) {
-    ElMessage.warning('请选择楼层名称');
-    return;
-  }
   closeContextMenu();
   loading.value = true;
-  activeFilters.buildingId = searchForm.buildingId;
-  activeFilters.floorId = searchForm.floorId;
-  activeFilters.roomType = searchForm.roomType;
-  selectedBuildingId.value = searchForm.buildingId;
-  selectedFloorId.value = searchForm.floorId;
   selectedMarkerId.value = undefined;
+  selectedInfoPointId.value = undefined;
   selectedMarkerRoomId.value = undefined;
   try {
-    await loadFloors(searchForm.floorId);
-    const firstRoom = filteredRooms.value[0];
-    selectedMarkerRoomId.value = firstRoom?.id;
-    if (firstRoom) {
-      ElMessage.success(`已定位到 ${selectedBuilding.value?.name || '楼栋'} / ${selectedFloor.value?.name || '楼层'} / ${roomOptionLabel(firstRoom)}`);
-    } else {
-      ElMessage.warning('当前楼层没有匹配的房间');
+    await loadResourceTree();
+    if (!resourceTreeData.value.length) {
+      ElMessage.warning('没有符合条件的楼栋资源');
     }
   } finally {
     loading.value = false;
@@ -785,11 +634,55 @@ async function applySearch() {
 }
 
 function resetSearch() {
-  Object.assign(searchForm, { buildingId: undefined, floorId: undefined, roomType: '' });
-  Object.assign(activeFilters, { buildingId: undefined, floorId: undefined, roomType: '' });
-  searchFloorOptions.value = [];
+  Object.assign(searchForm, { buildingName: '', floorName: '', roomType: '' });
   selectedMarkerRoomId.value = undefined;
   selectedMarkerId.value = undefined;
+  selectedInfoPointId.value = undefined;
+  void loadResourceTree();
+}
+
+async function createMarkedInfoPoint() {
+  const room = selectedMarkerRoom.value;
+  const code = infoPointCreateForm.code.trim();
+  if (!room || !selectedFloorId.value || !selectedMapId.value || infoPointCreateSaving.value) {
+    return;
+  }
+  if (!code) {
+    ElMessage.warning('请输入信息点ID');
+    return;
+  }
+  if (!/^[A-Za-z0-9-]+$/.test(code)) {
+    ElMessage.warning('信息点ID仅支持英文字母、数字和短横线');
+    return;
+  }
+  infoPointCreateSaving.value = true;
+  try {
+    const { data } = await http.post<InfoPointDetail>('/info-points', {
+      floorId: selectedFloorId.value,
+      roomId: room.id,
+      mapAssetId: selectedMapId.value,
+      code,
+      xPercent: infoPointCreateForm.xPercent,
+      yPercent: infoPointCreateForm.yPercent,
+      hostName: '',
+      macAddress: '',
+      ipAddress: '',
+      department: '',
+      personName: '',
+      phone: '',
+      importanceLevel: '',
+      serviceType: '',
+      status: 'ACTIVE'
+    });
+    infoPointCreateDialogVisible.value = false;
+    selectedInfoPointId.value = data.id;
+    await loadInfoPoints();
+    ElMessage.success('信息点已新增并标记，可在当前房间继续添加');
+  } catch (error) {
+    ElMessage.error(readError(error));
+  } finally {
+    infoPointCreateSaving.value = false;
+  }
 }
 
 function openBuildingDialog() {
@@ -802,8 +695,9 @@ async function saveBuilding() {
   if (actionSaving.value) {
     return;
   }
-  if (!buildingForm.name.trim()) {
-    ElMessage.warning('请输入楼栋名称');
+  const buildingNameError = resourceNameError(buildingForm.name, '楼栋名称');
+  if (buildingNameError) {
+    ElMessage.warning(buildingNameError);
     return;
   }
   if (!Number.isInteger(buildingForm.floorCount) || buildingForm.floorCount < 1) {
@@ -813,7 +707,7 @@ async function saveBuilding() {
   actionSaving.value = true;
   try {
     const { data } = await http.post<Building>('/buildings', {
-      name: buildingForm.name.trim(),
+      name: buildingForm.name,
       floorCount: buildingForm.floorCount,
       address: buildingForm.address.trim(),
       remark: buildingForm.remark.trim()
@@ -823,6 +717,7 @@ async function saveBuilding() {
     selectedFloorId.value = undefined;
     await loadBuildings(data.id);
     await loadFloors();
+    await loadResourceTree();
     ElMessage.success('楼栋已创建');
   } catch (error) {
     ElMessage.error(readError(error));
@@ -859,6 +754,7 @@ async function deleteSelectedBuilding() {
     resetSearch();
     await loadBuildings();
     await loadFloors();
+    await loadResourceTree();
     ElMessage.success('楼栋及其下属资源已删除');
   } catch (error) {
     ElMessage.error(readError(error));
@@ -901,8 +797,9 @@ async function saveFloor() {
     ElMessage.warning('请先选择楼栋');
     return;
   }
-  if (!floorForm.name.trim()) {
-    ElMessage.warning('请输入楼层名称');
+  const floorNameError = resourceNameError(floorForm.name, '楼层名称');
+  if (floorNameError) {
+    ElMessage.warning(floorNameError);
     return;
   }
   if (!Number.isInteger(floorForm.floorNo) || floorForm.floorNo === 0) {
@@ -913,7 +810,7 @@ async function saveFloor() {
   try {
     const payload = {
       buildingId: selectedBuildingId.value,
-      name: floorForm.name.trim(),
+      name: floorForm.name,
       floorNo: floorForm.floorNo,
       remark: floorForm.remark.trim()
     };
@@ -926,6 +823,7 @@ async function saveFloor() {
     floorDialogVisible.value = false;
     selectedFloorId.value = data.id;
     await loadFloors(data.id);
+    await loadResourceTree();
     ElMessage.success(floorDialogMode.value === 'edit' ? '楼层名称已修改' : '楼层已创建');
   } catch (error) {
     ElMessage.error(readError(error));
@@ -957,14 +855,8 @@ async function deleteFloor(floor: Floor) {
       selectedMarkerId.value = undefined;
       selectedMarkerRoomId.value = undefined;
     }
-    if (searchForm.floorId === floor.id) {
-      searchForm.floorId = undefined;
-      activeFilters.floorId = undefined;
-    }
     await loadFloors();
-    if (searchForm.buildingId) {
-      await loadSearchFloors(searchForm.buildingId);
-    }
+    await loadResourceTree();
     ElMessage.success('楼层及其下属资源已删除');
   } catch (error) {
     ElMessage.error(readError(error));
@@ -981,7 +873,7 @@ function openRoomDialog() {
   }
   roomDialogMode.value = 'create';
   editingRoomId.value = undefined;
-  Object.assign(roomForm, { code: '', name: '', normalRoom: true, wiringRoom: false, remark: '' });
+  Object.assign(roomForm, { code: '', name: '', roomType: 'NORMAL', remark: '' });
   roomDialogVisible.value = true;
 }
 
@@ -997,8 +889,7 @@ async function openEditRoomDialog(room: Room) {
   Object.assign(roomForm, {
     code: room.code || '',
     name: room.name,
-    normalRoom: Boolean(room.normalRoom),
-    wiringRoom: Boolean(room.wiringRoom),
+    roomType: room.wiringRoom ? 'WIRING' : 'NORMAL',
     remark: room.remark || ''
   });
   roomDialogVisible.value = true;
@@ -1016,22 +907,23 @@ async function saveRoom() {
     ElMessage.warning('请输入房间号');
     return;
   }
-  if (!roomForm.name.trim()) {
-    ElMessage.warning('请输入房间名称');
+  if (roomForm.code !== roomForm.code.trim()) {
+    ElMessage.warning('房间号首尾不能包含空格');
     return;
   }
-  if (!roomForm.normalRoom && !roomForm.wiringRoom) {
-    ElMessage.warning('请至少选择一种房间类型');
+  const roomNameError = resourceNameError(roomForm.name, '房间名称');
+  if (roomNameError) {
+    ElMessage.warning(roomNameError);
     return;
   }
   actionSaving.value = true;
   try {
     const payload = {
       floorId: selectedFloorId.value,
-      code: roomForm.code.trim(),
-      name: roomForm.name.trim(),
-      normalRoom: roomForm.normalRoom,
-      wiringRoom: roomForm.wiringRoom,
+      code: roomForm.code,
+      name: roomForm.name,
+      normalRoom: roomForm.roomType === 'NORMAL',
+      wiringRoom: roomForm.roomType === 'WIRING',
       remark: roomForm.remark.trim()
     };
     let data: Room;
@@ -1044,6 +936,7 @@ async function saveRoom() {
     selectedMarkerRoomId.value = data.id;
     await loadRooms();
     await loadMarkers();
+    await loadResourceTree();
     ElMessage.success(roomDialogMode.value === 'edit' ? '房间已修改' : '房间已创建');
   } catch (error) {
     ElMessage.error(readError(error));
@@ -1075,6 +968,7 @@ async function deleteRoom(room: Room) {
     selectedMarkerId.value = undefined;
     await loadRooms();
     await loadMarkers();
+    await loadResourceTree();
     ElMessage.success('房间及其下属资源已删除');
   } catch (error) {
     ElMessage.error(readError(error));
@@ -1089,9 +983,14 @@ async function uploadFloorPlan(options: UploadRequestOptions) {
     options.onError?.(uploadError('请选择楼层'));
     return;
   }
+  if (!/\.(png|jpe?g)$/i.test(options.file.name)) {
+    ElMessage.warning('楼层地图仅支持 JPG、JPEG、PNG');
+    options.onError?.(uploadError('楼层地图仅支持 JPG、JPEG、PNG'));
+    return;
+  }
   if (selectedMap.value || markers.value.length) {
     try {
-      await ElMessageBox.confirm('上传户型图会覆盖当前楼层旧底图，并清空该楼层所有户型图标记，房间和信息点数据会保留。确认继续？', '覆盖上传户型图', {
+      await ElMessageBox.confirm('上传地图会覆盖当前楼层旧底图，房间、信息点、链路和图标坐标均会保留。确认继续？', '覆盖上传楼层地图', {
         type: 'warning',
         confirmButtonText: '确认上传',
         cancelButtonText: '取消'
@@ -1128,10 +1027,7 @@ async function sendFloorPlanUpload(options: UploadRequestOptions, replace: boole
     await loadMaps(asset.id);
     await nextTick();
     options.onSuccess?.(data);
-    if (replace) {
-      selectedMarkerId.value = undefined;
-      await loadMarkers();
-    }
+    await Promise.all([loadMarkers(), loadInfoPoints()]);
     ElMessage.success(`户型图已上传：${asset.fileName}`);
   } catch (error) {
     options.onError?.(uploadError(readError(error)));
@@ -1143,6 +1039,9 @@ async function sendFloorPlanUpload(options: UploadRequestOptions, replace: boole
 }
 
 async function addMarker(event: MouseEvent) {
+  if (suppressPlanClick.value || !canOperate.value) {
+    return;
+  }
   if (markerSaving.value || uploading.value || replacingPlan.value || deletingPlan.value) {
     return;
   }
@@ -1159,16 +1058,9 @@ async function addMarker(event: MouseEvent) {
     return;
   }
   const markerType = activeMarkerType.value;
-  if (!selectedMarkerRoom.value) {
-    ElMessage.warning('请先选择房间号/房间名称');
-    return;
-  }
-  if (!markerRoomCompatible(markerType, selectedMarkerRoom.value)) {
-    ElMessage.warning(markerType === 'WIRING_ROOM' ? '配线间标记只能选择配线间房间' : '信息点和普通房间标记只能选择普通房间');
-    return;
-  }
-  if (duplicateRoomMarkerExists(markerType, selectedMarkerRoom.value.id)) {
-    ElMessage.warning(`同一房间只能标记一次${markerTypes.find((item) => item.type === markerType)?.label || '房间类型'}`);
+  const room = selectedMarkerRoom.value;
+  if (!room) {
+    ElMessage.warning('请先从资源树选择具体房间');
     return;
   }
   const target = planStage.value;
@@ -1181,6 +1073,19 @@ async function addMarker(event: MouseEvent) {
   }
   const xPercent = clamp(((event.clientX - rect.left) / rect.width) * 100);
   const yPercent = clamp(((event.clientY - rect.top) / rect.height) * 100);
+  if (markerType === 'INFO_POINT') {
+    Object.assign(infoPointCreateForm, { code: '', xPercent, yPercent });
+    infoPointCreateDialogVisible.value = true;
+    return;
+  }
+  if (!markerRoomCompatible(markerType, room)) {
+    ElMessage.warning(markerType === 'WIRING_ROOM' ? '配线间标记只能选择配线间房间' : '信息点和普通房间标记只能选择普通房间');
+    return;
+  }
+  if (duplicateRoomMarkerExists(markerType, room.id)) {
+    ElMessage.warning('同一房间只能标记一次房间类型，可拖动已有房间标记调整位置');
+    return;
+  }
   const markerTypeInfo = markerTypes.find((item) => item.type === markerType);
   markerSaving.value = true;
   try {
@@ -1188,13 +1093,134 @@ async function addMarker(event: MouseEvent) {
       markerType,
       label: markerTypeInfo?.label || '标记',
       targetType: 'ROOM',
-      targetId: selectedMarkerRoom.value.id,
+      targetId: room.id,
       xPercent,
       yPercent
     });
     selectedMarkerId.value = data.id;
     await loadMarkers();
   } catch (error) {
+    ElMessage.error(readError(error));
+  } finally {
+    markerSaving.value = false;
+  }
+}
+
+async function persistInfoPointPosition(point: InfoPointDetail, xPercent: number, yPercent: number) {
+  if (!point.id || !selectedFloorId.value) {
+    return;
+  }
+  markerSaving.value = true;
+  try {
+    await http.put(`/info-points/${point.id}/position`, {
+      floorId: selectedFloorId.value,
+      mapAssetId: selectedMapId.value,
+      xPercent,
+      yPercent
+    });
+    point.xPercent = xPercent;
+    point.yPercent = yPercent;
+    point.mapAssetId = selectedMapId.value;
+  } catch (error) {
+    throw error;
+  } finally {
+    markerSaving.value = false;
+  }
+}
+
+function startIconDrag(event: PointerEvent, kind: 'marker' | 'info-point', id: number) {
+  if (!canOperate.value || markerSaving.value) {
+    return;
+  }
+  const item = kind === 'marker'
+    ? markers.value.find((marker) => marker.id === id)
+    : infoPoints.value.find((point) => point.id === id);
+  if (!item || item.xPercent == null || item.yPercent == null) {
+    return;
+  }
+  event.preventDefault();
+  dragState.active = true;
+  dragState.kind = kind;
+  dragState.id = id;
+  dragState.pointerId = event.pointerId;
+  dragState.originX = item.xPercent;
+  dragState.originY = item.yPercent;
+  dragState.startClientX = event.clientX;
+  dragState.startClientY = event.clientY;
+  dragState.moved = false;
+  if (kind === 'marker') {
+    selectedInfoPointId.value = undefined;
+    selectMarker(item as FloorMarker);
+  } else {
+    selectedMarkerId.value = undefined;
+    selectedInfoPointId.value = id;
+    selectedMarkerRoomId.value = (item as InfoPointDetail).roomId;
+  }
+}
+
+function moveIconDrag(event: PointerEvent) {
+  if (!dragState.active || event.pointerId !== dragState.pointerId || !planStage.value) {
+    return;
+  }
+  const rect = planStage.value.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) {
+    return;
+  }
+  if (Math.hypot(event.clientX - dragState.startClientX, event.clientY - dragState.startClientY) > 3) {
+    dragState.moved = true;
+  }
+  if (!dragState.moved) {
+    return;
+  }
+  const xPercent = clamp(((event.clientX - rect.left) / rect.width) * 100);
+  const yPercent = clamp(((event.clientY - rect.top) / rect.height) * 100);
+  const item = dragState.kind === 'marker'
+    ? markers.value.find((marker) => marker.id === dragState.id)
+    : infoPoints.value.find((point) => point.id === dragState.id);
+  if (item) {
+    item.xPercent = xPercent;
+    item.yPercent = yPercent;
+  }
+}
+
+async function endIconDrag(event: PointerEvent) {
+  if (!dragState.active || event.pointerId !== dragState.pointerId) {
+    return;
+  }
+  const kind = dragState.kind;
+  const id = dragState.id;
+  const moved = dragState.moved;
+  const originX = dragState.originX;
+  const originY = dragState.originY;
+  dragState.active = false;
+  dragState.kind = undefined;
+  dragState.id = undefined;
+  dragState.pointerId = undefined;
+  if (!moved || !kind || !id || !selectedFloorId.value) {
+    return;
+  }
+  suppressPlanClick.value = true;
+  window.setTimeout(() => { suppressPlanClick.value = false; }, 250);
+  const item = kind === 'marker'
+    ? markers.value.find((marker) => marker.id === id)
+    : infoPoints.value.find((point) => point.id === id);
+  if (!item || item.xPercent == null || item.yPercent == null) {
+    return;
+  }
+  try {
+    if (kind === 'marker') {
+      markerSaving.value = true;
+      await http.put(`/floors/${selectedFloorId.value}/markers/${id}`, {
+        xPercent: item.xPercent,
+        yPercent: item.yPercent
+      });
+    } else {
+      await persistInfoPointPosition(item as InfoPointDetail, item.xPercent, item.yPercent);
+    }
+    ElMessage.success('图标位置已保存');
+  } catch (error) {
+    item.xPercent = originX;
+    item.yPercent = originY;
     ElMessage.error(readError(error));
   } finally {
     markerSaving.value = false;
@@ -1232,7 +1258,7 @@ async function deleteSelectedFloorPlan() {
     return;
   }
   try {
-    await ElMessageBox.confirm('删除户型图会清空该楼层已绑定的房间、信息点和户型图标记，确认继续？', '删除户型图', {
+    await ElMessageBox.confirm('删除地图只会移除当前底图，楼层、房间、信息点、链路和图标坐标均会保留。确认继续？', '删除楼层地图', {
       type: 'warning',
       confirmButtonText: '确认删除',
       cancelButtonText: '取消'
@@ -1246,8 +1272,8 @@ async function deleteSelectedFloorPlan() {
     selectedMapId.value = undefined;
     selectedMarkerId.value = undefined;
     selectedMarkerRoomId.value = undefined;
-    await Promise.all([loadMaps(), loadRooms(), loadMarkers()]);
-    ElMessage.success('户型图已删除，关联房间、信息点和标记已清空');
+    await Promise.all([loadMaps(), loadRooms(), loadMarkers(), loadInfoPoints()]);
+    ElMessage.success('楼层地图已删除，业务数据和图标坐标已保留');
   } catch (error) {
     ElMessage.error(readError(error));
   } finally {
@@ -1285,20 +1311,37 @@ async function selectRoom(room: Room) {
     await loadFloorDetails();
   }
   selectedMarkerRoomId.value = room.id;
+  selectedMarkerId.value = undefined;
+  if (activeMarkerType.value !== 'INFO_POINT' && !markerRoomCompatible(activeMarkerType.value, room)) {
+    activeMarkerType.value = room.wiringRoom ? 'WIRING_ROOM' : 'NORMAL_ROOM';
+  }
+  selectedInfoPointId.value = undefined;
 }
 
-function handleTreeNodeClick(data: ResourceTreeNode) {
+async function handleTreeNodeClick(data: ResourceTreeNode) {
   if (data.type === 'building') {
-    void selectBuilding(data.id);
+    await selectBuilding(data.id);
   } else if (data.type === 'floor') {
-    void selectFloor(data.id);
+    if (data.floor && selectedBuildingId.value !== data.floor.buildingId) {
+      await selectBuilding(data.floor.buildingId);
+    }
+    await selectFloor(data.id);
   } else if (data.room) {
-    void selectRoom(data.room);
+    const buildingNode = resourceTreeData.value.find((building) =>
+      building.children?.some((floor) => floor.id === data.room?.floorId)
+    );
+    if (buildingNode && selectedBuildingId.value !== buildingNode.id) {
+      await selectBuilding(buildingNode.id);
+    }
+    await selectRoom(data.room);
   }
 }
 
 function handleTreeNodeContextMenu(event: MouseEvent, data: ResourceTreeNode) {
   event.preventDefault();
+  if (!canOperate.value) {
+    return;
+  }
   contextMenu.visible = true;
   contextMenu.x = event.clientX;
   contextMenu.y = event.clientY;
@@ -1394,6 +1437,21 @@ function openMarkerTarget(marker: FloorMarker) {
   router.push({ path: '/info-points', query: { roomId: String(marker.targetId) } });
 }
 
+function openInfoPointTarget(point: InfoPointDetail) {
+  if (!point.id || suppressPlanClick.value) {
+    return;
+  }
+  selectedMarkerId.value = undefined;
+  selectedInfoPointId.value = point.id;
+  selectedMarkerRoomId.value = point.roomId;
+  infoPointDetail.value = point;
+  infoPointSummary.value = { count: 1, names: [point.name || point.code || '信息点'], records: [point] };
+  selectedDialogInfoPointId.value = point.id;
+  syncInfoPointDialogForm(point);
+  infoPointDialogVisible.value = true;
+  void loadInfoPointOperationDetail(point.id);
+}
+
 function selectMarker(marker: FloorMarker) {
   selectedMarkerId.value = marker.id;
   if (marker.targetId) {
@@ -1425,6 +1483,18 @@ function markerTooltip(marker: FloorMarker) {
   return `普通房间：${room}`;
 }
 
+function infoPointTooltip(point: InfoPointDetail) {
+  const room = rooms.value.find((item) => item.id === point.roomId);
+  return [
+    `信息点：${point.code || '-'}`,
+    `房间：${room ? roomOptionLabel(room) : '-'}`,
+    `IP：${point.ipAddress || '-'}`,
+    `MAC：${point.macAddress || '-'}`,
+    `类型：${serviceTypeText(point.serviceType)}`,
+    `重要程度：${importanceText(point.importanceLevel)}`
+  ].join('；');
+}
+
 function markerRoomLabel(marker: FloorMarker) {
   const room = marker.targetId ? rooms.value.find((item) => item.id === marker.targetId) : undefined;
   const code = marker.targetCode || room?.code || `房间ID ${marker.targetId || '-'}`;
@@ -1437,11 +1507,11 @@ function roomOptionLabel(room: Room) {
 }
 
 function importanceText(value?: string) {
-  return value === 'IMPORTANT' ? '重要' : '普通';
+  return value === 'IMPORTANT' ? '重要' : value === 'NORMAL' ? '普通' : '-';
 }
 
 function serviceTypeText(value?: string) {
-  return value === 'VOICE' ? '语音' : '数据';
+  return value === 'VOICE' ? '语音' : value === 'DATA' ? '数据' : '-';
 }
 
 function topologyText(value?: string) {
@@ -1464,6 +1534,9 @@ function roomTreeLabel(room: Room) {
 }
 
 function markerRoomCompatible(type: MarkerType, room: Room) {
+  if (type === 'INFO_POINT') {
+    return true;
+  }
   if (type === 'WIRING_ROOM') {
     return Boolean(room.wiringRoom);
   }
@@ -1474,7 +1547,7 @@ function duplicateRoomMarkerExists(type: MarkerType, roomId: number) {
   if (type === 'INFO_POINT') {
     return false;
   }
-  return markers.value.some((marker) => marker.markerType === type && marker.targetId === roomId);
+  return markers.value.some((marker) => marker.targetId === roomId && ['NORMAL_ROOM', 'WIRING_ROOM'].includes(marker.markerType));
 }
 
 function roomTypeText(room: Room) {
@@ -1504,7 +1577,40 @@ function nextFloorNo() {
 }
 
 function markerCount(type: MarkerType) {
+  if (type === 'INFO_POINT') {
+    return visibleInfoPoints.value.length;
+  }
   return markers.value.filter((marker) => marker.markerType === type).length;
+}
+
+function normalizeInfoPoint(value: unknown): InfoPointDetail {
+  const item = record(value);
+  return {
+    id: numberValue(item.id),
+    floorId: numberOrUndefined(item.floorId ?? item.floor_id),
+    roomId: numberOrUndefined(item.roomId ?? item.room_id),
+    mapAssetId: numberOrUndefined(item.mapAssetId ?? item.map_asset_id),
+    code: stringValue(item.code),
+    name: stringValue(item.name),
+    hostName: stringValue(item.hostName ?? item.name),
+    location: stringValue(item.location),
+    department: stringValue(item.department),
+    personName: stringValue(item.personName ?? item.person_name),
+    macAddress: stringValue(item.macAddress ?? item.mac_address),
+    ipAddress: stringValue(item.ipAddress ?? item.ip_address),
+    phone: stringValue(item.phone),
+    importanceLevel: stringValue(item.importanceLevel ?? item.importance_level),
+    serviceType: stringValue(item.serviceType ?? item.service_type),
+    status: stringValue(item.status),
+    xPercent: item.xPercent == null && item.x_percent == null ? undefined : numberValue(item.xPercent ?? item.x_percent),
+    yPercent: item.yPercent == null && item.y_percent == null ? undefined : numberValue(item.yPercent ?? item.y_percent),
+    buildingName: stringValue(item.buildingName),
+    floorName: stringValue(item.floorName),
+    floorNo: numberOrUndefined(item.floorNo),
+    roomName: stringValue(item.roomName),
+    roomCode: stringValue(item.roomCode),
+    roomType: stringValue(item.roomType)
+  };
 }
 
 function normalizeBuilding(value: unknown): Building {
@@ -1576,28 +1682,6 @@ function normalizeMarker(value: unknown): FloorMarker {
   };
 }
 
-function normalizeDtuLocationOption(value: unknown): DtuLocationOption {
-  const item = record(value);
-  return {
-    id: numberValue(item.id),
-    code: stringValue(item.code),
-    name: stringValue(item.name),
-    rackId: numberOrUndefined(item.rackId ?? item.rack_id),
-    uPosition: numberOrUndefined(item.uPosition ?? item.u_position),
-    displayLocation: stringValue(item.displayLocation ?? item.display_location)
-  };
-}
-
-function normalizeRackLocationOption(value: unknown): RackLocationOption {
-  const item = record(value);
-  return {
-    id: numberValue(item.id),
-    code: stringValue(item.code),
-    name: stringValue(item.name),
-    capacityU: numberValue(item.capacityU ?? item.capacity_u ?? 42)
-  };
-}
-
 function numberValue(value: unknown) {
   if (typeof value === 'number') {
     return value;
@@ -1634,6 +1718,19 @@ function clamp(value: number) {
   return Math.max(0, Math.min(100, Math.round(value * 100) / 100));
 }
 
+function resourceNameError(value: string, label: string) {
+  if (!value.trim()) {
+    return `${label}不能为空`;
+  }
+  if (value !== value.trim()) {
+    return `${label}首尾不能包含空格`;
+  }
+  if (!/^[\u3400-\u9fffa-zA-Z0-9 ]+$/.test(value)) {
+    return `${label}只能包含中文、英文、数字和中间空格`;
+  }
+  return '';
+}
+
 function readError(error: unknown) {
   const response = error as { response?: { data?: { message?: string; error?: string } } };
   return response.response?.data?.message || response.response?.data?.error || '操作失败';
@@ -1654,20 +1751,25 @@ function record(value: unknown): Record<string, unknown> {
 }
 
 watch(
-  () => [effectiveMarkerType.value, detailRoom.value?.id, selectedFloorId.value],
+  () => [detailRoom.value?.id, selectedFloorId.value],
   () => {
     void loadInfoPointDetail();
-    void loadDtuLocationOptions();
   }
 );
 
 onMounted(() => {
   window.addEventListener('click', closeContextMenu);
+  window.addEventListener('pointermove', moveIconDrag);
+  window.addEventListener('pointerup', endIconDrag);
+  window.addEventListener('pointercancel', endIconDrag);
   void reloadAll();
 });
 
 onBeforeUnmount(() => {
   window.removeEventListener('click', closeContextMenu);
+  window.removeEventListener('pointermove', moveIconDrag);
+  window.removeEventListener('pointerup', endIconDrag);
+  window.removeEventListener('pointercancel', endIconDrag);
 });
 </script>
 
@@ -1676,8 +1778,8 @@ onBeforeUnmount(() => {
     <section class="page-block workbench-shell">
       <div class="page-toolbar">
         <div>
-          <h2>楼栋工作台</h2>
-          <p>楼栋、楼层、房间与户型图标记</p>
+          <h2>楼栋管理</h2>
+          <p>楼栋、楼层、房间、信息点与楼层地图统一管理</p>
         </div>
         <div class="toolbar-actions">
           <el-button :icon="Refresh" :loading="loading" :disabled="actionSaving || deletingPlan" @click="reloadAll">
@@ -1689,38 +1791,27 @@ onBeforeUnmount(() => {
       <section class="search-band">
         <el-form class="search-form" inline>
           <el-form-item label="楼栋名称">
-            <el-select
-              v-model="searchForm.buildingId"
+            <el-input
+              v-model="searchForm.buildingName"
               clearable
-              placeholder="请选择楼栋"
+              placeholder="输入楼栋名称"
               style="width: 210px"
-              @change="handleSearchBuildingChange"
-            >
-              <el-option v-for="building in buildings" :key="building.id" :label="building.name" :value="building.id" />
-            </el-select>
+              @keyup.enter="applySearch"
+            />
           </el-form-item>
           <el-form-item label="楼层名称">
-            <el-select
-              v-model="searchForm.floorId"
+            <el-input
+              v-model="searchForm.floorName"
               clearable
-              placeholder="请选择楼层"
+              placeholder="输入楼层名称"
               style="width: 210px"
-              :loading="searchFloorLoading"
-              :disabled="!searchForm.buildingId"
-            >
-              <el-option
-                v-for="floor in searchFloorOptions"
-                :key="floor.id"
-                :label="`${floor.name} / ${floor.floorNo}F`"
-                :value="floor.id"
-              />
-            </el-select>
+              @keyup.enter="applySearch"
+            />
           </el-form-item>
           <el-form-item label="房间类型">
             <el-select v-model="searchForm.roomType" clearable placeholder="全部类型" style="width: 160px">
               <el-option label="普通房间" value="NORMAL" />
               <el-option label="配线间" value="WIRING" />
-              <el-option label="普通房间+配线间" value="BOTH" />
             </el-select>
           </el-form-item>
           <el-form-item class="search-button-item">
@@ -1729,10 +1820,11 @@ onBeforeUnmount(() => {
           </el-form-item>
         </el-form>
         <div class="search-actions">
-          <el-button type="primary" :icon="Plus" :disabled="actionSaving || deletingPlan" @click="openBuildingDialog">
+          <el-button v-if="canOperate" type="primary" :icon="Plus" :disabled="actionSaving || deletingPlan" @click="openBuildingDialog">
             创建楼栋
           </el-button>
           <el-button
+            v-if="canOperate"
             type="danger"
             plain
             :icon="Delete"
@@ -1802,7 +1894,8 @@ onBeforeUnmount(() => {
                 <el-option v-for="map in maps" :key="map.id" :label="map.fileName" :value="map.id" />
               </el-select>
               <el-upload
-                accept=".png,.jpg,.jpeg,.webp,.gif,.dxf,.dwg"
+                v-if="canOperate"
+                accept=".png,.jpg,.jpeg"
                 :show-file-list="false"
                 :http-request="uploadFloorPlan"
                 :disabled="!selectedFloorId || uploading || replacingPlan || deletingPlan"
@@ -1817,6 +1910,7 @@ onBeforeUnmount(() => {
                 </el-button>
               </el-upload>
               <el-button
+                v-if="canOperate"
                 type="danger"
                 plain
                 :icon="Delete"
@@ -1834,26 +1928,21 @@ onBeforeUnmount(() => {
               <div class="marker-toolbar">
                 <div class="marker-mode">
                   <span>标记类型</span>
-                  <el-radio-group v-model="activeMarkerType" @change="selectedMarkerId = undefined">
-                    <el-radio-button v-for="item in markerTypes" :key="item.type" :label="item.type">
+                  <el-radio-group v-model="activeMarkerType" @change="handleMarkerTypeChange">
+                    <el-radio-button
+                      v-for="item in markerTypes"
+                      :key="item.type"
+                      :label="item.type"
+                      :disabled="markerTypeDisabled(item.type)"
+                    >
                       {{ item.label }}
                     </el-radio-button>
                   </el-radio-group>
                 </div>
-                <el-select
-                  v-model="selectedMarkerRoomId"
-                  placeholder="选择房间号/房间名称"
-                  filterable
-                  clearable
-                  style="width: 260px"
-                  :disabled="!selectedFloorId || !rooms.length"
-                  @change="selectedMarkerId = undefined"
-                >
-                  <el-option v-for="room in rooms" :key="room.id" :label="roomOptionLabel(room)" :value="room.id" />
-                </el-select>
                 <el-button
                   :icon="Delete"
                   :loading="actionSaving"
+                  v-if="canOperate && activeMarkerType !== 'INFO_POINT'"
                   :disabled="!selectedMarker || actionSaving"
                   @click="deleteSelectedMarker"
                 >
@@ -1866,7 +1955,7 @@ onBeforeUnmount(() => {
                 <div v-else class="plan-placeholder">
                   <el-icon><Picture /></el-icon>
                   <strong>{{ selectedMap ? '当前文件不是可直接预览的图片' : '请选择或上传楼层户型图' }}</strong>
-                  <span>{{ selectedMap ? '请上传图片格式底图后再标记，CAD/DXF 可在导入模块转换后使用' : '上传失败或未选择底图时不能标记，支持 PNG/JPG/WEBP/GIF/DXF/DWG' }}</span>
+                   <span>{{ selectedMap ? '请重新上传 JPG、JPEG 或 PNG 格式底图' : '上传失败或未选择底图时不能标记，仅支持 JPG、JPEG、PNG' }}</span>
                 </div>
                 <el-tooltip
                   v-for="marker in markers"
@@ -1878,11 +1967,30 @@ onBeforeUnmount(() => {
                     type="button"
                     :class="[markerClass(marker.markerType), { selected: marker.id === selectedMarkerId }]"
                     :style="{ left: `${marker.xPercent}%`, top: `${marker.yPercent}%` }"
-                    :title="markerTooltip(marker)"
-                    @click.stop="selectMarker(marker)"
+                     :title="markerTooltip(marker)"
+                     @pointerdown.stop="startIconDrag($event, 'marker', marker.id)"
+                     @click.stop="selectMarker(marker)"
                     @dblclick.stop="openMarkerTarget(marker)"
                   >
                     {{ markerLabel(marker.markerType) }}
+                  </button>
+                 </el-tooltip>
+                <el-tooltip
+                  v-for="point in visibleInfoPoints"
+                  :key="`info-${point.id}`"
+                  :content="infoPointTooltip(point)"
+                  placement="top"
+                >
+                  <button
+                    type="button"
+                    :class="[markerClass('INFO_POINT'), { selected: point.id === selectedInfoPointId }]"
+                    :style="{ left: `${point.xPercent}%`, top: `${point.yPercent}%` }"
+                    :title="infoPointTooltip(point)"
+                    @pointerdown.stop="startIconDrag($event, 'info-point', Number(point.id))"
+                    @click.stop="selectedInfoPointId = point.id; selectedMarkerId = undefined; selectedMarkerRoomId = point.roomId"
+                    @dblclick.stop="openInfoPointTarget(point)"
+                  >
+                    {{ markerLabel('INFO_POINT') }}
                   </button>
                 </el-tooltip>
               </div>
@@ -1896,126 +2004,6 @@ onBeforeUnmount(() => {
               </div>
             </div>
 
-            <aside class="inspector">
-              <section class="inspector-section">
-                <h3>楼层信息</h3>
-                <dl>
-                  <dt>楼栋</dt>
-                  <dd>{{ selectedBuilding?.name || '-' }}</dd>
-                  <dt>楼层</dt>
-                  <dd>{{ selectedFloor ? `${selectedFloor.name} / ${selectedFloor.floorNo}F` : '-' }}</dd>
-                  <dt>户型图</dt>
-                  <dd>{{ selectedMap?.fileName || '未选择' }}</dd>
-                  <dt>房间数量</dt>
-                  <dd>{{ rooms.length }}</dd>
-                </dl>
-              </section>
-
-              <section class="inspector-section">
-                <h3>标记详情</h3>
-                <dl>
-                  <dt>标记类型</dt>
-                  <dd>{{ markerDetailTypeText }}</dd>
-                  <dt>标记房间</dt>
-                  <dd>{{ markerDetailRoomText }}</dd>
-                </dl>
-              </section>
-
-              <section v-if="canManageDtuLocation" v-loading="dtuLocationLoading" class="inspector-section">
-                <h3>DTU 位置关联</h3>
-                <div class="dtu-location-form">
-                  <el-select
-                    v-model="dtuLocationForm.dtuId"
-                    filterable
-                    clearable
-                    placeholder="选择 DTU"
-                    class="full-input"
-                    @change="handleDtuLocationDtuChange"
-                  >
-                    <el-option
-                      v-for="dtu in dtuLocationOptions"
-                      :key="dtu.id"
-                      :label="`${dtu.code} / ${dtu.name}`"
-                      :value="dtu.id"
-                    />
-                  </el-select>
-                  <el-select
-                    v-model="dtuLocationForm.rackId"
-                    filterable
-                    clearable
-                    placeholder="选择机柜"
-                    class="full-input"
-                    :disabled="!dtuLocationRacks.length"
-                    @change="handleDtuLocationRackChange"
-                  >
-                    <el-option
-                      v-for="rack in dtuLocationRacks"
-                      :key="rack.id"
-                      :label="`${rack.code} / ${rack.name}`"
-                      :value="rack.id"
-                    />
-                  </el-select>
-                  <el-input-number
-                    v-model="dtuLocationForm.uPosition"
-                    :min="1"
-                    :max="selectedDtuLocationRack?.capacityU || 42"
-                    :precision="0"
-                    class="full-input"
-                  />
-                  <div class="dtu-location-actions">
-                    <el-button
-                      type="primary"
-                      :icon="SetUp"
-                      :loading="dtuLocationSaving"
-                      :disabled="!dtuLocationForm.dtuId || !dtuLocationForm.rackId || dtuLocationSaving"
-                      @click="saveDtuLocation"
-                    >
-                      保存关联
-                    </el-button>
-                    <el-button
-                      :loading="dtuLocationSaving"
-                      :disabled="!dtuLocationForm.dtuId || dtuLocationSaving"
-                      @click="clearDtuLocation"
-                    >
-                      清除关联
-                    </el-button>
-                  </div>
-                  <el-button v-if="!dtuLocationRacks.length" text type="primary" @click="goRackManageForDtuLocation">
-                    当前房间暂无机柜，进入机柜管理创建
-                  </el-button>
-                  <p class="dtu-location-current">
-                    当前：{{ selectedDtuLocationOption?.displayLocation || '未关联位置' }}
-                  </p>
-                </div>
-              </section>
-
-              <section v-if="shouldShowInfoPointDetail" v-loading="infoPointDetailLoading" class="inspector-section">
-                <h3>信息点详情</h3>
-                <dl>
-                  <dt>信息点数量</dt>
-                  <dd>{{ infoPointSummary.count }}</dd>
-                  <dt>信息点名称</dt>
-                  <dd>
-                    <span v-if="infoPointSummary.names.length">{{ infoPointSummary.names.join('、') }}</span>
-                    <span v-else>暂无信息点</span>
-                  </dd>
-                </dl>
-                <dl v-if="effectiveMarkerType === 'INFO_POINT'">
-                  <dt>位置</dt>
-                  <dd>{{ infoPointDetail?.location || '-' }}</dd>
-                  <dt>归属部门</dt>
-                  <dd>{{ infoPointDetail?.department || '-' }}</dd>
-                  <dt>联系人</dt>
-                  <dd>{{ infoPointDetail?.personName || '-' }}</dd>
-                  <dt>MAC地址</dt>
-                  <dd>{{ infoPointDetail?.macAddress || '-' }}</dd>
-                  <dt>IP地址</dt>
-                  <dd>{{ infoPointDetail?.ipAddress || '-' }}</dd>
-                  <dt>电话</dt>
-                  <dd>{{ infoPointDetail?.phone || '-' }}</dd>
-                </dl>
-              </section>
-            </aside>
           </section>
         </main>
       </div>
@@ -2027,27 +2015,27 @@ onBeforeUnmount(() => {
       :style="{ left: `${contextMenu.x}px`, top: `${contextMenu.y}px` }"
       @click.stop
     >
-      <button v-if="contextMenu.node?.type === 'building'" type="button" @click="createFloorFromContext">
+      <button v-if="canOperate && contextMenu.node?.type === 'building'" type="button" @click="createFloorFromContext">
         <el-icon><Plus /></el-icon>
         创建楼层
       </button>
-      <button v-if="contextMenu.node?.type === 'floor'" type="button" @click="createRoomFromContext">
+      <button v-if="canOperate && contextMenu.node?.type === 'floor'" type="button" @click="createRoomFromContext">
         <el-icon><Plus /></el-icon>
         创建房间
       </button>
-      <button v-if="contextMenu.node?.type === 'floor'" type="button" @click="editFloorFromContext">
+      <button v-if="canOperate && contextMenu.node?.type === 'floor'" type="button" @click="editFloorFromContext">
         <el-icon><Edit /></el-icon>
         修改楼层名称
       </button>
-      <button v-if="contextMenu.node?.type === 'floor'" type="button" class="danger" @click="deleteFloorFromContext">
+      <button v-if="canOperate && contextMenu.node?.type === 'floor'" type="button" class="danger" @click="deleteFloorFromContext">
         <el-icon><Delete /></el-icon>
         删除楼层
       </button>
-      <button v-if="contextMenu.node?.type === 'room'" type="button" @click="editRoomFromContext">
+      <button v-if="canOperate && contextMenu.node?.type === 'room'" type="button" @click="editRoomFromContext">
         <el-icon><Edit /></el-icon>
         修改房间
       </button>
-      <button v-if="contextMenu.node?.type === 'room'" type="button" class="danger" @click="deleteRoomFromContext">
+      <button v-if="canOperate && contextMenu.node?.type === 'room'" type="button" class="danger" @click="deleteRoomFromContext">
         <el-icon><Delete /></el-icon>
         删除房间
       </button>
@@ -2060,6 +2048,7 @@ onBeforeUnmount(() => {
         </el-form-item>
         <el-form-item label="楼层数量" required>
           <el-input-number v-model="buildingForm.floorCount" :min="1" :precision="0" :step="1" class="full-input" />
+          <div class="form-hint">实际创建的楼层数量不能超过该值</div>
         </el-form-item>
         <el-form-item label="地址">
           <el-input v-model="buildingForm.address" />
@@ -2089,7 +2078,9 @@ onBeforeUnmount(() => {
             :step="1"
             class="full-input"
             :disabled="floorDialogMode === 'edit'"
-          />
+          >
+            <template #suffix>F</template>
+          </el-input-number>
         </el-form-item>
         <el-form-item label="备注">
           <el-input v-model="floorForm.remark" type="textarea" :rows="3" />
@@ -2117,8 +2108,10 @@ onBeforeUnmount(() => {
           <el-input v-model="roomForm.name" placeholder="例如：办公室、弱电间" />
         </el-form-item>
         <el-form-item label="房间类型" required>
-          <el-checkbox v-model="roomForm.normalRoom">普通房间</el-checkbox>
-          <el-checkbox v-model="roomForm.wiringRoom">配线间</el-checkbox>
+          <el-radio-group v-model="roomForm.roomType">
+            <el-radio value="NORMAL">普通房间</el-radio>
+            <el-radio value="WIRING">配线间</el-radio>
+          </el-radio-group>
         </el-form-item>
         <el-form-item label="备注">
           <el-input v-model="roomForm.remark" type="textarea" :rows="3" />
@@ -2127,6 +2120,26 @@ onBeforeUnmount(() => {
       <template #footer>
         <el-button :disabled="actionSaving" @click="roomDialogVisible = false">取消</el-button>
         <el-button type="primary" :loading="actionSaving" :disabled="actionSaving" @click="saveRoom">保存</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="infoPointCreateDialogVisible" title="新增信息点标记" width="520px" :close-on-click-modal="false">
+      <el-form label-width="96px">
+        <el-form-item label="位置信息">
+          <el-input :model-value="currentLocationText" disabled />
+        </el-form-item>
+        <el-form-item label="信息点ID" required>
+          <el-input
+            v-model="infoPointCreateForm.code"
+            maxlength="64"
+            placeholder="仅支持英文字母、数字和短横线，例如 IP-001"
+            @keyup.enter="createMarkedInfoPoint"
+          />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button :disabled="infoPointCreateSaving" @click="infoPointCreateDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="infoPointCreateSaving" :disabled="infoPointCreateSaving" @click="createMarkedInfoPoint">保存并标记</el-button>
       </template>
     </el-dialog>
 
@@ -2150,7 +2163,7 @@ onBeforeUnmount(() => {
 
           <section class="info-point-topology">
             <div class="topology-node" :class="{ missing: !hasTopologySwitch }">
-              <strong>{{ activeInfoPointTopology.switchName || '' }}</strong>
+              <strong>{{ hasTopologySwitch ? activeInfoPointTopology.switchName : '交换机' }}</strong>
               <span>{{ activeInfoPointTopology.switchPort || '' }}</span>
               <i v-if="hasTopologySwitch" class="lan-icon">LAN</i>
             </div>
@@ -2158,16 +2171,16 @@ onBeforeUnmount(() => {
               <span v-if="!switchToPatchOk" class="topology-cross">×</span>
             </div>
             <div class="topology-node" :class="{ missing: !hasTopologyPatchPanel }">
-              <strong>{{ activeInfoPointTopology.patchPanelName || '' }}</strong>
+              <strong>{{ hasTopologyPatchPanel ? activeInfoPointTopology.patchPanelName : '配线架' }}</strong>
               <span>{{ activeInfoPointTopology.patchPanelPort || '' }}</span>
               <i v-if="hasTopologyPatchPanel" class="lan-icon">LAN</i>
             </div>
             <div class="topology-line" :class="{ broken: !patchToInfoPointOk }">
               <span v-if="!patchToInfoPointOk" class="topology-cross">×</span>
             </div>
-            <div class="topology-node info-node">
-              <strong>{{ topologyText(activeInfoPointTopology.infoPointName || activeDialogInfoPoint?.name) }}</strong>
-              <span>{{ activeDialogInfoPoint?.code || '未绑定编号' }}</span>
+            <div class="topology-node info-node" :class="{ missing: !activeInfoPointTopology.hasTopology }">
+              <strong>{{ activeInfoPointTopology.hasTopology ? (activeInfoPointTopology.infoPointName || '信息点') : '信息点' }}</strong>
+              <span>{{ activeInfoPointTopology.hasTopology ? (activeDialogInfoPoint?.code || '') : '' }}</span>
             </div>
           </section>
 
@@ -2180,15 +2193,15 @@ onBeforeUnmount(() => {
           </div>
 
           <section class="info-point-form-grid">
-            <label>编号</label>
-            <el-input v-model="infoPointDialogForm.code" disabled />
-            <label>房间名称</label>
-            <el-input v-model="infoPointDialogForm.roomName" disabled />
-            <label>MAC地址</label>
-            <el-input v-model="infoPointDialogForm.macAddress" disabled />
-            <label>信息点名称</label>
-            <el-input v-model="infoPointDialogForm.name" />
-            <label>IP地址</label>
+            <label>信息点ID</label>
+            <el-input v-model="infoPointDialogForm.code" />
+            <label>位置信息</label>
+            <el-input :model-value="currentLocationText" disabled />
+            <label>信息点MAC</label>
+            <el-input v-model="infoPointDialogForm.macAddress" />
+            <label>主机名称</label>
+            <el-input v-model="infoPointDialogForm.hostName" />
+            <label>信息点IP</label>
             <el-input v-model="infoPointDialogForm.ipAddress" />
             <label>联系人</label>
             <el-input v-model="infoPointDialogForm.personName" />
@@ -2197,12 +2210,12 @@ onBeforeUnmount(() => {
             <label>电话</label>
             <el-input v-model="infoPointDialogForm.phone" />
             <label>等级</label>
-            <el-select v-model="infoPointDialogForm.importanceLevel">
+            <el-select v-model="infoPointDialogForm.importanceLevel" clearable placeholder="可不选择">
               <el-option label="普通" value="NORMAL" />
               <el-option label="重要" value="IMPORTANT" />
             </el-select>
             <label>类型</label>
-            <el-select v-model="infoPointDialogForm.serviceType">
+            <el-select v-model="infoPointDialogForm.serviceType" clearable placeholder="可不选择">
               <el-option label="数据" value="DATA" />
               <el-option label="语音" value="VOICE" />
             </el-select>
@@ -2211,7 +2224,7 @@ onBeforeUnmount(() => {
       </div>
       <template #footer>
         <el-button :disabled="infoPointDialogSaving" @click="infoPointDialogVisible = false">取消</el-button>
-        <el-button type="primary" :loading="infoPointDialogSaving" :disabled="!activeDialogInfoPoint?.id" @click="saveInfoPointDialog">保存</el-button>
+        <el-button v-if="canOperate" type="primary" :loading="infoPointDialogSaving" :disabled="!activeDialogInfoPoint?.id" @click="saveInfoPointDialog">保存</el-button>
       </template>
     </el-dialog>
   </div>
@@ -2280,8 +2293,7 @@ onBeforeUnmount(() => {
 
 .resource-panel,
 .workspace-panel,
-.plan-card,
-.inspector {
+.plan-card {
   min-width: 0;
   border: 1px solid #dfe7f2;
   border-radius: 8px;
@@ -2384,7 +2396,7 @@ onBeforeUnmount(() => {
 
 .workspace-grid {
   display: grid;
-  grid-template-columns: minmax(560px, 1fr) 300px;
+  grid-template-columns: minmax(0, 1fr);
   gap: 14px;
 }
 
@@ -2454,7 +2466,13 @@ onBeforeUnmount(() => {
   border-radius: 6px;
   box-shadow: 0 6px 16px rgba(20, 33, 61, 0.22);
   transform: translate(-50%, -50%);
-  cursor: pointer;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.floor-marker:active {
+  cursor: grabbing;
 }
 
 .floor-marker.selected {
@@ -2500,43 +2518,6 @@ onBeforeUnmount(() => {
 
 .legend-dot.wiring-room {
   background: #d92d0b;
-}
-
-.inspector {
-  padding: 14px;
-}
-
-.inspector-section + .inspector-section {
-  margin-top: 14px;
-  padding-top: 14px;
-  border-top: 1px solid #e8edf5;
-}
-
-.inspector-section h3 {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin: 0 0 12px;
-  font-size: 16px;
-}
-
-.inspector-section dl {
-  display: grid;
-  grid-template-columns: 74px minmax(0, 1fr);
-  gap: 8px 10px;
-  margin: 0;
-  font-size: 14px;
-}
-
-.inspector-section dt {
-  color: #7a8699;
-}
-
-.inspector-section dd {
-  min-width: 0;
-  margin: 0;
-  color: #172033;
-  word-break: break-all;
 }
 
 .tree-context-menu {
@@ -2602,6 +2583,22 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 0;
   padding: 8px 10px 18px;
+}
+
+.info-point-topology.dtu-topology {
+  grid-template-columns: minmax(220px, 1fr) 110px minmax(220px, 1fr);
+  padding-bottom: 4px;
+}
+
+.dtu-topology .topology-line span:not(.topology-cross) {
+  color: #64748b;
+  font-size: 11px;
+}
+
+.form-hint {
+  margin-left: 10px;
+  color: #8492a6;
+  font-size: 12px;
 }
 
 .topology-node {
@@ -2683,23 +2680,6 @@ onBeforeUnmount(() => {
   align-items: center;
   margin: 4px 0 18px;
   color: #536179;
-}
-
-.dtu-location-form {
-  display: grid;
-  gap: 10px;
-}
-
-.dtu-location-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.dtu-location-current {
-  margin: 0;
-  color: #657287;
-  line-height: 1.6;
 }
 
 .info-point-form-grid {

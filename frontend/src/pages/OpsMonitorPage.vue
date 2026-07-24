@@ -43,7 +43,7 @@ const panelTotal = computed(() => Number(device.value.panelCount || 0));
 const panelOnline = computed(() => Number(device.value.panelOnline || 0));
 const panelOffline = computed(() => Number(device.value.panelOffline || 0));
 const deviceOnlineStatus = computed(() => String(latest.value.networkStatus || device.value.onlineStatus || '').toLowerCase());
-const canOperate = computed(() => ['ADMIN', 'OPERATOR'].includes(String(auth.user?.role || '').toUpperCase()));
+const canOperate = computed(() => ['SUPER_ADMIN', 'ADMIN', 'OPERATOR'].includes(String(auth.user?.role || '').toUpperCase()));
 
 const metricCards = computed(() => [
   { key: 'cpu', label: 'CPU 使用率', value: normalizePercent(latest.value.cpuUsage), unit: '%', tone: 'blue' },
@@ -216,7 +216,7 @@ onUnmounted(() => {
   <section class="page-block ops-monitor-page" v-loading="loading">
     <div class="ops-monitor-header">
       <div>
-        <h2>综合运维大屏</h2>
+        <h2>DTU监控大屏</h2>
         <p>按 DTU 查看注册、心跳、硬件指标和环境传感器趋势</p>
       </div>
       <div class="ops-monitor-actions">

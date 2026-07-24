@@ -5,14 +5,18 @@ import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.smartpatch.panel.common.BaseCrudController;
 import com.smartpatch.panel.mapper.BuildingMapper;
 import com.smartpatch.panel.model.entity.Building;
+import com.smartpatch.panel.validation.ResourceNameRules;
 import jakarta.validation.Valid;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.Map;
+import java.util.LinkedHashMap;
+import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -27,6 +31,7 @@ import org.springframework.web.server.ResponseStatusException;
 @RestController
 @RequestMapping("/api/buildings")
 @RequiredArgsConstructor
+@PreAuthorize("isAuthenticated()")
 public class BuildingController extends BaseCrudController<Building> {
 
     private static final DateTimeFormatter CODE_FORMAT = DateTimeFormatter.ofPattern("yyyyMMddHHmmssSSS");
@@ -41,6 +46,7 @@ public class BuildingController extends BaseCrudController<Building> {
 
     @Override
     @PostMapping
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     @CacheEvict(value = "dashboard", allEntries = true)
     public Building create(@Valid @RequestBody Building entity) {
         entity.setName(normalizeName(entity.getName()));
@@ -54,10 +60,12 @@ public class BuildingController extends BaseCrudController<Building> {
 
     @Override
     @PutMapping("/{id}")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     @CacheEvict(value = "dashboard", allEntries = true)
     public Building update(@PathVariable Long id, @Valid @RequestBody Building entity) {
         entity.setName(normalizeName(entity.getName()));
         validateFloorCount(entity);
+        validateExistingFloorCount(id, entity.getFloorCount());
         validateUniqueName(entity.getName(), id);
         if (!StringUtils.hasText(entity.getCode())) {
             Building existing = buildingMapper.selectById(id);
@@ -71,6 +79,7 @@ public class BuildingController extends BaseCrudController<Building> {
 
     @Override
     @DeleteMapping("/{id}")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     @Transactional
     @CacheEvict(value = "dashboard", allEntries = true)
     public Map<String, Object> delete(@PathVariable Long id) {
@@ -91,11 +100,99 @@ public class BuildingController extends BaseCrudController<Building> {
         }
     }
 
-    private String normalizeName(String name) {
-        if (!StringUtils.hasText(name)) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "楼栋名称不能为空");
+    @org.springframework.web.bind.annotation.GetMapping("/workbench-tree")
+    public Map<String, Object> workbenchTree(
+        @org.springframework.web.bind.annotation.RequestParam(defaultValue = "") String buildingName,
+        @org.springframework.web.bind.annotation.RequestParam(defaultValue = "") String floorName,
+        @org.springframework.web.bind.annotation.RequestParam(defaultValue = "") String roomType
+    ) {
+        String buildingFilter = buildingName.trim();
+        String floorFilter = floorName.trim();
+        String normalizedRoomType = roomType.trim().toUpperCase();
+        List<Map<String, Object>> rows = jdbcTemplate.queryForList(
+            """
+                select b.id as "buildingId", b.code as "buildingCode", b.name as "buildingName",
+                       b.floor_count as "floorCount", b.address as "buildingAddress", b.remark as "buildingRemark",
+                       f.id as "floorId", f.name as "floorName", f.floor_no as "floorNo", f.remark as "floorRemark",
+                       r.id as "roomId", r.code as "roomCode", r.name as "roomName", r.room_type as "roomType",
+                       r.normal_room as "normalRoom", r.wiring_room as "wiringRoom", r.remark as "roomRemark"
+                from buildings b
+                left join floors f on f.building_id = b.id
+                left join rooms r on r.floor_id = f.id
+                where (? = '' or lower(b.name) like lower(?))
+                  and (? = '' or lower(f.name) like lower(?))
+                  and (? = ''
+                       or (? = 'NORMAL' and r.normal_room = true)
+                       or (? = 'WIRING' and r.wiring_room = true))
+                order by b.name, f.floor_no, r.code, r.id
+                """,
+            buildingFilter,
+            "%" + buildingFilter + "%",
+            floorFilter,
+            "%" + floorFilter + "%",
+            normalizedRoomType,
+            normalizedRoomType,
+            normalizedRoomType
+        );
+        Map<Long, Map<String, Object>> buildingNodes = new LinkedHashMap<>();
+        Map<Long, Map<String, Object>> floorNodes = new LinkedHashMap<>();
+        for (Map<String, Object> row : rows) {
+            Long buildingId = ((Number) row.get("buildingId")).longValue();
+            Map<String, Object> building = buildingNodes.computeIfAbsent(buildingId, ignored -> {
+                Map<String, Object> node = new LinkedHashMap<>();
+                node.put("id", buildingId);
+                node.put("code", row.get("buildingCode"));
+                node.put("name", row.get("buildingName"));
+                node.put("floorCount", row.get("floorCount"));
+                node.put("address", row.get("buildingAddress"));
+                node.put("remark", row.get("buildingRemark"));
+                node.put("floors", new java.util.ArrayList<Map<String, Object>>());
+                return node;
+            });
+            if (row.get("floorId") == null) {
+                continue;
+            }
+            Long floorId = ((Number) row.get("floorId")).longValue();
+            Map<String, Object> floor = floorNodes.computeIfAbsent(floorId, ignored -> {
+                Map<String, Object> node = new LinkedHashMap<>();
+                node.put("id", floorId);
+                node.put("buildingId", buildingId);
+                node.put("name", row.get("floorName"));
+                node.put("floorNo", row.get("floorNo"));
+                node.put("remark", row.get("floorRemark"));
+                node.put("rooms", new java.util.ArrayList<Map<String, Object>>());
+                @SuppressWarnings("unchecked")
+                List<Map<String, Object>> buildingFloors = (List<Map<String, Object>>) building.get("floors");
+                buildingFloors.add(node);
+                return node;
+            });
+            if (row.get("roomId") != null) {
+                Map<String, Object> room = new LinkedHashMap<>();
+                room.put("id", row.get("roomId"));
+                room.put("floorId", floorId);
+                room.put("code", row.get("roomCode"));
+                room.put("name", row.get("roomName"));
+                room.put("roomType", row.get("roomType"));
+                room.put("normalRoom", row.get("normalRoom"));
+                room.put("wiringRoom", row.get("wiringRoom"));
+                room.put("remark", row.get("roomRemark"));
+                @SuppressWarnings("unchecked")
+                List<Map<String, Object>> floorRooms = (List<Map<String, Object>>) floor.get("rooms");
+                floorRooms.add(room);
+            }
         }
-        return name.trim();
+        return Map.of("records", new java.util.ArrayList<>(buildingNodes.values()), "total", buildingNodes.size());
+    }
+
+    private String normalizeName(String name) {
+        return ResourceNameRules.validate(name, "楼栋名称");
+    }
+
+    private void validateExistingFloorCount(Long buildingId, Integer floorCount) {
+        Long existing = jdbcTemplate.queryForObject("select count(*) from floors where building_id = ?", Long.class, buildingId);
+        if (existing != null && existing > floorCount) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "楼层数量不能小于已创建楼层数 " + existing);
+        }
     }
 
     private void validateUniqueName(String name, Long excludeId) {

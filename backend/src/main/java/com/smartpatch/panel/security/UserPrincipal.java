@@ -21,6 +21,13 @@ public class UserPrincipal implements UserDetails {
 
     @Override
     public Collection<? extends GrantedAuthority> getAuthorities() {
+        if ("SUPER_ADMIN".equalsIgnoreCase(user.getRole())) {
+            return List.of(
+                new SimpleGrantedAuthority("ROLE_SUPER_ADMIN"),
+                new SimpleGrantedAuthority("ROLE_ADMIN"),
+                new SimpleGrantedAuthority("ROLE_OPERATOR")
+            );
+        }
         return List.of(new SimpleGrantedAuthority("ROLE_" + user.getRole()));
     }
 

@@ -4,7 +4,7 @@
 
 ## 1. 唯一信息源与优先级
 
-项目通过 GitHub 仓库 `git@github.com:ttonghao-thao/thao.git` 同步，默认分支为 `main`。同一个 Codex 账号不会自动让两台设备共享对话上下文或本地文件，因此任何影响后续开发的信息都必须提交到 Git。
+项目通过 GitHub 仓库 `git@github.com:ttonghao-thao/thao.git` 同步，默认分支为 `main`；本地仓库根目录统一命名为 `smart-patch-panel`，`backend`、`frontend`、`docs` 和 `.git` 直接位于根目录，不再嵌套 `thao`。同一个 Codex 账号不会自动让两台设备共享对话上下文或本地文件，因此任何影响后续开发的信息都必须提交到 Git。
 
 发生信息冲突时按以下优先级判断：
 
@@ -43,13 +43,13 @@ Git 不会同步：
 Mac 和 Windows 分别配置自己的 GitHub SSH key；私钥只保存在本机，不能通过仓库复制。随后执行：
 
 ```text
-git clone git@github.com:ttonghao-thao/thao.git
+git clone git@github.com:ttonghao-thao/thao.git smart-patch-panel
 cd smart-patch-panel
 git status --short --branch
 git log -1 --oneline
 ```
 
-根据 `.env.example` 在本机创建 `.env`，再按 README 安装依赖或启动 Docker 服务。不要把另一台设备的 `.env`、数据库目录或 SSH 私钥直接提交到 Git。
+根据 `.env.example` 在本机创建 `.env`，再按 README 安装依赖；Windows 工具链和权限处理见 `docs/WINDOWS_SETUP.md`。Docker 只在需要完整本地基础设施或部署时按需安装，不是编译和单元测试前置条件。不要把另一台设备的 `.env`、数据库目录或 SSH 私钥直接提交到 Git。
 
 ### 3.2 开始编码前
 
@@ -104,27 +104,29 @@ git status --short --branch
 
 | 模块 | 当前已实现能力 | 主要代码入口 |
 | --- | --- | --- |
-| 账号与系统配置 | JWT 登录、用户管理、首次改密、CORS、上传限制、MQTT 客户端配置与租户配置 | Security、用户与系统配置 controller/page |
+| 账号与系统配置 | 固定超级管理员 admin、普通管理员、首次改密、CORS、上传限制、环境变量默认的 MQTT 客户端配置，以及完整接口帮助文档 | Security、用户与系统配置 controller/page、`/system/help` |
 | 楼栋资源 | 楼栋、楼层、房间、户型图标记、信息点、二维码、导入导出和扫码巡检 | `backend/.../resource`、`frontend/src/pages` |
-| 设备模板 | 品牌、型号、模板、标准前面板、端口识别和坐标持久化 | 设备模板页面、`backend/.../rack` |
+| 设备型号与端口 | 品牌、型号主数据、标准前面板、端口识别和坐标持久化 | `/system/device-info`、`/system/device-ports`、`backend/.../rack` |
 | 机柜工作台 | U 位安装校验、设备编辑、比例缩放、端口热区、规划/实际链路和实时更新 | `frontend/src/components/rack`、`backend/.../rack` |
 | NMS | 交换机、配线架、端口关联、SNMP、MAC、VCT、RS-485 拓扑、关联分析 | `backend/.../nms`、`service/snmp` |
 | 智能跳线 | 连接、断开、移动、非法事件、静态/动态链路比对、告警和指令 | MQTT processor、NMS 服务、机柜页面 |
 | 运维闭环 | 告警、工单、巡检、报表、GIS/CAD、运营大屏和运维健康 | 对应 controller/service/page |
-| DTU 管理 | 注册/心跳、硬件与固件版本、环境、RS-485、固件解析和单台/批量 OTA | `/system/dtus`、`NmsDtuPortalController` |
+| DTU 管理 | 注册/心跳、硬件与固件版本、环境、RS-485 和位置台账 | `/system/dtus`、`NmsDtuPortalController` |
+| 固件升级 | 与监控大屏共用 DTU 身份、ZIP 解析校验、单台/批量 OTA、进度/响应/错误码闭环 | `/system/firmware-upgrade`、`NmsDtuPortalController` |
 | 综合运维大屏 | DTU 选择、实时快照、状态指标、环境温湿度、7 天趋势和命令刷新 | `/system/ops-monitor`、`OpsMonitorController` |
+| 综合运营大屏 | 单楼栋切换、程序化 3D 楼层/机柜、资产与端口指标、DTU 在线率、告警和最新事件 | `/screen`、`ScreenController`、`OperationsDigitalTwin.vue` |
 
 README 的“已实现功能”和“MQTT 接口与协议实现”是更完整的功能说明；任务板记录最新增量，不能仅根据历史设计稿判断实现状态。
 
 ## 6. 不可破坏的业务和架构边界
 
-### 6.1 设备模板、端口识别与机柜
+### 6.1 设备型号、端口识别与机柜
 
 - `rackFrontImageUrl` 是机柜统一使用的前面板图；当前标准画布为 `1000x120`。
 - 端口坐标统一为 `xRatio`、`yRatio`、`widthRatio`、`heightRatio`，范围 `0~1`。
 - 端口识别页和机柜页不能共用图片 CSS：识别页等比例不变形，机柜页随 U 位同比例缩放。
 - 机柜端口 overlay 必须与图片位于同一个设备图片容器，并使用比例坐标；链路线基于当前端口 DOM 中心点重新计算。
-- 设备 U 高度只来自设备模板。空 U 位单击新增设备，已有设备双击编辑，端口点击必须阻止冒泡。
+- 设备 U 高度只来自设备型号主数据。空 U 位单击新增设备，已有设备双击编辑，端口点击必须阻止冒泡。
 
 ### 6.2 MQTT、DTU 与数据边界
 
@@ -134,20 +136,24 @@ README 的“已实现功能”和“MQTT 接口与协议实现”是更完整�
 - MQTT 历史、设备状态和指标查询必须按 `customer_id + dtu_id` 隔离。
 - 综合运维大屏刷新下发 `QUERY_DTU_STATUS` 和 `QUERY_ENV_SENSOR`，并展示后端返回的真实命令号。
 - OTA 通过 `OTA_UPGRADE` 下发；固件必须是后端可提供的 HTTP/HTTPS 地址，禁止使用浏览器 `blob:` URL。
+- 固件升级页与 DTU监控大屏必须共同使用 `/api/ops-monitor/dtus` 中的 `customer_id + dtu_id`，不得建立另一套设备身份或前端假数据。
 - 环境温湿度存入 `dtu_env_readings`；CPU、内存、硬件温度存入 `dtu_status_metric_readings`；两类历史数据保留最近 7 天。
 
 ### 6.3 权限与真实操作
 
+- 【系统】一级菜单仅展示【系统配置、设备品牌、设备信息管理、设备端口管理、固件升级、用户管理、邮件通知、帮助文档】八个入口；历史 DTU 管理和通知事件路由仅保留兼容，不再显示为菜单。
+- 【帮助文档】只读展示 `docs/线架系统功能需求与MQTT协议设计.md` 的完整接口定义；`frontend/public/docs/mqtt-protocol.md` 是其随前端发布的等内容副本，协议调整时必须同步更新。
 - 新增菜单、页面和写操作按钮必须验证登录、角色、前端可见性、后端 `@PreAuthorize` 和接口结果。
+- 数据写接口返回失败时不得保留部分写入；包含新增后查询、批量写入或多条 SQL 的提交链必须使用事务，前端只能在真实 HTTP 401 时提示登录失效。
 - 页面上的提交、刷新、发现、升级、删除等按钮必须调用真实后端接口，不能使用假数据或只显示“成功”。
 - 后端接口成功不等于 DTU 命令执行成功；需要保留命令号，并通过 MQTT response/status 闭环确认结果。
 
 ## 7. Mac 与 Windows 环境约定
 
 - 仓库文本由 `.gitattributes` 统一为 LF；Windows 的 `.bat`、`.cmd`、`.ps1` 使用 CRLF。不要让编辑器批量重写全仓库换行。
-- Mac 可直接使用 `scripts/*.sh`。Windows 推荐通过 Git Bash 或 WSL 运行 Shell 脚本；纯 PowerShell 环境按 README 中的底层 `docker compose`、Maven 和 npm 命令执行。
+- Mac 可直接使用 `scripts/*.sh`。Windows 推荐通过 Git Bash 或 WSL 运行 Shell 脚本；纯 PowerShell 环境按 README 和 `docs/WINDOWS_SETUP.md` 中的 Maven、npm 命令执行，Docker Compose 仅在已安装且确有基础设施需求时使用。
 - 两台设备分别从 `.env.example` 创建自己的 `.env`，不要提交真实密码、IP、Token 或证书。
-- Java 使用 17，Node.js/npm 版本应保持兼容 `frontend/package-lock.json`；版本升级属于独立任务，不能在普通功能开发中顺手升级。
+- Java 使用 17，Maven 使用稳定的 3.x 版本，Node.js/npm 版本应保持兼容 `frontend/package-lock.json`；版本升级属于独立任务，不能在普通功能开发中顺手升级。
 - 本地数据库和上传文件不随 Git 同步。需要复现实例数据时使用 migration、导入模板或脱敏数据包。
 
 ## 8. 验证基线

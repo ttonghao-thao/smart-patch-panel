@@ -12,6 +12,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.security.access.prepost.PreAuthorize;
 
 @RestController
 @RequestMapping("/api/phase2")
@@ -36,11 +37,13 @@ public class Phase2CrudController {
     }
 
     @PostMapping("/{resource}")
+    @PreAuthorize("hasAnyRole('ADMIN','OPERATOR')")
     public Map<String, Object> create(@PathVariable String resource, @RequestBody Map<String, Object> payload) {
         return crudService.create(resource, payload);
     }
 
     @PutMapping("/{resource}/{id}")
+    @PreAuthorize("hasAnyRole('ADMIN','OPERATOR')")
     public Map<String, Object> update(
         @PathVariable String resource,
         @PathVariable Long id,
@@ -50,6 +53,7 @@ public class Phase2CrudController {
     }
 
     @DeleteMapping("/{resource}/{id}")
+    @PreAuthorize("hasAnyRole('ADMIN','OPERATOR')")
     public Map<String, Object> delete(@PathVariable String resource, @PathVariable Long id) {
         return crudService.delete(resource, id);
     }

@@ -12,6 +12,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -25,6 +26,7 @@ import org.springframework.web.server.ResponseStatusException;
 @RestController
 @RequestMapping("/api/devices")
 @RequiredArgsConstructor
+@PreAuthorize("isAuthenticated()")
 public class DeviceController extends BaseCrudController<Device> {
 
     private final DeviceMapper deviceMapper;
@@ -39,6 +41,7 @@ public class DeviceController extends BaseCrudController<Device> {
 
     @Override
     @PostMapping
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     @Transactional
     @CacheEvict(value = "dashboard", allEntries = true)
     public Device create(@Valid @RequestBody Device entity) {
@@ -50,6 +53,7 @@ public class DeviceController extends BaseCrudController<Device> {
 
     @Override
     @PutMapping("/{id}")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     @Transactional
     @CacheEvict(value = "dashboard", allEntries = true)
     public Device update(@PathVariable Long id, @Valid @RequestBody Device entity) {
@@ -61,6 +65,7 @@ public class DeviceController extends BaseCrudController<Device> {
 
     @Override
     @DeleteMapping("/{id}")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     @Transactional
     @CacheEvict(value = "dashboard", allEntries = true)
     public Map<String, Object> delete(@PathVariable Long id) {

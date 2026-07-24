@@ -11,11 +11,12 @@ describe('operations monitor page contract', () => {
     expect(opsMonitorPageSource).not.toContain('serial_no');
   });
 
-  it('is exposed under the system menu as 综合运维大屏', () => {
-    expect(routerSource).toContain("path: 'system/ops-monitor'");
-    expect(routerSource).toContain("title: '综合运维大屏'");
-    expect(adminLayoutSource).toContain("path: '/system/ops-monitor'");
-    expect(adminLayoutSource).toContain("label: '综合运维大屏'");
+  it('is exposed under the workbench menu as DTU监控大屏', () => {
+    expect(routerSource).toContain("path: 'workbench/dtu-monitor'");
+    expect(routerSource).toContain("title: 'DTU监控大屏'");
+    expect(routerSource).toContain("path: 'system/ops-monitor', redirect: '/workbench/dtu-monitor'");
+    expect(adminLayoutSource).toContain("path: '/workbench/dtu-monitor'");
+    expect(adminLayoutSource).toContain("label: 'DTU监控大屏'");
   });
 
   it('uses real refresh API and guards command buttons by operator role', () => {
@@ -23,7 +24,7 @@ describe('operations monitor page contract', () => {
     expect(opsMonitorPageSource).toContain('statusCommand');
     expect(opsMonitorPageSource).toContain('envCommand');
     expect(opsMonitorPageSource).toContain('canOperate');
-    expect(opsMonitorPageSource).toContain("['ADMIN', 'OPERATOR']");
+    expect(opsMonitorPageSource).toContain("['SUPER_ADMIN', 'ADMIN', 'OPERATOR']");
   });
 
   it('formats DTU metrics for display', () => {

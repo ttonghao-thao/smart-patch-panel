@@ -7,6 +7,7 @@ import CommandManagePage from '../pages/CommandManagePage.vue';
 import DashboardPage from '../pages/DashboardPage.vue';
 import DeviceTemplatePage from '../pages/DeviceTemplatePage.vue';
 import DtuManagePage from '../pages/DtuManagePage.vue';
+import FirmwareUpgradePage from '../pages/FirmwareUpgradePage.vue';
 import GisCampusPage from '../pages/GisCampusPage.vue';
 import InspectionPage from '../pages/InspectionPage.vue';
 import InfoPointManagePage from '../pages/InfoPointManagePage.vue';
@@ -15,6 +16,7 @@ import AlertCenterPage from '../pages/AlertCenterPage.vue';
 import BuildingWorkbenchPage from '../pages/BuildingWorkbenchPage.vue';
 import DynamicPatchPage from '../pages/DynamicPatchPage.vue';
 import GlobalSearchPage from '../pages/GlobalSearchPage.vue';
+import HelpDocumentPage from '../pages/HelpDocumentPage.vue';
 import LinkPage from '../pages/LinkPage.vue';
 import LoginPage from '../pages/LoginPage.vue';
 import MapEditorPage from '../pages/MapEditorPage.vue';
@@ -44,18 +46,19 @@ const router = createRouter({
     { path: '/login', component: LoginPage },
     { path: '/change-password', component: ChangePasswordPage },
     { path: '/mobile/info-points/:code', component: MobileInfoPointPage, meta: { public: true, title: '信息点详情' } },
-    { path: '/screen', component: OperationsScreenPage, meta: { title: '运营大屏' } },
+    { path: '/screen', component: OperationsScreenPage, meta: { title: '综合运营大屏' } },
     {
       path: '/',
       component: AdminLayout,
       redirect: '/dashboard',
       children: [
-        { path: 'dashboard', component: DashboardPage, meta: { title: '首页仪表盘' } },
+        { path: 'dashboard', component: DashboardPage, meta: { title: '首页工作台' } },
+        { path: 'workbench/dtu-monitor', component: OpsMonitorPage, meta: { title: 'DTU监控大屏' } },
         { path: 'users', component: ResourcePage, meta: { title: '用户管理', resourceKey: 'users' } },
         { path: 'building-workbench', component: BuildingWorkbenchPage, meta: { title: '楼栋管理' } },
-        { path: 'buildings', component: ResourcePage, meta: { title: '楼栋管理', resourceKey: 'buildings' } },
-        { path: 'floors', component: ResourcePage, meta: { title: '楼层管理', resourceKey: 'floors' } },
-        { path: 'rooms', component: ResourcePage, meta: { title: '房间管理', resourceKey: 'rooms' } },
+        { path: 'buildings', redirect: '/building-workbench' },
+        { path: 'floors', redirect: '/building-workbench' },
+        { path: 'rooms', redirect: '/building-workbench' },
         { path: 'racks', component: RackPage, meta: { title: '机柜管理' } },
         { path: 'devices', component: ResourcePage, meta: { title: '设备管理', resourceKey: 'devices' } },
         { path: 'ports', component: ResourcePage, meta: { title: '端口管理', resourceKey: 'ports' } },
@@ -84,9 +87,14 @@ const router = createRouter({
         { path: 'phase2/static-links', component: StaticLinkTracePage, meta: { title: '静态链接管理' } },
         { path: 'phase2/dynamic-patch', component: DynamicPatchPage, meta: { title: '动态链接 / 智能跳线' } },
         { path: 'system/config', component: SystemConfigPage, meta: { title: '系统配置' } },
-        { path: 'system/ops-monitor', component: OpsMonitorPage, meta: { title: '综合运维大屏' } },
+        { path: 'system/device-brands', component: ResourcePage, meta: { title: '设备品牌', resourceKey: 'systemDeviceBrands' } },
+        { path: 'system/device-info', component: ResourcePage, meta: { title: '设备信息管理', resourceKey: 'systemDevices' } },
+        { path: 'system/device-ports', component: DeviceTemplatePage, meta: { title: '设备端口管理' } },
+        { path: 'system/ops-monitor', redirect: '/workbench/dtu-monitor' },
         { path: 'system/mqtt-configs', redirect: '/system/config' },
         { path: 'system/dtus', component: DtuManagePage, meta: { title: 'DTU 管理' } },
+        { path: 'system/firmware-upgrade', component: FirmwareUpgradePage, meta: { title: '固件升级' } },
+        { path: 'system/help', component: HelpDocumentPage, meta: { title: '帮助文档' } },
         { path: 'phase2/dtus', component: DtuManagePage, meta: { title: 'DTU 管理' } },
         { path: 'phase2/commands', component: CommandManagePage, meta: { title: '指令管理' } },
         { path: 'phase2/alerts', component: AlertCenterPage, meta: { title: '告警中心' } },
@@ -94,10 +102,10 @@ const router = createRouter({
         { path: 'phase2/reports', component: ReportCenterPage, meta: { title: '报表中心' } },
         { path: 'phase2/notification-configs', component: ResourcePage, meta: { title: '邮件通知配置', resourceKey: 'notificationConfigs' } },
         { path: 'phase2/notification-events', component: ResourcePage, meta: { title: '通知事件', resourceKey: 'notificationEvents' } },
-        { path: 'phase2/help-documents', component: ResourcePage, meta: { title: '帮助文档', resourceKey: 'helpDocuments' } },
-        { path: 'phase2/device-brands', component: ResourcePage, meta: { title: '设备品牌', resourceKey: 'deviceBrands' } },
+        { path: 'phase2/help-documents', redirect: '/system/help' },
+        { path: 'phase2/device-brands', redirect: '/system/device-brands' },
         { path: 'phase2/device-models', component: ResourcePage, meta: { title: '设备型号', resourceKey: 'deviceModels' } },
-        { path: 'phase2/device-templates', component: DeviceTemplatePage, meta: { title: '设备模板管理' } },
+        { path: 'phase2/device-templates', redirect: '/system/device-ports' },
         { path: 'phase2/snmp-scan', component: SnmpScanPage, meta: { title: 'SNMP / IP-MAC 扫描' } },
         { path: 'phase3/three-room', component: ThreeRoomPage, meta: { title: '3D 机房' } },
         { path: 'phase3/gis', component: GisCampusPage, meta: { title: 'GIS 园区' } },

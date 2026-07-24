@@ -2,6 +2,38 @@
 
 ## Done
 
+- 2026-07-23: 完成【信息点管理 / 楼栋管理】信息点闭环：信息点ID全链路仅允许英文字母、数字和短横线并保持全局唯一，取消“信息点名称”，楼栋/楼层/房间位置必选且由后端校验生成，IP、MAC、主机名称、部门、联系人、电话、类型和重要程度均允许为空；列表按完整位置组合展示。
+- 2026-07-23: 【楼栋管理】移除当前房间重复展示和既有信息点下拉，选中资源树房间后点击地图仅输入信息点ID即可新增并落图，同一普通房间或配线间可连续新增多个信息点；双击点位可编辑资料，上方只展示静态链路的交换机—配线架—信息点线路，无链路时不泄露动态关系ID或端口。
+- 2026-07-22: 修复【设备端口管理】在启用代理的电脑上执行端口识别时 `multipart/form-data` 请求被代理重置的问题；上传目录样张继续由后端按路径直接读取，内置/兼容样张改为受限 JSON Data URL 传输，后端校验 PNG/JPG/JPEG、上传大小、文件签名和图片可解码性，不再由浏览器重新提交 multipart 识别请求。
+- 2026-07-22: 完成【楼栋管理】标记优化：标记上下文统一来自资源树所选房间，移除房间二次下拉与配线间 DTU 位置关联；普通房间和配线间均允许连续标记多个信息点，但每个房间最多只有一个房间类型标记，房间及信息点图标继续支持拖动持久化。
+- 2026-07-22: 完成【机柜管理】配线间闭环：双击配线间标记按 `roomId` 跳转，无机柜时直接提供新增、已有机柜时自动展示；页面支持楼栋/楼层/配线间筛选、22U/37U/42U 等高度、设备数与已占 U 位，并将机柜归属、设备类型和写操作权限同时落实到前后端及数据库约束。
+- 2026-07-21: 修复后端启动时 `PUT /api/info-points/{id}/position` 重复映射导致 `WebSecurityConfiguration` 创建失败的问题；保留具备楼层、地图、坐标和管理员权限校验的正式 `InfoPointController` 接口，移除兼容控制器中的旧重复映射，并新增两类控制器共同注册的路由冲突回归测试。
+- 2026-07-21: 完成【资源台账 > 楼栋管理】整合优化：菜单只保留单一楼栋管理入口，原楼栋工作台承接楼栋/楼层/房间资源树和名称、类型搜索；楼栋楼层数严格限制实际楼层，房间固定且只能选择普通房间或配线间一种类型，普通房间双击进入信息点管理、配线间双击进入机柜管理。
+- 2026-07-21: 楼层底图仅允许 JPG/JPEG/PNG，替换或删除底图时保留楼层、房间、信息点、链路和原坐标；普通房间、配线间、信息点图标均支持拖动并持久化百分比坐标，写操作统一由前端角色控制与后端 `PreAuthorize` 双重校验。
+- 2026-07-21: 信息点导入模板调整为确认的 15 列并同时支持 `.xlsx/.xls`；导入前严格校验楼栋、楼层号/名称、房间号/名称/类型均已存在，每条有效数据使用独立事务提交；信息点详情补充 DTU、配线架及交换机真实关联拓扑。
+- 2026-07-21: 按确认样张完成【工作台 > 综合运营大屏】编码：页面采用左右运营指标、中部程序化 Three.js 立体楼栋的三栏布局，支持楼栋切换、楼层/机柜选中、机柜双击跳转、全屏和 30 秒刷新；资产、DTU 在线率、端口使用、信息点、告警和最新事件均来自数据库聚合接口，不使用前端模拟数据，并提供 WebGL 降级及 1180/900/620px 响应式重排。
+- 2026-07-21: 修复【设备信息管理】新增记录实际写入数据库后却因 PostgreSQL 返回整行生成键而报错的问题；通用 CRUD 与 GIS 新增统一只读取 `id`，写操作加入事务保证失败回滚，安全链不再把内部 500 错误二次转换为 401，前端提交按钮统一按真实 401/403/428/409/5xx 分类提示。
+- 2026-07-21: 【系统】菜单收敛为系统配置、设备品牌、设备信息管理、设备端口管理、固件升级、用户管理、邮件通知、帮助文档八个入口；DTU 管理和通知事件不再显示，历史路由保留兼容。
+- 2026-07-21: 新增【系统 > 帮助文档】只读页面，将核心 MQTT 协议文档作为前端静态资源完整发布，并提供目录、搜索和刷新能力。
+- 2026-07-21: 【设备端口管理】识别结果支持双击图片端口或表格端口名称进入编辑状态；名称与坐标通过原端口保存接口统一持久化，并继续由前后端双重校验管理员权限。
+- 2026-07-20: 修复【系统配置】等通用 CRUD 表格在浏览器缩放或容器宽于固定列宽总和时右侧留白的问题；配置列宽改为最小宽度并启用自适应分配，表格自动平铺容器，窄屏仍保留最小列宽和操作列。
+- 2026-07-20: 修复【设备端口管理】端口识别的 multipart `EOFException`；已上传样张改由后端从共享上传目录直接读取，避免浏览器下载后再次上传，内置样张保留兼容 multipart 路径并使用 120 秒超时；Nginx 恢复请求缓冲，防止客户端中断把不完整请求体传给 Tomcat。
+- 2026-07-20: 修复后端离线/Windows 构建镜像因 `docker-entrypoint.sh` 为 CRLF 而在 Linux 报 `no such file or directory` 的问题；Dockerfile 在镜像构建阶段强制转换 LF 并设置 `0755` 权限，README 补充重新构建与排障命令。
+- 2026-07-20: 新增【系统 > 固件升级】独立 OTA 工作台，参考 `ota-upgrade.html` 实现固件上传区、双版本、统计卡、状态筛选、设备表、单台/批量升级及详情弹窗。
+- 2026-07-20: 固件升级与【DTU监控大屏】共同读取 `/api/ops-monitor/dtus`，后端按同一 `customer_id + dtu_id` 聚合最近 OTA status/response；页面展示命令号、进度、重启标识和 `1021~1025` 错误码并每 5 秒刷新。
+- 2026-07-20: 固件 ZIP 与 OTA 写操作仅对 `SUPER_ADMIN/ADMIN` 开放，前端隐藏或禁用无权限按钮，后端 `PreAuthorize` 二次校验，并对单台及批量下发结果分别提示。
+- 2026-07-20: 在【系统】下完善【设备品牌】与【设备信息管理】；设备信息明确复用 `device_models` 作为型号主数据，设备型号和名称大小写不敏感唯一，类型固定为交换机、配线架、DTU设备，并关联品牌与 U 高度。
+- 2026-07-20: 将【自动化 > 设备模板】迁移为【系统 > 设备端口管理】，页面调整为上方设备列表、下方端口识别；设备名称和型号从设备信息管理选择，支持本地样张上传、端口数量、识别结果修改/删除及确认保存，旧路由保留兼容跳转。
+- 2026-07-20: 【系统配置】改为专用 MQTT 客户端配置接口，仅维护客户端 ID、Broker URI、根 Topic、租户 ID/类型和启用状态；新增默认读取 `.env`，客户端 ID 大小写不敏感唯一且创建、编辑均不可修改。
+- 2026-07-20: 用户体系收敛为固定超级管理员 `admin` 与普通管理员 `ADMIN`；仅超级管理员可维护普通管理员，新建及重置密码后首次登录强制改密，超级管理员继承当前全部后台操作权限。
+- 2026-07-20: 新增 V30 迁移，补齐品牌编号、设备型号/名称、MQTT 客户端 ID 和超级管理员约束；写操作同时在页面按钮和后端 `PreAuthorize` 校验，并补充操作结果与冲突提示。
+- 2026-07-18: 将实际 Git 仓库从 `smart-patch-panel/thao` 提升到 `smart-patch-panel` 根目录，保留提交历史、远端配置和未提交改动，并移除外层空仓库。
+- 2026-07-18: 在 Windows 当前用户目录安装并校验 Microsoft OpenJDK 17.0.19 和 Apache Maven 3.9.16，配置用户级环境变量；明确本机不安装 Docker，并新增工具链与最小权限开启说明。
+- 2026-07-18: 修复 `Rj45PortDetectorTest` 对 POSIX 文件权限 API 的 Windows 不兼容问题；所有平台先校验图片可读，仅 POSIX 文件系统继续校验 nginx 所需的组/其他用户读权限。
+
+- 2026-07-18: 重构【工作台】为“首页工作台、DTU监控大屏、综合运营大屏”三个入口，保留旧 DTU 运维路由兼容跳转，并将快速查询、告警中心迁移至对应业务菜单。
+- 2026-07-18: 重构综合运营大屏为深色居中资产布局，新增楼栋、楼层、DTU、配线架、交换机、信息点资产统计，以及 DTU 在线率、配线架端口使用、信息点重要性和活跃告警展示；所有数据统一由后端数据库聚合接口提供。
+- 2026-07-18: 新增综合运营大屏后端统计测试和前端菜单、路由、权限、数据契约及居中布局测试。
 - 2026-07-12: 建立 Mac/Windows 双设备开发的核心文档和 Git 同步流程，统一项目记忆入口，并通过 `.gitattributes` 固定跨平台文本换行规则。
 - 2026-07-12: 清理不再维护的历史需求与样张附件，新增跨设备开发用的项目实现快照和功能描述工作簿缓存；README 已补充连续开发入口。
 - 2026-07-10: 审计并修复【综合运维大屏】和【DTU 管理】DTU 接口闭环，确保写操作按钮对应真实后端 API、返回可验证命令号，并按 `ADMIN/OPERATOR` 角色开放。
@@ -23,9 +55,42 @@
 
 ## Verified
 
-- `mvn test`
-- `npm test`
+- `mvn test`（全量通过）
+- `mvn -Dtest=InfoPointControllerTest,TemplateExcelImportServiceTest test`（11 项通过）
+- `npm test -- --run`（10 个测试文件、61 项通过）
+- `npm run build`（通过；仅保留现有大包体积告警）
+- `mvn -Dtest=DeviceTemplateActionControllerTest,Rj45PortDetectorTest test`（20 项通过，覆盖内置样张 JSON 识别及原 multipart 兼容接口）
+- `mvn package`（55 个测试类、197 项测试通过，后端可执行 JAR 打包成功）
+- `mvn -DargLine=-Xint -Dtest=FloorControllerTest,RackControllerTest,DevicePlacementServiceTest test`（30 项通过）
+- `npm test -- --run`（10 个测试文件、60 项通过）
+- `npm run build`（通过；仅保留现有大包体积告警）
+- `mvn -DargLine=-Xint package`（192 项测试通过，后端可执行 JAR 打包成功）
+- `mvn -DargLine=-Xint -Dtest=WebPortalCompatibilityControllerTest,InfoPointControllerTest test`（11 项通过，正式与兼容控制器共同注册无重复路由）
+- `mvn -DargLine=-Xint test`（191 项通过）
+- `npm test -- --run`（10 个测试文件、58 项通过）
+- `mvn -DargLine=-Xint -Dtest=BuildingControllerTest,FloorControllerTest,RoomControllerTest,MapControllerTest,InfoPointControllerTest,TemplateExcelImportServiceTest test`（40 项通过）
+- `npx vue-tsc --noEmit`（通过）
+- `npm test -- --run src/utils/buildingWorkbench.test.ts`（5 项通过）
+- `npm run build`（通过；仅保留现有大包体积告警）
+- `mvn -Dtest=ScreenControllerTest test`（2 项通过）
+- `npm test -- --run`（10 个测试文件、55 项通过，其中综合运营大屏与数字孪生 10 项）
+- `npm run build`（通过；保留现有大包体积警告）
+- 后端 Dockerfile 入口脚本 LF 转换与 `0755` 权限静态检查；`git diff --check` 通过（当前 Windows 环境未安装 Docker，镜像构建及 `docker compose config` 待 Linux 部署机验证）
+- `mvn test`（185 项通过）
+- `mvn -Dtest=DeviceTemplateActionControllerTest,Rj45PortDetectorTest test`（18 项通过）
+- `npm test -- --run`（49 项通过）
+- `npm run build`（通过；仅保留现有大包体积告警）
+- `npm test`（38 项通过）
 - `npm run build`
+- Microsoft OpenJDK 17.0.19：`java -version`、`javac -version`
+- Apache Maven 3.9.16：`mvn -version`
+- `mvn -Dtest=ScreenControllerTest test`（1 项通过）
+- `mvn -Dtest=Rj45PortDetectorTest test`（8 项通过）
+
+- `npm test`（35 项通过）
+- `npm run build`
+- `npm test -- operationsScreen.test.ts opsMonitor.test.ts`
+- `mvn test`（168 项通过）
 - `mvn -Dtest=MqttMessageProcessorTest,NmsDtuPortalControllerTest,OpsMonitorControllerTest test`
 - `npm test -- dtuFirmware.test.ts opsMonitor.test.ts`
 - `mvn -Dtest=DtuFirmwarePackageServiceTest,NmsDtuPortalControllerTest test`

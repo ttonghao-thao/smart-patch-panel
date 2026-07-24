@@ -9,7 +9,9 @@ import jakarta.validation.Valid;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.springframework.cache.annotation.CacheEvict;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -32,6 +34,7 @@ public class UserController {
     private final PasswordEncoder passwordEncoder;
 
     @GetMapping
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     public IPage<User> page(
         @RequestParam(defaultValue = "1") long current,
         @RequestParam(defaultValue = "10") long size
@@ -40,6 +43,7 @@ public class UserController {
     }
 
     @GetMapping("/{id}")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     public User findById(@PathVariable Long id) {
         User user = userMapper.selectById(id);
         if (user == null) {
@@ -50,29 +54,40 @@ public class UserController {
 
     @PostMapping
     @CacheEvict(value = "dashboard", allEntries = true)
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
     public User create(@Valid @RequestBody User user) {
+        user.setUsername(user.getUsername().trim());
+        user.setName(user.getName().trim());
+        if ("admin".equalsIgnoreCase(user.getUsername())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "超级管理员账号 admin 已由系统固定创建");
+        }
         if (!StringUtils.hasText(user.getPassword())) {
             user.setPassword("123456");
         }
-        if (!StringUtils.hasText(user.getRole())) {
-            user.setRole("ADMIN");
-        }
+        user.setRole("ADMIN");
         if (user.getActive() == null) {
             user.setActive(true);
         }
-        if (user.getPasswordChangeRequired() == null) {
-            user.setPasswordChangeRequired(false);
-        }
+        user.setPasswordChangeRequired(true);
         user.setPassword(passwordEncoder.encode(user.getPassword()));
-        userMapper.insert(user);
+        try {
+            userMapper.insert(user);
+        } catch (DataIntegrityViolationException ex) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "用户名已存在", ex);
+        }
         return user;
     }
 
     @PutMapping("/{id}")
     @CacheEvict(value = "dashboard", allEntries = true)
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
     public User update(@PathVariable Long id, @RequestBody User request) {
         User existing = findById(id);
-        if (StringUtils.hasText(request.getUsername())) {
+        boolean superAdmin = "admin".equalsIgnoreCase(existing.getUsername());
+        if (!superAdmin && StringUtils.hasText(request.getUsername())) {
+            if ("admin".equalsIgnoreCase(request.getUsername().trim())) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "用户名 admin 仅用于超级管理员");
+            }
             existing.setUsername(request.getUsername());
         }
         if (StringUtils.hasText(request.getName())) {
@@ -84,22 +99,30 @@ public class UserController {
         if (request.getPhone() != null) {
             existing.setPhone(request.getPhone());
         }
-        if (StringUtils.hasText(request.getRole())) {
-            existing.setRole(request.getRole());
-        }
-        if (request.getActive() != null) {
+        existing.setRole(superAdmin ? "SUPER_ADMIN" : "ADMIN");
+        if (!superAdmin && request.getActive() != null) {
             existing.setActive(request.getActive());
         }
         if (StringUtils.hasText(request.getPassword())) {
             existing.setPassword(passwordEncoder.encode(request.getPassword()));
+            existing.setPasswordChangeRequired(true);
         }
-        userMapper.updateById(existing);
+        try {
+            userMapper.updateById(existing);
+        } catch (DataIntegrityViolationException ex) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "用户名已存在", ex);
+        }
         return existing;
     }
 
     @DeleteMapping("/{id}")
     @CacheEvict(value = "dashboard", allEntries = true)
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
     public Map<String, Object> delete(@PathVariable Long id) {
+        User existing = findById(id);
+        if ("admin".equalsIgnoreCase(existing.getUsername())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "超级管理员账号 admin 不可删除");
+        }
         int deleted = userMapper.deleteById(id);
         if (deleted == 0) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found");

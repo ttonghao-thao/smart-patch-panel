@@ -12,6 +12,7 @@ import java.io.IOException;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.transaction.annotation.Transactional;
@@ -29,6 +30,7 @@ import org.springframework.web.server.ResponseStatusException;
 @RestController
 @RequestMapping("/api/maps")
 @RequiredArgsConstructor
+@PreAuthorize("isAuthenticated()")
 public class MapController {
 
     private final MapAssetMapper mapAssetMapper;
@@ -60,6 +62,7 @@ public class MapController {
     }
 
     @PostMapping(value = "/upload", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     @Transactional
     public MapAsset upload(
         @RequestParam Long floorId,
@@ -69,7 +72,6 @@ public class MapController {
         validateFloor(floorId);
         uploadValidationService.validateFloorPlan(file);
         if (replace) {
-            cleanFloorPlanMarkers(floorId);
             jdbcTemplate.update("delete from map_assets where floor_id = ?", floorId);
         }
         StoredFile storedFile = storageService.store(file, "maps");
@@ -85,31 +87,15 @@ public class MapController {
     }
 
     @DeleteMapping("/{id}")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     @Transactional
     public Map<String, Object> delete(@PathVariable Long id) {
         MapAsset asset = findById(id);
-        cleanFloorPlanBindings(asset.getFloorId());
         int deleted = mapAssetMapper.deleteById(id);
         if (deleted == 0) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Map asset not found");
         }
         return Map.of("deleted", true, "id", id);
-    }
-
-    private void cleanFloorPlanBindings(Long floorId) {
-        if (floorId == null) {
-            return;
-        }
-        jdbcTemplate.update("delete from info_points where floor_id = ?", floorId);
-        jdbcTemplate.update("delete from rooms where floor_id = ?", floorId);
-        jdbcTemplate.update("delete from floor_plan_markers where floor_id = ?", floorId);
-    }
-
-    private void cleanFloorPlanMarkers(Long floorId) {
-        if (floorId == null) {
-            return;
-        }
-        jdbcTemplate.update("delete from floor_plan_markers where floor_id = ?", floorId);
     }
 
     private void validateFloor(Long floorId) {

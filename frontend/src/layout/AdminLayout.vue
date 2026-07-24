@@ -1,27 +1,27 @@
 <script setup lang="ts">
 import {
+  Bell,
+  Box,
+  Compass,
   Connection,
   Cpu,
   DataBoard,
+  Grid,
   House,
   Location,
+  Memo,
+  Monitor,
   OfficeBuilding,
   Operation,
+  Promotion,
   Search,
+  SetUp,
   SwitchButton,
   Tickets,
-  User,
-  Grid,
-  Bell,
-  Upload,
-  TrendCharts,
-  Monitor,
-  Memo,
-  SetUp,
-  Box,
-  Compass,
   Tools,
-  Promotion
+  TrendCharts,
+  Upload,
+  User
 } from '@element-plus/icons-vue';
 import { onMounted, onUnmounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
@@ -39,29 +39,19 @@ const menuGroups = [
     title: '工作台',
     items: [
       { path: '/dashboard', label: '首页工作台', icon: DataBoard },
-      { path: '/phase2/search', label: '快速查询', icon: Search },
-      { path: '/phase2/alerts', label: '告警中心', icon: Bell },
-      { path: '/screen', label: '运营大屏', icon: Monitor }
+      { path: '/workbench/dtu-monitor', label: 'DTU监控大屏', icon: Monitor },
+      { path: '/screen', label: '综合运营大屏', icon: TrendCharts }
     ]
   },
   {
     title: '资源台账',
     items: [
-      {
-        path: '/building-workbench',
-        label: '楼栋管理',
-        icon: OfficeBuilding,
-        children: [
-          { path: '/building-workbench', label: '楼栋工作台', icon: OfficeBuilding },
-          { path: '/buildings', label: '楼栋列表', icon: OfficeBuilding },
-          { path: '/floors', label: '楼层列表', icon: Grid },
-          { path: '/rooms', label: '房间列表', icon: House }
-        ]
-      },
+      { path: '/building-workbench', label: '楼栋管理', icon: OfficeBuilding },
       { path: '/racks', label: '机柜管理', icon: Operation },
       { path: '/devices', label: '设备管理', icon: Cpu },
       { path: '/ports', label: '端口管理', icon: Tickets },
-      { path: '/info-points', label: '信息点管理', icon: Location }
+      { path: '/info-points', label: '信息点管理', icon: Location },
+      { path: '/phase2/search', label: '快速查询', icon: Search }
     ]
   },
   {
@@ -101,13 +91,13 @@ const menuGroups = [
     items: [
       { path: '/phase2/imports', label: '批量运维', icon: Upload },
       { path: '/phase2/commands', label: '指令管理', icon: Memo },
-      { path: '/phase2/device-templates', label: '设备模板', icon: Cpu },
       { path: '/phase2/snmp-scan', label: 'SNMP 扫描', icon: Search }
     ]
   },
   {
     title: '服务闭环',
     items: [
+      { path: '/phase2/alerts', label: '告警中心', icon: Bell },
       { path: '/phase3/work-orders', label: '工单管理', icon: Tickets },
       { path: '/phase3/inspections', label: '巡检管理', icon: Tools }
     ]
@@ -124,12 +114,13 @@ const menuGroups = [
     title: '系统',
     items: [
       { path: '/system/config', label: '系统配置', icon: Connection },
-      { path: '/system/ops-monitor', label: '综合运维大屏', icon: TrendCharts },
-      { path: '/system/dtus', label: 'DTU 管理', icon: Monitor },
+      { path: '/system/device-brands', label: '设备品牌', icon: Box },
+      { path: '/system/device-info', label: '设备信息管理', icon: Cpu },
+      { path: '/system/device-ports', label: '设备端口管理', icon: Cpu },
+      { path: '/system/firmware-upgrade', label: '固件升级', icon: Upload },
       { path: '/users', label: '用户管理', icon: User },
       { path: '/phase2/notification-configs', label: '邮件通知', icon: Promotion },
-      { path: '/phase2/notification-events', label: '通知事件', icon: Bell },
-      { path: '/phase2/help-documents', label: '帮助文档', icon: Memo }
+      { path: '/system/help', label: '帮助文档', icon: Memo }
     ]
   }
 ];
@@ -167,17 +158,7 @@ onUnmounted(() => alertSocket?.close());
       <el-menu router :default-active="route.path" class="side-menu">
         <el-menu-item-group v-for="group in menuGroups" :key="group.title" :title="group.title">
           <template v-for="item in group.items" :key="item.path">
-            <el-sub-menu v-if="'children' in item" :index="item.path">
-              <template #title>
-                <el-icon><component :is="item.icon" /></el-icon>
-                <span>{{ item.label }}</span>
-              </template>
-              <el-menu-item v-for="child in item.children" :key="child.path" :index="child.path">
-                <el-icon><component :is="child.icon" /></el-icon>
-                <span>{{ child.label }}</span>
-              </el-menu-item>
-            </el-sub-menu>
-            <el-menu-item v-else :index="item.path">
+            <el-menu-item :index="item.path">
               <el-icon><component :is="item.icon" /></el-icon>
               <span>{{ item.label }}</span>
             </el-menu-item>

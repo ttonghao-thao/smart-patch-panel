@@ -1,7 +1,6 @@
 package com.smartpatch.panel.controller;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -20,7 +19,7 @@ import org.springframework.web.server.ResponseStatusException;
 class RoomControllerTest {
 
     @Test
-    void createGeneratesRoomCodeAndAllowsBothRoomTypes() {
+    void createRequiresRoomCodeAndExactlyOneRoomType() {
         RoomMapper roomMapper = mock(RoomMapper.class);
         FloorMapper floorMapper = mock(FloorMapper.class);
         JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
@@ -28,14 +27,15 @@ class RoomControllerTest {
         when(floorMapper.selectById(3L)).thenReturn(new Floor());
         Room room = new Room();
         room.setFloorId(3L);
+        room.setCode("101");
         room.setName("弱电办公室");
-        room.setNormalRoom(true);
+        room.setNormalRoom(false);
         room.setWiringRoom(true);
 
         controller.create(room);
 
-        assertNotNull(room.getCode());
-        assertEquals("NORMAL,WIRING", room.getRoomType());
+        assertEquals("101", room.getCode());
+        assertEquals("WIRING", room.getRoomType());
         verify(roomMapper).insert(room);
     }
 
@@ -48,6 +48,7 @@ class RoomControllerTest {
         when(floorMapper.selectById(3L)).thenReturn(new Floor());
         Room room = new Room();
         room.setFloorId(3L);
+        room.setCode("102");
         room.setName("空房间");
         room.setNormalRoom(false);
         room.setWiringRoom(false);
@@ -59,7 +60,27 @@ class RoomControllerTest {
     }
 
     @Test
-    void updatePreservesFloorAndRoomCodeButAllowsNameAndTypeChange() {
+    void createRejectsRoomWithBothTypes() {
+        RoomMapper roomMapper = mock(RoomMapper.class);
+        FloorMapper floorMapper = mock(FloorMapper.class);
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+        RoomController controller = new RoomController(roomMapper, floorMapper, jdbcTemplate);
+        when(floorMapper.selectById(3L)).thenReturn(new Floor());
+        Room room = new Room();
+        room.setFloorId(3L);
+        room.setCode("103");
+        room.setName("混合房间");
+        room.setNormalRoom(true);
+        room.setWiringRoom(true);
+
+        ResponseStatusException error = assertThrows(ResponseStatusException.class, () -> controller.create(room));
+
+        assertEquals(HttpStatus.BAD_REQUEST, error.getStatusCode());
+        verify(roomMapper, never()).insert(room);
+    }
+
+    @Test
+    void updatePreservesFloorAndAllowsRoomCodeAndTypeChange() {
         RoomMapper roomMapper = mock(RoomMapper.class);
         FloorMapper floorMapper = mock(FloorMapper.class);
         JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
@@ -76,9 +97,9 @@ class RoomControllerTest {
         Room updated = new Room();
         updated.setId(9L);
         updated.setFloorId(3L);
-        updated.setCode("101");
+        updated.setCode("999");
         updated.setName("弱电办公室");
-        updated.setNormalRoom(true);
+        updated.setNormalRoom(false);
         updated.setWiringRoom(true);
         when(roomMapper.selectById(9L)).thenReturn(existing, updated);
         when(roomMapper.updateById(org.mockito.ArgumentMatchers.any(Room.class))).thenReturn(1);
@@ -87,18 +108,18 @@ class RoomControllerTest {
         payload.setFloorId(99L);
         payload.setCode("999");
         payload.setName("弱电办公室");
-        payload.setNormalRoom(true);
+        payload.setNormalRoom(false);
         payload.setWiringRoom(true);
 
         controller.update(9L, payload);
 
         verify(roomMapper).updateById(org.mockito.ArgumentMatchers.<Room>argThat(room ->
             Long.valueOf(3L).equals(room.getFloorId())
-                && "101".equals(room.getCode())
+                && "999".equals(room.getCode())
                 && "弱电办公室".equals(room.getName())
-                && Boolean.TRUE.equals(room.getNormalRoom())
+                && Boolean.FALSE.equals(room.getNormalRoom())
                 && Boolean.TRUE.equals(room.getWiringRoom())
-                && "NORMAL,WIRING".equals(room.getRoomType())
+                && "WIRING".equals(room.getRoomType())
         ));
     }
 

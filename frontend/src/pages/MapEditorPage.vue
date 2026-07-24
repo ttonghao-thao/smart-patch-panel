@@ -21,6 +21,7 @@ import 'ol/ol.css';
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import http, { listResource } from '../api/http';
+import { useAuthStore } from '../stores/auth';
 import {
   FLOOR_PERCENT_EXTENT,
   addFeatureCollectionToSource,
@@ -69,6 +70,7 @@ interface FloorLayerOption {
 
 const floors = ref<Floor[]>([]);
 const route = useRoute();
+const auth = useAuthStore();
 const maps = ref<MapAsset[]>([]);
 const infoPoints = ref<InfoPoint[]>([]);
 const selectedFloorId = ref<number>();
@@ -98,6 +100,7 @@ const selectedPoint = computed(() => infoPoints.value.find((item) => item.id ===
 const selectedFloor = computed(() => floors.value.find((item) => item.id === selectedFloorId.value));
 const floorPoints = computed(() => infoPoints.value.filter((item) => item.floorId === selectedFloorId.value));
 const positionedCount = computed(() => floorPoints.value.filter((item) => item.xPercent !== undefined && item.yPercent !== undefined).length);
+const canOperate = computed(() => ['SUPER_ADMIN', 'ADMIN'].includes(String(auth.user?.role || '').toUpperCase()));
 
 async function loadFloors() {
   const data = await listResource<Floor>('/floors', 1, 500);
@@ -150,9 +153,21 @@ async function loadMapAssets(preferredMapId?: number) {
 }
 
 async function uploadMap(options: UploadRequestOptions) {
+  if (!canOperate.value) {
+    ElMessage.error('当前账号没有上传底图权限');
+    options.onError?.(uploadAjaxError('当前账号没有上传底图权限'));
+    return;
+  }
   if (!selectedFloorId.value) {
     ElMessage.warning('请先选择楼层');
     options.onError?.(uploadAjaxError('请选择楼层'));
+    return;
+  }
+  const fileName = options.file.name || '';
+  const contentType = options.file.type || '';
+  if (!/\.(png|jpe?g)$/i.test(fileName) || !['image/png', 'image/jpeg'].includes(contentType.toLowerCase())) {
+    ElMessage.error('楼层底图仅支持 JPG、JPEG、PNG 格式');
+    options.onError?.(uploadAjaxError('楼层底图仅支持 JPG、JPEG、PNG 格式'));
     return;
   }
   uploading.value = true;
@@ -160,7 +175,7 @@ async function uploadMap(options: UploadRequestOptions) {
     const formData = new FormData();
     formData.append('file', options.file);
     const { data } = await http.post<MapAsset>('/maps/upload', formData, {
-      params: { floorId: selectedFloorId.value },
+      params: { floorId: selectedFloorId.value, replace: true },
       headers: uploadAuthHeaders(),
       timeout: 60000
     });
@@ -275,7 +290,7 @@ function ensureFloorMap() {
   });
   translateInteraction = new Translate({
     layers: vectorLayer ? [vectorLayer] : undefined,
-    filter: (feature) => isInfoPointFeature(feature),
+    filter: (feature) => canOperate.value && isInfoPointFeature(feature),
     hitTolerance: 8
   });
   translateInteraction.on('translatestart', (event: TranslateEvent) => {
@@ -371,7 +386,7 @@ async function handleFloorClick(event: MapBrowserEvent) {
     return;
   }
   const point = selectedPoint.value;
-  if (!point) {
+  if (!point || !canOperate.value) {
     return;
   }
   const coordinate = event.coordinate as Coordinate;
@@ -398,19 +413,18 @@ async function handleTranslateEnd(event: TranslateEvent) {
 
 async function savePointCoordinate(point: InfoPoint, coordinate: Coordinate) {
   const mapAsset = selectedMap.value;
-  if (!mapAsset) {
+  if (!mapAsset || !canOperate.value) {
     return;
   }
   const xPercent = clampPercent(coordinate[0]);
   const yPercent = clampPercent(100 - coordinate[1]);
   const nextPoint = {
-    ...point,
     floorId: selectedFloorId.value,
     mapAssetId: mapAsset.id,
     xPercent: Number(xPercent.toFixed(4)),
     yPercent: Number(yPercent.toFixed(4))
   };
-  await http.put(`/info-points/${point.id}`, nextPoint);
+  await http.put(`/info-points/${point.id}/position`, nextPoint);
   Object.assign(point, nextPoint);
   ElMessage.success('坐标已保存');
   renderFloorMap();
@@ -547,7 +561,7 @@ onUnmounted(() => {
         <el-select v-model="selectedMapId" placeholder="底图" class="map-select" :disabled="!maps.length" clearable>
           <el-option v-for="map in maps" :key="map.id" :label="`${map.fileName} · #${map.id}`" :value="map.id" />
         </el-select>
-        <el-upload :show-file-list="false" :http-request="uploadMap" accept="image/*">
+        <el-upload v-if="canOperate" :show-file-list="false" :http-request="uploadMap" accept=".png,.jpg,.jpeg">
           <el-button type="primary" :icon="UploadFilled" :loading="uploading">上传底图</el-button>
         </el-upload>
       </div>

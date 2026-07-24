@@ -6,6 +6,8 @@ import com.smartpatch.panel.common.BaseCrudController;
 import com.smartpatch.panel.mapper.BuildingMapper;
 import com.smartpatch.panel.mapper.FloorMapper;
 import com.smartpatch.panel.model.entity.Floor;
+import com.smartpatch.panel.model.entity.Building;
+import com.smartpatch.panel.validation.ResourceNameRules;
 import jakarta.validation.Valid;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -15,6 +17,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -30,6 +33,7 @@ import org.springframework.web.server.ResponseStatusException;
 @RestController
 @RequestMapping("/api/floors")
 @RequiredArgsConstructor
+@PreAuthorize("isAuthenticated()")
 public class FloorController extends BaseCrudController<Floor> {
 
     private static final Set<String> MARKER_TYPES = Set.of("INFO_POINT", "NORMAL_ROOM", "WIRING_ROOM");
@@ -63,10 +67,12 @@ public class FloorController extends BaseCrudController<Floor> {
 
     @Override
     @PostMapping
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     @CacheEvict(value = "dashboard", allEntries = true)
     public Floor create(@Valid @RequestBody Floor entity) {
         entity.setName(normalizeName(entity.getName()));
         validateBuilding(entity.getBuildingId());
+        validateFloorCapacity(entity.getBuildingId());
         validateFloorNo(entity.getFloorNo());
         validateUniqueFloorNo(entity.getBuildingId(), entity.getFloorNo(), null);
         return super.create(entity);
@@ -74,6 +80,7 @@ public class FloorController extends BaseCrudController<Floor> {
 
     @Override
     @PutMapping("/{id}")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     @CacheEvict(value = "dashboard", allEntries = true)
     public Floor update(@PathVariable Long id, @Valid @RequestBody Floor entity) {
         Floor existing = floorMapper.selectById(id);
@@ -88,6 +95,7 @@ public class FloorController extends BaseCrudController<Floor> {
 
     @Override
     @DeleteMapping("/{id}")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     @Transactional
     @CacheEvict(value = "dashboard", allEntries = true)
     public Map<String, Object> delete(@PathVariable Long id) {
@@ -129,6 +137,7 @@ public class FloorController extends BaseCrudController<Floor> {
     }
 
     @PostMapping("/{floorId}/markers")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     public Map<String, Object> createMarker(@PathVariable Long floorId, @RequestBody Map<String, Object> payload) {
         validateFloor(floorId);
         validateFloorPlanUploaded(floorId);
@@ -170,7 +179,31 @@ public class FloorController extends BaseCrudController<Floor> {
         return marker;
     }
 
+    @PutMapping("/{floorId}/markers/{markerId}")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
+    public Map<String, Object> updateMarkerPosition(
+        @PathVariable Long floorId,
+        @PathVariable Long markerId,
+        @RequestBody Map<String, Object> payload
+    ) {
+        validateFloor(floorId);
+        double xPercent = percent(payload.get("xPercent"), "X 坐标");
+        double yPercent = percent(payload.get("yPercent"), "Y 坐标");
+        int updated = jdbcTemplate.update(
+            "update floor_plan_markers set x_percent = ?, y_percent = ?, updated_at = now() where id = ? and floor_id = ?",
+            xPercent,
+            yPercent,
+            markerId,
+            floorId
+        );
+        if (updated == 0) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "户型图标记不存在");
+        }
+        return Map.of("id", markerId, "floorId", floorId, "xPercent", xPercent, "yPercent", yPercent);
+    }
+
     @DeleteMapping("/{floorId}/markers/{markerId}")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     public Map<String, Object> deleteMarker(@PathVariable Long floorId, @PathVariable Long markerId) {
         validateFloor(floorId);
         int deleted = jdbcTemplate.update("delete from floor_plan_markers where id = ? and floor_id = ?", markerId, floorId);
@@ -219,6 +252,14 @@ public class FloorController extends BaseCrudController<Floor> {
         }
     }
 
+    private void validateFloorCapacity(Long buildingId) {
+        Building building = buildingMapper.selectById(buildingId);
+        Long existing = floorMapper.selectCount(new LambdaQueryWrapper<Floor>().eq(Floor::getBuildingId, buildingId));
+        if (building != null && building.getFloorCount() != null && existing >= building.getFloorCount()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "该楼栋最多只能创建 " + building.getFloorCount() + " 个楼层");
+        }
+    }
+
     private void validateFloor(Long floorId) {
         if (floorId == null || floorMapper.selectById(floorId) == null) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "楼层不存在");
@@ -242,10 +283,7 @@ public class FloorController extends BaseCrudController<Floor> {
     }
 
     private String normalizeName(String name) {
-        if (!StringUtils.hasText(name)) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "楼层名称不能为空");
-        }
-        return name.trim();
+        return ResourceNameRules.validate(name, "楼层名称");
     }
 
     private void validateUniqueFloorNo(Long buildingId, Integer floorNo, Long excludeId) {
@@ -311,8 +349,8 @@ public class FloorController extends BaseCrudController<Floor> {
         Map<String, Object> room = rooms.get(0);
         boolean normalRoom = booleanValue(room.get("normalRoom"));
         boolean wiringRoom = booleanValue(room.get("wiringRoom"));
-        if (("INFO_POINT".equals(markerType) || "NORMAL_ROOM".equals(markerType)) && !normalRoom) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "信息点和普通房间标记只能绑定普通房间");
+        if ("NORMAL_ROOM".equals(markerType) && !normalRoom) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "普通房间标记只能绑定普通房间");
         }
         if ("WIRING_ROOM".equals(markerType) && !wiringRoom) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "配线间标记只能绑定配线间房间");
@@ -329,17 +367,16 @@ public class FloorController extends BaseCrudController<Floor> {
                 select count(*)
                 from floor_plan_markers
                 where floor_id = ?
-                  and marker_type = ?
+                  and marker_type in ('NORMAL_ROOM', 'WIRING_ROOM')
                   and target_type = 'ROOM'
                   and target_id = ?
                 """,
             Long.class,
             floorId,
-            markerType,
             roomId
         );
         if (count != null && count > 0) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "同一房间只能标记一次" + defaultMarkerLabel(markerType));
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "同一房间只能标记一次房间类型");
         }
     }
 

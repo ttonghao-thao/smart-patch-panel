@@ -21,10 +21,11 @@
 ### 账号、安全与系统配置
 
 - 登录认证、JWT 鉴权、当前用户查询、首次登录强制改密。
-- 默认管理员初始化，支持用户管理、启用停用和密码变更。
+- 固定超级管理员为 `admin`，由其新建、编辑、启停和删除普通管理员；新建或重置密码后首次登录必须修改初始密码。
 - CORS 白名单、上传文件类型与大小限制、健康检查接口。
-- 系统配置页维护 MQTT 客户端配置、Broker 地址、Root Topic、`customer_id`、QoS、KeepAlive、TLS 开关等参数。
+- 系统配置页维护 MQTT 客户端 ID、Broker URI、根 Topic、租户 ID/类型和启用状态；新增默认读取 `.env`，客户端 ID 唯一且创建、编辑时不可修改。
 - 一个 MQTT 服务可维护多个 `customer_id`；`customer_type = 0` 为系统默认租户，`customer_type = 1` 为普通租户。
+- 【系统】菜单固定展示系统配置、设备品牌、设备信息管理、设备端口管理、固件升级、用户管理、邮件通知和帮助文档；帮助文档只读展示完整 MQTT 协议与接口定义。
 
 ### 楼栋、楼层、房间与信息点
 
@@ -35,14 +36,22 @@
 - 信息点支持台账、二维码、导入导出、房间聚合详情、扫码移动端详情和扫码巡检。
 - 信息点详情弹窗展示信息点上联配线架端口、配线架到交换机端口的逻辑关系；没有数据库关系时保持配线架和交换机描述为空，不展示 DTU 图示。
 
-### 设备模板、端口识别与前面板
+### 设备型号、端口识别与前面板
 
-- 设备品牌、设备型号、设备模板、前面板图片和端口坐标管理。
+- 【设备信息管理】维护设备型号主数据，包括唯一设备型号、唯一设备名称、设备类型、品牌和 U 高度。
+- 【设备端口管理】从设备型号主数据选择设备名称和型号，维护设备类型、端口数量、本地上传样张、端口名称和端口坐标；识别后可双击图片端口或表格名称编辑并统一保存。
 - 内置 DTU、电子配线架、交换机默认模板，默认模板不可删除。
 - 当前设备模板 `rackFrontImageUrl` 统一使用 `1000×120` 标准前面板画布；上传图片不强制原始尺寸，系统负责生成机柜使用的标准前面板。
 - 端口坐标使用 `xRatio`、`yRatio`、`widthRatio`、`heightRatio`，取值范围 `0~1`。
 - 端口识别页按 `1000×120` 坐标系编辑并保存端口热区，图片和 overlay 同步缩放，不使用固定像素复用到机柜页面。
 - 机柜页面按设备模板的 U 高度展示设备，端口 overlay 在设备图片容器内使用比例坐标渲染。
+
+### DTU 固件升级
+
+- 【系统 > 固件升级】提供独立 OTA 工作台，DTU ID 与 `customer_id` 直接复用【工作台 > DTU监控大屏】的 `/api/ops-monitor/dtus` 数据源。
+- 页面支持上传含 `manifest.yml/.yaml` 与 `.bin` 的 ZIP 固件包，由后端校验文件大小和 MD5/SHA256 checksum，并生成 DTU 可访问的 HTTP/HTTPS 下载地址。
+- 支持当前/目标双版本、状态统计筛选、单台/批量 `OTA_UPGRADE`、强制升级、命令号、进度、最近响应以及 `1021~1025` 错误码展示。
+- 升级状态每 5 秒刷新；指令下发成功只表示任务已发送，最终成功以 status/response 及重启后的 register 新版本为准。
 
 ### 机柜可视化与链路状态
 
@@ -77,7 +86,7 @@
 - OpenLayers 园区 GIS 支持楼栋、管井、光缆路径、自定义图层和要素。
 - DXF 导入支持任务记录、图层解析、图层选择、坐标校准、转换失败明细和产物下载。
 - 光缆、纤芯、纤芯占用和跨楼栋链路绑定。
-- 运营大屏 `/screen` 汇总资产、链路、告警、DTU、纤芯、工单和容量建议。
+- 综合运营大屏 `/screen` 采用左右指标面板与中部 Three.js 立体楼栋布局；支持切换楼栋、选择楼层/机柜、双击进入机柜工作台，并实时展示资产、DTU 在线率、配线架端口、信息点、活跃告警及链路/MAC/设备事件。
 
 ### 报表、工单、巡检与集成
 
@@ -377,6 +386,9 @@ REST 接口：
 - `PUT /api/device-models/{id}/ports`
 - `POST /api/device-models/{id}/ports/detected`
 - `POST /api/device-models/{modelId}/apply-to-device/{deviceId}`
+- `GET/POST/PUT/DELETE /api/system/device-brands`
+- `GET/POST/PUT/DELETE /api/system/mqtt-configs`
+- `GET /api/system/mqtt-configs/defaults`
 
 ### NMS 与 DTU
 
@@ -394,6 +406,7 @@ REST 接口：
 - `GET /api/dtus/{id}/ota-status`
 - `POST /api/dtus/firmware/upload`
 - `POST /api/dtus/{id}/ota-upgrade`
+- `GET /api/ops-monitor/dtus`：DTU监控大屏与固件升级共用的设备身份列表，包含最近 OTA 状态和响应。
 - `POST /api/dtus/{id}/location`
 - `DELETE /api/dtus/{id}/location`
 
@@ -484,7 +497,7 @@ mac-events, vct-tests
 - 用户名：`admin`
 - Docker Compose 默认初始密码：`admin123`
 
-后端首次启动且用户表为空时，会自动创建默认管理员。默认管理员会被标记为首次登录必须修改密码；生产环境请通过 `APP_BOOTSTRAP_ADMIN_PASSWORD` 设置更强初始密码。
+后端启动且不存在 `admin` 账号时，会自动创建固定超级管理员 `admin`。该账号会被标记为首次登录必须修改密码；生产环境请通过 `APP_BOOTSTRAP_ADMIN_PASSWORD` 设置更强初始密码。
 
 关键环境变量见 `.env.example`。最少需要关注：
 
@@ -497,6 +510,7 @@ APP_CORS_ALLOWED_ORIGINS=http://localhost:8088,http://localhost:5173,http://127.
 APP_UPLOAD_DIR=/app/uploads
 APP_MQTT_ENABLED=true
 APP_MQTT_BROKER_URI=tcp://mosquitto:1883
+APP_MQTT_CLIENT_ID=smart-patch-panel-nms
 APP_MQTT_ROOT_TOPIC=线架系统
 APP_MQTT_DEFAULT_CUSTOMER_ID=CUST_001
 APP_MQTT_QOS=1
@@ -527,6 +541,13 @@ docker build --build-arg APP_BUILD_VERSION="$(date -u +%Y%m%d%H%M%S)" --build-ar
 docker compose --env-file .env up -d --force-recreate backend frontend
 curl http://127.0.0.1:${NGINX_HTTP_PORT:-8088}/build-info.json
 curl http://127.0.0.1:${NGINX_HTTP_PORT:-8088}/api/health
+```
+
+若后端日志出现 `exec /app/docker-entrypoint.sh: no such file or directory`，通常是离线镜像或 Windows 构建上下文把入口脚本保存为 CRLF，导致 Linux 将解释器误识别为 `/bin/sh\r`。后端 Dockerfile 会在构建镜像时强制转换为 LF；需要重新构建（或重新导出、加载）后端镜像，单纯重启旧容器不会修复旧镜像：
+
+```bash
+./scripts/build-and-redeploy.sh .env
+docker compose --env-file .env logs --tail=100 backend
 ```
 
 访问地址：
@@ -579,9 +600,13 @@ docker compose --env-file .env pull postgres redis mosquitto minio
 docker compose --env-file .env up -d
 ```
 
+## Windows 工具链与权限
+
+Windows 使用 JDK 17、Maven 3 和 Node.js/npm。JDK、Maven 的安装位置、环境变量、仓库根目录以及 Codex/Windows 权限开启方式见 [Windows 本地开发与权限说明](docs/WINDOWS_SETUP.md)。本次本机环境不安装 Docker。
+
 ## 本地开发
 
-启动基础服务：
+编译和单元测试不要求 Docker。需要完整本地运行时，可连接已有 PostgreSQL、Redis、MQTT、MinIO 服务；仅在已安装 Docker 的环境中使用下面的可选命令启动基础服务：
 
 ```bash
 docker compose up postgres redis mosquitto minio
@@ -620,10 +645,10 @@ backend/src/main/resources/db/migration/
 
 1. 登录后台，按首次登录提示修改默认密码。
 2. 在楼栋工作台创建楼栋、楼层、普通房间和配线间，上传户型图并添加信息点/房间/配线间标记。
-3. 在设备模板中查看默认 DTU、交换机和电子配线架模板，执行端口识别、保存坐标，再切换模板确认坐标持久化。
+3. 在【设备信息管理】新增设备型号，再到【设备端口管理】选择该型号、上传样张、填写端口数量，执行识别，双击端口名称（如将 AUX1 改为 24），修改/删除坐标并保存，切换型号确认名称和坐标均已持久化。
 4. 在机柜工作台点击空 U 位上架设备，双击设备编辑，切换紧凑/标准/放大，确认设备和端口 overlay 同步缩放。
 5. 维护 MQTT 客户端配置和 `customer_id`，新增 DTU 并执行主动发现、查询状态、查询环境、查询跳线状态。
-6. 在 DTU 管理上传固件 ZIP，确认后端返回 HTTP/HTTPS `firmware_url`，再对单台或多台 DTU 下发 `OTA_UPGRADE`，检查 DTU status 上报中的 `ota_status`、`ota_progress` 和 `firmware_version`。
+6. 在【系统 > 固件升级】上传固件 ZIP，确认后端返回 HTTP/HTTPS `firmware_url`，核对 DTU ID 与 `customer_id` 和监控大屏一致，再对单台或多台 DTU 下发 `OTA_UPGRADE`，检查命令号、status 进度、response 错误码及重启后的 register 新版本。
 7. 使用 Mosquitto 或真实 DTU 发布 register/status/event/alarm/status 快照消息，确认 NMS 表、机柜端口状态、告警中心和命令日志同步更新。
 8. 导入 NMS 端口关联模板，执行关联分析，检查信息点 → 配线架端口 → 交换机端口拓扑。
 9. 执行 SNMP 采集、MAC 分析和 VCT 检测，检查 NMS 核心、MAC 监控、VCT 历史和运维健康页面。

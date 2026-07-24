@@ -4,6 +4,12 @@ export type RackViewMode = '2d' | '3d';
 export interface RackRecord {
   id: number;
   roomId?: number;
+  roomName?: string;
+  roomCode?: string;
+  floorId?: number;
+  floorName?: string;
+  buildingId?: number;
+  buildingName?: string;
   code: string;
   name: string;
   capacityU: number;
@@ -12,6 +18,8 @@ export interface RackRecord {
   depthMm?: number;
   heightMm?: number;
   remark?: string;
+  deviceCount?: number;
+  occupiedU?: number;
 }
 
 export interface RackDevice {

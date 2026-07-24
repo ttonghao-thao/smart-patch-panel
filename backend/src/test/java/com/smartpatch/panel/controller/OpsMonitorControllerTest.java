@@ -30,6 +30,33 @@ class OpsMonitorControllerTest {
     );
 
     @Test
+    void dtuListUsesSharedIdentityAndIncludesLatestOtaStatus() {
+        when(jdbcTemplate.queryForList(any(String.class))).thenReturn(List.of(Map.of(
+            "id", 9L,
+            "code", "DTU_001",
+            "customer_id", "CUST_001",
+            "ota_status", "DOWNLOADING",
+            "ota_progress", "40"
+        )));
+
+        Map<String, Object> result = controller.dtus();
+
+        ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
+        verify(jdbcTemplate).queryForList(sqlCaptor.capture());
+        assertThat(sqlCaptor.getValue()).contains("from dtu_controllers d")
+            .contains("mm.customer_id = d.customer_id")
+            .contains("mm.dtu_code = d.code")
+            .contains("OTA_UPGRADE");
+        assertThat(result.get("records")).isEqualTo(List.of(Map.of(
+            "id", 9L,
+            "code", "DTU_001",
+            "customer_id", "CUST_001",
+            "ota_status", "DOWNLOADING",
+            "ota_progress", "40"
+        )));
+    }
+
+    @Test
     void snapshotUsesDtuIdAsDeviceIdentifierAndCombinesLatestMetrics() {
         Timestamp now = Timestamp.from(Instant.parse("2026-07-07T08:00:00Z"));
         Map<String, Object> dtu = new LinkedHashMap<>();

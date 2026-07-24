@@ -15,6 +15,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.smartpatch.panel.mapper.BuildingMapper;
 import com.smartpatch.panel.mapper.FloorMapper;
 import com.smartpatch.panel.model.entity.Floor;
+import com.smartpatch.panel.model.entity.Building;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -99,7 +100,7 @@ class FloorControllerTest {
     }
 
     @Test
-    void createTrimsFloorNameBeforeInsert() {
+    void createRejectsFloorNameWithLeadingOrTrailingSpaces() {
         FloorMapper floorMapper = mock(FloorMapper.class);
         BuildingMapper buildingMapper = mock(BuildingMapper.class);
         JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
@@ -111,10 +112,32 @@ class FloorControllerTest {
         floor.setFloorNo(1);
         when(buildingMapper.selectById(2L)).thenReturn(new com.smartpatch.panel.model.entity.Building());
 
-        controller.create(floor);
+        ResponseStatusException error = assertThrows(ResponseStatusException.class, () -> controller.create(floor));
 
-        assertEquals("一层", floor.getName());
-        verify(floorMapper).insert(floor);
+        assertEquals(HttpStatus.BAD_REQUEST, error.getStatusCode());
+        verify(floorMapper, never()).insert(floor);
+    }
+
+    @Test
+    void createRejectsWhenBuildingFloorCapacityHasBeenReached() {
+        FloorMapper floorMapper = mock(FloorMapper.class);
+        BuildingMapper buildingMapper = mock(BuildingMapper.class);
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+        FloorController controller = new FloorController(floorMapper, buildingMapper, jdbcTemplate);
+        Building building = new Building();
+        building.setId(2L);
+        building.setFloorCount(1);
+        when(buildingMapper.selectById(2L)).thenReturn(building);
+        when(floorMapper.selectCount(any(LambdaQueryWrapper.class))).thenReturn(1L);
+        Floor floor = new Floor();
+        floor.setBuildingId(2L);
+        floor.setName("二层");
+        floor.setFloorNo(2);
+
+        ResponseStatusException error = assertThrows(ResponseStatusException.class, () -> controller.create(floor));
+
+        assertEquals(HttpStatus.BAD_REQUEST, error.getStatusCode());
+        verify(floorMapper, never()).insert(floor);
     }
 
     @Test
@@ -138,7 +161,7 @@ class FloorControllerTest {
 
         Floor payload = new Floor();
         payload.setBuildingId(99L);
-        payload.setName(" 一层办公区 ");
+        payload.setName("一层办公区");
         payload.setFloorNo(9);
 
         controller.update(5L, payload);
@@ -211,6 +234,25 @@ class FloorControllerTest {
     }
 
     @Test
+    void updateMarkerPersistsDraggedRoomCoordinates() {
+        FloorMapper floorMapper = mock(FloorMapper.class);
+        BuildingMapper buildingMapper = mock(BuildingMapper.class);
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+        FloorController controller = new FloorController(floorMapper, buildingMapper, jdbcTemplate);
+        when(floorMapper.selectById(1L)).thenReturn(new Floor());
+        when(jdbcTemplate.update(contains("update floor_plan_markers"), eq(12.5), eq(66.0), eq(11L), eq(1L))).thenReturn(1);
+
+        Map<String, Object> result = controller.updateMarkerPosition(1L, 11L, Map.of(
+            "xPercent", 12.5,
+            "yPercent", 66.0
+        ));
+
+        assertEquals(12.5, result.get("xPercent"));
+        assertEquals(66.0, result.get("yPercent"));
+        verify(jdbcTemplate).update(contains("update floor_plan_markers"), eq(12.5), eq(66.0), eq(11L), eq(1L));
+    }
+
+    @Test
     void createMarkerRejectsMissingRoomTarget() {
         FloorMapper floorMapper = mock(FloorMapper.class);
         BuildingMapper buildingMapper = mock(BuildingMapper.class);
@@ -262,7 +304,7 @@ class FloorControllerTest {
         when(jdbcTemplate.queryForObject(contains("from map_assets"), eq(Long.class), eq(1L))).thenReturn(1L);
         when(jdbcTemplate.queryForList(contains("from rooms"), eq(9L), eq(1L)))
             .thenReturn(List.of(Map.of("id", 9L, "code", "101", "name", "办公室", "normalRoom", true, "wiringRoom", true)));
-        when(jdbcTemplate.queryForObject(contains("from floor_plan_markers"), eq(Long.class), eq(1L), eq("NORMAL_ROOM"), eq(9L)))
+        when(jdbcTemplate.queryForObject(contains("from floor_plan_markers"), eq(Long.class), eq(1L), eq(9L)))
             .thenReturn(1L);
 
         ResponseStatusException exception = assertThrows(ResponseStatusException.class, () -> controller.createMarker(1L, Map.of(
@@ -300,6 +342,30 @@ class FloorControllerTest {
 
         assertEquals(12L, created.get("id"));
         verify(jdbcTemplate).queryForMap(contains("insert into floor_plan_markers"), any(Object[].class));
+    }
+
+    @Test
+    void createMarkerAllowsInfoPointInWiringRoom() {
+        FloorMapper floorMapper = mock(FloorMapper.class);
+        BuildingMapper buildingMapper = mock(BuildingMapper.class);
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+        FloorController controller = new FloorController(floorMapper, buildingMapper, jdbcTemplate);
+        when(floorMapper.selectById(1L)).thenReturn(new Floor());
+        when(jdbcTemplate.queryForObject(contains("from map_assets"), eq(Long.class), eq(1L))).thenReturn(1L);
+        when(jdbcTemplate.queryForList(contains("from rooms"), eq(9L), eq(1L)))
+            .thenReturn(List.of(Map.of("id", 9L, "code", "101", "name", "配线间101", "normalRoom", false, "wiringRoom", true)));
+        when(jdbcTemplate.queryForMap(contains("insert into floor_plan_markers"), any(Object[].class)))
+            .thenReturn(Map.of("id", 13L, "markerType", "INFO_POINT", "targetId", 9L));
+
+        Map<String, Object> created = controller.createMarker(1L, Map.of(
+            "markerType", "INFO_POINT",
+            "targetType", "ROOM",
+            "targetId", 9L,
+            "xPercent", 12.5,
+            "yPercent", 66.0
+        ));
+
+        assertEquals(13L, created.get("id"));
     }
 
     @Test

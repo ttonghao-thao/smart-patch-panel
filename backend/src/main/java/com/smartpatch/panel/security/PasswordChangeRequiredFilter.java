@@ -20,7 +20,6 @@ public class PasswordChangeRequiredFilter extends OncePerRequestFilter {
         "/api/auth/login",
         "/api/auth/me",
         "/api/auth/change-password",
-        "/api/maps/upload",
         "/api/health"
     );
 

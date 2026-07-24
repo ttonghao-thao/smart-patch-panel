@@ -15,6 +15,7 @@ export interface CrudField {
   options?: SelectOption[];
   optionsApiPath?: string;
   optionLabelFields?: string[];
+  readonly?: boolean;
 }
 
 export interface CrudColumn {
@@ -34,6 +35,8 @@ export interface CrudConfig {
   fields: CrudField[];
   defaults?: Record<string, unknown>;
   description?: string;
+  writeRoles?: string[];
+  defaultsApiPath?: string;
 }
 
 export interface PageResponse<T> {

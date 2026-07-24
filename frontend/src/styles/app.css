@@ -865,7 +865,7 @@ body {
 
 .device-template-grid {
   display: grid;
-  grid-template-columns: minmax(360px, 0.75fr) minmax(0, 1.25fr);
+  grid-template-columns: minmax(0, 1fr);
   gap: 16px;
   align-items: start;
 }

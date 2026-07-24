@@ -5,6 +5,7 @@ import com.smartpatch.panel.common.BaseCrudController;
 import com.smartpatch.panel.mapper.FloorMapper;
 import com.smartpatch.panel.mapper.RoomMapper;
 import com.smartpatch.panel.model.entity.Room;
+import com.smartpatch.panel.validation.ResourceNameRules;
 import jakarta.validation.Valid;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
@@ -13,6 +14,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -27,6 +29,7 @@ import org.springframework.web.server.ResponseStatusException;
 @RestController
 @RequestMapping("/api/rooms")
 @RequiredArgsConstructor
+@PreAuthorize("isAuthenticated()")
 public class RoomController extends BaseCrudController<Room> {
 
     private static final DateTimeFormatter CODE_FORMAT = DateTimeFormatter.ofPattern("yyyyMMddHHmmssSSS");
@@ -42,6 +45,7 @@ public class RoomController extends BaseCrudController<Room> {
 
     @Override
     @PostMapping
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     @CacheEvict(value = "dashboard", allEntries = true)
     public Room create(@Valid @RequestBody Room entity) {
         prepareRoom(entity, null);
@@ -50,6 +54,7 @@ public class RoomController extends BaseCrudController<Room> {
 
     @Override
     @PutMapping("/{id}")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     @CacheEvict(value = "dashboard", allEntries = true)
     public Room update(@PathVariable Long id, @Valid @RequestBody Room entity) {
         prepareRoom(entity, id);
@@ -58,6 +63,7 @@ public class RoomController extends BaseCrudController<Room> {
 
     @Override
     @DeleteMapping("/{id}")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     @Transactional
     @CacheEvict(value = "dashboard", allEntries = true)
     public Map<String, Object> delete(@PathVariable Long id) {
@@ -80,16 +86,41 @@ public class RoomController extends BaseCrudController<Room> {
                 throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Resource not found");
             }
             entity.setFloorId(existing.getFloorId());
-            entity.setCode(existing.getCode());
         }
         validateFloor(entity.getFloorId());
+        entity.setCode(validateCode(entity.getCode()));
+        entity.setName(ResourceNameRules.validate(entity.getName(), "房间名称"));
+        validateUniqueCode(entity.getFloorId(), entity.getCode(), id);
         normalizeRoomFlags(entity);
-        if (!Boolean.TRUE.equals(entity.getNormalRoom()) && !Boolean.TRUE.equals(entity.getWiringRoom())) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "房间至少需要选择普通房间或配线间");
+        if (Boolean.TRUE.equals(entity.getNormalRoom()) == Boolean.TRUE.equals(entity.getWiringRoom())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "房间类型必须且只能选择普通房间或配线间其中一种");
+        }
+        if (id != null && existing != null && Boolean.TRUE.equals(existing.getWiringRoom()) && !Boolean.TRUE.equals(entity.getWiringRoom())) {
+            Long rackCount = jdbcTemplate.queryForObject("select count(*) from racks where room_id = ?", Long.class, id);
+            if (rackCount != null && rackCount > 0) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "该配线间已包含机柜，不能改为普通房间");
+            }
         }
         entity.setRoomType(roomType(entity));
-        if (!StringUtils.hasText(entity.getCode())) {
-            entity.setCode("ROOM-" + CODE_FORMAT.format(LocalDateTime.now()));
+    }
+
+    private String validateCode(String code) {
+        if (!StringUtils.hasText(code)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "房间号不能为空");
+        }
+        if (!code.equals(code.trim())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "房间号首尾不能包含空格");
+        }
+        return code;
+    }
+
+    private void validateUniqueCode(Long floorId, String code, Long excludeId) {
+        String sql = "select count(*) from rooms where floor_id = ? and lower(code) = lower(?)" + (excludeId == null ? "" : " and id <> ?");
+        Long count = excludeId == null
+            ? jdbcTemplate.queryForObject(sql, Long.class, floorId, code)
+            : jdbcTemplate.queryForObject(sql, Long.class, floorId, code, excludeId);
+        if (count != null && count > 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "同一楼层下房间号不能重复");
         }
     }
 
@@ -114,9 +145,6 @@ public class RoomController extends BaseCrudController<Room> {
     }
 
     private String roomType(Room entity) {
-        if (Boolean.TRUE.equals(entity.getNormalRoom()) && Boolean.TRUE.equals(entity.getWiringRoom())) {
-            return "NORMAL,WIRING";
-        }
         return Boolean.TRUE.equals(entity.getWiringRoom()) ? "WIRING" : "NORMAL";
     }
 

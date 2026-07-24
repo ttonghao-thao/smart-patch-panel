@@ -122,25 +122,6 @@ public class WebPortalCompatibilityController {
         );
     }
 
-    @PutMapping("/api/info-points/{id}/position")
-    public Map<String, Object> updateInfoPointPosition(@PathVariable Long id, @RequestBody Map<String, Object> payload) {
-        jdbcTemplate.update(
-            """
-            update info_points
-            set x_percent = ?,
-                y_percent = ?,
-                map_asset_id = coalesce(?, map_asset_id),
-                updated_at = now()
-            where id = ?
-            """,
-            payload.get("x_percent"),
-            payload.get("y_percent"),
-            payload.get("map_asset_id"),
-            id
-        );
-        return jdbcTemplate.queryForMap("select * from info_points where id = ?", id);
-    }
-
     @PutMapping("/api/info-points/positions/batch")
     public Map<String, Object> updateInfoPointPositions(@RequestBody List<Map<String, Object>> positions) {
         int updated = 0;

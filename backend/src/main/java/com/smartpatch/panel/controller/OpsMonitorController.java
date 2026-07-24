@@ -43,8 +43,48 @@ public class OpsMonitorController {
                    panel_count,
                    panel_online,
                    panel_offline,
-                   rs485_status
-            from dtu_controllers
+                   rs485_status,
+                   coalesce(ota_state.ota_status, ota_response.ota_status) as ota_status,
+                   ota_state.ota_progress,
+                   coalesce(ota_state.target_firmware_version, ota_response.target_firmware_version) as target_firmware_version,
+                   ota_state.received_at as ota_status_at,
+                   ota_response.original_msg_id as ota_original_msg_id,
+                   ota_response.success as ota_response_success,
+                   ota_response.error_code as ota_error_code,
+                   ota_response.error_message as ota_error_message,
+                   ota_response.restart_required as ota_restart_required,
+                   ota_response.received_at as ota_response_at
+            from dtu_controllers d
+            left join lateral (
+                select mm.payload #>> '{payload,ota_status}' as ota_status,
+                       mm.payload #>> '{payload,ota_progress}' as ota_progress,
+                       mm.payload #>> '{payload,firmware_version}' as target_firmware_version,
+                       mm.received_at
+                from mqtt_messages mm
+                where mm.dtu_code = d.code
+                  and mm.customer_id = d.customer_id
+                  and mm.topic like '%/dtu/' || d.code || '/status'
+                  and mm.payload #>> '{payload,ota_status}' is not null
+                order by mm.received_at desc
+                limit 1
+            ) ota_state on true
+            left join lateral (
+                select mm.payload #>> '{payload,original_msg_id}' as original_msg_id,
+                       mm.payload #>> '{payload,success}' as success,
+                       mm.payload #>> '{payload,result,ota_status}' as ota_status,
+                       mm.payload #>> '{payload,result,firmware_version}' as target_firmware_version,
+                       mm.payload #>> '{payload,result,restart_required}' as restart_required,
+                       mm.payload #>> '{payload,error_code}' as error_code,
+                       mm.payload #>> '{payload,error_message}' as error_message,
+                       mm.received_at
+                from mqtt_messages mm
+                where mm.dtu_code = d.code
+                  and mm.customer_id = d.customer_id
+                  and mm.topic like '%/dtu/' || d.code || '/response'
+                  and mm.payload #>> '{payload,command}' = 'OTA_UPGRADE'
+                order by mm.received_at desc
+                limit 1
+            ) ota_response on true
             order by coalesce(heartbeat_time, last_register_at, updated_at, created_at) desc, id desc
             """
         ));

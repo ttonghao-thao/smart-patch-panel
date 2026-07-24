@@ -302,7 +302,7 @@ public class NmsDtuPortalController {
     }
 
     @PostMapping(value = "/firmware/upload", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    @PreAuthorize("hasAnyRole('ADMIN','OPERATOR')")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     public Map<String, Object> uploadFirmware(
         @RequestParam("file") MultipartFile file,
         @RequestParam(required = false) String publicBaseUrl,
@@ -313,7 +313,7 @@ public class NmsDtuPortalController {
     }
 
     @PostMapping("/{id}/ota-upgrade")
-    @PreAuthorize("hasAnyRole('ADMIN','OPERATOR')")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     public Map<String, Object> otaUpgrade(@PathVariable Long id, @RequestBody Map<String, Object> body) {
         ObjectNode params = objectMapper.createObjectNode();
         params.put("firmware_url", requiredAnyText(body, "固件下载地址不能为空", "firmwareUrl", "firmware_url"));

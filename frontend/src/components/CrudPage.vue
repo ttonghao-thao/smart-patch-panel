@@ -4,7 +4,9 @@ import type { FormInstance, FormRules } from 'element-plus';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { computed, reactive, ref, watch } from 'vue';
 import http from '../api/http';
+import { useAuthStore } from '../stores/auth';
 import type { CrudColumn, CrudConfig, CrudField } from '../types/resource';
+import { readApiErrorMessage } from '../utils/apiError';
 
 type EntityRow = Record<string, any> & { id?: number };
 
@@ -12,6 +14,13 @@ const props = defineProps<{
   config: CrudConfig;
   extraParams?: Record<string, unknown>;
 }>();
+
+const auth = useAuthStore();
+const canWrite = computed(() => {
+  const roles = props.config.writeRoles;
+  const role = String(auth.user?.role || '').toUpperCase();
+  return role === 'SUPER_ADMIN' || !roles?.length || roles.includes(role);
+});
 
 const loading = ref(false);
 const saving = ref(false);
@@ -83,14 +92,22 @@ function resetForm(record?: EntityRow) {
   });
 }
 
-function openCreate() {
+async function openCreate() {
+  if (!canWrite.value) {
+    ElMessage.warning('当前角色只有查看权限');
+    return;
+  }
   editingId.value = null;
   resetForm();
   dialogVisible.value = true;
-  void loadRemoteOptions();
+  await Promise.all([loadRemoteOptions(), loadCreateDefaults()]);
 }
 
 function openEdit(row: EntityRow) {
+  if (!canWrite.value) {
+    ElMessage.warning('当前角色只有查看权限');
+    return;
+  }
   editingId.value = Number(row.id);
   resetForm(row);
   dialogVisible.value = true;
@@ -98,7 +115,7 @@ function openEdit(row: EntityRow) {
 }
 
 async function submit() {
-  if (saving.value) {
+  if (saving.value || !canWrite.value) {
     return;
   }
   saving.value = true;
@@ -114,13 +131,17 @@ async function submit() {
     dialogVisible.value = false;
     await loadData();
   } catch (error) {
-    ElMessage.error(readErrorMessage(error));
+    ElMessage.error(readApiErrorMessage(error, '保存失败，请检查输入内容'));
   } finally {
     saving.value = false;
   }
 }
 
 async function remove(row: EntityRow) {
+  if (!canWrite.value) {
+    ElMessage.warning('当前角色只有查看权限');
+    return;
+  }
   if (!row.id || deletingId.value === row.id) {
     return;
   }
@@ -137,7 +158,7 @@ async function remove(row: EntityRow) {
     ElMessage.success('已删除');
     await loadData();
   } catch (error) {
-    ElMessage.error(readErrorMessage(error));
+    ElMessage.error(readApiErrorMessage(error, '删除失败，请稍后重试'));
   } finally {
     deletingId.value = null;
   }
@@ -217,6 +238,14 @@ async function loadRemoteOptions() {
   );
 }
 
+async function loadCreateDefaults() {
+  if (!props.config.defaultsApiPath) {
+    return;
+  }
+  const { data } = await http.get<Record<string, unknown>>(props.config.defaultsApiPath);
+  Object.assign(form, data);
+}
+
 async function loadLookupOptions() {
   const columns = props.config.columns.filter((column) => column.lookupApiPath);
   await Promise.all(
@@ -231,31 +260,6 @@ async function loadLookupOptions() {
   );
 }
 
-function readErrorMessage(error: unknown) {
-  if ((error as { name?: string }).name === 'CanceledError') {
-    return '重复提交已拦截，请等待当前操作完成';
-  }
-  const status = (error as { response?: { status?: number } }).response?.status;
-  if (status === 401) {
-    return '登录状态已失效或当前页面使用了旧 token，请重新登录后再提交';
-  }
-  if (status === 428) {
-    return '当前账号需要先修改初始密码';
-  }
-  const responseData = (error as { response?: { data?: unknown } }).response?.data;
-  if (typeof responseData === 'string') {
-    return responseData;
-  }
-  if (responseData && typeof responseData === 'object') {
-    const message = (responseData as { message?: string; detail?: string; error?: string }).message
-      || (responseData as { detail?: string }).detail
-      || (responseData as { error?: string }).error;
-    if (message) {
-      return message;
-    }
-  }
-  return '保存失败，请检查输入内容';
-}
 </script>
 
 <template>
@@ -272,17 +276,17 @@ function readErrorMessage(error: unknown) {
           </template>
         </el-input>
         <el-button :icon="Refresh" :loading="loading" :disabled="saving || deletingId !== null" @click="loadData">刷新</el-button>
-        <el-button type="primary" :icon="Plus" :disabled="saving || deletingId !== null" @click="openCreate">新增</el-button>
+        <el-button v-if="canWrite" type="primary" :icon="Plus" :disabled="saving || deletingId !== null" @click="openCreate">新增</el-button>
       </div>
     </div>
 
-    <el-table v-loading="loading" :data="rows" border stripe class="data-table" table-layout="fixed">
+    <el-table v-loading="loading" :data="rows" border stripe :fit="true" class="data-table" table-layout="fixed">
       <el-table-column
         v-for="column in config.columns"
         :key="column.prop"
         :prop="column.prop"
         :label="column.label"
-        :width="column.width"
+        :min-width="column.width"
       >
         <template #default="{ row }">
           <el-tag v-if="shouldRenderTag(column)" :type="tagType(row[column.prop])" effect="light" size="small">
@@ -291,7 +295,7 @@ function readErrorMessage(error: unknown) {
           <span v-else class="cell-text">{{ renderValue(row, column) }}</span>
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="170" fixed="right">
+      <el-table-column v-if="canWrite" label="操作" width="170" fixed="right">
         <template #default="{ row }">
           <el-button size="small" :icon="Edit" :disabled="saving || deletingId !== null" @click="openEdit(row)">编辑</el-button>
           <el-button
@@ -330,10 +334,11 @@ function readErrorMessage(error: unknown) {
             v-if="field.type === 'number'"
             v-model="form[field.prop]"
             :min="field.min ?? 0"
+            :disabled="field.readonly"
             controls-position="right"
             class="full-input"
           />
-          <el-select v-else-if="field.type === 'select'" v-model="form[field.prop]" class="full-input" filterable clearable>
+          <el-select v-else-if="field.type === 'select'" v-model="form[field.prop]" class="full-input" filterable clearable :disabled="field.readonly">
             <el-option
               v-for="option in selectOptions(field)"
               :key="String(option.value)"
@@ -341,13 +346,14 @@ function readErrorMessage(error: unknown) {
               :value="option.value"
             />
           </el-select>
-          <el-switch v-else-if="field.type === 'switch'" v-model="form[field.prop]" />
+          <el-switch v-else-if="field.type === 'switch'" v-model="form[field.prop]" :disabled="field.readonly" />
           <el-input
             v-else
             v-model="form[field.prop]"
             :type="fieldComponent(field)"
             :rows="3"
             :placeholder="field.placeholder"
+            :disabled="field.readonly"
           />
         </el-form-item>
       </el-form>

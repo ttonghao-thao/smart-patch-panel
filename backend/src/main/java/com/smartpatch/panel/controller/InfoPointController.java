@@ -13,13 +13,16 @@ import java.math.BigDecimal;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
 import lombok.RequiredArgsConstructor;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -34,7 +37,10 @@ import org.springframework.web.server.ResponseStatusException;
 @RestController
 @RequestMapping("/api/info-points")
 @RequiredArgsConstructor
+@PreAuthorize("isAuthenticated()")
 public class InfoPointController extends BaseCrudController<InfoPoint> {
+
+    private static final Pattern INFO_POINT_ID = Pattern.compile("^[A-Za-z0-9-]+$");
 
     private final InfoPointMapper infoPointMapper;
     private final JdbcTemplate jdbcTemplate;
@@ -75,11 +81,13 @@ public class InfoPointController extends BaseCrudController<InfoPoint> {
         }
         IPage<InfoPoint> page = infoPointMapper.selectPage(new Page<>(current, size), wrapper);
         fillProfiles(page.getRecords());
+        fillLocations(page.getRecords());
         return page;
     }
 
     @Override
     @PostMapping
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     @Transactional
     @CacheEvict(value = "dashboard", allEntries = true)
     public InfoPoint create(@Valid @RequestBody InfoPoint entity) {
@@ -91,6 +99,7 @@ public class InfoPointController extends BaseCrudController<InfoPoint> {
     }
 
     @PostMapping("/operation")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     @Transactional
     @CacheEvict(value = "dashboard", allEntries = true)
     public Map<String, Object> createPoint(@RequestBody Map<String, Object> payload) {
@@ -99,6 +108,7 @@ public class InfoPointController extends BaseCrudController<InfoPoint> {
 
     @Override
     @PutMapping("/{id}")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     @Transactional
     @CacheEvict(value = "dashboard", allEntries = true)
     public InfoPoint update(@PathVariable Long id, @Valid @RequestBody InfoPoint entity) {
@@ -106,15 +116,9 @@ public class InfoPointController extends BaseCrudController<InfoPoint> {
         if (existing == null) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Resource not found");
         }
-        String existingMac = existingMacAddress(id);
         entity.setId(id);
-        entity.setCode(existing.getCode());
-        if (StringUtils.hasText(existingMac)) {
-            entity.setMacAddress(existingMac);
-        } else if (macExists(entity.getMacAddress(), id)) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "MAC地址已存在");
-        }
         normalizePoint(entity);
+        validateUpdate(entity, id);
         int updated = infoPointMapper.updateById(entity);
         if (updated == 0) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Resource not found");
@@ -127,6 +131,56 @@ public class InfoPointController extends BaseCrudController<InfoPoint> {
         return toDetailMap(update(id, toPoint(payload)));
     }
 
+    @Override
+    @DeleteMapping("/{id}")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
+    @Transactional
+    @CacheEvict(value = "dashboard", allEntries = true)
+    public Map<String, Object> delete(@PathVariable Long id) {
+        return super.delete(id);
+    }
+
+    @PutMapping("/{id}/position")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
+    public Map<String, Object> updatePosition(@PathVariable Long id, @RequestBody Map<String, Object> payload) {
+        InfoPoint existing = infoPointMapper.selectById(id);
+        if (existing == null) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "信息点不存在");
+        }
+        BigDecimal xPercent = requiredPercent(payload.get("xPercent"), "X 坐标");
+        BigDecimal yPercent = requiredPercent(payload.get("yPercent"), "Y 坐标");
+        Long floorId = longValue(payload.get("floorId"));
+        if (floorId == null || !floorId.equals(existing.getFloorId())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "信息点不属于当前楼层");
+        }
+        Long mapAssetId = longValue(payload.get("mapAssetId"));
+        if (mapAssetId != null) {
+            Long mapCount = jdbcTemplate.queryForObject(
+                "select count(*) from map_assets where id = ? and floor_id = ?",
+                Long.class,
+                mapAssetId,
+                floorId
+            );
+            if (mapCount == null || mapCount == 0) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "所选地图不属于当前楼层");
+            }
+        }
+        jdbcTemplate.update(
+            "update info_points set map_asset_id = ?, x_percent = ?, y_percent = ?, updated_at = now() where id = ?",
+            mapAssetId,
+            xPercent,
+            yPercent,
+            id
+        );
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("id", id);
+        result.put("floorId", floorId);
+        result.put("mapAssetId", mapAssetId);
+        result.put("xPercent", xPercent);
+        result.put("yPercent", yPercent);
+        return result;
+    }
+
     @GetMapping("/room-summary")
     public Map<String, Object> roomSummary(@RequestParam Long floorId, @RequestParam Long roomId) {
         List<Map<String, Object>> records = roomInfoPoints(floorId, roomId);
@@ -134,7 +188,7 @@ public class InfoPointController extends BaseCrudController<InfoPoint> {
             "floorId", floorId,
             "roomId", roomId,
             "count", records.size(),
-            "names", records.stream().map(item -> String.valueOf(item.getOrDefault("name", item.get("code")))).toList(),
+            "names", records.stream().map(item -> String.valueOf(item.get("code"))).toList(),
             "records", records
         );
     }
@@ -172,23 +226,23 @@ public class InfoPointController extends BaseCrudController<InfoPoint> {
     }
 
     private void normalizePoint(InfoPoint point) {
-        point.setCode(required(point.getCode(), "编号不能为空"));
-        point.setMacAddress(required(point.getMacAddress(), "MAC地址不能为空"));
-        if (!StringUtils.hasText(point.getName())) {
-            point.setName(point.getCode());
-        } else {
-            point.setName(point.getName().trim());
+        point.setCode(required(point.getCode(), "信息点ID不能为空"));
+        if (!INFO_POINT_ID.matcher(point.getCode()).matches()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "信息点ID仅支持英文字母、数字和短横线");
         }
-        point.setLocation(trim(point.getLocation()));
+        String hostName = StringUtils.hasText(point.getHostName()) ? point.getHostName() : point.getName();
+        point.setName(trim(hostName));
+        point.setHostName(point.getName());
+        validateAndFillLocation(point);
         point.setPointType(trim(point.getPointType()));
-        point.setImportanceLevel(normalizeEnum(point.getImportanceLevel(), "NORMAL"));
-        point.setServiceType(normalizeEnum(point.getServiceType(), "DATA"));
+        point.setImportanceLevel(normalizeEnum(point.getImportanceLevel(), ""));
+        point.setServiceType(normalizeEnum(point.getServiceType(), ""));
         point.setStatus(normalizeEnum(point.getStatus(), "ACTIVE"));
         point.setDepartment(trim(point.getDepartment()));
         point.setPersonName(trim(point.getPersonName()));
         point.setPhone(trim(point.getPhone()));
         point.setIpAddress(trim(point.getIpAddress()));
-        point.setMacAddress(point.getMacAddress().trim());
+        point.setMacAddress(trim(point.getMacAddress()));
     }
 
     private void validateCreate(InfoPoint point) {
@@ -240,6 +294,7 @@ public class InfoPointController extends BaseCrudController<InfoPoint> {
                               phone = excluded.phone,
                               department = excluded.department,
                               ip_address = excluded.ip_address,
+                              mac_address = excluded.mac_address,
                               search_text = excluded.search_text,
                               updated_at = now()
                 """,
@@ -258,6 +313,7 @@ public class InfoPointController extends BaseCrudController<InfoPoint> {
             return null;
         }
         fillProfiles(List.of(point));
+        fillLocations(List.of(point));
         return point;
     }
 
@@ -282,6 +338,41 @@ public class InfoPointController extends BaseCrudController<InfoPoint> {
                 point.setIpAddress(string(profile.get("ip_address")));
                 point.setMacAddress(string(profile.get("mac_address")));
             }
+            point.setHostName(point.getName());
+        });
+    }
+
+    private void fillLocations(List<InfoPoint> points) {
+        if (points.isEmpty()) {
+            return;
+        }
+        List<Long> ids = points.stream().map(InfoPoint::getId).toList();
+        String placeholders = String.join(",", ids.stream().map(id -> "?").toList());
+        List<Map<String, Object>> locations = jdbcTemplate.queryForList(
+            """
+                select ip.id, b.name as "buildingName", f.name as "floorName", f.floor_no as "floorNo",
+                       r.name as "roomName", r.code as "roomCode", r.room_type as "roomType"
+                from info_points ip
+                left join floors f on f.id = ip.floor_id
+                left join buildings b on b.id = f.building_id
+                left join rooms r on r.id = ip.room_id
+                where ip.id in (""" + placeholders + ")",
+            ids.toArray()
+        );
+        Map<Long, Map<String, Object>> byPointId = new java.util.HashMap<>();
+        locations.forEach(location -> byPointId.put(number(location.get("id")), location));
+        points.forEach(point -> {
+            Map<String, Object> location = byPointId.get(point.getId());
+            point.setHostName(point.getName());
+            if (location == null) {
+                return;
+            }
+            point.setBuildingName(string(location.get("buildingName")));
+            point.setFloorName(string(location.get("floorName")));
+            point.setFloorNo(integer(location.get("floorNo")));
+            point.setRoomName(string(location.get("roomName")));
+            point.setRoomCode(string(location.get("roomCode")));
+            point.setRoomType(string(location.get("roomType")));
         });
     }
 
@@ -291,6 +382,7 @@ public class InfoPointController extends BaseCrudController<InfoPoint> {
                 select ip.id,
                        ip.code,
                        ip.name,
+                       ip.name as "hostName",
                        ip.location,
                        ip.importance_level as "importanceLevel",
                        ip.service_type as "serviceType",
@@ -298,9 +390,18 @@ public class InfoPointController extends BaseCrudController<InfoPoint> {
                        profile.person_name as "personName",
                        profile.mac_address as "macAddress",
                        profile.ip_address as "ipAddress",
-                       profile.phone
+                       profile.phone,
+                       b.name as "buildingName",
+                       f.name as "floorName",
+                       f.floor_no as "floorNo",
+                       r.name as "roomName",
+                       r.code as "roomCode",
+                       r.room_type as "roomType"
                 from info_points ip
                 left join info_point_profiles profile on profile.info_point_id = ip.id
+                left join floors f on f.id = ip.floor_id
+                left join buildings b on b.id = f.building_id
+                left join rooms r on r.id = ip.room_id
                 where ip.floor_id = ?
                   and ip.room_id = ?
                 order by ip.id
@@ -319,12 +420,18 @@ public class InfoPointController extends BaseCrudController<InfoPoint> {
                        coalesce(sw.switch_name, sw.switch_code) as "switchName",
                        coalesce(sp.if_name, sp.port_no, sp.if_descr) as "switchPort",
                        coalesce(pp.panel_name, pp.panel_code) as "patchPanelName",
-                       coalesce(ppp.port_label, ppp.port_no::varchar) as "patchPanelPort"
+                       coalesce(ppp.port_label, ppp.port_no::varchar) as "patchPanelPort",
+                       coalesce(dtu.name, dtu.code) as "dtuName",
+                       dtu.code as "dtuCode",
+                       rs.panel_id as "rs485PanelId",
+                       rs.bus_no as "rs485BusNo"
                 from nms_port_relations r
                 left join nms_switches sw on sw.id = r.switch_id
                 left join nms_switch_ports sp on sp.id = r.switch_port_id
                 left join nms_patch_panels pp on pp.id = r.patch_panel_id
                 left join nms_patch_panel_ports ppp on ppp.id = r.patch_panel_port_id
+                left join nms_dtu_rs485_nodes rs on rs.patch_panel_id = pp.id
+                left join dtu_controllers dtu on dtu.id = coalesce(rs.dtu_id, ppp.dtu_id, pp.dtu_id)
                 where r.info_point_id = ?
                 order by r.updated_at desc, r.id desc
                 limit 1
@@ -357,26 +464,38 @@ public class InfoPointController extends BaseCrudController<InfoPoint> {
         List<Map<String, Object>> staticNodes
     ) {
         Map<String, Object> relation = relations.isEmpty() ? Map.of() : relations.get(0);
-        String switchPort = firstText(relation.get("switchPort"));
-        String patchPort = firstText(relation.get("patchPanelPort"));
-        String switchName = firstText(relation.get("switchName"));
-        String patchPanelName = firstText(relation.get("patchPanelName"));
-        String infoPointName = firstText(point.get("name"), point.get("code"), labelOf(staticNodes, "INFO_POINT"));
+        String switchPort = staticNodes.isEmpty() ? "" : firstText(relation.get("switchPort"));
+        String patchPort = staticNodes.isEmpty() ? "" : firstText(relation.get("patchPanelPort"));
+        String switchName = firstText(labelOf(staticNodes, "SWITCH_PORT"));
+        String patchPanelName = firstText(
+            labelOf(staticNodes, "PATCH_PANEL_PORT"),
+            labelOf(staticNodes, "IDF_PATCH_PORT"),
+            labelOf(staticNodes, "SWITCH_PATCH_PORT")
+        );
+        String dtuName = "";
+        String infoPointName = firstText(labelOf(staticNodes, "INFO_POINT"));
         String relationStatus = firstText(relation.get("relationStatus"), "UNKNOWN");
         boolean hasSwitch = !switchName.isBlank() || !switchPort.isBlank();
         boolean hasPatchPanel = !patchPanelName.isBlank() || !patchPort.isBlank();
         boolean hasInfoPoint = !infoPointName.isBlank();
-        boolean hasTopology = hasSwitch || hasPatchPanel;
+        boolean hasDtu = !dtuName.isBlank();
+        boolean hasTopology = !staticNodes.isEmpty() && (hasSwitch || hasPatchPanel);
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("switchName", switchName);
         result.put("switchPort", switchPort);
         result.put("patchPanelName", patchPanelName);
         result.put("patchPanelPort", patchPort);
         result.put("infoPointName", infoPointName);
+        result.put("dtuName", dtuName);
+        result.put("dtuCode", firstText(relation.get("dtuCode")));
+        result.put("rs485PanelId", firstText(relation.get("rs485PanelId")));
+        result.put("rs485BusNo", relation.get("rs485BusNo"));
         result.put("relationStatus", relationStatus);
         result.put("hasSwitch", hasSwitch);
         result.put("hasPatchPanel", hasPatchPanel);
         result.put("hasInfoPoint", hasInfoPoint);
+        result.put("hasDtu", hasDtu);
+        result.put("dtuToPatchOk", hasDtu && hasPatchPanel);
         result.put("switchToPatchOk", hasSwitch && hasPatchPanel);
         result.put("patchToInfoPointOk", hasPatchPanel && hasInfoPoint);
         result.put("hasTopology", hasTopology);
@@ -435,6 +554,7 @@ public class InfoPointController extends BaseCrudController<InfoPoint> {
                        ip.map_asset_id as "mapAssetId",
                        ip.code,
                        ip.name,
+                       ip.name as "hostName",
                        ip.location,
                        ip.point_type as "pointType",
                        ip.importance_level as "importanceLevel",
@@ -447,9 +567,18 @@ public class InfoPointController extends BaseCrudController<InfoPoint> {
                        profile.person_name as "personName",
                        profile.mac_address as "macAddress",
                        profile.ip_address as "ipAddress",
-                       profile.phone
+                       profile.phone,
+                       b.name as "buildingName",
+                       f.name as "floorName",
+                       f.floor_no as "floorNo",
+                       r.name as "roomName",
+                       r.code as "roomCode",
+                       r.room_type as "roomType"
                 from info_points ip
                 left join info_point_profiles profile on profile.info_point_id = ip.id
+                left join floors f on f.id = ip.floor_id
+                left join buildings b on b.id = f.building_id
+                left join rooms r on r.id = ip.room_id
                 where ip.id = ?
                 """,
             id
@@ -462,6 +591,7 @@ public class InfoPointController extends BaseCrudController<InfoPoint> {
         point.setRoomId(longValue(payload.get("roomId")));
         point.setMapAssetId(longValue(payload.get("mapAssetId")));
         point.setCode(string(payload.get("code")));
+        point.setHostName(string(payload.get("hostName")));
         point.setName(string(payload.get("name")));
         point.setLocation(string(payload.get("location")));
         point.setPointType(string(payload.get("pointType")));
@@ -513,10 +643,74 @@ public class InfoPointController extends BaseCrudController<InfoPoint> {
         return value instanceof Number number ? number.longValue() : Long.parseLong(String.valueOf(value));
     }
 
+    private Integer integer(Object value) {
+        return value instanceof Number number ? number.intValue() : null;
+    }
+
     private BigDecimal decimal(Object value) {
         if (value == null || String.valueOf(value).isBlank()) {
             return null;
         }
         return value instanceof BigDecimal decimal ? decimal : new BigDecimal(String.valueOf(value));
+    }
+
+    private void validateUpdate(InfoPoint point, Long id) {
+        QueryWrapper<InfoPoint> wrapper = new QueryWrapper<InfoPoint>()
+            .eq("code", point.getCode())
+            .ne("id", id);
+        if (infoPointMapper.selectCount(wrapper) > 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "信息点ID已存在");
+        }
+        if (macExists(point.getMacAddress(), id)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "MAC地址已存在");
+        }
+    }
+
+    private void validateAndFillLocation(InfoPoint point) {
+        if (point.getFloorId() == null || point.getRoomId() == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请选择信息点所在的楼层和房间");
+        }
+        List<Map<String, Object>> rows = jdbcTemplate.queryForList(
+            """
+                select b.name as "buildingName", f.name as "floorName", f.floor_no as "floorNo",
+                       r.name as "roomName", r.code as "roomCode", r.room_type as "roomType"
+                from rooms r
+                join floors f on f.id = r.floor_id
+                left join buildings b on b.id = f.building_id
+                where r.id = ? and f.id = ?
+                """,
+            point.getRoomId(),
+            point.getFloorId()
+        );
+        if (rows.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "所选房间不属于当前楼层");
+        }
+        Map<String, Object> location = rows.get(0);
+        point.setBuildingName(string(location.get("buildingName")));
+        point.setFloorName(string(location.get("floorName")));
+        point.setFloorNo(integer(location.get("floorNo")));
+        point.setRoomName(string(location.get("roomName")));
+        point.setRoomCode(string(location.get("roomCode")));
+        point.setRoomType(string(location.get("roomType")));
+        point.setLocation(locationText(location));
+    }
+
+    private String locationText(Map<String, Object> location) {
+        return String.join("｜",
+            string(location.get("buildingName")),
+            string(location.get("floorName")),
+            string(location.get("floorNo")),
+            string(location.get("roomName")),
+            string(location.get("roomCode")),
+            string(location.get("roomType"))
+        );
+    }
+
+    private BigDecimal requiredPercent(Object value, String label) {
+        BigDecimal decimal = decimal(value);
+        if (decimal == null || decimal.compareTo(BigDecimal.ZERO) < 0 || decimal.compareTo(BigDecimal.valueOf(100)) > 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, label + "必须在 0 到 100 之间");
+        }
+        return decimal;
     }
 }

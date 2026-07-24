@@ -5,13 +5,16 @@ import java.awt.Graphics2D;
 import java.awt.Rectangle;
 import java.awt.RenderingHints;
 import java.awt.image.BufferedImage;
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
+import java.util.Base64;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.UUID;
 import com.smartpatch.panel.mapper.DeviceMapper;
 import com.smartpatch.panel.rack.DevicePanelTemplateService;
 import com.smartpatch.panel.rack.DevicePortProvisioningService;
@@ -19,7 +22,9 @@ import com.smartpatch.panel.rack.Rj45PortDetector;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -113,6 +118,7 @@ public class DeviceTemplateActionController {
     }
 
     @PostMapping("/templates")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     public Map<String, Object> createTemplate(@RequestBody Map<String, Object> payload) {
         Map<String, Object> values = validateTemplatePayload(payload, false);
         try {
@@ -145,6 +151,7 @@ public class DeviceTemplateActionController {
     }
 
     @PutMapping("/templates/{id}")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     public Map<String, Object> updateTemplate(@PathVariable Long id, @RequestBody Map<String, Object> payload) {
         Map<String, Object> existing = jdbcTemplate.queryForMap("select * from device_models where id = ?", id);
         Map<String, Object> merged = new LinkedHashMap<>(existing);
@@ -185,6 +192,7 @@ public class DeviceTemplateActionController {
     }
 
     @DeleteMapping("/templates/{id}")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     public Map<String, Object> deleteTemplate(@PathVariable Long id) {
         Long count = jdbcTemplate.queryForObject("select count(*) from device_models where id = ? and system_default = true", Long.class, id);
         if (count != null && count > 0) {
@@ -198,6 +206,7 @@ public class DeviceTemplateActionController {
     }
 
     @PostMapping("/panel-image")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     public Map<String, Object> uploadPanelImage(
         @RequestParam String deviceType,
         @RequestParam String modelCode,
@@ -367,7 +376,8 @@ public class DeviceTemplateActionController {
         return fileName.substring(0, dot) + RACK_FRONT_SUFFIX + ".png";
     }
 
-    @PostMapping("/{id}/ports/detect")
+    @PostMapping(value = "/{id}/ports/detect", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     public Map<String, Object> detectPanelPorts(
         @PathVariable Long id,
         @RequestParam(defaultValue = "true") boolean save,
@@ -377,6 +387,98 @@ public class DeviceTemplateActionController {
         if (source == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "设备样张必须是图片文件");
         }
+        return detectPanelPorts(id, save, source);
+    }
+
+    @PostMapping(value = "/{id}/ports/detect", consumes = MediaType.APPLICATION_JSON_VALUE)
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
+    public Map<String, Object> detectStoredPanelPorts(
+        @PathVariable Long id,
+        @RequestParam(defaultValue = "true") boolean save,
+        @RequestBody Map<String, Object> payload
+    ) throws IOException {
+        String imageUrl = required(string(payload.get("imageUrl")), "设备样张路径不能为空");
+        String prefix = "/uploads/device-panels/";
+        BufferedImage source;
+        if (imageUrl.startsWith(prefix)) {
+            source = readUploadedPanelImage(imageUrl, prefix);
+        } else {
+            source = readInlinePanelImage(payload);
+        }
+        return detectPanelPorts(id, save, source);
+    }
+
+    private BufferedImage readUploadedPanelImage(String imageUrl, String prefix) throws IOException {
+        String fileName = imageUrl.substring(prefix.length());
+        Path directory = Path.of(storageProperties.getLocalPath(), "device-panels").toAbsolutePath().normalize();
+        Path sourcePath = directory.resolve(fileName).normalize();
+        if (!StringUtils.hasText(fileName) || !sourcePath.startsWith(directory) || !Files.isRegularFile(sourcePath)) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "设备样张文件不存在，请重新上传后再识别");
+        }
+        BufferedImage source = ImageIO.read(sourcePath.toFile());
+        if (source == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "设备样张必须是图片文件");
+        }
+        return source;
+    }
+
+    private BufferedImage readInlinePanelImage(Map<String, Object> payload) throws IOException {
+        String imageData = required(string(payload.get("imageData")), "内置设备样张数据不能为空");
+        int separator = imageData.indexOf(',');
+        if (separator <= 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "设备样张数据格式无效");
+        }
+        String metadata = imageData.substring(0, separator).toLowerCase(Locale.ROOT);
+        boolean png = metadata.equals("data:image/png;base64");
+        boolean jpeg = metadata.equals("data:image/jpeg;base64") || metadata.equals("data:image/jpg;base64");
+        if (!(png || jpeg)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "设备样张仅支持 PNG、JPG 或 JPEG");
+        }
+        String encoded = imageData.substring(separator + 1);
+        long maxImageBytes = Math.max(1L, Math.min(storageProperties.getMaxFileSizeBytes(), Integer.MAX_VALUE));
+        long maxEncodedLength = ((maxImageBytes + 2L) / 3L) * 4L + 4L;
+        if (encoded.length() > maxEncodedLength) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "设备样张超过系统大小限制");
+        }
+        byte[] bytes;
+        try {
+            bytes = Base64.getDecoder().decode(encoded);
+        } catch (IllegalArgumentException exception) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "设备样张数据格式无效");
+        }
+        if (bytes.length == 0 || bytes.length > maxImageBytes) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "设备样张超过系统大小限制");
+        }
+        if ((png && !hasPngSignature(bytes)) || (jpeg && !hasJpegSignature(bytes))) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "设备样张内容与图片格式不一致");
+        }
+        BufferedImage source = ImageIO.read(new ByteArrayInputStream(bytes));
+        if (source == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "设备样张必须是图片文件");
+        }
+        return source;
+    }
+
+    private boolean hasPngSignature(byte[] bytes) {
+        return bytes.length >= 8
+            && (bytes[0] & 0xff) == 0x89
+            && bytes[1] == 0x50
+            && bytes[2] == 0x4e
+            && bytes[3] == 0x47
+            && bytes[4] == 0x0d
+            && bytes[5] == 0x0a
+            && bytes[6] == 0x1a
+            && bytes[7] == 0x0a;
+    }
+
+    private boolean hasJpegSignature(byte[] bytes) {
+        return bytes.length >= 3
+            && (bytes[0] & 0xff) == 0xff
+            && (bytes[1] & 0xff) == 0xd8
+            && (bytes[2] & 0xff) == 0xff;
+    }
+
+    private Map<String, Object> detectPanelPorts(Long id, boolean save, BufferedImage source) {
         List<Rj45PortDetector.DetectedPort> detections = rj45PortDetector.detect(source);
         validateDetections(detections, source.getWidth(), source.getHeight());
         if (save) {
@@ -391,6 +493,7 @@ public class DeviceTemplateActionController {
     }
 
     @PostMapping("/{id}/generate-ports")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     public Map<String, Object> generatePorts(
         @PathVariable Long id,
         @RequestParam(defaultValue = "24") int count,
@@ -449,6 +552,7 @@ public class DeviceTemplateActionController {
     }
 
     @PostMapping("/{modelId}/apply-to-device/{deviceId}")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     public Map<String, Object> applyToDevice(@PathVariable Long modelId, @PathVariable Long deviceId) {
         jdbcTemplate.update(
             """
@@ -467,6 +571,7 @@ public class DeviceTemplateActionController {
     }
 
     @PutMapping("/{id}/ports")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     public Map<String, Object> replacePorts(@PathVariable Long id, @RequestBody Map<String, Object> payload) {
         @SuppressWarnings("unchecked")
         var ports = (java.util.List<Map<String, Object>>) payload.getOrDefault("ports", java.util.List.of());
@@ -524,6 +629,7 @@ public class DeviceTemplateActionController {
     }
 
     @PostMapping("/{id}/ports/detected")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     public Map<String, Object> importDetectedPorts(@PathVariable Long id, @RequestBody Map<String, Object> payload) {
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> detections = (List<Map<String, Object>>) payload.getOrDefault("ports", List.of());
@@ -894,11 +1000,12 @@ public class DeviceTemplateActionController {
             return null;
         }
         String name = vendor.trim();
-        List<Long> existing = jdbcTemplate.queryForList("select id from device_brands where name = ? order by id limit 1", Long.class, name);
+        List<Long> existing = jdbcTemplate.queryForList("select id from device_brands where lower(name) = lower(?) order by id limit 1", Long.class, name);
         if (!existing.isEmpty()) {
             return existing.get(0);
         }
-        jdbcTemplate.update("insert into device_brands(name, remark) values (?, '设备模板自动创建')", name);
+        String code = "BRAND-AUTO-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase(Locale.ROOT);
+        jdbcTemplate.update("insert into device_brands(code, name, remark) values (?, ?, '设备模板自动创建')", code, name);
         return jdbcTemplate.queryForObject("select id from device_brands where name = ? order by id desc limit 1", Long.class, name);
     }
 

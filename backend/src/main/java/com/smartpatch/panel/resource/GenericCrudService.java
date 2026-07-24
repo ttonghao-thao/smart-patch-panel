@@ -1,7 +1,6 @@
 package com.smartpatch.panel.resource;
 
 import java.sql.PreparedStatement;
-import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -14,6 +13,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.jdbc.support.KeyHolder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -51,14 +51,17 @@ public class GenericCrudService {
         }
     }
 
+    @Transactional
     public Map<String, Object> create(String resourceKey, Map<String, Object> payload) {
         CrudResource resource = registry.require(resourceKey);
+        rejectLegacyMqttMutation(resource);
         Map<String, Object> values = filterWritable(resource, payload);
         if (values.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "No writable fields supplied");
         }
         normalizeMqttConfig(resource, values);
         assertMqttConfigRules(resource, null, values);
+        normalizeDeviceModel(resource, values, true);
 
         String columns = String.join(", ", values.keySet());
         String placeholders = String.join(", ", values.keySet().stream().map(this::placeholder).toList());
@@ -67,7 +70,7 @@ public class GenericCrudService {
         KeyHolder keyHolder = new GeneratedKeyHolder();
         try {
             jdbcTemplate.update(connection -> {
-                PreparedStatement statement = connection.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS);
+                PreparedStatement statement = connection.prepareStatement(sql, new String[] {"id"});
                 int index = 1;
                 for (Object value : values.values()) {
                     statement.setObject(index++, value);
@@ -78,18 +81,24 @@ public class GenericCrudService {
             throw dataIntegrityException(resource, ex);
         }
 
-        Number key = keyHolder.getKey();
-        return key == null ? values : findById(resourceKey, key.longValue());
+        Long key = keyHolder.getKeyAs(Long.class);
+        if (key == null) {
+            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "新增数据后未返回记录ID");
+        }
+        return findById(resourceKey, key);
     }
 
+    @Transactional
     public Map<String, Object> update(String resourceKey, Long id, Map<String, Object> payload) {
         CrudResource resource = registry.require(resourceKey);
+        rejectLegacyMqttMutation(resource);
         Map<String, Object> values = filterWritable(resource, payload);
         if (values.isEmpty()) {
             return findById(resourceKey, id);
         }
         normalizeMqttConfig(resource, values);
         assertMqttConfigRules(resource, id, values);
+        normalizeDeviceModel(resource, values, false);
 
         List<Object> params = new ArrayList<>(values.values());
         params.add(id);
@@ -109,8 +118,10 @@ public class GenericCrudService {
         return findById(resourceKey, id);
     }
 
+    @Transactional
     public Map<String, Object> delete(String resourceKey, Long id) {
         CrudResource resource = registry.require(resourceKey);
+        rejectLegacyMqttMutation(resource);
         assertDeletable(resource, id);
         int deleted = jdbcTemplate.update("delete from " + resource.tableName() + " where id = ?", id);
         if (deleted == 0) {
@@ -189,8 +200,8 @@ public class GenericCrudService {
     }
 
     private ResponseStatusException dataIntegrityException(CrudResource resource, DataIntegrityViolationException ex) {
+        String message = String.valueOf(ex.getMostSpecificCause().getMessage());
         if ("mqtt_client_configs".equals(resource.tableName())) {
-            String message = String.valueOf(ex.getMostSpecificCause().getMessage());
             if (message.contains("uk_mqtt_client_configs_customer_id")) {
                 return new ResponseStatusException(HttpStatus.CONFLICT, "租户ID已存在", ex);
             }
@@ -198,7 +209,54 @@ public class GenericCrudService {
                 return new ResponseStatusException(HttpStatus.CONFLICT, "系统默认租户只能配置一条", ex);
             }
         }
+        if ("device_models".equals(resource.tableName())) {
+            if (message.contains("uk_device_models_model_code")) {
+                return new ResponseStatusException(HttpStatus.CONFLICT, "设备型号已存在", ex);
+            }
+            if (message.contains("uk_device_models_name_ci")) {
+                return new ResponseStatusException(HttpStatus.CONFLICT, "设备名称已存在", ex);
+            }
+        }
         return new ResponseStatusException(HttpStatus.BAD_REQUEST, "数据不满足唯一性或外键约束", ex);
+    }
+
+    private void rejectLegacyMqttMutation(CrudResource resource) {
+        if ("mqtt_client_configs".equals(resource.tableName())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请通过系统配置页面维护 MQTT 客户端配置");
+        }
+    }
+
+    private void normalizeDeviceModel(CrudResource resource, Map<String, Object> values, boolean creating) {
+        if (!"device_models".equals(resource.tableName())) {
+            return;
+        }
+        if (values.containsKey("model_code")) {
+            values.put("model_code", text(values.get("model_code")).toUpperCase(java.util.Locale.ROOT));
+        }
+        if (values.containsKey("name")) {
+            values.put("name", text(values.get("name")));
+        }
+        if (values.containsKey("device_category")) {
+            String category = text(values.get("device_category")).toUpperCase(java.util.Locale.ROOT);
+            if (!List.of("SWITCH", "ELECTRONIC_PATCH_PANEL", "DTU").contains(category)) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "设备类型只能是交换机、配线架或DTU设备");
+            }
+            values.put("device_category", category);
+        }
+        if (creating) {
+            if (!StringUtils.hasText(text(values.get("model_code")))) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "设备型号不能为空");
+            }
+            if (!StringUtils.hasText(text(values.get("name")))) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "设备名称不能为空");
+            }
+            if (values.get("brand_id") == null) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "设备品牌不能为空");
+            }
+            if (!values.containsKey("device_category")) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "设备类型不能为空");
+            }
+        }
     }
 
     private String buildWhere(CrudResource resource, String keyword, List<Object> params) {

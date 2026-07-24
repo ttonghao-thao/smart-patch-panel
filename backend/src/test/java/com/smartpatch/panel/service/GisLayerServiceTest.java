@@ -4,18 +4,54 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.AdditionalMatchers.aryEq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.math.BigDecimal;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.PreparedStatementCreator;
+import org.springframework.jdbc.support.KeyHolder;
 
 class GisLayerServiceTest {
+
+    @Test
+    void createLayerRequestsOnlyTheIdGeneratedColumn() throws Exception {
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+        Connection connection = mock(Connection.class);
+        PreparedStatement statement = mock(PreparedStatement.class);
+        when(connection.prepareStatement(anyString(), aryEq(new String[] {"id"}))).thenReturn(statement);
+        when(jdbcTemplate.update(any(PreparedStatementCreator.class), any(KeyHolder.class))).thenAnswer(invocation -> {
+            PreparedStatementCreator creator = invocation.getArgument(0);
+            creator.createPreparedStatement(connection);
+            KeyHolder keyHolder = invocation.getArgument(1);
+            keyHolder.getKeyList().add(Map.of("id", 12L));
+            return 1;
+        });
+        when(jdbcTemplate.queryForMap("select * from gis_layers where id = ?", 12L)).thenReturn(Map.of(
+            "id", 12L,
+            "layer_code", "PORTS",
+            "layer_name", "端口图层"
+        ));
+        GisLayerService service = new GisLayerService(jdbcTemplate);
+
+        Map<String, Object> created = service.createLayer(Map.of(
+            "layer_code", "PORTS",
+            "layer_name", "端口图层"
+        ));
+
+        assertEquals(12L, created.get("id"));
+        verify(connection).prepareStatement(contains("insert into gis_layers"), aryEq(new String[] {"id"}));
+    }
 
     @Test
     void overviewAddsLegacyFeatureCollections() {
