@@ -64,7 +64,7 @@ class BuildingControllerTest {
     }
 
     @Test
-    void createTrimsBuildingNameBeforeInsert() {
+    void createRejectsBuildingNameWithLeadingOrTrailingSpaces() {
         BuildingMapper buildingMapper = mock(BuildingMapper.class);
         JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
         BuildingController controller = new BuildingController(buildingMapper, jdbcTemplate);
@@ -72,10 +72,10 @@ class BuildingControllerTest {
         building.setName(" 研发楼 ");
         building.setFloorCount(6);
 
-        controller.create(building);
+        ResponseStatusException error = assertThrows(ResponseStatusException.class, () -> controller.create(building));
 
-        assertEquals("研发楼", building.getName());
-        verify(buildingMapper).insert(building);
+        assertEquals(HttpStatus.BAD_REQUEST, error.getStatusCode());
+        verify(buildingMapper, never()).insert(building);
     }
 
     @Test

@@ -7,18 +7,25 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.smartpatch.panel.common.BaseCrudController;
 import com.smartpatch.panel.mapper.RackMapper;
 import com.smartpatch.panel.model.entity.Rack;
+import jakarta.validation.Valid;
 import jakarta.servlet.http.HttpServletRequest;
+import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import com.smartpatch.panel.rack.RackVisualizationService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -29,6 +36,7 @@ import org.springframework.web.server.ResponseStatusException;
 @RestController
 @RequestMapping("/api/racks")
 @RequiredArgsConstructor
+@PreAuthorize("isAuthenticated()")
 public class RackController extends BaseCrudController<Rack> {
 
     private final RackMapper rackMapper;
@@ -66,6 +74,62 @@ public class RackController extends BaseCrudController<Rack> {
         return rackMapper.selectPage(new Page<>(current, size), wrapper);
     }
 
+    @GetMapping("/overview")
+    public Map<String, Object> overview(
+        @RequestParam(required = false) Long buildingId,
+        @RequestParam(required = false) Long floorId,
+        @RequestParam(required = false) Long roomId,
+        @RequestParam(required = false) String keyword
+    ) {
+        String search = StringUtils.hasText(keyword) ? "%" + keyword.trim() + "%" : null;
+        List<Map<String, Object>> records = jdbcTemplate.queryForList(
+            """
+                select rack.id,
+                       rack.room_id as "roomId",
+                       rack.code,
+                       rack.name,
+                       rack.capacity_u as "capacityU",
+                       rack.status,
+                       rack.width_mm as "widthMm",
+                       rack.depth_mm as "depthMm",
+                       rack.height_mm as "heightMm",
+                       rack.remark,
+                       room.name as "roomName",
+                       room.code as "roomCode",
+                       floor.id as "floorId",
+                       floor.name as "floorName",
+                       building.id as "buildingId",
+                       building.name as "buildingName",
+                       count(device.id) as "deviceCount",
+                       coalesce(sum(device.u_height), 0) as "occupiedU"
+                from racks rack
+                join rooms room on room.id = rack.room_id and room.wiring_room = true
+                join floors floor on floor.id = room.floor_id
+                join buildings building on building.id = floor.building_id
+                left join devices device on device.rack_id = rack.id
+                where (?::bigint is null or building.id = ?)
+                  and (?::bigint is null or floor.id = ?)
+                  and (?::bigint is null or room.id = ?)
+                  and (?::varchar is null or rack.code ilike ? or rack.name ilike ?)
+                group by rack.id, room.id, floor.id, building.id
+                order by building.name, floor.floor_no, room.code, rack.display_order, rack.id
+                """,
+            buildingId,
+            buildingId,
+            floorId,
+            floorId,
+            roomId,
+            roomId,
+            search,
+            search,
+            search
+        );
+        Map<String, Object> result = new HashMap<>();
+        result.put("records", records);
+        result.put("total", records.size());
+        return result;
+    }
+
     private HttpServletRequest currentRequest() {
         if (RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attributes) {
             return attributes.getRequest();
@@ -87,7 +151,28 @@ public class RackController extends BaseCrudController<Rack> {
     }
 
     @Override
+    @PostMapping
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
+    @CacheEvict(value = "dashboard", allEntries = true)
+    public Rack create(@Valid @RequestBody Rack rack) {
+        validateWiringRoom(rack.getRoomId());
+        validateCapacity(rack, null);
+        return super.create(rack);
+    }
+
+    @Override
+    @PutMapping("/{id}")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
+    @CacheEvict(value = "dashboard", allEntries = true)
+    public Rack update(@PathVariable Long id, @Valid @RequestBody Rack rack) {
+        validateWiringRoom(rack.getRoomId());
+        validateCapacity(rack, id);
+        return super.update(id, rack);
+    }
+
+    @Override
     @DeleteMapping("/{id}")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     @Transactional
     @CacheEvict(value = "dashboard", allEntries = true)
     public Map<String, Object> delete(@PathVariable Long id) {
@@ -126,5 +211,37 @@ public class RackController extends BaseCrudController<Rack> {
             rackId
         );
         jdbcTemplate.update("delete from devices where rack_id = ?", rackId);
+    }
+
+    private void validateWiringRoom(Long roomId) {
+        if (roomId == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请选择配线间");
+        }
+        Long count = jdbcTemplate.queryForObject(
+            "select count(*) from rooms where id = ? and wiring_room = true",
+            Long.class,
+            roomId
+        );
+        if (count == null || count == 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "机柜只能创建在配线间");
+        }
+    }
+
+    private void validateCapacity(Rack rack, Long rackId) {
+        Integer capacity = rack.getCapacityU();
+        if (capacity == null || capacity < 1 || capacity > 60) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "机柜U位必须是1至60之间的整数");
+        }
+        if (rackId == null) {
+            return;
+        }
+        Integer highestOccupiedU = jdbcTemplate.queryForObject(
+            "select coalesce(max(start_u + u_height - 1), 0) from devices where rack_id = ?",
+            Integer.class,
+            rackId
+        );
+        if (highestOccupiedU != null && highestOccupiedU > capacity) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "机柜高度不能小于当前已安装设备占用的最高U位");
+        }
     }
 }

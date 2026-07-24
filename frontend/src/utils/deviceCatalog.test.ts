@@ -1,0 +1,106 @@
+import { describe, expect, it } from 'vitest';
+import crudPageSource from '../components/CrudPage.vue?raw';
+import adminLayoutSource from '../layout/AdminLayout.vue?raw';
+import changePasswordSource from '../pages/ChangePasswordPage.vue?raw';
+import devicePortSource from '../pages/DeviceTemplatePage.vue?raw';
+import devicePortImageSource from '../components/DevicePortImage.vue?raw';
+import helpDocumentSource from '../pages/HelpDocumentPage.vue?raw';
+import loginSource from '../pages/LoginPage.vue?raw';
+import systemConfigSource from '../pages/SystemConfigPage.vue?raw';
+import baseConfigSource from '../pages/resourceConfigs/base.ts?raw';
+import phase2ConfigSource from '../pages/resourceConfigs/phase2.ts?raw';
+import routerSource from '../router/index.ts?raw';
+import apiErrorSource from './apiError.ts?raw';
+
+describe('current system management requirements', () => {
+  it('places the model, port and MQTT pages under 系统', () => {
+    const automationMenu = adminLayoutSource.slice(
+      adminLayoutSource.indexOf("title: '自动化'"),
+      adminLayoutSource.indexOf("title: '服务闭环'")
+    );
+    const systemMenu = adminLayoutSource.slice(adminLayoutSource.indexOf("title: '系统'"));
+    expect(systemMenu).toContain("path: '/system/device-brands', label: '设备品牌'");
+    expect(systemMenu).toContain("path: '/system/device-info', label: '设备信息管理'");
+    expect(systemMenu).toContain("path: '/system/device-ports', label: '设备端口管理'");
+    expect(systemMenu).toContain("path: '/system/config', label: '系统配置'");
+    expect(systemMenu).toContain("path: '/system/firmware-upgrade', label: '固件升级'");
+    expect(systemMenu).toContain("path: '/users', label: '用户管理'");
+    expect(systemMenu).toContain("path: '/phase2/notification-configs', label: '邮件通知'");
+    expect(systemMenu).toContain("path: '/system/help', label: '帮助文档'");
+    expect(systemMenu).not.toContain("label: 'DTU 管理'");
+    expect(systemMenu).not.toContain("label: '通知事件'");
+    expect(automationMenu).not.toContain('device-templates');
+    expect(routerSource).toContain("path: 'system/device-ports', component: DeviceTemplatePage");
+    expect(routerSource).toContain("path: 'phase2/device-templates', redirect: '/system/device-ports'");
+  });
+
+  it('defines device information as unique device-model configuration', () => {
+    expect(baseConfigSource).toContain("apiPath: '/phase2/device-models'");
+    expect(baseConfigSource).toContain('维护交换机、配线架及DTU设备型号；设备型号和设备名称均不可重复');
+    expect(baseConfigSource).toContain("prop: 'model_code', label: '设备型号'");
+    expect(baseConfigSource).toContain("{ label: '配线架', value: 'ELECTRONIC_PATCH_PANEL' }");
+    expect(baseConfigSource).toContain("prop: 'brand_id', label: '设备品牌'");
+    expect(baseConfigSource).toContain("prop: 'u_height', label: '设备高度（U）'");
+  });
+
+  it('supports upper device selection and lower editable port recognition', () => {
+    expect(devicePortSource).toContain('<h2>设备列表</h2>');
+    expect(devicePortSource).toContain('<h2>端口识别</h2>');
+    expect(devicePortSource).toContain('placeholder="请选择设备名称"');
+    expect(devicePortSource).toContain('placeholder="请选择设备型号"');
+    expect(devicePortSource).toContain('上传样张');
+    expect(devicePortSource).toContain('params: { save: false }');
+    expect(devicePortSource).toContain("imageUrl.startsWith('/uploads/device-panels/')");
+    expect(devicePortSource).toContain('http.post(`/device-models/${form.id}/ports/detect`, { imageUrl }');
+    expect(devicePortSource).toContain('const imageData = await blobToDataUrl(blob)');
+    expect(devicePortSource).toContain('{ imageUrl, imageData }');
+    expect(devicePortSource).not.toContain("formData.append('file', new File([blob]");
+    expect(devicePortSource).toContain('timeout: 120000');
+    expect(devicePortSource).toContain('@image-click="moveSelectedPort"');
+    expect(devicePortSource).toContain('@click.stop="removeTemplatePort(row)"');
+    expect(devicePortSource).toContain('@click="savePorts"');
+    expect(devicePortImageSource).toContain("portDblclick:");
+    expect(devicePortSource).toContain('@port-dblclick=');
+    expect(devicePortSource).toContain('@dblclick.stop="beginPortNameEdit(row)"');
+    expect(devicePortSource).toContain('v-model="editingPortName"');
+    expect(devicePortSource).toContain('port_name: port.port_name');
+    expect(devicePortSource).toContain('v-if="canOperate"');
+  });
+
+  it('shows the complete MQTT protocol document from the system help menu', () => {
+    expect(routerSource).toContain("path: 'system/help', component: HelpDocumentPage");
+    expect(routerSource).toContain("path: 'phase2/help-documents', redirect: '/system/help'");
+    expect(helpDocumentSource).toContain("const sourceUrl = '/docs/mqtt-protocol.md'");
+    expect(helpDocumentSource).toContain('MODBUS-RTU、MQTT Topic、Payload、字段和错误码定义');
+  });
+
+  it('uses env defaults and keeps the MQTT client ID readonly', () => {
+    expect(systemConfigSource).toContain('smart-patch-panel 作为 MQTT 客户端');
+    expect(phase2ConfigSource).toContain("apiPath: '/system/mqtt-configs'");
+    expect(phase2ConfigSource).toContain("defaultsApiPath: '/system/mqtt-configs/defaults'");
+    expect(phase2ConfigSource).toContain("prop: 'client_id', label: '客户端 ID', required: true, readonly: true");
+    expect(crudPageSource).toContain('props.config.defaultsApiPath');
+    expect(crudPageSource).toContain(':disabled="field.readonly"');
+  });
+
+  it('limits user writes to super admin and enforces first-login password change', () => {
+    expect(baseConfigSource).toContain("writeRoles: ['SUPER_ADMIN']");
+    expect(baseConfigSource).toContain('超级管理员 admin 设置和维护普通管理员');
+    expect(loginSource).toContain("auth.user?.passwordChangeRequired ? '/change-password' : '/screen'");
+    expect(routerSource).toContain("auth.user?.passwordChangeRequired");
+    expect(changePasswordSource).toContain("http.post('/auth/change-password'");
+  });
+
+  it('hides mutation buttons without role permission and reports rejected operations', () => {
+    expect(crudPageSource).toContain('const canWrite = computed');
+    expect(crudPageSource).toContain('v-if="canWrite"');
+    expect(crudPageSource).toContain('readApiErrorMessage(error');
+    expect(apiErrorSource).toContain("return resolved.forbidden || '当前账号没有执行此操作的权限'");
+  });
+
+  it('lets CRUD table columns stretch to fill the available width', () => {
+    expect(crudPageSource).toContain(':fit="true"');
+    expect(crudPageSource).toContain(':min-width="column.width"');
+    expect(crudPageSource).not.toContain(':width="column.width"');
+  });
+});

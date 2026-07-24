@@ -7,20 +7,20 @@ import { resourceConfigs } from './resourceConfigs';
   <section class="page-block system-config-intro">
     <div>
       <h2>系统配置</h2>
-      <p>NMS 作为客户端连接 MQTT；每条客户端配置绑定一个租户ID，租户ID 即 MQTT 规范中的 customer_id。</p>
+      <p>smart-patch-panel 作为 MQTT 客户端；新增配置默认读取 .env 中的客户端参数。</p>
     </div>
     <el-alert
       type="info"
       show-icon
       :closable="false"
-      title="本期限定：一个 NMS 只对接一个 MQTT 服务；同一个 MQTT 服务可配置多个租户ID；租户类型 0 表示系统默认，1 表示普通。"
+      title="客户端 ID 为环境变量中的系统默认值，创建和编辑时均不可修改；租户类型 0 表示系统默认，1 表示普通。"
     />
   </section>
 
   <section class="system-config-steps">
     <div class="step-heading">
       <span>配置</span>
-      <strong>NMS MQTT 客户端配置</strong>
+      <strong>MQTT 客户端配置</strong>
     </div>
     <CrudPage :config="resourceConfigs.mqttConfigs" />
   </section>

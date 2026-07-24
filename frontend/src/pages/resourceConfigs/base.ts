@@ -2,6 +2,58 @@ import type { ResourceConfigMap } from './shared';
 import { statusOptions } from './shared';
 
 export const baseResourceConfigs: ResourceConfigMap = {
+  systemDeviceBrands: {
+      title: '设备品牌',
+      apiPath: '/system/device-brands',
+      description: '维护交换机设备商；品牌编号和品牌名称均不可重复',
+      columns: [
+        { prop: 'code', label: '品牌编号' },
+        { prop: 'name', label: '品牌名称' },
+        { prop: 'remark', label: '备注' }
+      ],
+      fields: [
+        { prop: 'code', label: '品牌编号', required: true, placeholder: '例如 HUAWEI' },
+        { prop: 'name', label: '品牌名称', required: true, placeholder: '例如 华为' },
+        { prop: 'remark', label: '备注', type: 'textarea' }
+      ],
+      writeRoles: ['SUPER_ADMIN', 'ADMIN']
+    },
+  systemDevices: {
+      title: '设备信息管理',
+      apiPath: '/phase2/device-models',
+      description: '维护交换机、配线架及DTU设备型号；设备型号和设备名称均不可重复',
+      columns: [
+        { prop: 'model_code', label: '设备型号' },
+        { prop: 'name', label: '设备名称' },
+        { prop: 'device_category', label: '设备类型', options: [
+          { label: '交换机', value: 'SWITCH' },
+          { label: '配线架', value: 'ELECTRONIC_PATCH_PANEL' },
+          { label: 'DTU设备', value: 'DTU' }
+        ] },
+        { prop: 'brand_id', label: '设备品牌', lookupApiPath: '/system/device-brands', lookupLabelFields: ['code', 'name'] },
+        { prop: 'u_height', label: '设备高度（U）' }
+      ],
+      fields: [
+        { prop: 'model_code', label: '设备型号', required: true },
+        { prop: 'name', label: '设备名称', required: true },
+        { prop: 'device_category', label: '设备类型', type: 'select', required: true, options: [
+          { label: '交换机', value: 'SWITCH' },
+          { label: '配线架', value: 'ELECTRONIC_PATCH_PANEL' },
+          { label: 'DTU设备', value: 'DTU' }
+        ] },
+        {
+          prop: 'brand_id',
+          label: '设备品牌',
+          type: 'select',
+          required: true,
+          optionsApiPath: '/system/device-brands',
+          optionLabelFields: ['code', 'name']
+        },
+        { prop: 'u_height', label: '设备高度（U）', type: 'number', required: true, min: 1 }
+      ],
+      defaults: { device_category: 'SWITCH', u_height: 1 },
+      writeRoles: ['SUPER_ADMIN', 'ADMIN']
+    },
   users: {
       title: '用户管理',
       apiPath: '/users',
@@ -11,7 +63,10 @@ export const baseResourceConfigs: ResourceConfigMap = {
         { prop: 'name', label: '姓名' },
         { prop: 'email', label: '邮箱' },
         { prop: 'phone', label: '电话' },
-        { prop: 'role', label: '角色' },
+        { prop: 'role', label: '角色', options: [
+          { label: '超级管理员', value: 'SUPER_ADMIN' },
+          { label: '普通管理员', value: 'ADMIN' }
+        ] },
         { prop: 'active', label: '状态', type: 'boolean', width: 100 }
       ],
       fields: [
@@ -20,10 +75,15 @@ export const baseResourceConfigs: ResourceConfigMap = {
         { prop: 'name', label: '姓名', required: true },
         { prop: 'email', label: '邮箱' },
         { prop: 'phone', label: '电话' },
-        { prop: 'role', label: '角色', type: 'select', required: true, options: [{ label: '管理员', value: 'ADMIN' }] },
+        { prop: 'role', label: '角色', type: 'select', required: true, readonly: true, options: [
+          { label: '超级管理员', value: 'SUPER_ADMIN' },
+          { label: '普通管理员', value: 'ADMIN' }
+        ] },
         { prop: 'active', label: '启用', type: 'switch' }
       ],
-      defaults: { role: 'ADMIN', active: true }
+      defaults: { role: 'ADMIN', active: true },
+      description: '超级管理员 admin 设置和维护普通管理员；新建或重置密码后，账号首次登录必须修改初始密码',
+      writeRoles: ['SUPER_ADMIN']
     },
   buildings: {
       title: '楼栋管理',
@@ -213,8 +273,8 @@ export const baseResourceConfigs: ResourceConfigMap = {
         { prop: 'id', label: 'ID', width: 80 },
         { prop: 'floorId', label: '楼栋编码 / 楼层', lookupApiPath: '/floors/options', lookupLabelFields: ['buildingCode', 'name', 'floorNo'] },
         { prop: 'roomId', label: '房间 ID' },
-        { prop: 'code', label: '信息点编码' },
-        { prop: 'name', label: '信息点名称' },
+        { prop: 'code', label: '信息点ID' },
+        { prop: 'hostName', label: '主机名称' },
         { prop: 'xPercent', label: 'X%' },
         { prop: 'yPercent', label: 'Y%' },
         { prop: 'status', label: '状态' }
@@ -235,8 +295,8 @@ export const baseResourceConfigs: ResourceConfigMap = {
           optionLabelFields: ['code', 'name']
         },
         { prop: 'mapAssetId', label: '地图 ID', type: 'number', min: 1 },
-        { prop: 'code', label: '信息点编码', required: true },
-        { prop: 'name', label: '信息点名称', required: true },
+        { prop: 'code', label: '信息点ID', required: true },
+        { prop: 'hostName', label: '主机名称' },
         { prop: 'pointType', label: '信息点类型' },
         { prop: 'xPercent', label: 'X 坐标百分比', type: 'number', min: 0 },
         { prop: 'yPercent', label: 'Y 坐标百分比', type: 'number', min: 0 },

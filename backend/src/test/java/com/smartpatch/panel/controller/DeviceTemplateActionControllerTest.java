@@ -2,6 +2,7 @@ package com.smartpatch.panel.controller;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 
@@ -15,6 +16,7 @@ import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import java.util.List;
 import java.util.Map;
+import java.util.Base64;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import javax.imageio.ImageIO;
@@ -23,6 +25,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.mockito.ArgumentCaptor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.web.server.ResponseStatusException;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
@@ -158,6 +161,116 @@ class DeviceTemplateActionControllerTest {
     }
 
     @Test
+    void detectStoredPanelPortsReadsUploadedImageWithoutMultipartRoundTrip() throws Exception {
+        StorageProperties properties = new StorageProperties();
+        properties.setLocalPath(tempDir.toString());
+        DeviceTemplateActionController controller = new DeviceTemplateActionController(
+            mock(JdbcTemplate.class),
+            mock(DeviceMapper.class),
+            new DevicePanelTemplateService(),
+            mock(DevicePortProvisioningService.class),
+            properties,
+            new Rj45PortDetector()
+        );
+        Path directory = Files.createDirectories(tempDir.resolve("device-panels"));
+        BufferedImage source = new BufferedImage(2172, 724, BufferedImage.TYPE_INT_RGB);
+        var graphics = source.createGraphics();
+        graphics.setColor(Color.WHITE);
+        graphics.fillRect(0, 0, 2172, 724);
+        graphics.setColor(Color.BLACK);
+        graphics.fillRect(300, 300, 52, 46);
+        graphics.dispose();
+        ImageIO.write(source, "png", directory.resolve("switch-test.png").toFile());
+
+        var result = controller.detectStoredPanelPorts(
+            7L,
+            false,
+            Map.of("imageUrl", "/uploads/device-panels/switch-test.png")
+        );
+
+        assertEquals(1, result.get("detected"));
+        assertEquals(false, result.get("saved"));
+    }
+
+    @Test
+    void detectStoredPanelPortsAcceptsInlineBundledImageWithoutMultipartRoundTrip() throws Exception {
+        StorageProperties properties = new StorageProperties();
+        properties.setLocalPath(tempDir.toString());
+        DeviceTemplateActionController controller = new DeviceTemplateActionController(
+            mock(JdbcTemplate.class),
+            mock(DeviceMapper.class),
+            new DevicePanelTemplateService(),
+            mock(DevicePortProvisioningService.class),
+            properties,
+            new Rj45PortDetector()
+        );
+        byte[] image = Files.readAllBytes(Path.of("../frontend/public/device-panels/panel.png"));
+
+        var result = controller.detectStoredPanelPorts(
+            7L,
+            false,
+            Map.of(
+                "imageUrl", "/device-panels/panel.png",
+                "imageData", "data:image/png;base64," + Base64.getEncoder().encodeToString(image)
+            )
+        );
+
+        assertTrue(((Number) result.get("detected")).intValue() >= 24);
+        assertEquals(false, result.get("saved"));
+    }
+
+    @Test
+    void detectStoredPanelPortsRejectsUnsupportedInlineImageType() {
+        StorageProperties properties = new StorageProperties();
+        properties.setLocalPath(tempDir.toString());
+        DeviceTemplateActionController controller = new DeviceTemplateActionController(
+            mock(JdbcTemplate.class),
+            mock(DeviceMapper.class),
+            new DevicePanelTemplateService(),
+            mock(DevicePortProvisioningService.class),
+            properties,
+            new Rj45PortDetector()
+        );
+
+        ResponseStatusException error = assertThrows(
+            ResponseStatusException.class,
+            () -> controller.detectStoredPanelPorts(
+                7L,
+                false,
+                Map.of("imageUrl", "/device-panels/panel.gif", "imageData", "data:image/gif;base64,R0lGODlh")
+            )
+        );
+
+        assertEquals(400, error.getStatusCode().value());
+        assertTrue(error.getReason().contains("PNG"));
+    }
+
+    @Test
+    void detectStoredPanelPortsRejectsPathsOutsideUploadDirectory() {
+        StorageProperties properties = new StorageProperties();
+        properties.setLocalPath(tempDir.toString());
+        DeviceTemplateActionController controller = new DeviceTemplateActionController(
+            mock(JdbcTemplate.class),
+            mock(DeviceMapper.class),
+            new DevicePanelTemplateService(),
+            mock(DevicePortProvisioningService.class),
+            properties,
+            new Rj45PortDetector()
+        );
+
+        ResponseStatusException error = assertThrows(
+            ResponseStatusException.class,
+            () -> controller.detectStoredPanelPorts(
+                7L,
+                false,
+                Map.of("imageUrl", "/uploads/device-panels/../../application.yml")
+            )
+        );
+
+        assertEquals(404, error.getStatusCode().value());
+    }
+
+    @Test
     void supportedTypesUsesPanelPngForDefaultPatchPanelImage() {
         StorageProperties properties = new StorageProperties();
         properties.setLocalPath(tempDir.toString());
@@ -275,11 +388,13 @@ class DeviceTemplateActionControllerTest {
         properties.setLocalPath(tempDir.toString());
         JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
         DevicePortProvisioningService provisioningService = mock(DevicePortProvisioningService.class);
+        String[] persistedPortName = new String[1];
         when(jdbcTemplate.update(any(String.class), any(Object[].class))).thenAnswer(invocation -> {
             String sql = invocation.getArgument(0);
             Object[] args = java.util.Arrays.copyOfRange(invocation.getArguments(), 1, invocation.getArguments().length);
             if (sql.contains("insert into device_model_ports")) {
                 assertEquals(args.length, countPlaceholders(sql), "insert placeholders must match bound arguments");
+                persistedPortName[0] = String.valueOf(args[1]);
             }
             return 1;
         });
@@ -308,7 +423,7 @@ class DeviceTemplateActionControllerTest {
         );
 
         var result = controller.replacePorts(7L, Map.of("ports", List.of(Map.ofEntries(
-            Map.entry("port_name", "1"),
+            Map.entry("port_name", "24"),
             Map.entry("port_type", "RJ45"),
             Map.entry("port_order", 1),
             Map.entry("x", 150),
@@ -326,6 +441,7 @@ class DeviceTemplateActionControllerTest {
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> savedPorts = (List<Map<String, Object>>) result.get("ports");
         assertEquals(1, savedPorts.size());
+        assertEquals("24", persistedPortName[0]);
         verify(provisioningService).provisionPortsForModel(7L);
     }
 

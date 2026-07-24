@@ -70,3 +70,38 @@ export function shortChecksum(value?: string) {
   const checksum = String(value || '');
   return checksum.length > 14 ? `${checksum.slice(0, 12)}...` : checksum || '-';
 }
+
+export function otaPhaseLabel(value?: string) {
+  const status = String(value || '').toUpperCase();
+  return {
+    IDLE: '空闲',
+    DOWNLOADING: '下载中',
+    VERIFYING: '校验中',
+    FLASHING: '写入中',
+    SUCCESS: '升级成功',
+    FAILED: '升级失败'
+  }[status] || '等待升级';
+}
+
+export function otaErrorLabel(value?: string | number, message?: string) {
+  const code = String(value ?? '').trim();
+  const labels: Record<string, string> = {
+    '0': '指令响应成功',
+    '1021': '已是目标版本',
+    '1022': '固件校验失败',
+    '1023': '固件下载失败',
+    '1024': '固件写入失败',
+    '1025': '存储空间不足'
+  };
+  const label = labels[code];
+  if (!code && !message) {
+    return '-';
+  }
+  if (label && message) {
+    return `${code} · ${label}（${message}）`;
+  }
+  if (label) {
+    return `${code} · ${label}`;
+  }
+  return message || `错误码 ${code}`;
+}

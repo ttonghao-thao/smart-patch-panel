@@ -5,15 +5,25 @@ import { useRoute } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import http, { downloadBlob, listResource } from '../api/http';
 import RackWorkbench from '../components/rack/RackWorkbench.vue';
+import { useAuthStore } from '../stores/auth';
 import { useRackVisualizationStore } from '../stores/rackVisualization';
 import { isRackRangeAvailable } from '../utils/rackWorkbench';
+import { readApiErrorMessage } from '../utils/apiError';
 import type { RackDevice as SnapshotRackDevice, RackPort, RackRecord } from '../types/rackVisualization';
 import type { DevicePort as WorkbenchPort, RackDevice as WorkbenchDevice } from '../types/rackWorkbench';
 
 const route = useRoute();
+const auth = useAuthStore();
+const canOperate = computed(() => ['SUPER_ADMIN', 'ADMIN'].includes(String(auth.user?.role || '').toUpperCase()));
 const rackStore = useRackVisualizationStore();
 const racks = ref<RackRecord[]>([]);
+const buildings = ref<BuildingOption[]>([]);
+const floors = ref<FloorOption[]>([]);
 const rooms = ref<RoomOption[]>([]);
+const filterBuildingId = ref<number>();
+const filterFloorId = ref<number>();
+const filterRoomId = ref<number>();
+const filterKeyword = ref('');
 const selectedRackId = ref<number>();
 const deviceModels = ref<any[]>([]);
 const savingSwitch = ref(false);
@@ -21,6 +31,7 @@ const savingRack = ref(false);
 const switchDialogVisible = ref(false);
 const switchDialogMode = ref<'create' | 'edit'>('create');
 const rackDialogVisible = ref(false);
+const rackDialogMode = ref<'create' | 'edit'>('create');
 const editingDeviceId = ref<number>();
 const plannedPortA = ref<number>();
 const plannedPortB = ref<number>();
@@ -43,6 +54,9 @@ const switchForm = ref({
   uHeight: 1
 });
 const rackForm = ref({
+  buildingId: undefined as number | undefined,
+  floorId: undefined as number | undefined,
+  roomId: undefined as number | undefined,
   code: '',
   name: '',
   capacityU: 42,
@@ -50,8 +64,24 @@ const rackForm = ref({
   remark: ''
 });
 
+interface BuildingOption {
+  id: number;
+  code?: string;
+  name: string;
+}
+
+interface FloorOption {
+  id: number;
+  buildingId: number;
+  buildingCode?: string;
+  buildingName?: string;
+  floorNo?: number;
+  name: string;
+}
+
 interface RoomOption {
   id: number;
+  floorId: number;
   code?: string;
   name: string;
   roomType?: string;
@@ -102,6 +132,17 @@ const selectedDeviceModel = computed(() => deviceModels.value.find((model) => Nu
 const selectedTemplateUHeight = computed(() => Math.max(1, Number(selectedDeviceModel.value?.u_height || switchForm.value.uHeight || 1)));
 const maxStartU = computed(() => Math.max(1, Number(selectedRack.value?.capacityU || 42) - selectedTemplateUHeight.value + 1));
 const switchDialogTitle = computed(() => (switchDialogMode.value === 'edit' ? '编辑设备' : '上架设备'));
+const rackDialogTitle = computed(() => (rackDialogMode.value === 'edit' ? '编辑机柜信息' : '新增机柜'));
+const filterFloors = computed(() => filterBuildingId.value
+  ? floors.value.filter((floor) => floor.buildingId === filterBuildingId.value)
+  : floors.value);
+const filterRooms = computed(() => rooms.value.filter((room) => room.wiringRoom && (!filterFloorId.value || room.floorId === filterFloorId.value)));
+const formFloors = computed(() => rackForm.value.buildingId
+  ? floors.value.filter((floor) => floor.buildingId === rackForm.value.buildingId)
+  : []);
+const formRooms = computed(() => rackForm.value.floorId
+  ? rooms.value.filter((room) => room.wiringRoom && room.floorId === rackForm.value.floorId)
+  : []);
 const allPorts = computed(() => (snapshot.value?.deviceDetails || []).flatMap((detail) =>
   detail.ports.map((port) => ({
     ...port,
@@ -117,9 +158,13 @@ const statusCounts = computed(() => {
 });
 
 async function loadRacks() {
-  const roomId = numericQuery(route.query.roomId);
-  const { data } = await http.get<{ records: RackRecord[] }>('/racks', {
-    params: { current: 1, size: 200, roomId: roomId || undefined }
+  const { data } = await http.get<{ records: RackRecord[] }>('/racks/overview', {
+    params: {
+      buildingId: filterBuildingId.value,
+      floorId: filterFloorId.value,
+      roomId: filterRoomId.value,
+      keyword: filterKeyword.value.trim() || undefined
+    }
   });
   racks.value = data.records;
   if (route.query.rackId) {
@@ -153,19 +198,50 @@ async function loadVisualization() {
 
 async function loadDeviceModels() {
   const data = await listResource<any>('/phase2/device-models', 1, 200);
-  deviceModels.value = data.records;
+  deviceModels.value = data.records.filter((model) => ['SWITCH', 'ELECTRONIC_PATCH_PANEL', 'DTU'].includes(String(model.device_category || '').toUpperCase()));
 }
 
-async function loadRooms() {
-  const { data } = await http.get<{ records: RoomOption[] }>('/rooms', {
-    params: { current: 1, size: 500 }
-  });
-  rooms.value = data.records;
+async function loadLocationOptions() {
+  const [buildingData, floorResponse, roomResponse] = await Promise.all([
+    listResource<BuildingOption>('/buildings', 1, 500),
+    http.get<{ records: FloorOption[] }>('/floors/options'),
+    http.get<{ records: RoomOption[] }>('/rooms', { params: { current: 1, size: 500 } })
+  ]);
+  buildings.value = buildingData.records || [];
+  floors.value = floorResponse.data.records || [];
+  rooms.value = (roomResponse.data.records || []).filter((room) => room.wiringRoom);
+  const routeRoomId = numericQuery(route.query.roomId);
+  if (routeRoomId) {
+    const room = rooms.value.find((item) => item.id === routeRoomId);
+    const floor = floors.value.find((item) => item.id === room?.floorId);
+    filterRoomId.value = routeRoomId;
+    filterFloorId.value = room?.floorId;
+    filterBuildingId.value = floor?.buildingId;
+  }
 }
 
 async function refreshAll() {
-  await Promise.all([loadRacks(), loadRooms(), loadDeviceModels()]);
+  await Promise.all([loadLocationOptions(), loadDeviceModels()]);
+  await loadRacks();
   await loadVisualization();
+}
+
+function handleFilterBuildingChange() {
+  filterFloorId.value = undefined;
+  filterRoomId.value = undefined;
+}
+
+function handleFilterFloorChange() {
+  filterRoomId.value = undefined;
+}
+
+function handleFormBuildingChange() {
+  rackForm.value.floorId = undefined;
+  rackForm.value.roomId = undefined;
+}
+
+function handleFormFloorChange() {
+  rackForm.value.roomId = undefined;
 }
 
 function roomLabel(room?: RoomOption) {
@@ -191,13 +267,43 @@ function roomTypeLabel(room?: RoomOption) {
   return room.roomType || '-';
 }
 
+function openCreateRackDialog() {
+  if (!canOperate.value) {
+    return;
+  }
+  const routeRoomId = filterRoomId.value;
+  const room = rooms.value.find((item) => item.id === routeRoomId);
+  const floor = floors.value.find((item) => item.id === room?.floorId);
+  rackDialogMode.value = 'create';
+  rackForm.value = {
+    buildingId: floor?.buildingId || filterBuildingId.value,
+    floorId: room?.floorId || filterFloorId.value,
+    roomId: room?.id,
+    code: '',
+    name: '',
+    capacityU: 42,
+    status: 'ACTIVE',
+    remark: ''
+  };
+  rackDialogVisible.value = true;
+}
+
 function openRackDialog() {
+  if (!canOperate.value) {
+    return;
+  }
   const rack = selectedRack.value;
   if (!rack) {
     ElMessage.warning('请先选择机柜');
     return;
   }
+  rackDialogMode.value = 'edit';
+  const room = rooms.value.find((item) => item.id === rack.roomId);
+  const floor = floors.value.find((item) => item.id === room?.floorId);
   rackForm.value = {
+    buildingId: floor?.buildingId,
+    floorId: room?.floorId,
+    roomId: rack.roomId,
     code: rack.code || '',
     name: rack.name || '',
     capacityU: Number(rack.capacityU || 42),
@@ -209,25 +315,28 @@ function openRackDialog() {
 
 async function saveRack() {
   const rack = selectedRack.value;
-  if (savingRack.value || !rack) {
+  if (savingRack.value || (rackDialogMode.value === 'edit' && !rack)) {
     return;
   }
-  if (!rackForm.value.code.trim() || !rackForm.value.name.trim()) {
-    ElMessage.warning('请填写机柜编码和机柜名称');
+  if (!rackForm.value.roomId || !rackForm.value.code.trim() || !rackForm.value.name.trim()) {
+    ElMessage.warning('请选择配线间并填写机柜编码、机柜名称');
     return;
   }
   savingRack.value = true;
   try {
-    const { data } = await http.put<RackRecord>(`/racks/${rack.id}`, {
-      ...rack,
+    const payload = {
+      roomId: rackForm.value.roomId,
       code: rackForm.value.code.trim(),
       name: rackForm.value.name.trim(),
       capacityU: rackForm.value.capacityU,
       status: rackForm.value.status,
       remark: rackForm.value.remark
-    });
+    };
+    const { data } = rackDialogMode.value === 'edit' && rack
+      ? await http.put<RackRecord>(`/racks/${rack.id}`, { ...rack, ...payload })
+      : await http.post<RackRecord>('/racks', payload);
     rackDialogVisible.value = false;
-    ElMessage.success('机柜信息已保存');
+    ElMessage.success(rackDialogMode.value === 'edit' ? '机柜信息已保存' : '机柜已新增');
     await loadRacks();
     selectedRackId.value = data.id;
     await loadVisualization();
@@ -276,6 +385,16 @@ watch(selectedRackId, async (rackId, previous) => {
   }
 });
 
+watch(() => route.query.roomId, async (roomId, previous) => {
+  if (roomId === previous) {
+    return;
+  }
+  await loadLocationOptions();
+  selectedRackId.value = undefined;
+  await loadRacks();
+  await loadVisualization();
+});
+
 onMounted(refreshAll);
 onUnmounted(() => rackStore.disconnect());
 
@@ -311,6 +430,9 @@ function onDeviceEdit(device: SnapshotRackDevice | WorkbenchDevice) {
 }
 
 function openSwitchDialog(unit: number) {
+  if (!canOperate.value) {
+    return;
+  }
   if (!selectedRackId.value) {
     ElMessage.warning('请先选择机柜');
     return;
@@ -636,28 +758,7 @@ function isXlsxFile(file: File) {
 }
 
 function readError(error: unknown) {
-  const response = (error as { response?: { status?: number; data?: unknown } }).response;
-  if (response?.status === 401) {
-    return '登录状态已失效，请重新登录后再保存';
-  }
-  if (response?.status === 428) {
-    return '当前账号需要先修改初始密码';
-  }
-  const responseData = response?.data;
-  if (typeof responseData === 'string' && responseData.trim()) {
-    return responseData;
-  }
-  if (responseData && typeof responseData === 'object') {
-    const data = responseData as Record<string, unknown>;
-    if (typeof data.message === 'string' && data.message.trim()) {
-      return data.message;
-    }
-    if (typeof data.error === 'string' && data.error.trim()) {
-      return data.error;
-    }
-  }
-  const message = (error as { message?: string }).message;
-  return message || '操作失败，请稍后重试';
+  return readApiErrorMessage(error, '操作失败，请稍后重试');
 }
 </script>
 
@@ -672,14 +773,29 @@ function readError(error: unknown) {
         <el-select v-model="selectedRackId" placeholder="选择机柜" class="rack-select">
           <el-option v-for="rack in racks" :key="rack.id" :label="`${rack.code} · ${rack.name}`" :value="rack.id" />
         </el-select>
+        <el-button v-if="canOperate" type="primary" :icon="Plus" @click="openCreateRackDialog">新增机柜</el-button>
         <el-button :icon="Download" @click="downloadStaticLinkTemplate">静态链路模板</el-button>
-        <el-upload :show-file-list="false" accept=".xlsx" :http-request="importStaticLinks">
+        <el-upload v-if="canOperate" :show-file-list="false" accept=".xlsx" :http-request="importStaticLinks">
           <el-button :icon="Upload" :loading="importingStaticLinks">静态链路导入</el-button>
         </el-upload>
-        <el-button :icon="Edit" :disabled="!selectedRack" @click="openRackDialog">编辑机柜</el-button>
-        <el-button type="danger" plain :icon="Delete" :loading="savingRack" :disabled="!selectedRack" @click="deleteRack">删除机柜</el-button>
+        <el-button v-if="canOperate" :icon="Edit" :disabled="!selectedRack" @click="openRackDialog">编辑机柜</el-button>
+        <el-button v-if="canOperate" type="danger" plain :icon="Delete" :loading="savingRack" :disabled="!selectedRack" @click="deleteRack">删除机柜</el-button>
         <el-button :icon="Refresh" @click="refreshAll">刷新</el-button>
       </div>
+    </div>
+
+    <div class="rack-filter-bar">
+      <el-select v-model="filterBuildingId" clearable filterable placeholder="归属楼栋" @change="handleFilterBuildingChange">
+        <el-option v-for="building in buildings" :key="building.id" :label="building.name" :value="building.id" />
+      </el-select>
+      <el-select v-model="filterFloorId" clearable filterable placeholder="归属楼层" @change="handleFilterFloorChange">
+        <el-option v-for="floor in filterFloors" :key="floor.id" :label="`${floor.buildingName || ''} / ${floor.name}`" :value="floor.id" />
+      </el-select>
+      <el-select v-model="filterRoomId" clearable filterable placeholder="归属配线间">
+        <el-option v-for="room in filterRooms" :key="room.id" :label="roomLabel(room)" :value="room.id" />
+      </el-select>
+      <el-input v-model="filterKeyword" clearable placeholder="机柜编号/名称" @keyup.enter="loadRacks" />
+      <el-button type="primary" @click="loadRacks">查询</el-button>
     </div>
 
     <div class="rack-mini-list">
@@ -690,9 +806,17 @@ function readError(error: unknown) {
         :class="{ 'is-active': rack.id === selectedRackId }"
         @click="selectedRackId = rack.id"
       >
-        <strong>{{ rack.code }}</strong>
-        <span>{{ rack.name }} · {{ rack.capacityU }}U</span>
-        <small>{{ roomLabel(rooms.find((room) => room.id === rack.roomId)) }}</small>
+        <div class="rack-card-heading">
+          <strong>{{ rack.code }}</strong>
+          <el-tag size="small" effect="plain">{{ rack.capacityU }}U</el-tag>
+        </div>
+        <span>{{ rack.name }}</span>
+        <small>{{ rack.buildingName }} / {{ rack.floorName }} / {{ rack.roomCode || '' }} {{ rack.roomName }}</small>
+        <div class="rack-card-metrics">
+          <span>设备 {{ rack.deviceCount || 0 }} 台</span>
+          <span>已占 {{ rack.occupiedU || 0 }}U</span>
+        </div>
+        <el-progress :percentage="Math.min(100, Math.round(Number(rack.occupiedU || 0) / Math.max(1, Number(rack.capacityU || 1)) * 100))" :show-text="false" />
       </button>
     </div>
 
@@ -718,14 +842,14 @@ function readError(error: unknown) {
       @port-click="onPortClick"
       @unit-click="openSwitchDialog"
     >
-      <template #device-actions>
+      <template v-if="canOperate" #device-actions>
         <div v-if="rackStore.selectedDevice" class="section-actions">
           <el-button size="small" :icon="Edit" @click="openEditDeviceDialog">编辑</el-button>
           <el-button size="small" type="danger" plain :icon="Delete" :loading="savingSwitch" @click="deleteSelectedDevice">删除</el-button>
         </div>
       </template>
 
-      <template #link-actions>
+      <template v-if="canOperate" #link-actions>
         <h4>链路操作</h4>
         <el-select v-model="plannedLinkType" class="full-input">
           <el-option label="DTU ↔ 交换机 RJ45" value="DTU_SWITCH" />
@@ -749,13 +873,15 @@ function readError(error: unknown) {
           <h4>规划链路</h4>
           <div v-for="link in snapshot.plannedLinks" :key="link.id" class="rack-link-row">
             <span>{{ link.device_a_name }} {{ link.port_a_name }} → {{ link.device_b_name }} {{ link.port_b_name }}</span>
-            <el-button text type="danger" @click="removePlannedLink(link.id)">移除</el-button>
+            <el-button v-if="canOperate" text type="danger" @click="removePlannedLink(link.id)">移除</el-button>
           </div>
         </template>
       </template>
     </RackWorkbench>
     <div v-else class="rack-empty-workspace" v-loading="rackStore.loading">
-      <el-empty description="请选择机柜" />
+      <el-empty :description="filterRoomId ? '该配线间暂无机柜' : '请选择机柜'">
+        <el-button v-if="canOperate" type="primary" :icon="Plus" @click="openCreateRackDialog">新增机柜</el-button>
+      </el-empty>
     </div>
   </section>
 
@@ -804,10 +930,22 @@ function readError(error: unknown) {
     </template>
   </el-dialog>
 
-  <el-dialog v-model="rackDialogVisible" title="编辑机柜信息" width="min(560px, calc(100vw - 32px))">
+  <el-dialog v-model="rackDialogVisible" :title="rackDialogTitle" width="min(620px, calc(100vw - 32px))">
     <el-form label-width="110px" class="crud-form">
-      <el-form-item label="房间">
-        <el-input :model-value="roomLabel(selectedRoom)" disabled />
+      <el-form-item label="归属楼栋" required>
+        <el-select v-model="rackForm.buildingId" filterable class="full-input" @change="handleFormBuildingChange">
+          <el-option v-for="building in buildings" :key="building.id" :label="building.name" :value="building.id" />
+        </el-select>
+      </el-form-item>
+      <el-form-item label="归属楼层" required>
+        <el-select v-model="rackForm.floorId" filterable class="full-input" @change="handleFormFloorChange">
+          <el-option v-for="floor in formFloors" :key="floor.id" :label="floor.name" :value="floor.id" />
+        </el-select>
+      </el-form-item>
+      <el-form-item label="归属房间" required>
+        <el-select v-model="rackForm.roomId" filterable class="full-input" placeholder="仅可选择配线间">
+          <el-option v-for="room in formRooms" :key="room.id" :label="roomLabel(room)" :value="room.id" />
+        </el-select>
       </el-form-item>
       <el-form-item label="机柜编码" required>
         <el-input v-model="rackForm.code" placeholder="例如 RACK-001" />
@@ -816,7 +954,12 @@ function readError(error: unknown) {
         <el-input v-model="rackForm.name" placeholder="例如 核心机柜" />
       </el-form-item>
       <el-form-item label="容量U">
-        <el-input-number v-model="rackForm.capacityU" :min="1" :max="60" />
+        <div class="rack-capacity-field">
+          <el-input-number v-model="rackForm.capacityU" :min="1" :max="60" />
+          <el-button-group>
+            <el-button v-for="capacity in [22, 37, 42]" :key="capacity" size="small" @click="rackForm.capacityU = capacity">{{ capacity }}U</el-button>
+          </el-button-group>
+        </div>
       </el-form-item>
       <el-form-item label="状态">
         <el-select v-model="rackForm.status" class="full-input">
@@ -902,6 +1045,48 @@ function readError(error: unknown) {
   min-height: 32px;
   color: #64748b;
   font-size: 13px;
+}
+
+.rack-filter-bar {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(150px, 1fr)) minmax(180px, 1.2fr) auto;
+  gap: 10px;
+  margin-bottom: 16px;
+  padding: 14px;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  background: #f8fafc;
+}
+
+.rack-card-heading,
+.rack-card-metrics,
+.rack-capacity-field {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.rack-card-metrics {
+  color: #64748b;
+  font-size: 12px;
+}
+
+.rack-capacity-field {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+}
+
+@media (max-width: 1100px) {
+  .rack-filter-bar {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 680px) {
+  .rack-filter-bar {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .import-dialog-summary {

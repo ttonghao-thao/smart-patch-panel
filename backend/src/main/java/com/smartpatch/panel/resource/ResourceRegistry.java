@@ -84,8 +84,8 @@ public class ResourceRegistry {
             List.of("report_type", "title", "payload"),
             List.of("report_type", "title", "payload"));
         registerOperations("device-brands", "device_brands",
-            List.of("name", "remark"),
-            List.of("name", "remark"));
+            List.of("code", "name", "remark"),
+            List.of("code", "name", "remark"));
         registerOperations("device-models", "device_models",
             List.of("brand_id", "model_code", "name", "device_category", "panel_image_url", "port_count", "u_height", "panel_layout", "system_default", "standard_width", "standard_height", "remark"),
             List.of("model_code", "name", "device_category", "panel_layout", "remark"));

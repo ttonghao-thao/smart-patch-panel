@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import dtuManageSource from '../pages/DtuManagePage.vue?raw';
-import { firmwareStats, formatFirmwareSize, otaUiStatus } from './dtuFirmware';
+import adminLayoutSource from '../layout/AdminLayout.vue?raw';
+import firmwareUpgradeSource from '../pages/FirmwareUpgradePage.vue?raw';
+import routerSource from '../router/index.ts?raw';
+import { firmwareStats, formatFirmwareSize, otaErrorLabel, otaPhaseLabel, otaUiStatus } from './dtuFirmware';
 
 describe('dtu firmware helpers', () => {
   it('normalizes ota status from current version and DTU reports', () => {
@@ -27,12 +29,25 @@ describe('dtu firmware helpers', () => {
     expect(formatFirmwareSize(1048576)).toBe('1.0 MB');
   });
 
-  it('uses backend firmware upload and OTA upgrade APIs instead of browser blob URLs', () => {
-    expect(dtuManageSource).toContain('/dtus/firmware/upload');
-    expect(dtuManageSource).toContain('/ota-upgrade');
-    expect(dtuManageSource).toContain('canOperate');
-    expect(dtuManageSource).toContain("['ADMIN', 'OPERATOR']");
-    expect(dtuManageSource).not.toContain('URL.createObjectURL');
-    expect(dtuManageSource).not.toContain('blob:');
+  it('maps protocol OTA phases and error codes', () => {
+    expect(otaPhaseLabel('VERIFYING')).toBe('校验中');
+    expect(otaPhaseLabel('FLASHING')).toBe('写入中');
+    expect(otaErrorLabel(1022)).toBe('1022 · 固件校验失败');
+    expect(otaErrorLabel('1025', 'disk full')).toContain('存储空间不足');
+  });
+
+  it('adds a system firmware page backed by the monitor DTU identity source', () => {
+    expect(adminLayoutSource).toContain("path: '/system/firmware-upgrade', label: '固件升级'");
+    expect(routerSource).toContain("path: 'system/firmware-upgrade', component: FirmwareUpgradePage");
+    expect(firmwareUpgradeSource).toContain("http.get('/ops-monitor/dtus')");
+  });
+
+  it('uses backend firmware upload and OTA APIs with administrator permission checks', () => {
+    expect(firmwareUpgradeSource).toContain('/dtus/firmware/upload');
+    expect(firmwareUpgradeSource).toContain('/ota-upgrade');
+    expect(firmwareUpgradeSource).toContain('canOperate');
+    expect(firmwareUpgradeSource).toContain("['SUPER_ADMIN', 'ADMIN']");
+    expect(firmwareUpgradeSource).not.toContain('URL.createObjectURL');
+    expect(firmwareUpgradeSource).not.toContain('blob:');
   });
 });

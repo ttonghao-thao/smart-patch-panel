@@ -147,11 +147,10 @@ export const phase2ResourceConfigs: ResourceConfigMap = {
     },
   mqttConfigs: {
       title: 'MQTT 客户端配置',
-      apiPath: '/phase2/mqtt-configs',
-      description: '维护 NMS 作为 MQTT 客户端连接 Broker 的配置；租户ID 即 MQTT 规范中的 customer_id，每条配置绑定一个租户',
+      apiPath: '/system/mqtt-configs',
+      defaultsApiPath: '/system/mqtt-configs/defaults',
+      description: '维护 smart-patch-panel MQTT 客户端；客户端 ID 来自环境变量，创建和编辑时均不可修改',
       columns: [
-        { prop: 'id', label: 'ID', width: 80 },
-        { prop: 'config_name', label: '配置名称', width: 150 },
         { prop: 'broker_uri', label: 'Broker URI', width: 190 },
         { prop: 'client_id', label: '客户端 ID', width: 190 },
         { prop: 'root_topic', label: '根 Topic', width: 120 },
@@ -160,51 +159,24 @@ export const phase2ResourceConfigs: ResourceConfigMap = {
           { label: '系统默认', value: 0 },
           { label: '普通', value: 1 }
         ] },
-        { prop: 'qos', label: 'QoS', width: 80 },
-        { prop: 'status', label: '启用', width: 100 }
+        { prop: 'enabled', label: '是否启用', width: 100, type: 'boolean' }
       ],
       fields: [
-        { prop: 'config_name', label: '配置名称', required: true },
+        { prop: 'client_id', label: '客户端 ID', required: true, readonly: true },
         { prop: 'broker_uri', label: 'Broker URI', required: true, placeholder: '例如 tcp://mosquitto:1883' },
-        { prop: 'client_id', label: '客户端 ID', required: true },
-        { prop: 'username', label: '用户名' },
-        { prop: 'password', label: '密码', type: 'password' },
         { prop: 'root_topic', label: '根 Topic', required: true },
         { prop: 'customer_id', label: '租户ID', required: true, placeholder: '即 MQTT 规范中的 customer_id，例如 CUST_001' },
         { prop: 'customer_type', label: '租户类型', type: 'select', required: true, options: [
           { label: '系统默认', value: 0 },
           { label: '普通', value: 1 }
         ] },
-        { prop: 'qos', label: 'QoS', type: 'select', options: [
-          { label: '0', value: 0 },
-          { label: '1', value: 1 },
-          { label: '2', value: 2 }
-        ] },
-        { prop: 'keep_alive_seconds', label: 'Keep Alive 秒', type: 'number', min: 10 },
-        { prop: 'clean_session', label: 'Clean Session', type: 'switch' },
-        { prop: 'tls_enabled', label: '启用 TLS', type: 'switch' },
-        { prop: 'enabled', label: '启用连接', type: 'switch' },
-        { prop: 'status', label: '状态', type: 'select', options: [
-          { label: 'ACTIVE', value: 'ACTIVE' },
-          { label: 'INACTIVE', value: 'INACTIVE' },
-          { label: 'FAILED', value: 'FAILED' }
-        ] },
-        { prop: 'remark', label: '备注', type: 'textarea' }
+        { prop: 'enabled', label: '是否启用', type: 'switch' }
       ],
       defaults: {
-        config_name: '默认 MQTT 客户端',
-        broker_uri: 'tcp://mosquitto:1883',
-        client_id: 'smart-patch-panel-nms',
-        root_topic: '线架系统',
-        customer_id: 'CUST_001',
         customer_type: 1,
-        qos: 1,
-        keep_alive_seconds: 60,
-        clean_session: true,
-        tls_enabled: false,
-        enabled: true,
-        status: 'ACTIVE'
-      }
+        enabled: true
+      },
+      writeRoles: ['SUPER_ADMIN', 'ADMIN']
     },
   dtuBindings: {
       title: 'DTU 绑定',
@@ -298,13 +270,16 @@ export const phase2ResourceConfigs: ResourceConfigMap = {
       apiPath: '/phase2/device-brands',
       columns: [
         { prop: 'id', label: 'ID', width: 80 },
+        { prop: 'code', label: '品牌编号' },
         { prop: 'name', label: '品牌名称' },
         { prop: 'remark', label: '备注' }
       ],
       fields: [
+        { prop: 'code', label: '品牌编号', required: true },
         { prop: 'name', label: '品牌名称', required: true },
         { prop: 'remark', label: '备注', type: 'textarea' }
-      ]
+      ],
+      writeRoles: ['ADMIN', 'OPERATOR']
     },
   deviceModels: {
       title: '设备型号',

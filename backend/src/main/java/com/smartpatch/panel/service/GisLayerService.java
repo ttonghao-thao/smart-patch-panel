@@ -5,7 +5,6 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.math.BigDecimal;
 import java.sql.PreparedStatement;
-import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -16,6 +15,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.jdbc.support.KeyHolder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 @Service
@@ -94,6 +94,7 @@ public class GisLayerService {
         return jdbcTemplate.queryForList(sql.toString(), params.toArray());
     }
 
+    @Transactional
     public Map<String, Object> createLayer(Map<String, Object> payload) {
         Map<String, Object> values = layerValues(payload);
         requireText(values, "layer_code", "图层编码不能为空");
@@ -104,7 +105,7 @@ public class GisLayerService {
         jdbcTemplate.update(connection -> {
             PreparedStatement statement = connection.prepareStatement(
                 "insert into gis_layers (" + columns + ") values (" + placeholders + ")",
-                Statement.RETURN_GENERATED_KEYS
+                new String[] {"id"}
             );
             int index = 1;
             for (Object value : values.values()) {
@@ -112,13 +113,14 @@ public class GisLayerService {
             }
             return statement;
         }, keyHolder);
-        Number key = keyHolder.getKey();
+        Long key = keyHolder.getKeyAs(Long.class);
         if (key == null) {
             throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "图层创建失败");
         }
-        return findLayer(key.longValue());
+        return findLayer(key);
     }
 
+    @Transactional
     public Map<String, Object> updateLayer(Long id, Map<String, Object> payload) {
         Map<String, Object> values = layerValues(payload);
         if (values.isEmpty()) {
@@ -134,6 +136,7 @@ public class GisLayerService {
         return findLayer(id);
     }
 
+    @Transactional
     public Map<String, Object> deleteLayer(Long id) {
         int deleted = jdbcTemplate.update("delete from gis_layers where id = ?", id);
         if (deleted == 0) {
@@ -147,6 +150,7 @@ public class GisLayerService {
         return featureCollection(jdbcTemplate.queryForList("select * from gis_features where layer_id = ? order by id", layerId), true);
     }
 
+    @Transactional
     public Map<String, Object> createFeature(Long layerId, Map<String, Object> payload) {
         ensureLayer(layerId);
         Map<String, Object> values = featureValues(layerId, payload);
@@ -157,7 +161,7 @@ public class GisLayerService {
         jdbcTemplate.update(connection -> {
             PreparedStatement statement = connection.prepareStatement(
                 "insert into gis_features (" + columns + ") values (" + placeholders + ")",
-                Statement.RETURN_GENERATED_KEYS
+                new String[] {"id"}
             );
             int index = 1;
             for (Object value : values.values()) {
@@ -165,13 +169,14 @@ public class GisLayerService {
             }
             return statement;
         }, keyHolder);
-        Number key = keyHolder.getKey();
+        Long key = keyHolder.getKeyAs(Long.class);
         if (key == null) {
             throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "要素创建失败");
         }
-        return findFeature(key.longValue());
+        return findFeature(key);
     }
 
+    @Transactional
     public Map<String, Object> updateFeature(Long id, Map<String, Object> payload) {
         findFeature(id);
         Map<String, Object> values = featureValues(null, payload);
@@ -188,6 +193,7 @@ public class GisLayerService {
         return findFeature(id);
     }
 
+    @Transactional
     public Map<String, Object> deleteFeature(Long id) {
         int deleted = jdbcTemplate.update("delete from gis_features where id = ?", id);
         if (deleted == 0) {

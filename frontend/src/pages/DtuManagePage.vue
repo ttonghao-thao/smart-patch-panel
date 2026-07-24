@@ -70,7 +70,7 @@ const form = reactive({
 });
 
 const selectedDtu = computed(() => dtus.value.find((item) => Number(item.id) === selectedDtuId.value));
-const canOperate = computed(() => ['ADMIN', 'OPERATOR'].includes(String(auth.user?.role || '').toUpperCase()));
+const canOperate = computed(() => ['SUPER_ADMIN', 'ADMIN', 'OPERATOR'].includes(String(auth.user?.role || '').toUpperCase()));
 const firmwareRows = computed<FirmwareTableRow[]>(() =>
   dtus.value.map((row) => {
     const uiStatus = otaUiStatus(row, firmwarePackage.value);

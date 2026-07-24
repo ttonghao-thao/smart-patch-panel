@@ -33,13 +33,18 @@ public class UploadValidationService {
 
     public void validateFloorPlan(MultipartFile file) {
         validateBasicFile(file);
+        String contentType = file.getContentType();
         String originalName = file.getOriginalFilename();
         String extension = StringUtils.getFilenameExtension(originalName == null ? "" : originalName);
         String normalizedExtension = extension == null ? "" : extension.toLowerCase(Locale.ROOT);
-        if ("dxf".equals(normalizedExtension) || "dwg".equals(normalizedExtension)) {
-            return;
+        boolean allowedExtension = "png".equals(normalizedExtension)
+            || "jpg".equals(normalizedExtension)
+            || "jpeg".equals(normalizedExtension);
+        boolean allowedContentType = "image/png".equalsIgnoreCase(contentType)
+            || "image/jpeg".equalsIgnoreCase(contentType);
+        if (!allowedExtension || !allowedContentType) {
+            throw badRequest("楼层地图仅支持 JPG、JPEG、PNG 图片");
         }
-        validateImage(file);
     }
 
     private void validateBasicFile(MultipartFile file) {

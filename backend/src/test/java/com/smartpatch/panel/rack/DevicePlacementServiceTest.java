@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -13,6 +14,7 @@ import static org.mockito.Mockito.when;
 
 import com.smartpatch.panel.model.entity.Device;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.ArgumentMatchers;
@@ -60,9 +62,13 @@ class DevicePlacementServiceTest {
         DevicePlacementService placementService = new DevicePlacementService(jdbcTemplate);
         Device device = new Device();
         device.setRackId(9L);
+        device.setModelId(3L);
         device.setStartU(12);
         device.setUHeight(1);
+        when(jdbcTemplate.queryForObject(contains("join rooms"), eq(Long.class), eq(9L))).thenReturn(1L);
         when(jdbcTemplate.queryForObject("select capacity_u from racks where id = ?", Integer.class, 9L)).thenReturn(42);
+        when(jdbcTemplate.queryForMap(contains("from device_models"), eq(3L)))
+            .thenReturn(Map.of("name", "交换机型号", "deviceCategory", "SWITCH", "uHeight", 1));
         when(jdbcTemplate.query(
             anyString(),
             ArgumentMatchers.<RowMapper<DevicePlacementService.OccupiedRange>>any(),
@@ -89,8 +95,10 @@ class DevicePlacementServiceTest {
         device.setModelId(3L);
         device.setStartU(41);
         device.setUHeight(1);
+        when(jdbcTemplate.queryForObject(contains("join rooms"), eq(Long.class), eq(9L))).thenReturn(1L);
         when(jdbcTemplate.queryForObject("select capacity_u from racks where id = ?", Integer.class, 9L)).thenReturn(42);
-        when(jdbcTemplate.queryForObject("select u_height from device_models where id = ?", Integer.class, 3L)).thenReturn(2);
+        when(jdbcTemplate.queryForMap(contains("from device_models"), eq(3L)))
+            .thenReturn(Map.of("name", "配线架型号", "deviceCategory", "ELECTRONIC_PATCH_PANEL", "uHeight", 2));
         when(jdbcTemplate.query(
             anyString(),
             ArgumentMatchers.<RowMapper<DevicePlacementService.OccupiedRange>>any(),
@@ -108,9 +116,13 @@ class DevicePlacementServiceTest {
         DevicePlacementService placementService = new DevicePlacementService(jdbcTemplate);
         Device device = new Device();
         device.setRackId(9L);
+        device.setModelId(3L);
         device.setStartU(10);
         device.setUHeight(1);
+        when(jdbcTemplate.queryForObject(contains("join rooms"), eq(Long.class), eq(9L))).thenReturn(1L);
         when(jdbcTemplate.queryForObject("select capacity_u from racks where id = ?", Integer.class, 9L)).thenReturn(42);
+        when(jdbcTemplate.queryForMap(contains("from device_models"), eq(3L)))
+            .thenReturn(Map.of("name", "DTU型号", "deviceCategory", "DTU", "uHeight", 1));
         when(jdbcTemplate.query(
             anyString(),
             ArgumentMatchers.<RowMapper<DevicePlacementService.OccupiedRange>>any(),
@@ -128,5 +140,35 @@ class DevicePlacementServiceTest {
         );
         assertTrue(sql.getValue().contains("coalesce(dm.u_height, d.u_height)"));
         assertTrue(sql.getValue().contains("left join device_models dm"));
+    }
+
+    @Test
+    void validateRejectsRackOutsideWiringRoom() {
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+        DevicePlacementService placementService = new DevicePlacementService(jdbcTemplate);
+        Device device = new Device();
+        device.setRackId(9L);
+        device.setModelId(3L);
+        when(jdbcTemplate.queryForObject(contains("join rooms"), eq(Long.class), eq(9L))).thenReturn(0L);
+
+        ResponseStatusException error = assertThrows(ResponseStatusException.class, () -> placementService.validate(device, null));
+
+        assertTrue(error.getReason().contains("配线间"));
+    }
+
+    @Test
+    void validateRejectsUnsupportedDeviceCategory() {
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+        DevicePlacementService placementService = new DevicePlacementService(jdbcTemplate);
+        Device device = new Device();
+        device.setRackId(9L);
+        device.setModelId(3L);
+        when(jdbcTemplate.queryForObject(contains("join rooms"), eq(Long.class), eq(9L))).thenReturn(1L);
+        when(jdbcTemplate.queryForMap(contains("from device_models"), eq(3L)))
+            .thenReturn(Map.of("name", "其他设备", "deviceCategory", "OTHER", "uHeight", 1));
+
+        ResponseStatusException error = assertThrows(ResponseStatusException.class, () -> placementService.validate(device, null));
+
+        assertTrue(error.getReason().contains("仅支持"));
     }
 }

@@ -3,6 +3,8 @@ package com.smartpatch.panel.rack;
 import com.smartpatch.panel.model.entity.Device;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.http.HttpStatus;
@@ -14,12 +16,23 @@ import org.springframework.web.server.ResponseStatusException;
 @RequiredArgsConstructor
 public class DevicePlacementService {
 
+    private static final Set<String> SUPPORTED_DEVICE_TYPES = Set.of("SWITCH", "ELECTRONIC_PATCH_PANEL", "DTU");
+
     private final JdbcTemplate jdbcTemplate;
 
     public void validate(Device device, Long excludedDeviceId) {
         if (device.getRackId() == null) {
-            return;
+            throw badRequest("请选择设备所属机柜");
         }
+        Long wiringRoomCount = jdbcTemplate.queryForObject(
+            "select count(*) from racks rack join rooms room on room.id = rack.room_id where rack.id = ? and room.wiring_room = true",
+            Long.class,
+            device.getRackId()
+        );
+        if (wiringRoomCount == null || wiringRoomCount == 0) {
+            throw badRequest("设备只能安装在配线间的机柜中");
+        }
+        resolveDeviceModel(device);
         Integer capacity;
         try {
             capacity = jdbcTemplate.queryForObject(
@@ -53,27 +66,29 @@ public class DevicePlacementService {
         validatePlacement(
             capacity == null ? 42 : capacity,
             device.getStartU() == null ? 1 : device.getStartU(),
-            resolveUHeight(device),
+            device.getUHeight() == null ? 1 : device.getUHeight(),
             occupied
         );
     }
 
-    private int resolveUHeight(Device device) {
-        int fallback = device.getUHeight() == null ? 1 : device.getUHeight();
+    private void resolveDeviceModel(Device device) {
         if (device.getModelId() == null) {
-            return fallback;
+            throw badRequest("请选择交换机、配线架或DTU设备型号");
         }
         try {
-            Integer templateHeight = jdbcTemplate.queryForObject(
-                "select u_height from device_models where id = ?",
-                Integer.class,
+            Map<String, Object> model = jdbcTemplate.queryForMap(
+                "select name, device_category as \"deviceCategory\", u_height as \"uHeight\" from device_models where id = ?",
                 device.getModelId()
             );
-            int resolved = templateHeight == null ? fallback : templateHeight;
-            device.setUHeight(resolved);
-            return resolved;
+            String category = String.valueOf(model.get("deviceCategory")).toUpperCase();
+            if (!SUPPORTED_DEVICE_TYPES.contains(category)) {
+                throw badRequest("机柜仅支持交换机、配线架和DTU设备");
+            }
+            device.setDeviceType(category);
+            device.setModel(String.valueOf(model.get("name")));
+            device.setUHeight(Math.max(1, ((Number) model.get("uHeight")).intValue()));
         } catch (EmptyResultDataAccessException exception) {
-            return fallback;
+            throw badRequest("所选设备型号不存在，请刷新后重新选择");
         }
     }
 

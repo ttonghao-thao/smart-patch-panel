@@ -296,4 +296,13 @@ describe('rack workbench model', () => {
     expect(linkVisibleForMode(link, 'selectedDevice', undefined, '10', snapshot)).toBe(true);
     expect(linkVisibleForMode(link, 'none', '101', '10', snapshot)).toBe(false);
   });
+
+  it('lists wiring-room racks with capacity, installed-device counts, and create permissions', () => {
+    expect(rackPageSource).toContain("'/racks/overview'");
+    expect(rackPageSource).toContain('归属配线间');
+    expect(rackPageSource).toContain('rack.deviceCount || 0');
+    expect(rackPageSource).toContain('v-for="capacity in [22, 37, 42]"');
+    expect(rackPageSource).toContain("['SWITCH', 'ELECTRONIC_PATCH_PANEL', 'DTU']");
+    expect(rackPageSource).toContain('v-if="canOperate" type="primary" :icon="Plus" @click="openCreateRackDialog"');
+  });
 });

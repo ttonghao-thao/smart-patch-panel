@@ -182,7 +182,12 @@ class Rj45PortDetectorTest {
     @Test
     void bundledDevicePanelImagesAreReadableByNginxWorker() throws Exception {
         for (String name : List.of("dtu.png", "switch.png", "panel.png")) {
-            Set<PosixFilePermission> permissions = Files.getPosixFilePermissions(Path.of("../frontend/public/device-panels", name));
+            Path image = Path.of("../frontend/public/device-panels", name);
+            assertTrue(Files.isReadable(image), name + " must be readable");
+            if (!image.getFileSystem().supportedFileAttributeViews().contains("posix")) {
+                continue;
+            }
+            Set<PosixFilePermission> permissions = Files.getPosixFilePermissions(image);
             assertTrue(permissions.contains(PosixFilePermission.OWNER_READ), name + " must be owner-readable");
             assertTrue(permissions.contains(PosixFilePermission.GROUP_READ), name + " must be group-readable");
             assertTrue(permissions.contains(PosixFilePermission.OTHERS_READ), name + " must be world-readable for nginx static serving");

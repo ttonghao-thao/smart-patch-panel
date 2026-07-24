@@ -7,6 +7,7 @@ import com.smartpatch.panel.rack.PortTopologyService;
 import java.util.List;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -18,6 +19,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/api/racks/{rackId}")
 @RequiredArgsConstructor
+@PreAuthorize("isAuthenticated()")
 public class RackTopologyController {
 
     private final PortTopologyService topologyService;
@@ -30,6 +32,7 @@ public class RackTopologyController {
     }
 
     @PostMapping("/planned-links")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     public Map<String, Object> createPlannedLink(
         @PathVariable Long rackId,
         @RequestBody Map<String, Object> payload
@@ -44,6 +47,7 @@ public class RackTopologyController {
     }
 
     @DeleteMapping("/planned-links/{linkId}")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     public Map<String, Object> deletePlannedLink(@PathVariable Long rackId, @PathVariable Long linkId) {
         topologyService.deletePlannedLink(rackId, linkId);
         return Map.of("deleted", true, "id", linkId);
@@ -60,6 +64,7 @@ public class RackTopologyController {
     }
 
     @PostMapping("/demo/events")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     public Map<String, Object> mockEvent(@PathVariable Long rackId, @RequestBody Map<String, Object> payload) {
         LinkDiscoveryAdapter.DiscoveryEvent event = mockAdapter.normalize(rackId, payload);
         return topologyService.applyDiscoveryEvent(event);

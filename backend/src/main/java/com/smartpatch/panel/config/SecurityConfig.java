@@ -2,6 +2,7 @@ package com.smartpatch.panel.config;
 
 import com.smartpatch.panel.security.JwtAuthenticationFilter;
 import com.smartpatch.panel.security.PasswordChangeRequiredFilter;
+import jakarta.servlet.DispatcherType;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -43,8 +44,8 @@ public class SecurityConfig {
             )
             .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .authorizeHttpRequests(auth -> auth
+                .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                 .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
-                .requestMatchers(HttpMethod.POST, "/api/maps/upload").permitAll()
                 .requestMatchers("/api/auth/login", "/api/health", "/api/mobile/**", "/uploads/**", "/ws/**").permitAll()
                 .anyRequest().authenticated()
             )

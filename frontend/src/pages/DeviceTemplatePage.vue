@@ -1,9 +1,11 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue';
+import { computed, nextTick, onMounted, reactive, ref } from 'vue';
 import { Delete, MagicStick, Plus, Refresh, Select, UploadFilled } from '@element-plus/icons-vue';
-import { ElMessage, ElMessageBox } from 'element-plus';
+import { ElMessage } from 'element-plus';
 import http, { listResource } from '../api/http';
 import DevicePortImage from '../components/DevicePortImage.vue';
+import { useAuthStore } from '../stores/auth';
+import { readApiErrorMessage } from '../utils/apiError';
 
 type DeviceType = 'DTU' | 'ELECTRONIC_PATCH_PANEL' | 'SWITCH';
 
@@ -62,12 +64,16 @@ const RACK_FRONT_WIDTH = 1000;
 const RACK_FRONT_HEIGHT = 120;
 
 const models = ref<DeviceModel[]>([]);
+const auth = useAuthStore();
 const selectedModelId = ref<number>();
 const selectedModel = ref<DeviceModel>();
 const templatePorts = ref<TemplatePort[]>([]);
 const selectedTemplatePortKey = ref<string | number>();
+const editingPortKey = ref<string | number>();
+const editingPortName = ref('');
+const portNameInput = ref<any>();
 const saving = ref(false);
-const deleting = ref(false);
+const portsSaving = ref(false);
 const uploading = ref(false);
 const detecting = ref(false);
 
@@ -83,11 +89,10 @@ const form = reactive<DeviceModel>({
   remark: ''
 });
 
-const isEditing = computed(() => Boolean(form.id));
-const isSystemDefault = computed(() => Boolean(selectedModel.value?.system_default));
+const canOperate = computed(() => ['SUPER_ADMIN', 'ADMIN'].includes(String(auth.user?.role || '').toUpperCase()));
 const selectedType = computed(() => deviceTypes.find((type) => type.value === form.device_category));
-const uploadDisabled = computed(() => !form.device_category || !form.model_code || uploading.value);
-const editablePanelImageUrl = computed(() => form.rackFrontImageUrl || form.panel_image_url || '');
+const uploadDisabled = computed(() => !canOperate.value || !form.id || !form.device_category || !form.model_code || uploading.value);
+const editablePanelImageUrl = computed(() => form.originalImageUrl || form.panel_image_url || '');
 const frontImageWidth = computed(() => Math.max(1, Number(form.standard_width || selectedModel.value?.standard_width || templatePorts.value[0]?.originalWidth || templatePorts.value[0]?.image_width || RACK_FRONT_WIDTH)));
 const frontImageHeight = computed(() => Math.max(1, Number(form.standard_height || selectedModel.value?.standard_height || templatePorts.value[0]?.originalHeight || templatePorts.value[0]?.image_height || RACK_FRONT_HEIGHT)));
 
@@ -163,8 +168,14 @@ async function loadEditor() {
   syncForm(data.model);
 }
 
-function beginCreate(type?: DeviceType) {
-  resetForm(type || (form.device_category as DeviceType) || 'SWITCH');
+function beginCreate() {
+  selectedModelId.value = undefined;
+  resetForm();
+}
+
+async function chooseModel(value: number) {
+  selectedModelId.value = Number(value);
+  await loadEditor();
 }
 
 function onTypeChange(value: DeviceType) {
@@ -177,6 +188,10 @@ function onTypeChange(value: DeviceType) {
 }
 
 function validateTemplate() {
+  if (!form.id) {
+    ElMessage.warning('请从设备信息管理数据中选择设备名称和设备型号');
+    return false;
+  }
   if (!form.device_category) {
     ElMessage.warning('请选择设备类型');
     return false;
@@ -198,6 +213,13 @@ function validateTemplate() {
 
 function resolveRecognitionError(error: unknown) {
   const message = error instanceof Error ? error.message : '';
+  const errorCode = (error as { code?: string })?.code;
+  if (errorCode === 'ECONNABORTED') {
+    return '端口识别请求超时，请检查网络后重试；已上传的样张无需重新上传';
+  }
+  if (errorCode === 'ERR_NETWORK') {
+    return '端口识别连接被网络代理或防火墙中断，请检查代理旁路规则后重试';
+  }
   if (message.startsWith('panel image fetch failed')) {
     const messageParts = message.split(':');
     const status = messageParts[messageParts.length - 1]?.trim();
@@ -224,11 +246,18 @@ function resolveRecognitionError(error: unknown) {
   return '端口识别失败，请确认样张清晰且为设备正面图';
 }
 
+function resolveOperationError(error: unknown, fallback: string) {
+  return readApiErrorMessage(error, fallback);
+}
+
 async function saveTemplate() {
+  if (!canOperate.value) {
+    ElMessage.warning('当前账号没有保存端口配置的权限');
+    return;
+  }
   if (!validateTemplate()) {
     return;
   }
-  const wasEditing = Boolean(form.id);
   saving.value = true;
   try {
     const payload = {
@@ -247,39 +276,23 @@ async function saveTemplate() {
       standard_height: RACK_FRONT_HEIGHT,
       remark: form.remark
     };
-    const { data } = form.id
-      ? await http.put(`/device-models/templates/${form.id}`, payload)
-      : await http.post('/device-models/templates', payload);
+    const { data } = await http.put(`/device-models/templates/${form.id}`, payload);
     selectedModel.value = data.model;
     selectedModelId.value = data.model.id;
     templatePorts.value = data.ports || [];
     syncForm(data.model);
     await loadModels(true);
-    ElMessage.success(wasEditing ? '设备模板已更新' : '设备模板已创建');
+    ElMessage.success('端口识别配置已保存');
+  } catch (error) {
+    ElMessage.error(resolveOperationError(error, '设备端口配置保存失败'));
   } finally {
     saving.value = false;
   }
 }
 
-async function deleteTemplate() {
-  if (!form.id || isSystemDefault.value) {
-    return;
-  }
-  await ElMessageBox.confirm(`确认删除设备模板“${form.name}”？`, '删除确认', { type: 'warning' });
-  deleting.value = true;
-  try {
-    await http.delete(`/device-models/templates/${form.id}`);
-    ElMessage.success('设备模板已删除');
-    selectedModelId.value = undefined;
-    await loadModels(false);
-  } finally {
-    deleting.value = false;
-  }
-}
-
 async function uploadPanelImage(options: any) {
   if (uploadDisabled.value) {
-    ElMessage.warning('请先选择设备类型并填写型号ID');
+    ElMessage.warning('请先从设备信息管理中选择设备名称和设备型号');
     options.onError?.(new Error('missing model code'));
     return;
   }
@@ -300,15 +313,19 @@ async function uploadPanelImage(options: any) {
     ElMessage.success(`样张已上传，前面板尺寸 ${form.standard_width}×${form.standard_height}`);
   } catch (error) {
     options.onError?.(error);
-    throw error;
+    ElMessage.error(resolveOperationError(error, '设备样张上传失败'));
   } finally {
     uploading.value = false;
   }
 }
 
 async function detectCurrentPanelImage() {
+  if (!canOperate.value) {
+    ElMessage.warning('当前账号没有执行端口识别的权限');
+    return;
+  }
   if (!form.id) {
-    ElMessage.warning('请先保存设备模板');
+    ElMessage.warning('请先选择设备型号');
     return;
   }
   if (!editablePanelImageUrl.value) {
@@ -317,29 +334,64 @@ async function detectCurrentPanelImage() {
   }
   detecting.value = true;
   try {
-    const response = await fetch(editablePanelImageUrl.value, { credentials: 'same-origin', cache: 'no-store' });
-    if (!response.ok) {
-      throw new Error(`panel image fetch failed: ${response.status}`);
+    const imageUrl = editablePanelImageUrl.value;
+    let data: Record<string, any>;
+    if (imageUrl.startsWith('/uploads/device-panels/')) {
+      const response = await http.post(`/device-models/${form.id}/ports/detect`, { imageUrl }, {
+        params: { save: false },
+        timeout: 120000
+      });
+      data = response.data;
+    } else {
+      const imageResponse = await fetch(imageUrl, { credentials: 'same-origin', cache: 'no-store' });
+      if (!imageResponse.ok) {
+        throw new Error(`panel image fetch failed: ${imageResponse.status}`);
+      }
+      const blob = await imageResponse.blob();
+      const contentType = imageResponse.headers.get('content-type') || blob.type || '';
+      if (!contentType.toLowerCase().startsWith('image/')) {
+        throw new Error(`panel image content type invalid: ${contentType || 'unknown'}`);
+      }
+      const imageData = await blobToDataUrl(blob);
+      const detectResponse = await http.post(`/device-models/${form.id}/ports/detect`, { imageUrl, imageData }, {
+        params: { save: false },
+        timeout: 120000
+      });
+      data = detectResponse.data;
     }
-    const blob = await response.blob();
-    const contentType = response.headers.get('content-type') || blob.type || '';
-    if (!contentType.toLowerCase().startsWith('image/')) {
-      throw new Error(`panel image content type invalid: ${contentType || 'unknown'}`);
-    }
-    const fileName = `${form.model_code || 'panel'}.png`;
-    const formData = new FormData();
-    formData.append('file', new File([blob], fileName, { type: blob.type || 'image/png' }));
-    const { data } = await http.post(`/device-models/${form.id}/ports/detect`, formData, {
-      params: { save: true },
-      headers: { 'Content-Type': 'multipart/form-data' }
-    });
-    await loadEditor();
-    ElMessage.success(`端口识别完成，已保存 ${data.detected || 0} 个端口`);
+    templatePorts.value = (data.ports || []).map((port: Record<string, any>, index: number) => ({
+      port_name: String(port.port || `P${index + 1}`),
+      port_type: String(port.type || 'RJ45'),
+      port_order: index + 1,
+      row_no: Number(port.row || 1),
+      col_no: index + 1,
+      x: Number(port.x || 0),
+      y: Number(port.y || 0),
+      width: Number(port.width || 1),
+      height: Number(port.height || 1),
+      center_x: Number(port.center_x || 0),
+      center_y: Number(port.center_y || 0),
+      originalWidth: frontImageWidth.value,
+      originalHeight: frontImageHeight.value
+    }));
+    selectedTemplatePortKey.value = templatePorts.value[0]?.port_order;
+    ElMessage.success(`已识别 ${data.detected || 0} 个端口，请调整坐标后点击保存`);
   } catch (error) {
     ElMessage.error(resolveRecognitionError(error));
   } finally {
     detecting.value = false;
   }
+}
+
+function blobToDataUrl(blob: Blob) {
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => typeof reader.result === 'string'
+      ? resolve(reader.result)
+      : reject(new Error('panel image data conversion failed'));
+    reader.onerror = () => reject(reader.error || new Error('panel image data conversion failed'));
+    reader.readAsDataURL(blob);
+  });
 }
 
 function movePort(point: { x: number; y: number }, port: TemplatePort) {
@@ -433,11 +485,54 @@ function selectTemplatePort(port: TemplatePort) {
   selectedTemplatePortKey.value = port.id || port.port_order;
 }
 
+function portKey(port: TemplatePort) {
+  return port.id ?? port.port_order ?? port.port_name ?? '';
+}
+
+function beginPortNameEdit(port: TemplatePort) {
+  if (!canOperate.value) {
+    ElMessage.warning('当前账号没有编辑端口名称的权限');
+    return;
+  }
+  selectTemplatePort(port);
+  editingPortKey.value = portKey(port);
+  editingPortName.value = String(port.port_name || '').trim();
+  void nextTick(() => {
+    portNameInput.value?.focus?.();
+    portNameInput.value?.select?.();
+  });
+}
+
+function commitPortNameEdit(port: TemplatePort) {
+  if (String(editingPortKey.value) !== String(portKey(port))) return;
+  const name = editingPortName.value.trim();
+  if (!name) {
+    ElMessage.warning('端口名称不能为空');
+    void nextTick(() => portNameInput.value?.focus?.());
+    return;
+  }
+  port.port_name = name;
+  editingPortKey.value = undefined;
+  editingPortName.value = '';
+}
+
+function cancelPortNameEdit() {
+  editingPortKey.value = undefined;
+  editingPortName.value = '';
+}
+
+function isEditingPort(port: TemplatePort) {
+  return editingPortKey.value !== undefined && String(editingPortKey.value) === String(portKey(port));
+}
+
 function selectedTemplatePort() {
   return templatePorts.value.find((port) => (port.id || port.port_order) === selectedTemplatePortKey.value);
 }
 
 function removeTemplatePort(port: TemplatePort) {
+  if (!canOperate.value) {
+    return;
+  }
   const key = port.id || port.port_order;
   templatePorts.value = templatePorts.value.filter((item) => (item.id || item.port_order) !== key);
   if (selectedTemplatePortKey.value === key) {
@@ -446,6 +541,9 @@ function removeTemplatePort(port: TemplatePort) {
 }
 
 function moveSelectedPort(point: { x: number; y: number }) {
+  if (!canOperate.value) {
+    return;
+  }
   const port = selectedTemplatePort();
   if (!port) {
     ElMessage.warning('请先在图上或表格中选择一个端口');
@@ -455,15 +553,27 @@ function moveSelectedPort(point: { x: number; y: number }) {
 }
 
 async function savePorts() {
-  if (!form.id) {
-    ElMessage.warning('请先保存设备模板');
+  if (!canOperate.value) {
+    ElMessage.warning('当前账号没有保存端口配置的权限');
     return;
   }
-  const { data } = await http.put(`/device-models/${form.id}/ports`, { ports: templatePorts.value.map(portForSave) });
-  selectedModel.value = data.model;
-  templatePorts.value = data.ports || [];
-  syncForm(data.model);
-  ElMessage.success('端口坐标已保存');
+  if (!form.id) {
+    ElMessage.warning('请先选择设备型号');
+    return;
+  }
+  portsSaving.value = true;
+  try {
+    const { data } = await http.put(`/device-models/${form.id}/ports`, { ports: templatePorts.value.map(portForSave) });
+    selectedModel.value = data.model;
+    templatePorts.value = data.ports || [];
+    cancelPortNameEdit();
+    syncForm(data.model);
+    ElMessage.success('端口配置已保存');
+  } catch (error) {
+    ElMessage.error(resolveOperationError(error, '端口配置保存失败'));
+  } finally {
+    portsSaving.value = false;
+  }
 }
 
 function portForSave(port: TemplatePort) {
@@ -514,28 +624,30 @@ onMounted(() => loadModels(false));
   <section class="page-block device-template-workbench">
     <div class="page-toolbar">
       <div>
-        <h2>设备模板</h2>
-        <p>维护 DTU、交换机、电子配线架的前面板样张和端口坐标，坐标基于当前前面板图保存</p>
+        <h2>设备列表</h2>
+        <p>从“设备信息管理”选择设备型号，为交换机、配线架或 DTU 配置样张与端口数量</p>
       </div>
       <div class="toolbar-actions">
         <el-button :icon="Refresh" @click="loadModels()">刷新</el-button>
-        <el-button type="primary" :icon="Plus" @click="beginCreate()">新建设备模板</el-button>
+        <el-button v-if="canOperate" type="primary" :icon="Plus" @click="beginCreate()">新增端口配置</el-button>
       </div>
     </div>
 
     <div class="device-template-grid">
       <aside class="device-template-list">
-        <el-table :data="models" border height="520" highlight-current-row :current-row-key="selectedModelId" row-key="id" @row-click="(row: DeviceModel) => { selectedModelId = row.id; loadEditor(); }">
-          <el-table-column prop="model_code" label="型号ID" width="120" />
+        <el-table :data="models" border height="320" highlight-current-row :current-row-key="selectedModelId" row-key="id" @row-click="(row: DeviceModel) => { selectedModelId = row.id; loadEditor(); }">
+          <el-table-column prop="model_code" label="设备型号" width="160" />
           <el-table-column prop="name" label="设备名称" min-width="150" />
           <el-table-column label="类型" width="92">
             <template #default="{ row }">
               {{ deviceTypes.find((type) => type.value === row.device_category)?.label || row.device_category }}
             </template>
           </el-table-column>
-          <el-table-column label="默认" width="72">
+          <el-table-column prop="port_count" label="端口数量" width="96" />
+          <el-table-column label="配置状态" width="100">
             <template #default="{ row }">
-              <el-tag v-if="row.system_default" size="small" type="info">默认</el-tag>
+              <el-tag v-if="row.panel_image_url" size="small" type="success">已配置</el-tag>
+              <el-tag v-else size="small" type="info">待配置</el-tag>
             </template>
           </el-table-column>
         </el-table>
@@ -545,35 +657,29 @@ onMounted(() => loadModels(false));
         <el-form label-width="96px" class="device-template-form">
           <el-row :gutter="16">
             <el-col :span="8">
+              <el-form-item label="设备名称" required>
+                <el-select v-model="selectedModelId" filterable placeholder="请选择设备名称" @change="chooseModel">
+                  <el-option v-for="model in models" :key="model.id" :label="model.name" :value="model.id" />
+                </el-select>
+              </el-form-item>
+            </el-col>
+            <el-col :span="8">
+              <el-form-item label="设备型号" required>
+                <el-select v-model="selectedModelId" filterable placeholder="请选择设备型号" @change="chooseModel">
+                  <el-option v-for="model in models" :key="model.id" :label="model.model_code" :value="model.id" />
+                </el-select>
+              </el-form-item>
+            </el-col>
+            <el-col :span="8">
               <el-form-item label="设备类型" required>
-                <el-select v-model="form.device_category" @change="onTypeChange">
+                <el-select v-model="form.device_category" :disabled="!canOperate" @change="onTypeChange">
                   <el-option v-for="type in deviceTypes" :key="type.value" :label="type.label" :value="type.value" />
                 </el-select>
               </el-form-item>
             </el-col>
             <el-col :span="8">
-              <el-form-item label="型号ID" required>
-                <el-input v-model="form.model_code" placeholder="例如 switch-s" :disabled="isSystemDefault" />
-              </el-form-item>
-            </el-col>
-            <el-col :span="8">
-              <el-form-item label="厂商">
-                <el-input v-model="form.vendor" placeholder="例如 系统默认 / Ruijie" />
-              </el-form-item>
-            </el-col>
-            <el-col :span="8">
-              <el-form-item label="设备名称" required>
-                <el-input v-model="form.name" placeholder="例如 默认交换机" />
-              </el-form-item>
-            </el-col>
-            <el-col :span="8">
               <el-form-item label="端口数量">
-                <el-input-number v-model="form.port_count" :min="0" :max="256" />
-              </el-form-item>
-            </el-col>
-            <el-col :span="8">
-              <el-form-item label="U 高度">
-                <el-input-number v-model="form.u_height" :min="1" :max="12" />
+                <el-input-number v-model="form.port_count" :min="0" :max="256" :disabled="!canOperate" />
               </el-form-item>
             </el-col>
             <el-col :span="16">
@@ -586,19 +692,12 @@ onMounted(() => loadModels(false));
                 </div>
               </el-form-item>
             </el-col>
-            <el-col :span="24">
-              <el-form-item label="备注">
-                <el-input v-model="form.remark" type="textarea" :rows="2" />
-              </el-form-item>
-            </el-col>
           </el-row>
         </el-form>
 
         <div class="toolbar-actions template-actions">
-          <el-tag v-if="isSystemDefault" type="info">系统默认模板不可删除</el-tag>
-          <span v-else-if="selectedType" class="muted-text">新增样张将按 {{ selectedType.label }} + 型号ID 命名</span>
-          <el-button type="primary" :icon="Select" :loading="saving" @click="saveTemplate">保存模板</el-button>
-          <el-button type="danger" :icon="Delete" :loading="deleting" :disabled="!form.id || isSystemDefault" @click="deleteTemplate">删除模板</el-button>
+          <span v-if="selectedType" class="muted-text">当前类型：{{ selectedType.label }}；设备名称和型号来源于设备信息管理</span>
+          <el-button v-if="canOperate" type="primary" :icon="Select" :loading="saving" :disabled="!form.id" @click="saveTemplate">保存设备配置</el-button>
         </div>
       </main>
     </div>
@@ -607,11 +706,12 @@ onMounted(() => loadModels(false));
   <section class="page-block">
     <div class="page-toolbar">
       <div>
-        <h2>前面板端口坐标</h2>
+        <h2>端口识别</h2>
+        <p>识别设备样张中的端口坐标和名称，可双击图片端口或表格端口名称编辑，确认后统一保存</p>
       </div>
       <div class="toolbar-actions">
-        <el-button :icon="MagicStick" :loading="detecting" :disabled="!form.id || !editablePanelImageUrl" @click="detectCurrentPanelImage">端口识别</el-button>
-        <el-button type="primary" :icon="Select" :disabled="!form.id" @click="savePorts">保存坐标</el-button>
+        <el-button v-if="canOperate" :icon="MagicStick" :loading="detecting" :disabled="!form.id || !editablePanelImageUrl" @click="detectCurrentPanelImage">识别端口</el-button>
+        <el-button v-if="canOperate" type="primary" :icon="Select" :loading="portsSaving" :disabled="!form.id || portsSaving" @click="savePorts">保存端口</el-button>
       </div>
     </div>
 
@@ -626,6 +726,7 @@ onMounted(() => loadModels(false));
         show-labels
         @image-load="setPanelImageSize"
         @port-click="(port) => selectTemplatePort(port as TemplatePort)"
+        @port-dblclick="(port) => beginPortNameEdit(port as TemplatePort)"
         @image-click="moveSelectedPort"
       />
       <div class="port-coordinate-table-card">
@@ -639,28 +740,52 @@ onMounted(() => loadModels(false));
             highlight-current-row
             @row-click="selectTemplatePort"
           >
-            <el-table-column prop="port_name" label="端口" min-width="100" />
+            <el-table-column prop="port_name" label="端口" min-width="120">
+              <template #default="{ row }">
+                <el-input
+                  v-if="isEditingPort(row)"
+                  ref="portNameInput"
+                  v-model="editingPortName"
+                  size="small"
+                  maxlength="32"
+                  @click.stop
+                  @blur="commitPortNameEdit(row)"
+                  @keyup.enter="commitPortNameEdit(row)"
+                  @keyup.esc="cancelPortNameEdit"
+                />
+                <button
+                  v-else
+                  type="button"
+                  class="port-name-cell"
+                  :class="{ 'is-editable': canOperate }"
+                  :title="canOperate ? '双击编辑端口名称' : ''"
+                  @dblclick.stop="beginPortNameEdit(row)"
+                >
+                  {{ row.port_name || '-' }}
+                </button>
+              </template>
+            </el-table-column>
             <el-table-column label="X" min-width="140">
-              <template #default="{ row }"><el-input-number v-model="row.x" :min="0" :max="frontImageWidth" :precision="2" /></template>
+              <template #default="{ row }"><el-input-number v-model="row.x" :min="0" :max="frontImageWidth" :precision="2" :disabled="!canOperate" /></template>
             </el-table-column>
             <el-table-column label="Y" min-width="140">
-              <template #default="{ row }"><el-input-number v-model="row.y" :min="0" :max="frontImageHeight" :precision="2" /></template>
+              <template #default="{ row }"><el-input-number v-model="row.y" :min="0" :max="frontImageHeight" :precision="2" :disabled="!canOperate" /></template>
             </el-table-column>
             <el-table-column label="宽" min-width="140">
-              <template #default="{ row }"><el-input-number v-model="row.width" :min="1" :max="frontImageWidth" :precision="2" /></template>
+              <template #default="{ row }"><el-input-number v-model="row.width" :min="1" :max="frontImageWidth" :precision="2" :disabled="!canOperate" /></template>
             </el-table-column>
             <el-table-column label="高" min-width="140">
-              <template #default="{ row }"><el-input-number v-model="row.height" :min="1" :max="frontImageHeight" :precision="2" /></template>
+              <template #default="{ row }"><el-input-number v-model="row.height" :min="1" :max="frontImageHeight" :precision="2" :disabled="!canOperate" /></template>
             </el-table-column>
             <el-table-column label="灯 X" min-width="140">
-              <template #default="{ row }"><el-input-number v-model="row.indicator_center_x" :min="0" :max="frontImageWidth" :precision="2" /></template>
+              <template #default="{ row }"><el-input-number v-model="row.indicator_center_x" :min="0" :max="frontImageWidth" :precision="2" :disabled="!canOperate" /></template>
             </el-table-column>
             <el-table-column label="灯 Y" min-width="140">
-              <template #default="{ row }"><el-input-number v-model="row.indicator_center_y" :min="0" :max="frontImageHeight" :precision="2" /></template>
+              <template #default="{ row }"><el-input-number v-model="row.indicator_center_y" :min="0" :max="frontImageHeight" :precision="2" :disabled="!canOperate" /></template>
             </el-table-column>
             <el-table-column label="操作" width="96" fixed="right">
               <template #default="{ row }">
-                <el-button size="small" type="danger" plain :icon="Delete" @click.stop="removeTemplatePort(row)">删除</el-button>
+                <el-button v-if="canOperate" size="small" type="danger" plain :icon="Delete" @click.stop="removeTemplatePort(row)">删除</el-button>
               </template>
             </el-table-column>
           </el-table>
@@ -669,3 +794,25 @@ onMounted(() => loadModels(false));
     </div>
   </section>
 </template>
+
+<style scoped>
+.port-name-cell {
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+
+.port-name-cell.is-editable {
+  cursor: text;
+}
+
+.port-name-cell.is-editable:hover {
+  border-color: var(--el-color-primary-light-5);
+  background: var(--el-color-primary-light-9);
+}
+</style>

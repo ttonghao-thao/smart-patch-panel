@@ -10,7 +10,6 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
-import lombok.RequiredArgsConstructor;
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.DataFormatter;
 import org.apache.poi.ss.usermodel.Row;
@@ -18,16 +17,18 @@ import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.ss.usermodel.Workbook;
 import org.apache.poi.ss.usermodel.WorkbookFactory;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.StringUtils;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.server.ResponseStatusException;
 
 @Service
-@RequiredArgsConstructor
 public class TemplateExcelImportService {
 
     public static final List<String> STATIC_LINK_HEADERS = List.of(
@@ -37,7 +38,7 @@ public class TemplateExcelImportService {
     );
 
     public static final List<String> INFO_POINT_HEADERS = List.of(
-        "楼栋名称", "楼层名称", "房间名称", "房间类型", "信息点ID", "信息点IP", "信息点MAC",
+        "楼栋名称", "楼层名称", "楼层号", "房间名称", "房间号", "房间类型", "信息点ID", "信息点IP", "信息点MAC",
         "信息点主机名称", "部门", "联系人", "电话", "类型", "重要程度"
     );
 
@@ -45,9 +46,23 @@ public class TemplateExcelImportService {
         "^(25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)(\\.(25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)){3}$"
     );
     private static final Pattern MAC = Pattern.compile("^[0-9A-Fa-f]{2}([:-][0-9A-Fa-f]{2}){5}$");
+    private static final Pattern INFO_POINT_ID = Pattern.compile("^[A-Za-z0-9-]+$");
 
     private final JdbcTemplate jdbcTemplate;
+    private final TransactionTemplate rowTransactionTemplate;
     private final Map<String, ImportPreview> previews = new ConcurrentHashMap<>();
+
+    @Autowired
+    public TemplateExcelImportService(JdbcTemplate jdbcTemplate, PlatformTransactionManager transactionManager) {
+        this.jdbcTemplate = jdbcTemplate;
+        this.rowTransactionTemplate = new TransactionTemplate(transactionManager);
+        this.rowTransactionTemplate.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+    }
+
+    TemplateExcelImportService(JdbcTemplate jdbcTemplate) {
+        this.jdbcTemplate = jdbcTemplate;
+        this.rowTransactionTemplate = null;
+    }
 
     public Map<String, Object> validateStaticLinks(MultipartFile file) throws IOException {
         List<ExcelRow> excelRows = readRows(file, "静态链路信息", STATIC_LINK_HEADERS);
@@ -126,33 +141,43 @@ public class TemplateExcelImportService {
             Map<String, String> data = excelRow.data();
             require(data, "A 楼栋名称", "楼栋名称不能为空", errors);
             require(data, "B 楼层名称", "楼层名称不能为空", errors);
-            require(data, "C 房间名称", "房间名称不能为空", errors);
-            require(data, "D 房间类型", "房间类型不能为空", errors);
-            require(data, "E 信息点ID", "信息点ID不能为空", errors);
-            String roomType = data.get("D 房间类型");
+            require(data, "C 楼层号", "楼层号不能为空", errors);
+            require(data, "D 房间名称", "房间名称不能为空", errors);
+            require(data, "E 房间号", "房间号不能为空", errors);
+            require(data, "F 房间类型", "房间类型不能为空", errors);
+            require(data, "G 信息点ID", "信息点ID不能为空", errors);
+            String infoPointId = data.get("G 信息点ID");
+            if (StringUtils.hasText(infoPointId) && !INFO_POINT_ID.matcher(infoPointId).matches()) {
+                errors.add("信息点ID仅支持英文字母、数字和短横线");
+            }
+            Integer floorNo = parseFloorNo(data.get("C 楼层号"), errors);
+            String roomType = data.get("F 房间类型");
             if (StringUtils.hasText(roomType) && !isRoomType(roomType)) {
                 errors.add("房间类型必须为普通房间或配线间");
             }
-            String serviceType = data.get("L 类型");
+            String serviceType = data.get("N 类型");
             if (StringUtils.hasText(serviceType) && normalizeServiceType(serviceType) == null) {
                 errors.add("类型必须为 Data 或 Voice");
             }
-            String importance = data.get("M 重要程度");
+            String importance = data.get("O 重要程度");
             if (StringUtils.hasText(importance) && normalizeImportance(importance) == null) {
                 errors.add("重要程度必须为普通、重要、Common 或 Important");
             }
-            String ip = data.get("F 信息点IP");
+            String ip = data.get("H 信息点IP");
             if (StringUtils.hasText(ip) && !IPV4.matcher(ip).matches()) {
                 errors.add("信息点IP格式不正确");
             }
-            String mac = data.get("G 信息点MAC");
+            String mac = data.get("I 信息点MAC");
             if (StringUtils.hasText(mac) && !MAC.matcher(mac).matches()) {
                 errors.add("信息点MAC格式不正确");
             }
-            duplicateInFile(keys, data.get("A 楼栋名称") + "|" + data.get("B 楼层名称") + "|" + data.get("C 房间名称") + "|" + data.get("E 信息点ID"), excelRow.rowIndex(), "同一信息点在文件内重复", errors);
+            duplicateInFile(keys, infoPointId, excelRow.rowIndex(), "信息点ID在文件内重复", errors);
             Map<String, Object> refs = new LinkedHashMap<>();
             if (errors.isEmpty()) {
-                LocationRef location = resolveLocation(data.get("A 楼栋名称"), data.get("B 楼层名称"), data.get("C 房间名称"), roomType, "信息点", errors);
+                LocationRef location = resolveInfoPointLocation(
+                    data.get("A 楼栋名称"), data.get("B 楼层名称"), floorNo,
+                    data.get("D 房间名称"), data.get("E 房间号"), roomType, errors
+                );
                 putRef(refs, "floorId", location == null ? null : location.floorId());
                 putRef(refs, "roomId", location == null ? null : location.roomId());
             }
@@ -161,7 +186,6 @@ public class TemplateExcelImportService {
         return storePreview("info-points", rows);
     }
 
-    @Transactional
     public Map<String, Object> commitStaticLinks(Map<String, Object> payload) {
         ImportPreview preview = requirePreview(payload, "static-links");
         boolean onlyValid = Boolean.parseBoolean(String.valueOf(payload.getOrDefault("onlyValid", "true")));
@@ -178,7 +202,7 @@ public class TemplateExcelImportService {
                 continue;
             }
             try {
-                importStaticLink(row, duplicateStrategy);
+                runInRowTransaction(() -> importStaticLink(row, duplicateStrategy));
                 imported++;
             } catch (RuntimeException ex) {
                 failed++;
@@ -189,7 +213,6 @@ public class TemplateExcelImportService {
         return commitResponse(preview.rows().size(), imported, failed, failures);
     }
 
-    @Transactional
     public Map<String, Object> commitInfoPoints(Map<String, Object> payload) {
         ImportPreview preview = requirePreview(payload, "info-points");
         boolean onlyValid = Boolean.parseBoolean(String.valueOf(payload.getOrDefault("onlyValid", "true")));
@@ -206,7 +229,7 @@ public class TemplateExcelImportService {
                 continue;
             }
             try {
-                importInfoPoint(row, duplicateStrategy);
+                runInRowTransaction(() -> importInfoPoint(row, duplicateStrategy));
                 imported++;
             } catch (RuntimeException ex) {
                 failed++;
@@ -217,13 +240,21 @@ public class TemplateExcelImportService {
         return commitResponse(preview.rows().size(), imported, failed, failures);
     }
 
+    private void runInRowTransaction(Runnable action) {
+        if (rowTransactionTemplate == null) {
+            action.run();
+            return;
+        }
+        rowTransactionTemplate.executeWithoutResult(status -> action.run());
+    }
+
     private void importInfoPoint(ImportRow row, String duplicateStrategy) {
         Map<String, String> data = row.data();
         Long floorId = number(row.refs().get("floorId"));
         Long roomId = number(row.refs().get("roomId"));
-        String code = data.get("E 信息点ID");
-        String location = String.join("｜", data.get("A 楼栋名称"), data.get("B 楼层名称"), data.get("C 房间名称"));
-        String name = StringUtils.hasText(data.get("H 信息点主机名称")) ? data.get("H 信息点主机名称") : code;
+        String code = data.get("G 信息点ID");
+        String location = String.join("｜", data.get("A 楼栋名称"), data.get("B 楼层名称"), data.get("C 楼层号"), data.get("D 房间名称"), data.get("E 房间号"));
+        String name = StringUtils.hasText(data.get("J 信息点主机名称")) ? data.get("J 信息点主机名称").trim() : "";
         List<Long> existing = jdbcTemplate.queryForList(
             "select id from info_points where floor_id = ? and room_id = ? and code = ? order by id limit 1",
             Long.class,
@@ -255,9 +286,9 @@ public class TemplateExcelImportService {
                 code,
                 name,
                 location,
-                data.get("L 类型"),
-                normalizeImportanceOrDefault(data.get("M 重要程度")),
-                normalizeServiceTypeOrDefault(data.get("L 类型")),
+                data.get("N 类型"),
+                normalizeImportanceOrDefault(data.get("O 重要程度")),
+                normalizeServiceTypeOrDefault(data.get("N 类型")),
                 infoPointId
             );
         } else {
@@ -273,9 +304,9 @@ public class TemplateExcelImportService {
                 code,
                 name,
                 location,
-                data.get("L 类型"),
-                normalizeImportanceOrDefault(data.get("M 重要程度")),
-                normalizeServiceTypeOrDefault(data.get("L 类型"))
+                data.get("N 类型"),
+                normalizeImportanceOrDefault(data.get("O 重要程度")),
+                normalizeServiceTypeOrDefault(data.get("N 类型"))
             );
         }
         jdbcTemplate.update(
@@ -292,12 +323,12 @@ public class TemplateExcelImportService {
                               updated_at = now()
                 """,
             infoPointId,
-            data.get("J 联系人"),
-            data.get("K 电话"),
-            data.get("I 部门"),
-            data.get("F 信息点IP"),
-            data.get("G 信息点MAC"),
-            buildSearchText(code, name, location, data.get("F 信息点IP"), data.get("G 信息点MAC"), data.get("I 部门"), data.get("J 联系人"), data.get("K 电话"))
+            data.get("L 联系人"),
+            data.get("M 电话"),
+            data.get("K 部门"),
+            data.get("H 信息点IP"),
+            data.get("I 信息点MAC"),
+            buildSearchText(code, name, location, data.get("H 信息点IP"), data.get("I 信息点MAC"), data.get("K 部门"), data.get("L 联系人"), data.get("M 电话"))
         );
     }
 
@@ -363,8 +394,8 @@ public class TemplateExcelImportService {
 
     private List<ExcelRow> readRows(MultipartFile file, String sheetName, List<String> headers) throws IOException {
         String filename = file.getOriginalFilename() == null ? "" : file.getOriginalFilename().toLowerCase(Locale.ROOT);
-        if (!filename.endsWith(".xlsx")) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "只允许上传 xlsx 文件");
+        if (!filename.endsWith(".xlsx") && !filename.endsWith(".xls")) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "只允许上传 xlsx 或 xls 文件");
         }
         DataFormatter formatter = new DataFormatter(Locale.CHINA, false);
         try (var workbook = WorkbookFactory.create(file.getInputStream())) {
@@ -476,6 +507,67 @@ public class TemplateExcelImportService {
             errors.add(role + "所在房间必须是普通房间：" + roomName);
         }
         return new LocationRef(number(row.get("floor_id")), number(row.get("room_id")));
+    }
+
+    private LocationRef resolveInfoPointLocation(
+        String buildingName,
+        String floorName,
+        Integer floorNo,
+        String roomName,
+        String roomCode,
+        String expectedRoomType,
+        List<String> errors
+    ) {
+        if (floorNo == null) {
+            return null;
+        }
+        List<Map<String, Object>> rows = jdbcTemplate.queryForList(
+            """
+                select f.id as floor_id, r.id as room_id, r.room_type, r.normal_room, r.wiring_room
+                from buildings b
+                join floors f on f.building_id = b.id
+                join rooms r on r.floor_id = f.id
+                where b.name = ? and f.name = ? and f.floor_no = ? and r.name = ? and r.code = ?
+                order by r.id
+                """,
+            buildingName,
+            floorName,
+            floorNo,
+            roomName,
+            roomCode
+        );
+        if (rows.size() != 1) {
+            errors.add("信息点位置不存在或不唯一：" + String.join("｜", buildingName, floorName, floorNo + "F", roomName, roomCode));
+            return null;
+        }
+        Map<String, Object> row = rows.get(0);
+        if ("配线间".equals(expectedRoomType) && !roomSupports(row, true)) {
+            errors.add("信息点所在房间必须是配线间：" + roomName);
+        }
+        if ("普通房间".equals(expectedRoomType) && !roomSupports(row, false)) {
+            errors.add("信息点所在房间必须是普通房间：" + roomName);
+        }
+        return new LocationRef(number(row.get("floor_id")), number(row.get("room_id")));
+    }
+
+    private Integer parseFloorNo(String value, List<String> errors) {
+        if (!StringUtils.hasText(value)) {
+            return null;
+        }
+        String normalized = value.trim().toUpperCase(Locale.ROOT);
+        if (normalized.endsWith("F")) {
+            normalized = normalized.substring(0, normalized.length() - 1);
+        }
+        try {
+            int floorNo = Integer.parseInt(normalized);
+            if (floorNo == 0) {
+                throw new NumberFormatException();
+            }
+            return floorNo;
+        } catch (NumberFormatException ex) {
+            errors.add("楼层号必须为 1F、2F、-1F 等格式");
+            return null;
+        }
     }
 
     private DeviceRef resolveDevice(Long roomId, String deviceIdentifier, String expectedType, String role, List<String> errors) {
@@ -662,7 +754,7 @@ public class TemplateExcelImportService {
 
     private String normalizeServiceTypeOrDefault(String value) {
         String result = normalizeServiceType(value);
-        return result == null ? "DATA" : result;
+        return result == null ? "" : result;
     }
 
     private String normalizeImportance(String value) {
@@ -678,7 +770,7 @@ public class TemplateExcelImportService {
 
     private String normalizeImportanceOrDefault(String value) {
         String result = normalizeImportance(value);
-        return result == null ? "NORMAL" : result;
+        return result == null ? "" : result;
     }
 
     private boolean roomSupports(Map<String, Object> row, boolean wiring) {

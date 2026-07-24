@@ -22,7 +22,7 @@ import org.springframework.mock.web.MockMultipartFile;
 class MapControllerTest {
 
     @Test
-    void deleteFloorPlanCleansRoomsInfoPointsAndMarkersOnSameFloor() {
+    void deleteFloorPlanPreservesRoomsInfoPointsAndMarkersOnSameFloor() {
         MapAssetMapper mapAssetMapper = mock(MapAssetMapper.class);
         StorageService storageService = mock(StorageService.class);
         UploadValidationService uploadValidationService = mock(UploadValidationService.class);
@@ -37,13 +37,13 @@ class MapControllerTest {
         Map<String, Object> result = controller.delete(7L);
 
         assertEquals(true, result.get("deleted"));
-        verify(jdbcTemplate).update("delete from info_points where floor_id = ?", 3L);
-        verify(jdbcTemplate).update("delete from rooms where floor_id = ?", 3L);
-        verify(jdbcTemplate).update("delete from floor_plan_markers where floor_id = ?", 3L);
+        verify(jdbcTemplate, never()).update("delete from info_points where floor_id = ?", 3L);
+        verify(jdbcTemplate, never()).update("delete from rooms where floor_id = ?", 3L);
+        verify(jdbcTemplate, never()).update("delete from floor_plan_markers where floor_id = ?", 3L);
     }
 
     @Test
-    void uploadFloorPlanCleansExistingMarkersOnlyBeforeSavingNewPlan() throws Exception {
+    void uploadFloorPlanPreservesExistingMarkersBeforeSavingNewPlan() throws Exception {
         MapAssetMapper mapAssetMapper = mock(MapAssetMapper.class);
         StorageService storageService = mock(StorageService.class);
         UploadValidationService uploadValidationService = mock(UploadValidationService.class);
@@ -57,7 +57,7 @@ class MapControllerTest {
 
         verify(jdbcTemplate, never()).update("delete from info_points where floor_id = ?", 3L);
         verify(jdbcTemplate, never()).update("delete from rooms where floor_id = ?", 3L);
-        verify(jdbcTemplate).update("delete from floor_plan_markers where floor_id = ?", 3L);
+        verify(jdbcTemplate, never()).update("delete from floor_plan_markers where floor_id = ?", 3L);
         verify(jdbcTemplate).update(contains("delete from map_assets"), eq(3L));
         verify(mapAssetMapper).insert(any(MapAsset.class));
     }

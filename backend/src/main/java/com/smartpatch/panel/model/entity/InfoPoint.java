@@ -23,6 +23,9 @@ public class InfoPoint extends BaseEntity {
 
     private String name;
 
+    @TableField(exist = false)
+    private String hostName;
+
     private String location;
 
     private String pointType;
@@ -53,4 +56,22 @@ public class InfoPoint extends BaseEntity {
 
     @TableField(exist = false)
     private String phone;
+
+    @TableField(exist = false)
+    private String buildingName;
+
+    @TableField(exist = false)
+    private String floorName;
+
+    @TableField(exist = false)
+    private Integer floorNo;
+
+    @TableField(exist = false)
+    private String roomName;
+
+    @TableField(exist = false)
+    private String roomCode;
+
+    @TableField(exist = false)
+    private String roomType;
 }

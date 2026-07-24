@@ -43,6 +43,7 @@ const props = withDefaults(defineProps<{
 
 const emit = defineEmits<{
   portClick: [port: DeviceImagePort, event: MouseEvent];
+  portDblclick: [port: DeviceImagePort, event: MouseEvent];
   imageClick: [point: { x: number; y: number }, event: MouseEvent];
   portHover: [port?: DeviceImagePort];
   imageLoad: [size: { width: number; height: number }];
@@ -190,6 +191,7 @@ function handleImageLoad(event: Event) {
               class="device-port-image__port"
               :class="portClass(port)"
               @click.stop="emit('portClick', port, $event)"
+              @dblclick.stop="emit('portDblclick', port, $event)"
               @mouseenter="emit('portHover', port)"
               @mouseleave="emit('portHover', undefined)"
             >

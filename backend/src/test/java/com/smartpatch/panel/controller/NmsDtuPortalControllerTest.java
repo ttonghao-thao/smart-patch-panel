@@ -12,10 +12,13 @@ import com.smartpatch.panel.mqtt.MqttClientConfigService;
 import com.smartpatch.panel.service.DtuFirmwarePackageService;
 import com.smartpatch.panel.service.NmsCommandDispatchService;
 import com.smartpatch.panel.service.NmsTopologyService;
+import jakarta.servlet.http.HttpServletRequest;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.web.multipart.MultipartFile;
 
 class NmsDtuPortalControllerTest {
 
@@ -82,6 +85,16 @@ class NmsDtuPortalControllerTest {
         assertThat(paramsCaptor.getValue().get("checksum_type").asText()).isEqualTo("SHA256");
         assertThat(paramsCaptor.getValue().get("force_upgrade").asBoolean()).isTrue();
         assertThat(result.get("commandNo")).isEqualTo("NMS-OTA-001");
+    }
+
+    @Test
+    void firmwareMutationsRequireAdministratorRole() throws Exception {
+        assertThat(NmsDtuPortalController.class.getMethod(
+            "uploadFirmware", MultipartFile.class, String.class, HttpServletRequest.class
+        ).getAnnotation(PreAuthorize.class).value()).isEqualTo("hasAnyRole('SUPER_ADMIN','ADMIN')");
+        assertThat(NmsDtuPortalController.class.getMethod(
+            "otaUpgrade", Long.class, Map.class
+        ).getAnnotation(PreAuthorize.class).value()).isEqualTo("hasAnyRole('SUPER_ADMIN','ADMIN')");
     }
 
     @Test

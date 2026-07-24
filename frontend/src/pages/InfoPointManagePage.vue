@@ -4,14 +4,15 @@ import type { UploadRequestOptions } from 'element-plus';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
-import http, { downloadBlob } from '../api/http';
+import http, { downloadBlob, listResource } from '../api/http';
+import { useAuthStore } from '../stores/auth';
 
 interface InfoPoint {
   id: number;
   floorId?: number;
   roomId?: number;
   code: string;
-  name: string;
+  hostName?: string;
   location?: string;
   macAddress?: string;
   ipAddress?: string;
@@ -22,6 +23,12 @@ interface InfoPoint {
   serviceType?: string;
   status?: string;
   remark?: string;
+  buildingName?: string;
+  floorName?: string;
+  floorNo?: number;
+  roomName?: string;
+  roomCode?: string;
+  roomType?: string;
 }
 
 interface OptionRecord {
@@ -31,9 +38,14 @@ interface OptionRecord {
   floorNo?: number;
   buildingCode?: string;
   buildingName?: string;
+  buildingId?: number;
+  floorId?: number;
+  roomType?: string;
 }
 
 const route = useRoute();
+const auth = useAuthStore();
+const canOperate = computed(() => ['SUPER_ADMIN', 'ADMIN'].includes(String(auth.user?.role || '').toUpperCase()));
 const loading = ref(false);
 const saving = ref(false);
 const importing = ref(false);
@@ -48,12 +60,19 @@ const size = ref(10);
 const total = ref(0);
 const keyword = ref('');
 const points = ref<InfoPoint[]>([]);
+const buildings = ref<OptionRecord[]>([]);
 const floors = ref<OptionRecord[]>([]);
 const rooms = ref<OptionRecord[]>([]);
 const importPreview = ref<ImportPreview>();
 const duplicateStrategy = ref<'overwrite' | 'skip' | 'error'>('overwrite');
 const roomId = computed(() => numericQuery(route.query.roomId));
 const dialogTitle = computed(() => (editingId.value ? '编辑信息点' : '新增信息点'));
+const availableFloors = computed(() => form.buildingId
+  ? floors.value.filter((item) => item.buildingId === form.buildingId)
+  : []);
+const availableRooms = computed(() => form.floorId
+  ? rooms.value.filter((item) => item.floorId === form.floorId)
+  : []);
 
 interface ImportPreviewRow {
   rowIndex: number;
@@ -73,32 +92,34 @@ interface ImportPreview {
 const infoPointImportColumns = [
   'A 楼栋名称',
   'B 楼层名称',
-  'C 房间名称',
-  'D 房间类型',
-  'E 信息点ID',
-  'F 信息点IP',
-  'G 信息点MAC',
-  'H 信息点主机名称',
-  'I 部门',
-  'J 联系人',
-  'K 电话',
-  'L 类型',
-  'M 重要程度'
+  'C 楼层号',
+  'D 房间名称',
+  'E 房间号',
+  'F 房间类型',
+  'G 信息点ID',
+  'H 信息点IP',
+  'I 信息点MAC',
+  'J 信息点主机名称',
+  'K 部门',
+  'L 联系人',
+  'M 电话',
+  'N 类型',
+  'O 重要程度'
 ];
 
 const form = reactive({
+  buildingId: undefined as number | undefined,
   floorId: undefined as number | undefined,
   roomId: undefined as number | undefined,
   code: '',
-  name: '',
-  location: '',
+  hostName: '',
   macAddress: '',
   ipAddress: '',
   department: '',
   personName: '',
   phone: '',
-  importanceLevel: 'NORMAL',
-  serviceType: 'DATA',
+  importanceLevel: '',
+  serviceType: '',
   status: 'ACTIVE',
   remark: ''
 });
@@ -132,10 +153,12 @@ async function loadPoints() {
 }
 
 async function loadOptions() {
-  const [floorResponse, roomResponse] = await Promise.all([
+  const [buildingRecords, floorResponse, roomResponse] = await Promise.all([
+    listResource<OptionRecord>('/buildings', 1, 500),
     http.get<{ records: OptionRecord[] }>('/floors/options'),
     http.get<{ records: OptionRecord[] }>('/rooms', { params: { current: 1, size: 500 } })
   ]);
+  buildings.value = buildingRecords.records || [];
   floors.value = floorResponse.data.records || [];
   rooms.value = roomResponse.data.records || [];
 }
@@ -143,39 +166,46 @@ async function loadOptions() {
 function openCreate() {
   editingId.value = undefined;
   Object.assign(form, {
+    buildingId: undefined,
     floorId: undefined,
     roomId: roomId.value,
     code: '',
-    name: '',
-    location: '',
+    hostName: '',
     macAddress: '',
     ipAddress: '',
     department: '',
     personName: '',
     phone: '',
-    importanceLevel: 'NORMAL',
-    serviceType: 'DATA',
+    importanceLevel: '',
+    serviceType: '',
     status: 'ACTIVE',
     remark: ''
   });
+  if (form.roomId) {
+    const room = rooms.value.find((item) => item.id === form.roomId);
+    const floor = floors.value.find((item) => item.id === room?.floorId);
+    form.floorId = room?.floorId;
+    form.buildingId = floor?.buildingId;
+  }
   dialogVisible.value = true;
 }
 
 function openEdit(point: InfoPoint) {
+  const floor = floors.value.find((item) => item.id === point.floorId);
   editingId.value = point.id;
   Object.assign(form, {
+    buildingId: floor?.buildingId,
     floorId: point.floorId,
     roomId: point.roomId,
     code: point.code || '',
-    name: point.name || '',
-    location: point.location || '',
+    hostName: point.hostName || '',
     macAddress: point.macAddress || '',
     ipAddress: point.ipAddress || '',
     department: point.department || '',
     personName: point.personName || '',
     phone: point.phone || '',
-    importanceLevel: point.importanceLevel || 'NORMAL',
-    serviceType: point.serviceType || 'DATA',
+    importanceLevel: point.importanceLevel || '',
+    serviceType: point.serviceType || '',
     status: point.status || 'ACTIVE',
     remark: point.remark || ''
   });
@@ -187,11 +217,15 @@ async function savePoint() {
     return;
   }
   if (!form.code.trim()) {
-    ElMessage.warning('请输入信息点编号');
+    ElMessage.warning('请输入信息点ID');
     return;
   }
-  if (!form.macAddress.trim()) {
-    ElMessage.warning('请输入 MAC 地址');
+  if (!/^[A-Za-z0-9-]+$/.test(form.code.trim())) {
+    ElMessage.warning('信息点ID仅支持英文字母、数字和短横线');
+    return;
+  }
+  if (!form.buildingId || !form.floorId || !form.roomId) {
+    ElMessage.warning('请选择完整的位置信息');
     return;
   }
   saving.value = true;
@@ -200,8 +234,7 @@ async function savePoint() {
       floorId: form.floorId,
       roomId: form.roomId,
       code: form.code.trim(),
-      name: form.name.trim() || form.code.trim(),
-      location: form.location.trim(),
+      hostName: form.hostName.trim(),
       macAddress: form.macAddress.trim(),
       ipAddress: form.ipAddress.trim(),
       department: form.department.trim(),
@@ -214,7 +247,7 @@ async function savePoint() {
     };
     if (editingId.value) {
       await http.put(`/info-points/${editingId.value}`, payload);
-      ElMessage.success('信息点已保存，编号和 MAC 地址保持不变');
+      ElMessage.success('信息点已保存');
     } else {
       await http.post('/info-points', payload);
       ElMessage.success('信息点已创建');
@@ -300,6 +333,10 @@ async function importFile(options: UploadRequestOptions) {
 }
 
 async function commitImport() {
+  if (!canOperate.value) {
+    ElMessage.error('当前账号没有信息点导入权限');
+    return;
+  }
   const preview = importPreview.value;
   if (!preview || committingImport.value) {
     return;
@@ -371,12 +408,37 @@ function floorLabel(id?: number) {
   return `${floor.buildingCode || floor.buildingName || ''} ${floor.name || ''} ${floor.floorNo ? `${floor.floorNo}F` : ''}`.trim();
 }
 
+function buildingLabel(id?: number) {
+  const building = buildings.value.find((item) => item.id === id);
+  return building ? `${building.code ? `${building.code} / ` : ''}${building.name || ''}` : '-';
+}
+
 function roomLabel(id?: number) {
   const room = rooms.value.find((item) => item.id === id);
   if (!room) {
     return id ? `房间ID ${id}` : '-';
   }
   return `${room.code || ''} / ${room.name || ''}`.trim();
+}
+
+function roomTypeText(value?: string) {
+  const type = String(value || '').toUpperCase();
+  return ['MDF', 'IDF', 'WIRING'].includes(type) ? '配线间' : type === 'NORMAL' ? '普通房间' : value || '-';
+}
+
+function combinedLocation(point: InfoPoint) {
+  return [point.buildingName, point.floorName, point.floorNo != null ? `${point.floorNo}F` : '', point.roomName, point.roomCode, roomTypeText(point.roomType)]
+    .filter(Boolean)
+    .join('｜') || '-';
+}
+
+function handleBuildingChange() {
+  form.floorId = undefined;
+  form.roomId = undefined;
+}
+
+function handleFloorChange() {
+  form.roomId = undefined;
 }
 
 function numericQuery(value: unknown) {
@@ -427,43 +489,44 @@ watch(roomId, () => {
         </el-input>
         <el-button :icon="Refresh" :loading="loading" @click="loadPoints">刷新</el-button>
         <el-button :icon="Download" @click="downloadTemplate">模板</el-button>
-        <el-upload :show-file-list="false" :http-request="importFile" accept=".xlsx">
+        <el-upload v-if="canOperate" :show-file-list="false" :http-request="importFile" accept=".xlsx,.xls">
           <el-button :icon="UploadFilled" :loading="importing">导入</el-button>
         </el-upload>
         <el-button :icon="Download" @click="exportPoints">导出</el-button>
-        <el-button type="primary" :icon="Plus" @click="openCreate">新增信息点</el-button>
+        <el-button v-if="canOperate" type="primary" :icon="Plus" @click="openCreate">新增信息点</el-button>
       </div>
     </div>
 
     <div class="point-list-header">
       <el-select v-model="selectedPointId" filterable clearable placeholder="选择信息点下载二维码" style="width: 320px">
-        <el-option v-for="point in points" :key="point.id" :label="`${point.code} · ${point.name}`" :value="point.id" />
+        <el-option v-for="point in points" :key="point.id" :label="point.code" :value="point.id" />
       </el-select>
       <el-button type="primary" plain :icon="Download" :disabled="!selectedPointId" @click="downloadQr">下载二维码</el-button>
     </div>
 
     <el-table v-loading="loading" :data="points" border stripe table-layout="fixed">
-      <el-table-column prop="code" label="编号" width="120" fixed />
-      <el-table-column prop="location" label="位置" min-width="160" />
-      <el-table-column prop="macAddress" label="MAC地址" min-width="150" />
-      <el-table-column prop="ipAddress" label="IP地址" min-width="130" />
-      <el-table-column prop="department" label="归属部门" width="120" />
+      <el-table-column prop="code" label="信息点ID" width="130" fixed />
+      <el-table-column prop="ipAddress" label="信息点IP" min-width="130" />
+      <el-table-column prop="macAddress" label="信息点MAC" min-width="150" />
+      <el-table-column prop="hostName" label="主机名称" min-width="140" />
+      <el-table-column prop="department" label="部门" width="120" />
       <el-table-column prop="personName" label="联系人" width="110" />
       <el-table-column prop="phone" label="电话" width="130" />
-      <el-table-column prop="importanceLevel" label="重要等级" width="100">
+      <el-table-column prop="serviceType" label="类型" width="100">
+        <template #default="{ row }">{{ row.serviceType === 'VOICE' ? '语音' : row.serviceType === 'DATA' ? '数据' : '-' }}</template>
+      </el-table-column>
+      <el-table-column prop="importanceLevel" label="重要程度" width="110">
         <template #default="{ row }">
-          <el-tag :type="row.importanceLevel === 'IMPORTANT' ? 'danger' : 'info'" size="small">
+          <el-tag v-if="row.importanceLevel" :type="row.importanceLevel === 'IMPORTANT' ? 'danger' : 'info'" size="small">
             {{ row.importanceLevel === 'IMPORTANT' ? '重要' : '普通' }}
           </el-tag>
+          <span v-else>-</span>
         </template>
       </el-table-column>
-      <el-table-column prop="serviceType" label="业务类型" width="100">
-        <template #default="{ row }">{{ row.serviceType === 'VOICE' ? '语音' : '数据' }}</template>
+      <el-table-column label="位置信息" min-width="360">
+        <template #default="{ row }">{{ combinedLocation(row) }}</template>
       </el-table-column>
-      <el-table-column label="楼层/房间" min-width="220">
-        <template #default="{ row }">{{ floorLabel(row.floorId) }} / {{ roomLabel(row.roomId) }}</template>
-      </el-table-column>
-      <el-table-column label="操作" width="170" fixed="right">
+      <el-table-column v-if="canOperate" label="操作" width="170" fixed="right">
         <template #default="{ row }">
           <el-button size="small" :icon="Edit" @click="openEdit(row)">编辑</el-button>
           <el-button size="small" type="danger" :icon="Delete" :loading="deletingId === row.id" @click="deletePoint(row)">删除</el-button>
@@ -488,32 +551,34 @@ watch(roomId, () => {
 
     <el-dialog v-model="dialogVisible" :title="dialogTitle" width="min(860px, calc(100vw - 32px))">
       <el-form label-width="110px" class="crud-form">
-        <el-form-item label="编号" required>
-          <el-input v-model="form.code" :disabled="Boolean(editingId)" placeholder="例如 IP-001" />
+        <el-form-item label="信息点ID" required>
+          <el-input v-model="form.code" placeholder="仅支持英文字母、数字和短横线，例如 IP-001" />
         </el-form-item>
-        <el-form-item label="MAC地址" required>
-          <el-input v-model="form.macAddress" :disabled="Boolean(editingId)" placeholder="例如 AA:BB:CC:DD:EE:FF" />
-        </el-form-item>
-        <el-form-item label="信息点名称">
-          <el-input v-model="form.name" placeholder="默认使用编号" />
-        </el-form-item>
-        <el-form-item label="位置">
-          <el-input v-model="form.location" placeholder="例如 一号楼/1F/101/东墙" />
-        </el-form-item>
-        <el-form-item label="所属楼层">
-          <el-select v-model="form.floorId" filterable clearable class="full-input">
-            <el-option v-for="floor in floors" :key="floor.id" :label="floorLabel(floor.id)" :value="floor.id" />
+        <el-form-item label="所属楼栋" required>
+          <el-select v-model="form.buildingId" filterable class="full-input" @change="handleBuildingChange">
+            <el-option v-for="building in buildings" :key="building.id" :label="buildingLabel(building.id)" :value="building.id" />
           </el-select>
         </el-form-item>
-        <el-form-item label="所属房间">
-          <el-select v-model="form.roomId" filterable clearable class="full-input">
-            <el-option v-for="room in rooms" :key="room.id" :label="roomLabel(room.id)" :value="room.id" />
+        <el-form-item label="所属楼层" required>
+          <el-select v-model="form.floorId" filterable class="full-input" :disabled="!form.buildingId" @change="handleFloorChange">
+            <el-option v-for="floor in availableFloors" :key="floor.id" :label="floorLabel(floor.id)" :value="floor.id" />
           </el-select>
         </el-form-item>
-        <el-form-item label="IP地址">
+        <el-form-item label="所属房间" required>
+          <el-select v-model="form.roomId" filterable class="full-input" :disabled="!form.floorId">
+            <el-option v-for="room in availableRooms" :key="room.id" :label="`${roomLabel(room.id)} · ${roomTypeText(room.roomType)}`" :value="room.id" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="信息点IP">
           <el-input v-model="form.ipAddress" />
         </el-form-item>
-        <el-form-item label="归属部门">
+        <el-form-item label="信息点MAC">
+          <el-input v-model="form.macAddress" placeholder="例如 AA:BB:CC:DD:EE:FF" />
+        </el-form-item>
+        <el-form-item label="主机名称">
+          <el-input v-model="form.hostName" />
+        </el-form-item>
+        <el-form-item label="部门">
           <el-input v-model="form.department" />
         </el-form-item>
         <el-form-item label="联系人">
@@ -522,14 +587,14 @@ watch(roomId, () => {
         <el-form-item label="电话">
           <el-input v-model="form.phone" />
         </el-form-item>
-        <el-form-item label="重要等级">
-          <el-select v-model="form.importanceLevel" class="full-input">
+        <el-form-item label="重要程度">
+          <el-select v-model="form.importanceLevel" clearable class="full-input" placeholder="可不选择">
             <el-option label="普通" value="NORMAL" />
             <el-option label="重要" value="IMPORTANT" />
           </el-select>
         </el-form-item>
-        <el-form-item label="业务类型">
-          <el-select v-model="form.serviceType" class="full-input">
+        <el-form-item label="类型">
+          <el-select v-model="form.serviceType" clearable class="full-input" placeholder="可不选择">
             <el-option label="数据" value="DATA" />
             <el-option label="语音" value="VOICE" />
           </el-select>
@@ -587,6 +652,7 @@ watch(roomId, () => {
       <template #footer>
         <el-button :disabled="committingImport" @click="importDialogVisible = false">取消</el-button>
         <el-button
+          v-if="canOperate"
           type="primary"
           :loading="committingImport"
           :disabled="!importPreview?.validCount || committingImport"
@@ -615,3 +681,4 @@ watch(roomId, () => {
   color: #991b1b;
 }
 </style>
+  buildings.value = buildingRecords;
