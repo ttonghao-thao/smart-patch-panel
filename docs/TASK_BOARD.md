@@ -60,6 +60,7 @@
 - `mvn test`（199 项通过）
 - `npm.cmd test`（10 个测试文件、61 项通过）
 - `npm.cmd run build`（通过；保留现有 Rollup PURE 注释和大包体积警告）
+- GitHub Actions [CI #30074512122](https://github.com/ttonghao-thao/thao/actions/runs/30074512122)（仓库治理、后端测试、前端测试与构建全部通过）
 - `mvn test`（全量通过）
 - `mvn -Dtest=InfoPointControllerTest,TemplateExcelImportServiceTest test`（11 项通过）
 - `npm test -- --run`（10 个测试文件、61 项通过）

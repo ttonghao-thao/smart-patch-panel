@@ -21,5 +21,5 @@
 - Windows 本地运行治理脚本通过，确认 32 个 Flyway 版本无重复。
 - 后端 `mvn test` 199 项通过。
 - 前端 `npm.cmd test` 61 项通过，`npm.cmd run build` 成功。
-- GitHub Actions 已配置治理、后端测试、前端测试和构建，推送后由 GitHub runner 首次执行。
+- [GitHub Actions 首次运行](https://github.com/ttonghao-thao/thao/actions/runs/30074512122)通过：仓库治理、后端测试、前端测试和构建全部成功。
 - 新参与者可从 README 在五分钟内找到功能现状、历史变化、决定、回归和提交流程。
