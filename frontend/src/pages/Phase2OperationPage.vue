@@ -57,10 +57,7 @@ async function downloadQr() {
 <template>
   <section class="page-block">
     <div class="page-toolbar">
-      <div>
-        <h2>批量导入导出</h2>
-        <p>模板下载、Excel/CSV 导入、报表导出和二维码批量下载</p>
-      </div>
+      <div aria-hidden="true"></div>
       <div class="toolbar-actions">
         <el-select v-model="moduleForm.module" class="map-select">
           <el-option v-for="item in modules" :key="item.value" :label="item.label" :value="item.value" />

@@ -80,10 +80,7 @@ onMounted(loadSwitches);
 <template>
   <section class="page-block switch-ops" v-loading="loading">
     <div class="page-toolbar">
-      <div>
-        <h2>交换机运维</h2>
-        <p>通过后端 SNMP 采集交换机端口、MAC 表，并支持端口 VCT 检测</p>
-      </div>
+      <div aria-hidden="true"></div>
       <div class="toolbar-actions">
         <el-input v-model="query.keyword" class="map-select" placeholder="搜索交换机编码 / 名称 / IP" clearable @keyup.enter="loadSwitches">
           <template #prefix>

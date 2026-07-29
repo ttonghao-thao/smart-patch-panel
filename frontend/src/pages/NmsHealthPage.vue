@@ -49,10 +49,7 @@ onMounted(loadHealth);
 <template>
   <section class="page-block nms-health" v-loading="loading">
     <div class="page-toolbar">
-      <div>
-        <h2>运维健康</h2>
-        <p>监控 MQTT、SNMP、关联分析、MAC 分析、VCT 和调度任务运行状态</p>
-      </div>
+      <div aria-hidden="true"></div>
       <div class="toolbar-actions">
         <el-button type="primary" :icon="Refresh" @click="loadHealth">刷新</el-button>
       </div>

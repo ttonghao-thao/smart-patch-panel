@@ -153,29 +153,33 @@ export const phase2ResourceConfigs: ResourceConfigMap = {
       columns: [
         { prop: 'broker_uri', label: 'Broker URI', width: 190 },
         { prop: 'client_id', label: '客户端 ID', width: 190 },
+        { prop: 'username', label: '用户', width: 120 },
+        { prop: 'password_configured', label: '密码', width: 90, options: [
+          { label: '已配置', value: true },
+          { label: '未配置', value: false }
+        ] },
         { prop: 'root_topic', label: '根 Topic', width: 120 },
         { prop: 'customer_id', label: '租户ID', width: 150 },
-        { prop: 'customer_type', label: '租户类型', width: 120, options: [
-          { label: '系统默认', value: 0 },
-          { label: '普通', value: 1 }
+        { prop: 'enabled', label: '是否启用', width: 100, type: 'boolean' },
+        { prop: 'mqtt_status', label: 'MQTT状态', width: 110, options: [
+          { label: '正常', value: 'NORMAL' },
+          { label: '异常', value: 'ABNORMAL' },
+          { label: '未测试', value: 'UNKNOWN' }
         ] },
-        { prop: 'enabled', label: '是否启用', width: 100, type: 'boolean' }
       ],
       fields: [
         { prop: 'client_id', label: '客户端 ID', required: true, readonly: true },
-        { prop: 'broker_uri', label: 'Broker URI', required: true, placeholder: '例如 tcp://mosquitto:1883' },
+        { prop: 'broker_uri', label: 'Broker URI', required: true, placeholder: '例如 mqtt://broker.example:1883 或 tcp://mosquitto:1883' },
+        { prop: 'username', label: '用户' },
+        { prop: 'password', label: '密码', type: 'password', placeholder: '编辑时留空表示保留当前密码' },
         { prop: 'root_topic', label: '根 Topic', required: true },
         { prop: 'customer_id', label: '租户ID', required: true, placeholder: '即 MQTT 规范中的 customer_id，例如 CUST_001' },
-        { prop: 'customer_type', label: '租户类型', type: 'select', required: true, options: [
-          { label: '系统默认', value: 0 },
-          { label: '普通', value: 1 }
-        ] },
         { prop: 'enabled', label: '是否启用', type: 'switch' }
       ],
       defaults: {
-        customer_type: 1,
         enabled: true
       },
+      operationWidth: 230,
       writeRoles: ['SUPER_ADMIN', 'ADMIN']
     },
   dtuBindings: {

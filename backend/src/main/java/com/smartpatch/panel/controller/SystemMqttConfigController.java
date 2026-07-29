@@ -1,6 +1,10 @@
 package com.smartpatch.panel.controller;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.smartpatch.panel.mqtt.MqttBrokerUri;
+import com.smartpatch.panel.mqtt.MqttClientConfigService;
+import com.smartpatch.panel.mqtt.MqttConfigChangedEvent;
+import com.smartpatch.panel.mqtt.MqttConnectivityTester;
 import com.smartpatch.panel.mqtt.MqttProperties;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
@@ -13,6 +17,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.http.HttpStatus;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.transaction.annotation.Transactional;
@@ -35,6 +40,9 @@ public class SystemMqttConfigController {
 
     private final JdbcTemplate jdbcTemplate;
     private final MqttProperties properties;
+    private final MqttClientConfigService configService;
+    private final MqttConnectivityTester connectivityTester;
+    private final ApplicationEventPublisher eventPublisher;
 
     @GetMapping
     public Map<String, Object> page(
@@ -69,10 +77,10 @@ public class SystemMqttConfigController {
     public Map<String, Object> defaults() {
         return Map.of(
             "client_id", required(properties.getClientId(), "环境变量中的客户端 ID 不能为空"),
-            "broker_uri", required(properties.getBrokerUri(), "环境变量中的 Broker URI 不能为空"),
+            "broker_uri", normalizeBrokerUri(properties.getBrokerUri()),
+            "username", nullable(properties.getUsername()) == null ? "" : nullable(properties.getUsername()),
             "root_topic", required(properties.getRootTopic(), "环境变量中的根 Topic 不能为空"),
             "customer_id", required(properties.getDefaultCustomerId(), "环境变量中的租户 ID 不能为空"),
-            "customer_type", 0,
             "enabled", properties.isEnabled()
         );
     }
@@ -82,31 +90,34 @@ public class SystemMqttConfigController {
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     public Map<String, Object> create(@Valid @RequestBody MqttConfigRequest request) {
         String clientId = required(properties.getClientId(), "环境变量中的客户端 ID 不能为空");
-        Values values = values(request);
+        Values values = values(request, true);
         assertUniqueClientId(clientId, null);
-        assertTenantRules(values.customerId(), values.customerType(), null);
+        assertUniqueCustomerId(values.customerId(), null);
         try {
-            return jdbcTemplate.queryForMap(
+            Long id = jdbcTemplate.queryForObject(
                 """
                     insert into mqtt_client_configs(
                         config_name, broker_uri, client_id, username, password, root_topic, customer_id,
                         customer_type, qos, keep_alive_seconds, clean_session, tls_enabled, enabled, status, remark
-                    ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, 60, true, false, ?, ?, ?)
-                    returning id, broker_uri, client_id, root_topic, customer_id, customer_type, enabled, created_at, updated_at
+                    ) values (?, ?, ?, ?, ?, ?, ?, 0, ?, 60, true, false, ?, ?, ?)
+                    returning id
                     """,
+                Long.class,
                 "MQTT-" + values.customerId(),
                 values.brokerUri(),
                 clientId,
-                nullable(properties.getUsername()),
-                nullable(properties.getPassword()),
+                values.username(),
+                values.password(),
                 values.rootTopic(),
                 values.customerId(),
-                values.customerType(),
                 properties.getQos(),
                 values.enabled(),
                 values.enabled() ? "ACTIVE" : "INACTIVE",
                 "通过系统配置页面维护；客户端 ID 来自环境变量且不可修改"
             );
+            Map<String, Object> created = requireConfig(id);
+            eventPublisher.publishEvent(new MqttConfigChangedEvent(id, "CREATE"));
+            return created;
         } catch (DataIntegrityViolationException ex) {
             throw integrityConflict(ex);
         }
@@ -117,20 +128,31 @@ public class SystemMqttConfigController {
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     public Map<String, Object> update(@PathVariable Long id, @Valid @RequestBody MqttConfigRequest request) {
         Map<String, Object> existing = requireConfig(id);
-        Values values = values(request);
-        assertTenantRules(values.customerId(), values.customerType(), id);
+        Values values = values(request, false);
+        assertUniqueCustomerId(values.customerId(), id);
         try {
             jdbcTemplate.update(
                 """
                     update mqtt_client_configs
-                    set broker_uri = ?, root_topic = ?, customer_id = ?, customer_type = ?,
-                        enabled = ?, status = ?, updated_at = now()
+                    set broker_uri = ?,
+                        username = ?,
+                        password = case when ? is null then password else ? end,
+                        root_topic = ?,
+                        customer_id = ?,
+                        enabled = ?,
+                        status = ?,
+                        connection_status = 'UNKNOWN',
+                        last_tested_at = null,
+                        last_test_message = null,
+                        updated_at = now()
                     where id = ?
                     """,
                 values.brokerUri(),
+                values.username(),
+                values.password(),
+                values.password(),
                 values.rootTopic(),
                 values.customerId(),
-                values.customerType(),
                 values.enabled(),
                 values.enabled() ? "ACTIVE" : "INACTIVE",
                 id
@@ -142,6 +164,7 @@ public class SystemMqttConfigController {
         if (!String.valueOf(existing.get("client_id")).equals(String.valueOf(updated.get("client_id")))) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "客户端 ID 不允许修改");
         }
+        eventPublisher.publishEvent(new MqttConfigChangedEvent(id, "UPDATE"));
         return updated;
     }
 
@@ -154,19 +177,48 @@ public class SystemMqttConfigController {
         if (deleted == 0) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "MQTT 客户端配置不存在");
         }
+        eventPublisher.publishEvent(new MqttConfigChangedEvent(id, "DELETE"));
         return Map.of("deleted", true, "id", id);
     }
 
-    private Values values(MqttConfigRequest request) {
-        int customerType = request.customerType() == null ? 1 : request.customerType();
-        if (customerType != 0 && customerType != 1) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "租户类型只能是系统默认或普通租户");
+    @PostMapping("/{id}/test")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
+    public Map<String, Object> testConnection(@PathVariable Long id) {
+        var config = configService.findById(id)
+            .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "MQTT 客户端配置不存在"));
+        MqttConnectivityTester.Result result = connectivityTester.test(config);
+        String mqttStatus = result.normal() ? "NORMAL" : "ABNORMAL";
+        jdbcTemplate.update(
+            """
+                update mqtt_client_configs
+                set connection_status = ?, last_tested_at = now(), last_test_message = ?, updated_at = now()
+                where id = ?
+                """,
+            mqttStatus,
+            result.message(),
+            id
+        );
+        return Map.of(
+            "id", id,
+            "mqtt_status", mqttStatus,
+            "message", result.message()
+        );
+    }
+
+    private Values values(MqttConfigRequest request, boolean creating) {
+        String username = request.username() == null
+            ? nullable(properties.getUsername())
+            : nullable(request.username());
+        String password = nullable(request.password());
+        if (creating && password == null) {
+            password = nullable(properties.getPassword());
         }
         return new Values(
-            required(request.brokerUri(), "Broker URI 不能为空"),
+            normalizeBrokerUri(request.brokerUri()),
+            username,
+            password,
             required(request.rootTopic(), "根 Topic 不能为空"),
             required(request.customerId(), "租户 ID 不能为空"),
-            customerType,
             Boolean.TRUE.equals(request.enabled())
         );
     }
@@ -180,20 +232,12 @@ public class SystemMqttConfigController {
         }
     }
 
-    private void assertTenantRules(String customerId, int customerType, Long excludedId) {
+    private void assertUniqueCustomerId(String customerId, Long excludedId) {
         Long customerCount = excludedId == null
             ? jdbcTemplate.queryForObject("select count(*) from mqtt_client_configs where customer_id = ?", Long.class, customerId)
             : jdbcTemplate.queryForObject("select count(*) from mqtt_client_configs where customer_id = ? and id <> ?", Long.class, customerId, excludedId);
         if (customerCount != null && customerCount > 0) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "租户 ID 已存在");
-        }
-        if (customerType == 0) {
-            Long defaultCount = excludedId == null
-                ? jdbcTemplate.queryForObject("select count(*) from mqtt_client_configs where customer_type = 0", Long.class)
-                : jdbcTemplate.queryForObject("select count(*) from mqtt_client_configs where customer_type = 0 and id <> ?", Long.class, excludedId);
-            if (defaultCount != null && defaultCount > 0) {
-                throw new ResponseStatusException(HttpStatus.CONFLICT, "系统默认租户只能配置一条");
-            }
         }
     }
 
@@ -206,7 +250,22 @@ public class SystemMqttConfigController {
     }
 
     private String selectColumns() {
-        return "select id, broker_uri, client_id, root_topic, customer_id, customer_type, enabled, created_at, updated_at from mqtt_client_configs";
+        return """
+            select id,
+                   broker_uri,
+                   client_id,
+                   username,
+                   case when password is null or password = '' then false else true end as password_configured,
+                   root_topic,
+                   customer_id,
+                   enabled,
+                   connection_status as mqtt_status,
+                   last_tested_at,
+                   last_test_message,
+                   created_at,
+                   updated_at
+            from mqtt_client_configs
+            """;
     }
 
     private String required(String value, String message) {
@@ -220,6 +279,14 @@ public class SystemMqttConfigController {
         return StringUtils.hasText(value) ? value.trim() : null;
     }
 
+    private String normalizeBrokerUri(String value) {
+        try {
+            return MqttBrokerUri.normalize(value);
+        } catch (IllegalArgumentException ex) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, ex.getMessage(), ex);
+        }
+    }
+
     private ResponseStatusException integrityConflict(DataIntegrityViolationException ex) {
         String message = String.valueOf(ex.getMostSpecificCause().getMessage()).toLowerCase(Locale.ROOT);
         if (message.contains("client_id")) {
@@ -231,15 +298,23 @@ public class SystemMqttConfigController {
         return new ResponseStatusException(HttpStatus.BAD_REQUEST, "MQTT 客户端配置不满足约束", ex);
     }
 
-    private record Values(String brokerUri, String rootTopic, String customerId, int customerType, boolean enabled) {
+    private record Values(
+        String brokerUri,
+        String username,
+        String password,
+        String rootTopic,
+        String customerId,
+        boolean enabled
+    ) {
     }
 
     public record MqttConfigRequest(
         @JsonProperty("client_id") String clientId,
         @JsonProperty("broker_uri") @NotBlank @Size(max = 255) String brokerUri,
+        @Size(max = 128) String username,
+        @Size(max = 255) String password,
         @JsonProperty("root_topic") @NotBlank @Size(max = 128) String rootTopic,
         @JsonProperty("customer_id") @NotBlank @Size(max = 64) String customerId,
-        @JsonProperty("customer_type") Integer customerType,
         Boolean enabled
     ) {
     }

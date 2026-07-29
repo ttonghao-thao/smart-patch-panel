@@ -113,10 +113,7 @@ onMounted(loadAll);
 <template>
   <section class="page-block nms-core" v-loading="loading">
     <div class="page-toolbar">
-      <div>
-        <h2>NMS 核心闭环</h2>
-        <p>汇总 DTU、RS-485 电子配线架、交换机端口和端口关联状态</p>
-      </div>
+      <div aria-hidden="true"></div>
       <div class="toolbar-actions">
         <el-button :icon="Share" @click="sendDiscover">DTU 发现</el-button>
         <el-button :icon="Setting" @click="sendConfig">广播配置</el-button>

@@ -479,10 +479,7 @@ watch(roomId, () => {
 <template>
   <section class="page-block">
     <div class="page-toolbar">
-      <div>
-        <h2>信息点管理</h2>
-        <p>{{ roomId ? `当前按房间过滤：${roomLabel(roomId)}` : '维护信息点资料、二维码和 Excel/CSV 导入数据' }}</p>
-      </div>
+      <div aria-hidden="true"></div>
       <div class="toolbar-actions">
         <el-input v-model="keyword" placeholder="编号 / MAC / IP / 部门 / 联系人" clearable class="table-search" @keyup.enter="loadPoints">
           <template #prefix><el-icon><Search /></el-icon></template>

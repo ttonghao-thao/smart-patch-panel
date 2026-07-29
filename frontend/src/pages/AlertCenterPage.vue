@@ -86,10 +86,7 @@ onUnmounted(() => socket?.close());
 <template>
   <section class="page-block">
     <div class="page-toolbar">
-      <div>
-        <h2>告警中心</h2>
-        <p>告警确认、忽略、处理、导出和实时推送</p>
-      </div>
+      <div aria-hidden="true"></div>
       <div class="toolbar-actions">
         <el-button :icon="Bell" @click="loadAlerts">刷新</el-button>
         <el-button :icon="Download" @click="downloadBlob('/alerts/export', 'alerts-export.csv')">导出</el-button>

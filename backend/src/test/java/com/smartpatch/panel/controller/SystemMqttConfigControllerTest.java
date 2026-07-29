@@ -5,9 +5,15 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import com.smartpatch.panel.mqtt.MqttClientConfigService;
+import com.smartpatch.panel.mqtt.MqttConnectivityTester;
 import com.smartpatch.panel.mqtt.MqttProperties;
+import com.smartpatch.panel.mqtt.MqttRuntimeConfig;
+import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import org.junit.jupiter.api.Test;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -18,23 +24,26 @@ class SystemMqttConfigControllerTest {
     @Test
     void defaultsComeFromMqttEnvironmentProperties() {
         MqttProperties properties = properties();
-        SystemMqttConfigController controller = new SystemMqttConfigController(mock(JdbcTemplate.class), properties);
+        properties.setBrokerUri("mqtt://mqtt.example:8581");
+        properties.setUsername("mqtt-user");
+        SystemMqttConfigController controller = controller(mock(JdbcTemplate.class), properties);
 
         Map<String, Object> defaults = controller.defaults();
 
         assertThat(defaults).containsEntry("client_id", "smart-patch-panel-test")
-            .containsEntry("broker_uri", "tcp://mqtt.example:1883")
+            .containsEntry("broker_uri", "tcp://mqtt.example:8581")
+            .containsEntry("username", "mqtt-user")
             .containsEntry("root_topic", "线架系统")
             .containsEntry("customer_id", "CUST_TEST")
-            .containsEntry("customer_type", 0)
             .containsEntry("enabled", true);
+        assertThat(defaults).doesNotContainKeys("customer_type", "password");
     }
 
     @Test
     void createUsesImmutableEnvironmentClientIdAndRejectsConflict() {
         JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
         MqttProperties properties = properties();
-        SystemMqttConfigController controller = new SystemMqttConfigController(jdbcTemplate, properties);
+        SystemMqttConfigController controller = controller(jdbcTemplate, properties);
         when(jdbcTemplate.queryForObject(
             "select count(*) from mqtt_client_configs where lower(client_id) = lower(?)",
             Long.class,
@@ -45,15 +54,52 @@ class SystemMqttConfigControllerTest {
             new SystemMqttConfigController.MqttConfigRequest(
                 "attempted-change",
                 "tcp://other:1883",
+                "mqtt-user",
+                "mqtt-password",
                 "root",
                 "CUST_002",
-                1,
                 true
             )
         ));
 
         assertThat(exception.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
         assertThat(exception.getReason()).isEqualTo("客户端 ID 已存在");
+    }
+
+    @Test
+    void testConnectionReturnsAndPersistsNormalStatus() {
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+        MqttClientConfigService configService = mock(MqttClientConfigService.class);
+        MqttConnectivityTester connectivityTester = mock(MqttConnectivityTester.class);
+        MqttRuntimeConfig runtimeConfig = new MqttRuntimeConfig(
+            true,
+            "tcp://mqtt.example:1883",
+            "smart-patch-panel-test",
+            "mqtt-user",
+            "mqtt-password",
+            "线架系统",
+            "CUST_TEST",
+            0,
+            List.of("CUST_TEST"),
+            1,
+            60,
+            true,
+            false
+        );
+        when(configService.findById(7L)).thenReturn(Optional.of(runtimeConfig));
+        when(connectivityTester.test(runtimeConfig)).thenReturn(new MqttConnectivityTester.Result(true, "MQTT 连接正常"));
+        SystemMqttConfigController controller = new SystemMqttConfigController(
+            jdbcTemplate,
+            properties(),
+            configService,
+            connectivityTester,
+            mock(ApplicationEventPublisher.class)
+        );
+
+        Map<String, Object> result = controller.testConnection(7L);
+
+        assertThat(result).containsEntry("mqtt_status", "NORMAL")
+            .containsEntry("message", "MQTT 连接正常");
     }
 
     @Test
@@ -67,6 +113,19 @@ class SystemMqttConfigControllerTest {
         assertThat(SystemMqttConfigController.class.getMethod(
             "delete", Long.class
         ).getAnnotation(PreAuthorize.class).value()).isEqualTo("hasAnyRole('SUPER_ADMIN','ADMIN')");
+        assertThat(SystemMqttConfigController.class.getMethod(
+            "testConnection", Long.class
+        ).getAnnotation(PreAuthorize.class).value()).isEqualTo("hasAnyRole('SUPER_ADMIN','ADMIN')");
+    }
+
+    private SystemMqttConfigController controller(JdbcTemplate jdbcTemplate, MqttProperties properties) {
+        return new SystemMqttConfigController(
+            jdbcTemplate,
+            properties,
+            mock(MqttClientConfigService.class),
+            mock(MqttConnectivityTester.class),
+            mock(ApplicationEventPublisher.class)
+        );
     }
 
     private MqttProperties properties() {

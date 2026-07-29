@@ -4,6 +4,7 @@
 
 | 功能域 | 当前说明 | 重点回归 |
 | --- | --- | --- |
+| 页面框架 | [二级菜单内容页框架](features/secondary-menu-page-layout.md) | 变更记录中的页面清单与自动化契约 |
 | 系统管理 | [系统管理](features/system-management.md) | [系统设备与 OTA](regression/system-device-and-ota.md) |
 | 楼栋资源 | [楼栋管理](features/building-management.md) | [楼栋与信息点](regression/building-information-point.md) |
 | 信息点 | [信息点管理](features/information-point-management.md) | [楼栋与信息点](regression/building-information-point.md) |

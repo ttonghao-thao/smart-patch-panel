@@ -38,10 +38,7 @@ onMounted(() => {
 <template>
   <section class="page-block">
     <div class="page-toolbar">
-      <div>
-        <h2>扫码巡检</h2>
-        <p>按二维码查询资产，巡检异常可转工单</p>
-      </div>
+      <div aria-hidden="true"></div>
       <div class="toolbar-actions">
         <el-input v-model="form.qrCode" class="map-select" />
         <el-button type="primary" :icon="Search" :loading="loading" @click="lookupQr">查询</el-button>

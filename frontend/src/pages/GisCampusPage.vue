@@ -312,10 +312,7 @@ onUnmounted(() => {
 <template>
   <section class="page-block" v-loading="loading">
     <div class="page-toolbar">
-      <div>
-        <h2>GIS 园区</h2>
-        <p>园区地图、楼栋标注、管井标注、光缆路径和跨楼栋链路展示</p>
-      </div>
+      <div aria-hidden="true"></div>
       <el-button :icon="Refresh" @click="loadGis">刷新</el-button>
     </div>
     <div class="gis-map-wrap">

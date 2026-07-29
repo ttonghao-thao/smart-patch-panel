@@ -40,10 +40,7 @@ onMounted(() => {
 <template>
   <section class="page-block">
     <div class="page-toolbar">
-      <div>
-        <h2>快速查询与地图定位</h2>
-        <p>按信息点编号、姓名、电话、部门、IP、MAC 查询并跳转地图</p>
-      </div>
+      <div aria-hidden="true"></div>
       <div class="toolbar-actions">
         <el-input v-model="keyword" placeholder="输入关键词" class="map-select" @keyup.enter="search" />
         <el-button type="primary" :icon="Search" :loading="loading" @click="search">查询</el-button>

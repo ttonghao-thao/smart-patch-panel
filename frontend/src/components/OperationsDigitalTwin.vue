@@ -4,7 +4,21 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { CSS2DObject, CSS2DRenderer } from 'three/examples/jsm/renderers/CSS2DRenderer.js';
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import type { DigitalTwinFloor, DigitalTwinRack, DigitalTwinSceneData } from '../types/operationsScreen';
-import { rackScenePositions, sceneSignature } from '../utils/digitalTwin';
+import { rackSceneDimensions, rackScenePositions, sceneSignature } from '../utils/digitalTwin';
+
+type SceneMode = 'building' | 'cutaway';
+
+interface FloorSceneEntry {
+  floor: DigitalTwinFloor;
+  group: THREE.Group;
+  slab: THREE.Mesh;
+}
+
+const BUILDING_WIDTH = 8.8;
+const BUILDING_DEPTH = 5.35;
+const FLOOR_HEIGHT = 1.42;
+const FLOOR_SLAB_HEIGHT = 0.13;
+const CUTAWAY_OFFSET = 1.55;
 
 const props = defineProps<{
   data: DigitalTwinSceneData;
@@ -22,6 +36,7 @@ const canvasHost = ref<HTMLElement>();
 const webglAvailable = ref(true);
 const hoveredFloor = ref<DigitalTwinFloor>();
 const hoveredRack = ref<DigitalTwinRack>();
+const sceneMode = ref<SceneMode>('building');
 const signature = computed(() => sceneSignature(props.data));
 
 let mounted = false;
@@ -33,19 +48,33 @@ let controls: OrbitControls | undefined;
 let animationId = 0;
 let resizeObserver: ResizeObserver | undefined;
 let interactiveObjects: THREE.Object3D[] = [];
-let floorMeshes: THREE.Mesh[] = [];
+let floorEntries: FloorSceneEntry[] = [];
 let alertMeshes: THREE.Mesh[] = [];
-let flowMaterials: THREE.LineBasicMaterial[] = [];
-let pedestalRings: THREE.Mesh[] = [];
 let hoveredObject: THREE.Object3D | undefined;
 
 watch(signature, async () => {
   if (!mounted) return;
+  sceneMode.value = 'building';
   await nextTick();
   renderDigitalTwin();
 });
 
-watch(() => props.selectedFloorId, updateHighlights);
+watch(() => props.selectedFloorId, () => {
+  updateFloorTargets();
+  updateHighlights();
+});
+
+function floorLabel(floor: DigitalTwinFloor) {
+  if (floor.name) return floor.name;
+  if (Number(floor.floor_no) < 0) return `B${Math.abs(Number(floor.floor_no))}`;
+  return `${floor.floor_no}F`;
+}
+
+function floorState(floor: DigitalTwinFloor) {
+  if (Number(floor.alert_count || 0) > 0) return 'alert';
+  if (Number(floor.dtu_total || 0) > Number(floor.dtu_online || 0)) return 'offline';
+  return 'normal';
+}
 
 function renderDigitalTwin() {
   const host = canvasHost.value;
@@ -62,17 +91,14 @@ function renderDigitalTwin() {
   try {
     webglAvailable.value = true;
     scene = new THREE.Scene();
-    camera = new THREE.PerspectiveCamera(38, Math.max(host.clientWidth, 1) / Math.max(host.clientHeight, 1), 0.1, 120);
-    const floorCount = Math.max(props.data.floors.length, 1);
-    camera.position.set(10.5, Math.max(7, floorCount * 1.25 + 3), 13.5);
-    camera.lookAt(0, Math.max(0, (floorCount - 1) * 0.38), 0);
+    camera = new THREE.PerspectiveCamera(36, Math.max(host.clientWidth, 1) / Math.max(host.clientHeight, 1), 0.1, 120);
 
     renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     renderer.setSize(Math.max(host.clientWidth, 1), Math.max(host.clientHeight, 1));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.15;
+    renderer.toneMappingExposure = 1.08;
     renderer.domElement.className = 'digital-twin-canvas';
     host.appendChild(renderer.domElement);
 
@@ -88,19 +114,19 @@ function renderDigitalTwin() {
     controls.enableDamping = true;
     controls.dampingFactor = 0.055;
     controls.enablePan = false;
-    controls.minDistance = 9;
-    controls.maxDistance = 26;
-    controls.minPolarAngle = Math.PI * 0.19;
-    controls.maxPolarAngle = Math.PI * 0.49;
+    controls.minDistance = 8;
+    controls.maxDistance = 28;
+    controls.minPolarAngle = Math.PI * 0.18;
+    controls.maxPolarAngle = Math.PI * 0.48;
     controls.autoRotate = true;
-    controls.autoRotateSpeed = 0.28;
-    controls.target.set(0, Math.max(0, (floorCount - 1) * 0.38), 0);
+    controls.autoRotateSpeed = 0.22;
 
     addLighting();
     addBackdrop();
-    addPedestal(floorCount);
     addBuilding(props.data.floors);
+    resetCamera();
     bindPointerEvents();
+    updateFloorTargets();
     updateHighlights();
 
     resizeObserver = new ResizeObserver(handleResize);
@@ -115,193 +141,330 @@ function renderDigitalTwin() {
 
 function addLighting() {
   if (!scene) return;
-  scene.add(new THREE.HemisphereLight(0x9adfff, 0x020617, 2.25));
-  const key = new THREE.DirectionalLight(0x7dd3fc, 2.4);
-  key.position.set(7, 13, 9);
+  scene.add(new THREE.HemisphereLight(0xa5e5ff, 0x020817, 2.1));
+  const key = new THREE.DirectionalLight(0xb7e8ff, 2.65);
+  key.position.set(7, 13, 10);
   scene.add(key);
-  const rim = new THREE.PointLight(0x2563eb, 34, 28, 2);
-  rim.position.set(-6, 7, -4);
+  const rim = new THREE.PointLight(0x168cff, 30, 26, 2);
+  rim.position.set(-6, 6, -5);
   scene.add(rim);
-  const warm = new THREE.PointLight(0xf59e0b, 8, 12, 2);
-  warm.position.set(3, 2, 5);
-  scene.add(warm);
+  const inner = new THREE.PointLight(0x22d3ee, 14, 16, 2);
+  inner.position.set(1, 2, 3);
+  scene.add(inner);
 }
 
 function addBackdrop() {
   if (!scene) return;
-  const grid = new THREE.GridHelper(32, 32, 0x0ea5e9, 0x12325a);
+  const grid = new THREE.GridHelper(34, 34, 0x0e8fd2, 0x12325a);
   const materials = Array.isArray(grid.material) ? grid.material : [grid.material];
   materials.forEach((material) => {
     material.transparent = true;
-    material.opacity = 0.2;
+    material.opacity = 0.17;
   });
-  grid.position.y = -2.25;
+  grid.position.y = buildingBottom(props.data.floors.length) - 0.26;
   scene.add(grid);
-
-  const points = new Float32Array(180 * 3);
-  for (let i = 0; i < 180; i += 1) {
-    points[i * 3] = (Math.random() - 0.5) * 26;
-    points[i * 3 + 1] = Math.random() * 14 - 1;
-    points[i * 3 + 2] = (Math.random() - 0.5) * 20;
-  }
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.BufferAttribute(points, 3));
-  scene.add(new THREE.Points(geometry, new THREE.PointsMaterial({ color: 0x38bdf8, size: 0.035, transparent: true, opacity: 0.55 })));
-}
-
-function addPedestal(floorCount: number) {
-  if (!scene) return;
-  const currentScene = scene;
-  const bottom = -((floorCount - 1) * 1.5) / 2 - 1.35;
-  [3.25, 3.75, 4.45].forEach((radius, index) => {
-    const material = new THREE.MeshBasicMaterial({
-      color: index === 1 ? 0x22d3ee : 0x2563eb,
-      transparent: true,
-      opacity: 0.52 - index * 0.08,
-      blending: THREE.AdditiveBlending
-    });
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(radius, 0.035 + index * 0.012, 8, 120), material);
-    ring.rotation.x = Math.PI / 2;
-    ring.position.y = bottom;
-    currentScene.add(ring);
-    pedestalRings.push(ring);
-  });
-  const disc = new THREE.Mesh(
-    new THREE.CylinderGeometry(3.15, 3.55, 0.08, 80, 1, true),
-    new THREE.MeshBasicMaterial({ color: 0x0284c7, transparent: true, opacity: 0.18, side: THREE.DoubleSide })
-  );
-  disc.position.y = bottom;
-  currentScene.add(disc);
 }
 
 function addBuilding(floors: DigitalTwinFloor[]) {
-  if (!scene) return;
-  const resolvedFloors = floors.length ? floors : [];
-  const floorGap = 1.5;
-  const totalHeight = Math.max(1.25, (Math.max(resolvedFloors.length, 1) - 1) * floorGap + 1.25);
+  if (!scene || !floors.length) return;
+  const bottom = buildingBottom(floors.length);
+  const top = buildingTop(floors.length);
+  addBuildingBase(bottom);
+  addStructureFrame(bottom, top);
 
-  resolvedFloors.forEach((floor, index) => {
-    const y = ((resolvedFloors.length - 1) / 2 - index) * floorGap;
-    const floorMaterial = new THREE.MeshStandardMaterial({
-      color: Number(floor.alert_count || 0) > 0 ? 0x164e63 : 0x075985,
-      emissive: 0x0369a1,
+  floors.forEach((floor, index) => {
+    const baseY = floorBaseY(index, floors.length);
+    const group = new THREE.Group();
+    group.userData = { kind: 'floor-group', floor };
+    scene!.add(group);
+
+    const floorColor = floorState(floor) === 'alert' ? 0x0c5a78 : 0x075b89;
+    const slabMaterial = new THREE.MeshStandardMaterial({
+      color: floorColor,
+      emissive: 0x0479b4,
       emissiveIntensity: 0.28,
-      metalness: 0.35,
-      roughness: 0.42,
+      metalness: 0.42,
+      roughness: 0.36,
       transparent: true,
-      opacity: 0.58
+      opacity: 0.82
     });
-    const slab = new THREE.Mesh(new THREE.BoxGeometry(7.8, 0.16, 4.25), floorMaterial);
-    slab.position.y = y;
-    slab.userData = { kind: 'floor', floor, baseOpacity: 0.58 };
-    scene!.add(slab);
-    floorMeshes.push(slab);
+    const slab = new THREE.Mesh(new THREE.BoxGeometry(BUILDING_WIDTH, FLOOR_SLAB_HEIGHT, BUILDING_DEPTH), slabMaterial);
+    slab.position.y = baseY;
+    slab.userData = { kind: 'floor', floor, baseOpacity: 0.82 };
+    group.add(slab);
     interactiveObjects.push(slab);
 
-    const edge = new THREE.LineSegments(
-      new THREE.EdgesGeometry(new THREE.BoxGeometry(7.8, 1.18, 4.25)),
-      new THREE.LineBasicMaterial({ color: Number(floor.alert_count || 0) > 0 ? 0xf59e0b : 0x38bdf8, transparent: true, opacity: 0.65 })
-    );
-    edge.position.y = y + 0.55;
-    scene!.add(edge);
-
-    addFloorWalls(y);
-    addFloorLabel(floor, y);
-    addRacks(floor, y);
+    addFloorEdges(group, floor, baseY);
+    addFloorWalls(group, baseY);
+    addFloorLabel(group, floor, baseY);
+    addRacks(group, floor, baseY);
+    floorEntries.push({ floor, group, slab });
   });
 
-  const buildingFrame = new THREE.LineSegments(
-    new THREE.EdgesGeometry(new THREE.BoxGeometry(8.25, totalHeight, 4.7)),
-    new THREE.LineBasicMaterial({ color: 0x60a5fa, transparent: true, opacity: 0.32 })
-  );
-  buildingFrame.position.y = 0.5;
-  scene.add(buildingFrame);
-
-  const spineMaterial = new THREE.LineBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.78 });
-  const spine = new THREE.Line(
-    new THREE.BufferGeometry().setFromPoints([
-      new THREE.Vector3(0, -totalHeight / 2, 0),
-      new THREE.Vector3(0, totalHeight / 2 + 1.2, 0)
-    ]),
-    spineMaterial
-  );
-  scene.add(spine);
-  flowMaterials.push(spineMaterial);
+  addRoof(top);
 }
 
-function addFloorWalls(y: number) {
+function addBuildingBase(bottom: number) {
   if (!scene) return;
-  const material = new THREE.MeshPhysicalMaterial({
-    color: 0x0c4a6e,
+  const plinth = new THREE.Mesh(
+    new THREE.BoxGeometry(BUILDING_WIDTH + 1.05, 0.23, BUILDING_DEPTH + 0.9),
+    new THREE.MeshStandardMaterial({
+      color: 0x052b4b,
+      emissive: 0x0369a1,
+      emissiveIntensity: 0.24,
+      metalness: 0.7,
+      roughness: 0.33
+    })
+  );
+  plinth.position.y = bottom - 0.14;
+  scene.add(plinth);
+
+  const inset = new THREE.LineSegments(
+    new THREE.EdgesGeometry(new THREE.BoxGeometry(BUILDING_WIDTH + 0.66, 0.27, BUILDING_DEPTH + 0.55)),
+    new THREE.LineBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.58 })
+  );
+  inset.position.y = bottom - 0.1;
+  scene.add(inset);
+}
+
+function addStructureFrame(bottom: number, top: number) {
+  if (!scene) return;
+  const height = top - bottom;
+  const columnGeometry = new THREE.BoxGeometry(0.13, height, 0.13);
+  const columnMaterial = new THREE.MeshStandardMaterial({
+    color: 0x1b83b5,
+    emissive: 0x0ea5e9,
+    emissiveIntensity: 0.35,
+    metalness: 0.72,
+    roughness: 0.25
+  });
+  [
+    [-BUILDING_WIDTH / 2, -BUILDING_DEPTH / 2],
+    [BUILDING_WIDTH / 2, -BUILDING_DEPTH / 2],
+    [-BUILDING_WIDTH / 2, BUILDING_DEPTH / 2],
+    [BUILDING_WIDTH / 2, BUILDING_DEPTH / 2]
+  ].forEach(([x, z]) => {
+    const column = new THREE.Mesh(columnGeometry, columnMaterial.clone());
+    column.position.set(x, bottom + height / 2, z);
+    scene!.add(column);
+  });
+
+  const facadeMaterial = new THREE.MeshPhysicalMaterial({
+    color: 0x0b5c85,
     transparent: true,
-    opacity: 0.105,
+    opacity: 0.075,
     roughness: 0.2,
     metalness: 0.05,
     side: THREE.DoubleSide,
     depthWrite: false
   });
+  const back = new THREE.Mesh(new THREE.PlaneGeometry(BUILDING_WIDTH, height), facadeMaterial);
+  back.position.set(0, bottom + height / 2, -BUILDING_DEPTH / 2);
+  scene.add(back);
+  const left = new THREE.Mesh(new THREE.PlaneGeometry(BUILDING_DEPTH, height), facadeMaterial.clone());
+  left.rotation.y = Math.PI / 2;
+  left.position.set(-BUILDING_WIDTH / 2, bottom + height / 2, 0);
+  scene.add(left);
+}
+
+function addRoof(top: number) {
+  if (!scene) return;
+  const roof = new THREE.Mesh(
+    new THREE.BoxGeometry(BUILDING_WIDTH + 0.18, 0.16, BUILDING_DEPTH + 0.18),
+    new THREE.MeshStandardMaterial({
+      color: 0x0a4167,
+      emissive: 0x0284c7,
+      emissiveIntensity: 0.28,
+      metalness: 0.55,
+      roughness: 0.3,
+      transparent: true,
+      opacity: 0.82
+    })
+  );
+  roof.position.y = top;
+  scene.add(roof);
+  const roofEdge = new THREE.LineSegments(
+    new THREE.EdgesGeometry(new THREE.BoxGeometry(BUILDING_WIDTH + 0.2, 0.18, BUILDING_DEPTH + 0.2)),
+    new THREE.LineBasicMaterial({ color: 0x67e8f9, transparent: true, opacity: 0.68 })
+  );
+  roofEdge.position.y = top;
+  scene.add(roofEdge);
+}
+
+function addFloorEdges(group: THREE.Group, floor: DigitalTwinFloor, baseY: number) {
+  const state = floorState(floor);
+  const color = state === 'alert' ? 0xfb7185 : state === 'offline' ? 0xfbbf24 : 0x38bdf8;
+  const edge = new THREE.LineSegments(
+    new THREE.EdgesGeometry(new THREE.BoxGeometry(BUILDING_WIDTH, FLOOR_HEIGHT - 0.12, BUILDING_DEPTH)),
+    new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.53 })
+  );
+  edge.position.y = baseY + (FLOOR_HEIGHT - 0.12) / 2;
+  group.add(edge);
+}
+
+function addFloorWalls(group: THREE.Group, baseY: number) {
+  const material = new THREE.MeshPhysicalMaterial({
+    color: 0x0c5b83,
+    transparent: true,
+    opacity: 0.095,
+    roughness: 0.18,
+    metalness: 0.04,
+    side: THREE.DoubleSide,
+    depthWrite: false
+  });
+  const wallHeight = FLOOR_HEIGHT - 0.2;
   const walls = [
-    { geometry: new THREE.BoxGeometry(7.75, 1.08, 0.025), position: [0, y + 0.56, -2.08] },
-    { geometry: new THREE.BoxGeometry(0.025, 1.08, 4.12), position: [-3.86, y + 0.56, 0] },
-    { geometry: new THREE.BoxGeometry(0.025, 1.08, 4.12), position: [3.86, y + 0.56, 0] }
+    { geometry: new THREE.PlaneGeometry(BUILDING_WIDTH - 0.14, wallHeight), position: [0, baseY + wallHeight / 2, -BUILDING_DEPTH / 2 + 0.04], rotationY: 0 },
+    { geometry: new THREE.PlaneGeometry(BUILDING_DEPTH - 0.14, wallHeight), position: [-BUILDING_WIDTH / 2 + 0.04, baseY + wallHeight / 2, 0], rotationY: Math.PI / 2 },
+    { geometry: new THREE.PlaneGeometry(BUILDING_DEPTH - 0.14, wallHeight), position: [BUILDING_WIDTH / 2 - 0.04, baseY + wallHeight / 2, 0], rotationY: Math.PI / 2 }
   ];
   walls.forEach((wall) => {
     const mesh = new THREE.Mesh(wall.geometry, material.clone());
     mesh.position.set(wall.position[0], wall.position[1], wall.position[2]);
-    scene!.add(mesh);
+    mesh.rotation.y = wall.rotationY;
+    group.add(mesh);
   });
 }
 
-function addFloorLabel(floor: DigitalTwinFloor, y: number) {
-  if (!scene) return;
+function addFloorLabel(group: THREE.Group, floor: DigitalTwinFloor, baseY: number) {
   const element = document.createElement('div');
   element.className = 'twin-floor-label';
-  element.innerHTML = `<strong>${escapeText(floor.name || `${floor.floor_no}F`)}</strong><span>机柜 ${Number(floor.rack_count || 0)} · 设备 ${Number(floor.device_count || 0)}</span>`;
+  const title = document.createElement('strong');
+  title.textContent = floorLabel(floor);
+  const detail = document.createElement('span');
+  detail.textContent = `机柜 ${Number(floor.rack_count || 0)} · 设备 ${Number(floor.device_count || 0)}`;
+  element.append(title, detail);
   const label = new CSS2DObject(element);
-  label.position.set(-4.45, y + 0.45, 0);
-  scene.add(label);
+  label.position.set(-BUILDING_WIDTH / 2 - 0.32, baseY + 0.72, BUILDING_DEPTH / 2 - 0.25);
+  group.add(label);
 }
 
-function addRacks(floor: DigitalTwinFloor, y: number) {
-  if (!scene) return;
+function addRacks(group: THREE.Group, floor: DigitalTwinFloor, baseY: number) {
   const positions = rackScenePositions(floor.racks || []);
   floor.racks.forEach((rack, index) => {
     const alert = Number(rack.alert_count || 0) > 0;
     const offline = Number(rack.dtu_total || 0) > Number(rack.dtu_online || 0);
-    const color = alert ? 0xf97316 : offline ? 0xf59e0b : 0x22d3ee;
-    const material = new THREE.MeshStandardMaterial({
-      color,
-      emissive: color,
-      emissiveIntensity: alert ? 0.75 : 0.32,
-      metalness: 0.72,
+    const statusColor = alert ? 0xfb7185 : offline ? 0xfbbf24 : 0x22d3ee;
+    const dimensions = rackSceneDimensions(rack, FLOOR_HEIGHT);
+    const rackGroup = new THREE.Group();
+    const position = positions[index];
+    rackGroup.position.set(position.x, baseY + FLOOR_SLAB_HEIGHT / 2, position.z);
+    rackGroup.rotation.y = Number(rack.rotation_y || 0);
+    group.add(rackGroup);
+
+    const bodyMaterial = new THREE.MeshStandardMaterial({
+      color: 0x102b3c,
+      emissive: statusColor,
+      emissiveIntensity: alert ? 0.24 : 0.11,
+      metalness: 0.76,
       roughness: 0.27
     });
-    const position = positions[index];
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.72, 0.5), material);
-    mesh.position.set(position.x, y + 0.45, position.z);
-    mesh.rotation.y = Number(rack.rotation_y || 0);
-    mesh.userData = { kind: 'rack', rack, alert, baseScale: 1 };
-    scene!.add(mesh);
-    interactiveObjects.push(mesh);
-    if (alert) alertMeshes.push(mesh);
+    const body = new THREE.Mesh(new THREE.BoxGeometry(dimensions.width, dimensions.height, dimensions.depth), bodyMaterial);
+    body.position.y = dimensions.height / 2;
+    body.userData = { kind: 'rack', rack, floor, alert };
+    rackGroup.add(body);
+    interactiveObjects.push(body);
+    if (alert) alertMeshes.push(body);
 
-    const front = new THREE.LineSegments(
-      new THREE.EdgesGeometry(new THREE.BoxGeometry(0.43, 0.73, 0.51)),
-      new THREE.LineBasicMaterial({ color: 0xe0f2fe, transparent: true, opacity: 0.7 })
+    const outline = new THREE.LineSegments(
+      new THREE.EdgesGeometry(new THREE.BoxGeometry(dimensions.width + 0.01, dimensions.height + 0.01, dimensions.depth + 0.01)),
+      new THREE.LineBasicMaterial({ color: 0x8edfff, transparent: true, opacity: 0.72 })
     );
-    mesh.add(front);
+    body.add(outline);
 
-    const branchMaterial = new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.48 });
-    const branch = new THREE.Line(
-      new THREE.BufferGeometry().setFromPoints([
-        new THREE.Vector3(0, y + 0.82, 0),
-        new THREE.Vector3(position.x, y + 0.82, position.z)
-      ]),
-      branchMaterial
+    const door = new THREE.Mesh(
+      new THREE.PlaneGeometry(dimensions.width * 0.78, dimensions.height * 0.86),
+      new THREE.MeshBasicMaterial({ color: 0x07131d, transparent: true, opacity: 0.82 })
     );
-    scene!.add(branch);
-    flowMaterials.push(branchMaterial);
+    door.position.set(0, 0, dimensions.depth / 2 + 0.006);
+    body.add(door);
+
+    const railMaterial = new THREE.LineBasicMaterial({ color: 0x52758b, transparent: true, opacity: 0.76 });
+    for (let rail = 1; rail <= 4; rail += 1) {
+      const railLine = new THREE.Line(
+        new THREE.BufferGeometry().setFromPoints([
+          new THREE.Vector3(-dimensions.width * 0.34, -dimensions.height * 0.5 + dimensions.height * rail / 5, dimensions.depth / 2 + 0.012),
+          new THREE.Vector3(dimensions.width * 0.34, -dimensions.height * 0.5 + dimensions.height * rail / 5, dimensions.depth / 2 + 0.012)
+        ]),
+        railMaterial.clone()
+      );
+      body.add(railLine);
+    }
+
+    const statusLight = new THREE.Mesh(
+      new THREE.SphereGeometry(Math.max(0.018, dimensions.width * 0.055), 10, 8),
+      new THREE.MeshBasicMaterial({ color: statusColor })
+    );
+    statusLight.position.set(dimensions.width * 0.33, dimensions.height * 0.38, dimensions.depth / 2 + 0.025);
+    body.add(statusLight);
   });
+}
+
+function setSceneMode(mode: SceneMode) {
+  sceneMode.value = mode;
+  if (mode === 'cutaway' && !props.selectedFloorId && props.data.floors[0]) {
+    emit('floorSelect', props.data.floors[0]);
+  }
+  updateFloorTargets();
+  updateHighlights();
+}
+
+function selectFloorFromNavigator(floor: DigitalTwinFloor) {
+  sceneMode.value = 'cutaway';
+  emit('floorSelect', floor);
+  updateFloorTargets(Number(floor.id));
+  updateHighlights(Number(floor.id));
+}
+
+function resetScene() {
+  sceneMode.value = 'building';
+  updateFloorTargets();
+  updateHighlights();
+  resetCamera();
+}
+
+function updateFloorTargets(selectedId = props.selectedFloorId) {
+  floorEntries.forEach((entry) => {
+    const active = Number(entry.floor.id) === Number(selectedId);
+    entry.group.userData.targetX = sceneMode.value === 'cutaway' && active ? CUTAWAY_OFFSET : 0;
+  });
+}
+
+function updateHighlights(selectedId = props.selectedFloorId) {
+  floorEntries.forEach((entry) => {
+    const material = entry.slab.material as THREE.MeshStandardMaterial;
+    const active = Number(entry.floor.id) === Number(selectedId);
+    const hovered = Number(entry.floor.id) === Number(hoveredFloor.value?.id);
+    const dimmed = sceneMode.value === 'cutaway' && !active;
+    material.opacity = dimmed ? 0.34 : active || hovered ? 0.96 : Number(entry.slab.userData.baseOpacity || 0.82);
+    material.emissiveIntensity = active || hovered ? 0.66 : dimmed ? 0.12 : 0.28;
+    entry.group.traverse((object) => {
+      if (object !== entry.slab && object instanceof THREE.Mesh && object.material instanceof THREE.Material) {
+        object.visible = !dimmed || object.userData.kind !== 'rack';
+      }
+    });
+  });
+}
+
+function resetCamera() {
+  if (!camera || !controls) return;
+  const floorCount = Math.max(props.data.floors.length, 1);
+  const sceneHeight = Math.max(FLOOR_HEIGHT * floorCount, 2.2);
+  const targetY = buildingBottom(floorCount) + sceneHeight * 0.52;
+  const target = new THREE.Vector3(0.1, targetY, 0);
+  const buildingRadius = Math.sqrt(
+    (BUILDING_WIDTH / 2) ** 2
+    + (BUILDING_DEPTH / 2) ** 2
+    + ((FLOOR_HEIGHT * floorCount + 0.45) / 2) ** 2
+  );
+  const fitDistance = buildingRadius / Math.sin(THREE.MathUtils.degToRad(camera.fov / 2)) * 1.04;
+  const distance = floorCount <= 2 ? 14 : Math.max(14, fitDistance);
+  const viewDirection = new THREE.Vector3(0.53, 0.42, 0.73).normalize();
+  const position = target.clone().add(viewDirection.multiplyScalar(distance));
+  camera.position.copy(position);
+  controls.target.copy(target);
+  camera.lookAt(target);
+  controls.update();
 }
 
 function bindPointerEvents() {
@@ -318,7 +481,7 @@ function onPointerMove(event: PointerEvent) {
   if (object === hoveredObject) return;
   hoveredObject = object;
   hoveredRack.value = object?.userData.kind === 'rack' ? object.userData.rack : undefined;
-  hoveredFloor.value = object?.userData.kind === 'floor' ? object.userData.floor : undefined;
+  hoveredFloor.value = object?.userData.floor;
   if (renderer) renderer.domElement.style.cursor = object ? 'pointer' : 'grab';
   updateHighlights();
 }
@@ -333,8 +496,17 @@ function clearHover() {
 
 function onPointerClick(event: MouseEvent) {
   const object = hitObject(event);
-  if (object?.userData.kind === 'rack') emit('rackSelect', object.userData.rack);
-  if (object?.userData.kind === 'floor') emit('floorSelect', object.userData.floor);
+  const floor = object?.userData.floor as DigitalTwinFloor | undefined;
+  if (object?.userData.kind === 'rack') {
+    if (floor) emit('floorSelect', floor);
+    emit('rackSelect', object.userData.rack);
+    return;
+  }
+  if (object?.userData.kind === 'floor' && floor) {
+    sceneMode.value = 'cutaway';
+    emit('floorSelect', floor);
+    updateFloorTargets(Number(floor.id));
+  }
 }
 
 function onPointerDoubleClick(event: MouseEvent) {
@@ -354,33 +526,18 @@ function hitObject(event: MouseEvent | PointerEvent) {
   return raycaster.intersectObjects(interactiveObjects, false)[0]?.object;
 }
 
-function updateHighlights() {
-  floorMeshes.forEach((mesh) => {
-    const material = mesh.material as THREE.MeshStandardMaterial;
-    const floor = mesh.userData.floor as DigitalTwinFloor;
-    const active = floor.id === props.selectedFloorId || floor.id === hoveredFloor.value?.id;
-    material.opacity = active ? 0.86 : Number(mesh.userData.baseOpacity || 0.58);
-    material.emissiveIntensity = active ? 0.75 : 0.28;
-  });
-}
-
 function animate() {
   animationId = requestAnimationFrame(animate);
   if (document.hidden || !renderer || !scene || !camera) return;
   const elapsed = performance.now() / 1000;
+  floorEntries.forEach((entry) => {
+    entry.group.position.x = THREE.MathUtils.lerp(entry.group.position.x, Number(entry.group.userData.targetX || 0), 0.08);
+  });
   alertMeshes.forEach((mesh, index) => {
-    const pulse = 1 + Math.sin(elapsed * 4.2 + index) * 0.08;
-    mesh.scale.setScalar(pulse);
-    (mesh.material as THREE.MeshStandardMaterial).emissiveIntensity = 0.7 + Math.sin(elapsed * 5 + index) * 0.25;
-  });
-  flowMaterials.forEach((material, index) => {
-    material.opacity = 0.38 + (Math.sin(elapsed * 2 + index * 0.7) + 1) * 0.18;
-  });
-  pedestalRings.forEach((ring, index) => {
-    ring.rotation.z += (index % 2 === 0 ? 1 : -1) * (0.0009 + index * 0.00035);
+    (mesh.material as THREE.MeshStandardMaterial).emissiveIntensity = 0.22 + (Math.sin(elapsed * 4.4 + index) + 1) * 0.17;
   });
   if (controls) {
-    controls.autoRotate = !hoveredObject;
+    controls.autoRotate = sceneMode.value === 'building' && !hoveredObject;
     controls.update();
   }
   renderer.render(scene, camera);
@@ -434,10 +591,8 @@ function disposeScene() {
   scene = undefined;
   camera = undefined;
   interactiveObjects = [];
-  floorMeshes = [];
+  floorEntries = [];
   alertMeshes = [];
-  flowMaterials = [];
-  pedestalRings = [];
   hoveredObject = undefined;
 }
 
@@ -450,14 +605,16 @@ function supportsWebgl() {
   }
 }
 
-function escapeText(value: string) {
-  return value.replace(/[&<>'"]/g, (character) => ({
-    '&': '&amp;',
-    '<': '&lt;',
-    '>': '&gt;',
-    "'": '&#39;',
-    '"': '&quot;'
-  })[character] || character);
+function buildingBottom(floorCount: number) {
+  return -Math.max(floorCount, 1) * FLOOR_HEIGHT / 2;
+}
+
+function buildingTop(floorCount: number) {
+  return buildingBottom(floorCount) + Math.max(floorCount, 1) * FLOOR_HEIGHT + 0.08;
+}
+
+function floorBaseY(index: number, floorCount: number) {
+  return buildingBottom(floorCount) + (floorCount - 1 - index) * FLOOR_HEIGHT;
 }
 
 onMounted(async () => {
@@ -481,10 +638,38 @@ onUnmounted(() => {
     <div v-else class="digital-twin-fallback">
       <strong>浏览器未启用 WebGL</strong>
       <span>已切换为楼层数据概览，三维场景暂不可用</span>
-      <div v-for="floor in data.floors" :key="floor.id" class="fallback-floor">
-        <b>{{ floor.name || `${floor.floor_no}F` }}</b>
+      <button
+        v-for="floor in data.floors"
+        :key="floor.id"
+        type="button"
+        class="fallback-floor"
+        @click="selectFloorFromNavigator(floor)"
+      >
+        <b>{{ floorLabel(floor) }}</b>
         <span>机柜 {{ floor.rack_count }} · 设备 {{ floor.device_count }}</span>
-      </div>
+      </button>
+    </div>
+
+    <nav v-if="data.floors.length" class="floor-navigator" aria-label="楼层导航">
+      <span class="floor-nav-title">楼层</span>
+      <button
+        v-for="floor in data.floors"
+        :key="floor.id"
+        type="button"
+        :class="{ active: Number(floor.id) === Number(selectedFloorId) }"
+        :title="`${floorLabel(floor)}：机柜 ${floor.rack_count}，设备 ${floor.device_count}`"
+        @click="selectFloorFromNavigator(floor)"
+      >
+        <i :class="floorState(floor)"></i>
+        <strong>{{ floorLabel(floor) }}</strong>
+        <small>{{ floor.rack_count }}</small>
+      </button>
+    </nav>
+
+    <div v-if="data.floors.length && webglAvailable" class="scene-mode-control">
+      <button type="button" :class="{ active: sceneMode === 'building' }" @click="setSceneMode('building')">整栋</button>
+      <button type="button" :class="{ active: sceneMode === 'cutaway' }" @click="setSceneMode('cutaway')">剖视</button>
+      <button type="button" title="恢复默认视角" @click="resetScene">重置</button>
     </div>
 
     <div v-if="hoveredRack" class="digital-twin-hover-card">
@@ -494,7 +679,7 @@ onUnmounted(() => {
       <small>双击进入机柜工作台</small>
     </div>
     <div v-else-if="hoveredFloor" class="digital-twin-hover-card">
-      <strong>{{ hoveredFloor.name || `${hoveredFloor.floor_no}F` }}</strong>
+      <strong>{{ floorLabel(hoveredFloor) }}</strong>
       <span>房间 {{ hoveredFloor.room_count }} · 机柜 {{ hoveredFloor.rack_count }}</span>
       <span>设备 {{ hoveredFloor.device_count }} · 告警 {{ hoveredFloor.alert_count }}</span>
     </div>
@@ -524,38 +709,121 @@ onUnmounted(() => {
 :global(.twin-floor-label) {
   display: flex;
   flex-direction: column;
-  min-width: 104px;
-  padding: 7px 10px;
+  min-width: 88px;
+  padding: 5px 8px;
   border-left: 2px solid #22d3ee;
-  background: linear-gradient(90deg, rgba(3, 24, 50, 0.92), rgba(3, 24, 50, 0.34));
-  box-shadow: 0 0 18px rgba(34, 211, 238, 0.12);
+  background: linear-gradient(90deg, rgba(3, 24, 50, 0.9), rgba(3, 24, 50, 0.2));
   color: #e0f2fe;
+  opacity: 0.92;
   pointer-events: none;
 }
 
 :global(.twin-floor-label strong) {
   color: #67e8f9;
-  font-size: 13px;
+  font-size: 11px;
 }
 
 :global(.twin-floor-label span) {
   margin-top: 2px;
   color: #8ba8c3;
-  font-size: 9px;
+  font-size: 8px;
 }
+
+.floor-navigator {
+  position: absolute;
+  z-index: 5;
+  top: 66px;
+  left: 16px;
+  display: flex;
+  flex-direction: column;
+  width: 78px;
+  max-height: calc(100% - 142px);
+  padding: 8px 6px;
+  overflow-y: auto;
+  border-left: 1px solid rgba(43, 220, 255, 0.56);
+  background: linear-gradient(90deg, rgba(2, 20, 42, 0.88), rgba(2, 20, 42, 0.28));
+}
+
+.floor-nav-title {
+  padding: 0 6px 7px;
+  color: #578ba7;
+  font-size: 9px;
+  letter-spacing: 2px;
+}
+
+.floor-navigator button {
+  display: grid;
+  grid-template-columns: 7px 1fr auto;
+  align-items: center;
+  gap: 6px;
+  min-height: 31px;
+  padding: 5px 6px;
+  border: 0;
+  border-left: 2px solid transparent;
+  color: #87a9bd;
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+}
+
+.floor-navigator button:hover,
+.floor-navigator button.active {
+  border-left-color: #35ddff;
+  color: #effcff;
+  background: linear-gradient(90deg, rgba(25, 132, 210, 0.35), transparent);
+}
+
+.floor-navigator i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+
+.floor-navigator i.normal { background: #2de4ff; box-shadow: 0 0 6px #2de4ff; }
+.floor-navigator i.offline { background: #fbbf24; box-shadow: 0 0 6px #fbbf24; }
+.floor-navigator i.alert { background: #fb7185; box-shadow: 0 0 6px #fb7185; }
+.floor-navigator strong { overflow: hidden; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+.floor-navigator small { color: #517b94; font-size: 9px; }
+
+.scene-mode-control {
+  position: absolute;
+  z-index: 6;
+  top: 16px;
+  right: 16px;
+  display: flex;
+  border: 1px solid rgba(54, 191, 245, 0.32);
+  background: rgba(3, 22, 45, 0.82);
+}
+
+.scene-mode-control button {
+  min-width: 48px;
+  height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-right: 1px solid rgba(54, 191, 245, 0.2);
+  color: #79a9be;
+  background: transparent;
+  cursor: pointer;
+  font-size: 11px;
+}
+
+.scene-mode-control button:last-child { border-right: 0; }
+.scene-mode-control button:hover { color: #e6fbff; }
+.scene-mode-control button.active { color: #fff; background: rgba(28, 144, 226, 0.42); box-shadow: inset 0 -2px #2bdcff; }
 
 .digital-twin-hover-card {
   position: absolute;
-  right: 18px;
-  bottom: 18px;
+  z-index: 6;
+  top: 54px;
+  right: 16px;
   display: flex;
   flex-direction: column;
-  min-width: 190px;
-  padding: 12px 14px;
-  border: 1px solid rgba(34, 211, 238, 0.48);
-  border-radius: 4px;
+  min-width: 184px;
+  padding: 10px 12px;
+  border: 1px solid rgba(34, 211, 238, 0.42);
+  border-radius: 3px;
   background: rgba(2, 15, 34, 0.9);
-  box-shadow: 0 0 24px rgba(14, 165, 233, 0.18);
+  box-shadow: 0 0 24px rgba(14, 165, 233, 0.16);
   pointer-events: none;
 }
 
@@ -584,6 +852,8 @@ onUnmounted(() => {
   padding: 10px 14px;
   border: 1px solid rgba(56, 189, 248, 0.22);
   color: #9fb5cb;
+  background: rgba(4, 34, 65, 0.55);
+  cursor: pointer;
 }
 
 .fallback-floor b { color: #67e8f9; }
@@ -594,6 +864,28 @@ onUnmounted(() => {
   .digital-twin-empty,
   .digital-twin-fallback {
     min-height: 460px;
+  }
+}
+
+@media (max-width: 620px) {
+  .floor-navigator {
+    top: 54px;
+    left: 9px;
+    width: 67px;
+  }
+
+  .scene-mode-control {
+    top: 10px;
+    right: 9px;
+  }
+
+  .scene-mode-control button {
+    min-width: 43px;
+    padding: 0 7px;
+  }
+
+  .digital-twin-hover-card {
+    display: none;
   }
 }
 </style>

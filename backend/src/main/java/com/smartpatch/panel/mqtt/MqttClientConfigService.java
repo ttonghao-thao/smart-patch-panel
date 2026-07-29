@@ -2,10 +2,13 @@ package com.smartpatch.panel.mqtt;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DataAccessException;
+import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 @Service
@@ -14,6 +17,94 @@ public class MqttClientConfigService {
 
     private final JdbcTemplate jdbcTemplate;
     private final MqttProperties properties;
+    private volatile boolean environmentSynchronized;
+
+    @Transactional
+    public synchronized void synchronizeEnvironmentConfig() {
+        if (environmentSynchronized) {
+            return;
+        }
+        String clientId = required(properties.getClientId(), "APP_MQTT_CLIENT_ID 不能为空");
+        String customerId = required(properties.getDefaultCustomerId(), "APP_MQTT_DEFAULT_CUSTOMER_ID 不能为空");
+        String brokerUri = MqttBrokerUri.normalize(properties.getBrokerUri());
+        String rootTopic = required(properties.getRootTopic(), "APP_MQTT_ROOT_TOPIC 不能为空");
+        List<Long> matchingIds = jdbcTemplate.queryForList(
+            """
+                select id
+                from mqtt_client_configs
+                where config_name = '默认 MQTT 客户端'
+                   or lower(client_id) = lower(?)
+                   or customer_id = ?
+                order by customer_type asc, id asc
+                limit 1
+                """,
+            Long.class,
+            clientId,
+            customerId
+        );
+        Long configId;
+        if (matchingIds.isEmpty()) {
+            jdbcTemplate.update("update mqtt_client_configs set customer_type = 1 where customer_type = 0");
+            configId = jdbcTemplate.queryForObject(
+                """
+                    insert into mqtt_client_configs(
+                        config_name, broker_uri, client_id, username, password, root_topic, customer_id,
+                        customer_type, qos, keep_alive_seconds, clean_session, tls_enabled, enabled, status,
+                        connection_status, remark
+                    ) values ('默认 MQTT 客户端', ?, ?, ?, ?, ?, ?, 0, ?, 60, true, false, ?, ?, 'UNKNOWN', ?)
+                    returning id
+                    """,
+                Long.class,
+                brokerUri,
+                clientId,
+                nullable(properties.getUsername()),
+                nullable(properties.getPassword()),
+                rootTopic,
+                customerId,
+                properties.getQos(),
+                properties.isEnabled(),
+                properties.isEnabled() ? "ACTIVE" : "INACTIVE",
+                "由 APP_MQTT_* 环境变量在后端启动时同步"
+            );
+        } else {
+            configId = matchingIds.get(0);
+            jdbcTemplate.update("update mqtt_client_configs set customer_type = 1 where customer_type = 0 and id <> ?", configId);
+            jdbcTemplate.update(
+                """
+                    update mqtt_client_configs
+                    set config_name = '默认 MQTT 客户端',
+                        broker_uri = ?,
+                        client_id = ?,
+                        username = ?,
+                        password = ?,
+                        root_topic = ?,
+                        customer_id = ?,
+                        customer_type = 0,
+                        qos = ?,
+                        enabled = ?,
+                        status = ?,
+                        connection_status = 'UNKNOWN',
+                        last_tested_at = null,
+                        last_test_message = null,
+                        remark = ?,
+                        updated_at = now()
+                    where id = ?
+                    """,
+                brokerUri,
+                clientId,
+                nullable(properties.getUsername()),
+                nullable(properties.getPassword()),
+                rootTopic,
+                customerId,
+                properties.getQos(),
+                properties.isEnabled(),
+                properties.isEnabled() ? "ACTIVE" : "INACTIVE",
+                "由 APP_MQTT_* 环境变量在后端启动时同步",
+                configId
+            );
+        }
+        environmentSynchronized = true;
+    }
 
     public MqttRuntimeConfig current() {
         try {
@@ -21,8 +112,11 @@ public class MqttClientConfigService {
                 """
                     select *
                     from mqtt_client_configs
-                    where enabled = true and status = 'ACTIVE'
-                    order by customer_type asc, updated_at desc, id desc
+                    order by
+                        case when enabled = true and status = 'ACTIVE' then 0 else 1 end,
+                        customer_type asc,
+                        updated_at desc,
+                        id desc
                     limit 1
                     """
             );
@@ -32,14 +126,46 @@ public class MqttClientConfigService {
         }
     }
 
+    public Optional<MqttRuntimeConfig> findById(Long id) {
+        try {
+            Map<String, Object> row = jdbcTemplate.queryForMap(
+                "select * from mqtt_client_configs where id = ?",
+                id
+            );
+            String customerId = text(row.get("customer_id"), properties.getDefaultCustomerId());
+            return Optional.of(fromRow(row, List.of(customerId)));
+        } catch (EmptyResultDataAccessException ex) {
+            return Optional.empty();
+        }
+    }
+
+    public void recordConnectionStatus(String clientId, boolean normal, String message) {
+        if (!StringUtils.hasText(clientId)) {
+            return;
+        }
+        jdbcTemplate.update(
+            """
+                update mqtt_client_configs
+                set connection_status = ?,
+                    last_tested_at = now(),
+                    last_test_message = ?,
+                    updated_at = now()
+                where lower(client_id) = lower(?)
+                """,
+            normal ? "NORMAL" : "ABNORMAL",
+            message,
+            clientId.trim()
+        );
+    }
+
     private MqttRuntimeConfig fromRow(Map<String, Object> row, List<String> customerIds) {
         String customerId = text(row.get("customer_id"), properties.getDefaultCustomerId());
         return new MqttRuntimeConfig(
             bool(row.get("enabled"), true),
-            text(row.get("broker_uri"), properties.getBrokerUri()),
+            MqttBrokerUri.normalize(text(row.get("broker_uri"), properties.getBrokerUri())),
             text(row.get("client_id"), properties.getClientId()),
-            text(row.get("username"), properties.getUsername()),
-            text(row.get("password"), properties.getPassword()),
+            credential(row, "username", properties.getUsername()),
+            credential(row, "password", properties.getPassword()),
             text(row.get("root_topic"), properties.getRootTopic()),
             customerId,
             integer(row.get("customer_type"), 1),
@@ -71,10 +197,10 @@ public class MqttClientConfigService {
     public static MqttRuntimeConfig fromProperties(MqttProperties properties) {
         return new MqttRuntimeConfig(
             properties.isEnabled(),
-            properties.getBrokerUri(),
+            MqttBrokerUri.normalize(properties.getBrokerUri()),
             properties.getClientId(),
-            properties.getUsername(),
-            properties.getPassword(),
+            valueOrEmpty(properties.getUsername()),
+            valueOrEmpty(properties.getPassword()),
             properties.getRootTopic(),
             properties.getDefaultCustomerId(),
             0,
@@ -91,6 +217,17 @@ public class MqttClientConfigService {
         return StringUtils.hasText(text) ? text : fallback;
     }
 
+    private String credential(Map<String, Object> row, String key, String fallback) {
+        if (!row.containsKey(key)) {
+            return valueOrEmpty(fallback);
+        }
+        return valueOrEmpty(row.get(key));
+    }
+
+    private static String valueOrEmpty(Object value) {
+        return value == null ? "" : String.valueOf(value).trim();
+    }
+
     public boolean isCustomerAllowed(String customerId) {
         String effectiveCustomerId = customerId == null ? "" : customerId.trim();
         if (!StringUtils.hasText(effectiveCustomerId)) {
@@ -105,5 +242,16 @@ public class MqttClientConfigService {
 
     private boolean bool(Object value, boolean fallback) {
         return value instanceof Boolean bool ? bool : fallback;
+    }
+
+    private String required(String value, String message) {
+        if (!StringUtils.hasText(value)) {
+            throw new IllegalStateException(message);
+        }
+        return value.trim();
+    }
+
+    private String nullable(String value) {
+        return StringUtils.hasText(value) ? value.trim() : null;
     }
 }

@@ -23,7 +23,7 @@ import {
   Upload,
   User
 } from '@element-plus/icons-vue';
-import { onMounted, onUnmounted, ref } from 'vue';
+import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import http from '../api/http';
 import { useAuthStore } from '../stores/auth';
@@ -125,6 +125,16 @@ const menuGroups = [
   }
 ];
 
+const currentMenuTitle = computed(() => {
+  for (const group of menuGroups) {
+    const item = group.items.find((menuItem) => menuItem.path === route.path);
+    if (item) {
+      return `${group.title} / ${item.label}`;
+    }
+  }
+  return String(route.meta.title || '管理后台');
+});
+
 async function loadAlertSummary() {
   if (!auth.isLoggedIn) {
     return;
@@ -169,8 +179,7 @@ onUnmounted(() => alertSocket?.close());
     <el-container>
       <el-header class="topbar">
         <div class="topbar-title">
-          <h1>{{ route.meta.title || '管理后台' }}</h1>
-          <p>综合布线资源、端口和链路管理</p>
+          <h1>{{ currentMenuTitle }}</h1>
         </div>
         <div class="topbar-user">
           <el-tag v-if="auth.user?.passwordChangeRequired" type="warning">需修改密码</el-tag>

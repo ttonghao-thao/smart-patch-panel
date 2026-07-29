@@ -23,10 +23,7 @@ async function executeCommandAction() {
 <template>
   <section class="page-block">
     <div class="page-toolbar">
-      <div>
-        <h2>指令动作</h2>
-        <p>支持连接、断开、同步状态、扫描端口等指令记录和导出</p>
-      </div>
+      <div aria-hidden="true"></div>
       <div class="toolbar-actions">
         <el-input-number v-model="actionForm.id" :min="1" />
         <el-select v-model="actionForm.action" class="map-select">

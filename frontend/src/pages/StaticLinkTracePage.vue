@@ -55,10 +55,7 @@ function locateRack(row: Record<string, unknown>) {
 <template>
   <section class="page-block">
     <div class="page-toolbar">
-      <div>
-        <h2>静态链接追踪</h2>
-        <p>完整展示信息点到交换机端口的规划链路</p>
-      </div>
+      <div aria-hidden="true"></div>
       <div class="toolbar-actions">
         <el-select v-model="traceType" class="map-select">
           <el-option label="链路 ID" value="link" />

@@ -13,6 +13,7 @@ type EntityRow = Record<string, any> & { id?: number };
 const props = defineProps<{
   config: CrudConfig;
   extraParams?: Record<string, unknown>;
+  hidePageHeading?: boolean;
 }>();
 
 const auth = useAuthStore();
@@ -189,10 +190,10 @@ function tagType(value: unknown) {
   if (['pending', 'running', 'warning', 'medium', 'partial_success', 'open'].includes(text)) {
     return 'warning';
   }
-  if (['failed', 'critical', 'unhandled', 'offline', 'disabled', 'mismatch', 'illegal_connect', 'illegal_disconnect'].includes(text)) {
+  if (['failed', 'critical', 'unhandled', 'offline', 'disabled', 'mismatch', 'illegal_connect', 'illegal_disconnect', 'abnormal'].includes(text)) {
     return 'danger';
   }
-  if (['ignored', 'closed', 'free'].includes(text)) {
+  if (['ignored', 'closed', 'free', 'unknown'].includes(text)) {
     return 'info';
   }
   return 'primary';
@@ -265,10 +266,11 @@ async function loadLookupOptions() {
 <template>
   <section class="page-block">
     <div class="page-toolbar">
-      <div>
+      <div v-if="!hidePageHeading">
         <h2>{{ config.title }}</h2>
         <p>{{ config.description || '分页浏览、编辑和维护基础数据' }}</p>
       </div>
+      <div v-else aria-hidden="true"></div>
       <div class="toolbar-actions crud-toolbar-actions">
         <el-input v-model="keyword" placeholder="关键词" clearable class="table-search" @keyup.enter="loadData">
           <template #prefix>
@@ -295,8 +297,9 @@ async function loadLookupOptions() {
           <span v-else class="cell-text">{{ renderValue(row, column) }}</span>
         </template>
       </el-table-column>
-      <el-table-column v-if="canWrite" label="操作" width="170" fixed="right">
+      <el-table-column v-if="canWrite" label="操作" :width="config.operationWidth || 170" fixed="right">
         <template #default="{ row }">
+          <slot name="row-actions" :row="row" :reload="loadData"></slot>
           <el-button size="small" :icon="Edit" :disabled="saving || deletingId !== null" @click="openEdit(row)">编辑</el-button>
           <el-button
             size="small"

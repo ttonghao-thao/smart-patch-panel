@@ -71,16 +71,27 @@ describe('current system management requirements', () => {
     expect(routerSource).toContain("path: 'system/help', component: HelpDocumentPage");
     expect(routerSource).toContain("path: 'phase2/help-documents', redirect: '/system/help'");
     expect(helpDocumentSource).toContain("const sourceUrl = '/docs/mqtt-protocol.md'");
-    expect(helpDocumentSource).toContain('MODBUS-RTU、MQTT Topic、Payload、字段和错误码定义');
+    expect(helpDocumentSource).not.toContain('MODBUS-RTU、MQTT Topic、Payload、字段和错误码定义');
   });
 
   it('uses env defaults and keeps the MQTT client ID readonly', () => {
-    expect(systemConfigSource).toContain('smart-patch-panel 作为 MQTT 客户端');
+    expect(systemConfigSource).not.toContain('smart-patch-panel 作为 MQTT 客户端');
     expect(phase2ConfigSource).toContain("apiPath: '/system/mqtt-configs'");
     expect(phase2ConfigSource).toContain("defaultsApiPath: '/system/mqtt-configs/defaults'");
     expect(phase2ConfigSource).toContain("prop: 'client_id', label: '客户端 ID', required: true, readonly: true");
     expect(crudPageSource).toContain('props.config.defaultsApiPath');
     expect(crudPageSource).toContain(':disabled="field.readonly"');
+  });
+
+  it('shows editable MQTT credentials, connectivity status and test action without tenant type', () => {
+    expect(phase2ConfigSource).toContain("{ prop: 'username', label: '用户'");
+    expect(phase2ConfigSource).toContain("{ prop: 'password_configured', label: '密码'");
+    expect(phase2ConfigSource).toContain("{ prop: 'password', label: '密码', type: 'password'");
+    expect(phase2ConfigSource).toContain("{ prop: 'mqtt_status', label: 'MQTT状态'");
+    expect(phase2ConfigSource).not.toContain("label: '租户类型'");
+    expect(systemConfigSource).toContain("`/system/mqtt-configs/${id}/test`");
+    expect(systemConfigSource).toContain('@click="testConnection(row, reload)"');
+    expect(crudPageSource).toContain('<slot name="row-actions"');
   });
 
   it('limits user writes to super admin and enforces first-login password change', () => {

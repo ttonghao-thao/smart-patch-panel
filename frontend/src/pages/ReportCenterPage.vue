@@ -61,10 +61,7 @@ onUnmounted(() => chart?.dispose());
 <template>
   <section class="page-block">
     <div class="page-toolbar">
-      <div>
-        <h2>报表中心</h2>
-        <p>所有报表支持表格、图表和 Excel 兼容导出</p>
-      </div>
+      <div aria-hidden="true"></div>
       <div class="toolbar-actions">
         <el-select v-model="reportType" class="map-select" @change="loadReport">
           <el-option v-for="item in reports" :key="item.value" :label="item.label" :value="item.value" />
