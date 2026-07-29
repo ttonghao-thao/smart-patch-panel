@@ -5,6 +5,12 @@ export interface ScenePoint {
   z: number;
 }
 
+export interface SceneRackDimensions {
+  width: number;
+  depth: number;
+  height: number;
+}
+
 export function ratioPercent(value: number, total: number) {
   if (!Number.isFinite(value) || !Number.isFinite(total) || total <= 0) {
     return 0;
@@ -46,6 +52,17 @@ export function sceneSignature(value: unknown) {
   return JSON.stringify(value, (_, field) => field ?? null);
 }
 
+export function rackSceneDimensions(rack: DigitalTwinRack, floorHeight = 1.42): SceneRackDimensions {
+  const realWidth = clamp(Number(rack.width) || 0.8, 0.35, 1.6);
+  const realDepth = clamp(Number(rack.depth) || 1.1, 0.45, 2);
+  const realHeight = clamp(Number(rack.height) || 2.1, 1, 2.8);
+  return {
+    width: clamp(realWidth * 0.56, 0.25, 0.78),
+    depth: clamp(realDepth * 0.48, 0.3, 0.88),
+    height: clamp(realHeight * 0.48, 0.62, floorHeight - 0.22)
+  };
+}
+
 function finite(value: unknown) {
   return value !== null && value !== undefined && Number.isFinite(Number(value));
 }
@@ -55,4 +72,8 @@ function normalize(value: number, min: number, max: number, targetMin: number, t
     return (targetMin + targetMax) / 2;
   }
   return targetMin + ((value - min) / (max - min)) * (targetMax - targetMin);
+}
+
+function clamp(value: number, min: number, max: number) {
+  return Math.min(max, Math.max(min, value));
 }

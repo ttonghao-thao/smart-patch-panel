@@ -124,10 +124,7 @@ onMounted(loadSummary);
 <template>
   <section class="page-block dashboard-workbench" v-loading="loading">
     <div class="page-toolbar">
-      <div>
-        <h2>首页工作台</h2>
-        <p>风险、资源容量、链路状态和常用入口</p>
-      </div>
+      <div aria-hidden="true"></div>
       <el-button @click="loadSummary">刷新</el-button>
     </div>
 

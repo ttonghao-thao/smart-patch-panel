@@ -60,10 +60,7 @@ onMounted(loadHistory);
 <template>
   <section class="page-block vct-page" v-loading="loading">
     <div class="page-toolbar">
-      <div>
-        <h2>VCT 线缆检测</h2>
-        <p>从交换机端口发起线缆检测，记录触发来源、线对状态和故障距离</p>
-      </div>
+      <div aria-hidden="true"></div>
       <div class="toolbar-actions">
         <el-input-number v-model="query.switchPortId" :min="1" placeholder="交换机端口 ID" />
         <el-button :icon="Search" @click="loadHistory">查询历史</el-button>

@@ -98,6 +98,80 @@ public class InfoPointController extends BaseCrudController<InfoPoint> {
         return hydrate(entity);
     }
 
+    @PostMapping("/map-marker")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
+    @Transactional
+    @CacheEvict(value = "dashboard", allEntries = true)
+    public InfoPoint createMapMarker(@RequestBody Map<String, Object> payload) {
+        Long floorId = longValue(payload.get("floorId"));
+        Long roomId = longValue(payload.get("roomId"));
+        Long mapAssetId = longValue(payload.get("mapAssetId"));
+        if (floorId == null || roomId == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请选择信息点所在的楼层和房间");
+        }
+        if (mapAssetId == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请选择信息点所在的楼层地图");
+        }
+        BigDecimal xPercent = requiredPercent(payload.get("xPercent"), "X 坐标");
+        BigDecimal yPercent = requiredPercent(payload.get("yPercent"), "Y 坐标");
+        validateMapAsset(floorId, mapAssetId);
+
+        String code = required(string(payload.get("code")), "信息点ID不能为空");
+        if (!INFO_POINT_ID.matcher(code).matches()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "信息点ID仅支持英文字母、数字和短横线");
+        }
+        InfoPoint existing = infoPointMapper.selectOne(new QueryWrapper<InfoPoint>().eq("code", code));
+        if (existing != null) {
+            boolean sameLocation = floorId.equals(existing.getFloorId()) && roomId.equals(existing.getRoomId());
+            boolean missingPosition = existing.getXPercent() == null || existing.getYPercent() == null;
+            if (!sameLocation || !missingPosition) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "信息点编号已存在");
+            }
+            persistMapPosition(existing.getId(), mapAssetId, xPercent, yPercent);
+            existing.setMapAssetId(mapAssetId);
+            existing.setXPercent(xPercent);
+            existing.setYPercent(yPercent);
+            return hydrate(existing);
+        }
+
+        InfoPoint created = create(toPoint(payload));
+        persistMapPosition(created.getId(), mapAssetId, xPercent, yPercent);
+        created.setMapAssetId(mapAssetId);
+        created.setXPercent(xPercent);
+        created.setYPercent(yPercent);
+        return created;
+    }
+
+    @GetMapping("/map-markers")
+    public List<Map<String, Object>> mapMarkers(@RequestParam Long floorId) {
+        return jdbcTemplate.queryForList(
+            """
+                select ip.id,
+                       ip.floor_id as "floorId",
+                       ip.room_id as "roomId",
+                       ip.map_asset_id as "mapAssetId",
+                       ip.code,
+                       ip.name,
+                       ip.name as "hostName",
+                       ip.x_percent as "xPercent",
+                       ip.y_percent as "yPercent",
+                       ip.status,
+                       profile.department,
+                       profile.person_name as "personName",
+                       profile.mac_address as "macAddress",
+                       profile.ip_address as "ipAddress",
+                       profile.phone,
+                       ip.importance_level as "importanceLevel",
+                       ip.service_type as "serviceType"
+                from info_points ip
+                left join info_point_profiles profile on profile.info_point_id = ip.id
+                where ip.floor_id = ?
+                order by ip.id desc
+                """,
+            floorId
+        );
+    }
+
     @PostMapping("/operation")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     @Transactional
@@ -155,23 +229,9 @@ public class InfoPointController extends BaseCrudController<InfoPoint> {
         }
         Long mapAssetId = longValue(payload.get("mapAssetId"));
         if (mapAssetId != null) {
-            Long mapCount = jdbcTemplate.queryForObject(
-                "select count(*) from map_assets where id = ? and floor_id = ?",
-                Long.class,
-                mapAssetId,
-                floorId
-            );
-            if (mapCount == null || mapCount == 0) {
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "所选地图不属于当前楼层");
-            }
+            validateMapAsset(floorId, mapAssetId);
         }
-        jdbcTemplate.update(
-            "update info_points set map_asset_id = ?, x_percent = ?, y_percent = ?, updated_at = now() where id = ?",
-            mapAssetId,
-            xPercent,
-            yPercent,
-            id
-        );
+        persistMapPosition(id, mapAssetId, xPercent, yPercent);
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("id", id);
         result.put("floorId", floorId);
@@ -712,5 +772,30 @@ public class InfoPointController extends BaseCrudController<InfoPoint> {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, label + "必须在 0 到 100 之间");
         }
         return decimal;
+    }
+
+    private void validateMapAsset(Long floorId, Long mapAssetId) {
+        Long mapCount = jdbcTemplate.queryForObject(
+            "select count(*) from map_assets where id = ? and floor_id = ?",
+            Long.class,
+            mapAssetId,
+            floorId
+        );
+        if (mapCount == null || mapCount == 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "所选地图不属于当前楼层");
+        }
+    }
+
+    private void persistMapPosition(Long id, Long mapAssetId, BigDecimal xPercent, BigDecimal yPercent) {
+        int updated = jdbcTemplate.update(
+            "update info_points set map_asset_id = ?, x_percent = ?, y_percent = ?, updated_at = now() where id = ?",
+            mapAssetId,
+            xPercent,
+            yPercent,
+            id
+        );
+        if (updated != 1) {
+            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "信息点地图坐标保存失败");
+        }
     }
 }

@@ -461,10 +461,10 @@ async function loadInfoPoints() {
     selectedInfoPointId.value = undefined;
     return;
   }
-  const { data } = await http.get<{ records: Record<string, unknown>[] }>('/info-points', {
-    params: { current: 1, size: 1000, floorId: selectedFloorId.value }
+  const { data } = await http.get<Record<string, unknown>[]>('/info-points/map-markers', {
+    params: { floorId: selectedFloorId.value }
   });
-  infoPoints.value = (data.records || []).map(normalizeInfoPoint);
+  infoPoints.value = (data || []).map(normalizeInfoPoint);
   if (selectedInfoPointId.value && !infoPoints.value.some((point) => point.id === selectedInfoPointId.value)) {
     selectedInfoPointId.value = undefined;
   }
@@ -657,7 +657,7 @@ async function createMarkedInfoPoint() {
   }
   infoPointCreateSaving.value = true;
   try {
-    const { data } = await http.post<InfoPointDetail>('/info-points', {
+    const { data } = await http.post<InfoPointDetail>('/info-points/map-marker', {
       floorId: selectedFloorId.value,
       roomId: room.id,
       mapAssetId: selectedMapId.value,
@@ -674,12 +674,23 @@ async function createMarkedInfoPoint() {
       serviceType: '',
       status: 'ACTIVE'
     });
-    infoPointCreateDialogVisible.value = false;
-    selectedInfoPointId.value = data.id;
     await loadInfoPoints();
+    const persisted = infoPoints.value.find((point) =>
+      data.id ? point.id === data.id : point.code === code
+    );
+    if (
+      !persisted?.id
+      || persisted.mapAssetId !== selectedMapId.value
+      || persisted.xPercent == null
+      || persisted.yPercent == null
+    ) {
+      throw new Error('信息点地图坐标未保存，请重试');
+    }
+    infoPointCreateDialogVisible.value = false;
+    selectedInfoPointId.value = persisted.id;
     ElMessage.success('信息点已新增并标记，可在当前房间继续添加');
   } catch (error) {
-    ElMessage.error(readError(error));
+    ElMessage.error(readError(error, '信息点ID已存在或标记位置无效'));
   } finally {
     infoPointCreateSaving.value = false;
   }
@@ -1731,9 +1742,20 @@ function resourceNameError(value: string, label: string) {
   return '';
 }
 
-function readError(error: unknown) {
+function readError(error: unknown, fallback = '操作失败') {
   const response = error as { response?: { data?: { message?: string; error?: string } } };
-  return response.response?.data?.message || response.response?.data?.error || '操作失败';
+  const message = response.response?.data?.message;
+  const apiError = response.response?.data?.error;
+  if (message && message !== 'Bad Request') {
+    return message;
+  }
+  if (apiError && apiError !== 'Bad Request') {
+    return apiError;
+  }
+  if (error instanceof Error && !response.response && error.message) {
+    return error.message;
+  }
+  return fallback;
 }
 
 function uploadError(message: string) {
@@ -1777,10 +1799,7 @@ onBeforeUnmount(() => {
   <div v-loading="loading" class="building-workbench">
     <section class="page-block workbench-shell">
       <div class="page-toolbar">
-        <div>
-          <h2>楼栋管理</h2>
-          <p>楼栋、楼层、房间、信息点与楼层地图统一管理</p>
-        </div>
+        <div aria-hidden="true"></div>
         <div class="toolbar-actions">
           <el-button :icon="Refresh" :loading="loading" :disabled="actionSaving || deletingPlan" @click="reloadAll">
             刷新
@@ -1990,7 +2009,7 @@ onBeforeUnmount(() => {
                     @click.stop="selectedInfoPointId = point.id; selectedMarkerId = undefined; selectedMarkerRoomId = point.roomId"
                     @dblclick.stop="openInfoPointTarget(point)"
                   >
-                    {{ markerLabel('INFO_POINT') }}
+                    <el-icon aria-hidden="true"><Location /></el-icon>
                   </button>
                 </el-tooltip>
               </div>
@@ -2480,7 +2499,11 @@ onBeforeUnmount(() => {
 }
 
 .marker-info {
-  background: #8d9a88;
+  background: #2f6fed;
+}
+
+.marker-info .el-icon {
+  font-size: 18px;
 }
 
 .marker-normal {

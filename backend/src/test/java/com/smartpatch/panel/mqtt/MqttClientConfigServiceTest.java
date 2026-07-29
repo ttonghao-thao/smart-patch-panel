@@ -2,12 +2,16 @@ package com.smartpatch.panel.mqtt;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.util.List;
 import java.util.Map;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 class MqttClientConfigServiceTest {
@@ -15,6 +19,18 @@ class MqttClientConfigServiceTest {
     private final JdbcTemplate jdbcTemplate = org.mockito.Mockito.mock(JdbcTemplate.class);
     private final MqttProperties properties = new MqttProperties();
     private final MqttClientConfigService service = new MqttClientConfigService(jdbcTemplate, properties);
+
+    @BeforeEach
+    void setUpProperties() {
+        properties.setEnabled(true);
+        properties.setBrokerUri("tcp://mosquitto:1883");
+        properties.setClientId("smart-patch-panel-nms");
+        properties.setUsername("");
+        properties.setPassword("");
+        properties.setRootTopic("线架系统");
+        properties.setDefaultCustomerId("CUST_001");
+        properties.setQos(1);
+    }
 
     @Test
     void currentUsesDefaultCustomerRowAndCollectsAllActiveCustomers() {
@@ -39,5 +55,25 @@ class MqttClientConfigServiceTest {
         assertThat(config.customerIds()).containsExactly("CUST_001", "TENANT_A", "TENANT_B");
         assertThat(service.isCustomerAllowed("TENANT_A")).isTrue();
         assertThat(service.isCustomerAllowed("UNKNOWN")).isFalse();
+    }
+
+    @Test
+    void startupSynchronizesBrokerCredentialsAndTopicsFromEnvironment() {
+        properties.setBrokerUri("mqtt://mqtt.example:8581");
+        properties.setUsername("mqtt-user");
+        properties.setPassword("mqtt-password");
+        when(jdbcTemplate.queryForList(
+            contains("config_name = '默认 MQTT 客户端'"),
+            eq(Long.class),
+            eq("smart-patch-panel-nms"),
+            eq("CUST_001")
+        )).thenReturn(List.of(9L));
+
+        service.synchronizeEnvironmentConfig();
+
+        ArgumentCaptor<Object[]> arguments = ArgumentCaptor.forClass(Object[].class);
+        verify(jdbcTemplate).update(contains("set config_name = '默认 MQTT 客户端'"), arguments.capture());
+        assertThat(arguments.getValue())
+            .contains("tcp://mqtt.example:8581", "mqtt-user", "mqtt-password", "线架系统", "CUST_001", 9L);
     }
 }

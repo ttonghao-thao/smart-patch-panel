@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Monitor, Refresh, Search, Upload, View } from '@element-plus/icons-vue';
+import { Refresh, Search, Upload, View } from '@element-plus/icons-vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import type { UploadRequestOptions } from 'element-plus';
 import { computed, onMounted, onUnmounted, ref } from 'vue';
@@ -366,13 +366,7 @@ onUnmounted(() => {
 <template>
   <section class="page-block firmware-upgrade-page" v-loading="loading">
     <header class="firmware-header">
-      <div class="firmware-title">
-        <span class="title-icon"><el-icon><Monitor /></el-icon></span>
-        <div>
-          <h2>DTU 固件升级 <small>· 双版本管理</small></h2>
-          <p>DTU ID 与 customer_id 复用“DTU监控大屏”数据，通过 MQTT OTA_UPGRADE 下发真实升级任务</p>
-        </div>
-      </div>
+      <div aria-hidden="true"></div>
       <div class="header-actions">
         <el-tag type="primary" effect="light">支持 .zip</el-tag>
         <el-button :icon="Refresh" :loading="refreshing" @click="loadDtus(true)">刷新状态</el-button>

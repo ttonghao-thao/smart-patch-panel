@@ -177,10 +177,7 @@ onUnmounted(() => {
 <template>
   <section class="three-room-page" v-loading="loading">
     <div class="page-toolbar three-toolbar">
-      <div>
-        <h2>3D 机房</h2>
-        <p>房间内机柜三维展示、状态变色、告警闪烁和双击进入 2D 机柜</p>
-      </div>
+      <div aria-hidden="true"></div>
       <div class="toolbar-actions">
         <el-select v-model="selectedRoomId" class="map-select" @change="loadScene">
           <el-option v-for="room in rooms" :key="room.id" :label="`${room.code} · ${room.name}`" :value="room.id" />

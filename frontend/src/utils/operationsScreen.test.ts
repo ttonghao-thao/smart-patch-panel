@@ -39,6 +39,12 @@ describe('comprehensive operations screen contract', () => {
     expect(digitalTwinSource).toContain('new CSS2DRenderer');
     expect(digitalTwinSource).toContain('new ResizeObserver');
     expect(digitalTwinSource).toContain("renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5))");
+    expect(digitalTwinSource).toContain('rackSceneDimensions(rack, FLOOR_HEIGHT)');
+    expect(digitalTwinSource).toContain('class="floor-navigator"');
+    expect(digitalTwinSource).toContain('整栋');
+    expect(digitalTwinSource).toContain('剖视');
+    expect(digitalTwinSource).toContain('重置');
+    expect(digitalTwinSource).not.toContain('TorusGeometry');
   });
 
   it('provides WebGL fallback and disposes GPU resources', () => {

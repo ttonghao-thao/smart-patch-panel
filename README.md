@@ -33,8 +33,8 @@
 - 登录认证、JWT 鉴权、当前用户查询、首次登录强制改密。
 - 固定超级管理员为 `admin`，由其新建、编辑、启停和删除普通管理员；新建或重置密码后首次登录必须修改初始密码。
 - CORS 白名单、上传文件类型与大小限制、健康检查接口。
-- 系统配置页维护 MQTT 客户端 ID、Broker URI、根 Topic、租户 ID/类型和启用状态；新增默认读取 `.env`，客户端 ID 唯一且创建、编辑时不可修改。
-- 一个 MQTT 服务可维护多个 `customer_id`；`customer_type = 0` 为系统默认租户，`customer_type = 1` 为普通租户。
+- 系统配置页维护 Broker URI、MQTT 客户端 ID、用户、密码、根 Topic、租户 ID 和启用状态，展示真实联通状态并提供“测试”；客户端 ID 唯一且不可编辑，密码不回传明文。
+- 后端启动时将 `APP_MQTT_*` 同步到默认数据库配置，门户编辑后重载运行连接；租户类型由数据库内部自动维护，不在门户展示。
 - 【系统】菜单固定展示系统配置、设备品牌、设备信息管理、设备端口管理、固件升级、用户管理、邮件通知和帮助文档；帮助文档只读展示完整 MQTT 协议与接口定义。
 
 ### 楼栋、楼层、房间与信息点
@@ -127,7 +127,15 @@ APP_MQTT_QOS=1
 MQTT_PORT=1883
 ```
 
-后端优先读取数据库中的 `mqtt_client_configs` 活跃配置；如果配置不可用，则回退到 `application.yml` / 环境变量。每个活跃配置维护一个 `customer_id`，DTU 入站消息按 `customer_id + dtu_id` 识别，同一个 `dtu_id` 可归属不同租户。
+`MQTT_PORT` 只控制 Compose 内置 Mosquitto 的宿主机映射 `${MQTT_PORT}:1883`；后端连接目标只由 `APP_MQTT_BROKER_URI` 决定，因此内置端口 `1883` 与外部 Broker 端口（例如 `8581`）不冲突。
+
+后端每次启动先将 `APP_MQTT_*` 同步到 `mqtt_client_configs` 的默认记录，再由数据库配置驱动运行连接。`mqtt://` 与 `mqtts://` 会分别规范化为 Eclipse Paho 支持的 `tcp://` 与 `ssl://`。门户编辑会重载 MQTT Gateway；连接失败记录为“异常”，但不阻止门户及其他后端功能启动。每个活跃配置维护一个 `customer_id`，DTU 入站消息按 `customer_id + dtu_id` 识别。
+
+修改服务器 `.env` 后至少重建后端容器，使 Compose 重新注入环境变量并触发启动同步：
+
+```bash
+docker compose --env-file .env up -d --force-recreate backend
+```
 
 ### Topic 约定
 
@@ -399,6 +407,7 @@ REST 接口：
 - `GET/POST/PUT/DELETE /api/system/device-brands`
 - `GET/POST/PUT/DELETE /api/system/mqtt-configs`
 - `GET /api/system/mqtt-configs/defaults`
+- `POST /api/system/mqtt-configs/{id}/test`
 
 ### NMS 与 DTU
 
@@ -521,12 +530,52 @@ APP_UPLOAD_DIR=/app/uploads
 APP_MQTT_ENABLED=true
 APP_MQTT_BROKER_URI=tcp://mosquitto:1883
 APP_MQTT_CLIENT_ID=smart-patch-panel-nms
+APP_MQTT_USERNAME=
+APP_MQTT_PASSWORD=
 APP_MQTT_ROOT_TOPIC=线架系统
 APP_MQTT_DEFAULT_CUSTOMER_ID=CUST_001
 APP_MQTT_QOS=1
 NGINX_HTTP_PORT=8088
 BACKEND_HTTP_PORT=8080
 ```
+
+## 生成服务器源码部署包
+
+不要直接在 Finder 或文件管理器中压缩整个仓库目录，否则会把 `.git`、`frontend/node_modules`、`.m2`、`target`、`dist` 和本地运行数据一起打包。准备部署前先提交并推送全部预期修改，确认工作区干净：
+
+```bash
+git status --short --branch
+```
+
+随后生成只包含当前 Git 提交内容的部署 ZIP：
+
+```bash
+./scripts/package-deployment.sh
+```
+
+默认输出到仓库上级目录，文件名包含当前 commit，例如 `smart-patch-panel-deploy-a1b2c3d4e5f6.zip`。也可以指定输出位置：
+
+```bash
+./scripts/package-deployment.sh ../releases/smart-patch-panel.zip
+```
+
+脚本具有以下约束：
+
+- 工作区存在已修改或未跟踪文件时拒绝打包，避免漏掉尚未提交的实现。
+- 归档来源为当前 `HEAD`，不会包含 `.git`、被忽略文件、未跟踪文件、依赖缓存、构建产物、运行数据或真实 `.env`。
+- 如果 Git 中误跟踪了 `node_modules`、`.m2`、`target`、`dist`、`data`、`logs`、`uploads` 或非示例环境文件，脚本会拒绝生成部署包。
+- ZIP 内包含 `.deployment-commit`，服务器解压后执行 `build-and-redeploy.sh` 时可继续生成带 commit 标识的构建版本。
+- 输出文件已存在时拒绝覆盖，并在成功后打印文件大小和 SHA256。
+
+服务器解压后，从 `.env.example` 创建并维护服务器自己的 `.env`，不要从开发电脑打包或上传真实 `.env`：
+
+```bash
+unzip smart-patch-panel-deploy-<commit>.zip
+cd smart-patch-panel
+cp .env.example .env
+```
+
+如服务器不能联网构建业务镜像，使用下文的“离线迁移业务镜像”流程，不要用源码 ZIP 代替 Docker 镜像归档。
 
 ## Docker Compose 启动
 

@@ -23,10 +23,7 @@ async function mockScan() {
 <template>
   <section class="page-block">
     <div class="page-toolbar">
-      <div>
-        <h2>SNMP / IP-MAC 扫描</h2>
-        <p>维护 SNMP 信息并启动 mock IP/MAC 扫描</p>
-      </div>
+      <div aria-hidden="true"></div>
       <div class="toolbar-actions">
         <el-select v-model="form.scan_type" class="map-select">
           <el-option label="Ping 扫描" value="PING" />

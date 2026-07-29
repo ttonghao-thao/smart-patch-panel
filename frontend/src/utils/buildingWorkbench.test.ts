@@ -31,6 +31,8 @@ describe('building management workbench', () => {
     expect(buildingWorkbenchSource).toContain("startIconDrag($event, 'info-point', Number(point.id))");
     expect(buildingWorkbenchSource).toContain('/markers/${id}');
     expect(buildingWorkbenchSource).toContain('/info-points/${point.id}/position');
+    expect(buildingWorkbenchSource).toContain("http.get<Record<string, unknown>[]>('/info-points/map-markers'");
+    expect(buildingWorkbenchSource).toContain('<el-icon aria-hidden="true"><Location /></el-icon>');
     expect(buildingWorkbenchSource).toContain('xPercent');
     expect(buildingWorkbenchSource).toContain('yPercent');
     expect(mapEditorSource).toContain('/info-points/${point.id}/position');
@@ -59,7 +61,9 @@ describe('building management workbench', () => {
     expect(buildingWorkbenchSource).not.toContain('DTU位置关联');
     expect(buildingWorkbenchSource).toContain('infoPointCreateDialogVisible');
     expect(buildingWorkbenchSource).toContain('createMarkedInfoPoint');
-    expect(buildingWorkbenchSource).toContain("http.post<InfoPointDetail>('/info-points'");
+    expect(buildingWorkbenchSource).toContain("http.post<InfoPointDetail>('/info-points/map-marker'");
+    expect(buildingWorkbenchSource).toContain("throw new Error('信息点地图坐标未保存，请重试')");
+    expect(buildingWorkbenchSource).toContain("readError(error, '信息点ID已存在或标记位置无效')");
     expect(buildingWorkbenchSource).not.toContain('placeholder="选择信息点"');
     expect(buildingWorkbenchSource).not.toContain('class="selected-marker-room"');
     expect(buildingWorkbenchSource).toContain("['NORMAL_ROOM', 'WIRING_ROOM'].includes(marker.markerType)");

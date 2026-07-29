@@ -79,11 +79,17 @@ const assetCards = computed(() => [
   { key: 'racks', label: '机柜', value: overview.value.assets.racks, icon: DataBoard },
   { key: 'devices', label: '设备', value: overview.value.assets.devices, icon: Monitor }
 ]);
+const currentBuildingSummary = computed(() => twinData.value.floors.reduce((summary, floor) => ({
+  floors: summary.floors + 1,
+  racks: summary.racks + Number(floor.rack_count || 0),
+  devices: summary.devices + Number(floor.device_count || 0),
+  dtus: summary.dtus + Number(floor.dtu_total || 0)
+}), { floors: 0, racks: 0, devices: 0, dtus: 0 }));
 const centerMetrics = computed(() => [
-  { label: '楼栋总数', value: overview.value.assets.buildings, unit: '栋' },
-  { label: '楼层总数', value: overview.value.assets.floors, unit: '层' },
-  { label: '机柜总数', value: overview.value.assets.racks, unit: '台' },
-  { label: 'DTU 总数', value: overview.value.assets.dtus, unit: '台' }
+  { label: '当前楼层', value: currentBuildingSummary.value.floors, unit: '层' },
+  { label: '当前机柜', value: currentBuildingSummary.value.racks, unit: '台' },
+  { label: '当前设备', value: currentBuildingSummary.value.devices, unit: '台' },
+  { label: '当前 DTU', value: currentBuildingSummary.value.dtus, unit: '台' }
 ]);
 
 async function loadOverview() {
@@ -204,7 +210,7 @@ onUnmounted(() => {
       </div>
       <div class="title-wrap">
         <span class="title-wing left"></span>
-        <h1>综合运营大屏</h1>
+        <h1>工作台 / 综合运营大屏</h1>
         <span class="title-wing right"></span>
       </div>
       <div class="header-actions">
@@ -292,7 +298,7 @@ onUnmounted(() => {
           <div class="building-caption">
             <span>{{ twinData.building.code || 'BUILDING' }}</span>
             <strong>{{ selectedBuildingName }}</strong>
-            <small>拖拽旋转 · 滚轮缩放 · 双击机柜查看详情</small>
+            <small>选择楼层进入剖视 · 拖拽旋转 · 双击机柜查看详情</small>
           </div>
           <div v-if="selectedFloor || selectedRack" class="selection-card">
             <template v-if="selectedRack">

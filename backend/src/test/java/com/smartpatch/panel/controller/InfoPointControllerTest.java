@@ -119,6 +119,13 @@ class InfoPointControllerTest {
         point.setFloorId(1L);
         when(mapper.selectById(5L)).thenReturn(point);
         when(jdbcTemplate.queryForObject(contains("from map_assets"), eq(Long.class), eq(7L), eq(1L))).thenReturn(1L);
+        when(jdbcTemplate.update(
+            contains("update info_points set map_asset_id"),
+            eq(7L),
+            eq(new BigDecimal("25.5")),
+            eq(new BigDecimal("48.75")),
+            eq(5L)
+        )).thenReturn(1);
 
         Map<String, Object> result = controller.updatePosition(5L, Map.of(
             "floorId", 1L,
@@ -136,6 +143,110 @@ class InfoPointControllerTest {
             eq(new BigDecimal("48.75")),
             eq(5L)
         );
+    }
+
+    @Test
+    void createMapMarkerPersistsCoordinatesBeforeReturningSuccess() {
+        InfoPointMapper mapper = mock(InfoPointMapper.class);
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+        InfoPointController controller = new InfoPointController(mapper, jdbcTemplate);
+        when(jdbcTemplate.queryForObject(contains("from map_assets"), eq(Long.class), eq(7L), eq(1L))).thenReturn(1L);
+        when(jdbcTemplate.queryForList(contains("from rooms r"), eq(2L), eq(1L)))
+            .thenReturn(List.of(Map.of(
+                "buildingName", "一号楼", "floorName", "一层", "floorNo", 1,
+                "roomName", "弱电间 101", "roomCode", "101", "roomType", "NORMAL"
+            )));
+        when(mapper.selectCount(any(QueryWrapper.class))).thenReturn(0L);
+        when(mapper.insert(any(InfoPoint.class))).thenAnswer(invocation -> {
+            invocation.<InfoPoint>getArgument(0).setId(12L);
+            return 1;
+        });
+        when(jdbcTemplate.update(
+            contains("update info_points set map_asset_id"),
+            eq(7L),
+            eq(new BigDecimal("25.5")),
+            eq(new BigDecimal("48.75")),
+            eq(12L)
+        )).thenReturn(1);
+
+        InfoPoint result = controller.createMapMarker(Map.of(
+            "floorId", 1L,
+            "roomId", 2L,
+            "mapAssetId", 7L,
+            "code", "PPP-001",
+            "xPercent", 25.5,
+            "yPercent", 48.75,
+            "status", "ACTIVE"
+        ));
+
+        assertEquals(12L, result.getId());
+        assertEquals(7L, result.getMapAssetId());
+        assertEquals(new BigDecimal("25.5"), result.getXPercent());
+        assertEquals(new BigDecimal("48.75"), result.getYPercent());
+        verify(mapper).insert(org.mockito.ArgumentMatchers.<InfoPoint>argThat(point ->
+            "PPP-001".equals(point.getCode())
+                && Long.valueOf(1L).equals(point.getFloorId())
+                && Long.valueOf(2L).equals(point.getRoomId())
+        ));
+    }
+
+    @Test
+    void createMapMarkerRetryPositionsExistingUnplacedPointInSameRoom() {
+        InfoPointMapper mapper = mock(InfoPointMapper.class);
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+        InfoPointController controller = new InfoPointController(mapper, jdbcTemplate);
+        InfoPoint existing = new InfoPoint();
+        existing.setId(13L);
+        existing.setFloorId(1L);
+        existing.setRoomId(2L);
+        existing.setCode("PPP-001");
+        when(mapper.selectOne(any(QueryWrapper.class))).thenReturn(existing);
+        when(jdbcTemplate.queryForObject(contains("from map_assets"), eq(Long.class), eq(7L), eq(1L))).thenReturn(1L);
+        when(jdbcTemplate.update(
+            contains("update info_points set map_asset_id"),
+            eq(7L),
+            eq(new BigDecimal("30")),
+            eq(new BigDecimal("40")),
+            eq(13L)
+        )).thenReturn(1);
+
+        InfoPoint result = controller.createMapMarker(Map.of(
+            "floorId", 1L,
+            "roomId", 2L,
+            "mapAssetId", 7L,
+            "code", "PPP-001",
+            "xPercent", 30,
+            "yPercent", 40
+        ));
+
+        assertEquals(13L, result.getId());
+        assertEquals(new BigDecimal("30"), result.getXPercent());
+        assertEquals(new BigDecimal("40"), result.getYPercent());
+        verify(mapper, never()).insert(any(InfoPoint.class));
+    }
+
+    @Test
+    void mapMarkersReturnsExplicitPersistedCoordinatesForFloorPlanRendering() {
+        InfoPointMapper mapper = mock(InfoPointMapper.class);
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+        InfoPointController controller = new InfoPointController(mapper, jdbcTemplate);
+        when(jdbcTemplate.queryForList(contains("ip.map_asset_id as \"mapAssetId\""), eq(1L)))
+            .thenReturn(List.of(Map.of(
+                "id", 15L,
+                "floorId", 1L,
+                "roomId", 2L,
+                "mapAssetId", 7L,
+                "code", "PP-0000",
+                "xPercent", new BigDecimal("30.25"),
+                "yPercent", new BigDecimal("40.75")
+            )));
+
+        List<Map<String, Object>> result = controller.mapMarkers(1L);
+
+        assertEquals(1, result.size());
+        assertEquals(7L, result.get(0).get("mapAssetId"));
+        assertEquals(new BigDecimal("30.25"), result.get(0).get("xPercent"));
+        assertEquals(new BigDecimal("40.75"), result.get(0).get("yPercent"));
     }
 
     @Test

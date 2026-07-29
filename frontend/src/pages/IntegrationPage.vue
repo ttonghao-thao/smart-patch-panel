@@ -23,10 +23,7 @@ async function testWebhook() {
 <template>
   <section class="page-block">
     <div class="page-toolbar">
-      <div>
-        <h2>系统集成</h2>
-        <p>Webhook 配置、第三方告警推送、CMDB / ITSM / LDAP 接口预留</p>
-      </div>
+      <div aria-hidden="true"></div>
       <div class="toolbar-actions">
         <el-input-number v-model="form.webhookId" :min="1" />
         <el-button type="primary" :icon="Promotion" :loading="loading" @click="testWebhook">测试推送</el-button>

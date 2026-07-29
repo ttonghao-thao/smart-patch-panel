@@ -181,10 +181,7 @@ onMounted(async () => {
 <template>
   <section class="page-block" v-loading="loading">
     <div class="page-toolbar">
-      <div>
-        <h2>CAD/DXF 导入</h2>
-        <p>上传 DXF，解析 CAD 图层，校准后转换为 GIS 图层和要素</p>
-      </div>
+      <div aria-hidden="true"></div>
       <div class="toolbar-actions">
         <el-select v-model="uploadForm.targetType" class="map-select" @change="uploadForm.targetId = undefined">
           <el-option label="楼层" value="FLOOR" />

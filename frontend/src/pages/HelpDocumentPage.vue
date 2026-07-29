@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
-import { Document, Refresh, Search } from '@element-plus/icons-vue';
+import { Refresh, Search } from '@element-plus/icons-vue';
 
 interface DocumentSection {
   id: string;
@@ -72,10 +72,7 @@ onMounted(loadDocument);
 <template>
   <section class="page-block help-document-page" v-loading="loading">
     <div class="page-toolbar help-document-toolbar">
-      <div>
-        <h2><el-icon><Document /></el-icon> 线架系统接口帮助文档</h2>
-        <p>完整展示《线架系统功能需求与MQTT协议设计》中的 MODBUS-RTU、MQTT Topic、Payload、字段和错误码定义。</p>
-      </div>
+      <div aria-hidden="true"></div>
       <div class="toolbar-actions">
         <el-input v-model="keyword" clearable class="help-document-search" placeholder="搜索 Topic、命令或字段">
           <template #prefix><el-icon><Search /></el-icon></template>

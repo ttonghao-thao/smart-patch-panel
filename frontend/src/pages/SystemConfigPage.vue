@@ -1,19 +1,48 @@
 <script setup lang="ts">
+import { Connection } from '@element-plus/icons-vue';
+import { ElMessage } from 'element-plus';
+import { ref } from 'vue';
+import http from '../api/http';
 import CrudPage from '../components/CrudPage.vue';
+import { readApiErrorMessage } from '../utils/apiError';
 import { resourceConfigs } from './resourceConfigs';
+
+type MqttTestResult = {
+  mqtt_status: 'NORMAL' | 'ABNORMAL';
+  message: string;
+};
+
+const testingId = ref<number>();
+
+async function testConnection(row: Record<string, unknown>, reload: () => Promise<void>) {
+  const id = Number(row.id);
+  if (!id || testingId.value) {
+    return;
+  }
+  testingId.value = id;
+  try {
+    const { data } = await http.post<MqttTestResult>(`/system/mqtt-configs/${id}/test`);
+    if (data.mqtt_status === 'NORMAL') {
+      ElMessage.success(data.message || 'MQTT 连接正常');
+    } else {
+      ElMessage.error(data.message || 'MQTT 连接异常');
+    }
+    await reload();
+  } catch (error) {
+    ElMessage.error(readApiErrorMessage(error, 'MQTT 连接测试失败'));
+  } finally {
+    testingId.value = undefined;
+  }
+}
 </script>
 
 <template>
   <section class="page-block system-config-intro">
-    <div>
-      <h2>系统配置</h2>
-      <p>smart-patch-panel 作为 MQTT 客户端；新增配置默认读取 .env 中的客户端参数。</p>
-    </div>
     <el-alert
       type="info"
       show-icon
       :closable="false"
-      title="客户端 ID 为环境变量中的系统默认值，创建和编辑时均不可修改；租户类型 0 表示系统默认，1 表示普通。"
+      title="APP_MQTT_* 环境变量在后端启动时同步；客户端 ID 不可修改，密码仅显示是否已配置。"
     />
   </section>
 
@@ -22,7 +51,19 @@ import { resourceConfigs } from './resourceConfigs';
       <span>配置</span>
       <strong>MQTT 客户端配置</strong>
     </div>
-    <CrudPage :config="resourceConfigs.mqttConfigs" />
+    <CrudPage :config="resourceConfigs.mqttConfigs">
+      <template #row-actions="{ row, reload }">
+        <el-button
+          size="small"
+          :icon="Connection"
+          :loading="testingId === Number(row.id)"
+          :disabled="Boolean(testingId)"
+          @click="testConnection(row, reload)"
+        >
+          测试
+        </el-button>
+      </template>
+    </CrudPage>
   </section>
 </template>
 

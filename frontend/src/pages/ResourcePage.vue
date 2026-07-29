@@ -9,5 +9,5 @@ const config = computed(() => resourceConfigs[String(route.meta.resourceKey)]);
 </script>
 
 <template>
-  <CrudPage v-if="config" :config="config" />
+  <CrudPage v-if="config" :config="config" hide-page-heading />
 </template>

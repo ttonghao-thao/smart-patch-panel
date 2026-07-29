@@ -110,7 +110,7 @@ git status --short --branch
 
 | 模块 | 当前已实现能力 | 主要代码入口 |
 | --- | --- | --- |
-| 账号与系统配置 | 固定超级管理员 admin、普通管理员、首次改密、CORS、上传限制、环境变量默认的 MQTT 客户端配置，以及完整接口帮助文档 | Security、用户与系统配置 controller/page、`/system/help` |
+| 账号与系统配置 | 固定超级管理员 admin、普通管理员、首次改密、CORS、上传限制、启动时同步环境变量且支持联通性测试的 MQTT 客户端配置，以及完整接口帮助文档 | Security、用户与系统配置 controller/page、`/system/help` |
 | 楼栋资源 | 楼栋、楼层、房间、户型图标记、信息点、二维码、导入导出和扫码巡检 | `backend/.../resource`、`frontend/src/pages` |
 | 设备型号与端口 | 品牌、型号主数据、标准前面板、端口识别和坐标持久化 | `/system/device-info`、`/system/device-ports`、`backend/.../rack` |
 | 机柜工作台 | U 位安装校验、设备编辑、比例缩放、端口热区、规划/实际链路和实时更新 | `frontend/src/components/rack`、`backend/.../rack` |

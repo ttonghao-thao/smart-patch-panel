@@ -765,10 +765,7 @@ function readError(error: unknown) {
 <template>
   <section class="page-block rack-workbench">
     <div class="page-toolbar">
-      <div>
-        <h2>机柜可视化工作台</h2>
-        <p>2D 机柜视图展示设备、端口、规划链路和实际链路状态</p>
-      </div>
+      <div aria-hidden="true"></div>
       <div class="toolbar-actions rack-toolbar-actions">
         <el-select v-model="selectedRackId" placeholder="选择机柜" class="rack-select">
           <el-option v-for="rack in racks" :key="rack.id" :label="`${rack.code} · ${rack.name}`" :value="rack.id" />

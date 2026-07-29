@@ -33,10 +33,7 @@ async function mockEvent() {
 <template>
   <section class="page-block">
     <div class="page-toolbar">
-      <div>
-        <h2>智能跳线 Mock 事件</h2>
-        <p>模拟连接/断开事件，并生成静动链路对比和异常告警</p>
-      </div>
+      <div aria-hidden="true"></div>
       <el-button type="primary" :icon="Connection" :loading="loading" @click="mockEvent">模拟事件</el-button>
     </div>
     <el-form :model="form" label-width="110px" class="phase2-form-grid">

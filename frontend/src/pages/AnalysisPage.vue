@@ -53,10 +53,7 @@ onUnmounted(() => chart?.dispose());
 <template>
   <section class="page-block">
     <div class="page-toolbar">
-      <div>
-        <h2>智能分析</h2>
-        <p>趋势、离线、告警 Top、部门资源和扩容建议</p>
-      </div>
+      <div aria-hidden="true"></div>
       <div class="toolbar-actions">
         <el-select v-model="reportType" class="map-select" @change="loadAnalysis">
           <el-option v-for="item in reports" :key="item.value" :label="item.label" :value="item.value" />

@@ -48,10 +48,7 @@ onMounted(loadDashboard);
 <template>
   <section class="page-block mac-monitor" v-loading="loading">
     <div class="page-toolbar">
-      <div>
-        <h2>MAC 监控</h2>
-        <p>基于交换机 MAC 表识别新增、丢失、漂移、变化、超限和震荡风险</p>
-      </div>
+      <div aria-hidden="true"></div>
       <div class="toolbar-actions">
         <el-input v-model="query.mac" class="map-select" placeholder="输入 MAC 过滤时间线" clearable @keyup.enter="loadTimeline">
           <template #prefix>

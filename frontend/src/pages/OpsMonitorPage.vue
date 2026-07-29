@@ -215,10 +215,7 @@ onUnmounted(() => {
 <template>
   <section class="page-block ops-monitor-page" v-loading="loading">
     <div class="ops-monitor-header">
-      <div>
-        <h2>DTU监控大屏</h2>
-        <p>按 DTU 查看注册、心跳、硬件指标和环境传感器趋势</p>
-      </div>
+      <div aria-hidden="true"></div>
       <div class="ops-monitor-actions">
         <el-select v-model="selectedDtuId" class="dtu-select" placeholder="选择 DTU" filterable @change="changeDtu">
           <el-option v-for="item in dtus" :key="item.id" :label="`${item.code} · ${item.name || item.code}`" :value="Number(item.id)" />

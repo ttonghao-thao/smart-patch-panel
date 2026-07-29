@@ -19,7 +19,14 @@ NGINX_HTTP_PORT="${NGINX_HTTP_PORT:-8088}"
 VITE_GIS_TILE_URL="${VITE_GIS_TILE_URL:-}"
 
 if [[ -z "${APP_BUILD_VERSION:-}" || "${APP_BUILD_VERSION}" == "local" ]]; then
-  git_ref="$(git rev-parse --short HEAD 2>/dev/null || echo nogit)"
+  if git_ref="$(git rev-parse --short HEAD 2>/dev/null)"; then
+    :
+  elif [[ -r ".deployment-commit" ]]; then
+    git_ref="$(tr -cd '0-9a-fA-F' < ".deployment-commit" | cut -c1-12)"
+    git_ref="${git_ref:-nogit}"
+  else
+    git_ref="nogit"
+  fi
   APP_BUILD_VERSION="$(date -u +%Y%m%d%H%M%S)-${git_ref}"
 fi
 

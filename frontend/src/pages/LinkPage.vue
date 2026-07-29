@@ -75,10 +75,7 @@ onMounted(async () => {
 <template>
   <section class="page-block">
     <div class="page-toolbar">
-      <div>
-        <h2>链路追踪</h2>
-        <p>从信息点或端口出发，查找相连链路路径</p>
-      </div>
+      <div aria-hidden="true"></div>
       <div class="trace-controls">
         <el-select v-model="traceForm.type" @change="traceForm.id = undefined">
           <el-option label="信息点" value="INFO_POINT" />

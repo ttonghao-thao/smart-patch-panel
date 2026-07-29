@@ -39,10 +39,7 @@ async function close() {
 <template>
   <section class="page-block">
     <div class="page-toolbar">
-      <div>
-        <h2>工单动作</h2>
-        <p>告警转工单、派发、处理、关闭和日志追踪</p>
-      </div>
+      <div aria-hidden="true"></div>
       <div class="toolbar-actions">
         <el-input-number v-model="actionForm.alertId" :min="1" />
         <el-button type="primary" :icon="Connection" :loading="loading" @click="alertToWorkOrder">告警转工单</el-button>
