@@ -2,6 +2,8 @@
 
 ## Done
 
+- 2026-07-31: 【系统配置】编辑已有密码的 MQTT 配置时显示固定掩码 `********`；掩码仅依据 `password_configured` 在前端生成，未修改直接保存仍提交空值并保留数据库原密码，真实密码不返回前端。
+- 2026-07-31: 【系统配置】MQTT `customer_id` 改为选填：V35 允许 `mqtt_client_configs.customer_id` 为 `NULL`，前后端接受空租户且运行配置不再回退环境默认值；未绑定租户时 7.14 发现广播发送空字符串以发现所有租户，定向控制仍强制要求具体租户。
 - 2026-07-31: 修复【系统配置】编辑 MQTT 配置且密码留空时 PostgreSQL 无法推断 `$3` 参数类型的问题：密码更新改为 `coalesce(?::varchar, password)` 保留原密码，并同步修复 DTU REGISTER 发现请求号为空时的同类参数类型风险。
 - 2026-07-31: 完善 Backend MQTT 双向日志：业务包默认 DEBUG、第三方根日志保持 INFO；主动发布打印 Topic/QoS/retained/大小和完整 JSON，被动接收打印 Topic/QoS/retained/duplicate/大小、完整 JSON及处理结果，发布和处理异常保留 ERROR；Docker 可通过 `BACKEND_LOG_LEVEL` 覆盖，生产环境要求切回 INFO。
 - 2026-07-31: 【DTU监控大屏】支持新增、更新和删除自定义 DTU；V34 增加 `CUSTOM/DISCOVERED` 来源，迁移前记录和默认 `DTU-001` 保持可编辑，携带 7.14 `discovery_request_id` 的 REGISTER 将设备单向标记为只读，前端禁用编辑/删除且后端以 `409` 强制保护。
@@ -65,6 +67,9 @@
 
 ## Verified
 
+- `mvn test`（218 项通过，覆盖 MQTT 配置空租户保存、环境同步、运行范围、7.14 全租户发现及定向命令保护）
+- `npm test`（11 个测试文件、68 项通过，覆盖 MQTT 租户 ID 选填、空租户发现入口和编辑密码固定掩码）
+- `npx vue-tsc --noEmit`、`npm run build`（通过；保留现有 Rollup PURE 注释和大包体积警告）
 - `mvn test`（206 项通过，包含 MQTT 环境同步、URI 规范化、配置接口与现有协议链路）
 - `npm test`（11 个测试文件、66 项通过）
 - `npm run build`（通过；保留现有 Rollup PURE 注释和大包体积警告）

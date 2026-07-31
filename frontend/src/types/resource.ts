@@ -16,6 +16,7 @@ export interface CrudField {
   optionsApiPath?: string;
   optionLabelFields?: string[];
   readonly?: boolean;
+  editMaskFrom?: string;
 }
 
 export interface CrudColumn {

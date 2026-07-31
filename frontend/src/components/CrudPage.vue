@@ -37,6 +37,8 @@ const formRef = ref<FormInstance>();
 const form = reactive<EntityRow>({});
 const remoteOptions = ref<Record<string, { label: string; value: string | number | boolean }[]>>({});
 const lookupOptions = ref<Record<string, Map<string | number | boolean, string>>>({});
+const editPasswordMask = '********';
+const maskedPasswordFields = new Set<string>();
 
 const rules = computed<FormRules>(() => {
   const nextRules: FormRules = {};
@@ -81,6 +83,7 @@ async function loadData() {
 }
 
 function resetForm(record?: EntityRow) {
+  maskedPasswordFields.clear();
   Object.keys(form).forEach((key) => delete form[key]);
   Object.assign(form, props.config.defaults || {}, record || {});
   props.config.fields.forEach((field) => {
@@ -88,9 +91,33 @@ function resetForm(record?: EntityRow) {
       form[field.prop] = field.type === 'switch' ? false : undefined;
     }
     if (record && field.type === 'password') {
-      form[field.prop] = '';
+      const shouldMask = field.editMaskFrom && Boolean(record[field.editMaskFrom]);
+      form[field.prop] = shouldMask ? editPasswordMask : '';
+      if (shouldMask) {
+        maskedPasswordFields.add(field.prop);
+      }
     }
   });
+}
+
+function beginPasswordEdit(field: CrudField) {
+  if (field.type === 'password' && maskedPasswordFields.delete(field.prop)) {
+    form[field.prop] = '';
+  }
+}
+
+function markPasswordEdited(field: CrudField) {
+  if (field.type === 'password') {
+    maskedPasswordFields.delete(field.prop);
+  }
+}
+
+function buildSubmitPayload() {
+  const payload = { ...form };
+  maskedPasswordFields.forEach((prop) => {
+    payload[prop] = '';
+  });
+  return payload;
 }
 
 async function openCreate() {
@@ -122,11 +149,12 @@ async function submit() {
   saving.value = true;
   try {
     await formRef.value?.validate();
+    const payload = buildSubmitPayload();
     if (editingId.value) {
-      await http.put(`${props.config.apiPath}/${editingId.value}`, form);
+      await http.put(`${props.config.apiPath}/${editingId.value}`, payload);
       ElMessage.success('已保存');
     } else {
-      await http.post(props.config.apiPath, form);
+      await http.post(props.config.apiPath, payload);
       ElMessage.success('已创建');
     }
     dialogVisible.value = false;
@@ -357,6 +385,8 @@ async function loadLookupOptions() {
             :rows="3"
             :placeholder="field.placeholder"
             :disabled="field.readonly"
+            @focus="beginPasswordEdit(field)"
+            @input="markPasswordEdited(field)"
           />
         </el-form-item>
       </el-form>

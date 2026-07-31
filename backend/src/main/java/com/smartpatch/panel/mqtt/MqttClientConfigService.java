@@ -2,6 +2,7 @@ package com.smartpatch.panel.mqtt;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DataAccessException;
@@ -25,7 +26,7 @@ public class MqttClientConfigService {
             return;
         }
         String clientId = required(properties.getClientId(), "APP_MQTT_CLIENT_ID 不能为空");
-        String customerId = required(properties.getDefaultCustomerId(), "APP_MQTT_DEFAULT_CUSTOMER_ID 不能为空");
+        String customerId = nullable(properties.getDefaultCustomerId());
         String brokerUri = MqttBrokerUri.normalize(properties.getBrokerUri());
         String rootTopic = required(properties.getRootTopic(), "APP_MQTT_ROOT_TOPIC 不能为空");
         List<Long> matchingIds = jdbcTemplate.queryForList(
@@ -132,8 +133,8 @@ public class MqttClientConfigService {
                 "select * from mqtt_client_configs where id = ?",
                 id
             );
-            String customerId = text(row.get("customer_id"), properties.getDefaultCustomerId());
-            return Optional.of(fromRow(row, List.of(customerId)));
+            String customerId = valueOrEmpty(row.get("customer_id"));
+            return Optional.of(fromRow(row, StringUtils.hasText(customerId) ? List.of(customerId) : List.of()));
         } catch (EmptyResultDataAccessException ex) {
             return Optional.empty();
         }
@@ -159,7 +160,10 @@ public class MqttClientConfigService {
     }
 
     private MqttRuntimeConfig fromRow(Map<String, Object> row, List<String> customerIds) {
-        String customerId = text(row.get("customer_id"), properties.getDefaultCustomerId());
+        String customerId = valueOrEmpty(row.get("customer_id"));
+        List<String> effectiveCustomerIds = customerIds.isEmpty() && StringUtils.hasText(customerId)
+            ? List.of(customerId)
+            : customerIds;
         return new MqttRuntimeConfig(
             bool(row.get("enabled"), true),
             MqttBrokerUri.normalize(text(row.get("broker_uri"), properties.getBrokerUri())),
@@ -169,7 +173,7 @@ public class MqttClientConfigService {
             text(row.get("root_topic"), properties.getRootTopic()),
             customerId,
             integer(row.get("customer_type"), 1),
-            customerIds.isEmpty() ? List.of(customerId) : customerIds,
+            effectiveCustomerIds,
             integer(row.get("qos"), properties.getQos()),
             integer(row.get("keep_alive_seconds"), 60),
             bool(row.get("clean_session"), true),
@@ -188,6 +192,7 @@ public class MqttClientConfigService {
                 String.class
             )
             .stream()
+            .filter(Objects::nonNull)
             .map(String::trim)
             .filter(StringUtils::hasText)
             .distinct()
@@ -195,6 +200,7 @@ public class MqttClientConfigService {
     }
 
     public static MqttRuntimeConfig fromProperties(MqttProperties properties) {
+        String customerId = valueOrEmpty(properties.getDefaultCustomerId());
         return new MqttRuntimeConfig(
             properties.isEnabled(),
             MqttBrokerUri.normalize(properties.getBrokerUri()),
@@ -202,9 +208,9 @@ public class MqttClientConfigService {
             valueOrEmpty(properties.getUsername()),
             valueOrEmpty(properties.getPassword()),
             properties.getRootTopic(),
-            properties.getDefaultCustomerId(),
+            customerId,
             0,
-            List.of(properties.getDefaultCustomerId()),
+            StringUtils.hasText(customerId) ? List.of(customerId) : List.of(),
             properties.getQos(),
             60,
             true,
@@ -233,7 +239,8 @@ public class MqttClientConfigService {
         if (!StringUtils.hasText(effectiveCustomerId)) {
             return false;
         }
-        return current().customerIds().contains(effectiveCustomerId);
+        MqttRuntimeConfig config = current();
+        return !StringUtils.hasText(config.customerId()) || config.customerIds().contains(effectiveCustomerId);
     }
 
     private int integer(Object value, int fallback) {

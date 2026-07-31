@@ -6,6 +6,8 @@
 
 ## 索引
 
+- [2026-07-31 MQTT 配置编辑密码掩码](2026-07-31-mqtt-password-edit-mask.md)
+- [2026-07-31 MQTT 配置租户 ID 改为选填](2026-07-31-mqtt-config-optional-customer-id.md)
 - [2026-07-31 MQTT 配置编辑空密码 SQL 修复](2026-07-31-mqtt-config-edit-postgres-null-cast.md)
 - [2026-07-31 Backend MQTT 双向 DEBUG 日志](2026-07-31-mqtt-debug-logging.md)
 - [2026-07-31 DTU监控大屏自定义 DTU 管理](2026-07-31-dtu-custom-management.md)

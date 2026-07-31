@@ -21,7 +21,8 @@
 - [ ] `MQTT_PORT` 只改变内置 Mosquitto 的宿主机映射，不覆盖外部 `APP_MQTT_BROKER_URI` 端口。
 - [ ] `mqtt://host:port` 在页面显示并运行时使用等效 `tcp://host:port`；`mqtts://` 等效为 `ssl://`。
 - [ ] 客户端 ID 唯一且创建/编辑不可修改；租户类型不在列表和编辑窗口出现。
-- [ ] 用户和密码可编辑；密码不返回明文，编辑留空保留原密码。
+- [ ] 租户 ID 为选填；页面留空可保存，接口返回 `customer_id = null`，数据库 `mqtt_client_configs.customer_id` 不再有 `NOT NULL` 约束。
+- [ ] 用户和密码可编辑；密码不返回明文，已有密码打开编辑弹窗显示固定掩码 `********`，不修改掩码直接保存保留原密码，输入新密码才执行替换。
 - [ ] 编辑 MQTT 配置时密码留空可在 PostgreSQL 正常保存，不出现 `could not determine data type of parameter`，原密码继续保留。
 - [ ] 点击“测试”后使用当前记录真实连接 Broker，页面状态更新为正常或异常；异常 Broker 不影响门户和其他后端功能启动。
 - [ ] 编辑 MQTT 配置后运行连接自动重载，新配置无需再次重启后端即可生效。
@@ -33,9 +34,9 @@
 - [ ] “刷新”必须要求先选择 DTU，并只向该 DTU 的 `{customer_id}/dtu/{dtu_id}/control` 下发 `QUERY_DTU_STATUS(target=dtu)` 与 `QUERY_ENV_SENSOR(target=all)`。
 - [ ] “刷新”成功提示展示两个真实命令号，不将“已下发”提示为 DTU 已执行成功。
 - [ ] “DTU发现”位于顶部“刷新”旁，只对 `SUPER_ADMIN/ADMIN/OPERATOR` 可见，并调用真实 `/api/mqtt/broadcast/discover` 接口。
-- [ ] “DTU发现”使用已启用 MQTT 配置中的 `customer_id`；没有任何已登记 DTU 时仍可发布首次发现。
+- [ ] “DTU发现”使用已启用 MQTT 配置中的 `customer_id`；配置未绑定租户时发送 `customer_id: ""` 并发现所有租户，没有任何已登记 DTU 时仍可发布首次发现。
 - [ ] 广播发布成功展示真实 `msgId`，等待最多 3 秒的 DTU 随机响应窗口后自动刷新 DTU 列表和当前监控数据。
-- [ ] 未启用 MQTT 配置或未配置 `customer_id` 时不发布广播，并给出明确提示。
+- [ ] 未启用 MQTT 配置时不发布广播并给出明确提示；已启用但未配置 `customer_id` 时允许发布全租户发现广播。
 - [ ] “新增DTU”写入 `CUSTOM` 来源；保存后回读真实记录，默认 `DTU-001` 和迁移前已有记录仍可编辑。
 - [ ] 自定义 DTU 可更新名称、IP、租户和备注，编码不可修改；删除前二次确认，成功后列表和监控数据同步刷新。
 - [ ] 携带 `discovery_request_id` 的 REGISTER 将 DTU 单向标记为 `DISCOVERED`；后续普通 REGISTER 不得恢复为 `CUSTOM`。

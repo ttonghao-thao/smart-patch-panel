@@ -57,16 +57,35 @@ class MqttBroadcastServiceTest {
     }
 
     @Test
-    void discoverBroadcastRejectsMissingOrUnknownCustomerId() {
-        assertThatThrownBy(() -> service.discover(" "))
-            .isInstanceOf(ResponseStatusException.class)
-            .extracting(error -> ((ResponseStatusException) error).getStatusCode())
-            .isEqualTo(HttpStatus.BAD_REQUEST);
-
+    void discoverBroadcastRejectsUnknownCustomerIdForScopedConfig() {
         assertThatThrownBy(() -> service.discover("UNKNOWN"))
             .isInstanceOf(ResponseStatusException.class)
             .extracting(error -> ((ResponseStatusException) error).getStatusCode())
             .isEqualTo(HttpStatus.BAD_REQUEST);
+    }
+
+    @Test
+    void discoverBroadcastUsesBlankCustomerIdForUnscopedConfig() throws Exception {
+        when(configService.current()).thenReturn(new MqttRuntimeConfig(
+            true,
+            "tcp://mosquitto:1883",
+            "smart-patch-panel-nms",
+            "",
+            "",
+            "线架系统",
+            "",
+            0,
+            java.util.List.of(),
+            1,
+            60,
+            true,
+            false
+        ));
+
+        service.discover(null);
+
+        JsonNode envelope = objectMapper.readTree(gateway.payload);
+        assertThat(envelope.at("/payload/customer_id").asText()).isEmpty();
     }
 
     @Test

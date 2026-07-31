@@ -23,7 +23,7 @@ public class MqttBroadcastService {
 
     public Map<String, Object> discover(String customerId) {
         MqttRuntimeConfig mqttConfig = configService.current();
-        String effectiveCustomerId = requireConfiguredCustomer(customerId, mqttConfig);
+        String effectiveCustomerId = resolveDiscoverCustomer(customerId, mqttConfig);
         ObjectNode envelope = baseEnvelope("DISCOVER");
         ObjectNode payload = envelope.putObject("payload");
         payload.put("request_id", envelope.get("msg_id").asText());
@@ -33,12 +33,14 @@ public class MqttBroadcastService {
         return Map.of("topic", topic, "msgId", envelope.get("msg_id").asText(), "type", "DISCOVER");
     }
 
-    private String requireConfiguredCustomer(String customerId, MqttRuntimeConfig mqttConfig) {
+    private String resolveDiscoverCustomer(String customerId, MqttRuntimeConfig mqttConfig) {
         String effectiveCustomerId = customerId == null ? "" : customerId.trim();
         if (effectiveCustomerId.isBlank()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "主动发现 DTU 前必须选择 customer_id");
+            return mqttConfig.customerId() == null ? "" : mqttConfig.customerId().trim();
         }
-        if (!mqttConfig.customerIds().contains(effectiveCustomerId)) {
+        if (mqttConfig.customerId() != null
+            && !mqttConfig.customerId().isBlank()
+            && !mqttConfig.customerIds().contains(effectiveCustomerId)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "customer_id 未在 MQTT 客户端配置中启用");
         }
         return effectiveCustomerId;

@@ -90,6 +90,24 @@ class CommandMqttServiceTest {
     }
 
     @Test
+    void rejectsDirectedCommandWhenNeitherPayloadNorConfigHasCustomerId() {
+        properties.setDefaultCustomerId("");
+        when(jdbcTemplate.queryForMap("select * from commands where id = ?", 14L)).thenReturn(Map.of(
+            "id", 14L,
+            "command_no", "CMD-006",
+            "command_type", "QUERY_DTU_STATUS",
+            "target_type", "DTU",
+            "target_id", 3L,
+            "payload", "{}"
+        ));
+        when(jdbcTemplate.queryForObject("select code from dtu_controllers where id = ?", String.class, 3L)).thenReturn("DTU_001");
+
+        assertThatThrownBy(() -> service.publishCommand(14L))
+            .isInstanceOf(MqttProtocolException.class)
+            .hasMessageContaining("customer_id");
+    }
+
+    @Test
     void rejectsSyncPortMappingWithoutJumperUidField() {
         when(jdbcTemplate.queryForMap("select * from commands where id = ?", 11L)).thenReturn(Map.of(
             "id", 11L,

@@ -30,6 +30,8 @@ describe('operations monitor page contract', () => {
   it('provides tenant-scoped DTU discovery next to refresh', () => {
     expect(opsMonitorPageSource).toContain("http.get('/system/mqtt-configs'");
     expect(opsMonitorPageSource).toContain("http.post('/mqtt/broadcast/discover', { customerId: discoverCustomerId.value })");
+    expect(opsMonitorPageSource).toContain('hasEnabledMqttConfig.value = enabledConfigs.length > 0');
+    expect(opsMonitorPageSource).not.toContain('启用 MQTT 客户端并配置 customer_id');
     expect(opsMonitorPageSource).toContain('DTU发现');
     expect(opsMonitorPageSource).toContain('discovering');
   });
