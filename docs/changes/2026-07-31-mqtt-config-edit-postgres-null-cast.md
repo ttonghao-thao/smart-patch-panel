@@ -2,7 +2,7 @@
 
 - 日期：2026-07-31
 - Issue：无
-- Pull Request：无
+- Pull Request：[#5](https://github.com/ttonghao-thao/thao/pull/5)
 - 状态：实施完成，待部署验收
 
 ## 背景与问题
