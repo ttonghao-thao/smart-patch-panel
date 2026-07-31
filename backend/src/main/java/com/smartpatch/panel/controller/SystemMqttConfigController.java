@@ -81,7 +81,7 @@ public class SystemMqttConfigController {
             "username", nullable(properties.getUsername()) == null ? "" : nullable(properties.getUsername()),
             "root_topic", required(properties.getRootTopic(), "环境变量中的根 Topic 不能为空"),
             "customer_id", valueOrEmpty(properties.getDefaultCustomerId()),
-            "enabled", properties.isEnabled()
+            "enabled", true
         );
     }
 
@@ -94,6 +94,9 @@ public class SystemMqttConfigController {
         assertUniqueClientId(clientId, null);
         assertUniqueCustomerId(values.customerId(), null);
         try {
+            if (values.enabled()) {
+                configService.deactivateOtherConfigs(null);
+            }
             Long id = jdbcTemplate.queryForObject(
                 """
                     insert into mqtt_client_configs(
@@ -131,6 +134,9 @@ public class SystemMqttConfigController {
         Values values = values(request, false);
         assertUniqueCustomerId(values.customerId(), id);
         try {
+            if (values.enabled()) {
+                configService.deactivateOtherConfigs(id);
+            }
             jdbcTemplate.update(
                 """
                     update mqtt_client_configs
@@ -296,6 +302,9 @@ public class SystemMqttConfigController {
 
     private ResponseStatusException integrityConflict(DataIntegrityViolationException ex) {
         String message = String.valueOf(ex.getMostSpecificCause().getMessage()).toLowerCase(Locale.ROOT);
+        if (message.contains("single_active")) {
+            return new ResponseStatusException(HttpStatus.CONFLICT, "同时只能启用一条 MQTT 客户端配置", ex);
+        }
         if (message.contains("client_id")) {
             return new ResponseStatusException(HttpStatus.CONFLICT, "客户端 ID 已存在", ex);
         }

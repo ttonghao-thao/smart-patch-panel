@@ -81,6 +81,8 @@ describe('current system management requirements', () => {
     expect(phase2ConfigSource).toContain("prop: 'client_id', label: '客户端 ID', required: true, readonly: true");
     expect(crudPageSource).toContain('props.config.defaultsApiPath');
     expect(crudPageSource).toContain(':disabled="field.readonly"');
+    expect(systemConfigSource).toContain('MQTT Gateway 始终加载，同时只能启用一条运行配置');
+    expect(phase2ConfigSource).toContain('同时只能启用一条运行配置，启用新配置会自动停用原配置');
   });
 
   it('shows editable MQTT credentials, connectivity status and test action without tenant type', () => {

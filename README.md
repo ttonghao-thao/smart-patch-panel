@@ -119,7 +119,6 @@ MQTT 是 DTU 与 NMS 的正式设备交互通道；REST 接口主要用于后台
 默认环境变量：
 
 ```bash
-APP_MQTT_ENABLED=true
 APP_MQTT_BROKER_URI=tcp://mosquitto:1883
 APP_MQTT_CLIENT_ID=smart-patch-panel-nms
 APP_MQTT_USERNAME=
@@ -131,9 +130,9 @@ COMPOSE_PROFILES=mqtt-broker
 MQTT_PORT=1883
 ```
 
-`COMPOSE_PROFILES=mqtt-broker` 时，Docker Compose 会创建并启动内置 Mosquitto；设置 `COMPOSE_PROFILES=` 后，执行普通 `docker compose up` 不会创建该 Broker 容器，适用于连接外部 Broker。该开关只控制容器实例，后端 MQTT 客户端仍由 `APP_MQTT_ENABLED` 控制，连接目标仍只由 `APP_MQTT_BROKER_URI` 决定。`MQTT_PORT` 只控制内置 Mosquitto 的宿主机映射 `${MQTT_PORT}:1883`，因此内置端口 `1883` 与外部 Broker 端口（例如 `8581`）不冲突。可选依赖使用 Compose `required: false`，部署机需要 Docker Compose 2.20 或更高版本。
+`COMPOSE_PROFILES=mqtt-broker` 时，Docker Compose 会创建并启动内置 Mosquitto；设置 `COMPOSE_PROFILES=` 后，执行普通 `docker compose up` 不会创建该 Broker 容器，适用于连接外部 Broker。该开关只控制容器实例，Backend 中的 MQTT Gateway 始终加载，连接目标只由当前唯一启用配置的 Broker URI 决定。`MQTT_PORT` 只控制内置 Mosquitto 的宿主机映射 `${MQTT_PORT}:1883`，因此内置端口 `1883` 与外部 Broker 端口（例如 `8581`）不冲突。可选依赖使用 Compose `required: false`，部署机需要 Docker Compose 2.20 或更高版本。
 
-后端每次启动先将 `APP_MQTT_*` 同步到 `mqtt_client_configs` 的默认记录，再由数据库配置驱动运行连接。`mqtt://` 与 `mqtts://` 会分别规范化为 Eclipse Paho 支持的 `tcp://` 与 `ssl://`。门户编辑会重载 MQTT Gateway；连接失败记录为“异常”，但不阻止门户及其他后端功能启动。活跃配置可选择绑定一个 `customer_id`，也可保存为 `NULL` 表示不绑定单一租户；DTU 业务数据仍按 `customer_id + dtu_id` 识别。若需通过环境变量保持未绑定状态，显式设置 `APP_MQTT_DEFAULT_CUSTOMER_ID=`。
+后端每次启动先将 `APP_MQTT_*` 同步到 `mqtt_client_configs` 的默认记录并将其设为唯一启用配置，再由数据库配置驱动运行连接。MQTT Gateway 始终随 Backend 加载；没有启用配置时保持未连接，Broker 连接失败记录为“异常”，但不阻止门户及其他后端功能启动。启用一条配置会在同一事务内停用其他配置，数据库唯一索引同时防止并发启用多条。`mqtt://` 与 `mqtts://` 会分别规范化为 Eclipse Paho 支持的 `tcp://` 与 `ssl://`，门户编辑后会重载连接。当前启用配置可绑定一个 `customer_id`，也可保存为 `NULL` 表示接受该 Broker 下所有租户；不会再汇总其他配置的租户。DTU 业务数据仍按 `customer_id + dtu_id` 识别。若需通过环境变量保持未绑定状态，显式设置 `APP_MQTT_DEFAULT_CUSTOMER_ID=`。
 
 修改服务器 `.env` 后至少重建后端容器，使 Compose 重新注入环境变量并触发启动同步：
 
@@ -537,7 +536,6 @@ APP_BOOTSTRAP_ADMIN_PASSWORD_CHANGE_REQUIRED=true
 APP_CORS_ALLOWED_ORIGINS=http://localhost:8088,http://localhost:5173,http://127.0.0.1:5173
 APP_UPLOAD_DIR=/app/uploads
 COMPOSE_PROFILES=mqtt-broker
-APP_MQTT_ENABLED=true
 APP_MQTT_BROKER_URI=tcp://mosquitto:1883
 APP_MQTT_CLIENT_ID=smart-patch-panel-nms
 APP_MQTT_USERNAME=
@@ -585,7 +583,7 @@ cd smart-patch-panel
 cp .env.example .env
 ```
 
-默认 `.env.example` 使用 `COMPOSE_PROFILES=mqtt-broker` 启动内置 Mosquitto。若服务器使用外部 MQTT Broker，将 `.env` 改为 `COMPOSE_PROFILES=`，并把 `APP_MQTT_BROKER_URI` 设置为外部地址；不要同时关闭 `APP_MQTT_ENABLED`，除非后端也不需要 MQTT 收发能力。
+默认 `.env.example` 使用 `COMPOSE_PROFILES=mqtt-broker` 启动内置 Mosquitto。若服务器使用外部 MQTT Broker，将 `.env` 改为 `COMPOSE_PROFILES=`，并把 `APP_MQTT_BROKER_URI` 设置为外部地址；MQTT Gateway 始终加载，无需额外的客户端启用环境变量。
 
 如服务器不能联网构建业务镜像，使用下文的“离线迁移业务镜像”流程，不要用源码 ZIP 代替 Docker 镜像归档。
 

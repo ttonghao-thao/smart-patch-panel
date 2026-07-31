@@ -2,7 +2,6 @@ package com.smartpatch.panel.mqtt;
 
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DataAccessException;
@@ -45,6 +44,7 @@ public class MqttClientConfigService {
         );
         Long configId;
         if (matchingIds.isEmpty()) {
+            deactivateOtherConfigs(null);
             jdbcTemplate.update("update mqtt_client_configs set customer_type = 1 where customer_type = 0");
             configId = jdbcTemplate.queryForObject(
                 """
@@ -63,12 +63,13 @@ public class MqttClientConfigService {
                 rootTopic,
                 customerId,
                 properties.getQos(),
-                properties.isEnabled(),
-                properties.isEnabled() ? "ACTIVE" : "INACTIVE",
+                true,
+                "ACTIVE",
                 "由 APP_MQTT_* 环境变量在后端启动时同步"
             );
         } else {
             configId = matchingIds.get(0);
+            deactivateOtherConfigs(configId);
             jdbcTemplate.update("update mqtt_client_configs set customer_type = 1 where customer_type = 0 and id <> ?", configId);
             jdbcTemplate.update(
                 """
@@ -98,8 +99,8 @@ public class MqttClientConfigService {
                 rootTopic,
                 customerId,
                 properties.getQos(),
-                properties.isEnabled(),
-                properties.isEnabled() ? "ACTIVE" : "INACTIVE",
+                true,
+                "ACTIVE",
                 "由 APP_MQTT_* 环境变量在后端启动时同步",
                 configId
             );
@@ -113,15 +114,14 @@ public class MqttClientConfigService {
                 """
                     select *
                     from mqtt_client_configs
-                    order by
-                        case when enabled = true and status = 'ACTIVE' then 0 else 1 end,
-                        customer_type asc,
-                        updated_at desc,
-                        id desc
+                    where enabled = true and status = 'ACTIVE'
+                    order by customer_type asc, updated_at desc, id desc
                     limit 1
                     """
             );
-            return fromRow(row, activeCustomerIds());
+            return fromRow(row);
+        } catch (EmptyResultDataAccessException ex) {
+            return fromProperties(properties, false);
         } catch (DataAccessException ex) {
             return fromProperties(properties);
         }
@@ -133,8 +133,7 @@ public class MqttClientConfigService {
                 "select * from mqtt_client_configs where id = ?",
                 id
             );
-            String customerId = valueOrEmpty(row.get("customer_id"));
-            return Optional.of(fromRow(row, StringUtils.hasText(customerId) ? List.of(customerId) : List.of()));
+            return Optional.of(fromRow(row));
         } catch (EmptyResultDataAccessException ex) {
             return Optional.empty();
         }
@@ -159,11 +158,8 @@ public class MqttClientConfigService {
         );
     }
 
-    private MqttRuntimeConfig fromRow(Map<String, Object> row, List<String> customerIds) {
+    private MqttRuntimeConfig fromRow(Map<String, Object> row) {
         String customerId = valueOrEmpty(row.get("customer_id"));
-        List<String> effectiveCustomerIds = customerIds.isEmpty() && StringUtils.hasText(customerId)
-            ? List.of(customerId)
-            : customerIds;
         return new MqttRuntimeConfig(
             bool(row.get("enabled"), true),
             MqttBrokerUri.normalize(text(row.get("broker_uri"), properties.getBrokerUri())),
@@ -173,7 +169,7 @@ public class MqttClientConfigService {
             text(row.get("root_topic"), properties.getRootTopic()),
             customerId,
             integer(row.get("customer_type"), 1),
-            effectiveCustomerIds,
+            StringUtils.hasText(customerId) ? List.of(customerId) : List.of(),
             integer(row.get("qos"), properties.getQos()),
             integer(row.get("keep_alive_seconds"), 60),
             bool(row.get("clean_session"), true),
@@ -181,28 +177,14 @@ public class MqttClientConfigService {
         );
     }
 
-    private List<String> activeCustomerIds() {
-        return jdbcTemplate.queryForList(
-                """
-                select customer_id
-                from mqtt_client_configs
-                where enabled = true and status = 'ACTIVE'
-                order by customer_type asc, id asc
-                """,
-                String.class
-            )
-            .stream()
-            .filter(Objects::nonNull)
-            .map(String::trim)
-            .filter(StringUtils::hasText)
-            .distinct()
-            .toList();
+    public static MqttRuntimeConfig fromProperties(MqttProperties properties) {
+        return fromProperties(properties, true);
     }
 
-    public static MqttRuntimeConfig fromProperties(MqttProperties properties) {
+    private static MqttRuntimeConfig fromProperties(MqttProperties properties, boolean enabled) {
         String customerId = valueOrEmpty(properties.getDefaultCustomerId());
         return new MqttRuntimeConfig(
-            properties.isEnabled(),
+            enabled,
             MqttBrokerUri.normalize(properties.getBrokerUri()),
             properties.getClientId(),
             valueOrEmpty(properties.getUsername()),
@@ -240,7 +222,30 @@ public class MqttClientConfigService {
             return false;
         }
         MqttRuntimeConfig config = current();
-        return !StringUtils.hasText(config.customerId()) || config.customerIds().contains(effectiveCustomerId);
+        return config.enabled()
+            && (!StringUtils.hasText(config.customerId()) || config.customerId().equals(effectiveCustomerId));
+    }
+
+    @Transactional
+    public void deactivateOtherConfigs(Long selectedId) {
+        if (selectedId == null) {
+            jdbcTemplate.update(
+                """
+                    update mqtt_client_configs
+                    set enabled = false, status = 'INACTIVE', updated_at = now()
+                    where enabled = true or status = 'ACTIVE'
+                    """
+            );
+            return;
+        }
+        jdbcTemplate.update(
+            """
+                update mqtt_client_configs
+                set enabled = false, status = 'INACTIVE', updated_at = now()
+                where id <> ? and (enabled = true or status = 'ACTIVE')
+                """,
+            selectedId
+        );
     }
 
     private int integer(Object value, int fallback) {

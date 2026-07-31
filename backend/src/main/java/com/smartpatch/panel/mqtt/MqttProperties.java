@@ -5,7 +5,6 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 @ConfigurationProperties(prefix = "app.mqtt")
 public class MqttProperties {
 
-    private boolean enabled = false;
     private String brokerUri = "tcp://localhost:1883";
     private String clientId = "smart-patch-panel-nms";
     private String username = "";
@@ -13,14 +12,6 @@ public class MqttProperties {
     private String rootTopic = "线架系统";
     private String defaultCustomerId = "CUST_001";
     private int qos = 1;
-
-    public boolean isEnabled() {
-        return enabled;
-    }
-
-    public void setEnabled(boolean enabled) {
-        this.enabled = enabled;
-    }
 
     public String getBrokerUri() {
         return brokerUri;

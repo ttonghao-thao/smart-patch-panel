@@ -17,6 +17,7 @@
 - 综合运维大屏中的设备标识为 MQTT Topic 和信封中的 `dtu_id`，对应数据库 `dtu_controllers.code`；系统不存在 SN 码作为该页面设备标识。
 - DTU 台账按 `record_source` 区分生命周期：Web/API 创建及迁移前记录为 `CUSTOM`，可在【DTU监控大屏】新增、更新、删除；带 7.14 `discovery_request_id` 的 REGISTER 将同一 DTU 单向标记为 `DISCOVERED`，前后端均禁止更新和删除。详见 ADR-003。
 - MQTT 入站采用独立可靠收件箱：原始消息先提交，未知 DTU 消息按精确且大小写敏感的 `customer_id + dtu_id` 等待 REGISTER 后重放；绑定租户的运行配置拒绝非允许租户上行。`dtu_id` 不强制大写，但 Topic 与 Payload 及后续各类报文必须保持完全一致。发现广播记录请求、响应和超时。详见 ADR-004。
+- MQTT Gateway 始终随 Backend 装配，不使用全局启停环境变量；运行时最多一条 Broker 配置启用，切换时事务性停用旧配置。租户范围只来自当前运行配置，空租户表示当前 Broker 下所有租户；内置 Mosquitto 仍由 `COMPOSE_PROFILES=mqtt-broker` 独立控制。详见 ADR-005。
 - DTU 环境温度和湿度继续存储在 `dtu_env_readings`。
 - DTU 状态报文中的 CPU、内存和硬件温度存储在 `dtu_status_metric_readings`，与环境传感器数据分表保存，避免硬件温度和环境温度语义混淆。
 - DTU 状态指标和环境传感器历史数据只保留最近 7 天，由定时老化任务清理。

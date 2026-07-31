@@ -14,6 +14,7 @@ import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 class MqttClientConfigServiceTest {
@@ -24,7 +25,6 @@ class MqttClientConfigServiceTest {
 
     @BeforeEach
     void setUpProperties() {
-        properties.setEnabled(true);
         properties.setBrokerUri("tcp://mosquitto:1883");
         properties.setClientId("smart-patch-panel-nms");
         properties.setUsername("");
@@ -35,7 +35,7 @@ class MqttClientConfigServiceTest {
     }
 
     @Test
-    void currentUsesDefaultCustomerRowAndCollectsAllActiveCustomers() {
+    void currentUsesOnlySelectedConfigurationCustomer() {
         when(jdbcTemplate.queryForMap(anyString())).thenReturn(Map.of(
             "enabled", true,
             "broker_uri", "tcp://mosquitto:1883",
@@ -54,8 +54,9 @@ class MqttClientConfigServiceTest {
 
         assertThat(config.customerId()).isEqualTo("CUST_001");
         assertThat(config.customerType()).isZero();
-        assertThat(config.customerIds()).containsExactly("CUST_001", "TENANT_A", "TENANT_B");
-        assertThat(service.isCustomerAllowed("TENANT_A")).isTrue();
+        assertThat(config.customerIds()).containsExactly("CUST_001");
+        assertThat(service.isCustomerAllowed("TENANT_A")).isFalse();
+        assertThat(service.isCustomerAllowed("CUST_001")).isTrue();
         assertThat(service.isCustomerAllowed("UNKNOWN")).isFalse();
     }
 
@@ -84,6 +85,25 @@ class MqttClientConfigServiceTest {
     }
 
     @Test
+    void currentIsDisabledWhenDatabaseHasNoActiveConfiguration() {
+        when(jdbcTemplate.queryForMap(anyString())).thenThrow(new EmptyResultDataAccessException(1));
+
+        MqttRuntimeConfig config = service.current();
+
+        assertThat(config.enabled()).isFalse();
+        assertThat(service.isCustomerAllowed("CUST_001")).isFalse();
+    }
+
+    @Test
+    void deactivatingOtherConfigurationsExcludesSelectedConfiguration() {
+        service.deactivateOtherConfigs(9L);
+
+        ArgumentCaptor<Object[]> arguments = ArgumentCaptor.forClass(Object[].class);
+        verify(jdbcTemplate).update(contains("where id <> ?"), arguments.capture());
+        assertThat(arguments.getValue()).containsExactly(9L);
+    }
+
+    @Test
     void startupSynchronizesBrokerCredentialsAndTopicsFromEnvironment() {
         properties.setBrokerUri("mqtt://mqtt.example:8581");
         properties.setUsername("mqtt-user");
@@ -100,7 +120,7 @@ class MqttClientConfigServiceTest {
         ArgumentCaptor<Object[]> arguments = ArgumentCaptor.forClass(Object[].class);
         verify(jdbcTemplate).update(contains("set config_name = '默认 MQTT 客户端'"), arguments.capture());
         assertThat(arguments.getValue())
-            .contains("tcp://mqtt.example:8581", "mqtt-user", "mqtt-password", "线架系统", "CUST_001", 9L);
+            .contains("tcp://mqtt.example:8581", "mqtt-user", "mqtt-password", "线架系统", "CUST_001", true, "ACTIVE", 9L);
     }
 
     @Test

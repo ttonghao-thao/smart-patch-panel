@@ -8,8 +8,8 @@
 
 - 系统配置：维护 Broker URI、客户端 ID、用户、密码、根 Topic、选填的租户 ID 和启用状态，并展示 MQTT 联通状态。客户端 ID 大小写不敏感唯一且不可编辑；密码不返回明文，已配置密码在编辑时显示固定掩码 `********`，不修改直接保存会保留原密码，输入新值才执行替换。租户 ID 留空时数据库保存为 `NULL`，表示 MQTT 连接不绑定单一租户。
 - MQTT 配置编辑的空密码参数使用 PostgreSQL 显式 `varchar` 类型，留空保存不得触发参数类型推断错误，也不得清除数据库中的原密码。
-- 后端启动时将 `APP_MQTT_*` 环境变量同步到默认数据库配置并用于运行连接；门户编辑后触发 MQTT Gateway 重载。`mqtt://`、`mqtts://` 会分别规范化为 Paho 支持的 `tcp://`、`ssl://`。
-- Docker Compose 通过 `COMPOSE_PROFILES=mqtt-broker` 启动内置 Mosquitto；留空则不创建 Broker 容器，适用于外部 Broker。该容器开关与后端客户端开关 `APP_MQTT_ENABLED` 相互独立。
+- 后端启动时将 `APP_MQTT_*` 环境变量同步到默认数据库配置并设为唯一启用配置；门户启用其他配置时自动停用原配置并触发 MQTT Gateway 重载。`mqtt://`、`mqtts://` 会分别规范化为 Paho 支持的 `tcp://`、`ssl://`。
+- MQTT Gateway 始终随 Backend 加载；没有启用配置或 Broker 不可达时保持未连接并记录异常，不影响门户其他功能。Docker Compose 仍通过 `COMPOSE_PROFILES=mqtt-broker` 控制是否启动内置 Mosquitto，留空则使用外部 Broker。
 - “测试”操作使用当前记录中的 Broker、客户端 ID、用户和密码执行真实 MQTT 登录，结果记录为正常或异常。租户类型不再展示或由用户编辑，数据库内部值自动维护。
 - 设备品牌：维护唯一品牌编号和唯一品牌名称，支持新增、编辑、删除。
 - 设备信息管理：维护设备型号主数据，不表示机柜设备实例；设备型号和设备名称分别唯一，类型仅允许交换机、配线架、DTU设备，并关联品牌与 U 高度。

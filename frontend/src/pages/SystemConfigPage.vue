@@ -42,7 +42,7 @@ async function testConnection(row: Record<string, unknown>, reload: () => Promis
       type="info"
       show-icon
       :closable="false"
-      title="APP_MQTT_* 环境变量在后端启动时同步；客户端 ID 不可修改，密码仅显示是否已配置。"
+      title="APP_MQTT_* 环境变量在后端启动时同步；MQTT Gateway 始终加载，同时只能启用一条运行配置。"
     />
   </section>
 

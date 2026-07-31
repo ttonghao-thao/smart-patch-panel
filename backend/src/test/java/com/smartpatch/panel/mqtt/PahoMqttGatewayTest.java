@@ -22,6 +22,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.slf4j.LoggerFactory;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.test.util.ReflectionTestUtils;
 
 class PahoMqttGatewayTest {
@@ -46,6 +47,11 @@ class PahoMqttGatewayTest {
         logger.detachAppender(logAppender);
         logAppender.stop();
         logger.setLevel(previousLevel);
+    }
+
+    @Test
+    void gatewayIsAlwaysRegisteredWithoutGlobalEnabledProperty() {
+        assertThat(PahoMqttGateway.class.getAnnotation(ConditionalOnProperty.class)).isNull();
     }
 
     @Test

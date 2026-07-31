@@ -75,7 +75,6 @@ app:
     allowed-extensions: ${CAD_IMPORT_ALLOWED_EXTENSIONS:dxf}
     enable-dwg: ${CAD_IMPORT_ENABLE_DWG:false}
   mqtt:
-    enabled: ${APP_MQTT_ENABLED:false}
     broker-uri: ${APP_MQTT_BROKER_URI:tcp://localhost:1883}
     client-id: ${APP_MQTT_CLIENT_ID:smart-patch-panel-nms}
     username: ${APP_MQTT_USERNAME:}

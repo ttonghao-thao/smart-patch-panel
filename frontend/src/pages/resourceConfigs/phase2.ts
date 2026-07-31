@@ -149,7 +149,7 @@ export const phase2ResourceConfigs: ResourceConfigMap = {
       title: 'MQTT 客户端配置',
       apiPath: '/system/mqtt-configs',
       defaultsApiPath: '/system/mqtt-configs/defaults',
-      description: '维护 smart-patch-panel MQTT 客户端；客户端 ID 来自环境变量，创建和编辑时均不可修改',
+      description: '维护 smart-patch-panel MQTT 客户端；同时只能启用一条运行配置，启用新配置会自动停用原配置',
       columns: [
         { prop: 'broker_uri', label: 'Broker URI', width: 190 },
         { prop: 'client_id', label: '客户端 ID', width: 190 },

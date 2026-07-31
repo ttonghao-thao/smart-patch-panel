@@ -118,7 +118,8 @@ class SystemMqttConfigControllerTest {
     @Test
     void updateAllowsBlankCustomerIdAndKeepsExistingPassword() {
         JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
-        SystemMqttConfigController controller = controller(jdbcTemplate, properties());
+        MqttClientConfigService configService = mock(MqttClientConfigService.class);
+        SystemMqttConfigController controller = controller(jdbcTemplate, properties(), configService);
         Map<String, Object> existing = Map.of(
             "id", 7L,
             "client_id", "smart-patch-panel-test",
@@ -146,6 +147,7 @@ class SystemMqttConfigControllerTest {
 
         ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
         ArgumentCaptor<Object[]> arguments = ArgumentCaptor.forClass(Object[].class);
+        verify(configService).deactivateOtherConfigs(7L);
         verify(jdbcTemplate).update(sql.capture(), arguments.capture());
         assertThat(sql.getValue()).contains("password = coalesce(?::varchar, password)");
         assertThat(arguments.getValue()).containsExactly(
@@ -178,10 +180,18 @@ class SystemMqttConfigControllerTest {
     }
 
     private SystemMqttConfigController controller(JdbcTemplate jdbcTemplate, MqttProperties properties) {
+        return controller(jdbcTemplate, properties, mock(MqttClientConfigService.class));
+    }
+
+    private SystemMqttConfigController controller(
+        JdbcTemplate jdbcTemplate,
+        MqttProperties properties,
+        MqttClientConfigService configService
+    ) {
         return new SystemMqttConfigController(
             jdbcTemplate,
             properties,
-            mock(MqttClientConfigService.class),
+            configService,
             mock(MqttConnectivityTester.class),
             mock(ApplicationEventPublisher.class)
         );
@@ -193,7 +203,6 @@ class SystemMqttConfigControllerTest {
         properties.setBrokerUri("tcp://mqtt.example:1883");
         properties.setRootTopic("线架系统");
         properties.setDefaultCustomerId("CUST_TEST");
-        properties.setEnabled(true);
         return properties;
     }
 }

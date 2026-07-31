@@ -17,7 +17,7 @@ DTU 台账来源分为 `CUSTOM` 和 `DISCOVERED`。Web/API 主动创建及迁移
 - “刷新”与“DTU发现”仅 `SUPER_ADMIN/ADMIN/OPERATOR` 可见，后端接口继续执行角色和租户校验。
 - MQTT 历史和状态查询按 `customer_id + dtu_id` 隔离。
 - 所有 MQTT 上行先写入独立收件箱；未知 DTU 消息进入 `WAITING_DTU`，相同且大小写完全一致的 REGISTER 入库后自动按接收顺序重放。协议失败保留原始报文和错误原因，不进入业务表。
-- MQTT 配置绑定租户时只处理启用租户上行；配置未绑定租户时允许处理所有租户。
+- MQTT 租户范围只依据当前唯一启用配置：绑定租户时只处理该租户上行，未绑定租户时允许当前 Broker 下所有租户；备用或停用配置不得扩展白名单。
 - Backend 业务包默认 DEBUG：每条 MQTT 主动发布和被动接收均记录 Topic、QoS、状态、消息大小和完整 JSON，被动处理完成后追加 `msgId`、类型和重复状态。生产环境通过 `BACKEND_LOG_LEVEL=INFO` 关闭完整报文日志。
 
 ## OTA

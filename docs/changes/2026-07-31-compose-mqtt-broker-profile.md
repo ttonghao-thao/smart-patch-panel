@@ -13,7 +13,7 @@
 - `.env.example` 默认设置 `COMPOSE_PROFILES=mqtt-broker`，保持完整本地环境默认启动内置 Broker。
 - 将 `.env` 中 `COMPOSE_PROFILES` 留空后，普通 `docker compose up` 不再创建内置 Broker 容器。
 - Backend 对 Mosquitto 的 Compose 依赖标记为非强制：profile 启用时等待其健康，禁用时仍可启动并连接外部 Broker。
-- `COMPOSE_PROFILES` 只控制容器；`APP_MQTT_ENABLED` 控制后端客户端，`APP_MQTT_BROKER_URI` 控制实际连接地址。
+- `COMPOSE_PROFILES` 只控制容器，`APP_MQTT_BROKER_URI` 控制实际连接地址。2026-08-01 起 MQTT Gateway 始终随 Backend 加载，原全局 `APP_MQTT_ENABLED` 已取消。
 
 ## 验证
 

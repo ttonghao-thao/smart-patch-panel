@@ -17,9 +17,9 @@
 
 ## MQTT 配置与用户
 
-- [ ] 使用 `docker compose --env-file .env up -d --force-recreate backend` 后，Broker URI、客户端 ID、用户、密码配置状态、根 Topic、租户 ID 和启用状态与 `APP_MQTT_*` 一致。
+- [ ] 使用 `docker compose --env-file .env up -d --force-recreate backend` 后，Broker URI、客户端 ID、用户、密码配置状态、根 Topic和租户 ID 与 `APP_MQTT_*` 一致，默认记录成为唯一启用配置。
 - [ ] `COMPOSE_PROFILES=mqtt-broker` 时普通 `docker compose up -d` 创建 `smart-patch-mosquitto`；`COMPOSE_PROFILES=` 时不创建该容器，Backend 仍可启动并连接 `APP_MQTT_BROKER_URI` 指向的外部 Broker。
-- [ ] `COMPOSE_PROFILES` 只控制内置 Broker 容器；`APP_MQTT_ENABLED=false` 只关闭后端 MQTT 客户端，两者不得互相覆盖。
+- [ ] `COMPOSE_PROFILES` 只控制内置 Broker 容器；MQTT Gateway 始终装配，不存在 `APP_MQTT_ENABLED` 全局关闭开关。
 - [ ] `MQTT_PORT` 只改变内置 Mosquitto 的宿主机映射，不覆盖外部 `APP_MQTT_BROKER_URI` 端口。
 - [ ] `mqtt://host:port` 在页面显示并运行时使用等效 `tcp://host:port`；`mqtts://` 等效为 `ssl://`。
 - [ ] 客户端 ID 唯一且创建/编辑不可修改；租户类型不在列表和编辑窗口出现。
@@ -28,6 +28,7 @@
 - [ ] 编辑 MQTT 配置时密码留空可在 PostgreSQL 正常保存，不出现 `could not determine data type of parameter`，原密码继续保留。
 - [ ] 点击“测试”后使用当前记录真实连接 Broker，页面状态更新为正常或异常；异常 Broker 不影响门户和其他后端功能启动。
 - [ ] 编辑 MQTT 配置后运行连接自动重载，新配置无需再次重启后端即可生效。
+- [ ] 同一时间最多一条 MQTT 配置为启用；启用新配置自动停用旧配置，并发写入由数据库唯一索引兜底。
 - [ ] `admin` 可维护普通管理员，普通管理员不能维护管理员账号。
 - [ ] 新建或重置密码后首次登录强制改密，完成后不再提醒。
 
@@ -36,7 +37,7 @@
 - [ ] 未注册 DTU 的 status/env/panel/response 原始消息先进入 `mqtt_inbound_inbox` 并标记 `WAITING_DTU`，不得因业务事务回滚而丢失。
 - [ ] 相同且大小写完全一致的 `customer_id + dtu_id` REGISTER 成功后按接收顺序重放等待消息；不同租户或不同大小写不得互相认领。
 - [ ] Topic 与 Payload 的 `dtu_id` 必须完全一致；不强制大写，大小写不一致时拒绝并记录错误。
-- [ ] MQTT 配置绑定租户时拒绝非允许租户上行并保留失败记录；未绑定租户时允许全租户上行。
+- [ ] 当前唯一启用配置绑定租户时拒绝其他租户上行并保留失败记录；未绑定租户时允许当前 Broker 下所有租户，停用配置的租户不得进入白名单。
 - [ ] “刷新”必须要求先选择 DTU，并只向该 DTU 的 `{customer_id}/dtu/{dtu_id}/control` 下发 `QUERY_DTU_STATUS(target=dtu)` 与 `QUERY_ENV_SENSOR(target=all)`。
 - [ ] “刷新”成功提示展示两个真实命令号，不将“已下发”提示为 DTU 已执行成功。
 - [ ] “DTU发现”位于顶部“刷新”旁，只对 `SUPER_ADMIN/ADMIN/OPERATOR` 可见，并调用真实 `/api/mqtt/broadcast/discover` 接口。

@@ -6,6 +6,7 @@
 
 ## 索引
 
+- [2026-08-01 MQTT Gateway 永久装配与单一运行配置](2026-08-01-mqtt-single-active-runtime.md)
 - [2026-07-31 Compose 内置 MQTT Broker 容器开关](2026-07-31-compose-mqtt-broker-profile.md)
 - [2026-07-31 MQTT 入站可靠性、未知 DTU 重放与发现闭环](2026-07-31-mqtt-inbound-reliability.md)
 - [2026-07-31 MQTT 配置编辑密码掩码](2026-07-31-mqtt-password-edit-mask.md)
