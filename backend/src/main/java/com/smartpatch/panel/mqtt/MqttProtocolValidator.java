@@ -60,11 +60,17 @@ final class MqttProtocolValidator {
             throw new MqttProtocolException("MQTT type " + envelope.type() + " does not match topic kind " + topic.kind() + ", expected " + expectedType);
         }
         if (topic.dtuId() != null && !topic.dtuId().equals(envelope.dtuId())) {
-            throw new MqttProtocolException("MQTT dtu_id does not match topic dtu_id");
+            throw new MqttProtocolException(
+                "MQTT dtu_id must exactly match topic dtu_id (case-sensitive): topic="
+                    + topic.dtuId() + ", payload=" + envelope.dtuId()
+            );
         }
         if (topic.panelId() != null && root.has("payload") && root.get("payload").isObject() && hasText(root.get("payload"), "panel_id")
             && !topic.panelId().equals(root.get("payload").get("panel_id").asText())) {
-            throw new MqttProtocolException("MQTT panel_id does not match topic panel_id");
+            throw new MqttProtocolException(
+                "MQTT panel_id must exactly match topic panel_id (case-sensitive): topic="
+                    + topic.panelId() + ", payload=" + root.get("payload").get("panel_id").asText()
+            );
         }
     }
 

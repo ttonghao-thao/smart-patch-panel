@@ -25,7 +25,7 @@ import org.springframework.transaction.event.TransactionalEventListener;
 public class PahoMqttGateway implements MqttGateway, SmartLifecycle {
 
     private final MqttClientConfigService configService;
-    private final MqttMessageProcessor processor;
+    private final MqttInboundMessageService inboundMessageService;
     private MqttClient client;
     private volatile boolean running;
 
@@ -186,7 +186,13 @@ public class PahoMqttGateway implements MqttGateway, SmartLifecycle {
             payload
         );
         try {
-            Map<String, Object> result = processor.process(topic, payload);
+            Map<String, Object> result = inboundMessageService.receive(
+                topic,
+                payload,
+                message.getQos(),
+                message.isRetained(),
+                message.isDuplicate()
+            );
             log.debug(
                 "MQTT inbound message processed topic={} msgId={} kind={} duplicate={}",
                 topic,

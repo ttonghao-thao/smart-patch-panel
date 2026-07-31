@@ -18,6 +18,8 @@
 ## MQTT 配置与用户
 
 - [ ] 使用 `docker compose --env-file .env up -d --force-recreate backend` 后，Broker URI、客户端 ID、用户、密码配置状态、根 Topic、租户 ID 和启用状态与 `APP_MQTT_*` 一致。
+- [ ] `COMPOSE_PROFILES=mqtt-broker` 时普通 `docker compose up -d` 创建 `smart-patch-mosquitto`；`COMPOSE_PROFILES=` 时不创建该容器，Backend 仍可启动并连接 `APP_MQTT_BROKER_URI` 指向的外部 Broker。
+- [ ] `COMPOSE_PROFILES` 只控制内置 Broker 容器；`APP_MQTT_ENABLED=false` 只关闭后端 MQTT 客户端，两者不得互相覆盖。
 - [ ] `MQTT_PORT` 只改变内置 Mosquitto 的宿主机映射，不覆盖外部 `APP_MQTT_BROKER_URI` 端口。
 - [ ] `mqtt://host:port` 在页面显示并运行时使用等效 `tcp://host:port`；`mqtts://` 等效为 `ssl://`。
 - [ ] 客户端 ID 唯一且创建/编辑不可修改；租户类型不在列表和编辑窗口出现。
@@ -31,11 +33,16 @@
 
 ## DTU 监控与发现
 
+- [ ] 未注册 DTU 的 status/env/panel/response 原始消息先进入 `mqtt_inbound_inbox` 并标记 `WAITING_DTU`，不得因业务事务回滚而丢失。
+- [ ] 相同且大小写完全一致的 `customer_id + dtu_id` REGISTER 成功后按接收顺序重放等待消息；不同租户或不同大小写不得互相认领。
+- [ ] Topic 与 Payload 的 `dtu_id` 必须完全一致；不强制大写，大小写不一致时拒绝并记录错误。
+- [ ] MQTT 配置绑定租户时拒绝非允许租户上行并保留失败记录；未绑定租户时允许全租户上行。
 - [ ] “刷新”必须要求先选择 DTU，并只向该 DTU 的 `{customer_id}/dtu/{dtu_id}/control` 下发 `QUERY_DTU_STATUS(target=dtu)` 与 `QUERY_ENV_SENSOR(target=all)`。
 - [ ] “刷新”成功提示展示两个真实命令号，不将“已下发”提示为 DTU 已执行成功。
 - [ ] “DTU发现”位于顶部“刷新”旁，只对 `SUPER_ADMIN/ADMIN/OPERATOR` 可见，并调用真实 `/api/mqtt/broadcast/discover` 接口。
 - [ ] “DTU发现”使用已启用 MQTT 配置中的 `customer_id`；配置未绑定租户时发送 `customer_id: ""` 并发现所有租户，没有任何已登记 DTU 时仍可发布首次发现。
-- [ ] 广播发布成功展示真实 `msgId`，等待最多 3 秒的 DTU 随机响应窗口后自动刷新 DTU 列表和当前监控数据。
+- [ ] 广播发布成功展示真实 `msgId`，等待覆盖 DTU 最多 3 秒随机延迟的 5 秒平台窗口后自动刷新 DTU 列表和当前监控数据。
+- [ ] 发现请求状态接口按 requestId 返回响应数量、设备列表和 5 秒超时状态；页面不得把“已发布”提示为“DTU 已响应”。
 - [ ] 未启用 MQTT 配置时不发布广播并给出明确提示；已启用但未配置 `customer_id` 时允许发布全租户发现广播。
 - [ ] “新增DTU”写入 `CUSTOM` 来源；保存后回读真实记录，默认 `DTU-001` 和迁移前已有记录仍可编辑。
 - [ ] 自定义 DTU 可更新名称、IP、租户和备注，编码不可修改；删除前二次确认，成功后列表和监控数据同步刷新。

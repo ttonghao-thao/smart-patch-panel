@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.time.Instant;
+import java.util.LinkedHashMap;
 import java.util.Iterator;
 import java.util.Map;
 import java.util.UUID;
@@ -20,6 +21,7 @@ public class MqttBroadcastService {
     private final MqttGateway mqttGateway;
     private final MqttClientConfigService configService;
     private final ObjectMapper objectMapper;
+    private final MqttDiscoveryTracker discoveryTracker;
 
     public Map<String, Object> discover(String customerId) {
         MqttRuntimeConfig mqttConfig = configService.current();
@@ -29,8 +31,28 @@ public class MqttBroadcastService {
         payload.put("request_id", envelope.get("msg_id").asText());
         payload.put("customer_id", effectiveCustomerId);
         String topic = mqttConfig.rootTopic() + "/broadcast/dtu/discover";
-        publish(topic, envelope, mqttConfig.qos(), false);
-        return Map.of("topic", topic, "msgId", envelope.get("msg_id").asText(), "type", "DISCOVER");
+        String requestId = envelope.get("msg_id").asText();
+        discoveryTracker.begin(requestId, effectiveCustomerId, topic);
+        try {
+            publish(topic, envelope, mqttConfig.qos(), false);
+            discoveryTracker.markPublished(requestId);
+        } catch (RuntimeException error) {
+            discoveryTracker.markFailed(requestId, error);
+            throw error;
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("topic", topic);
+        result.put("msgId", requestId);
+        result.put("requestId", requestId);
+        result.put("type", "DISCOVER");
+        result.put("status", "PUBLISHED");
+        result.put("responseCount", 0);
+        result.put("timeoutSeconds", MqttDiscoveryTracker.RESPONSE_TIMEOUT_SECONDS);
+        return result;
+    }
+
+    public Map<String, Object> discoveryStatus(String requestId) {
+        return discoveryTracker.status(requestId);
     }
 
     private String resolveDiscoverCustomer(String customerId, MqttRuntimeConfig mqttConfig) {

@@ -575,6 +575,14 @@ add 43 00 CRC_L CRC_H
 | `type` | string | 发送方 | 消息类型，必须与主题语义一致 |
 | `payload` | object | 发送方 | 具体业务数据 |
 
+**身份与入站可靠性规则：**
+
+1. `dtu_id` 不强制使用大写，但同一设备必须始终使用相同格式。
+2. Topic 中的 `{dtu_id}` 与消息信封中的 `dtu_id` 必须大小写敏感地完全一致；配线架 Topic 中的 `{panel_id}` 与 payload `panel_id` 同样必须完全一致。不一致的消息必须拒绝并记录错误，平台不得通过忽略大小写查询偷偷合并身份。
+3. REGISTER、status、env、panel、jumper 和 response 必须使用同一 `customer_id + dtu_id`。绑定租户的 MQTT 客户端只允许处理已启用租户的上行消息；未绑定租户的客户端可处理所有租户。
+4. 平台接收上行消息时必须先可靠保存原始 Topic、Payload 和 MQTT 元数据，再执行业务事务。协议或业务失败必须保留失败原因。
+5. 未找到精确 `customer_id + dtu_id` 的非 REGISTER 消息不得丢弃或自动创建来源不明的 DTU 台账；平台应暂存等待，REGISTER 成功后仅重放同租户、同 DTU ID 且大小写完全一致的消息。
+
 ### 7.3 DTU 注册（上行）
 
 **主题：** `线架系统/{customer_id}/dtu/{dtu_id}/register`
@@ -1099,6 +1107,13 @@ add 43 00 CRC_L CRC_H
 ```
 
 > 发现广播仅作为辅助手段，日常在线状态以 DTU 主动注册和周期性心跳为准。平台须根据 `dtu_id` 对响应去重。
+
+**平台发现闭环：**
+
+1. 平台在发布前记录 `request_id`、目标 `customer_id` 和响应截止时间；发布失败须记录失败原因。
+2. 收到携带同一 `discovery_request_id` 的 REGISTER 后，平台按 `customer_id + dtu_id` 去重记录响应设备。
+3. 当前实现以 5 秒作为平台查询窗口，覆盖 DTU 的 `[0, 3000]` 毫秒随机等待及消息处理时间；窗口结束后返回响应数量、响应设备列表或明确的 `TIMED_OUT`。
+4. REST 状态查询为 `GET /api/mqtt/broadcast/discover/{requestId}`。广播发布成功只表示 Broker 接收，不等于 DTU 已响应。
 
 ### 7.15 DTU 批量配置广播（下行/上行）
 

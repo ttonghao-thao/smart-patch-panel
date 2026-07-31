@@ -4,6 +4,8 @@ import com.smartpatch.panel.mqtt.MqttBroadcastService;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -24,6 +26,12 @@ public class MqttBroadcastController {
             customerId = payload.get("customer_id");
         }
         return broadcastService.discover(customerId == null ? null : String.valueOf(customerId));
+    }
+
+    @GetMapping("/discover/{requestId}")
+    @PreAuthorize("hasAnyRole('ADMIN','OPERATOR')")
+    public Map<String, Object> discoveryStatus(@PathVariable String requestId) {
+        return broadcastService.discoveryStatus(requestId);
     }
 
     @PostMapping("/config")

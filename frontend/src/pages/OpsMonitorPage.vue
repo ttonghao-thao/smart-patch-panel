@@ -143,8 +143,17 @@ async function discoverDtus() {
   try {
     const { data } = await http.post('/mqtt/broadcast/discover', { customerId: discoverCustomerId.value });
     published = true;
-    ElMessage.success(`已发布 DTU 发现广播：${data.msgId || 'discover'}，正在等待设备注册`);
-    await new Promise((resolve) => window.setTimeout(resolve, 3500));
+    const requestId = String(data.requestId || data.msgId || '');
+    ElMessage.info(`已发布 DTU 发现广播：${requestId || 'discover'}，正在等待设备注册`);
+    const timeoutMs = (Number(data.timeoutSeconds) || 5) * 1000 + 250;
+    await new Promise((resolve) => window.setTimeout(resolve, timeoutMs));
+    const { data: discovery } = await http.get(`/mqtt/broadcast/discover/${encodeURIComponent(requestId)}`);
+    const responseCount = Number(discovery.responseCount || 0);
+    if (responseCount > 0) {
+      ElMessage.success(`DTU 发现完成：${responseCount} 台设备已响应`);
+    } else {
+      ElMessage.warning('DTU 发现已超时：没有设备返回 REGISTER');
+    }
     await loadDtus();
     await loadCurrentData();
   } catch (error) {

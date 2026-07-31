@@ -4,10 +4,12 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.smartpatch.panel.phase2.AlertService;
+import java.util.LinkedHashMap;
 import java.util.Iterator;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -20,6 +22,8 @@ public class MqttMessageProcessor {
     private final AlertService alertService;
     private final ObjectMapper objectMapper;
     private final MqttTopicRouter topicRouter;
+    private final MqttClientConfigService configService;
+    private final MqttDiscoveryTracker discoveryTracker;
 
     @Transactional
     public Map<String, Object> process(String topicName, String jsonPayload) {
@@ -27,28 +31,52 @@ public class MqttMessageProcessor {
         if (topic.kind() == MqttTopic.Kind.DTU_CONTROL) {
             throw new MqttProtocolException("Inbound MQTT control topic is not processed by NMS consumer");
         }
+        if (topic.customerId() != null && !configService.isCustomerAllowed(topic.customerId())) {
+            throw new MqttProtocolException("MQTT customer_id is not allowed by active configuration: " + topic.customerId());
+        }
         JsonNode root = parse(jsonPayload);
         MqttEnvelope envelope = envelope(root);
         MqttProtocolValidator.validateEnvelope(topic, root, envelope);
         validatePayload(topic, root, envelope);
+        Long registeredDtuId = requiresRegisteredDtu(topic.kind())
+            ? dtuDbId(topic.customerId(), envelope.dtuId())
+            : null;
         try {
             insertMessage(topicName, topic, envelope, jsonPayload);
         } catch (DuplicateKeyException duplicate) {
-            return Map.of("duplicate", true, "msgId", envelope.msgId());
+            return result(topic, envelope, true);
         }
         switch (topic.kind()) {
             case DTU_REGISTER -> handleRegister(topic, envelope);
-            case DTU_STATUS -> handleDtuStatus(topic, envelope);
-            case PATCH_PANEL_EVENT -> handlePanelEvent(topic, envelope);
-            case PATCH_PANEL_ALARM -> handlePanelAlarm(topic, envelope);
-            case PATCH_PANEL_STATUS -> handlePanelStatus(topic, envelope);
-            case JUMPER_STATUS -> handleJumperStatus(topic, envelope);
-            case ENV_SENSOR -> handleEnvSensor(topic, envelope);
+            case DTU_STATUS -> handleDtuStatus(topic, envelope, registeredDtuId);
+            case PATCH_PANEL_EVENT -> handlePanelEvent(topic, envelope, registeredDtuId);
+            case PATCH_PANEL_ALARM -> handlePanelAlarm(topic, envelope, registeredDtuId);
+            case PATCH_PANEL_STATUS -> handlePanelStatus(topic, envelope, registeredDtuId);
+            case JUMPER_STATUS -> handleJumperStatus(topic, envelope, registeredDtuId);
+            case ENV_SENSOR -> handleEnvSensor(envelope, registeredDtuId);
             case DTU_RESPONSE -> handleResponse(topic, envelope);
             default -> {
             }
         }
-        return Map.of("duplicate", false, "msgId", envelope.msgId(), "kind", topic.kind().name());
+        return result(topic, envelope, false);
+    }
+
+    private boolean requiresRegisteredDtu(MqttTopic.Kind kind) {
+        return switch (kind) {
+            case DTU_STATUS, DTU_RESPONSE, PATCH_PANEL_EVENT, PATCH_PANEL_ALARM,
+                PATCH_PANEL_STATUS, JUMPER_STATUS, ENV_SENSOR -> true;
+            default -> false;
+        };
+    }
+
+    private Map<String, Object> result(MqttTopic topic, MqttEnvelope envelope, boolean duplicate) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("duplicate", duplicate);
+        result.put("msgId", envelope.msgId());
+        result.put("kind", topic.kind().name());
+        result.put("customerId", topic.customerId());
+        result.put("dtuId", envelope.dtuId());
+        return result;
     }
 
     private JsonNode parse(String jsonPayload) {
@@ -157,9 +185,12 @@ public class MqttMessageProcessor {
                 upsertRs485Node(topic.customerId(), dtuId, nmsPanelId, panelId, panelUid, address, position, true, null);
             }
         }
+        if (discoveryRequestId != null) {
+            discoveryTracker.recordResponse(discoveryRequestId, topic.customerId(), envelope.dtuId(), envelope.msgId());
+        }
     }
 
-    private void handleDtuStatus(MqttTopic topic, MqttEnvelope envelope) {
+    private void handleDtuStatus(MqttTopic topic, MqttEnvelope envelope, Long dtuId) {
         JsonNode payload = envelope.payload();
         String networkStatus = nullableText(payload, "network_status");
         String onlineStatus = dtuOnlineStatus(payload, networkStatus);
@@ -193,7 +224,7 @@ public class MqttMessageProcessor {
                 insert into dtu_status_metric_readings(dtu_id, customer_id, cpu_usage, memory_usage, hardware_temperature, network_status, mqtt_connected, rs485_status, panel_online, panel_offline, msg_id, sample_time, updated_at)
                 values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, to_timestamp(? / 1000.0), now())
                 """,
-                dtuDbId(topic.customerId(), envelope.dtuId()),
+                dtuId,
                 topic.customerId(),
                 nullableDouble(payload, "cpu_usage"),
                 nullableDouble(payload, "memory_usage"),
@@ -224,9 +255,8 @@ public class MqttMessageProcessor {
         return "ONLINE";
     }
 
-    private void handlePanelEvent(MqttTopic topic, MqttEnvelope envelope) {
+    private void handlePanelEvent(MqttTopic topic, MqttEnvelope envelope, Long dtuId) {
         JsonNode payload = envelope.payload();
-        Long dtuId = dtuDbId(topic.customerId(), envelope.dtuId());
         String panelId = panelId(topic, payload);
         upsertPortState(
             dtuId,
@@ -253,9 +283,8 @@ public class MqttMessageProcessor {
         );
     }
 
-    private void handlePanelAlarm(MqttTopic topic, MqttEnvelope envelope) {
+    private void handlePanelAlarm(MqttTopic topic, MqttEnvelope envelope, Long dtuId) {
         JsonNode payload = envelope.payload();
-        Long dtuId = dtuDbId(topic.customerId(), envelope.dtuId());
         String panelId = panelId(topic, payload);
         Integer portId = intValue(payload, "port_id");
         upsertPortState(dtuId, panelId, portId, "ILLEGAL", nullableJumperUid(payload, "actual_jumper_uid"), null, envelope.msgId());
@@ -284,9 +313,8 @@ public class MqttMessageProcessor {
         );
     }
 
-    private void handlePanelStatus(MqttTopic topic, MqttEnvelope envelope) {
+    private void handlePanelStatus(MqttTopic topic, MqttEnvelope envelope, Long dtuId) {
         JsonNode payload = envelope.payload();
-        Long dtuId = dtuDbId(topic.customerId(), envelope.dtuId());
         String panelId = requiredText(payload, "panel_id");
         Integer address = intValue(payload, "address");
         Integer position = intValue(payload, "position");
@@ -321,8 +349,7 @@ public class MqttMessageProcessor {
         }
     }
 
-    private void handleJumperStatus(MqttTopic topic, MqttEnvelope envelope) {
-        Long dtuId = dtuDbId(topic.customerId(), envelope.dtuId());
+    private void handleJumperStatus(MqttTopic topic, MqttEnvelope envelope, Long dtuId) {
         JsonNode panels = envelope.payload().get("panels");
         if (panels == null || !panels.isArray()) {
             return;
@@ -346,10 +373,10 @@ public class MqttMessageProcessor {
         }
     }
 
-    private void handleEnvSensor(MqttTopic topic, MqttEnvelope envelope) {
+    private void handleEnvSensor(MqttEnvelope envelope, Long dtuId) {
         jdbcTemplate.update(
             "insert into dtu_env_readings(dtu_id, temperature, humidity, sensor_update_time) values (?, ?, ?, to_timestamp(? / 1000.0))",
-            dtuDbId(topic.customerId(), envelope.dtuId()),
+            dtuId,
             nullableDouble(envelope.payload(), "temperature"),
             nullableDouble(envelope.payload(), "humidity"),
             longValue(envelope.payload(), "sensor_update_time")
@@ -581,7 +608,20 @@ public class MqttMessageProcessor {
     }
 
     private Long dtuDbId(String customerId, String dtuCode) {
-        return jdbcTemplate.queryForObject("select id from dtu_controllers where customer_id = ? and code = ?", Long.class, customerId, dtuCode);
+        try {
+            Long id = jdbcTemplate.queryForObject(
+                "select id from dtu_controllers where customer_id = ? and code = ?",
+                Long.class,
+                customerId,
+                dtuCode
+            );
+            if (id == null) {
+                throw new UnknownDtuException(customerId, dtuCode);
+            }
+            return id;
+        } catch (EmptyResultDataAccessException error) {
+            throw new UnknownDtuException(customerId, dtuCode);
+        }
     }
 
     private String eventToPortStatus(String eventType) {

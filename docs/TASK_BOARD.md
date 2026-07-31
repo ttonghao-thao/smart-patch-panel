@@ -2,6 +2,8 @@
 
 ## Done
 
+- 2026-07-31: Docker Compose 内置 Mosquitto 改为可选 `mqtt-broker` profile；`.env` 通过 `COMPOSE_PROFILES=mqtt-broker` 启动 Broker 容器、留空则不创建，后端依赖改为非强制且继续由 `APP_MQTT_ENABLED` 和 `APP_MQTT_BROKER_URI` 独立控制客户端及外部连接。
+- 2026-07-31: 完成 MQTT 入站可靠性与发现闭环：V36 新增独立原始消息收件箱、未知 DTU `WAITING_DTU` 暂存及精确身份 REGISTER 后重放、入站租户白名单和大小写敏感 DTU ID 校验；发现广播持久化请求/响应并提供 5 秒超时状态查询，三个发现入口展示真实响应数量或无响应。
 - 2026-07-31: 【系统配置】编辑已有密码的 MQTT 配置时显示固定掩码 `********`；掩码仅依据 `password_configured` 在前端生成，未修改直接保存仍提交空值并保留数据库原密码，真实密码不返回前端。
 - 2026-07-31: 【系统配置】MQTT `customer_id` 改为选填：V35 允许 `mqtt_client_configs.customer_id` 为 `NULL`，前后端接受空租户且运行配置不再回退环境默认值；未绑定租户时 7.14 发现广播发送空字符串以发现所有租户，定向控制仍强制要求具体租户。
 - 2026-07-31: 修复【系统配置】编辑 MQTT 配置且密码留空时 PostgreSQL 无法推断 `$3` 参数类型的问题：密码更新改为 `coalesce(?::varchar, password)` 保留原密码，并同步修复 DTU REGISTER 发现请求号为空时的同类参数类型风险。
@@ -67,6 +69,10 @@
 
 ## Verified
 
+- SnakeYAML 解析 `docker-compose.yml`（通过：`mqtt-broker` profile 启用时包含 Mosquitto，禁用时排除 Mosquitto，Backend 对 Mosquitto 为非强制依赖；当前 Windows 环境无 Docker，部署机 `docker compose config` 待验收）
+- `mvn test`（229 项通过，覆盖未知 DTU 暂存重放、重复 REGISTER 恢复、入站租户隔离、大小写敏感身份、发现请求跟踪及既有后端功能）
+- `npm test -- --run`（11 个测试文件、68 项通过，覆盖发现状态查询和超时提示）
+- `npx vue-tsc --noEmit`、`npm run build`（通过；保留现有 Rollup PURE 注释和大包体积警告）
 - `mvn test`（218 项通过，覆盖 MQTT 配置空租户保存、环境同步、运行范围、7.14 全租户发现及定向命令保护）
 - `npm test`（11 个测试文件、68 项通过，覆盖 MQTT 租户 ID 选填、空租户发现入口和编辑密码固定掩码）
 - `npx vue-tsc --noEmit`、`npm run build`（通过；保留现有 Rollup PURE 注释和大包体积警告）

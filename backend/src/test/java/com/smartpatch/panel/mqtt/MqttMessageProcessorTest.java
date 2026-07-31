@@ -3,6 +3,7 @@ package com.smartpatch.panel.mqtt;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
@@ -21,13 +22,27 @@ class MqttMessageProcessorTest {
 
     private final JdbcTemplate jdbcTemplate = org.mockito.Mockito.mock(JdbcTemplate.class);
     private final AlertService alertService = org.mockito.Mockito.mock(AlertService.class);
+    private final MqttClientConfigService configService = org.mockito.Mockito.mock(MqttClientConfigService.class);
+    private final MqttDiscoveryTracker discoveryTracker = org.mockito.Mockito.mock(MqttDiscoveryTracker.class);
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final MqttMessageProcessor processor = new MqttMessageProcessor(
         jdbcTemplate,
         alertService,
         objectMapper,
-        new MqttTopicRouter("线架系统")
+        new MqttTopicRouter("线架系统"),
+        configService,
+        discoveryTracker
     );
+
+    MqttMessageProcessorTest() {
+        when(configService.isCustomerAllowed(anyString())).thenReturn(true);
+        when(jdbcTemplate.queryForObject(
+            eq("select id from dtu_controllers where customer_id = ? and code = ?"),
+            eq(Long.class),
+            anyString(),
+            anyString()
+        )).thenReturn(7L);
+    }
 
     @Test
     void upsertsDiscoveredDtuRegisterAndPanelMappings() {
@@ -436,5 +451,76 @@ class MqttMessageProcessorTest {
         assertThatThrownBy(() -> processor.process("线架系统/CUST_001/patchpanel/DTU_001/PANEL_001/event", json))
             .isInstanceOf(MqttProtocolException.class)
             .hasMessageContaining("msg_id");
+    }
+
+    @Test
+    void rejectsInboundCustomerOutsideActiveMqttConfiguration() {
+        when(configService.isCustomerAllowed("TENANT_B")).thenReturn(false);
+
+        assertThatThrownBy(() -> processor.process(
+            "线架系统/TENANT_B/dtu/DTU_001/register",
+            """
+                {
+                  "msg_id":"reg_wrong_tenant",
+                  "timestamp":1718092800000,
+                  "dtu_id":"DTU_001",
+                  "type":"REGISTER",
+                  "payload":{"firmware_version":"v1","network_type":"ethernet","panel_count":0,"uptime":1,"panels":[]}
+                }
+                """
+        ))
+            .isInstanceOf(MqttProtocolException.class)
+            .hasMessageContaining("customer_id");
+    }
+
+    @Test
+    void rejectsDtuIdCaseMismatchBetweenTopicAndPayload() {
+        assertThatThrownBy(() -> processor.process(
+            "线架系统/CUST_001/dtu/dtu_001/register",
+            """
+                {
+                  "msg_id":"reg_case_mismatch",
+                  "timestamp":1718092800000,
+                  "dtu_id":"DTU_001",
+                  "type":"REGISTER",
+                  "payload":{"firmware_version":"v1","network_type":"ethernet","panel_count":0,"uptime":1,"panels":[]}
+                }
+                """
+        ))
+            .isInstanceOf(MqttProtocolException.class)
+            .hasMessageContaining("case-sensitive");
+    }
+
+    @Test
+    void reportsUnknownDtuBeforeWritingStatusBusinessMessage() {
+        when(jdbcTemplate.queryForObject(
+            "select id from dtu_controllers where customer_id = ? and code = ?",
+            Long.class,
+            "CUST_001",
+            "DTU_UNKNOWN"
+        )).thenReturn(null);
+
+        assertThatThrownBy(() -> processor.process(
+            "线架系统/CUST_001/dtu/DTU_UNKNOWN/status",
+            """
+                {
+                  "msg_id":"status_unknown",
+                  "timestamp":1718092800000,
+                  "dtu_id":"DTU_UNKNOWN",
+                  "type":"STATUS",
+                  "payload":{
+                    "online":true,
+                    "network_status":"online",
+                    "panel_online":0,
+                    "panel_offline":0,
+                    "mqtt_connected":true,
+                    "rs485_status":"normal",
+                    "cpu_usage":20
+                  }
+                }
+                """
+        ))
+            .isInstanceOf(UnknownDtuException.class)
+            .hasMessageContaining("DTU_UNKNOWN");
     }
 }

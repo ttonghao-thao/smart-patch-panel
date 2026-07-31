@@ -6,6 +6,8 @@
 
 ## 索引
 
+- [2026-07-31 Compose 内置 MQTT Broker 容器开关](2026-07-31-compose-mqtt-broker-profile.md)
+- [2026-07-31 MQTT 入站可靠性、未知 DTU 重放与发现闭环](2026-07-31-mqtt-inbound-reliability.md)
 - [2026-07-31 MQTT 配置编辑密码掩码](2026-07-31-mqtt-password-edit-mask.md)
 - [2026-07-31 MQTT 配置租户 ID 改为选填](2026-07-31-mqtt-config-optional-customer-id.md)
 - [2026-07-31 MQTT 配置编辑空密码 SQL 修复](2026-07-31-mqtt-config-edit-postgres-null-cast.md)

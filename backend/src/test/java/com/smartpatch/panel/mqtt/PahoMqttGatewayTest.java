@@ -27,8 +27,8 @@ import org.springframework.test.util.ReflectionTestUtils;
 class PahoMqttGatewayTest {
 
     private final MqttClientConfigService configService = mock(MqttClientConfigService.class);
-    private final MqttMessageProcessor processor = mock(MqttMessageProcessor.class);
-    private final PahoMqttGateway gateway = new PahoMqttGateway(configService, processor);
+    private final MqttInboundMessageService inboundMessageService = mock(MqttInboundMessageService.class);
+    private final PahoMqttGateway gateway = new PahoMqttGateway(configService, inboundMessageService);
     private final Logger logger = (Logger) LoggerFactory.getLogger(PahoMqttGateway.class);
     private final ListAppender<ILoggingEvent> logAppender = new ListAppender<>();
     private Level previousLevel;
@@ -90,7 +90,7 @@ class PahoMqttGatewayTest {
             """.trim();
         MqttMessage message = new MqttMessage(payload.getBytes(StandardCharsets.UTF_8));
         message.setQos(1);
-        when(processor.process(topic, payload)).thenReturn(Map.of(
+        when(inboundMessageService.receive(topic, payload, 1, false, false)).thenReturn(Map.of(
             "msgId", "REG-001",
             "kind", "DTU_REGISTER",
             "duplicate", false
@@ -98,7 +98,7 @@ class PahoMqttGatewayTest {
 
         gateway.handleMessage(topic, message);
 
-        verify(processor).process(topic, payload);
+        verify(inboundMessageService).receive(topic, payload, 1, false, false);
         assertThat(debugMessages())
             .anyMatch(log -> log.contains("MQTT inbound message received")
                 && log.contains(topic)

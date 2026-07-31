@@ -6,14 +6,18 @@ DTU 身份固定为 `customer_id + dtu_id`。DTU监控大屏和【系统 > 固�
 
 DTU 台账来源分为 `CUSTOM` 和 `DISCOVERED`。Web/API 主动创建及迁移前已有记录（包括默认 `DTU-001`）为 `CUSTOM`，可新增、更新、删除；带 7.14 `discovery_request_id` 的 REGISTER 会把同一 DTU 单向标记为 `DISCOVERED`，不得通过台账接口更新或删除。
 
+`dtu_id` 不强制使用大写，但 Topic 和消息信封必须大小写敏感地完全一致；REGISTER、status、env、panel 和 response 必须保持相同格式，系统不会以忽略大小写查询合并设备。
+
 ## 监控
 
 - 展示注册、心跳、RS-485、配线架在线数、CPU、内存、硬件温度、环境温湿度和 7 天趋势。
 - 顶部“刷新”只针对当前选中的 `customer_id + dtu_id`，通过后端下发 `QUERY_DTU_STATUS` 与 `QUERY_ENV_SENSOR`，并展示两个真实命令号。
-- 顶部“DTU发现”按当前启用 MQTT 配置发布 `broadcast/dtu/discover`；配置绑定租户时使用其 `customer_id`，未绑定租户时发送空字符串并按 7.14 发现所有租户。即使尚无已登记 DTU，也可用于首次部署发现。广播发布后等待协议规定的随机响应窗口并自动刷新设备列表。
+- 顶部“DTU发现”按当前启用 MQTT 配置发布 `broadcast/dtu/discover`；配置绑定租户时使用其 `customer_id`，未绑定租户时发送空字符串并按 7.14 发现所有租户。即使尚无已登记 DTU，也可用于首次部署发现。平台记录发现请求和 REGISTER 响应，页面在 5 秒窗口后展示响应设备数或明确超时，再刷新设备列表。
 - 顶部提供自定义 DTU 新增、编辑和删除；编辑可维护名称、IP、租户和备注，编码创建后不可修改。页面展示数据来源，7.14 同步 DTU 的编辑和删除入口禁用，后端同时返回 `409` 兜底。
 - “刷新”与“DTU发现”仅 `SUPER_ADMIN/ADMIN/OPERATOR` 可见，后端接口继续执行角色和租户校验。
 - MQTT 历史和状态查询按 `customer_id + dtu_id` 隔离。
+- 所有 MQTT 上行先写入独立收件箱；未知 DTU 消息进入 `WAITING_DTU`，相同且大小写完全一致的 REGISTER 入库后自动按接收顺序重放。协议失败保留原始报文和错误原因，不进入业务表。
+- MQTT 配置绑定租户时只处理启用租户上行；配置未绑定租户时允许处理所有租户。
 - Backend 业务包默认 DEBUG：每条 MQTT 主动发布和被动接收均记录 Topic、QoS、状态、消息大小和完整 JSON，被动处理完成后追加 `msgId`、类型和重复状态。生产环境通过 `BACKEND_LOG_LEVEL=INFO` 关闭完整报文日志。
 
 ## OTA
@@ -33,5 +37,6 @@ DTU 台账来源分为 `CUSTOM` 和 `DISCOVERED`。Web/API 主动创建及迁移
 
 ## 相关记录
 
+- [MQTT 入站可靠性、未知 DTU 重放与发现闭环](../changes/2026-07-31-mqtt-inbound-reliability.md)
 - [系统资源管理集中交付](../changes/2026-07-23-system-resource-management.md)
 - [系统设备与 OTA 回归](../regression/system-device-and-ota.md)

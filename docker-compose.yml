@@ -34,6 +34,7 @@ services:
   mosquitto:
     image: eclipse-mosquitto:2
     container_name: smart-patch-mosquitto
+    profiles: ["mqtt-broker"]
     ports:
       - "${MQTT_PORT:-1883}:1883"
     volumes:
@@ -111,6 +112,7 @@ services:
         condition: service_healthy
       mosquitto:
         condition: service_healthy
+        required: false
       minio:
         condition: service_started
     ports:

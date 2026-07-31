@@ -16,8 +16,9 @@ class MqttBroadcastServiceTest {
     private final RecordingGateway gateway = new RecordingGateway();
     private final MqttProperties properties = new MqttProperties();
     private final MqttClientConfigService configService = org.mockito.Mockito.mock(MqttClientConfigService.class);
+    private final MqttDiscoveryTracker discoveryTracker = org.mockito.Mockito.mock(MqttDiscoveryTracker.class);
     private final ObjectMapper objectMapper = new ObjectMapper();
-    private final MqttBroadcastService service = new MqttBroadcastService(gateway, configService, objectMapper);
+    private final MqttBroadcastService service = new MqttBroadcastService(gateway, configService, objectMapper, discoveryTracker);
 
     MqttBroadcastServiceTest() {
         when(configService.current()).thenAnswer(invocation -> MqttClientConfigService.fromProperties(properties));
@@ -54,6 +55,13 @@ class MqttBroadcastServiceTest {
         assertThat(envelope.at("/payload/request_id").asText()).isEqualTo(envelope.get("msg_id").asText());
         assertThat(envelope.at("/payload/customer_id").asText()).isEqualTo("TENANT_A");
         assertThat(result.get("msgId")).isEqualTo(envelope.get("msg_id").asText());
+        assertThat(result.get("status")).isEqualTo("PUBLISHED");
+        org.mockito.Mockito.verify(discoveryTracker).begin(
+            envelope.get("msg_id").asText(),
+            "TENANT_A",
+            "线架系统/broadcast/dtu/discover"
+        );
+        org.mockito.Mockito.verify(discoveryTracker).markPublished(envelope.get("msg_id").asText());
     }
 
     @Test

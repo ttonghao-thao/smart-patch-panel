@@ -127,10 +127,11 @@ APP_MQTT_PASSWORD=
 APP_MQTT_ROOT_TOPIC=线架系统
 APP_MQTT_DEFAULT_CUSTOMER_ID=CUST_001
 APP_MQTT_QOS=1
+COMPOSE_PROFILES=mqtt-broker
 MQTT_PORT=1883
 ```
 
-`MQTT_PORT` 只控制 Compose 内置 Mosquitto 的宿主机映射 `${MQTT_PORT}:1883`；后端连接目标只由 `APP_MQTT_BROKER_URI` 决定，因此内置端口 `1883` 与外部 Broker 端口（例如 `8581`）不冲突。
+`COMPOSE_PROFILES=mqtt-broker` 时，Docker Compose 会创建并启动内置 Mosquitto；设置 `COMPOSE_PROFILES=` 后，执行普通 `docker compose up` 不会创建该 Broker 容器，适用于连接外部 Broker。该开关只控制容器实例，后端 MQTT 客户端仍由 `APP_MQTT_ENABLED` 控制，连接目标仍只由 `APP_MQTT_BROKER_URI` 决定。`MQTT_PORT` 只控制内置 Mosquitto 的宿主机映射 `${MQTT_PORT}:1883`，因此内置端口 `1883` 与外部 Broker 端口（例如 `8581`）不冲突。可选依赖使用 Compose `required: false`，部署机需要 Docker Compose 2.20 或更高版本。
 
 后端每次启动先将 `APP_MQTT_*` 同步到 `mqtt_client_configs` 的默认记录，再由数据库配置驱动运行连接。`mqtt://` 与 `mqtts://` 会分别规范化为 Eclipse Paho 支持的 `tcp://` 与 `ssl://`。门户编辑会重载 MQTT Gateway；连接失败记录为“异常”，但不阻止门户及其他后端功能启动。活跃配置可选择绑定一个 `customer_id`，也可保存为 `NULL` 表示不绑定单一租户；DTU 业务数据仍按 `customer_id + dtu_id` 识别。若需通过环境变量保持未绑定状态，显式设置 `APP_MQTT_DEFAULT_CUSTOMER_ID=`。
 
@@ -211,7 +212,9 @@ Topic 解析规则：
 | 环境传感器 | `STATUS` | `temperature`、`humidity`、`sensor_update_time` | 写入 DTU 环境读数 |
 | 指令响应 | `RESPONSE` | `original_msg_id`、`command`、`success`、`result`、`error_code`、`error_message` | 根据 `original_msg_id` 更新指令状态和指令日志 |
 
-入站消息会先写入 `mqtt_messages`，通过 `msg_id` 去重；重复消息直接返回 duplicate，不重复执行业务写入。
+入站消息先以独立事务写入 `mqtt_inbound_inbox`，再执行协议校验和业务事务；成功消息继续写入 `mqtt_messages` 并通过 `msg_id` 去重。未知 DTU 消息标记为 `WAITING_DTU`，相同且大小写完全一致的 `customer_id + dtu_id` REGISTER 成功后按接收顺序重放；协议/业务失败保留原始报文和错误原因。绑定租户的 MQTT 配置拒绝非允许租户上行，未绑定租户时允许所有租户。
+
+`dtu_id` 不强制大写，但 Topic 与信封必须大小写敏感地完全一致，REGISTER、status、env、panel、jumper 和 response 必须持续使用相同格式。
 
 ### 事件、告警和端口状态
 
@@ -296,6 +299,7 @@ OFF, BLINK_RED, BLINK_GREEN, BLINK_BLUE
 REST 接口：
 
 - `POST /api/mqtt/broadcast/discover`
+- `GET /api/mqtt/broadcast/discover/{requestId}`
 - `POST /api/mqtt/broadcast/config`
 
 主动发现请求体可携带已启用的 `customerId` 或 `customer_id`；MQTT 配置未绑定租户时可省略或传空字符串，平台会按 7.14 发送 `customer_id: ""` 以发现所有租户：
@@ -311,6 +315,8 @@ REST 接口：
 ```text
 线架系统/broadcast/dtu/discover
 ```
+
+发布接口返回 `requestId` 和 5 秒查询窗口。状态接口返回 `PUBLISHED/RESPONDED/TIMED_OUT/FAILED`、响应数量和 REGISTER 响应设备；发布成功只表示 Broker 已接收，不等于 DTU 已响应。
 
 配置广播发布到：
 
@@ -530,6 +536,7 @@ APP_BOOTSTRAP_ADMIN_PASSWORD=replace-with-initial-admin-password
 APP_BOOTSTRAP_ADMIN_PASSWORD_CHANGE_REQUIRED=true
 APP_CORS_ALLOWED_ORIGINS=http://localhost:8088,http://localhost:5173,http://127.0.0.1:5173
 APP_UPLOAD_DIR=/app/uploads
+COMPOSE_PROFILES=mqtt-broker
 APP_MQTT_ENABLED=true
 APP_MQTT_BROKER_URI=tcp://mosquitto:1883
 APP_MQTT_CLIENT_ID=smart-patch-panel-nms
@@ -578,6 +585,8 @@ cd smart-patch-panel
 cp .env.example .env
 ```
 
+默认 `.env.example` 使用 `COMPOSE_PROFILES=mqtt-broker` 启动内置 Mosquitto。若服务器使用外部 MQTT Broker，将 `.env` 改为 `COMPOSE_PROFILES=`，并把 `APP_MQTT_BROKER_URI` 设置为外部地址；不要同时关闭 `APP_MQTT_ENABLED`，除非后端也不需要 MQTT 收发能力。
+
 如服务器不能联网构建业务镜像，使用下文的“离线迁移业务镜像”流程，不要用源码 ZIP 代替 Docker 镜像归档。
 
 ## Docker Compose 启动
@@ -618,7 +627,7 @@ docker compose --env-file .env logs --tail=100 backend
 - 运营大屏：http://localhost:8088/screen
 - 后端健康检查：http://localhost:8088/api/health
 - MinIO 控制台：http://localhost:9001
-- MQTT Broker：tcp://localhost:1883
+- MQTT Broker：启用 `mqtt-broker` profile 时为 `tcp://localhost:1883`；禁用时使用 `APP_MQTT_BROKER_URI` 指向的外部 Broker
 
 默认持久化目录：
 
