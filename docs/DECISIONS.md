@@ -9,6 +9,7 @@
 - GitHub 是多人多终端协作的唯一共享事实源；并行工作必须使用独立分支和 Pull Request，直接修改 `main` 仅限明确串行的单终端工作。详见 ADR-001 和 `CONTRIBUTING.md`。
 - 设备切换前必须提交并推送当前工作，切换后的设备必须先执行 `git pull --ff-only`；禁止两台设备在未同步的情况下同时直接修改 `main`。
 - 核心功能和 MQTT 协议约束以 `docs/线架系统功能需求与MQTT协议设计.md` 为准。
+- Backend 业务包 `com.smartpatch.panel` 默认日志级别为 DEBUG，第三方框架根日志保持 INFO；MQTT 上下行 DEBUG 日志记录完整 JSON 以满足当前调试追踪，生产部署必须通过 `BACKEND_LOG_LEVEL=INFO` 关闭完整报文日志。
 - 【设备信息管理】是 `device_models` 设备型号主数据，不是机柜中具体设备实例；【设备端口管理】只为已存在的设备型号维护样张、端口数量和坐标，设备名称及型号不得在该页自由新建。
 - 【系统配置】通过专用 `/api/system/mqtt-configs` 接口维护 MQTT 客户端；后端每次启动先将 `APP_MQTT_*` 同步到默认数据库配置，再由数据库配置驱动运行连接。客户端 ID 以环境变量为准、大小写不敏感唯一且不可编辑；Broker、用户、密码、根 Topic、租户 ID 和启用状态可编辑并触发连接重载。租户类型不再作为门户字段，数据库内部值自动维护。
 - 账号角色本期仅保留固定超级管理员 `admin` 和普通管理员 `ADMIN`；普通管理员由超级管理员维护，`SUPER_ADMIN` 继承当前 `ADMIN/OPERATOR` 能力，本期不做分权分域。

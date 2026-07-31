@@ -1,6 +1,7 @@
 package com.smartpatch.panel.mqtt;
 
 import java.nio.charset.StandardCharsets;
+import java.util.Map;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -58,12 +59,7 @@ public class PahoMqttGateway implements MqttGateway, SmartLifecycle {
 
                 @Override
                 public void messageArrived(String topic, MqttMessage message) {
-                    String payload = new String(message.getPayload(), StandardCharsets.UTF_8);
-                    try {
-                        processor.process(topic, payload);
-                    } catch (RuntimeException ex) {
-                        log.error("Failed to process MQTT message topic={}", topic, ex);
-                    }
+                    handleMessage(topic, message);
                 }
 
                 @Override
@@ -133,7 +129,23 @@ public class PahoMqttGateway implements MqttGateway, SmartLifecycle {
 
     @Override
     public void publish(String topic, String payload, int qos, boolean retained) {
+        int payloadBytes = payload.getBytes(StandardCharsets.UTF_8).length;
+        log.debug(
+            "MQTT outbound publish requested topic={} qos={} retained={} payloadBytes={} payload={}",
+            topic,
+            qos,
+            retained,
+            payloadBytes,
+            payload
+        );
         if (client == null || !client.isConnected()) {
+            log.error(
+                "MQTT outbound publish rejected topic={} qos={} retained={} payloadBytes={} reason=client-not-connected",
+                topic,
+                qos,
+                retained,
+                payloadBytes
+            );
             throw new MqttProtocolException("MQTT client is not connected");
         }
         try {
@@ -141,8 +153,49 @@ public class PahoMqttGateway implements MqttGateway, SmartLifecycle {
             message.setQos(qos);
             message.setRetained(retained);
             client.publish(topic, message);
+            log.debug(
+                "MQTT outbound publish accepted topic={} qos={} retained={} payloadBytes={}",
+                topic,
+                qos,
+                retained,
+                payloadBytes
+            );
         } catch (MqttException e) {
+            log.error(
+                "MQTT outbound publish failed topic={} qos={} retained={} payloadBytes={}",
+                topic,
+                qos,
+                retained,
+                payloadBytes,
+                e
+            );
             throw new MqttProtocolException("Failed to publish MQTT message to " + topic, e);
+        }
+    }
+
+    void handleMessage(String topic, MqttMessage message) {
+        byte[] payloadBytes = message.getPayload();
+        String payload = new String(payloadBytes, StandardCharsets.UTF_8);
+        log.debug(
+            "MQTT inbound message received topic={} qos={} retained={} duplicate={} payloadBytes={} payload={}",
+            topic,
+            message.getQos(),
+            message.isRetained(),
+            message.isDuplicate(),
+            payloadBytes.length,
+            payload
+        );
+        try {
+            Map<String, Object> result = processor.process(topic, payload);
+            log.debug(
+                "MQTT inbound message processed topic={} msgId={} kind={} duplicate={}",
+                topic,
+                result.getOrDefault("msgId", "-"),
+                result.getOrDefault("kind", "-"),
+                result.getOrDefault("duplicate", false)
+            );
+        } catch (RuntimeException ex) {
+            log.error("Failed to process MQTT message topic={} payloadBytes={}", topic, payloadBytes.length, ex);
         }
     }
 

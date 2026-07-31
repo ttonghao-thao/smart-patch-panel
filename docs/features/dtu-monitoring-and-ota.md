@@ -14,6 +14,7 @@ DTU 台账来源分为 `CUSTOM` 和 `DISCOVERED`。Web/API 主动创建及迁移
 - 顶部提供自定义 DTU 新增、编辑和删除；编辑可维护名称、IP、租户和备注，编码创建后不可修改。页面展示数据来源，7.14 同步 DTU 的编辑和删除入口禁用，后端同时返回 `409` 兜底。
 - “刷新”与“DTU发现”仅 `SUPER_ADMIN/ADMIN/OPERATOR` 可见，后端接口继续执行角色和租户校验。
 - MQTT 历史和状态查询按 `customer_id + dtu_id` 隔离。
+- Backend 业务包默认 DEBUG：每条 MQTT 主动发布和被动接收均记录 Topic、QoS、状态、消息大小和完整 JSON，被动处理完成后追加 `msgId`、类型和重复状态。生产环境通过 `BACKEND_LOG_LEVEL=INFO` 关闭完整报文日志。
 
 ## OTA
 

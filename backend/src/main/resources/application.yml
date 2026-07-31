@@ -1,6 +1,11 @@
 server:
   port: 8080
 
+logging:
+  level:
+    root: ${LOGGING_LEVEL_ROOT:INFO}
+    com.smartpatch.panel: ${LOGGING_LEVEL_COM_SMARTPATCH_PANEL:DEBUG}
+
 spring:
   application:
     name: smart-patch-panel

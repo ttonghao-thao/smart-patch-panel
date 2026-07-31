@@ -79,6 +79,7 @@
 - 标准 NMS 数据模型覆盖客户、交换机、交换机端口、电子配线架、配线架端口、DTU RS-485 节点、端口关联、终端 MAC、MAC 事件、MIB 模板和 VCT 记录。
 - DTU 控制器管理支持 `customer_id`、在线状态、心跳、RS-485 状态、机柜位置、U 位、环境读数、寄存器、状态记录和 RS-485 链路。
 - MQTT 上行消息同步写入 DTU 表、NMS 配线架表、NMS 配线架端口表、RS-485 节点表、环境读数、命令日志和告警。
+- Backend 业务代码默认 DEBUG，MQTT 主动发布与被动接收会记录 Topic、QoS、状态、消息大小和完整 JSON，处理完成后记录协议 `msgId`、类型和重复状态；第三方框架保持 INFO。
 - DTU监控大屏顶部“刷新”仅向当前选中 DTU 下发 `QUERY_DTU_STATUS` 与 `QUERY_ENV_SENSOR`；旁边的“DTU发现”按当前启用的 `customer_id` 发布 `broadcast/dtu/discover`，并在发现响应窗口后自动刷新设备列表。
 - DTU监控大屏可新增、更新和删除 `CUSTOM` 自定义 DTU；迁移前记录及默认 `DTU-001` 保持可编辑。携带 7.14 `discovery_request_id` 注册同步的 `DISCOVERED` DTU 会展示只读来源，前后端均禁止更新和删除。
 - NMS 核心页支持 SNMP 全量采集、单交换机采集、关联分析、DTU 发现、DTU 配置广播、RS-485 拓扑和端口关联状态聚合。
@@ -629,6 +630,21 @@ docker compose --env-file .env logs --tail=100 backend
 - 后端日志：`./logs/backend`
 - 前端 Nginx 日志：`./logs/frontend`
 - Mosquitto 日志：`./logs/mosquitto`
+
+Backend 默认使用 `BACKEND_LOG_LEVEL=DEBUG`，Docker 控制台和 `./logs/backend/spring.log` 会包含完整 MQTT 上下行 JSON。生产环境必须在 `.env` 中改为：
+
+```dotenv
+BACKEND_LOG_LEVEL=INFO
+```
+
+修改后重新创建 Backend 容器：
+
+```bash
+docker compose --env-file .env up -d --force-recreate backend
+docker compose --env-file .env logs -f --tail=200 backend
+```
+
+完整 MQTT Payload 可能包含网络配置或密码，仅适用于当前调试阶段。
 
 生产环境建议把 `.env` 中的 `HOST_*` 路径改成服务器固定目录，例如 `/data/smart-patch-panel/postgres`、`/data/smart-patch-panel/logs/backend`。首次部署前执行：
 

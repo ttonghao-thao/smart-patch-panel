@@ -6,6 +6,7 @@
 
 ## 索引
 
+- [2026-07-31 Backend MQTT 双向 DEBUG 日志](2026-07-31-mqtt-debug-logging.md)
 - [2026-07-31 DTU监控大屏自定义 DTU 管理](2026-07-31-dtu-custom-management.md)
 - [2026-07-30 DTU监控大屏主动发现入口](2026-07-30-dtu-monitor-discovery.md)
 - [2026-07-29 MQTT 系统配置环境同步与联通测试](2026-07-29-mqtt-system-config-runtime.md)
