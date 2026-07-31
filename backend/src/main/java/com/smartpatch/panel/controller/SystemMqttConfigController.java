@@ -136,7 +136,7 @@ public class SystemMqttConfigController {
                     update mqtt_client_configs
                     set broker_uri = ?,
                         username = ?,
-                        password = case when ? is null then password else ? end,
+                        password = coalesce(?::varchar, password),
                         root_topic = ?,
                         customer_id = ?,
                         enabled = ?,
@@ -149,7 +149,6 @@ public class SystemMqttConfigController {
                     """,
                 values.brokerUri(),
                 values.username(),
-                values.password(),
                 values.password(),
                 values.rootTopic(),
                 values.customerId(),
