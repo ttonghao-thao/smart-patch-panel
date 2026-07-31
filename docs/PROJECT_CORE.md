@@ -138,6 +138,7 @@ README 的“已实现功能”和“MQTT 接口与协议实现”是更完整�
 
 - MQTT Broker 只负责传输；业务主数据、命令状态和历史记录保存在 PostgreSQL。
 - 前端不能直接连接 MQTT 或 DTU，所有查询和控制必须经过后端 API。
+- `mqtt_client_configs.customer_id` 为选填；`NULL` 表示该 MQTT 连接不绑定单一租户，7.14 发现广播使用空字符串发现所有租户。该规则不改变业务数据的租户隔离。
 - DTU 身份为 `customer_id + dtu_id`；综合运维大屏中的设备编号就是 `dtu_id`，不存在 SN 码。
 - Web/API 创建及迁移前 DTU 为 `CUSTOM`，可在监控大屏维护；带 7.14 `discovery_request_id` 的 REGISTER 将设备单向标记为 `DISCOVERED`，禁止台账更新和删除，详见 ADR-003。
 - MQTT 历史、设备状态和指标查询必须按 `customer_id + dtu_id` 隔离。

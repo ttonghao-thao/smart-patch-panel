@@ -171,9 +171,9 @@ export const phase2ResourceConfigs: ResourceConfigMap = {
         { prop: 'client_id', label: '客户端 ID', required: true, readonly: true },
         { prop: 'broker_uri', label: 'Broker URI', required: true, placeholder: '例如 mqtt://broker.example:1883 或 tcp://mosquitto:1883' },
         { prop: 'username', label: '用户' },
-        { prop: 'password', label: '密码', type: 'password', placeholder: '编辑时留空表示保留当前密码' },
+        { prop: 'password', label: '密码', type: 'password', editMaskFrom: 'password_configured', placeholder: '已配置时显示 ********；输入新密码即可替换' },
         { prop: 'root_topic', label: '根 Topic', required: true },
-        { prop: 'customer_id', label: '租户ID', required: true, placeholder: '即 MQTT 规范中的 customer_id，例如 CUST_001' },
+        { prop: 'customer_id', label: '租户ID', placeholder: '选填；留空表示不绑定租户，DTU 发现将面向所有租户' },
         { prop: 'enabled', label: '是否启用', type: 'switch' }
       ],
       defaults: {

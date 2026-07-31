@@ -80,7 +80,7 @@ public class SystemMqttConfigController {
             "broker_uri", normalizeBrokerUri(properties.getBrokerUri()),
             "username", nullable(properties.getUsername()) == null ? "" : nullable(properties.getUsername()),
             "root_topic", required(properties.getRootTopic(), "环境变量中的根 Topic 不能为空"),
-            "customer_id", required(properties.getDefaultCustomerId(), "环境变量中的租户 ID 不能为空"),
+            "customer_id", valueOrEmpty(properties.getDefaultCustomerId()),
             "enabled", properties.isEnabled()
         );
     }
@@ -103,7 +103,7 @@ public class SystemMqttConfigController {
                     returning id
                     """,
                 Long.class,
-                "MQTT-" + values.customerId(),
+                values.customerId() == null ? "MQTT-未绑定租户" : "MQTT-" + values.customerId(),
                 values.brokerUri(),
                 clientId,
                 values.username(),
@@ -217,7 +217,7 @@ public class SystemMqttConfigController {
             username,
             password,
             required(request.rootTopic(), "根 Topic 不能为空"),
-            required(request.customerId(), "租户 ID 不能为空"),
+            nullable(request.customerId()),
             Boolean.TRUE.equals(request.enabled())
         );
     }
@@ -232,6 +232,9 @@ public class SystemMqttConfigController {
     }
 
     private void assertUniqueCustomerId(String customerId, Long excludedId) {
+        if (!StringUtils.hasText(customerId)) {
+            return;
+        }
         Long customerCount = excludedId == null
             ? jdbcTemplate.queryForObject("select count(*) from mqtt_client_configs where customer_id = ?", Long.class, customerId)
             : jdbcTemplate.queryForObject("select count(*) from mqtt_client_configs where customer_id = ? and id <> ?", Long.class, customerId, excludedId);
@@ -278,6 +281,11 @@ public class SystemMqttConfigController {
         return StringUtils.hasText(value) ? value.trim() : null;
     }
 
+    private String valueOrEmpty(String value) {
+        String normalized = nullable(value);
+        return normalized == null ? "" : normalized;
+    }
+
     private String normalizeBrokerUri(String value) {
         try {
             return MqttBrokerUri.normalize(value);
@@ -313,7 +321,7 @@ public class SystemMqttConfigController {
         @Size(max = 128) String username,
         @Size(max = 255) String password,
         @JsonProperty("root_topic") @NotBlank @Size(max = 128) String rootTopic,
-        @JsonProperty("customer_id") @NotBlank @Size(max = 64) String customerId,
+        @JsonProperty("customer_id") @Size(max = 64) String customerId,
         Boolean enabled
     ) {
     }

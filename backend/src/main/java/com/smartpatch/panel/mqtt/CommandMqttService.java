@@ -27,6 +27,9 @@ public class CommandMqttService {
         JsonNode payloadConfig = parsePayload(command.get("payload"));
         String dtuCode = resolveDtuCode(command, payloadConfig);
         String customerId = text(payloadConfig, "customer_id", mqttConfig.customerId());
+        if (customerId == null || customerId.isBlank()) {
+            throw new MqttProtocolException("Directed MQTT command requires customer_id");
+        }
         String target = text(payloadConfig, "target", defaultTarget(command, payloadConfig));
         JsonNode params = payloadConfig.has("params") && payloadConfig.get("params").isObject()
             ? payloadConfig.get("params")

@@ -44,6 +44,15 @@ class SystemMqttConfigControllerTest {
     }
 
     @Test
+    void defaultsAllowBlankCustomerId() {
+        MqttProperties properties = properties();
+        properties.setDefaultCustomerId(" ");
+        SystemMqttConfigController controller = controller(mock(JdbcTemplate.class), properties);
+
+        assertThat(controller.defaults()).containsEntry("customer_id", "");
+    }
+
+    @Test
     void createUsesImmutableEnvironmentClientIdAndRejectsConflict() {
         JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
         MqttProperties properties = properties();
@@ -107,7 +116,7 @@ class SystemMqttConfigControllerTest {
     }
 
     @Test
-    void updateWithBlankPasswordUsesPostgresTypedCoalesceAndKeepsExistingPassword() {
+    void updateAllowsBlankCustomerIdAndKeepsExistingPassword() {
         JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
         SystemMqttConfigController controller = controller(jdbcTemplate, properties());
         Map<String, Object> existing = Map.of(
@@ -115,19 +124,12 @@ class SystemMqttConfigControllerTest {
             "client_id", "smart-patch-panel-test",
             "customer_id", "CUST_TEST"
         );
-        Map<String, Object> updated = Map.of(
-            "id", 7L,
-            "client_id", "smart-patch-panel-test",
-            "customer_id", "CUST_TEST",
-            "broker_uri", "tcp://mqtt.example:1883"
-        );
+        Map<String, Object> updated = new java.util.HashMap<>();
+        updated.put("id", 7L);
+        updated.put("client_id", "smart-patch-panel-test");
+        updated.put("customer_id", null);
+        updated.put("broker_uri", "tcp://mqtt.example:1883");
         when(jdbcTemplate.queryForMap(anyString(), eq(7L))).thenReturn(existing, updated);
-        when(jdbcTemplate.queryForObject(
-            "select count(*) from mqtt_client_configs where customer_id = ? and id <> ?",
-            Long.class,
-            "CUST_TEST",
-            7L
-        )).thenReturn(0L);
 
         Map<String, Object> result = controller.update(
             7L,
@@ -137,7 +139,7 @@ class SystemMqttConfigControllerTest {
                 "mqtt-user",
                 "",
                 "线架系统",
-                "CUST_TEST",
+                "",
                 true
             )
         );
@@ -151,7 +153,7 @@ class SystemMqttConfigControllerTest {
             "mqtt-user",
             null,
             "线架系统",
-            "CUST_TEST",
+            null,
             true,
             "ACTIVE",
             7L

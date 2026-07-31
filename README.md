@@ -33,7 +33,7 @@
 - 登录认证、JWT 鉴权、当前用户查询、首次登录强制改密。
 - 固定超级管理员为 `admin`，由其新建、编辑、启停和删除普通管理员；新建或重置密码后首次登录必须修改初始密码。
 - CORS 白名单、上传文件类型与大小限制、健康检查接口。
-- 系统配置页维护 Broker URI、MQTT 客户端 ID、用户、密码、根 Topic、租户 ID 和启用状态，展示真实联通状态并提供“测试”；客户端 ID 唯一且不可编辑，密码不回传明文。
+- 系统配置页维护 Broker URI、MQTT 客户端 ID、用户、密码、根 Topic、选填的租户 ID 和启用状态，展示真实联通状态并提供“测试”；客户端 ID 唯一且不可编辑，密码不回传明文，编辑已有密码时显示固定掩码 `********` 且不修改会保留原值，空租户表示连接不绑定单一租户。
 - 后端启动时将 `APP_MQTT_*` 同步到默认数据库配置，门户编辑后重载运行连接；租户类型由数据库内部自动维护，不在门户展示。
 - 【系统】菜单固定展示系统配置、设备品牌、设备信息管理、设备端口管理、固件升级、用户管理、邮件通知和帮助文档；帮助文档只读展示完整 MQTT 协议与接口定义。
 
@@ -132,7 +132,7 @@ MQTT_PORT=1883
 
 `MQTT_PORT` 只控制 Compose 内置 Mosquitto 的宿主机映射 `${MQTT_PORT}:1883`；后端连接目标只由 `APP_MQTT_BROKER_URI` 决定，因此内置端口 `1883` 与外部 Broker 端口（例如 `8581`）不冲突。
 
-后端每次启动先将 `APP_MQTT_*` 同步到 `mqtt_client_configs` 的默认记录，再由数据库配置驱动运行连接。`mqtt://` 与 `mqtts://` 会分别规范化为 Eclipse Paho 支持的 `tcp://` 与 `ssl://`。门户编辑会重载 MQTT Gateway；连接失败记录为“异常”，但不阻止门户及其他后端功能启动。每个活跃配置维护一个 `customer_id`，DTU 入站消息按 `customer_id + dtu_id` 识别。
+后端每次启动先将 `APP_MQTT_*` 同步到 `mqtt_client_configs` 的默认记录，再由数据库配置驱动运行连接。`mqtt://` 与 `mqtts://` 会分别规范化为 Eclipse Paho 支持的 `tcp://` 与 `ssl://`。门户编辑会重载 MQTT Gateway；连接失败记录为“异常”，但不阻止门户及其他后端功能启动。活跃配置可选择绑定一个 `customer_id`，也可保存为 `NULL` 表示不绑定单一租户；DTU 业务数据仍按 `customer_id + dtu_id` 识别。若需通过环境变量保持未绑定状态，显式设置 `APP_MQTT_DEFAULT_CUSTOMER_ID=`。
 
 修改服务器 `.env` 后至少重建后端容器，使 Compose 重新注入环境变量并触发启动同步：
 
@@ -298,7 +298,7 @@ REST 接口：
 - `POST /api/mqtt/broadcast/discover`
 - `POST /api/mqtt/broadcast/config`
 
-主动发现请求体必须携带已启用的 `customerId` 或 `customer_id`：
+主动发现请求体可携带已启用的 `customerId` 或 `customer_id`；MQTT 配置未绑定租户时可省略或传空字符串，平台会按 7.14 发送 `customer_id: ""` 以发现所有租户：
 
 ```json
 {

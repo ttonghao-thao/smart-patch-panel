@@ -87,8 +87,14 @@ describe('current system management requirements', () => {
     expect(phase2ConfigSource).toContain("{ prop: 'username', label: '用户'");
     expect(phase2ConfigSource).toContain("{ prop: 'password_configured', label: '密码'");
     expect(phase2ConfigSource).toContain("{ prop: 'password', label: '密码', type: 'password'");
+    expect(phase2ConfigSource).toContain("editMaskFrom: 'password_configured'");
+    expect(crudPageSource).toContain("const editPasswordMask = '********'");
+    expect(crudPageSource).toContain("payload[prop] = ''");
+    expect(crudPageSource).toContain('@focus="beginPasswordEdit(field)"');
     expect(phase2ConfigSource).toContain("{ prop: 'mqtt_status', label: 'MQTT状态'");
     expect(phase2ConfigSource).not.toContain("label: '租户类型'");
+    expect(phase2ConfigSource).toContain("prop: 'customer_id', label: '租户ID', placeholder: '选填；留空表示不绑定租户");
+    expect(phase2ConfigSource).not.toContain("prop: 'customer_id', label: '租户ID', required: true");
     expect(systemConfigSource).toContain("`/system/mqtt-configs/${id}/test`");
     expect(systemConfigSource).toContain('@click="testConnection(row, reload)"');
     expect(crudPageSource).toContain('<slot name="row-actions"');

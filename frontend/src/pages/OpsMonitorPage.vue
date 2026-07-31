@@ -39,6 +39,7 @@ const editingDtuId = ref<number>();
 const auth = useAuthStore();
 const dtus = ref<DtuOption[]>([]);
 const discoverCustomerIds = ref<string[]>([]);
+const hasEnabledMqttConfig = ref(false);
 const selectedDtuId = ref<number>();
 const snapshot = ref<Record<string, any>>({});
 const trend = ref<Record<string, any>>({ hardware: [], environment: [] });
@@ -94,11 +95,13 @@ async function loadDtus() {
 async function loadDiscoverCustomerIds() {
   try {
     const { data } = await http.get('/system/mqtt-configs', { params: { current: 1, size: 200 } });
-    discoverCustomerIds.value = (data.records || [])
-      .filter((item: Record<string, any>) => item.enabled === true)
+    const enabledConfigs = (data.records || []).filter((item: Record<string, any>) => item.enabled === true);
+    hasEnabledMqttConfig.value = enabledConfigs.length > 0;
+    discoverCustomerIds.value = enabledConfigs
       .map((item: Record<string, any>) => String(item.customer_id || '').trim())
       .filter((value: string, index: number, values: string[]) => Boolean(value) && values.indexOf(value) === index);
   } catch {
+    hasEnabledMqttConfig.value = false;
     discoverCustomerIds.value = [];
   }
 }
@@ -131,8 +134,8 @@ async function loadPage() {
 }
 
 async function discoverDtus() {
-  if (!discoverCustomerId.value) {
-    ElMessage.warning('请先在系统配置中启用 MQTT 客户端并配置 customer_id');
+  if (!hasEnabledMqttConfig.value) {
+    ElMessage.warning('请先在系统配置中启用 MQTT 客户端');
     return;
   }
   discovering.value = true;

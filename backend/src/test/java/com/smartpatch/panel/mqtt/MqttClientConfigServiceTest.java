@@ -4,9 +4,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
@@ -58,6 +60,30 @@ class MqttClientConfigServiceTest {
     }
 
     @Test
+    void currentKeepsNullCustomerUnscopedInsteadOfFallingBackToEnvironment() {
+        Map<String, Object> row = new HashMap<>(Map.of(
+            "enabled", true,
+            "broker_uri", "tcp://mosquitto:1883",
+            "client_id", "smart-patch-panel-nms",
+            "root_topic", "线架系统",
+            "customer_type", 0,
+            "qos", 1,
+            "keep_alive_seconds", 60,
+            "clean_session", true,
+            "tls_enabled", false
+        ));
+        row.put("customer_id", null);
+        when(jdbcTemplate.queryForMap(anyString())).thenReturn(row);
+        when(jdbcTemplate.queryForList(anyString(), eq(String.class))).thenReturn(List.of());
+
+        MqttRuntimeConfig config = service.current();
+
+        assertThat(config.customerId()).isEmpty();
+        assertThat(config.customerIds()).isEmpty();
+        assertThat(service.isCustomerAllowed("TENANT_A")).isTrue();
+    }
+
+    @Test
     void startupSynchronizesBrokerCredentialsAndTopicsFromEnvironment() {
         properties.setBrokerUri("mqtt://mqtt.example:8581");
         properties.setUsername("mqtt-user");
@@ -75,5 +101,22 @@ class MqttClientConfigServiceTest {
         verify(jdbcTemplate).update(contains("set config_name = '默认 MQTT 客户端'"), arguments.capture());
         assertThat(arguments.getValue())
             .contains("tcp://mqtt.example:8581", "mqtt-user", "mqtt-password", "线架系统", "CUST_001", 9L);
+    }
+
+    @Test
+    void startupSynchronizationAllowsBlankEnvironmentCustomerId() {
+        properties.setDefaultCustomerId(" ");
+        when(jdbcTemplate.queryForList(
+            contains("config_name = '默认 MQTT 客户端'"),
+            eq(Long.class),
+            eq("smart-patch-panel-nms"),
+            isNull()
+        )).thenReturn(List.of(9L));
+
+        service.synchronizeEnvironmentConfig();
+
+        ArgumentCaptor<Object[]> arguments = ArgumentCaptor.forClass(Object[].class);
+        verify(jdbcTemplate).update(contains("set config_name = '默认 MQTT 客户端'"), arguments.capture());
+        assertThat(arguments.getValue()[5]).isNull();
     }
 }
