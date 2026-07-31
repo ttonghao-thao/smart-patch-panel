@@ -83,6 +83,9 @@ final class MqttProtocolValidator {
 
     static void validateRegisterPayload(JsonNode payload) {
         requireText(payload, "firmware_version");
+        if (payload.has("discovery_request_id") && !payload.get("discovery_request_id").isNull()) {
+            requireText(payload, "discovery_request_id");
+        }
         String networkType = requireText(payload, "network_type");
         if (!NETWORK_TYPES.contains(networkType)) {
             throw new MqttProtocolException("Invalid MQTT network_type: " + networkType);

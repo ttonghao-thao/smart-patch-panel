@@ -6,6 +6,8 @@
 
 ## 索引
 
+- [2026-07-31 DTU监控大屏自定义 DTU 管理](2026-07-31-dtu-custom-management.md)
+- [2026-07-30 DTU监控大屏主动发现入口](2026-07-30-dtu-monitor-discovery.md)
 - [2026-07-29 MQTT 系统配置环境同步与联通测试](2026-07-29-mqtt-system-config-runtime.md)
 - [2026-07-26 二级菜单页面标题统一](2026-07-26-secondary-menu-page-layout.md)
 - [2026-07-26 信息点创建后图标不显示修复](2026-07-26-information-point-marker-persistence.md)

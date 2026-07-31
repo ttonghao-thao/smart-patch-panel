@@ -44,6 +44,8 @@ class OpsMonitorControllerTest {
         ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
         verify(jdbcTemplate).queryForList(sqlCaptor.capture());
         assertThat(sqlCaptor.getValue()).contains("from dtu_controllers d")
+            .contains("record_source")
+            .contains("discovery_request_id")
             .contains("mm.customer_id = d.customer_id")
             .contains("mm.dtu_code = d.code")
             .contains("OTA_UPGRADE");

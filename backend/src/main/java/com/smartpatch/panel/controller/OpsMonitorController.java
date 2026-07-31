@@ -33,7 +33,12 @@ public class OpsMonitorController {
             select id,
                    code,
                    name,
+                   ip_address,
                    customer_id,
+                   remark,
+                   record_source,
+                   discovery_request_id,
+                   discovered_at,
                    firmware_version,
                    hardware_version,
                    network_type,
@@ -98,6 +103,9 @@ public class OpsMonitorController {
                    code,
                    name,
                    customer_id,
+                   record_source,
+                   discovery_request_id,
+                   discovered_at,
                    firmware_version,
                    hardware_version,
                    network_type,
@@ -151,6 +159,9 @@ public class OpsMonitorController {
         device.put("deviceId", dtu.get("code"));
         device.put("name", dtu.get("name"));
         device.put("customerId", dtu.get("customer_id"));
+        device.put("recordSource", dtu.get("record_source"));
+        device.put("discoveryRequestId", dtu.get("discovery_request_id"));
+        device.put("discoveredAt", iso(dtu.get("discovered_at")));
         device.put("firmwareVersion", dtu.get("firmware_version"));
         device.put("hardwareVersion", dtu.get("hardware_version"));
         device.put("networkType", dtu.get("network_type"));

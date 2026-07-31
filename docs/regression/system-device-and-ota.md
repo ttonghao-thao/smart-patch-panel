@@ -27,6 +27,19 @@
 - [ ] `admin` 可维护普通管理员，普通管理员不能维护管理员账号。
 - [ ] 新建或重置密码后首次登录强制改密，完成后不再提醒。
 
+## DTU 监控与发现
+
+- [ ] “刷新”必须要求先选择 DTU，并只向该 DTU 的 `{customer_id}/dtu/{dtu_id}/control` 下发 `QUERY_DTU_STATUS(target=dtu)` 与 `QUERY_ENV_SENSOR(target=all)`。
+- [ ] “刷新”成功提示展示两个真实命令号，不将“已下发”提示为 DTU 已执行成功。
+- [ ] “DTU发现”位于顶部“刷新”旁，只对 `SUPER_ADMIN/ADMIN/OPERATOR` 可见，并调用真实 `/api/mqtt/broadcast/discover` 接口。
+- [ ] “DTU发现”使用已启用 MQTT 配置中的 `customer_id`；没有任何已登记 DTU 时仍可发布首次发现。
+- [ ] 广播发布成功展示真实 `msgId`，等待最多 3 秒的 DTU 随机响应窗口后自动刷新 DTU 列表和当前监控数据。
+- [ ] 未启用 MQTT 配置或未配置 `customer_id` 时不发布广播，并给出明确提示。
+- [ ] “新增DTU”写入 `CUSTOM` 来源；保存后回读真实记录，默认 `DTU-001` 和迁移前已有记录仍可编辑。
+- [ ] 自定义 DTU 可更新名称、IP、租户和备注，编码不可修改；删除前二次确认，成功后列表和监控数据同步刷新。
+- [ ] 携带 `discovery_request_id` 的 REGISTER 将 DTU 单向标记为 `DISCOVERED`；后续普通 REGISTER 不得恢复为 `CUSTOM`。
+- [ ] 7.14 同步 DTU 显示来源，编辑/删除按钮禁用；直接 PUT/DELETE `/api/dtus/{id}` 均返回 `409`，刷新和控制功能仍可用。
+
 ## OTA
 
 - [ ] DTU 列表与监控大屏的 `customer_id + dtu_id` 一致。

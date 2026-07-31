@@ -4,10 +4,15 @@
 
 DTU 身份固定为 `customer_id + dtu_id`。DTU监控大屏和【系统 > 固件升级】共同读取 `/api/ops-monitor/dtus`，不得创建另一套设备编号或使用前端模拟数据。
 
+DTU 台账来源分为 `CUSTOM` 和 `DISCOVERED`。Web/API 主动创建及迁移前已有记录（包括默认 `DTU-001`）为 `CUSTOM`，可新增、更新、删除；带 7.14 `discovery_request_id` 的 REGISTER 会把同一 DTU 单向标记为 `DISCOVERED`，不得通过台账接口更新或删除。
+
 ## 监控
 
 - 展示注册、心跳、RS-485、配线架在线数、CPU、内存、硬件温度、环境温湿度和 7 天趋势。
-- 刷新通过后端下发 `QUERY_DTU_STATUS` 与 `QUERY_ENV_SENSOR`，并展示真实命令号。
+- 顶部“刷新”只针对当前选中的 `customer_id + dtu_id`，通过后端下发 `QUERY_DTU_STATUS` 与 `QUERY_ENV_SENSOR`，并展示两个真实命令号。
+- 顶部“DTU发现”按当前启用 MQTT 配置的 `customer_id` 发布 `broadcast/dtu/discover`；即使尚无已登记 DTU，也可用于首次部署发现。广播发布后等待协议规定的随机响应窗口并自动刷新设备列表。
+- 顶部提供自定义 DTU 新增、编辑和删除；编辑可维护名称、IP、租户和备注，编码创建后不可修改。页面展示数据来源，7.14 同步 DTU 的编辑和删除入口禁用，后端同时返回 `409` 兜底。
+- “刷新”与“DTU发现”仅 `SUPER_ADMIN/ADMIN/OPERATOR` 可见，后端接口继续执行角色和租户校验。
 - MQTT 历史和状态查询按 `customer_id + dtu_id` 隔离。
 
 ## OTA
