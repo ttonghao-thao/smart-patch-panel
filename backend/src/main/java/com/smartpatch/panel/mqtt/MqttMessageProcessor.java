@@ -107,7 +107,7 @@ public class MqttMessageProcessor {
         jdbcTemplate.update(
             """
             insert into dtu_controllers(code, customer_id, name, firmware_version, hardware_version, panel_count, network_type, signal_strength, uptime_ms, record_source, discovery_request_id, discovered_at, online_status, alarm_status, mqtt_connected, last_register_at, heartbeat_time, updated_at)
-            values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, case when ? is null then null else now() end, 'ONLINE', 'NORMAL', true, now(), now(), now())
+            values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, case when ?::varchar is null then null else now() end, 'ONLINE', 'NORMAL', true, now(), now(), now())
             on conflict (customer_id, code) do update set
                 firmware_version = excluded.firmware_version,
                 hardware_version = excluded.hardware_version,

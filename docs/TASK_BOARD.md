@@ -2,6 +2,7 @@
 
 ## Done
 
+- 2026-07-31: 修复【系统配置】编辑 MQTT 配置且密码留空时 PostgreSQL 无法推断 `$3` 参数类型的问题：密码更新改为 `coalesce(?::varchar, password)` 保留原密码，并同步修复 DTU REGISTER 发现请求号为空时的同类参数类型风险。
 - 2026-07-31: 完善 Backend MQTT 双向日志：业务包默认 DEBUG、第三方根日志保持 INFO；主动发布打印 Topic/QoS/retained/大小和完整 JSON，被动接收打印 Topic/QoS/retained/duplicate/大小、完整 JSON及处理结果，发布和处理异常保留 ERROR；Docker 可通过 `BACKEND_LOG_LEVEL` 覆盖，生产环境要求切回 INFO。
 - 2026-07-31: 【DTU监控大屏】支持新增、更新和删除自定义 DTU；V34 增加 `CUSTOM/DISCOVERED` 来源，迁移前记录和默认 `DTU-001` 保持可编辑，携带 7.14 `discovery_request_id` 的 REGISTER 将设备单向标记为只读，前端禁用编辑/删除且后端以 `409` 强制保护。
 - 2026-07-30: 核对【DTU监控大屏】原“刷新”为 7.10 定向控制链路，仅向当前 `customer_id + dtu_id` 下发 `QUERY_DTU_STATUS` 与 `QUERY_ENV_SENSOR`；在其旁新增“DTU发现”，按已启用 MQTT 配置的 `customer_id` 发布 7.14 `broadcast/dtu/discover`，支持无既有 DTU 的首次发现，并在响应窗口后自动刷新设备列表。

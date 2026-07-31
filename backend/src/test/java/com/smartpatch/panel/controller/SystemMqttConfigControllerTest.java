@@ -2,7 +2,10 @@ package com.smartpatch.panel.controller;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.smartpatch.panel.mqtt.MqttClientConfigService;
@@ -13,6 +16,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -100,6 +104,59 @@ class SystemMqttConfigControllerTest {
 
         assertThat(result).containsEntry("mqtt_status", "NORMAL")
             .containsEntry("message", "MQTT 连接正常");
+    }
+
+    @Test
+    void updateWithBlankPasswordUsesPostgresTypedCoalesceAndKeepsExistingPassword() {
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+        SystemMqttConfigController controller = controller(jdbcTemplate, properties());
+        Map<String, Object> existing = Map.of(
+            "id", 7L,
+            "client_id", "smart-patch-panel-test",
+            "customer_id", "CUST_TEST"
+        );
+        Map<String, Object> updated = Map.of(
+            "id", 7L,
+            "client_id", "smart-patch-panel-test",
+            "customer_id", "CUST_TEST",
+            "broker_uri", "tcp://mqtt.example:1883"
+        );
+        when(jdbcTemplate.queryForMap(anyString(), eq(7L))).thenReturn(existing, updated);
+        when(jdbcTemplate.queryForObject(
+            "select count(*) from mqtt_client_configs where customer_id = ? and id <> ?",
+            Long.class,
+            "CUST_TEST",
+            7L
+        )).thenReturn(0L);
+
+        Map<String, Object> result = controller.update(
+            7L,
+            new SystemMqttConfigController.MqttConfigRequest(
+                "attempted-change",
+                "mqtt://mqtt.example:1883",
+                "mqtt-user",
+                "",
+                "线架系统",
+                "CUST_TEST",
+                true
+            )
+        );
+
+        ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<Object[]> arguments = ArgumentCaptor.forClass(Object[].class);
+        verify(jdbcTemplate).update(sql.capture(), arguments.capture());
+        assertThat(sql.getValue()).contains("password = coalesce(?::varchar, password)");
+        assertThat(arguments.getValue()).containsExactly(
+            "tcp://mqtt.example:1883",
+            "mqtt-user",
+            null,
+            "线架系统",
+            "CUST_TEST",
+            true,
+            "ACTIVE",
+            7L
+        );
+        assertThat(result).isEqualTo(updated);
     }
 
     @Test
