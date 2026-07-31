@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { Connection, Cpu, Monitor, Refresh, TrendCharts } from '@element-plus/icons-vue';
+import { Connection, Cpu, Delete, Edit, Monitor, Plus, Refresh, Share, TrendCharts } from '@element-plus/icons-vue';
 import * as echarts from 'echarts';
-import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue';
-import { ElMessage } from 'element-plus';
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref } from 'vue';
+import { ElMessage, ElMessageBox } from 'element-plus';
 import http from '../api/http';
 import { useAuthStore } from '../stores/auth';
+import { readApiErrorMessage } from '../utils/apiError';
 import {
   formatMonitorUptime,
   networkLabel,
@@ -21,22 +22,51 @@ type DtuOption = Record<string, any> & {
   id: number;
   code: string;
   name?: string;
+  ip_address?: string;
+  customer_id?: string;
+  remark?: string;
+  record_source?: 'CUSTOM' | 'DISCOVERED';
+  discovery_request_id?: string;
 };
 
 const loading = ref(false);
 const refreshing = ref(false);
+const discovering = ref(false);
+const saving = ref(false);
+const deleting = ref(false);
+const dialogVisible = ref(false);
+const editingDtuId = ref<number>();
 const auth = useAuthStore();
 const dtus = ref<DtuOption[]>([]);
+const discoverCustomerIds = ref<string[]>([]);
 const selectedDtuId = ref<number>();
 const snapshot = ref<Record<string, any>>({});
 const trend = ref<Record<string, any>>({ hardware: [], environment: [] });
 const currentRange = ref<MonitorRange>('1h');
 const chartEl = ref<HTMLElement>();
+const form = reactive({
+  code: '',
+  name: '',
+  ipAddress: '',
+  customerId: '',
+  remark: ''
+});
 let chart: echarts.ECharts | undefined;
 let timer: number | undefined;
 
 const selectedDtu = computed(() => dtus.value.find((item) => Number(item.id) === selectedDtuId.value));
 const device = computed<Record<string, any>>(() => snapshot.value.device || {});
+const selectedIsDiscovered = computed(() =>
+  selectedDtu.value?.record_source === 'DISCOVERED' || device.value.recordSource === 'DISCOVERED'
+);
+const selectedIsEditable = computed(() => Boolean(selectedDtu.value) && !selectedIsDiscovered.value);
+const discoverCustomerId = computed(() => {
+  const selectedCustomerId = String(selectedDtu.value?.customer_id || '').trim();
+  if (selectedCustomerId && discoverCustomerIds.value.includes(selectedCustomerId)) {
+    return selectedCustomerId;
+  }
+  return discoverCustomerIds.value[0] || '';
+});
 const latest = computed<Record<string, any>>(() => snapshot.value.latest || {});
 const signalBars = computed(() => Array.from({ length: 5 }, (_, index) => index < signalLevel(device.value.signalStrength)));
 const panelTotal = computed(() => Number(device.value.panelCount || 0));
@@ -61,6 +91,18 @@ async function loadDtus() {
   }
 }
 
+async function loadDiscoverCustomerIds() {
+  try {
+    const { data } = await http.get('/system/mqtt-configs', { params: { current: 1, size: 200 } });
+    discoverCustomerIds.value = (data.records || [])
+      .filter((item: Record<string, any>) => item.enabled === true)
+      .map((item: Record<string, any>) => String(item.customer_id || '').trim())
+      .filter((value: string, index: number, values: string[]) => Boolean(value) && values.indexOf(value) === index);
+  } catch {
+    discoverCustomerIds.value = [];
+  }
+}
+
 async function loadCurrentData() {
   if (!selectedDtuId.value) {
     snapshot.value = {};
@@ -81,10 +123,129 @@ async function loadCurrentData() {
 async function loadPage() {
   loading.value = true;
   try {
-    await loadDtus();
+    await Promise.all([loadDtus(), loadDiscoverCustomerIds()]);
     await loadCurrentData();
   } finally {
     loading.value = false;
+  }
+}
+
+async function discoverDtus() {
+  if (!discoverCustomerId.value) {
+    ElMessage.warning('请先在系统配置中启用 MQTT 客户端并配置 customer_id');
+    return;
+  }
+  discovering.value = true;
+  let published = false;
+  try {
+    const { data } = await http.post('/mqtt/broadcast/discover', { customerId: discoverCustomerId.value });
+    published = true;
+    ElMessage.success(`已发布 DTU 发现广播：${data.msgId || 'discover'}，正在等待设备注册`);
+    await new Promise((resolve) => window.setTimeout(resolve, 3500));
+    await loadDtus();
+    await loadCurrentData();
+  } catch (error) {
+    ElMessage.error(readApiErrorMessage(
+      error,
+      published ? 'DTU 发现广播已发布，但设备列表刷新失败' : 'DTU 发现广播发布失败'
+    ));
+  } finally {
+    discovering.value = false;
+  }
+}
+
+function openCreateDialog() {
+  editingDtuId.value = undefined;
+  Object.assign(form, {
+    code: '',
+    name: '',
+    ipAddress: '',
+    customerId: discoverCustomerId.value || String(selectedDtu.value?.customer_id || ''),
+    remark: ''
+  });
+  dialogVisible.value = true;
+}
+
+function openEditDialog() {
+  if (!selectedDtu.value) {
+    ElMessage.warning('请先选择 DTU');
+    return;
+  }
+  if (selectedIsDiscovered.value) {
+    ElMessage.warning('通过 7.14 同步的 DTU 不允许编辑');
+    return;
+  }
+  editingDtuId.value = Number(selectedDtu.value.id);
+  Object.assign(form, {
+    code: selectedDtu.value.code || '',
+    name: selectedDtu.value.name || '',
+    ipAddress: selectedDtu.value.ip_address || '',
+    customerId: selectedDtu.value.customer_id || discoverCustomerId.value,
+    remark: selectedDtu.value.remark || ''
+  });
+  dialogVisible.value = true;
+}
+
+async function saveDtu() {
+  if (!form.code.trim() || !form.name.trim() || !form.customerId.trim()) {
+    ElMessage.warning('请填写 DTU 编码、DTU 名称并选择租户 ID');
+    return;
+  }
+  const currentEditingId = editingDtuId.value;
+  saving.value = true;
+  try {
+    const payload = {
+      code: form.code.trim(),
+      name: form.name.trim(),
+      ipAddress: form.ipAddress.trim(),
+      customerId: form.customerId.trim(),
+      remark: form.remark.trim()
+    };
+    const { data } = currentEditingId
+      ? await http.put(`/dtus/${currentEditingId}`, payload)
+      : await http.post('/dtus', payload);
+    dialogVisible.value = false;
+    selectedDtuId.value = Number(data.id);
+    await loadDtus();
+    await loadCurrentData();
+    ElMessage.success(currentEditingId ? 'DTU 信息已更新' : '自定义 DTU 已新增');
+  } catch (error) {
+    ElMessage.error(readApiErrorMessage(error, currentEditingId ? 'DTU 更新失败' : 'DTU 新增失败'));
+  } finally {
+    saving.value = false;
+  }
+}
+
+async function deleteSelectedDtu() {
+  if (!selectedDtu.value) {
+    ElMessage.warning('请先选择 DTU');
+    return;
+  }
+  if (selectedIsDiscovered.value) {
+    ElMessage.warning('通过 7.14 同步的 DTU 不允许删除');
+    return;
+  }
+  const target = selectedDtu.value;
+  await ElMessageBox.confirm(
+    `确认删除自定义 DTU「${target.code}」？相关面板、端口状态和环境记录会随 DTU 一并清理。`,
+    '删除 DTU',
+    {
+      type: 'warning',
+      confirmButtonText: '删除',
+      cancelButtonText: '取消'
+    }
+  );
+  deleting.value = true;
+  try {
+    await http.delete(`/dtus/${target.id}`);
+    selectedDtuId.value = undefined;
+    await loadDtus();
+    await loadCurrentData();
+    ElMessage.success('自定义 DTU 已删除');
+  } catch (error) {
+    ElMessage.error(readApiErrorMessage(error, 'DTU 删除失败'));
+  } finally {
+    deleting.value = false;
   }
 }
 
@@ -220,7 +381,19 @@ onUnmounted(() => {
         <el-select v-model="selectedDtuId" class="dtu-select" placeholder="选择 DTU" filterable @change="changeDtu">
           <el-option v-for="item in dtus" :key="item.id" :label="`${item.code} · ${item.name || item.code}`" :value="Number(item.id)" />
         </el-select>
+        <el-button v-if="canOperate" :icon="Plus" @click="openCreateDialog">新增DTU</el-button>
+        <el-tooltip v-if="canOperate" :disabled="!selectedIsDiscovered" content="通过 7.14 同步的 DTU 不允许编辑" placement="top">
+          <span class="action-button-wrap">
+            <el-button :icon="Edit" :disabled="!selectedIsEditable" @click="openEditDialog">编辑DTU</el-button>
+          </span>
+        </el-tooltip>
+        <el-tooltip v-if="canOperate" :disabled="!selectedIsDiscovered" content="通过 7.14 同步的 DTU 不允许删除" placement="top">
+          <span class="action-button-wrap">
+            <el-button type="danger" plain :icon="Delete" :disabled="!selectedIsEditable" :loading="deleting" @click="deleteSelectedDtu">删除DTU</el-button>
+          </span>
+        </el-tooltip>
         <el-button v-if="canOperate" type="primary" :icon="Refresh" :loading="refreshing" @click="refreshDtu">刷新</el-button>
+        <el-button v-if="canOperate" :icon="Share" :loading="discovering" @click="discoverDtus">DTU发现</el-button>
       </div>
     </div>
 
@@ -230,7 +403,14 @@ onUnmounted(() => {
       <div class="ops-device-panel">
         <div class="device-title-row">
           <div>
-            <h3><el-icon><Monitor /></el-icon> 设备详情 <span>DTU ID: {{ device.deviceId || selectedDtu.code }}</span></h3>
+            <h3>
+              <el-icon><Monitor /></el-icon>
+              设备详情
+              <span>DTU ID: {{ device.deviceId || selectedDtu.code }}</span>
+              <el-tag :type="selectedIsDiscovered ? 'info' : 'success'" size="small">
+                {{ selectedIsDiscovered ? '7.14 同步' : '自定义' }}
+              </el-tag>
+            </h3>
             <p>最后心跳：{{ device.heartbeatTime || '-' }}</p>
           </div>
           <el-tag :class="statusClass(deviceOnlineStatus)" effect="plain">{{ statusLabel(deviceOnlineStatus) }}</el-tag>
@@ -254,6 +434,10 @@ onUnmounted(() => {
           <div class="device-info-item"><span>RS-485 状态</span><strong>{{ rs485Label(device.rs485Status) }}</strong></div>
           <div class="device-info-item"><span>设备运行时间</span><strong>{{ formatMonitorUptime(device.uptimeMs) }}</strong></div>
           <div class="device-info-item"><span>租户 ID</span><strong>{{ device.customerId || '-' }}</strong></div>
+          <div class="device-info-item">
+            <span>数据来源</span>
+            <strong>{{ selectedIsDiscovered ? `7.14 DTU 发现（${selectedDtu.discovery_request_id || device.discoveryRequestId || '-'}）` : 'Web 自定义' }}</strong>
+          </div>
         </div>
       </div>
 
@@ -280,6 +464,39 @@ onUnmounted(() => {
         </div>
       </div>
     </template>
+
+    <el-dialog v-model="dialogVisible" :title="editingDtuId ? '编辑自定义 DTU' : '新增自定义 DTU'" width="560px" destroy-on-close>
+      <el-alert
+        title="自定义 DTU 可在本页面更新或删除；通过 7.14 发现同步的 DTU 为只读。"
+        type="info"
+        :closable="false"
+        show-icon
+        class="dtu-form-alert"
+      />
+      <el-form label-width="112px" @submit.prevent>
+        <el-form-item label="DTU 编码" required>
+          <el-input v-model="form.code" placeholder="对应接口文档中的 dtu_id" :disabled="Boolean(editingDtuId)" />
+        </el-form-item>
+        <el-form-item label="DTU 名称" required>
+          <el-input v-model="form.name" placeholder="例如 研发楼弱电间 DTU" />
+        </el-form-item>
+        <el-form-item label="DTU IP 地址">
+          <el-input v-model="form.ipAddress" placeholder="例如 192.168.1.200" />
+        </el-form-item>
+        <el-form-item label="租户 ID" required>
+          <el-select v-model="form.customerId" placeholder="选择已启用 MQTT 配置的 customer_id" filterable>
+            <el-option v-for="customerId in discoverCustomerIds" :key="customerId" :label="customerId" :value="customerId" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="备注">
+          <el-input v-model="form.remark" type="textarea" :rows="3" maxlength="500" show-word-limit />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="dialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="saving" @click="saveDtu">保存</el-button>
+      </template>
+    </el-dialog>
   </section>
 </template>
 
@@ -322,11 +539,20 @@ onUnmounted(() => {
 .ops-monitor-actions {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 12px;
+}
+
+.action-button-wrap {
+  display: inline-flex;
 }
 
 .dtu-select {
   width: 280px;
+}
+
+.dtu-form-alert {
+  margin-bottom: 18px;
 }
 
 .ops-device-panel {

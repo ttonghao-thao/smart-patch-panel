@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -101,8 +102,8 @@ public class NmsDtuPortalController {
         try {
             Long id = jdbcTemplate.queryForObject(
                 """
-                insert into dtu_controllers(code, name, ip_address, customer_id, remark, online_status, alarm_status, mqtt_connected, created_at, updated_at)
-                values (?, ?, ?, ?, ?, 'UNKNOWN', 'NORMAL', false, now(), now())
+                insert into dtu_controllers(code, name, ip_address, customer_id, remark, record_source, online_status, alarm_status, mqtt_connected, created_at, updated_at)
+                values (?, ?, ?, ?, ?, 'CUSTOM', 'UNKNOWN', 'NORMAL', false, now(), now())
                 returning id
                 """,
                 Long.class,
@@ -121,6 +122,7 @@ public class NmsDtuPortalController {
     @PutMapping("/{id}")
     @PreAuthorize("hasAnyRole('ADMIN','OPERATOR')")
     public Map<String, Object> update(@PathVariable Long id, @RequestBody Map<String, Object> body) {
+        requireCustomDtu(id);
         String name = requiredText(body, "name", "DTU 名称不能为空");
         String customerId = requiredText(body, "customerId", "请选择租户 ID");
         requireActiveCustomer(customerId);
@@ -135,6 +137,7 @@ public class NmsDtuPortalController {
                     remark = ?,
                     updated_at = now()
                 where id = ?
+                  and record_source = 'CUSTOM'
                 """,
                 name,
                 nullableText(body, "ipAddress", "ip_address"),
@@ -146,6 +149,7 @@ public class NmsDtuPortalController {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "同一 customer_id 下 DTU 编码已存在", e);
         }
         if (updated == 0) {
+            requireCustomDtu(id);
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "DTU 不存在");
         }
         return dtuDetail(id);
@@ -154,8 +158,10 @@ public class NmsDtuPortalController {
     @DeleteMapping("/{id}")
     @PreAuthorize("hasAnyRole('ADMIN','OPERATOR')")
     public Map<String, Object> delete(@PathVariable Long id) {
-        int deleted = jdbcTemplate.update("delete from dtu_controllers where id = ?", id);
+        requireCustomDtu(id);
+        int deleted = jdbcTemplate.update("delete from dtu_controllers where id = ? and record_source = 'CUSTOM'", id);
         if (deleted == 0) {
+            requireCustomDtu(id);
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "DTU 不存在");
         }
         return Map.of("deleted", deleted);
@@ -409,6 +415,21 @@ public class NmsDtuPortalController {
     private void requireActiveCustomer(String customerId) {
         if (!mqttClientConfigService.isCustomerAllowed(customerId)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "租户 ID 未在 MQTT 客户端配置中启用");
+        }
+    }
+
+    private void requireCustomDtu(Long id) {
+        try {
+            String recordSource = jdbcTemplate.queryForObject(
+                "select record_source from dtu_controllers where id = ?",
+                String.class,
+                id
+            );
+            if (!"CUSTOM".equalsIgnoreCase(recordSource)) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "通过 7.14 同步的 DTU 不允许编辑或删除");
+            }
+        } catch (EmptyResultDataAccessException e) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "DTU 不存在", e);
         }
     }
 

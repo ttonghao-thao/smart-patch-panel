@@ -102,10 +102,12 @@ public class MqttMessageProcessor {
 
     private void handleRegister(MqttTopic topic, MqttEnvelope envelope) {
         JsonNode payload = envelope.payload();
+        String discoveryRequestId = nullableText(payload, "discovery_request_id");
+        String recordSource = discoveryRequestId == null ? "CUSTOM" : "DISCOVERED";
         jdbcTemplate.update(
             """
-            insert into dtu_controllers(code, customer_id, name, firmware_version, hardware_version, panel_count, network_type, signal_strength, uptime_ms, online_status, alarm_status, mqtt_connected, last_register_at, heartbeat_time, updated_at)
-            values (?, ?, ?, ?, ?, ?, ?, ?, ?, 'ONLINE', 'NORMAL', true, now(), now(), now())
+            insert into dtu_controllers(code, customer_id, name, firmware_version, hardware_version, panel_count, network_type, signal_strength, uptime_ms, record_source, discovery_request_id, discovered_at, online_status, alarm_status, mqtt_connected, last_register_at, heartbeat_time, updated_at)
+            values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, case when ? is null then null else now() end, 'ONLINE', 'NORMAL', true, now(), now(), now())
             on conflict (customer_id, code) do update set
                 firmware_version = excluded.firmware_version,
                 hardware_version = excluded.hardware_version,
@@ -113,6 +115,15 @@ public class MqttMessageProcessor {
                 network_type = excluded.network_type,
                 signal_strength = excluded.signal_strength,
                 uptime_ms = excluded.uptime_ms,
+                record_source = case
+                    when excluded.record_source = 'DISCOVERED' then 'DISCOVERED'
+                    else dtu_controllers.record_source
+                end,
+                discovery_request_id = coalesce(excluded.discovery_request_id, dtu_controllers.discovery_request_id),
+                discovered_at = case
+                    when excluded.record_source = 'DISCOVERED' then coalesce(dtu_controllers.discovered_at, now())
+                    else dtu_controllers.discovered_at
+                end,
                 online_status = 'ONLINE',
                 alarm_status = 'NORMAL',
                 mqtt_connected = true,
@@ -128,7 +139,10 @@ public class MqttMessageProcessor {
             intValue(payload, "panel_count"),
             nullableText(payload, "network_type"),
             nullableInt(payload, "signal_strength"),
-            longValue(payload, "uptime")
+            longValue(payload, "uptime"),
+            recordSource,
+            discoveryRequestId,
+            discoveryRequestId
         );
         Long dtuId = dtuDbId(topic.customerId(), envelope.dtuId());
         JsonNode panels = payload.get("panels");

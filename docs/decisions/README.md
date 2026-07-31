@@ -8,3 +8,4 @@ ADR（Architecture Decision Record）记录长期有效、会影响后续实现�
 
 - [ADR-001：GitHub 多人多终端协作](ADR-001-github-multi-terminal-workflow.md)
 - [ADR-002：项目知识四层事实源](ADR-002-documentation-sources-of-truth.md)
+- [ADR-003：DTU 来源与可编辑性](ADR-003-dtu-record-source-and-editability.md)

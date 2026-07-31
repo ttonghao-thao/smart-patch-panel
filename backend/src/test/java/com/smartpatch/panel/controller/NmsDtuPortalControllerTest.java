@@ -1,8 +1,10 @@
 package com.smartpatch.panel.controller;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -17,8 +19,10 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.server.ResponseStatusException;
 
 class NmsDtuPortalControllerTest {
 
@@ -110,5 +114,63 @@ class NmsDtuPortalControllerTest {
         verify(jdbcTemplate).queryForList(sqlCaptor.capture(), eq("DTU_001"), eq("%/dtu/DTU_001/status"), eq("CUST_A"), eq(50));
         assertThat(sqlCaptor.getValue()).contains("and customer_id = ?");
         assertThat(result.get("records")).isEqualTo(java.util.List.of(Map.of("msg_id", "hbt-1")));
+    }
+
+    @Test
+    void updatesCustomDtu() {
+        when(jdbcTemplate.queryForObject(
+            "select record_source from dtu_controllers where id = ?",
+            String.class,
+            9L
+        )).thenReturn("CUSTOM");
+        when(mqttClientConfigService.isCustomerAllowed("CUST_A")).thenReturn(true);
+        when(jdbcTemplate.update(any(String.class), eq("核心 DTU"), eq("192.168.1.10"), eq("CUST_A"), eq("自定义设备"), eq(9L)))
+            .thenReturn(1);
+        when(jdbcTemplate.queryForMap(any(String.class), eq(9L))).thenReturn(Map.of(
+            "id", 9L,
+            "code", "DTU-001",
+            "name", "核心 DTU",
+            "record_source", "CUSTOM"
+        ));
+
+        Map<String, Object> result = controller.update(9L, Map.of(
+            "name", "核心 DTU",
+            "ipAddress", "192.168.1.10",
+            "customerId", "CUST_A",
+            "remark", "自定义设备"
+        ));
+
+        assertThat(result.get("record_source")).isEqualTo("CUSTOM");
+        verify(jdbcTemplate).update(any(String.class), eq("核心 DTU"), eq("192.168.1.10"), eq("CUST_A"), eq("自定义设备"), eq(9L));
+    }
+
+    @Test
+    void rejectsUpdateForDtuSynchronizedByDiscovery() {
+        when(jdbcTemplate.queryForObject(
+            "select record_source from dtu_controllers where id = ?",
+            String.class,
+            9L
+        )).thenReturn("DISCOVERED");
+
+        assertThatThrownBy(() -> controller.update(9L, Map.of()))
+            .isInstanceOfSatisfying(ResponseStatusException.class, exception -> {
+                assertThat(exception.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+                assertThat(exception.getReason()).contains("7.14");
+            });
+    }
+
+    @Test
+    void rejectsDeleteForDtuSynchronizedByDiscovery() {
+        when(jdbcTemplate.queryForObject(
+            "select record_source from dtu_controllers where id = ?",
+            String.class,
+            9L
+        )).thenReturn("DISCOVERED");
+
+        assertThatThrownBy(() -> controller.delete(9L))
+            .isInstanceOfSatisfying(ResponseStatusException.class, exception ->
+                assertThat(exception.getStatusCode()).isEqualTo(HttpStatus.CONFLICT)
+            );
+        verify(jdbcTemplate, never()).update("delete from dtu_controllers where id = ? and record_source = 'CUSTOM'", 9L);
     }
 }

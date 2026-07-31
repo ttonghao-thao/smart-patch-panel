@@ -27,6 +27,26 @@ describe('operations monitor page contract', () => {
     expect(opsMonitorPageSource).toContain("['SUPER_ADMIN', 'ADMIN', 'OPERATOR']");
   });
 
+  it('provides tenant-scoped DTU discovery next to refresh', () => {
+    expect(opsMonitorPageSource).toContain("http.get('/system/mqtt-configs'");
+    expect(opsMonitorPageSource).toContain("http.post('/mqtt/broadcast/discover', { customerId: discoverCustomerId.value })");
+    expect(opsMonitorPageSource).toContain('DTU发现');
+    expect(opsMonitorPageSource).toContain('discovering');
+  });
+
+  it('manages only custom DTUs and keeps 7.14 discovered DTUs read-only', () => {
+    expect(opsMonitorPageSource).toContain("http.post('/dtus', payload)");
+    expect(opsMonitorPageSource).toContain('http.put(`/dtus/${currentEditingId}`, payload)');
+    expect(opsMonitorPageSource).toContain('http.delete(`/dtus/${target.id}`)');
+    expect(opsMonitorPageSource).toContain("record_source?: 'CUSTOM' | 'DISCOVERED'");
+    expect(opsMonitorPageSource).toContain("selectedDtu.value?.record_source === 'DISCOVERED'");
+    expect(opsMonitorPageSource).toContain('通过 7.14 同步的 DTU 不允许编辑');
+    expect(opsMonitorPageSource).toContain('通过 7.14 同步的 DTU 不允许删除');
+    expect(opsMonitorPageSource).toContain('新增DTU');
+    expect(opsMonitorPageSource).toContain('编辑DTU');
+    expect(opsMonitorPageSource).toContain('删除DTU');
+  });
+
   it('formats DTU metrics for display', () => {
     expect(formatMonitorUptime(280000)).toBe('4分钟');
     expect(formatMonitorUptime(280000000)).toBe('3天 5小时 46分钟');

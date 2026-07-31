@@ -79,6 +79,8 @@
 - 标准 NMS 数据模型覆盖客户、交换机、交换机端口、电子配线架、配线架端口、DTU RS-485 节点、端口关联、终端 MAC、MAC 事件、MIB 模板和 VCT 记录。
 - DTU 控制器管理支持 `customer_id`、在线状态、心跳、RS-485 状态、机柜位置、U 位、环境读数、寄存器、状态记录和 RS-485 链路。
 - MQTT 上行消息同步写入 DTU 表、NMS 配线架表、NMS 配线架端口表、RS-485 节点表、环境读数、命令日志和告警。
+- DTU监控大屏顶部“刷新”仅向当前选中 DTU 下发 `QUERY_DTU_STATUS` 与 `QUERY_ENV_SENSOR`；旁边的“DTU发现”按当前启用的 `customer_id` 发布 `broadcast/dtu/discover`，并在发现响应窗口后自动刷新设备列表。
+- DTU监控大屏可新增、更新和删除 `CUSTOM` 自定义 DTU；迁移前记录及默认 `DTU-001` 保持可编辑。携带 7.14 `discovery_request_id` 注册同步的 `DISCOVERED` DTU 会展示只读来源，前后端均禁止更新和删除。
 - NMS 核心页支持 SNMP 全量采集、单交换机采集、关联分析、DTU 发现、DTU 配置广播、RS-485 拓扑和端口关联状态聚合。
 - 端口关联导入通过信息点编号、配线架编号、配线架端口、交换机编号和交换机端口建立静态关系。
 - 智能跳线支持连接、断开、移动、非法连接、非法断开、静态/动态链路对比、告警和待核查指令。
@@ -345,7 +347,7 @@ REST 接口：
 ### 与 MQTT 相关的 REST 管理接口
 
 - `GET/POST/PUT/DELETE /api/phase2/mqtt-configs`：维护 MQTT 客户端配置。
-- `GET/POST/PUT/DELETE /api/dtus`：维护 DTU 台账和 `customer_id`。
+- `GET/POST/PUT/DELETE /api/dtus`：维护 `CUSTOM` DTU 台账和 `customer_id`；`DISCOVERED` DTU 的 PUT/DELETE 返回 `409`。
 - `POST /api/dtus/{id}/query-status`：生成并发布 `QUERY_DTU_STATUS`。
 - `POST /api/dtus/{id}/query-env-sensor`：生成并发布 `QUERY_ENV_SENSOR`。
 - `POST /api/dtus/{id}/query-jumpers`：生成并发布 `QUERY_JUMPER_STATUS`。
@@ -425,7 +427,7 @@ REST 接口：
 - `GET /api/dtus/{id}/ota-status`
 - `POST /api/dtus/firmware/upload`
 - `POST /api/dtus/{id}/ota-upgrade`
-- `GET /api/ops-monitor/dtus`：DTU监控大屏与固件升级共用的设备身份列表，包含最近 OTA 状态和响应。
+- `GET /api/ops-monitor/dtus`：DTU监控大屏与固件升级共用的设备身份列表，包含 `record_source`、发现请求号、最近 OTA 状态和响应。
 - `POST /api/dtus/{id}/location`
 - `DELETE /api/dtus/{id}/location`
 
