@@ -141,6 +141,7 @@ README 的“已实现功能”和“MQTT 接口与协议实现”是更完整�
 - DTU 身份为 `customer_id + dtu_id`；综合运维大屏中的设备编号就是 `dtu_id`，不存在 SN 码。
 - Web/API 创建及迁移前 DTU 为 `CUSTOM`，可在监控大屏维护；带 7.14 `discovery_request_id` 的 REGISTER 将设备单向标记为 `DISCOVERED`，禁止台账更新和删除，详见 ADR-003。
 - MQTT 历史、设备状态和指标查询必须按 `customer_id + dtu_id` 隔离。
+- Backend 业务包 `com.smartpatch.panel` 默认使用 DEBUG，MQTT 主动发布和被动接收必须记录 Topic、QoS、retained/duplicate、消息大小及完整 JSON；第三方根日志保持 INFO，可通过 `BACKEND_LOG_LEVEL` 覆盖。完整 Payload 仅用于当前调试阶段，生产环境必须降为 INFO。
 - 综合运维大屏刷新下发 `QUERY_DTU_STATUS` 和 `QUERY_ENV_SENSOR`，并展示后端返回的真实命令号。
 - OTA 通过 `OTA_UPGRADE` 下发；固件必须是后端可提供的 HTTP/HTTPS 地址，禁止使用浏览器 `blob:` URL。
 - 固件升级页与 DTU监控大屏必须共同使用 `/api/ops-monitor/dtus` 中的 `customer_id + dtu_id`，不得建立另一套设备身份或前端假数据。

@@ -39,6 +39,9 @@
 - [ ] 自定义 DTU 可更新名称、IP、租户和备注，编码不可修改；删除前二次确认，成功后列表和监控数据同步刷新。
 - [ ] 携带 `discovery_request_id` 的 REGISTER 将 DTU 单向标记为 `DISCOVERED`；后续普通 REGISTER 不得恢复为 `CUSTOM`。
 - [ ] 7.14 同步 DTU 显示来源，编辑/删除按钮禁用；直接 PUT/DELETE `/api/dtus/{id}` 均返回 `409`，刷新和控制功能仍可用。
+- [ ] 默认配置下，MQTT 主动发布 DEBUG 日志包含 Topic、QoS、retained、消息大小和完整 JSON；Paho 接受后输出确认日志。
+- [ ] MQTT 被动接收 DEBUG 日志包含 Topic、QoS、retained、duplicate、消息大小和完整 JSON；处理完成后包含协议 `msgId`、类型和重复状态。
+- [ ] MQTT 未连接、发布异常和接收处理异常使用 ERROR；设置 `BACKEND_LOG_LEVEL=INFO` 后不再输出完整 MQTT Payload。
 
 ## OTA
 
