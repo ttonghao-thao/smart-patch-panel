@@ -105,6 +105,9 @@ describe('current system management requirements', () => {
   it('limits user writes to super admin and enforces first-login password change', () => {
     expect(baseConfigSource).toContain("writeRoles: ['SUPER_ADMIN']");
     expect(baseConfigSource).toContain('超级管理员 admin 设置和维护普通管理员');
+    expect(loginSource).toContain('<p>智能布线管理系统</p>');
+    expect(loginSource).not.toContain('综合布线资源管理后台');
+    expect(loginSource).not.toContain('初始密码由部署环境配置，首次登录后需要修改');
     expect(loginSource).toContain("auth.user?.passwordChangeRequired ? '/change-password' : '/screen'");
     expect(routerSource).toContain("auth.user?.passwordChangeRequired");
     expect(changePasswordSource).toContain("http.post('/auth/change-password'");

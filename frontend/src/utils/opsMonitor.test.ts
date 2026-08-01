@@ -27,6 +27,16 @@ describe('operations monitor page contract', () => {
     expect(opsMonitorPageSource).toContain("['SUPER_ADMIN', 'ADMIN', 'OPERATOR']");
   });
 
+  it('refreshes the live snapshot every five seconds and the trend every minute', () => {
+    expect(opsMonitorPageSource).toContain('const SNAPSHOT_REFRESH_INTERVAL_MS = 5000');
+    expect(opsMonitorPageSource).toContain('const TREND_REFRESH_INTERVAL_MS = 60_000');
+    expect(opsMonitorPageSource).toContain('void loadSnapshot();');
+    expect(opsMonitorPageSource).toContain('void loadTrend();');
+    expect(opsMonitorPageSource).toContain('await Promise.all([loadSnapshot(), loadTrend()])');
+    expect(opsMonitorPageSource).toContain('async function changeRange(range: MonitorRange)');
+    expect(opsMonitorPageSource).toContain('await loadTrend();');
+  });
+
   it('provides tenant-scoped DTU discovery next to refresh', () => {
     expect(opsMonitorPageSource).toContain("http.get('/system/mqtt-configs'");
     expect(opsMonitorPageSource).toContain("http.post('/mqtt/broadcast/discover', { customerId: discoverCustomerId.value })");

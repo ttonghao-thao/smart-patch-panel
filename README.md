@@ -32,6 +32,7 @@
 
 - 登录认证、JWT 鉴权、当前用户查询、首次登录强制改密。
 - 固定超级管理员为 `admin`，由其新建、编辑、启停和删除普通管理员；新建或重置密码后首次登录必须修改初始密码。
+- JWT 请求使用默认 15 秒的短时用户详情缓存，减少轮询页面的重复用户查询；用户编辑、启停、重置密码、删除和本人改密成功后立即清除对应缓存，TTL 可通过 `APP_SECURITY_USER_CACHE_TTL` 调整。
 - CORS 白名单、上传文件类型与大小限制、健康检查接口。
 - 系统配置页维护 Broker URI、MQTT 客户端 ID、用户、密码、根 Topic、选填的租户 ID 和启用状态，展示真实联通状态并提供“测试”；客户端 ID 唯一且不可编辑，密码不回传明文，编辑已有密码时显示固定掩码 `********` 且不修改会保留原值，空租户表示连接不绑定单一租户。
 - 后端启动时将 `APP_MQTT_*` 同步到默认数据库配置，门户编辑后重载运行连接；租户类型由数据库内部自动维护，不在门户展示。
@@ -81,6 +82,7 @@
 - MQTT 上行消息同步写入 DTU 表、NMS 配线架表、NMS 配线架端口表、RS-485 节点表、环境读数、命令日志和告警。
 - Backend 业务代码默认 DEBUG，MQTT 主动发布与被动接收会记录 Topic、QoS、状态、消息大小和完整 JSON，处理完成后记录协议 `msgId`、类型和重复状态；第三方框架保持 INFO。
 - DTU监控大屏顶部“刷新”仅向当前选中 DTU 下发 `QUERY_DTU_STATUS` 与 `QUERY_ENV_SENSOR`；旁边的“DTU发现”按当前启用的 `customer_id` 发布 `broadcast/dtu/discover`，并在发现响应窗口后自动刷新设备列表。
+- DTU监控大屏每 5 秒读取一次当前 DTU 最新快照，每 60 秒读取一次历史趋势；切换 DTU、切换趋势范围和主动刷新等待上报后会立即读取对应数据，自动轮询本身不向 DTU 下发命令。
 - DTU监控大屏可新增、更新和删除 `CUSTOM` 自定义 DTU；迁移前记录及默认 `DTU-001` 保持可编辑。携带 7.14 `discovery_request_id` 注册同步的 `DISCOVERED` DTU 会展示只读来源，前后端均禁止更新和删除。
 - NMS 核心页支持 SNMP 全量采集、单交换机采集、关联分析、DTU 发现、DTU 配置广播、RS-485 拓扑和端口关联状态聚合。
 - 端口关联导入通过信息点编号、配线架编号、配线架端口、交换机编号和交换机端口建立静态关系。
@@ -533,6 +535,7 @@ JWT_SECRET=replace-with-at-least-32-byte-secret
 APP_BOOTSTRAP_ADMIN_USERNAME=admin
 APP_BOOTSTRAP_ADMIN_PASSWORD=replace-with-initial-admin-password
 APP_BOOTSTRAP_ADMIN_PASSWORD_CHANGE_REQUIRED=true
+APP_SECURITY_USER_CACHE_TTL=15s
 APP_CORS_ALLOWED_ORIGINS=http://localhost:8088,http://localhost:5173,http://127.0.0.1:5173
 APP_UPLOAD_DIR=/app/uploads
 COMPOSE_PROFILES=mqtt-broker

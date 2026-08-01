@@ -36,7 +36,7 @@ async function submit() {
         <span class="brand-mark">SP</span>
         <div>
           <h1>Smart Patch Panel</h1>
-          <p>综合布线资源管理后台</p>
+          <p>智能布线管理系统</p>
         </div>
       </div>
       <el-form ref="formRef" :model="form" label-position="top" @keyup.enter="submit">
@@ -50,7 +50,6 @@ async function submit() {
           登录
         </el-button>
       </el-form>
-      <p class="login-hint">初始密码由部署环境配置，首次登录后需要修改</p>
     </section>
   </main>
 </template>

@@ -14,6 +14,7 @@ const loading = ref(false);
 const errorMessage = ref('');
 const markdown = ref('');
 const keyword = ref('');
+const contentRef = ref<HTMLElement>();
 
 const sections = computed<DocumentSection[]>(() => {
   const result: DocumentSection[] = [];
@@ -63,7 +64,13 @@ async function loadDocument() {
 
 function scrollToSection(id: string) {
   keyword.value = '';
-  requestAnimationFrame(() => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+  requestAnimationFrame(() => {
+    const container = contentRef.value;
+    const target = document.getElementById(id);
+    if (!container || !target) return;
+    const top = target.getBoundingClientRect().top - container.getBoundingClientRect().top + container.scrollTop;
+    container.scrollTo({ top, behavior: 'smooth' });
+  });
 }
 
 onMounted(loadDocument);
@@ -104,7 +111,7 @@ onMounted(loadDocument);
         </button>
       </aside>
 
-      <main class="help-document-content">
+      <main ref="contentRef" class="help-document-content">
         <section
           v-for="section in visibleSections"
           :id="section.id"
@@ -124,7 +131,18 @@ onMounted(loadDocument);
 
 <style scoped>
 .help-document-page {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
   min-width: 0;
+  min-height: 0;
+  margin-bottom: 0;
+  overflow: hidden;
+}
+
+.help-document-toolbar,
+.help-document-page > .el-alert {
+  flex: 0 0 auto;
 }
 
 .help-document-toolbar h2 {
@@ -141,18 +159,18 @@ onMounted(loadDocument);
 .help-document-layout {
   display: grid;
   grid-template-columns: 260px minmax(0, 1fr);
+  flex: 1;
   gap: 20px;
-  align-items: start;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .help-document-toc {
-  position: sticky;
-  top: 16px;
   display: flex;
   flex-direction: column;
-  max-height: calc(100vh - 120px);
+  min-height: 0;
   padding: 16px;
-  overflow: auto;
+  overflow-y: auto;
   border: 1px solid #e3e8f0;
   border-radius: 8px;
   background: #f8fafc;
@@ -184,6 +202,10 @@ onMounted(loadDocument);
 
 .help-document-content {
   min-width: 0;
+  min-height: 0;
+  padding-right: 4px;
+  overflow-y: auto;
+  scroll-behavior: smooth;
 }
 
 .protocol-section {
@@ -226,11 +248,21 @@ onMounted(loadDocument);
 @media (max-width: 980px) {
   .help-document-layout {
     grid-template-columns: 1fr;
+    flex: none;
+    overflow: visible;
   }
 
   .help-document-toc {
-    position: static;
     max-height: 280px;
+  }
+
+  .help-document-page {
+    height: auto;
+    overflow: visible;
+  }
+
+  .help-document-content {
+    overflow: visible;
   }
 
   .help-document-search {

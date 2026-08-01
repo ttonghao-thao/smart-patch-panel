@@ -8,6 +8,7 @@ import static org.mockito.Mockito.when;
 
 import com.smartpatch.panel.mapper.UserMapper;
 import com.smartpatch.panel.model.entity.User;
+import com.smartpatch.panel.security.CustomUserDetailsService;
 import com.smartpatch.panel.security.UserPrincipal;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -23,7 +24,8 @@ class UserControllerTest {
     void superAdminCreatesOrdinaryAdminWithInitialPasswordChangeRequired() {
         UserMapper userMapper = mock(UserMapper.class);
         PasswordEncoder passwordEncoder = mock(PasswordEncoder.class);
-        UserController controller = new UserController(userMapper, passwordEncoder);
+        CustomUserDetailsService userDetailsService = mock(CustomUserDetailsService.class);
+        UserController controller = new UserController(userMapper, passwordEncoder, userDetailsService);
         when(passwordEncoder.encode("123456")).thenReturn("encoded");
         User request = new User();
         request.setUsername("operator-admin");
@@ -36,12 +38,17 @@ class UserControllerTest {
         assertThat(created.getPasswordChangeRequired()).isTrue();
         assertThat(created.getActive()).isTrue();
         verify(userMapper).insert(created);
+        verify(userDetailsService).evict("operator-admin");
     }
 
     @Test
     void fixedAdminAccountCannotBeDeleted() {
         UserMapper userMapper = mock(UserMapper.class);
-        UserController controller = new UserController(userMapper, mock(PasswordEncoder.class));
+        UserController controller = new UserController(
+            userMapper,
+            mock(PasswordEncoder.class),
+            mock(CustomUserDetailsService.class)
+        );
         User admin = new User();
         admin.setId(1L);
         admin.setUsername("admin");
@@ -51,6 +58,44 @@ class UserControllerTest {
 
         assertThat(exception.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
         assertThat(exception.getReason()).isEqualTo("超级管理员账号 admin 不可删除");
+    }
+
+    @Test
+    void updatingUserEvictsPreviousAndChangedUsername() {
+        UserMapper userMapper = mock(UserMapper.class);
+        CustomUserDetailsService userDetailsService = mock(CustomUserDetailsService.class);
+        UserController controller = new UserController(userMapper, mock(PasswordEncoder.class), userDetailsService);
+        User existing = new User();
+        existing.setId(2L);
+        existing.setUsername("operator-old");
+        existing.setName("Operator");
+        existing.setRole("ADMIN");
+        existing.setActive(true);
+        when(userMapper.selectById(2L)).thenReturn(existing);
+        User request = new User();
+        request.setUsername("operator-new");
+
+        controller.update(2L, request);
+
+        verify(userMapper).updateById(existing);
+        verify(userDetailsService).evict("operator-old");
+        verify(userDetailsService).evict("operator-new");
+    }
+
+    @Test
+    void deletingUserEvictsUsername() {
+        UserMapper userMapper = mock(UserMapper.class);
+        CustomUserDetailsService userDetailsService = mock(CustomUserDetailsService.class);
+        UserController controller = new UserController(userMapper, mock(PasswordEncoder.class), userDetailsService);
+        User existing = new User();
+        existing.setId(2L);
+        existing.setUsername("operator-admin");
+        when(userMapper.selectById(2L)).thenReturn(existing);
+        when(userMapper.deleteById(2L)).thenReturn(1);
+
+        controller.delete(2L);
+
+        verify(userDetailsService).evict("operator-admin");
     }
 
     @Test

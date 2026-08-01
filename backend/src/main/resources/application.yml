@@ -40,6 +40,7 @@ mybatis-plus:
 
 app:
   security:
+    user-cache-ttl: ${APP_SECURITY_USER_CACHE_TTL:15s}
     cors:
       allowed-origins: ${APP_CORS_ALLOWED_ORIGINS:http://localhost:8088,http://localhost:5173,http://127.0.0.1:5173}
   bootstrap-admin:

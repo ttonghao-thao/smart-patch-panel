@@ -53,7 +53,10 @@ const form = reactive({
   remark: ''
 });
 let chart: echarts.ECharts | undefined;
-let timer: number | undefined;
+const SNAPSHOT_REFRESH_INTERVAL_MS = 5000;
+const TREND_REFRESH_INTERVAL_MS = 60_000;
+let snapshotTimer: number | undefined;
+let trendTimer: number | undefined;
 
 const selectedDtu = computed(() => dtus.value.find((item) => Number(item.id) === selectedDtuId.value));
 const device = computed<Record<string, any>>(() => snapshot.value.device || {});
@@ -106,21 +109,29 @@ async function loadDiscoverCustomerIds() {
   }
 }
 
-async function loadCurrentData() {
+async function loadSnapshot() {
   if (!selectedDtuId.value) {
     snapshot.value = {};
+    return;
+  }
+  const snapshotResult = await http.get(`/ops-monitor/dtus/${selectedDtuId.value}/snapshot`);
+  snapshot.value = snapshotResult.data || {};
+}
+
+async function loadTrend() {
+  if (!selectedDtuId.value) {
     trend.value = { hardware: [], environment: [] };
     renderChart();
     return;
   }
-  const [snapshotResult, trendResult] = await Promise.all([
-    http.get(`/ops-monitor/dtus/${selectedDtuId.value}/snapshot`),
-    http.get(`/ops-monitor/dtus/${selectedDtuId.value}/trend`, { params: { range: currentRange.value } })
-  ]);
-  snapshot.value = snapshotResult.data || {};
+  const trendResult = await http.get(`/ops-monitor/dtus/${selectedDtuId.value}/trend`, { params: { range: currentRange.value } });
   trend.value = trendResult.data || { hardware: [], environment: [] };
   await nextTick();
   renderChart();
+}
+
+async function loadCurrentData() {
+  await Promise.all([loadSnapshot(), loadTrend()]);
 }
 
 async function loadPage() {
@@ -267,7 +278,7 @@ async function changeDtu() {
 
 async function changeRange(range: MonitorRange) {
   currentRange.value = range;
-  await loadCurrentData();
+  await loadTrend();
 }
 
 async function refreshDtu() {
@@ -371,15 +382,21 @@ function resizeChart() {
 onMounted(async () => {
   await loadPage();
   window.addEventListener('resize', resizeChart);
-  timer = window.setInterval(() => {
-    void loadCurrentData();
-  }, 5000);
+  snapshotTimer = window.setInterval(() => {
+    void loadSnapshot();
+  }, SNAPSHOT_REFRESH_INTERVAL_MS);
+  trendTimer = window.setInterval(() => {
+    void loadTrend();
+  }, TREND_REFRESH_INTERVAL_MS);
 });
 
 onUnmounted(() => {
   window.removeEventListener('resize', resizeChart);
-  if (timer) {
-    window.clearInterval(timer);
+  if (snapshotTimer) {
+    window.clearInterval(snapshotTimer);
+  }
+  if (trendTimer) {
+    window.clearInterval(trendTimer);
   }
   chart?.dispose();
 });

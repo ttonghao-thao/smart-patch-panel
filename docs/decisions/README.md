@@ -11,3 +11,4 @@ ADR（Architecture Decision Record）记录长期有效、会影响后续实现�
 - [ADR-003：DTU 来源与可编辑性](ADR-003-dtu-record-source-and-editability.md)
 - [ADR-004：MQTT 入站可靠性与身份一致性](ADR-004-mqtt-inbound-reliability-and-identity.md)
 - [ADR-005：MQTT Gateway 永久装配且运行时只启用一条 Broker 配置](ADR-005-single-active-mqtt-runtime.md)
+- [ADR-006：认证用户详情采用短缓存并在用户写入后主动失效](ADR-006-short-lived-auth-user-cache.md)

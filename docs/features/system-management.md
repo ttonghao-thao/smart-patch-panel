@@ -6,6 +6,8 @@
 
 ## 当前功能
 
+- 登录页展示“智能布线管理系统”，不展示初始密码来源或首次改密提示；账号被标记为 `passwordChangeRequired` 时，登录后仍必须进入修改密码页面，完成改密前不能访问其他后台页面。
+- JWT 认证使用默认 15 秒的进程内用户详情缓存，同一用户名在 TTL 内不重复查询数据库；并发首次加载合并为一次查询。用户新增、编辑/启停、重置密码、删除和本人改密成功后立即清除旧用户名及当前用户名缓存，缓存过期后也会自动重新查询；`APP_SECURITY_USER_CACHE_TTL=0s` 可关闭复用。
 - 系统配置：维护 Broker URI、客户端 ID、用户、密码、根 Topic、选填的租户 ID 和启用状态，并展示 MQTT 联通状态。客户端 ID 大小写不敏感唯一且不可编辑；密码不返回明文，已配置密码在编辑时显示固定掩码 `********`，不修改直接保存会保留原密码，输入新值才执行替换。租户 ID 留空时数据库保存为 `NULL`，表示 MQTT 连接不绑定单一租户。
 - MQTT 配置编辑的空密码参数使用 PostgreSQL 显式 `varchar` 类型，留空保存不得触发参数类型推断错误，也不得清除数据库中的原密码。
 - 后端启动时将 `APP_MQTT_*` 环境变量同步到默认数据库配置并设为唯一启用配置；门户启用其他配置时自动停用原配置并触发 MQTT Gateway 重载。`mqtt://`、`mqtts://` 会分别规范化为 Paho 支持的 `tcp://`、`ssl://`。
@@ -16,7 +18,7 @@
 - 设备端口管理：为既有设备型号上传 JPG/JPEG/PNG 样张、维护端口数量、识别/编辑/删除端口坐标并保存。端口名称可通过双击图片热区或表格名称编辑。
 - 固件升级：见 [DTU 监控与固件升级](dtu-monitoring-and-ota.md)。
 - 用户管理：固定超级管理员 `admin` 维护普通管理员；新建或重置密码后首次登录强制改密。
-- 帮助文档：只读展示完整协议，发布副本为 `frontend/public/docs/mqtt-protocol.md`。
+- 帮助文档：只读展示完整协议，发布副本为 `frontend/public/docs/mqtt-protocol.md`；页面工具栏固定，左侧目录和右侧正文独立滚动，目录跳转不移动后台主工作区。
 
 ## 权限与结果
 
@@ -33,6 +35,9 @@
 
 ## 相关记录
 
+- [登录页系统名称与提示精简](../changes/2026-08-01-login-page-copy.md)
+- [认证用户短缓存与 DTU 监控分频刷新](../changes/2026-08-01-auth-cache-monitor-refresh.md)
+- [后台菜单与帮助文档独立滚动](../changes/2026-08-01-independent-navigation-help-scroll.md)
 - [MQTT 系统配置环境同步与联通测试](../changes/2026-07-29-mqtt-system-config-runtime.md)
 - [MQTT 配置编辑密码掩码](../changes/2026-07-31-mqtt-password-edit-mask.md)
 - [MQTT 配置租户 ID 改为选填](../changes/2026-07-31-mqtt-config-optional-customer-id.md)

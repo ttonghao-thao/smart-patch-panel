@@ -160,12 +160,12 @@ onUnmounted(() => alertSocket?.close());
 
 <template>
   <el-container class="admin-shell">
-    <el-aside width="236px" class="sidebar">
+    <el-aside width="236px" class="sidebar" data-scroll-region="navigation">
       <div class="brand">
         <span class="brand-mark">SP</span>
         <span>Smart Patch Panel</span>
       </div>
-      <el-menu router :default-active="route.path" class="side-menu">
+      <el-menu router :default-active="route.path" class="side-menu" data-scroll-region="navigation-menu">
         <el-menu-item-group v-for="group in menuGroups" :key="group.title" :title="group.title">
           <template v-for="item in group.items" :key="item.path">
             <el-menu-item :index="item.path">
@@ -190,7 +190,7 @@ onUnmounted(() => alertSocket?.close());
           <el-button :icon="SwitchButton" @click="logout">退出</el-button>
         </div>
       </el-header>
-      <el-main class="workspace">
+      <el-main class="workspace" data-scroll-region="workspace">
         <router-view />
       </el-main>
     </el-container>

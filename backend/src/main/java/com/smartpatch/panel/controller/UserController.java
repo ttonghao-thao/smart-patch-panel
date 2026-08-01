@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.smartpatch.panel.mapper.UserMapper;
 import com.smartpatch.panel.model.entity.User;
+import com.smartpatch.panel.security.CustomUserDetailsService;
 import jakarta.validation.Valid;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
@@ -32,6 +33,7 @@ public class UserController {
 
     private final UserMapper userMapper;
     private final PasswordEncoder passwordEncoder;
+    private final CustomUserDetailsService userDetailsService;
 
     @GetMapping
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
@@ -75,6 +77,7 @@ public class UserController {
         } catch (DataIntegrityViolationException ex) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "用户名已存在", ex);
         }
+        userDetailsService.evict(user.getUsername());
         return user;
     }
 
@@ -83,6 +86,7 @@ public class UserController {
     @PreAuthorize("hasRole('SUPER_ADMIN')")
     public User update(@PathVariable Long id, @RequestBody User request) {
         User existing = findById(id);
+        String previousUsername = existing.getUsername();
         boolean superAdmin = "admin".equalsIgnoreCase(existing.getUsername());
         if (!superAdmin && StringUtils.hasText(request.getUsername())) {
             if ("admin".equalsIgnoreCase(request.getUsername().trim())) {
@@ -112,6 +116,10 @@ public class UserController {
         } catch (DataIntegrityViolationException ex) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "用户名已存在", ex);
         }
+        userDetailsService.evict(previousUsername);
+        if (!previousUsername.equals(existing.getUsername())) {
+            userDetailsService.evict(existing.getUsername());
+        }
         return existing;
     }
 
@@ -127,6 +135,7 @@ public class UserController {
         if (deleted == 0) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found");
         }
+        userDetailsService.evict(existing.getUsername());
         return Map.of("deleted", true, "id", id);
     }
 }

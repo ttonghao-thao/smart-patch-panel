@@ -70,4 +70,20 @@ describe('second-level page layout', () => {
     expect(crudPageSource).toContain('<div v-if="!hidePageHeading">');
     expect(crudPageSource).toContain('<h2>{{ config.title }}</h2>');
   });
+
+  it('keeps desktop navigation and workspace in independent scroll containers', () => {
+    expect(adminLayoutSource).toContain('data-scroll-region="navigation"');
+    expect(adminLayoutSource).toContain('data-scroll-region="navigation-menu"');
+    expect(adminLayoutSource).toContain('data-scroll-region="workspace"');
+  });
+
+  it('keeps the help table of contents and document body independently scrollable', () => {
+    const helpSource = pageSources['../pages/HelpDocumentPage.vue'];
+    expect(helpSource).toContain('ref="contentRef" class="help-document-content"');
+    expect(helpSource).toContain("container.scrollTo({ top, behavior: 'smooth' })");
+    expect(helpSource).toContain('.help-document-page {\n  display: flex;\n  flex-direction: column;\n  height: 100%;');
+    expect(helpSource).toContain('.help-document-toc {');
+    expect(helpSource).toContain('.help-document-content {');
+    expect(helpSource).toContain('overflow-y: auto;');
+  });
 });

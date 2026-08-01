@@ -7,6 +7,7 @@ import com.smartpatch.panel.model.dto.LoginRequest;
 import com.smartpatch.panel.model.dto.LoginResponse;
 import com.smartpatch.panel.model.entity.User;
 import com.smartpatch.panel.security.JwtService;
+import com.smartpatch.panel.security.CustomUserDetailsService;
 import com.smartpatch.panel.security.UserPrincipal;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -31,6 +32,7 @@ public class AuthController {
     private final JwtService jwtService;
     private final UserMapper userMapper;
     private final PasswordEncoder passwordEncoder;
+    private final CustomUserDetailsService userDetailsService;
 
     @PostMapping("/login")
     public LoginResponse login(@Valid @RequestBody LoginRequest request) {
@@ -61,6 +63,7 @@ public class AuthController {
         user.setPassword(passwordEncoder.encode(request.getNewPassword()));
         user.setPasswordChangeRequired(false);
         userMapper.updateById(user);
+        userDetailsService.evict(user.getUsername());
         return user;
     }
 }
