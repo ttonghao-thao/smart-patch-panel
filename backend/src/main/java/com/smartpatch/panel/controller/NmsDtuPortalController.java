@@ -8,9 +8,11 @@ import com.smartpatch.panel.service.NmsCommandDispatchService;
 import com.smartpatch.panel.service.NmsTopologyService;
 import jakarta.servlet.http.HttpServletRequest;
 import java.io.IOException;
+import java.net.URI;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DuplicateKeyException;
@@ -321,12 +323,41 @@ public class NmsDtuPortalController {
     @PostMapping("/{id}/ota-upgrade")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     public Map<String, Object> otaUpgrade(@PathVariable Long id, @RequestBody Map<String, Object> body) {
+        String firmwareUrl = requiredAnyText(body, "固件下载地址不能为空", "firmwareUrl", "firmware_url");
+        URI firmwareUri;
+        try {
+            firmwareUri = URI.create(firmwareUrl);
+        } catch (IllegalArgumentException error) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "固件下载地址格式不合法", error);
+        }
+        if (!("http".equalsIgnoreCase(firmwareUri.getScheme()) || "https".equalsIgnoreCase(firmwareUri.getScheme()))
+            || !StringUtils.hasText(firmwareUri.getHost())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "固件下载地址必须使用 HTTP 或 HTTPS");
+        }
+        long fileSize = requiredAnyLong(body, "固件文件大小不能为空", "fileSize", "file_size");
+        if (fileSize <= 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "固件文件大小必须大于 0");
+        }
+        String checksumType = requiredAnyText(body, "固件校验算法不能为空", "checksumType", "checksum_type")
+            .toUpperCase(Locale.ROOT)
+            .replace("-", "");
+        if (!"MD5".equals(checksumType) && !"SHA256".equals(checksumType)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "固件校验算法仅支持 MD5 或 SHA256");
+        }
+        String checksum = requiredAnyText(body, "固件校验值不能为空", "checksum");
+        int checksumLength = "SHA256".equals(checksumType) ? 64 : 32;
+        if (checksum.length() != checksumLength || !checksum.matches("[0-9a-fA-F]+")) {
+            throw new ResponseStatusException(
+                HttpStatus.BAD_REQUEST,
+                "固件校验值必须是 " + checksumLength + " 位十六进制字符串"
+            );
+        }
         ObjectNode params = objectMapper.createObjectNode();
-        params.put("firmware_url", requiredAnyText(body, "固件下载地址不能为空", "firmwareUrl", "firmware_url"));
+        params.put("firmware_url", firmwareUrl);
         params.put("firmware_version", requiredAnyText(body, "目标固件版本不能为空", "firmwareVersion", "firmware_version"));
-        params.put("file_size", requiredAnyLong(body, "固件文件大小不能为空", "fileSize", "file_size"));
-        params.put("checksum", requiredAnyText(body, "固件校验值不能为空", "checksum"));
-        params.put("checksum_type", requiredAnyText(body, "固件校验算法不能为空", "checksumType", "checksum_type"));
+        params.put("file_size", fileSize);
+        params.put("checksum", checksum);
+        params.put("checksum_type", checksumType);
         params.put("force_upgrade", booleanValue(body, false, "forceUpgrade", "force_upgrade"));
         return commandDispatchService.dispatchDtuCommand(id, "OTA_UPGRADE", "dtu", params, "operator");
     }
@@ -339,6 +370,25 @@ public class NmsDtuPortalController {
         );
         String code = String.valueOf(dtu.get("code"));
         String customerId = String.valueOf(dtu.get("customer_id"));
+        Map<String, Object> command = first(jdbcTemplate.queryForList(
+            """
+            select command_no,
+                   mqtt_msg_id,
+                   status,
+                   payload::jsonb #>> '{params,firmware_version}' as target_firmware_version,
+                   published_at
+            from commands
+            where command_type = 'OTA_UPGRADE'
+              and target_type = 'DTU'
+              and target_id = ?
+            order by coalesce(published_at, created_at) desc, id desc
+            limit 1
+            """,
+            id
+        ));
+        Object publishedAt = command.get("published_at");
+        String commandTargetVersion = nullableString(command.get("target_firmware_version"));
+        String commandMessageId = nullableString(command.get("mqtt_msg_id"));
         Map<String, Object> status = first(jdbcTemplate.queryForList(
             """
             select payload #>> '{payload,ota_status}' as ota_status,
@@ -350,12 +400,18 @@ public class NmsDtuPortalController {
               and topic like ?
               and customer_id = ?
               and payload #>> '{payload,ota_status}' is not null
+              and (?::timestamp is null or received_at >= ?::timestamp)
+              and (?::varchar is null or payload #>> '{payload,firmware_version}' = ?::varchar)
             order by received_at desc
             limit 1
             """,
             code,
             "%/dtu/" + code + "/status",
-            customerId
+            customerId,
+            publishedAt,
+            publishedAt,
+            commandTargetVersion,
+            commandTargetVersion
         ));
         Map<String, Object> response = first(jdbcTemplate.queryForList(
             """
@@ -371,12 +427,15 @@ public class NmsDtuPortalController {
               and topic like ?
               and customer_id = ?
               and payload #>> '{payload,command}' = 'OTA_UPGRADE'
+              and (?::varchar is null or payload #>> '{payload,original_msg_id}' = ?::varchar)
             order by received_at desc
             limit 1
             """,
             code,
             "%/dtu/" + code + "/response",
-            customerId
+            customerId,
+            commandMessageId,
+            commandMessageId
         ));
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("dtuId", dtu.get("id"));
@@ -387,7 +446,10 @@ public class NmsDtuPortalController {
         result.put("heartbeatTime", dtu.get("heartbeat_time"));
         result.put("otaStatus", coalesce(status.get("ota_status"), response.get("ota_status")));
         result.put("otaProgress", numberOrNull(status.get("ota_progress")));
-        result.put("targetFirmwareVersion", coalesce(status.get("target_firmware_version"), response.get("target_firmware_version")));
+        result.put("targetFirmwareVersion", coalesce(commandTargetVersion, coalesce(status.get("target_firmware_version"), response.get("target_firmware_version"))));
+        result.put("commandNo", command.get("command_no"));
+        result.put("commandStatus", command.get("status"));
+        result.put("publishedAt", publishedAt);
         result.put("lastStatusAt", status.get("received_at"));
         result.put("lastResponse", response);
         return result;
@@ -560,6 +622,10 @@ public class NmsDtuPortalController {
 
     private Object coalesce(Object primary, Object fallback) {
         return primary == null ? fallback : primary;
+    }
+
+    private String nullableString(Object value) {
+        return value == null || String.valueOf(value).isBlank() ? null : String.valueOf(value).trim();
     }
 
     private Long numberOrNull(Object value) {

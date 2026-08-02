@@ -24,15 +24,18 @@ DTU 台账来源分为 `CUSTOM` 和 `DISCOVERED`。Web/API 主动创建及迁移
 
 ## OTA
 
-- 上传包含 `manifest.yml/.yaml` 与 `.bin` 的 ZIP，后端校验文件大小及 MD5/SHA256。
+- 页面提供 `manifest.yml` 模板下载。上传 ZIP 时仅允许一个 `manifest.yml/.yaml` 和一个 `.bin`，后端限制解压后条目大小，严格校验 `force_upgrade` 布尔值、文件大小及 MD5/SHA256 的十六进制长度和实际值。
 - `firmware_url` 必须是 DTU 可访问且在授权域名范围内的 HTTP/HTTPS 地址，不能使用浏览器 `blob:` URL。
 - 支持单台/批量 `OTA_UPGRADE`、强制升级、进度、响应、重启标识和错误码 1021~1025。
-- 接口返回已下发不代表升级成功；最终结果由 response/status 以及重启后 register 的新版本闭环确认。
+- 列表只关联最新 OTA 命令发布后的 status，并按命令号关联 response，目标版本不匹配的旧消息不得污染新任务。
+- `response.success=true` 和 `ota_status=SUCCESS` 均不直接判定最终成功；命令保持运行中，只有重启后 REGISTER 的 `firmware_version` 等于目标版本才关闭任务并显示已升级。
+- 1021~1025 分别展示已是目标版本、校验失败、下载失败、写入失败和空间不足，并提供对应检查建议；缺少错误码的 FAILED 也显示明确异常提示。
 - 固件升级页面保留状态单选筛选和搜索，不展示独立的状态汇总卡；“刷新状态”与 DTU/customer_id/版本搜索框位于同一工具栏，继续调用真实 DTU 状态查询接口。
 
 ## 相关记录
 
 - [系统配置与固件升级页面精简](../changes/2026-08-02-system-config-firmware-page-cleanup.md)
+- [OTA 协议闭环审计与 manifest 模板](../changes/2026-08-02-ota-protocol-audit.md)
 
 ## 权限
 

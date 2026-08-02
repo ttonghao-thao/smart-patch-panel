@@ -362,9 +362,9 @@ REST 接口：
 - `POST /api/dtus/{id}/query-status`：生成并发布 `QUERY_DTU_STATUS`。
 - `POST /api/dtus/{id}/query-env-sensor`：生成并发布 `QUERY_ENV_SENSOR`。
 - `POST /api/dtus/{id}/query-jumpers`：生成并发布 `QUERY_JUMPER_STATUS`。
-- `POST /api/dtus/firmware/upload`：上传 DTU 固件 ZIP，后端解析 `manifest.yml` 和 `.bin`，校验文件大小与 MD5/SHA256 checksum，并返回 DTU 可下载的 `firmware_url`。
+- `POST /api/dtus/firmware/upload`：上传 DTU 固件 ZIP；页面可下载 `manifest.yml` 模板。后端要求 ZIP 仅包含一个 `manifest.yml/.yaml` 和一个 `.bin`，限制解压后大小，校验 `force_upgrade`、文件大小及 MD5/SHA256 checksum，并返回 DTU 可下载的 `firmware_url`。
 - `POST /api/dtus/{id}/ota-upgrade`：生成并发布 `OTA_UPGRADE`，参数包含 `firmware_url`、`firmware_version`、`file_size`、`checksum`、`checksum_type` 和可选 `force_upgrade`。
-- `GET /api/dtus/{id}/ota-status`：查看 DTU 当前硬件版本、固件版本、最近 OTA 状态和命令响应。
+- `GET /api/dtus/{id}/ota-status`：查看 DTU 当前硬件版本、固件版本，以及与最新 OTA 命令号、发布时间和目标版本匹配的 status/response；`SUCCESS` 只表示固件写入完成，最终成功必须由重启后 REGISTER 上报目标版本确认。
 - `POST /api/commands/{id}/run`：发布任意已入库控制指令。
 - `POST /api/commands/{id}/cancel`：取消未完成指令。
 - `GET /api/nms-health/overview`、`/components`、`/scheduler-runs`：查看 MQTT Consumer、SNMP Worker 和关联分析健康状态。

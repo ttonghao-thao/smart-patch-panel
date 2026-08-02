@@ -143,13 +143,14 @@ class CommandMqttServiceTest {
 
     @Test
     void publishesOtaUpgradeWithRequiredMetadata() throws Exception {
+        String checksum = "A".repeat(64);
         when(jdbcTemplate.queryForMap("select * from commands where id = ?", 13L)).thenReturn(Map.of(
             "id", 13L,
             "command_no", "CMD-005",
             "command_type", "OTA_UPGRADE",
             "target_type", "DTU",
             "target_id", 3L,
-            "payload", "{\"target\":\"dtu\",\"params\":{\"firmware_url\":\"https://ota.example.com/fw.bin\",\"firmware_version\":\"v1.2.4\",\"file_size\":1048576,\"checksum\":\"A1B2C3\",\"checksum_type\":\"SHA256\",\"force_upgrade\":false}}"
+            "payload", "{\"target\":\"dtu\",\"params\":{\"firmware_url\":\"https://ota.example.com/fw.bin\",\"firmware_version\":\"v1.2.4\",\"file_size\":1048576,\"checksum\":\"%s\",\"checksum_type\":\"SHA256\",\"force_upgrade\":false}}".formatted(checksum)
         ));
         when(jdbcTemplate.queryForObject("select code from dtu_controllers where id = ?", String.class, 3L)).thenReturn("DTU_001");
 

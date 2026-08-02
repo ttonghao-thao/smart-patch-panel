@@ -8,6 +8,7 @@ import {
   Location,
   OfficeBuilding,
   Operation,
+  Refresh,
   Search,
   Tickets,
   Grid
@@ -127,7 +128,7 @@ onMounted(loadSummary);
         <el-button v-for="action in quickActions" :key="action.path" :icon="action.icon" @click="go(action.path)">
           {{ action.label }}
         </el-button>
-        <el-button @click="loadSummary">状态刷新</el-button>
+        <el-button :icon="Refresh" @click="loadSummary">状态刷新</el-button>
       </div>
     </div>
 

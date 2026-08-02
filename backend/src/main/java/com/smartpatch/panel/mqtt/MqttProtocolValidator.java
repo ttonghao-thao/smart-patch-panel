@@ -1,6 +1,7 @@
 package com.smartpatch.panel.mqtt;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import java.net.URI;
 import java.util.Set;
 import java.util.regex.Pattern;
 
@@ -39,6 +40,7 @@ final class MqttProtocolValidator {
     private static final Set<String> PORT_STATUSES = Set.of("DISCONNECTED", "CONNECTED", "ILLEGAL", "UNKNOWN");
     private static final Set<String> OTA_STATUSES = Set.of("IDLE", "DOWNLOADING", "VERIFYING", "FLASHING", "SUCCESS", "FAILED");
     private static final Set<String> CHECKSUM_TYPES = Set.of("MD5", "SHA256");
+    private static final Set<Integer> OTA_ERROR_CODES = Set.of(0, 1021, 1022, 1023, 1024, 1025);
     private static final Set<String> NETWORK_TYPES = Set.of("ethernet", "wifi", "4g", "5g");
     private static final Set<String> NETWORK_STATUSES = Set.of("online", "offline", "weak");
     private static final Set<String> RS485_STATUSES = Set.of("normal", "error", "busy");
@@ -203,11 +205,15 @@ final class MqttProtocolValidator {
 
     static void validateResponsePayload(JsonNode payload) {
         requireText(payload, "original_msg_id");
-        validateResponseCommandName(requireText(payload, "command"));
+        String command = requireText(payload, "command");
+        validateResponseCommandName(command);
         requireBoolean(payload, "success");
         requireField(payload, "result");
         requireInt(payload, "error_code");
         requireField(payload, "error_message");
+        if ("OTA_UPGRADE".equals(command)) {
+            validateOtaResponsePayload(payload);
+        }
     }
 
     static void validateCommand(String command, String target, JsonNode params) {
@@ -252,7 +258,14 @@ final class MqttProtocolValidator {
 
     private static void validateOtaUpgradeParams(JsonNode params) {
         String firmwareUrl = requireText(params, "firmware_url");
-        if (!firmwareUrl.startsWith("https://") && !firmwareUrl.startsWith("http://")) {
+        URI firmwareUri;
+        try {
+            firmwareUri = URI.create(firmwareUrl);
+        } catch (IllegalArgumentException error) {
+            throw new MqttProtocolException("Invalid MQTT firmware_url: " + firmwareUrl, error);
+        }
+        if (!("http".equalsIgnoreCase(firmwareUri.getScheme()) || "https".equalsIgnoreCase(firmwareUri.getScheme()))
+            || firmwareUri.getHost() == null || firmwareUri.getHost().isBlank()) {
             throw new MqttProtocolException("Invalid MQTT firmware_url: " + firmwareUrl);
         }
         requireText(params, "firmware_version");
@@ -260,13 +273,44 @@ final class MqttProtocolValidator {
         if (fileSize <= 0) {
             throw new MqttProtocolException("Invalid MQTT file_size: " + fileSize);
         }
-        requireText(params, "checksum");
+        String checksum = requireText(params, "checksum");
         String checksumType = requireText(params, "checksum_type");
         if (!CHECKSUM_TYPES.contains(checksumType)) {
             throw new MqttProtocolException("Invalid MQTT checksum_type: " + checksumType);
         }
+        int checksumLength = "SHA256".equals(checksumType) ? 64 : 32;
+        if (checksum.length() != checksumLength || !checksum.matches("[0-9a-fA-F]+")) {
+            throw new MqttProtocolException("Invalid MQTT checksum for " + checksumType);
+        }
         if (params.hasNonNull("force_upgrade") && !params.get("force_upgrade").isBoolean()) {
             throw new MqttProtocolException("Invalid MQTT force_upgrade");
+        }
+    }
+
+    private static void validateOtaResponsePayload(JsonNode payload) {
+        boolean success = payload.get("success").asBoolean();
+        int errorCode = payload.get("error_code").asInt();
+        if (!OTA_ERROR_CODES.contains(errorCode)) {
+            throw new MqttProtocolException("Invalid OTA error_code: " + errorCode);
+        }
+        if ((success && errorCode != 0) || (!success && errorCode == 0)) {
+            throw new MqttProtocolException("OTA success and error_code are inconsistent");
+        }
+        JsonNode result = payload.get("result");
+        if (result == null || !result.isObject()) {
+            throw new MqttProtocolException("Invalid OTA result");
+        }
+        if (result.hasNonNull("firmware_version")) {
+            requireText(result, "firmware_version");
+        }
+        if (result.hasNonNull("ota_status")) {
+            String otaStatus = requireText(result, "ota_status");
+            if (!OTA_STATUSES.contains(otaStatus)) {
+                throw new MqttProtocolException("Invalid MQTT ota_status: " + otaStatus);
+            }
+        }
+        if (result.hasNonNull("restart_required") && !result.get("restart_required").isBoolean()) {
+            throw new MqttProtocolException("Invalid MQTT restart_required");
         }
     }
 

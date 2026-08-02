@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import adminLayoutSource from '../layout/AdminLayout.vue?raw';
 import firmwareUpgradeSource from '../pages/FirmwareUpgradePage.vue?raw';
 import routerSource from '../router/index.ts?raw';
+import manifestTemplateSource from '../../public/templates/manifest.yml?raw';
 import { firmwareStats, formatFirmwareSize, otaErrorLabel, otaPhaseLabel, otaUiStatus } from './dtuFirmware';
 
 describe('dtu firmware helpers', () => {
@@ -10,7 +11,9 @@ describe('dtu firmware helpers', () => {
     expect(otaUiStatus({ firmware_version: 'v1.2.0' }, { firmwareVersion: 'v1.2.0' })).toBe('done');
     expect(otaUiStatus({ otaStatus: 'DOWNLOADING', firmware_version: 'v1.0.0' }, { firmwareVersion: 'v1.2.0' })).toBe('upgrading');
     expect(otaUiStatus({ otaStatus: 'FAILED', firmware_version: 'v1.0.0' }, { firmwareVersion: 'v1.2.0' })).toBe('failed');
-    expect(otaUiStatus({ otaStatus: 'SUCCESS', firmware_version: 'v1.0.0' }, { firmwareVersion: 'v1.2.0' })).toBe('done');
+    expect(otaUiStatus({ otaStatus: 'SUCCESS', firmware_version: 'v1.0.0' }, { firmwareVersion: 'v1.2.0' })).toBe('upgrading');
+    expect(otaUiStatus({ otaStatus: 'SUCCESS', firmware_version: 'v1.2.0' }, { firmwareVersion: 'v1.2.0' })).toBe('done');
+    expect(otaUiStatus({ firmware_version: 'v1.0.0', target_firmware_version: 'v1.2.0', ota_error_code: 1023 })).toBe('failed');
     expect(otaUiStatus({ firmware_version: 'v1.0.0', target_firmware_version: 'v1.2.0' })).toBe('pending');
   });
 
@@ -32,7 +35,8 @@ describe('dtu firmware helpers', () => {
   it('maps protocol OTA phases and error codes', () => {
     expect(otaPhaseLabel('VERIFYING')).toBe('校验中');
     expect(otaPhaseLabel('FLASHING')).toBe('写入中');
-    expect(otaErrorLabel(1022)).toBe('1022 · 固件校验失败');
+    expect(otaPhaseLabel('SUCCESS')).toContain('待重启确认');
+    expect(otaErrorLabel(1022)).toContain('固件校验失败');
     expect(otaErrorLabel('1025', 'disk full')).toContain('存储空间不足');
   });
 
@@ -49,6 +53,11 @@ describe('dtu firmware helpers', () => {
     expect(firmwareUpgradeSource).toContain("['SUPER_ADMIN', 'ADMIN']");
     expect(firmwareUpgradeSource).not.toContain('URL.createObjectURL');
     expect(firmwareUpgradeSource).not.toContain('blob:');
+    expect(firmwareUpgradeSource).toContain('href="/templates/manifest.yml"');
+    expect(firmwareUpgradeSource).toContain('download="manifest.yml"');
+    expect(manifestTemplateSource).toContain('firmware_version:');
+    expect(manifestTemplateSource).toContain('checksum_type: SHA256');
+    expect(manifestTemplateSource).toContain('force_upgrade: false');
   });
 
   it('keeps firmware status refresh beside search without redundant notices or summary cards', () => {

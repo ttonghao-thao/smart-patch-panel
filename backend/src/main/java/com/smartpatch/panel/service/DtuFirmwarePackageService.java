@@ -4,6 +4,7 @@ import com.smartpatch.panel.config.StorageProperties;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -28,6 +29,7 @@ import org.springframework.web.server.ResponseStatusException;
 public class DtuFirmwarePackageService {
 
     private static final String FIRMWARE_FOLDER = "firmware";
+    private static final long MAX_MANIFEST_BYTES = 64 * 1024;
 
     private final StorageProperties storageProperties;
 
@@ -38,6 +40,7 @@ public class DtuFirmwarePackageService {
         String firmwareVersion = required(manifest, "firmware_version");
         String checksum = required(manifest, "checksum");
         String checksumType = normalizeChecksumType(required(manifest, "checksum_type"));
+        validateChecksum(checksumType, checksum);
         boolean forceUpgrade = booleanValue(manifest.get("force_upgrade"));
         String actualChecksum = checksum(checksumType, parts.binBytes());
         if (!actualChecksum.equalsIgnoreCase(checksum)) {
@@ -87,17 +90,24 @@ public class DtuFirmwarePackageService {
                 if (entry.isDirectory()) {
                     continue;
                 }
-                String name = entry.getName().toLowerCase(Locale.ROOT);
-                if ((name.endsWith(".yml") || name.endsWith(".yaml")) && yamlText == null) {
-                    yamlText = new String(readEntry(zip), StandardCharsets.UTF_8);
-                } else if (name.endsWith(".bin") && binBytes == null) {
-                    binBytes = readEntry(zip);
+                String name = entry.getName().replace('\\', '/').toLowerCase(Locale.ROOT);
+                String baseName = name.substring(name.lastIndexOf('/') + 1);
+                if ("manifest.yml".equals(baseName) || "manifest.yaml".equals(baseName)) {
+                    if (yamlText != null) {
+                        throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "ZIP 包只能包含一个 manifest.yml/.yaml");
+                    }
+                    yamlText = new String(readEntry(zip, MAX_MANIFEST_BYTES, "manifest.yml/.yaml"), StandardCharsets.UTF_8);
+                } else if (name.endsWith(".bin")) {
+                    if (binBytes != null) {
+                        throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "ZIP 包只能包含一个 .bin 固件文件");
+                    }
+                    binBytes = readEntry(zip, storageProperties.getMaxFileSizeBytes(), ".bin 固件文件");
                 }
                 zip.closeEntry();
             }
         }
         if (!StringUtils.hasText(yamlText)) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "ZIP 包中未找到 .yml 或 .yaml 配置文件");
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "ZIP 包中未找到 manifest.yml 或 manifest.yaml");
         }
         if (binBytes == null || binBytes.length == 0) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "ZIP 包中未找到 .bin 固件文件");
@@ -105,9 +115,18 @@ public class DtuFirmwarePackageService {
         return new ZipParts(yamlText, binBytes);
     }
 
-    private byte[] readEntry(ZipInputStream zip) throws IOException {
+    private byte[] readEntry(ZipInputStream zip, long maxBytes, String label) throws IOException {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
-        zip.transferTo(out);
+        byte[] buffer = new byte[8192];
+        long total = 0;
+        int read;
+        while ((read = zip.read(buffer)) != -1) {
+            total += read;
+            if (total > maxBytes) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, label + "解压后超过大小限制");
+            }
+            out.write(buffer, 0, read);
+        }
         return out.toByteArray();
     }
 
@@ -152,6 +171,16 @@ public class DtuFirmwarePackageService {
         return value;
     }
 
+    private void validateChecksum(String checksumType, String checksum) {
+        int expectedLength = "SHA256".equals(checksumType) ? 64 : 32;
+        if (checksum.length() != expectedLength || !checksum.matches("[0-9a-fA-F]+")) {
+            throw new ResponseStatusException(
+                HttpStatus.BAD_REQUEST,
+                "checksum 必须是 " + expectedLength + " 位十六进制字符串（" + checksumType + "）"
+            );
+        }
+    }
+
     private String checksum(String checksumType, byte[] bytes) {
         try {
             String algorithm = "SHA256".equals(checksumType) ? "SHA-256" : "MD5";
@@ -163,7 +192,17 @@ public class DtuFirmwarePackageService {
     }
 
     private boolean booleanValue(String value) {
-        return value != null && ("true".equalsIgnoreCase(value.trim()) || "1".equals(value.trim()));
+        if (!StringUtils.hasText(value)) {
+            return false;
+        }
+        String normalized = value.trim();
+        if ("true".equalsIgnoreCase(normalized)) {
+            return true;
+        }
+        if ("false".equalsIgnoreCase(normalized)) {
+            return false;
+        }
+        throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "force_upgrade 只能是 true 或 false");
     }
 
     private String safeFilePart(String value) {
@@ -176,7 +215,14 @@ public class DtuFirmwarePackageService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "固件下载基准地址不能为空");
         }
         String base = value.trim();
-        if (!base.startsWith("http://") && !base.startsWith("https://")) {
+        URI uri;
+        try {
+            uri = URI.create(base);
+        } catch (IllegalArgumentException error) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "固件下载地址格式不合法", error);
+        }
+        if (!("http".equalsIgnoreCase(uri.getScheme()) || "https".equalsIgnoreCase(uri.getScheme()))
+            || !StringUtils.hasText(uri.getHost())) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "固件下载地址必须使用 http 或 https");
         }
         return base.endsWith("/") ? base.substring(0, base.length() - 1) : base;

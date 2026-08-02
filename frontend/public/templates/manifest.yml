@@ -1,0 +1,9 @@
+# DTU 固件包 manifest.yml 模板
+# 1. 将本文件与一个 .bin 固件文件放入同一个 ZIP 包。
+# 2. checksum 必须替换为该 .bin 文件的真实校验值。
+# 3. SHA256 使用 64 位十六进制；MD5 使用 32 位十六进制。
+
+firmware_version: v1.2.4
+checksum: REPLACE_WITH_FIRMWARE_SHA256
+checksum_type: SHA256
+force_upgrade: false

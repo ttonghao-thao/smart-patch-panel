@@ -46,6 +46,11 @@ class OpsMonitorControllerTest {
         assertThat(sqlCaptor.getValue()).contains("from dtu_controllers d")
             .contains("record_source")
             .contains("discovery_request_id")
+            .contains("from commands c")
+            .contains("c.command_type = 'OTA_UPGRADE'")
+            .contains("ota_command.published_at")
+            .contains("ota_command.mqtt_msg_id")
+            .contains("ota_command.target_firmware_version")
             .contains("mm.customer_id = d.customer_id")
             .contains("mm.dtu_code = d.code")
             .contains("OTA_UPGRADE");

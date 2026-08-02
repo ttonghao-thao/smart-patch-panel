@@ -58,6 +58,8 @@
 
 ## OTA
 
+- [ ] 页面可下载文件名为 `manifest.yml` 的模板，内容包含 `firmware_version`、`checksum`、`checksum_type`、`force_upgrade` 及 checksum 生成说明。
+- [ ] ZIP 缺少标准 manifest、包含多个 manifest/多个 BIN、解压后超限、非法 `force_upgrade`、checksum 位数或实际值错误时均返回明确错误，且不落盘固件。
 - [ ] 【系统配置】页面不显示 `APP_MQTT_*` 启动同步与 Gateway 单运行配置提示，配置维护和“测试”操作仍可正常使用。
 - [ ] 【固件升级】不显示“支持 .zip”标签、升级闭环说明或总设备/待升级/升级中/已升级/升级失败汇总卡。
 - [ ] “刷新状态”与“搜索 DTU / customer_id / 版本”处于同一工具栏，点击后仍调用真实 `/api/ops-monitor/dtus`，状态单选筛选和 5 秒自动刷新保持有效。
@@ -66,4 +68,6 @@
 - [ ] 无权限账号无法上传或升级。
 - [ ] 单台/批量下发显示真实命令号；“已下发”不显示为“升级完成”。
 - [ ] 正确展示 DOWNLOADING/VERIFYING/FLASHING/SUCCESS/FAILED 及 1021~1025。
-- [ ] 重启后 register 新版本与目标版本一致才确认最终成功。
+- [ ] 新 OTA 下发后只读取发布时间之后、目标版本一致的 status，并只读取 `original_msg_id` 等于最新命令号的 response；旧任务消息不得污染状态。
+- [ ] `response.success=true`、`restart_required=true` 或 `ota_status=SUCCESS` 时仍显示等待重启确认，命令不提前完成；重启后 register 新版本与目标版本一致才确认最终成功。
+- [ ] 1021~1025 分别提示无需升级、校验值、下载地址/网络、固件写入和存储空间处理建议；FAILED 缺少错误码时也不得显示为 `-`。

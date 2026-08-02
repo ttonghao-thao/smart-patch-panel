@@ -1,6 +1,7 @@
 package com.smartpatch.panel.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.smartpatch.panel.config.StorageProperties;
 import java.io.ByteArrayOutputStream;
@@ -14,6 +15,7 @@ import java.util.zip.ZipOutputStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.web.server.ResponseStatusException;
 
 class DtuFirmwarePackageServiceTest {
 
@@ -50,6 +52,25 @@ class DtuFirmwarePackageServiceTest {
         assertThat(result.relativeUrl()).startsWith("/uploads/firmware/");
         assertThat(result.firmwareUrl()).startsWith("https://nms.example.com/uploads/firmware/");
         assertThat(Files.exists(uploads.resolve(result.relativeUrl().replace("/uploads/", "")))).isTrue();
+    }
+
+    @Test
+    void rejectsInvalidForceUpgradeInsteadOfSilentlyTreatingItAsFalse() throws Exception {
+        byte[] firmware = "firmware-image".getBytes(StandardCharsets.UTF_8);
+        String yaml = """
+            firmware_version: v1.2.4
+            checksum: %s
+            checksum_type: SHA256
+            force_upgrade: maybe
+            """.formatted(checksum("SHA-256", firmware));
+        MockMultipartFile file = new MockMultipartFile("file", "dtu-fw.zip", "application/zip", zip(yaml, firmware));
+        StorageProperties properties = new StorageProperties();
+        properties.setLocalPath(uploads.toString());
+
+        assertThatThrownBy(() -> new DtuFirmwarePackageService(properties).parseAndStore(file, "https://nms.example.com"))
+            .isInstanceOfSatisfying(ResponseStatusException.class, error ->
+                assertThat(error.getReason()).contains("force_upgrade")
+            );
     }
 
     private byte[] zip(String yaml, byte[] firmware) throws Exception {

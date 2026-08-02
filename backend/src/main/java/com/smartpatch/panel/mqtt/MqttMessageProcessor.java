@@ -173,6 +173,7 @@ public class MqttMessageProcessor {
             discoveryRequestId
         );
         Long dtuId = dtuDbId(topic.customerId(), envelope.dtuId());
+        confirmOtaByRegister(dtuId, requiredText(payload, "firmware_version"));
         JsonNode panels = payload.get("panels");
         if (panels != null && panels.isArray()) {
             for (JsonNode panel : panels) {
@@ -386,6 +387,12 @@ public class MqttMessageProcessor {
     private void handleResponse(MqttTopic topic, MqttEnvelope envelope) {
         JsonNode payload = envelope.payload();
         boolean success = boolValue(payload, "success", false);
+        boolean otaUpgrade = "OTA_UPGRADE".equals(requiredText(payload, "command"));
+        boolean terminal = !success || !otaUpgrade;
+        String commandStatus = success ? (otaUpgrade ? "running" : "success") : "failed";
+        String resultMessage = success
+            ? (otaUpgrade ? "OTA response received; awaiting REGISTER firmware confirmation" : "MQTT command success")
+            : nullableText(payload, "error_message");
         jdbcTemplate.update(
             """
             update commands
@@ -398,19 +405,68 @@ public class MqttMessageProcessor {
                 updated_at = now()
             where mqtt_msg_id = ?
             """,
-            success ? "success" : "failed",
-            success,
+            commandStatus,
+            terminal,
             intValue(payload, "error_code"),
             nullableText(payload, "error_message"),
-            success ? "MQTT command success" : nullableText(payload, "error_message"),
+            resultMessage,
             requiredText(payload, "original_msg_id")
         );
         jdbcTemplate.update(
             "insert into command_logs(command_id, status, message) select id, ?, ? from commands where mqtt_msg_id = ?",
-            success ? "success" : "failed",
-            success ? "MQTT command success" : nullableText(payload, "error_message"),
+            commandStatus,
+            resultMessage,
             requiredText(payload, "original_msg_id")
         );
+    }
+
+    private void confirmOtaByRegister(Long dtuId, String firmwareVersion) {
+        var rows = jdbcTemplate.queryForList(
+            """
+            select latest.id
+            from (
+                select id,
+                       status,
+                       published_at,
+                       payload::jsonb #>> '{params,firmware_version}' as target_firmware_version
+                from commands
+                where command_type = 'OTA_UPGRADE'
+                  and target_type = 'DTU'
+                  and target_id = ?
+                order by coalesce(published_at, created_at) desc, id desc
+                limit 1
+            ) latest
+            where latest.published_at is not null
+              and latest.status <> 'failed'
+              and latest.target_firmware_version = ?
+            """,
+            dtuId,
+            firmwareVersion
+        );
+        if (rows.isEmpty()) {
+            return;
+        }
+        Long commandId = ((Number) rows.get(0).get("id")).longValue();
+        int updated = jdbcTemplate.update(
+            """
+            update commands
+            set status = 'success',
+                finished_at = now(),
+                result_message = ?,
+                updated_at = now()
+            where id = ?
+              and status <> 'success'
+            """,
+            "OTA confirmed by REGISTER firmware_version=" + firmwareVersion,
+            commandId
+        );
+        if (updated > 0) {
+            jdbcTemplate.update(
+                "insert into command_logs(command_id, status, message) values (?, 'success', ?)",
+                commandId,
+                "OTA confirmed by REGISTER firmware_version=" + firmwareVersion
+            );
+        }
     }
 
     private void upsertPanel(Long dtuId, String panelId, Integer address, Integer position, boolean online, Long lastPollTime) {

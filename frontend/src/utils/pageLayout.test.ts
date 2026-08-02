@@ -101,7 +101,7 @@ describe('second-level page layout', () => {
       expect(dashboardActions).toContain(`label: '${label}'`);
     });
     expect(dashboardToolbar).toContain('v-for="action in quickActions"');
-    expect(dashboardToolbar).toContain('@click="loadSummary">状态刷新</el-button>');
+    expect(dashboardToolbar).toContain(':icon="Refresh" @click="loadSummary">状态刷新</el-button>');
     expect(dashboardSource).not.toContain("label: '地图定位'");
     expect(dashboardSource).not.toContain('class="quick-actions"');
 

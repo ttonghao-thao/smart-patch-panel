@@ -6,6 +6,7 @@
 
 ## 索引
 
+- [2026-08-02 OTA 协议闭环审计与 manifest 模板](2026-08-02-ota-protocol-audit.md)
 - [2026-08-02 首页快捷操作与楼栋刷新布局](2026-08-02-dashboard-building-actions.md)
 - [2026-08-02 系统配置与固件升级页面精简](2026-08-02-system-config-firmware-page-cleanup.md)
 - [2026-08-02 Compose 容器与宿主机时区统一](2026-08-02-container-timezone.md)

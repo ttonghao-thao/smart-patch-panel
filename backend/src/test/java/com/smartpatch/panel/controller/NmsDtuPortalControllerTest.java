@@ -69,6 +69,7 @@ class NmsDtuPortalControllerTest {
 
     @Test
     void otaUpgradeDispatchesStandardMqttCommand() throws Exception {
+        String checksum = "A".repeat(64);
         when(commandDispatchService.dispatchDtuCommand(eq(9L), eq("OTA_UPGRADE"), eq("dtu"), any(), eq("operator")))
             .thenReturn(Map.of("commandNo", "NMS-OTA-001"));
 
@@ -76,7 +77,7 @@ class NmsDtuPortalControllerTest {
             "firmwareUrl", "https://nms.example.com/uploads/firmware/dtu-v1.2.3.bin",
             "firmwareVersion", "v1.2.3",
             "fileSize", 1024,
-            "checksum", "ABCDEF123456",
+            "checksum", checksum,
             "checksumType", "SHA256",
             "forceUpgrade", true
         ));
@@ -86,9 +87,26 @@ class NmsDtuPortalControllerTest {
         assertThat(paramsCaptor.getValue().get("firmware_url").asText()).isEqualTo("https://nms.example.com/uploads/firmware/dtu-v1.2.3.bin");
         assertThat(paramsCaptor.getValue().get("firmware_version").asText()).isEqualTo("v1.2.3");
         assertThat(paramsCaptor.getValue().get("file_size").asLong()).isEqualTo(1024L);
+        assertThat(paramsCaptor.getValue().get("checksum").asText()).isEqualTo(checksum);
         assertThat(paramsCaptor.getValue().get("checksum_type").asText()).isEqualTo("SHA256");
         assertThat(paramsCaptor.getValue().get("force_upgrade").asBoolean()).isTrue();
         assertThat(result.get("commandNo")).isEqualTo("NMS-OTA-001");
+    }
+
+    @Test
+    void rejectsInvalidOtaChecksumBeforePublishing() {
+        assertThatThrownBy(() -> controller.otaUpgrade(9L, Map.of(
+            "firmwareUrl", "https://nms.example.com/uploads/firmware/dtu-v1.2.3.bin",
+            "firmwareVersion", "v1.2.3",
+            "fileSize", 1024,
+            "checksum", "ABCDEF",
+            "checksumType", "SHA256",
+            "forceUpgrade", false
+        ))).isInstanceOfSatisfying(ResponseStatusException.class, exception -> {
+            assertThat(exception.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+            assertThat(exception.getReason()).contains("64 位");
+        });
+        verify(commandDispatchService, never()).dispatchDtuCommand(eq(9L), eq("OTA_UPGRADE"), eq("dtu"), any(), eq("operator"));
     }
 
     @Test

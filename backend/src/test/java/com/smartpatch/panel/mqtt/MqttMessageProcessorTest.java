@@ -254,6 +254,86 @@ class MqttMessageProcessorTest {
     }
 
     @Test
+    void keepsSuccessfulOtaResponseRunningUntilRegisterConfirmsVersion() {
+        String json = """
+            {
+              "msg_id":"rsp_ota_001",
+              "timestamp":1718092800000,
+              "dtu_id":"DTU_001",
+              "type":"RESPONSE",
+              "payload":{
+                "original_msg_id":"ota_001",
+                "command":"OTA_UPGRADE",
+                "success":true,
+                "result":{
+                  "firmware_version":"v1.2.4",
+                  "ota_status":"DOWNLOADING",
+                  "restart_required":false
+                },
+                "error_code":0,
+                "error_message":null
+              }
+            }
+            """;
+
+        processor.process("线架系统/CUST_001/dtu/DTU_001/response", json);
+
+        verify(jdbcTemplate).update(eq("""
+            update commands
+            set status = ?,
+                responded_at = now(),
+                finished_at = case when ? then now() else finished_at end,
+                error_code = ?,
+                error_message = ?,
+                result_message = ?,
+                updated_at = now()
+            where mqtt_msg_id = ?
+            """), eq("running"), eq(false), eq(0), eq(null),
+            eq("OTA response received; awaiting REGISTER firmware confirmation"), eq("ota_001"));
+    }
+
+    @Test
+    void confirmsLatestOtaCommandOnlyAfterRegisterReportsTargetVersion() {
+        String json = """
+            {
+              "msg_id":"reg_ota_001",
+              "timestamp":1718092800000,
+              "dtu_id":"DTU_001",
+              "type":"REGISTER",
+              "payload":{
+                "firmware_version":"v1.2.4",
+                "hardware_version":"v2.0",
+                "panel_count":0,
+                "network_type":"ethernet",
+                "signal_strength":null,
+                "uptime":1000,
+                "panels":[]
+              }
+            }
+            """;
+        when(jdbcTemplate.queryForList(contains("from commands"), eq(7L), eq("v1.2.4")))
+            .thenReturn(List.of(Map.of("id", 99L)));
+        when(jdbcTemplate.update(
+            contains("update commands"),
+            eq("OTA confirmed by REGISTER firmware_version=v1.2.4"),
+            eq(99L)
+        )).thenReturn(1);
+
+        processor.process("线架系统/CUST_001/dtu/DTU_001/register", json);
+
+        verify(jdbcTemplate).update(
+            contains("update commands"),
+            eq("OTA confirmed by REGISTER firmware_version=v1.2.4"),
+            eq(99L)
+        );
+        verify(jdbcTemplate).update(
+            "insert into command_logs(command_id, status, message) values (?, 'success', ?)",
+            99L,
+            "OTA confirmed by REGISTER firmware_version=v1.2.4"
+        );
+    }
+
+    @Test
     void storesDtuStatusMetricsForOperationsMonitor() {
         String json = """
             {

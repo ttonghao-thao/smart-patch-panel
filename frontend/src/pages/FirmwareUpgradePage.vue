@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Refresh, Search, Upload, View } from '@element-plus/icons-vue';
+import { Download, Refresh, Search, Upload, View } from '@element-plus/icons-vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import type { UploadRequestOptions } from 'element-plus';
 import { computed, onMounted, onUnmounted, ref } from 'vue';
@@ -34,6 +34,9 @@ type DtuFirmwareRow = Record<string, any> & {
   ota_restart_required?: string | boolean;
   ota_status_at?: string;
   ota_response_at?: string;
+  ota_command_no?: string;
+  ota_command_status?: string;
+  ota_published_at?: string;
 };
 
 type FirmwareViewRow = DtuFirmwareRow & {
@@ -71,10 +74,18 @@ const firmwareRows = computed<FirmwareViewRow[]>(() => dtus.value.map((row) => {
   const localTarget = localTargets.value[Number(row.id)] || '';
   let otaStatus = String(row.ota_status || '').toUpperCase();
   let otaProgress = row.ota_progress;
+  let otaErrorCode = row.ota_error_code;
+  let otaErrorMessage = row.ota_error_message;
+  let otaRestartRequired = row.ota_restart_required;
+  let otaResponseSuccess = row.ota_response_success;
 
   if (uploadedTarget && reportedTarget && uploadedTarget !== reportedTarget && ['SUCCESS', 'FAILED'].includes(otaStatus)) {
     otaStatus = 'IDLE';
     otaProgress = 0;
+    otaErrorCode = undefined;
+    otaErrorMessage = undefined;
+    otaRestartRequired = undefined;
+    otaResponseSuccess = undefined;
   }
   if (localTarget && !['SUCCESS', 'FAILED'].includes(otaStatus) && row.firmware_version !== localTarget) {
     otaStatus = ['DOWNLOADING', 'VERIFYING', 'FLASHING'].includes(otaStatus) ? otaStatus : 'DOWNLOADING';
@@ -82,14 +93,23 @@ const firmwareRows = computed<FirmwareViewRow[]>(() => dtus.value.map((row) => {
   }
 
   const targetVersion = uploadedTarget || localTarget || reportedTarget || '-';
-  const normalized = { ...row, ota_status: otaStatus, ota_progress: otaProgress, target_firmware_version: targetVersion };
+  const normalized = {
+    ...row,
+    ota_status: otaStatus,
+    ota_progress: otaProgress,
+    ota_error_code: otaErrorCode,
+    ota_error_message: otaErrorMessage,
+    ota_restart_required: otaRestartRequired,
+    ota_response_success: otaResponseSuccess,
+    target_firmware_version: targetVersion
+  };
   const uiStatus = otaUiStatus(normalized, firmwarePackage.value);
   return {
     ...normalized,
     uiStatus,
     uiProgress: progressValue(normalized, uiStatus),
     targetVersion,
-    commandNo: commandNos.value[Number(row.id)] || row.ota_original_msg_id
+    commandNo: commandNos.value[Number(row.id)] || row.ota_command_no || row.ota_original_msg_id
   };
 }));
 
@@ -370,6 +390,7 @@ onUnmounted(() => {
         </div>
       </div>
       <div class="upload-actions">
+        <el-button tag="a" href="/templates/manifest.yml" download="manifest.yml" :icon="Download">下载 manifest.yml 模板</el-button>
         <el-switch
           v-if="canOperate"
           v-model="forceUpgrade"
@@ -453,8 +474,8 @@ onUnmounted(() => {
         </el-table-column>
         <el-table-column label="最近结果" min-width="190">
           <template #default="{ row }">
-            <span :class="['ota-result', { failed: row.ota_error_code && String(row.ota_error_code) !== '0' }]">
-              {{ otaErrorLabel(row.ota_error_code, row.ota_error_message) }}
+            <span :class="['ota-result', { failed: row.uiStatus === 'failed' }]">
+              {{ otaErrorLabel(row.ota_error_code, row.ota_error_message, row.ota_status) }}
             </span>
           </template>
         </el-table-column>
@@ -503,7 +524,7 @@ onUnmounted(() => {
       <el-descriptions-item label="需要重启">{{ String(detailRow.ota_restart_required || '').toLowerCase() === 'true' ? '是' : '否' }}</el-descriptions-item>
       <el-descriptions-item label="状态时间">{{ formatDate(detailRow.ota_status_at) }}</el-descriptions-item>
       <el-descriptions-item label="响应时间">{{ formatDate(detailRow.ota_response_at) }}</el-descriptions-item>
-      <el-descriptions-item label="最近结果" :span="2">{{ otaErrorLabel(detailRow.ota_error_code, detailRow.ota_error_message) }}</el-descriptions-item>
+      <el-descriptions-item label="最近结果" :span="2">{{ otaErrorLabel(detailRow.ota_error_code, detailRow.ota_error_message, detailRow.ota_status) }}</el-descriptions-item>
     </el-descriptions>
   </el-dialog>
 </template>
