@@ -28,6 +28,11 @@ DTU 台账来源分为 `CUSTOM` 和 `DISCOVERED`。Web/API 主动创建及迁移
 - `firmware_url` 必须是 DTU 可访问且在授权域名范围内的 HTTP/HTTPS 地址，不能使用浏览器 `blob:` URL。
 - 支持单台/批量 `OTA_UPGRADE`、强制升级、进度、响应、重启标识和错误码 1021~1025。
 - 接口返回已下发不代表升级成功；最终结果由 response/status 以及重启后 register 的新版本闭环确认。
+- 固件升级页面保留状态单选筛选和搜索，不展示独立的状态汇总卡；“刷新状态”与 DTU/customer_id/版本搜索框位于同一工具栏，继续调用真实 DTU 状态查询接口。
+
+## 相关记录
+
+- [系统配置与固件升级页面精简](../changes/2026-08-02-system-config-firmware-page-cleanup.md)
 
 ## 权限
 

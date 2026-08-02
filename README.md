@@ -121,6 +121,7 @@ MQTT 是 DTU 与 NMS 的正式设备交互通道；REST 接口主要用于后台
 默认环境变量：
 
 ```bash
+APP_TIME_ZONE=Asia/Shanghai
 APP_MQTT_BROKER_URI=tcp://mosquitto:1883
 APP_MQTT_CLIENT_ID=smart-patch-panel-nms
 APP_MQTT_USERNAME=
@@ -131,6 +132,8 @@ APP_MQTT_QOS=1
 COMPOSE_PROFILES=mqtt-broker
 MQTT_PORT=1883
 ```
+
+`APP_TIME_ZONE` 统一设置 Compose 服务的 `TZ`，并显式设置 Backend JVM 的 `user.timezone`；默认 `Asia/Shanghai`。因此服务器处于中国标准时间时，容器内 `date` 和 Spring Boot 日志均按 `+08:00` 显示。容器与宿主机本来共享同一系统时钟，本配置只统一时区解释和展示，不修改系统时钟，也不改变 MQTT 协议中 Unix 毫秒时间戳的 UTC 语义。修改时必须使用 IANA 时区名称，例如 `Asia/Shanghai`。
 
 `COMPOSE_PROFILES=mqtt-broker` 时，Docker Compose 会创建并启动内置 Mosquitto；设置 `COMPOSE_PROFILES=` 后，执行普通 `docker compose up` 不会创建该 Broker 容器，适用于连接外部 Broker。该开关只控制容器实例，Backend 中的 MQTT Gateway 始终加载，连接目标只由当前唯一启用配置的 Broker URI 决定。`MQTT_PORT` 只控制内置 Mosquitto 的宿主机映射 `${MQTT_PORT}:1883`，因此内置端口 `1883` 与外部 Broker 端口（例如 `8581`）不冲突。可选依赖使用 Compose `required: false`，部署机需要 Docker Compose 2.20 或更高版本。
 
@@ -538,6 +541,7 @@ APP_BOOTSTRAP_ADMIN_PASSWORD_CHANGE_REQUIRED=true
 APP_SECURITY_USER_CACHE_TTL=15s
 APP_CORS_ALLOWED_ORIGINS=http://localhost:8088,http://localhost:5173,http://127.0.0.1:5173
 APP_UPLOAD_DIR=/app/uploads
+APP_TIME_ZONE=Asia/Shanghai
 COMPOSE_PROFILES=mqtt-broker
 APP_MQTT_BROKER_URI=tcp://mosquitto:1883
 APP_MQTT_CLIENT_ID=smart-patch-panel-nms
@@ -548,6 +552,14 @@ APP_MQTT_DEFAULT_CUSTOMER_ID=CUST_001
 APP_MQTT_QOS=1
 NGINX_HTTP_PORT=8088
 BACKEND_HTTP_PORT=8080
+```
+
+修改 `APP_TIME_ZONE` 后需要重建自有镜像以包含时区数据，并重新创建全部服务：
+
+```bash
+./scripts/build-and-redeploy.sh .env
+docker compose --env-file .env up -d --force-recreate
+docker compose --env-file .env exec backend sh -c 'date; java -XshowSettings:properties -version 2>&1 | grep user.timezone'
 ```
 
 ## 生成服务器源码部署包

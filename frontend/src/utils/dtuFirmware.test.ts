@@ -50,4 +50,18 @@ describe('dtu firmware helpers', () => {
     expect(firmwareUpgradeSource).not.toContain('URL.createObjectURL');
     expect(firmwareUpgradeSource).not.toContain('blob:');
   });
+
+  it('keeps firmware status refresh beside search without redundant notices or summary cards', () => {
+    const toolbarSource = firmwareUpgradeSource.slice(
+      firmwareUpgradeSource.indexOf('<section class="firmware-toolbar">'),
+      firmwareUpgradeSource.indexOf('<section class="firmware-table-wrapper">')
+    );
+    expect(toolbarSource).toContain('placeholder="搜索 DTU / customer_id / 版本"');
+    expect(toolbarSource).toContain('@click="loadDtus(true)">刷新状态</el-button>');
+    expect(firmwareUpgradeSource).not.toContain('支持 .zip');
+    expect(firmwareUpgradeSource).not.toContain('升级指令成功下发仅表示任务已发送');
+    expect(firmwareUpgradeSource).not.toContain('firmware-stats-grid');
+    expect(firmwareUpgradeSource).not.toContain('<small>总设备</small>');
+    expect(firmwareUpgradeSource).not.toContain('<small>升级失败</small>');
+  });
 });

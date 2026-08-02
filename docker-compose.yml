@@ -3,6 +3,7 @@ services:
     image: postgres:16-alpine
     container_name: smart-patch-postgres
     environment:
+      TZ: ${APP_TIME_ZONE:-Asia/Shanghai}
       POSTGRES_DB: ${POSTGRES_DB:-smart_patch_panel}
       POSTGRES_USER: ${POSTGRES_USER:-smart_patch}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-smart_patch}
@@ -19,6 +20,8 @@ services:
   redis:
     image: redis:7-alpine
     container_name: smart-patch-redis
+    environment:
+      TZ: ${APP_TIME_ZONE:-Asia/Shanghai}
     command: ["redis-server", "/usr/local/etc/redis/redis.conf"]
     ports:
       - "${REDIS_PORT:-6379}:6379"
@@ -35,6 +38,8 @@ services:
     image: eclipse-mosquitto:2
     container_name: smart-patch-mosquitto
     profiles: ["mqtt-broker"]
+    environment:
+      TZ: ${APP_TIME_ZONE:-Asia/Shanghai}
     ports:
       - "${MQTT_PORT:-1883}:1883"
     volumes:
@@ -53,6 +58,7 @@ services:
     container_name: smart-patch-minio
     command: server /data --console-address ":9001"
     environment:
+      TZ: ${APP_TIME_ZONE:-Asia/Shanghai}
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:?set MINIO_ROOT_USER in .env}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?set MINIO_ROOT_PASSWORD in .env}
     ports:
@@ -71,6 +77,8 @@ services:
     image: ${BACKEND_IMAGE:-smart-patch-panel-backend:latest}
     container_name: smart-patch-backend
     environment:
+      TZ: ${APP_TIME_ZONE:-Asia/Shanghai}
+      JAVA_TOOL_OPTIONS: -Duser.timezone=${APP_TIME_ZONE:-Asia/Shanghai}
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-smart_patch_panel}
       SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-smart_patch}
       SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-smart_patch}
@@ -130,6 +138,8 @@ services:
   frontend:
     image: ${FRONTEND_IMAGE:-smart-patch-panel-frontend:latest}
     container_name: smart-patch-frontend
+    environment:
+      TZ: ${APP_TIME_ZONE:-Asia/Shanghai}
     depends_on:
       backend:
         condition: service_healthy

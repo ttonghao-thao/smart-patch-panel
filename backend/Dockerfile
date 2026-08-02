@@ -10,7 +10,7 @@ FROM eclipse-temurin:17-jre-alpine
 WORKDIR /app
 ARG APP_BUILD_VERSION=local
 ENV APP_BUILD_VERSION=${APP_BUILD_VERSION}
-RUN apk add --no-cache su-exec \
+RUN apk add --no-cache su-exec tzdata \
     && addgroup -S app \
     && adduser -S app -G app
 COPY --from=build /app/target/*.jar app.jar

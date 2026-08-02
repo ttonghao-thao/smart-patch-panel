@@ -4,6 +4,7 @@
 
 - GitHub 仓库是 Mac 与 Windows 两台开发设备之间唯一的项目同步来源；Codex 对话、本地 `.env`、数据库、上传文件和运行目录不视为已同步的项目记忆。`smart-patch-panel` 是统一的本地仓库根目录，禁止再嵌套 `thao`；重新克隆时必须显式指定目标目录。
 - Windows 开发基线为 JDK 17、Maven 3 和兼容锁文件的 Node.js/npm；Docker 只用于按需基础设施或部署，不是本地编译和单元测试前置条件。
+- Docker Compose 服务统一使用 `APP_TIME_ZONE` 指定 IANA 时区，默认 `Asia/Shanghai`；Backend JVM 必须使用相同时区显示日志。该设置只影响本地时间展示，协议 `timestamp` 仍为 UTC Unix 毫秒。详见 ADR-007。
 - `docs/PROJECT_CORE.md` 是跨设备开发的核心入口；稳定约束写入该文件或 `AGENTS.md`，架构/产品决定写入本文件，完成记录和当前验证写入 `docs/TASK_BOARD.md`。
 - 项目知识按四层维护：`docs/features/` 保存当前功能，`docs/changes/` 保存每次变化，`docs/decisions/` 保存长期决定，`docs/regression/` 保存高风险回归；README、核心文档、决策摘要和任务板只承担入口或近期摘要。详见 ADR-002。
 - GitHub 是多人多终端协作的唯一共享事实源；并行工作必须使用独立分支和 Pull Request，直接修改 `main` 仅限明确串行的单终端工作。详见 ADR-001 和 `CONTRIBUTING.md`。

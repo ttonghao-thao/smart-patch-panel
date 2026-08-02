@@ -4,6 +4,11 @@
 
 【工作台】固定包含首页工作台、DTU监控大屏、综合运营大屏三个入口。旧 DTU 运维路由仅保留兼容跳转。
 
+## 首页工作台
+
+- 顶部操作栏固定提供快速查询、机柜视图、告警处理、工单管理、报表中心、运营大屏六个快捷入口，不提供地图定位入口。
+- “状态刷新”与六个快捷入口同栏，只重新加载原首页汇总和运维状态接口；其名称变化不改变刷新逻辑。
+
 ## 综合运营大屏
 
 - 页面为左右指标面板与中部程序化 Three.js 立体楼栋三栏布局。中央楼栋使用矩形基座、楼板、结构立柱、屋顶和半透明背/侧立面组成完整建筑框架，不使用抽象圆环底座。
@@ -18,10 +23,11 @@
 
 ## 主要入口
 
-前端 `OperationsScreenPage.vue`、`OperationsDigitalTwin.vue`，后端 `ScreenController`，路由 `/screen`。
+前端 `DashboardPage.vue`、`OperationsScreenPage.vue`、`OperationsDigitalTwin.vue`，后端 `DashboardController`、`ScreenController`，路由 `/dashboard`、`/screen`。
 
 ## 验收重点
 
+- 首页顶部只出现六个确认的快捷入口和“状态刷新”，快捷入口路由及刷新接口保持有效。
 - 切换楼栋后全部指标和中部模型一致更新。
 - 楼层导航状态、剖视外移、机柜状态和右侧指标必须与同一次接口结果一致。
 - 空数据、接口错误和 WebGL 不可用时仍可读。

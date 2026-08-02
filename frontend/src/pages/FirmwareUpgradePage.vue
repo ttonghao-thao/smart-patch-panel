@@ -107,15 +107,6 @@ const filteredRows = computed(() => {
   });
 });
 
-const stats = computed(() => firmwareRows.value.reduce((result, row) => {
-  result.total += 1;
-  if (row.uiStatus === 'pending') result.pending += 1;
-  if (row.uiStatus === 'upgrading') result.upgrading += 1;
-  if (row.uiStatus === 'done') result.done += 1;
-  if (row.uiStatus === 'failed') result.failed += 1;
-  return result;
-}, { total: 0, pending: 0, upgrading: 0, done: 0, failed: 0 }));
-
 const batchTargetCount = computed(() => batchTargets().length);
 
 async function loadDtus(silent = false) {
@@ -365,14 +356,6 @@ onUnmounted(() => {
 
 <template>
   <section class="page-block firmware-upgrade-page" v-loading="loading">
-    <header class="firmware-header">
-      <div aria-hidden="true"></div>
-      <div class="header-actions">
-        <el-tag type="primary" effect="light">支持 .zip</el-tag>
-        <el-button :icon="Refresh" :loading="refreshing" @click="loadDtus(true)">刷新状态</el-button>
-      </div>
-    </header>
-
     <section class="firmware-upload-section">
       <div class="upload-main">
         <el-upload v-if="canOperate" :show-file-list="false" accept=".zip" :http-request="uploadFirmware">
@@ -408,31 +391,6 @@ onUnmounted(() => {
       </div>
     </section>
 
-    <el-alert
-      type="info"
-      show-icon
-      :closable="false"
-      title="升级指令成功下发仅表示任务已发送；最终结果以 DTU response、status 进度和重启后 register 上报的新固件版本为准。"
-    />
-
-    <section class="firmware-stats-grid">
-      <button class="firmware-stat-card" :class="{ active: statusFilter === 'all' }" @click="statusFilter = 'all'">
-        <span class="stat-icon blue">DTU</span><span><small>总设备</small><strong>{{ stats.total }}</strong></span>
-      </button>
-      <button class="firmware-stat-card" :class="{ active: statusFilter === 'pending' }" @click="statusFilter = 'pending'">
-        <span class="stat-icon amber">↑</span><span><small>待升级</small><strong>{{ stats.pending }}</strong></span>
-      </button>
-      <button class="firmware-stat-card" :class="{ active: statusFilter === 'upgrading' }" @click="statusFilter = 'upgrading'">
-        <span class="stat-icon blue">…</span><span><small>升级中</small><strong>{{ stats.upgrading }}</strong></span>
-      </button>
-      <button class="firmware-stat-card" :class="{ active: statusFilter === 'done' }" @click="statusFilter = 'done'">
-        <span class="stat-icon green">✓</span><span><small>已升级</small><strong>{{ stats.done }}</strong></span>
-      </button>
-      <button class="firmware-stat-card" :class="{ active: statusFilter === 'failed' }" @click="statusFilter = 'failed'">
-        <span class="stat-icon red">!</span><span><small>升级失败</small><strong>{{ stats.failed }}</strong></span>
-      </button>
-    </section>
-
     <section class="firmware-toolbar">
       <el-radio-group v-model="statusFilter" size="small">
         <el-radio-button label="all">全部</el-radio-button>
@@ -446,6 +404,7 @@ onUnmounted(() => {
         <el-input v-model="keyword" class="firmware-search" clearable placeholder="搜索 DTU / customer_id / 版本">
           <template #prefix><el-icon><Search /></el-icon></template>
         </el-input>
+        <el-button :icon="Refresh" :loading="refreshing" @click="loadDtus(true)">刷新状态</el-button>
       </div>
     </section>
 
@@ -556,7 +515,6 @@ onUnmounted(() => {
   color: #1e293b;
 }
 
-.firmware-header,
 .firmware-upload-section,
 .firmware-toolbar,
 .firmware-table-wrapper {
@@ -566,7 +524,6 @@ onUnmounted(() => {
   box-shadow: 0 4px 24px rgba(15, 23, 42, 0.05);
 }
 
-.firmware-header,
 .firmware-upload-section,
 .firmware-toolbar {
   display: flex;
@@ -576,44 +533,14 @@ onUnmounted(() => {
   padding: 18px 22px;
 }
 
-.firmware-title,
 .upload-main,
 .upload-actions,
-.header-actions,
 .toolbar-right,
 .device-cell,
 .row-actions {
   display: flex;
   align-items: center;
   gap: 12px;
-}
-
-.firmware-title h2 {
-  margin: 0;
-  font-size: 22px;
-  color: #0f172a;
-}
-
-.firmware-title h2 small {
-  color: #64748b;
-  font-size: 14px;
-  font-weight: 500;
-}
-
-.firmware-title p {
-  margin: 5px 0 0;
-  color: #64748b;
-}
-
-.title-icon {
-  display: grid;
-  width: 46px;
-  height: 46px;
-  place-items: center;
-  border-radius: 12px;
-  background: #e8ecff;
-  color: #4f6ef7;
-  font-size: 25px;
 }
 
 .firmware-upload-section:hover {
@@ -635,61 +562,6 @@ onUnmounted(() => {
   color: #64748b;
   font-size: 12px;
 }
-
-.firmware-stats-grid {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(140px, 1fr));
-  gap: 14px;
-}
-
-.firmware-stat-card {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  padding: 16px 18px;
-  border: 1px solid transparent;
-  border-radius: 12px;
-  background: #fff;
-  box-shadow: 0 4px 18px rgba(15, 23, 42, 0.05);
-  color: inherit;
-  cursor: pointer;
-  text-align: left;
-}
-
-.firmware-stat-card:hover,
-.firmware-stat-card.active {
-  border-color: #c7d2fe;
-  box-shadow: 0 8px 24px rgba(79, 110, 247, 0.10);
-}
-
-.firmware-stat-card > span:last-child {
-  display: grid;
-  gap: 3px;
-}
-
-.firmware-stat-card small {
-  color: #64748b;
-  font-size: 13px;
-}
-
-.firmware-stat-card strong {
-  color: #0f172a;
-  font-size: 25px;
-}
-
-.stat-icon {
-  display: grid;
-  width: 42px;
-  height: 42px;
-  place-items: center;
-  border-radius: 10px;
-  font-weight: 700;
-}
-
-.stat-icon.blue { color: #2563eb; background: #dbeafe; }
-.stat-icon.amber { color: #d97706; background: #fef3c7; }
-.stat-icon.green { color: #16a34a; background: #dcfce7; }
-.stat-icon.red { color: #dc2626; background: #fee2e2; }
 
 .firmware-search {
   width: 280px;
@@ -764,11 +636,6 @@ code {
 }
 
 @media (max-width: 1180px) {
-  .firmware-stats-grid {
-    grid-template-columns: repeat(2, minmax(160px, 1fr));
-  }
-
-  .firmware-header,
   .firmware-upload-section,
   .firmware-toolbar {
     align-items: flex-start;

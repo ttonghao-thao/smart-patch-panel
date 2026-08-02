@@ -15,7 +15,8 @@ ARG APP_BUILD_VERSION=local
 ENV APP_BUILD_VERSION=${APP_BUILD_VERSION}
 COPY --from=build /app/dist /usr/share/nginx/html
 COPY nginx.conf /etc/nginx/conf.d/default.conf
-RUN find /usr/share/nginx/html -name ".DS_Store" -delete \
+RUN apk add --no-cache tzdata \
+    && find /usr/share/nginx/html -name ".DS_Store" -delete \
     && chmod -R a+rX /usr/share/nginx/html \
     && printf '{ "buildVersion": "%s" }\n' "$APP_BUILD_VERSION" > /usr/share/nginx/html/build-info.json
 EXPOSE 80

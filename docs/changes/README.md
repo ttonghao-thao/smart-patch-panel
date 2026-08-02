@@ -6,6 +6,9 @@
 
 ## 索引
 
+- [2026-08-02 首页快捷操作与楼栋刷新布局](2026-08-02-dashboard-building-actions.md)
+- [2026-08-02 系统配置与固件升级页面精简](2026-08-02-system-config-firmware-page-cleanup.md)
+- [2026-08-02 Compose 容器与宿主机时区统一](2026-08-02-container-timezone.md)
 - [2026-08-01 后台菜单与帮助文档独立滚动](2026-08-01-independent-navigation-help-scroll.md)
 - [2026-08-01 认证用户短缓存与 DTU 监控分频刷新](2026-08-01-auth-cache-monitor-refresh.md)
 - [2026-08-01 登录页系统名称与提示精简](2026-08-01-login-page-copy.md)

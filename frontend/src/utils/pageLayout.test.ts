@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import crudPageSource from '../components/CrudPage.vue?raw';
 import adminLayoutSource from '../layout/AdminLayout.vue?raw';
 import buildingWorkbenchSource from '../pages/BuildingWorkbenchPage.vue?raw';
+import dashboardSource from '../pages/DashboardPage.vue?raw';
 import infoPointManageSource from '../pages/InfoPointManagePage.vue?raw';
 import operationsScreenSource from '../pages/OperationsScreenPage.vue?raw';
 import resourcePageSource from '../pages/ResourcePage.vue?raw';
@@ -85,5 +86,30 @@ describe('second-level page layout', () => {
     expect(helpSource).toContain('.help-document-toc {');
     expect(helpSource).toContain('.help-document-content {');
     expect(helpSource).toContain('overflow-y: auto;');
+  });
+
+  it('places the six dashboard shortcuts beside status refresh and building refresh beside delete', () => {
+    const dashboardToolbar = dashboardSource.slice(
+      dashboardSource.indexOf('<div class="page-toolbar">'),
+      dashboardSource.indexOf('<div class="section-label">')
+    );
+    const dashboardActions = dashboardSource.slice(
+      dashboardSource.indexOf('const quickActions = ['),
+      dashboardSource.indexOf('];', dashboardSource.indexOf('const quickActions = ['))
+    );
+    ['快速查询', '机柜视图', '告警处理', '工单管理', '报表中心', '运营大屏'].forEach((label) => {
+      expect(dashboardActions).toContain(`label: '${label}'`);
+    });
+    expect(dashboardToolbar).toContain('v-for="action in quickActions"');
+    expect(dashboardToolbar).toContain('@click="loadSummary">状态刷新</el-button>');
+    expect(dashboardSource).not.toContain("label: '地图定位'");
+    expect(dashboardSource).not.toContain('class="quick-actions"');
+
+    const buildingActions = buildingWorkbenchSource.slice(
+      buildingWorkbenchSource.indexOf('<div class="search-actions">'),
+      buildingWorkbenchSource.indexOf('</div>\n      </section>')
+    );
+    expect(buildingActions).toContain('@click="reloadAll"');
+    expect(buildingActions).toContain('删除楼栋');
   });
 });

@@ -37,15 +37,6 @@ async function testConnection(row: Record<string, unknown>, reload: () => Promis
 </script>
 
 <template>
-  <section class="page-block system-config-intro">
-    <el-alert
-      type="info"
-      show-icon
-      :closable="false"
-      title="APP_MQTT_* 环境变量在后端启动时同步；MQTT Gateway 始终加载，同时只能启用一条运行配置。"
-    />
-  </section>
-
   <section class="system-config-steps">
     <div class="step-heading">
       <span>配置</span>
@@ -68,20 +59,6 @@ async function testConnection(row: Record<string, unknown>, reload: () => Promis
 </template>
 
 <style scoped>
-.system-config-intro {
-  display: grid;
-  gap: 12px;
-}
-
-.system-config-intro h2 {
-  margin: 0 0 6px;
-}
-
-.system-config-intro p {
-  margin: 0;
-  color: var(--el-text-color-secondary);
-}
-
 .system-config-steps {
   display: grid;
   gap: 12px;

@@ -1798,15 +1798,6 @@ onBeforeUnmount(() => {
 <template>
   <div v-loading="loading" class="building-workbench">
     <section class="page-block workbench-shell">
-      <div class="page-toolbar">
-        <div aria-hidden="true"></div>
-        <div class="toolbar-actions">
-          <el-button :icon="Refresh" :loading="loading" :disabled="actionSaving || deletingPlan" @click="reloadAll">
-            刷新
-          </el-button>
-        </div>
-      </div>
-
       <section class="search-band">
         <el-form class="search-form" inline>
           <el-form-item label="楼栋名称">
@@ -1839,6 +1830,9 @@ onBeforeUnmount(() => {
           </el-form-item>
         </el-form>
         <div class="search-actions">
+          <el-button :icon="Refresh" :loading="loading" :disabled="actionSaving || deletingPlan" @click="reloadAll">
+            刷新
+          </el-button>
           <el-button v-if="canOperate" type="primary" :icon="Plus" :disabled="actionSaving || deletingPlan" @click="openBuildingDialog">
             创建楼栋
           </el-button>

@@ -6,7 +6,6 @@ import {
   DataBoard,
   House,
   Location,
-  MapLocation,
   OfficeBuilding,
   Operation,
   Search,
@@ -80,7 +79,6 @@ const riskCards = [
 
 const quickActions = [
   { label: '快速查询', path: '/phase2/search', icon: Search },
-  { label: '地图定位', path: '/maps', icon: MapLocation },
   { label: '机柜视图', path: '/racks', icon: Operation },
   { label: '告警处理', path: '/phase2/alerts', icon: Bell },
   { label: '工单管理', path: '/phase3/work-orders', icon: Tickets },
@@ -125,7 +123,12 @@ onMounted(loadSummary);
   <section class="page-block dashboard-workbench" v-loading="loading">
     <div class="page-toolbar">
       <div aria-hidden="true"></div>
-      <el-button @click="loadSummary">刷新</el-button>
+      <div class="toolbar-actions dashboard-toolbar-actions">
+        <el-button v-for="action in quickActions" :key="action.path" :icon="action.icon" @click="go(action.path)">
+          {{ action.label }}
+        </el-button>
+        <el-button @click="loadSummary">状态刷新</el-button>
+      </div>
     </div>
 
     <div class="section-label">今日风险</div>
@@ -148,12 +151,6 @@ onMounted(loadSummary);
           <strong>{{ summary[card.key] }}</strong>
         </div>
       </button>
-    </div>
-
-    <div class="quick-actions">
-      <el-button v-for="action in quickActions" :key="action.path" :icon="action.icon" @click="go(action.path)">
-        {{ action.label }}
-      </el-button>
     </div>
 
     <div class="dashboard-split">
