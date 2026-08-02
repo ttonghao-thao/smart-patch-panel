@@ -32,7 +32,7 @@ class RackVisualizationServiceTest {
     void mapsTemplatePercentGeometryToFixedPanelCoordinates() throws Exception {
         RackVisualizationService service = new RackVisualizationService(null, null, null);
         List<Map<String, Object>> ports = new ArrayList<>();
-        ports.add(new java.util.HashMap<>(Map.of("id", 1L, "name", "P01")));
+        ports.add(new java.util.HashMap<>(Map.of("id", 1L, "port_id", 1, "port_name", "P01")));
         List<Map<String, Object>> templates = List.of(new java.util.HashMap<>(Map.of(
             "x_percent", 50.0,
             "y_percent", 25.0,
@@ -56,8 +56,8 @@ class RackVisualizationServiceTest {
     void matchesTemplateGeometryByPortNameBeforeFallingBackToOrder() throws Exception {
         RackVisualizationService service = new RackVisualizationService(null, null, null);
         List<Map<String, Object>> ports = new ArrayList<>();
-        ports.add(new java.util.HashMap<>(Map.of("id", 1L, "name", "GE2")));
-        ports.add(new java.util.HashMap<>(Map.of("id", 2L, "name", "GE1")));
+        ports.add(new java.util.HashMap<>(Map.of("id", 1L, "port_id", 2, "port_name", "GE2")));
+        ports.add(new java.util.HashMap<>(Map.of("id", 2L, "port_id", 1, "port_name", "GE1")));
         List<Map<String, Object>> templates = List.of(
             new java.util.HashMap<>(Map.of("port_name", "GE1", "x_ratio", 0.10, "y_ratio", 0.20, "width_ratio", 0.03, "height_ratio", 0.10)),
             new java.util.HashMap<>(Map.of("port_name", "GE2", "x_ratio", 0.70, "y_ratio", 0.20, "width_ratio", 0.03, "height_ratio", 0.10))
@@ -75,7 +75,7 @@ class RackVisualizationServiceTest {
     void matchesSwitchGeometryByStableModelPortIdBeforeNameOrRowOrder() throws Exception {
         RackVisualizationService service = new RackVisualizationService(null, null, null);
         List<Map<String, Object>> ports = new ArrayList<>();
-        ports.add(new java.util.HashMap<>(Map.of("id", 1L, "model_port_id", 202L, "name", "GE1")));
+        ports.add(new java.util.HashMap<>(Map.of("id", 1L, "port_id", 1, "model_port_id", 202L, "port_name", "GE1")));
         List<Map<String, Object>> templates = List.of(
             new java.util.HashMap<>(Map.of("id", 201L, "port_name", "GE1", "x_ratio", 0.10, "y_ratio", 0.20, "width_ratio", 0.03, "height_ratio", 0.10)),
             new java.util.HashMap<>(Map.of("id", 202L, "port_name", "GE2", "x_ratio", 0.70, "y_ratio", 0.20, "width_ratio", 0.03, "height_ratio", 0.10))
@@ -92,7 +92,7 @@ class RackVisualizationServiceTest {
     void publishesRackPortGeometryAsRatioFieldsForFrontend() throws Exception {
         RackVisualizationService service = new RackVisualizationService(null, null, null);
         List<Map<String, Object>> ports = new ArrayList<>();
-        ports.add(new java.util.HashMap<>(Map.of("id", 1L, "name", "GE1")));
+        ports.add(new java.util.HashMap<>(Map.of("id", 1L, "port_id", 1, "port_name", "GE1")));
         List<Map<String, Object>> templates = List.of(new java.util.HashMap<>(Map.of(
             "port_name", "GE1",
             "x_ratio", 0.25,

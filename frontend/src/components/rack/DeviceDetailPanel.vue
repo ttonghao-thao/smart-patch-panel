@@ -31,7 +31,7 @@ const portById = computed(() => {
 function linkText(link: PortLink) {
   const a = portById.value.get(String(link.port_a_id));
   const b = portById.value.get(String(link.port_b_id));
-  return `${a?.device.name || link.device_a_name || '设备'} / ${a?.port.name || link.port_a_name || link.port_a_id} → ${b?.device.name || link.device_b_name || '设备'} / ${b?.port.name || link.port_b_name || link.port_b_id}`;
+  return `${a?.device.deviceId || link.device_a_id || '设备'} / ${a?.port.portName || link.port_a_name || link.port_a_id} → ${b?.device.deviceId || link.device_b_id || '设备'} / ${b?.port.portName || link.port_b_name || link.port_b_id}`;
 }
 </script>
 
@@ -50,7 +50,7 @@ function linkText(link: PortLink) {
     <template v-else>
       <div class="detail-header">
         <div>
-          <h3>{{ selectedDevice.name }}</h3>
+          <h3>{{ selectedDevice.deviceId }}</h3>
           <p>{{ selectedDevice.type }} · U{{ selectedDevice.uStart }} - U{{ selectedDevice.uStart + selectedDevice.uHeight - 1 }}</p>
         </div>
         <slot name="device-actions"></slot>
@@ -76,8 +76,8 @@ function linkText(link: PortLink) {
       <section class="detail-section">
         <h4>{{ selectedPort ? '端口详情' : '设备详情' }}</h4>
         <el-descriptions v-if="selectedPort" :column="1" border size="small">
-          <el-descriptions-item label="端口名称">{{ selectedPort.name }}</el-descriptions-item>
-          <el-descriptions-item label="端口序号">{{ selectedPort.index }}</el-descriptions-item>
+          <el-descriptions-item label="端口名称">{{ selectedPort.portName }}</el-descriptions-item>
+          <el-descriptions-item label="端口ID">{{ selectedPort.portId }}</el-descriptions-item>
           <el-descriptions-item label="端口类型">{{ selectedPort.type }}</el-descriptions-item>
           <el-descriptions-item label="端口状态">{{ statusLabel(selectedPort.status) }}</el-descriptions-item>
           <el-descriptions-item label="资源状态">{{ selectedPort.resourceStatus || '-' }}</el-descriptions-item>
@@ -91,7 +91,7 @@ function linkText(link: PortLink) {
         <el-descriptions v-else :column="1" border size="small">
           <el-descriptions-item label="型号">{{ selectedDevice.model || '-' }}</el-descriptions-item>
           <el-descriptions-item label="IP">{{ selectedDevice.ipAddress || '-' }}</el-descriptions-item>
-          <el-descriptions-item label="设备编号">{{ selectedDevice.assetNo || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="设备ID">{{ selectedDevice.deviceId }}</el-descriptions-item>
           <el-descriptions-item label="端口数量">{{ selectedDevice.ports.length }}</el-descriptions-item>
         </el-descriptions>
       </section>
@@ -111,11 +111,11 @@ function linkText(link: PortLink) {
         </div>
       </section>
 
-      <section class="detail-section">
+      <section v-if="$slots['link-actions']" class="detail-section">
         <slot name="link-actions"></slot>
       </section>
 
-      <section class="detail-section">
+      <section v-if="$slots['planned-links']" class="detail-section">
         <slot name="planned-links"></slot>
       </section>
     </template>

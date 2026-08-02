@@ -54,7 +54,7 @@ public class StaticLinkTraceController {
         );
         var highlightedPorts = jdbcTemplate.queryForList(
             """
-                select p.*, d.name as device_name, d.rack_id
+                select p.*, d.device_id, d.rack_id
                 from static_link_nodes n
                 join ports p on p.id = n.ref_id
                 left join devices d on d.id = p.device_id
@@ -79,7 +79,7 @@ public class StaticLinkTraceController {
     public Map<String, Object> traceByInfoPoint(@RequestParam Long infoPointId) {
         try {
             Long id = jdbcTemplate.queryForObject(
-                "select id from static_links where info_point_id = ? order by id desc limit 1",
+                "select id from static_links where info_point_id = ? and status = 'ACTIVE' order by id desc limit 1",
                 Long.class,
                 infoPointId
             );

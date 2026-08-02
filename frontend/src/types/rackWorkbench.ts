@@ -18,7 +18,7 @@ export type LinkMode = 'none' | 'selectedPort' | 'selectedDevice' | 'all';
 export interface RackDevice {
   id: string;
   sourceId?: number;
-  name: string;
+  deviceId: string;
   model?: string;
   frontImageUrl?: string;
   originalWidth: number;
@@ -28,15 +28,14 @@ export interface RackDevice {
   uHeight: number;
   status?: string;
   ipAddress?: string;
-  assetNo?: string;
   ports: DevicePort[];
 }
 
 export interface DevicePort {
   id: string;
   sourceId?: number;
-  name: string;
-  index: number;
+  portId: number;
+  portName: string;
   type: PortType;
   status: PortStatus;
   x: number;

@@ -6,6 +6,10 @@
 
 ## 索引
 
+- [2026-08-03 设备与端口身份统一及链路规划闭环](2026-08-03-rack-link-planning-and-identity.md)
+- [2026-08-02 机柜设备详情编辑按钮修复](2026-08-02-rack-device-edit-button.md)
+- [2026-08-02 移除默认核心机柜种子数据](2026-08-02-remove-default-rack-seed.md)
+- [2026-08-02 楼层地图标记与图例图标统一](2026-08-02-floor-marker-legend-icons.md)
 - [2026-08-02 设备型号、上架实例与机柜端口对齐](2026-08-02-device-model-rack-instance-port-alignment.md)
 - [2026-08-02 OTA 协议闭环审计与 manifest 模板](2026-08-02-ota-protocol-audit.md)
 - [2026-08-02 首页快捷操作与楼栋刷新布局](2026-08-02-dashboard-building-actions.md)

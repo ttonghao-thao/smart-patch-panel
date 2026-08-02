@@ -21,7 +21,7 @@ export const baseResourceConfigs: ResourceConfigMap = {
   systemDevices: {
       title: '设备型号管理',
       apiPath: '/phase2/device-models',
-      description: '维护交换机、配线架及 DTU 的型号、类型、端口数量、样张和 U 高度；设备名称属于上架后的设备实例',
+      description: '维护交换机、配线架及 DTU 的型号、类型、端口数量、样张和 U 高度；设备实例统一使用设备ID',
       columns: [
         { prop: 'model_code', label: '设备型号' },
         { prop: 'device_category', label: '设备类型', options: [
@@ -197,10 +197,9 @@ export const baseResourceConfigs: ResourceConfigMap = {
       columns: [
         { prop: 'id', label: 'ID', width: 80 },
         { prop: 'rackId', label: '机柜 ID' },
-        { prop: 'name', label: '设备名称' },
+        { prop: 'deviceId', label: '设备ID' },
         { prop: 'deviceType', label: '类型' },
         { prop: 'modelId', label: '设备型号 ID' },
-        { prop: 'assetNo', label: '设备编号' },
         { prop: 'ipAddress', label: 'IP' },
         { prop: 'startU', label: '起始 U' },
         { prop: 'uHeight', label: '高度 U' },
@@ -214,8 +213,7 @@ export const baseResourceConfigs: ResourceConfigMap = {
           optionsApiPath: '/racks',
           optionLabelFields: ['code', 'name']
         },
-        { prop: 'name', label: '设备名称', required: true },
-        { prop: 'assetNo', label: '设备编号', required: true },
+        { prop: 'deviceId', label: '设备ID', required: true },
         { prop: 'deviceType', label: '设备类型' },
         { prop: 'vendor', label: '厂商' },
         { prop: 'model', label: '型号' },
@@ -243,7 +241,8 @@ export const baseResourceConfigs: ResourceConfigMap = {
       columns: [
         { prop: 'id', label: 'ID', width: 80 },
         { prop: 'deviceId', label: '设备 ID' },
-        { prop: 'name', label: '端口名称' },
+        { prop: 'portId', label: '端口ID' },
+        { prop: 'portName', label: '端口名称' },
         { prop: 'portType', label: '端口类型' },
         { prop: 'speed', label: '速率' },
         { prop: 'status', label: '状态' }
@@ -254,9 +253,10 @@ export const baseResourceConfigs: ResourceConfigMap = {
           label: '所属设备',
           type: 'select',
           optionsApiPath: '/devices',
-          optionLabelFields: ['name', 'ipAddress']
+          optionLabelFields: ['deviceId', 'ipAddress']
         },
-        { prop: 'name', label: '端口名称', required: true },
+        { prop: 'portId', label: '端口ID', type: 'number', required: true, min: 1 },
+        { prop: 'portName', label: '端口名称', required: true },
         { prop: 'portType', label: '端口类型' },
         { prop: 'speed', label: '速率' },
         { prop: 'status', label: '状态', type: 'select', options: statusOptions },

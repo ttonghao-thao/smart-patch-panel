@@ -42,7 +42,7 @@ function portRect(port: DevicePort) {
       :viewBox="viewBox"
       :preserveAspectRatio="preserveAspectRatio"
       role="img"
-      :aria-label="device.name"
+      :aria-label="device.deviceId"
     >
       <image
         v-if="device.frontImageUrl"
@@ -55,7 +55,7 @@ function portRect(port: DevicePort) {
       />
       <foreignObject v-else x="0" y="0" :width="panelWidth" :height="panelHeight">
         <div class="device-template-panel__fallback">
-          <strong>{{ device.name }}</strong>
+          <strong>{{ device.deviceId }}</strong>
           <span>{{ device.type }}</span>
         </div>
       </foreignObject>
@@ -81,7 +81,7 @@ function portRect(port: DevicePort) {
           :y="portRect(port).y + portRect(port).height / 2 + 5"
           text-anchor="middle"
         >
-          {{ port.index }}
+          {{ port.portId }}
         </text>
         <title>{{ portTooltip(port) }}</title>
       </g>

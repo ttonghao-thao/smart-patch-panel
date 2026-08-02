@@ -131,13 +131,14 @@ public class DynamicLinkController {
         Long sourceId = ((Number) dynamicLink.get("source_id")).longValue();
         Long targetId = dynamicLink.get("target_id") == null ? null : ((Number) dynamicLink.get("target_id")).longValue();
         String targetLabel = Objects.toString(dynamicLink.get("target_label"), "");
-        var candidates = jdbcTemplate.queryForList("select id from static_links where info_point_id = ? order by id desc", sourceId);
+        var candidates = jdbcTemplate.queryForList("select id from static_links where info_point_id = ? and status = 'ACTIVE' order by id desc", sourceId);
         var matches = jdbcTemplate.queryForList(
             """
                 select sl.id
                 from static_links sl
                 left join static_link_nodes node on node.static_link_id = sl.id and node.node_type = 'SWITCH_PORT'
                 where sl.info_point_id = ?
+                  and sl.status = 'ACTIVE'
                   and (node.ref_id = ? or lower(coalesce(sl.end_label, '')) = lower(?) or lower(coalesce(node.label, '')) = lower(?))
                 order by sl.id desc
                 limit 1

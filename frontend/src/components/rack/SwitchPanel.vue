@@ -58,7 +58,7 @@ const renderedPorts = computed(() => {
     <rect x="4" y="4" :width="width - 8" :height="height - 8" rx="10" class="panel-body" />
     <rect x="18" y="18" width="110" :height="height - 36" rx="8" class="panel-brand" />
     <text x="34" :y="mode === 'detail' ? 58 : 46" class="panel-brand-text">SWITCH</text>
-    <text v-if="mode === 'detail'" x="34" y="88" class="panel-sub-text">{{ device.model || device.name }}</text>
+    <text v-if="mode === 'detail'" x="34" y="88" class="panel-sub-text">{{ device.model || device.deviceId }}</text>
 
     <g
       v-for="item in renderedPorts"
@@ -78,7 +78,7 @@ const renderedPorts = computed(() => {
         :stroke-width="selectedPortId === item.port.id ? 4 : 1.6"
       />
       <text v-if="showLabels" :x="item.x + item.width / 2" :y="item.y - 8" class="port-label" text-anchor="middle">
-        {{ item.port.name }}
+        {{ item.port.portName }}
       </text>
       <title>{{ portTooltip(item.port) }}</title>
     </g>

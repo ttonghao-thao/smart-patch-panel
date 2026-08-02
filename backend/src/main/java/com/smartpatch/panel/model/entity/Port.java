@@ -12,8 +12,12 @@ public class Port extends BaseEntity {
 
     private Long deviceId;
 
+    private Integer portId;
+
     @NotBlank
-    private String name;
+    private String portName;
+
+    private Long modelPortId;
 
     private String portType;
 

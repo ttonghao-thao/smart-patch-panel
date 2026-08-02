@@ -61,6 +61,7 @@ class DevicePlacementServiceTest {
         JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
         DevicePlacementService placementService = new DevicePlacementService(jdbcTemplate);
         Device device = new Device();
+        device.setDeviceId("SW-001");
         device.setRackId(9L);
         device.setModelId(3L);
         device.setStartU(12);
@@ -93,6 +94,7 @@ class DevicePlacementServiceTest {
         JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
         DevicePlacementService placementService = new DevicePlacementService(jdbcTemplate);
         Device device = new Device();
+        device.setDeviceId("PP-001");
         device.setRackId(9L);
         device.setModelId(3L);
         device.setStartU(41);
@@ -117,6 +119,7 @@ class DevicePlacementServiceTest {
         JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
         DevicePlacementService placementService = new DevicePlacementService(jdbcTemplate);
         Device device = new Device();
+        device.setDeviceId("DTU-001");
         device.setRackId(9L);
         device.setModelId(3L);
         device.setStartU(10);
@@ -149,6 +152,7 @@ class DevicePlacementServiceTest {
         JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
         DevicePlacementService placementService = new DevicePlacementService(jdbcTemplate);
         Device device = new Device();
+        device.setDeviceId("SW-OUTSIDE");
         device.setRackId(9L);
         device.setModelId(3L);
         when(jdbcTemplate.queryForObject(contains("join rooms"), eq(Long.class), eq(9L))).thenReturn(0L);
@@ -163,6 +167,7 @@ class DevicePlacementServiceTest {
         JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
         DevicePlacementService placementService = new DevicePlacementService(jdbcTemplate);
         Device device = new Device();
+        device.setDeviceId("OTHER-001");
         device.setRackId(9L);
         device.setModelId(3L);
         when(jdbcTemplate.queryForObject(contains("join rooms"), eq(Long.class), eq(9L))).thenReturn(1L);
@@ -179,10 +184,9 @@ class DevicePlacementServiceTest {
         JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
         DevicePlacementService placementService = new DevicePlacementService(jdbcTemplate);
         Device device = new Device();
+        device.setDeviceId(" PP-001 ");
         device.setRackId(9L);
         device.setModelId(3L);
-        device.setName(" 配线架一 ");
-        device.setAssetNo(" PP-001 ");
         device.setIpAddress("192.168.1.20");
         device.setSnmpVersion("v2c");
         device.setSnmpCommunity("public");
@@ -199,8 +203,7 @@ class DevicePlacementServiceTest {
 
         placementService.validate(device, null);
 
-        assertEquals("配线架一", device.getName());
-        assertEquals("PP-001", device.getAssetNo());
+        assertEquals("PP-001", device.getDeviceId());
         assertEquals("PP-24", device.getModel());
         assertEquals(null, device.getIpAddress());
         assertEquals(null, device.getSnmpVersion());
@@ -212,6 +215,7 @@ class DevicePlacementServiceTest {
         JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
         DevicePlacementService placementService = new DevicePlacementService(jdbcTemplate);
         Device device = new Device();
+        device.setDeviceId("SW-REQUIRES-SNMP");
         device.setRackId(9L);
         device.setModelId(3L);
         device.setStartU(1);

@@ -122,7 +122,7 @@ export const nmsResourceConfigs: ResourceConfigMap = {
       { prop: 'panel_uid', label: '线架 UID' },
       { prop: 'dtu_id', label: 'DTU', type: 'select', optionsApiPath: '/phase2/dtus', optionLabelFields: ['code', 'name'] },
       { prop: 'rack_id', label: '机柜', type: 'select', optionsApiPath: '/racks', optionLabelFields: ['code', 'name'] },
-      { prop: 'device_id', label: '设备', type: 'select', optionsApiPath: '/devices', optionLabelFields: ['name', 'ip_address'] },
+      { prop: 'device_id', label: '设备', type: 'select', optionsApiPath: '/devices', optionLabelFields: ['device_id', 'ip_address'] },
       { prop: 'port_count', label: '端口数', type: 'number', min: 1 },
       { prop: 'u_position', label: 'U 位', type: 'number', min: 1 },
       { prop: 'modbus_address', label: 'RS-485 地址', type: 'number', min: 1 },

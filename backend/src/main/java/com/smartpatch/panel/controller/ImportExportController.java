@@ -255,10 +255,10 @@ public class ImportExportController {
             }
             case "devices" -> jdbcTemplate.update(
                 """
-                    insert into devices(name, rack_id, device_type, vendor, model, ip_address, start_u, u_height, status)
+                    insert into devices(device_id, rack_id, device_type, vendor, model, ip_address, start_u, u_height, status)
                     values (?, nullif(?, '')::bigint, ?, ?, ?, ?, coalesce(nullif(?, '')::int, 1), coalesce(nullif(?, '')::int, 1), coalesce(nullif(?, ''), 'ACTIVE'))
                     """,
-                row.get("name"),
+                row.get("device_id"),
                 row.get("rack_id"),
                 row.get("device_type"),
                 row.get("vendor"),

@@ -231,7 +231,7 @@ function clickPort(port: RackPort) {
             :class="{ 'is-selected': selectedPortId === port.id }"
             @click.stop="clickPort(port)"
           >
-            <title>{{ detail.device.deviceAlias || detail.device.name }} · {{ port.name }}</title>
+            <title>{{ detail.device.deviceId }} · {{ port.port_name }}</title>
           </rect>
         </g>
       </svg>

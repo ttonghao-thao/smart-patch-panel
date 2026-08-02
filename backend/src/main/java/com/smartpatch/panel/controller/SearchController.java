@@ -42,7 +42,7 @@ public class SearchController {
             like
         ));
         results.addAll(jdbcTemplate.queryForList(
-            "select 'DEVICE' as type, id, ip_address as code, name as label, null as floor_id, null as x_percent, null as y_percent from devices where name ilike ? or coalesce(ip_address, '') ilike ? or coalesce(model, '') ilike ? limit 20",
+            "select 'DEVICE' as type, id, device_id as code, device_id as label, null as floor_id, null as x_percent, null as y_percent from devices where device_id ilike ? or coalesce(ip_address, '') ilike ? or coalesce(model, '') ilike ? limit 20",
             like,
             like,
             like

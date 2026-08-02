@@ -9,7 +9,7 @@ import { resourceConfigs } from './resourceConfigs';
 
 const loading = ref(false);
 const route = useRoute();
-const form = reactive({ qrCode: 'RACK-001', exceptionId: 1 });
+const form = reactive({ qrCode: '', exceptionId: 1 });
 const lookupResult = ref<Record<string, unknown>>();
 
 async function lookupQr() {
@@ -49,7 +49,9 @@ onMounted(() => {
     <el-descriptions v-if="lookupResult" :column="3" border>
       <el-descriptions-item label="类型">{{ lookupResult.type }}</el-descriptions-item>
       <el-descriptions-item label="编号">{{ lookupResult.code }}</el-descriptions-item>
-      <el-descriptions-item label="名称">{{ lookupResult.name }}</el-descriptions-item>
+      <el-descriptions-item :label="lookupResult.type === 'DEVICE' ? '设备ID' : '名称'">
+        {{ lookupResult.type === 'DEVICE' ? lookupResult.deviceId : lookupResult.name }}
+      </el-descriptions-item>
     </el-descriptions>
   </section>
 

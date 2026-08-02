@@ -15,13 +15,6 @@ public class Device extends BaseEntity {
 
     private Long rackId;
 
-    @NotBlank
-    @Size(max = 32)
-    private String name;
-
-    @TableField(updateStrategy = FieldStrategy.ALWAYS)
-    private String deviceAlias;
-
     private String deviceType;
 
     private String vendor;
@@ -34,7 +27,7 @@ public class Device extends BaseEntity {
 
     @NotBlank
     @Size(max = 32)
-    private String assetNo;
+    private String deviceId;
 
     @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String ipAddress;

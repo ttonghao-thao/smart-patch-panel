@@ -25,13 +25,11 @@ export interface RackRecord {
 export interface RackDevice {
   id: number;
   rackId?: number;
-  name: string;
-  deviceAlias?: string;
+  deviceId: string;
   deviceType?: string;
   vendor?: string;
   model?: string;
   modelId?: number;
-  assetNo?: string;
   ipAddress?: string;
   snmpVersion?: string;
   snmpCommunity?: string;
@@ -44,7 +42,8 @@ export interface RackDevice {
 export interface RackPort {
   id: number;
   device_id?: number;
-  name: string;
+  port_id: number;
+  port_name: string;
   port_type?: string;
   speed?: string;
   status?: string;
@@ -107,8 +106,24 @@ export interface PortLink {
   port_b_id: number;
   port_a_name?: string;
   port_b_name?: string;
-  device_a_name?: string;
-  device_b_name?: string;
+  device_a_id?: string;
+  device_b_id?: string;
+  switch_device_id?: string;
+  switch_start_u?: number;
+  switch_u_height?: number;
+  switch_port_id?: number;
+  switch_port_name?: string;
+  panel_device_id?: string;
+  panel_start_u?: number;
+  panel_u_height?: number;
+  panel_port_id?: number;
+  panel_port_name?: string;
+  info_point_id?: number;
+  info_point_code?: string;
+  info_point_building_name?: string;
+  info_point_floor_name?: string;
+  info_point_room_name?: string;
+  source?: 'MANUAL' | 'STATIC';
   link_label?: string;
   detected_by?: string;
   confidence?: number;

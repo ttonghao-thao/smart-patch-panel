@@ -27,19 +27,25 @@ public class RackVisualizationService {
     public Map<String, Object> visualization(Long rackId) {
         Map<String, Object> rack = jdbcTemplate.queryForMap(
             """
-                select id, room_id as "roomId", code, name, capacity_u as "capacityU",
-                       status, rack_side as "rackSide", display_order as "displayOrder",
-                       width_mm as "widthMm", depth_mm as "depthMm", height_mm as "heightMm", remark
-                from racks
-                where id = ?
+                select rack.id, rack.room_id as "roomId", room.name as "roomName",
+                       floor.id as "floorId", floor.name as "floorName",
+                       building.id as "buildingId", building.name as "buildingName",
+                       rack.code, rack.name, rack.capacity_u as "capacityU",
+                       rack.status, rack.rack_side as "rackSide", rack.display_order as "displayOrder",
+                       rack.width_mm as "widthMm", rack.depth_mm as "depthMm", rack.height_mm as "heightMm", rack.remark
+                from racks rack
+                left join rooms room on room.id = rack.room_id
+                left join floors floor on floor.id = room.floor_id
+                left join buildings building on building.id = floor.building_id
+                where rack.id = ?
                 """,
             rackId
         );
         List<Map<String, Object>> devices = jdbcTemplate.queryForList(
             """
-                select d.id, d.rack_id as "rackId", d.name, d.device_alias as "deviceAlias",
+                select d.id, d.rack_id as "rackId", d.device_id as "deviceId",
                        d.device_type as "deviceType", d.vendor, d.model, d.model_id as "modelId",
-                       d.asset_no as "assetNo", d.ip_address as "ipAddress",
+                       d.ip_address as "ipAddress",
                        d.snmp_version as "snmpVersion", d.snmp_community as "snmpCommunity",
                        d.start_u as "startU", coalesce(dm.u_height, d.u_height) as "uHeight", d.depth_mm as "depthMm", d.status
                 from devices d
@@ -58,9 +64,12 @@ public class RackVisualizationService {
                 """
                     select p.*,
                            exists (
-                             select 1 from static_link_nodes n
-                             where n.node_type in ('SWITCH_PORT', 'IDF_PATCH_PORT', 'SWITCH_PATCH_PORT')
+                             select 1
+                             from static_link_nodes n
+                             join static_links static_link on static_link.id = n.static_link_id
+                              where n.node_type in ('SWITCH_PORT', 'PATCH_PANEL_PORT', 'IDF_PATCH_PORT', 'SWITCH_PATCH_PORT')
                                and n.ref_id = p.id
+                               and static_link.status = 'ACTIVE'
                            ) as in_static_link,
                            exists (
                              select 1 from dynamic_links dl
@@ -250,7 +259,7 @@ public class RackVisualizationService {
         if (byId != null && !usedTemplates.contains(byId)) {
             return byId;
         }
-        Map<String, Object> byName = templatesByName.get(normalizeName(port.get("name")));
+        Map<String, Object> byName = templatesByName.get(normalizeName(port.get("port_name")));
         if (byName != null && !usedTemplates.contains(byName)) {
             return byName;
         }

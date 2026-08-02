@@ -7,7 +7,9 @@ import deviceTemplatePanelSource from '../components/rack/DeviceTemplatePanel.vu
 import linkOverlaySource from '../components/rack/LinkOverlay.vue?raw';
 import devicePortImageSource from '../components/DevicePortImage.vue?raw';
 import deviceTemplatePageSource from '../pages/DeviceTemplatePage.vue?raw';
+import inspectionPageSource from '../pages/InspectionPage.vue?raw';
 import rackPageSource from '../pages/RackPage.vue?raw';
+import rackLinkPlanningPanelSource from '../components/rack/RackLinkPlanningPanel.vue?raw';
 import appCssSource from '../styles/app.css?raw';
 import {
   DEFAULT_UNIT_HEIGHT,
@@ -22,22 +24,22 @@ import {
 const snapshot: RackVisualizationSnapshot = {
   rack: { id: 1, code: 'RACK-001', name: '核心机柜', capacityU: 42 },
   devices: [
-    { id: 10, name: '交换机', deviceType: 'SWITCH', startU: 38, uHeight: 2 },
-    { id: 20, name: '配线架', deviceType: 'ELECTRONIC_PATCH_PANEL', startU: 35, uHeight: 1 }
+    { id: 10, deviceId: 'SW-001', deviceType: 'SWITCH', startU: 38, uHeight: 2 },
+    { id: 20, deviceId: 'PANEL-001', deviceType: 'ELECTRONIC_PATCH_PANEL', startU: 35, uHeight: 1 }
   ],
   deviceDetails: [
     {
-      device: { id: 10, name: '交换机', deviceType: 'SWITCH', startU: 38, uHeight: 2 },
+      device: { id: 10, deviceId: 'SW-001', deviceType: 'SWITCH', startU: 38, uHeight: 2 },
       ports: [
-        { id: 101, device_id: 10, name: 'GE1', port_type: 'RJ45', link_state: 'CORRECT' },
-        { id: 102, device_id: 10, name: 'GE2', port_type: 'RJ45', link_state: 'ERROR' }
+        { id: 101, device_id: 10, port_id: 1, port_name: 'GE1', port_type: 'RJ45', link_state: 'CORRECT' },
+        { id: 102, device_id: 10, port_id: 2, port_name: 'GE2', port_type: 'RJ45', link_state: 'ERROR' }
       ],
       modelPorts: []
     },
     {
-      device: { id: 20, name: '配线架', deviceType: 'ELECTRONIC_PATCH_PANEL', startU: 35, uHeight: 1 },
+      device: { id: 20, deviceId: 'PANEL-001', deviceType: 'ELECTRONIC_PATCH_PANEL', startU: 35, uHeight: 1 },
       ports: [
-        { id: 201, device_id: 20, name: 'P1', port_type: 'RJ45', link_state: 'IDLE' }
+        { id: 201, device_id: 20, port_id: 1, port_name: 'P1', port_type: 'RJ45', link_state: 'IDLE' }
       ],
       modelPorts: []
     }
@@ -49,6 +51,11 @@ const snapshot: RackVisualizationSnapshot = {
 };
 
 describe('rack workbench model', () => {
+  it('does not prefill a built-in rack code in inspection operations', () => {
+    expect(inspectionPageSource).toContain("reactive({ qrCode: '', exceptionId: 1 })");
+    expect(inspectionPageSource).not.toContain("qrCode: 'RACK-001'");
+  });
+
   it('places devices from bottom-based U coordinates', () => {
     expect(rackDeviceStyle({ uStart: 38, uHeight: 2 }, 42, 30)).toEqual({
       top: 90,
@@ -173,6 +180,14 @@ describe('rack workbench model', () => {
     expect(rackPageSource).not.toContain('function onDeviceClick(device: SnapshotRackDevice | WorkbenchDevice) {\n  const deviceId = Number(\'sourceId\' in device && device.sourceId ? device.sourceId : device.id);\n  rackStore.selectPort();\n  rackStore.selectDevice(deviceId);\n  openEditDeviceDialog(deviceId);\n}');
   });
 
+  it('opens the selected device from the detail-panel edit button without treating the click event as an id', () => {
+    expect(rackPageSource).toContain('@click="openEditDeviceDialog()"');
+    expect(rackPageSource).not.toContain('@click="openEditDeviceDialog">编辑</el-button>');
+    expect(rackPageSource).toContain('deviceId?: number | string');
+    expect(rackPageSource).toContain('Number.isFinite(normalizedDeviceId)');
+    expect(rackPageSource).toContain(': rackStore.selectedDevice;');
+  });
+
   it('keeps template port editing non-distorted and separate from rack fill rendering', () => {
     expect(devicePortImageSource).toContain('imageWidth?: number');
     expect(devicePortImageSource).toContain('imageHeight?: number');
@@ -228,8 +243,7 @@ describe('rack workbench model', () => {
   });
 
   it('creates rack devices with required instance identity and type-specific fields', () => {
-    expect(rackPageSource).toContain('label="设备名称" required');
-    expect(rackPageSource).toContain('label="设备编号" required');
+    expect(rackPageSource).toContain('label="设备ID" required');
     expect(rackPageSource).toContain('maxlength="32"');
     expect(rackPageSource).toContain('label="设备类型" required');
     expect(rackPageSource).toContain('label="设备型号" required');
@@ -237,7 +251,21 @@ describe('rack workbench model', () => {
     expect(rackPageSource).toContain('v-if="isSwitchDevice" label="SNMP 版本" required');
     expect(rackPageSource).toContain('v-if="isSwitchDevice" label="SNMP 团体字" required');
     expect(rackPageSource).toContain(':label="model.model_code"');
-    expect(rackPageSource).not.toContain('label="设备别名"');
+    expect(rackPageSource).not.toContain('label="设备名称"');
+    expect(rackPageSource).not.toContain('label="设备编号"');
+  });
+
+  it('plans only switch-to-panel links and closes each plan through one available information point', () => {
+    expect(rackLinkPlanningPanelSource).toContain('交换机端口 → 配线架端口 → 信息点');
+    expect(rackLinkPlanningPanelSource).toContain('detail.device.deviceId');
+    expect(rackLinkPlanningPanelSource).toContain('port.port_id');
+    expect(rackLinkPlanningPanelSource).toContain('port.port_name');
+    expect(rackLinkPlanningPanelSource).not.toContain('DTU_SWITCH');
+    expect(rackLinkPlanningPanelSource).toContain('/available-info-points');
+    expect(rackPageSource).toContain('rooms.value = roomResponse.data.records || [];');
+    expect(rackLinkPlanningPanelSource).toContain('infoPointId: selectedInfoPointPk.value');
+    expect(rackLinkPlanningPanelSource).toContain("link.source === 'STATIC' ? '静态导入' : '手动创建'");
+    expect(rackLinkPlanningPanelSource).toContain('v-if="canOperate"');
   });
 
   it('keeps rack links anchored to current port DOM centers', () => {

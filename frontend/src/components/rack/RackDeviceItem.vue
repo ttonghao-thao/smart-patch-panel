@@ -57,11 +57,11 @@ function portStyle(port: DevicePort) {
         v-if="device.frontImageUrl"
         class="rack-device-front-image"
         :src="device.frontImageUrl"
-        :alt="device.name"
+        :alt="device.deviceId"
         draggable="false"
       />
       <div v-else class="rack-device-front-image rack-device-front-fallback" aria-hidden="true">
-        <span>{{ device.model || device.name }}</span>
+        <span>{{ device.model || device.deviceId }}</span>
       </div>
       <div class="rack-device-port-overlay">
         <button

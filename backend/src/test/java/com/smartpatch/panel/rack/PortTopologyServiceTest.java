@@ -31,8 +31,10 @@ class PortTopologyServiceTest {
     }
 
     @Test
-    void validatesDtuSwitchLinkType() {
-        assertDoesNotThrow(() -> service.validateLinkTypePair("DTU_SWITCH", "DTU", "SWITCH"));
+    void rejectsDtuInPlannedLinks() {
+        assertThrows(ResponseStatusException.class, () ->
+            service.validateLinkTypePair("DTU_SWITCH", "DTU", "SWITCH")
+        );
         assertThrows(ResponseStatusException.class, () ->
             service.validateLinkTypePair("DTU_SWITCH", "DTU", "ELECTRONIC_PATCH_PANEL")
         );

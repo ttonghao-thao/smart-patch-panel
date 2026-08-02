@@ -229,7 +229,7 @@ function toWorkbenchDevice(
   return {
     id: String(device.id),
     sourceId: device.id,
-    name: device.name,
+    deviceId: device.deviceId,
     model: device.model,
     frontImageUrl: String(model?.rackFrontImageUrl || model?.rack_front_image_url || model?.panel_image_url || model?.originalImageUrl || ''),
     originalWidth,
@@ -239,7 +239,6 @@ function toWorkbenchDevice(
     uHeight: Number(device.uHeight || 1),
     status: device.status,
     ipAddress: device.ipAddress,
-    assetNo: device.assetNo,
     ports: ports
       .slice()
       .sort((a, b) => Number(a.port_index || a.id) - Number(b.port_index || b.id))
@@ -268,8 +267,8 @@ function toWorkbenchPort(
   return {
     id: String(port.id),
     sourceId: port.id,
-    name: port.name,
-    index: Number(port.port_index || index + 1),
+    portId: Number(port.port_id || port.port_index || index + 1),
+    portName: port.port_name,
     type: mapPortType(port.port_type || port.visual_role),
     status: mapPortStatus(port.link_state),
     x,

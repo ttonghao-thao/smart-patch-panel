@@ -105,8 +105,14 @@ public class TemplateExcelImportService {
                 LocationRef pointLocation = resolveLocation(data.get("N 楼栋名称"), data.get("O 楼层名称"), data.get("P 房间名称"), pointRoomType, "信息点", errors);
                 DeviceRef switchDevice = switchLocation == null ? null : resolveDevice(switchLocation.roomId(), data.get("E 交换机ID"), "SWITCH", "交换机", errors);
                 DeviceRef panelDevice = panelLocation == null ? null : resolveDevice(panelLocation.roomId(), data.get("L 配线架ID"), "PATCH_PANEL", "配线架", errors);
-                PortRef switchPort = switchDevice == null ? null : resolvePort(switchDevice.deviceId(), data.get("F 交换机端口ID"), data.get("G 交换机端口名"), "交换机端口", errors);
-                PortRef panelPort = panelDevice == null ? null : resolvePort(panelDevice.deviceId(), data.get("M 配线架端口"), data.get("M 配线架端口"), "配线架端口", errors);
+                Integer switchBusinessPortId = parsePortId(data.get("F 交换机端口ID"), "交换机端口ID", errors);
+                Integer panelBusinessPortId = parsePortId(data.get("M 配线架端口"), "配线架端口ID", errors);
+                PortRef switchPort = switchDevice == null || switchBusinessPortId == null
+                    ? null
+                    : resolvePort(switchDevice.deviceId(), switchBusinessPortId, data.get("G 交换机端口名"), true, "交换机端口", errors);
+                PortRef panelPort = panelDevice == null || panelBusinessPortId == null
+                    ? null
+                    : resolvePort(panelDevice.deviceId(), panelBusinessPortId, null, false, "配线架端口", errors);
                 InfoPointRef infoPoint = pointLocation == null ? null : resolveInfoPoint(pointLocation, data.get("R 信息点ID"), errors);
                 if (switchDevice != null && panelDevice != null && !switchDevice.rackId().equals(panelDevice.rackId())) {
                     errors.add("交换机端口和配线架端口必须位于同一机柜");
@@ -360,8 +366,8 @@ public class TemplateExcelImportService {
         );
         String linkCode = "SL-" + sanitize(data.get("E 交换机ID")) + "-" + sanitize(data.get("F 交换机端口ID")) + "-" + sanitize(data.get("L 配线架ID")) + "-" + sanitize(data.get("M 配线架端口")) + "-" + infoPointId;
         String pointLabel = String.join("｜", data.get("N 楼栋名称"), data.get("O 楼层名称"), data.get("P 房间名称"), data.get("R 信息点ID"));
-        String panelLabel = String.join("｜", data.get("H 楼栋名称"), data.get("I 楼层名称"), data.get("J 房间名称"), data.get("L 配线架ID"), data.get("M 配线架端口"));
-        String switchLabel = String.join("｜", data.get("A 楼栋名称"), data.get("B 楼层名称"), data.get("C 房间名称"), data.get("E 交换机ID"), data.get("F 交换机端口ID"));
+        String panelLabel = String.join("｜", data.get("H 楼栋名称"), data.get("I 楼层名称"), data.get("J 房间名称"), data.get("L 配线架ID"), "端口ID " + data.get("M 配线架端口"));
+        String switchLabel = String.join("｜", data.get("A 楼栋名称"), data.get("B 楼层名称"), data.get("C 房间名称"), data.get("E 交换机ID"), "端口ID " + data.get("F 交换机端口ID"), data.get("G 交换机端口名"));
         Long linkId = jdbcTemplate.queryForObject(
             """
                 insert into static_links(link_code, name, info_point_id, start_label, end_label, status)
@@ -382,12 +388,16 @@ public class TemplateExcelImportService {
         createStaticSegment(linkId, panelNodeId, switchNodeId, linkCode + "-PANEL-SWITCH");
         jdbcTemplate.update(
             """
-                insert into planned_port_links(rack_id, port_a_id, port_b_id, link_label, status)
-                values (?, ?, ?, ?, 'ACTIVE')
+                insert into planned_port_links(
+                    rack_id, port_a_id, port_b_id, info_point_id, source, static_link_id, link_label, status
+                )
+                values (?, ?, ?, ?, 'STATIC', ?, ?, 'ACTIVE')
                 """,
             rackId,
-            panelPortId,
             switchPortId,
+            panelPortId,
+            infoPointId,
+            linkId,
             data.get("R 信息点ID") + " 配线链路"
         );
     }
@@ -486,17 +496,15 @@ public class TemplateExcelImportService {
                 from buildings b
                 join floors f on f.building_id = b.id
                 join rooms r on r.floor_id = f.id
-                where b.name = ? and f.name = ? and (r.name = ? or r.code = ?)
+                where b.name = ? and f.name = ? and r.name = ?
                 order by r.id
-                limit 1
                 """,
             buildingName,
             floorName,
-            roomName,
             roomName
         );
-        if (rows.isEmpty()) {
-            errors.add(role + "位置不存在：" + String.join("｜", buildingName, floorName, roomName));
+        if (rows.size() != 1) {
+            errors.add(role + "位置不存在或不唯一：" + String.join("｜", buildingName, floorName, roomName));
             return null;
         }
         Map<String, Object> row = rows.get(0);
@@ -577,18 +585,14 @@ public class TemplateExcelImportService {
                 from devices d
                 join racks r on r.id = d.rack_id
                 where r.room_id = ?
-                  and (cast(d.id as text) = ? or d.asset_no = ? or d.name = ? or d.device_alias = ?)
+                  and d.device_id = ?
                 order by d.id
-                limit 1
                 """,
             roomId,
-            deviceIdentifier,
-            deviceIdentifier,
-            deviceIdentifier,
             deviceIdentifier
         );
-        if (rows.isEmpty()) {
-            errors.add(role + "不存在：" + deviceIdentifier);
+        if (rows.size() != 1) {
+            errors.add(role + "ID不存在或不唯一：" + deviceIdentifier);
             return null;
         }
         Map<String, Object> row = rows.get(0);
@@ -598,26 +602,48 @@ public class TemplateExcelImportService {
         return new DeviceRef(number(row.get("device_id")), number(row.get("rack_id")));
     }
 
-    private PortRef resolvePort(Long deviceId, String portId, String portName, String role, List<String> errors) {
+    private PortRef resolvePort(
+        Long deviceId,
+        Integer businessPortId,
+        String portName,
+        boolean verifyPortName,
+        String role,
+        List<String> errors
+    ) {
         List<Map<String, Object>> rows = jdbcTemplate.queryForList(
             """
-                select id, name
+                select id, port_id, port_name
                 from ports
                 where device_id = ?
-                  and (cast(id as text) = ? or name = ? or name = ?)
+                  and port_id = ?
                 order by id
-                limit 1
                 """,
             deviceId,
-            portId,
-            portId,
-            portName
+            businessPortId
         );
-        if (rows.isEmpty()) {
-            errors.add(role + "不存在：" + (StringUtils.hasText(portName) ? portName : portId));
+        if (rows.size() != 1) {
+            errors.add(role + "ID不存在或不唯一：" + businessPortId);
             return null;
         }
-        return new PortRef(number(rows.get(0).get("id")), String.valueOf(rows.get(0).get("name")));
+        String actualPortName = String.valueOf(rows.get(0).get("port_name"));
+        if (verifyPortName && !actualPortName.equals(portName == null ? "" : portName.trim())) {
+            errors.add(role + "ID与端口名不一致：" + businessPortId + " 应为 " + actualPortName);
+            return null;
+        }
+        return new PortRef(number(rows.get(0).get("id")), businessPortId, actualPortName);
+    }
+
+    private Integer parsePortId(String value, String label, List<String> errors) {
+        try {
+            int portId = Integer.parseInt(value == null ? "" : value.trim());
+            if (portId <= 0) {
+                throw new NumberFormatException();
+            }
+            return portId;
+        } catch (NumberFormatException exception) {
+            errors.add(label + "必须是大于0的端口号");
+            return null;
+        }
     }
 
     private InfoPointRef resolveInfoPoint(LocationRef location, String code, List<String> errors) {
@@ -669,9 +695,13 @@ public class TemplateExcelImportService {
         Integer staticLinks = jdbcTemplate.queryForObject(
             """
                 select count(*)
-                from static_link_nodes
-                where (node_type in ('SWITCH_PORT', 'PATCH_PANEL_PORT', 'IDF_PATCH_PORT', 'SWITCH_PATCH_PORT') and ref_id in (?, ?))
-                   or (node_type = 'INFO_POINT' and ref_id = ?)
+                from static_link_nodes node
+                join static_links static_link on static_link.id = node.static_link_id
+                where static_link.status = 'ACTIVE'
+                  and (
+                    (node.node_type in ('SWITCH_PORT', 'PATCH_PANEL_PORT', 'IDF_PATCH_PORT', 'SWITCH_PATCH_PORT') and node.ref_id in (?, ?))
+                    or (node.node_type = 'INFO_POINT' and node.ref_id = ?)
+                  )
                 """,
             Integer.class,
             switchPortId,
@@ -840,7 +870,7 @@ public class TemplateExcelImportService {
     private record DeviceRef(Long deviceId, Long rackId) {
     }
 
-    private record PortRef(Long portId, String name) {
+    private record PortRef(Long portId, Integer businessPortId, String name) {
     }
 
     private record InfoPointRef(Long infoPointId) {

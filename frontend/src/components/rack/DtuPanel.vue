@@ -25,7 +25,7 @@ const showLabels = computed(() => props.mode === 'detail');
   <svg class="device-svg-panel dtu-panel" :viewBox="`0 0 ${width} ${height}`" preserveAspectRatio="none">
     <rect x="4" y="4" :width="width - 8" :height="height - 8" rx="10" class="panel-body" />
     <text x="42" :y="mode === 'detail' ? 64 : 48" class="panel-title">DTU 管理单元</text>
-    <text v-if="mode === 'detail'" x="42" y="94" class="panel-sub-text">{{ device.model || device.name }}</text>
+    <text v-if="mode === 'detail'" x="42" y="94" class="panel-sub-text">{{ device.model || device.deviceId }}</text>
     <rect x="560" :y="mode === 'detail' ? 48 : 28" width="170" :height="mode === 'detail' ? 92 : 56" rx="8" class="lcd" />
     <text x="585" :y="mode === 'detail' ? 82 : 52" class="lcd-text">ONLINE</text>
     <text x="585" :y="mode === 'detail' ? 112 : 78" class="lcd-text small">{{ device.ipAddress || '未配置 IP' }}</text>
@@ -42,7 +42,7 @@ const showLabels = computed(() => props.mode === 'detail');
         :stroke="selectedPortId === port.id ? '#3b82f6' : portColor(port)"
         :stroke-width="selectedPortId === port.id ? 4 : 1.6"
       />
-      <text v-if="showLabels" :x="281 + index * 58" y="74" text-anchor="middle" class="port-label">{{ port.name }}</text>
+      <text v-if="showLabels" :x="281 + index * 58" y="74" text-anchor="middle" class="port-label">{{ port.portName }}</text>
       <title>{{ portTooltip(port) }}</title>
     </g>
   </svg>

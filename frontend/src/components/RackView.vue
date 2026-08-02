@@ -248,7 +248,7 @@ function portVisualColor(port: RackPort) {
           class="rack-svg-panel-image"
         />
         <text :x="item.rect.x + 14" :y="item.rect.y + 16" class="rack-svg-device-name">
-          {{ item.device.deviceAlias || item.device.name }}
+          {{ item.device.deviceId }}
         </text>
 
         <g
@@ -272,7 +272,7 @@ function portVisualColor(port: RackPort) {
             stroke-width="1.4"
           />
           <title>
-            {{ port.name }} · {{ port.link_state || 'IDLE' }} · 资源状态 {{ port.status || 'FREE' }}
+            {{ port.port_name }} · {{ port.link_state || 'IDLE' }} · 资源状态 {{ port.status || 'FREE' }}
           </title>
         </g>
         <circle
@@ -287,7 +287,7 @@ function portVisualColor(port: RackPort) {
           @mouseenter="hoveredPortId = port.id"
           @mouseleave="hoveredPortId = undefined"
         >
-          <title>{{ port.name }} 状态灯 · {{ port.link_state || 'IDLE' }}</title>
+          <title>{{ port.port_name }} 状态灯 · {{ port.link_state || 'IDLE' }}</title>
         </circle>
       </g>
 
@@ -303,7 +303,7 @@ function portVisualColor(port: RackPort) {
             { 'is-error': item.state === 'ERROR' }
           ]"
         >
-          <title>{{ item.link.device_a_name }} {{ item.link.port_a_name }} → {{ item.link.device_b_name }} {{ item.link.port_b_name }}</title>
+          <title>{{ item.link.device_a_id }} {{ item.link.port_a_name }} → {{ item.link.device_b_id }} {{ item.link.port_b_name }}</title>
         </path>
       </g>
     </svg>

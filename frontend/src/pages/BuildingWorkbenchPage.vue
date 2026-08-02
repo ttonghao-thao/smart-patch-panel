@@ -2010,8 +2010,10 @@ onBeforeUnmount(() => {
 
               <div class="marker-summary">
                 <span v-for="item in markerTypes" :key="item.type">
-                  <i v-if="item.type !== 'INFO_POINT'" :class="['legend-dot', item.type.toLowerCase().replace('_', '-')]" />
-                  <i v-else class="legend-info-point"><el-icon aria-hidden="true"><Location /></el-icon></i>
+                  <i :class="['legend-marker', item.type.toLowerCase().replace('_', '-')]">
+                    <el-icon v-if="item.type === 'INFO_POINT'" aria-hidden="true"><Location /></el-icon>
+                    <template v-else>{{ item.icon }}</template>
+                  </i>
                   {{ item.label }} {{ markerCount(item.type) }}
                 </span>
                 <strong v-if="selectedMarker">选中：{{ selectedMarker.label }} · {{ markerRoomLabel(selectedMarker) }}</strong>
@@ -2523,14 +2525,7 @@ onBeforeUnmount(() => {
   gap: 6px;
 }
 
-.legend-dot {
-  width: 10px;
-  height: 10px;
-  border-radius: 3px;
-  background: #8d9a88;
-}
-
-.legend-info-point {
+.legend-marker {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -2539,19 +2534,21 @@ onBeforeUnmount(() => {
   border-radius: 6px;
   background: #2f6fed;
   color: #ffffff;
+  font-size: 12px;
+  font-weight: 700;
   font-style: normal;
   box-shadow: 0 3px 8px rgba(47, 111, 237, 0.22);
 }
 
-.legend-info-point .el-icon {
+.legend-marker .el-icon {
   font-size: 16px;
 }
 
-.legend-dot.normal-room {
+.legend-marker.normal-room {
   background: #24a35a;
 }
 
-.legend-dot.wiring-room {
+.legend-marker.wiring-room {
   background: #d92d0b;
 }
 

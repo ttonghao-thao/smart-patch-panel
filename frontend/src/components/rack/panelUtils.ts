@@ -23,7 +23,7 @@ export function statusLabel(status?: PortStatus) {
 export function portTooltip(port: DevicePort) {
   const planned = port.plannedLinkedTo ? `${port.plannedLinkedTo.deviceId}/${port.plannedLinkedTo.portId}` : '无';
   const actual = port.linkedTo ? `${port.linkedTo.deviceId}/${port.linkedTo.portId}` : '无';
-  return `${port.name} · ${statusLabel(port.status)}\n规划连接：${planned}\n实际连接：${actual}`;
+  return `${port.portName} · ${statusLabel(port.status)}\n规划连接：${planned}\n实际连接：${actual}`;
 }
 
 export function businessPorts(ports: DevicePort[]) {

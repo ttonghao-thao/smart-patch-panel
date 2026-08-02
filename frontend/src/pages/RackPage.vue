@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { Connection, Delete, Download, Edit, Plus, Refresh, Upload } from '@element-plus/icons-vue';
+import { Delete, Download, Edit, Plus, Refresh, Upload } from '@element-plus/icons-vue';
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import http, { downloadBlob, listResource } from '../api/http';
 import RackWorkbench from '../components/rack/RackWorkbench.vue';
+import RackLinkPlanningPanel from '../components/rack/RackLinkPlanningPanel.vue';
 import { useAuthStore } from '../stores/auth';
 import { useRackVisualizationStore } from '../stores/rackVisualization';
 import { isRackRangeAvailable } from '../utils/rackWorkbench';
@@ -33,21 +34,15 @@ const switchDialogMode = ref<'create' | 'edit'>('create');
 const rackDialogVisible = ref(false);
 const rackDialogMode = ref<'create' | 'edit'>('create');
 const editingDeviceId = ref<number>();
-const plannedPortA = ref<number>();
-const plannedPortB = ref<number>();
-const plannedLinkType = ref<'DTU_SWITCH' | 'SWITCH_PATCH'>('SWITCH_PATCH');
-const linkSaving = ref(false);
-const mockSaving = ref(false);
 const importingStaticLinks = ref(false);
 const committingStaticLinks = ref(false);
 const staticLinkImportDialogVisible = ref(false);
 const staticLinkDuplicateStrategy = ref<'overwrite' | 'skip' | 'error'>('overwrite');
 const staticLinkImportPreview = ref<ImportPreview>();
 const switchForm = ref({
-  name: '',
   deviceType: undefined as string | undefined,
   modelId: undefined as number | undefined,
-  assetNo: '',
+  deviceId: '',
   ipAddress: '',
   snmpVersion: 'v2c',
   snmpCommunity: 'public',
@@ -155,10 +150,7 @@ const formRooms = computed(() => rackForm.value.floorId
   ? rooms.value.filter((room) => room.wiringRoom && room.floorId === rackForm.value.floorId)
   : []);
 const allPorts = computed(() => (snapshot.value?.deviceDetails || []).flatMap((detail) =>
-  detail.ports.map((port) => ({
-    ...port,
-    deviceName: detail.device.name
-  }))
+  detail.ports
 ));
 const statusCounts = computed(() => {
   const counts = { IDLE: 0, CORRECT: 0, ERROR: 0, UNKNOWN: 0 };
@@ -220,7 +212,7 @@ async function loadLocationOptions() {
   ]);
   buildings.value = buildingData.records || [];
   floors.value = floorResponse.data.records || [];
-  rooms.value = (roomResponse.data.records || []).filter((room) => room.wiringRoom);
+  rooms.value = roomResponse.data.records || [];
   const routeRoomId = numericQuery(route.query.roomId);
   if (routeRoomId) {
     const room = rooms.value.find((item) => item.id === routeRoomId);
@@ -390,8 +382,6 @@ async function deleteRack() {
 watch(selectedRackId, async (rackId, previous) => {
   if (rackId && rackId !== previous) {
     rackStore.selectPort();
-    plannedPortA.value = undefined;
-    plannedPortB.value = undefined;
     await loadVisualization();
   }
 });
@@ -420,11 +410,6 @@ function onPortClick(port: RackPort | WorkbenchPort) {
     return;
   }
   rackStore.selectPort(portId);
-  if (!plannedPortA.value) {
-    plannedPortA.value = portId;
-  } else if (plannedPortA.value !== portId && !plannedPortB.value) {
-    plannedPortB.value = portId;
-  }
 }
 
 function onDeviceClick(device: SnapshotRackDevice | WorkbenchDevice) {
@@ -452,10 +437,9 @@ function openSwitchDialog(unit: number) {
   switchDialogMode.value = 'create';
   editingDeviceId.value = undefined;
   switchForm.value = {
-    name: '',
     deviceType: undefined,
     modelId: undefined,
-    assetNo: '',
+    deviceId: '',
     ipAddress: '',
     snmpVersion: 'v2c',
     snmpCommunity: 'public',
@@ -483,9 +467,10 @@ function onModelChange() {
   switchForm.value.startU = Math.min(switchForm.value.startU, maxStartU.value);
 }
 
-function openEditDeviceDialog(deviceId?: number) {
-  const device = deviceId
-    ? rackStore.snapshot?.devices.find((item) => item.id === deviceId)
+function openEditDeviceDialog(deviceId?: number | string) {
+  const normalizedDeviceId = deviceId === undefined ? undefined : Number(deviceId);
+  const device = normalizedDeviceId !== undefined && Number.isFinite(normalizedDeviceId)
+    ? rackStore.snapshot?.devices.find((item) => Number(item.id) === normalizedDeviceId)
     : rackStore.selectedDevice;
   if (!device) {
     ElMessage.warning('请先点击选择一个设备');
@@ -494,10 +479,9 @@ function openEditDeviceDialog(deviceId?: number) {
   switchDialogMode.value = 'edit';
   editingDeviceId.value = device.id;
   switchForm.value = {
-    name: device.name || '',
     deviceType: String(device.deviceType || '').toUpperCase(),
     modelId: device.modelId,
-    assetNo: device.assetNo || '',
+    deviceId: device.deviceId || '',
     ipAddress: device.ipAddress || '',
     snmpVersion: device.snmpVersion || 'v2c',
     snmpCommunity: device.snmpCommunity || 'public',
@@ -514,14 +498,13 @@ async function saveSwitch() {
   if (!selectedRackId.value) {
     return;
   }
-  const deviceName = switchForm.value.name.trim();
-  const deviceCode = switchForm.value.assetNo.trim();
-  if (!deviceName || !deviceCode) {
-    ElMessage.warning('请填写设备名称和设备编号');
+  const deviceId = switchForm.value.deviceId.trim();
+  if (!deviceId) {
+    ElMessage.warning('请填写设备ID');
     return;
   }
-  if (deviceName.length > 32 || deviceCode.length > 32) {
-    ElMessage.warning('设备名称和设备编号最多 32 个字符');
+  if (deviceId.length > 32) {
+    ElMessage.warning('设备ID最多 32 个字符');
     return;
   }
   if (!switchForm.value.deviceType || !switchForm.value.modelId) {
@@ -540,13 +523,11 @@ async function saveSwitch() {
     const model = selectedDeviceModel.value;
     const payload = {
       rackId: selectedRackId.value,
-      name: deviceName,
-      deviceAlias: null,
+      deviceId,
       deviceType: model?.device_category,
       vendor: model?.brand_name,
       model: model?.model_code,
       modelId: switchForm.value.modelId,
-      assetNo: deviceCode,
       ipAddress: hasDeviceIp.value ? switchForm.value.ipAddress.trim() || null : null,
       snmpVersion: isSwitchDevice.value ? switchForm.value.snmpVersion : null,
       snmpCommunity: isSwitchDevice.value ? switchForm.value.snmpCommunity.trim() : null,
@@ -606,7 +587,7 @@ async function deleteSelectedDevice() {
   }
   try {
     await ElMessageBox.confirm(
-      `删除设备「${device.name}」会同步删除该设备端口、规划链路和实际链路，确认继续？`,
+      `删除设备「${device.deviceId}」会同步删除该设备端口、规划链路和实际链路，确认继续？`,
       '删除设备',
       { type: 'warning', confirmButtonText: '确认删除', cancelButtonText: '取消' }
     );
@@ -618,73 +599,12 @@ async function deleteSelectedDevice() {
     await http.delete(`/devices/${device.id}`);
     rackStore.selectDevice();
     rackStore.selectPort();
-    plannedPortA.value = undefined;
-    plannedPortB.value = undefined;
     ElMessage.success('设备已删除');
     await loadVisualization();
   } catch (error) {
     ElMessage.error(readError(error));
   } finally {
     savingSwitch.value = false;
-  }
-}
-
-async function createPlannedLink() {
-  if (!selectedRackId.value || !plannedPortA.value || !plannedPortB.value) {
-    ElMessage.warning('请选择规划链路的两个端口');
-    return;
-  }
-  linkSaving.value = true;
-  try {
-    await http.post(`/racks/${selectedRackId.value}/planned-links`, {
-      portAId: plannedPortA.value,
-      portBId: plannedPortB.value,
-      label: `${plannedLinkType.value}-${plannedPortA.value}-${plannedPortB.value}`,
-      linkType: plannedLinkType.value
-    });
-    ElMessage.success('规划链路已创建');
-    await rackStore.load(selectedRackId.value);
-  } catch (error) {
-    ElMessage.error(readError(error));
-  } finally {
-    linkSaving.value = false;
-  }
-}
-
-async function removePlannedLink(linkId: number) {
-  if (!selectedRackId.value) {
-    return;
-  }
-  try {
-    await http.delete(`/racks/${selectedRackId.value}/planned-links/${linkId}`);
-    ElMessage.success('规划链路已移除');
-    await rackStore.load(selectedRackId.value);
-  } catch (error) {
-    ElMessage.error(readError(error));
-  }
-}
-
-async function mockLink(action: 'CONNECT' | 'DISCONNECT') {
-  if (!selectedRackId.value || !plannedPortA.value || !plannedPortB.value) {
-    ElMessage.warning('请选择模拟事件的两个端口');
-    return;
-  }
-  mockSaving.value = true;
-  try {
-    await http.post(`/racks/${selectedRackId.value}/demo/events`, {
-      action,
-      portAId: plannedPortA.value,
-      portBId: plannedPortB.value,
-      detectedBy: 'MOCK',
-      confidence: 1,
-      adapterOnline: true
-    });
-    ElMessage.success(action === 'CONNECT' ? '模拟连接事件已上报' : '模拟断开事件已上报');
-    await rackStore.load(selectedRackId.value);
-  } catch (error) {
-    ElMessage.error(readError(error));
-  } finally {
-    mockSaving.value = false;
   }
 }
 
@@ -875,38 +795,21 @@ function readError(error: unknown) {
     >
       <template v-if="canOperate" #device-actions>
         <div v-if="rackStore.selectedDevice" class="section-actions">
-          <el-button size="small" :icon="Edit" @click="openEditDeviceDialog">编辑</el-button>
+          <el-button size="small" :icon="Edit" @click="openEditDeviceDialog()">编辑</el-button>
           <el-button size="small" type="danger" plain :icon="Delete" :loading="savingSwitch" @click="deleteSelectedDevice">删除</el-button>
         </div>
       </template>
 
-      <template v-if="canOperate" #link-actions>
-        <h4>链路操作</h4>
-        <el-select v-model="plannedLinkType" class="full-input">
-          <el-option label="DTU ↔ 交换机 RJ45" value="DTU_SWITCH" />
-          <el-option label="交换机 ↔ 电子配线架 RJ45" value="SWITCH_PATCH" />
-        </el-select>
-        <el-select v-model="plannedPortA" filterable placeholder="端口 A" class="full-input">
-          <el-option v-for="port in allPorts" :key="port.id" :label="`${port.deviceName} · ${port.name}`" :value="port.id" />
-        </el-select>
-        <el-select v-model="plannedPortB" filterable placeholder="端口 B" class="full-input">
-          <el-option v-for="port in allPorts" :key="port.id" :label="`${port.deviceName} · ${port.name}`" :value="port.id" />
-        </el-select>
-        <div class="rack-link-actions">
-          <el-button type="primary" :icon="Connection" :loading="linkSaving" @click="createPlannedLink">创建规划</el-button>
-          <el-button type="success" :loading="mockSaving" @click="mockLink('CONNECT')">模拟连接</el-button>
-          <el-button :loading="mockSaving" @click="mockLink('DISCONNECT')">模拟断开</el-button>
-        </div>
-      </template>
-
       <template #planned-links>
-        <template v-if="snapshot?.plannedLinks.length">
-          <h4>规划链路</h4>
-          <div v-for="link in snapshot.plannedLinks" :key="link.id" class="rack-link-row">
-            <span>{{ link.device_a_name }} {{ link.port_a_name }} → {{ link.device_b_name }} {{ link.port_b_name }}</span>
-            <el-button v-if="canOperate" text type="danger" @click="removePlannedLink(link.id)">移除</el-button>
-          </div>
-        </template>
+        <RackLinkPlanningPanel
+          v-if="selectedRackId"
+          :rack-id="selectedRackId"
+          :snapshot="snapshot"
+          :floors="floors"
+          :rooms="rooms"
+          :can-operate="canOperate"
+          @refresh="loadVisualization"
+        />
       </template>
     </RackWorkbench>
     <div v-else class="rack-empty-workspace" v-loading="rackStore.loading">
@@ -918,11 +821,8 @@ function readError(error: unknown) {
 
   <el-dialog v-model="switchDialogVisible" :title="switchDialogTitle" width="min(720px, calc(100vw - 32px))">
     <el-form label-width="120px" class="crud-form">
-      <el-form-item label="设备名称" required>
-        <el-input v-model="switchForm.name" maxlength="32" show-word-limit placeholder="例如 核心交换机" />
-      </el-form-item>
-      <el-form-item label="设备编号" required>
-        <el-input v-model="switchForm.assetNo" maxlength="32" show-word-limit placeholder="例如 SW-001" />
+      <el-form-item label="设备ID" required>
+        <el-input v-model="switchForm.deviceId" maxlength="32" show-word-limit placeholder="例如 SW-001、DTU-001、PANEL-001" />
       </el-form-item>
       <el-form-item label="设备类型" required>
         <el-select v-model="switchForm.deviceType" class="full-input" placeholder="请选择设备类型" @change="onDeviceTypeChange">
@@ -1054,7 +954,12 @@ function readError(error: unknown) {
       <el-table-column label="错误原因" min-width="260" fixed>
         <template #default="{ row }">{{ (row.errors || []).join('；') || '-' }}</template>
       </el-table-column>
-      <el-table-column v-for="column in staticLinkColumns" :key="column" :label="column" min-width="130">
+      <el-table-column
+        v-for="column in staticLinkColumns"
+        :key="column"
+        :label="column === 'M 配线架端口' ? 'M 配线架端口（端口ID）' : column"
+        min-width="130"
+      >
         <template #default="{ row }">{{ row.data[column] || '-' }}</template>
       </el-table-column>
     </el-table>

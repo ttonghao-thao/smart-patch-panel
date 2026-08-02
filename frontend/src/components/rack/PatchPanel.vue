@@ -44,7 +44,7 @@ const renderedPorts = computed(() => {
   <svg class="device-svg-panel patch-panel" :viewBox="`0 0 ${width} ${height}`" preserveAspectRatio="none">
     <rect x="4" y="4" :width="width - 8" :height="height - 8" rx="8" class="panel-body" />
     <text x="34" :y="mode === 'detail' ? 66 : 50" class="panel-title">智能电子配线架</text>
-    <text v-if="mode === 'detail'" x="34" y="96" class="panel-sub-text">{{ device.model || device.name }}</text>
+    <text v-if="mode === 'detail'" x="34" y="96" class="panel-sub-text">{{ device.model || device.deviceId }}</text>
 
     <g v-for="item in renderedPorts" :key="item.port.id" class="panel-port" @click.stop="emit('portClick', item.port)">
       <circle :cx="item.x + item.width / 2 - 10" :cy="item.y - 8" r="4" :fill="portColor(item.port)" class="indicator" />
@@ -61,7 +61,7 @@ const renderedPorts = computed(() => {
         :stroke-width="selectedPortId === item.port.id ? 4 : 1.6"
       />
       <text v-if="showLabels" :x="item.x + item.width / 2" :y="item.y - 18" class="port-label" text-anchor="middle">
-        {{ item.port.index }}
+        {{ item.port.portId }}
       </text>
       <title>{{ portTooltip(item.port) }}</title>
     </g>

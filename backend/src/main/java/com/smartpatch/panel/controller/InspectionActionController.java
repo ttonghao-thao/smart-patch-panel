@@ -28,7 +28,11 @@ public class InspectionActionController {
         if (!racks.isEmpty()) {
             return racks.get(0);
         }
-        var devices = jdbcTemplate.queryForList("select 'DEVICE' as type, id, ip_address as code, name from devices where ip_address = ? or name = ? limit 1", code, code);
+        var devices = jdbcTemplate.queryForList(
+            "select 'DEVICE' as type, id, device_id as code, device_id as \"deviceId\" from devices where ip_address = ? or device_id = ? limit 1",
+            code,
+            code
+        );
         return devices.isEmpty() ? Map.of("type", "UNKNOWN", "code", code, "name", code) : devices.get(0);
     }
 

@@ -14,6 +14,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
@@ -41,9 +42,19 @@ public class RackTopologyController {
             rackId,
             number(payload, "portAId", "port_a_id"),
             number(payload, "portBId", "port_b_id"),
-            String.valueOf(payload.getOrDefault("label", payload.getOrDefault("link_label", ""))),
-            String.valueOf(payload.getOrDefault("linkType", payload.getOrDefault("link_type", "SWITCH_PATCH")))
+            number(payload, "infoPointId", "info_point_id"),
+            String.valueOf(payload.getOrDefault("label", payload.getOrDefault("link_label", "")))
         );
+    }
+
+    @GetMapping("/available-info-points")
+    public List<Map<String, Object>> availableInfoPoints(
+        @PathVariable Long rackId,
+        @RequestParam Long panelPortId,
+        @RequestParam Long floorId,
+        @RequestParam(required = false) Long roomId
+    ) {
+        return topologyService.availableInfoPoints(rackId, panelPortId, floorId, roomId);
     }
 
     @DeleteMapping("/planned-links/{linkId}")

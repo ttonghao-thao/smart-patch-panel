@@ -28,7 +28,7 @@ const paths = computed(() => toRackLinks(props.snapshot)
     return {
       id: link.id,
       status: link.status,
-      label: `${link.raw.device_a_name || ''} ${link.raw.port_a_name || link.raw.port_a_id} → ${link.raw.device_b_name || ''} ${link.raw.port_b_name || link.raw.port_b_id}`,
+      label: `${link.raw.device_a_id || link.raw.switch_device_id || ''} ${link.raw.port_a_name || link.raw.switch_port_name || link.raw.port_a_id} → ${link.raw.device_b_id || link.raw.panel_device_id || ''} ${link.raw.port_b_name || link.raw.panel_port_name || link.raw.port_b_id}`,
       d: `M ${from.x} ${from.y} C ${controlX} ${from.y}, ${controlX} ${to.y}, ${to.x} ${to.y}`
     };
   })

@@ -17,7 +17,7 @@ public enum ImportModule {
         "类型（数据/语音）"
     )),
     STATIC_LINKS("static-links", List.of("SwitchPortInfo", "PannelPortInfo", "PointInfo", "PointLevel")),
-    DEVICES("devices", List.of("name", "rack_id", "device_type", "vendor", "model", "ip_address", "start_u", "u_height", "status")),
+    DEVICES("devices", List.of("device_id", "rack_id", "device_type", "vendor", "model", "ip_address", "start_u", "u_height", "status")),
     NMS_PORT_RELATIONS("nms-port-relations", List.of(
         "customer_code",
         "relation_code",

@@ -511,7 +511,7 @@ public class InfoPointController extends BaseCrudController<InfoPoint> {
                        n.label
                 from static_links sl
                 left join static_link_nodes n on n.static_link_id = sl.id
-                where sl.info_point_id = ?
+                where sl.info_point_id = ? and sl.status = 'ACTIVE'
                 order by sl.id desc, n.node_order
                 """,
             infoPointId

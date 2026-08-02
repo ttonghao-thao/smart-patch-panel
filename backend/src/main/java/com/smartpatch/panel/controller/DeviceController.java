@@ -83,6 +83,18 @@ public class DeviceController extends BaseCrudController<Device> {
     private void cleanDeviceResources(Long deviceId) {
         jdbcTemplate.update(
             """
+                delete from static_links
+                where id in (
+                    select distinct node.static_link_id
+                    from static_link_nodes node
+                    where node.node_type in ('SWITCH_PORT', 'PATCH_PANEL_PORT', 'IDF_PATCH_PORT', 'SWITCH_PATCH_PORT')
+                      and node.ref_id in (select id from ports where device_id = ?)
+                )
+                """,
+            deviceId
+        );
+        jdbcTemplate.update(
+            """
                 delete from planned_port_links
                 where port_a_id in (select id from ports where device_id = ?)
                    or port_b_id in (select id from ports where device_id = ?)

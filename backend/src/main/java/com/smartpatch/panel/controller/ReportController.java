@@ -111,7 +111,7 @@ public class ReportController {
                     union all select 'ports', count(*) from ports
                     """
             );
-            case "devices" -> jdbcTemplate.queryForList("select id, name, device_type, vendor, model, ip_address, serial_no, asset_no, status from devices where lower(coalesce(name, '') || ' ' || coalesce(ip_address, '') || ' ' || coalesce(model, '') || ' ' || coalesce(serial_no, '')) like ? order by id desc", like);
+            case "devices" -> jdbcTemplate.queryForList("select id, device_id, device_type, vendor, model, ip_address, serial_no, status from devices where lower(coalesce(device_id, '') || ' ' || coalesce(ip_address, '') || ' ' || coalesce(model, '') || ' ' || coalesce(serial_no, '')) like ? order by id desc", like);
             default -> jdbcTemplate.queryForList("select report_type, title, created_at from report_snapshots order by id desc");
         };
     }

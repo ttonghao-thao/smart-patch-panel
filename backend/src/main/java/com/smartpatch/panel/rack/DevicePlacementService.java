@@ -33,7 +33,7 @@ public class DevicePlacementService {
         if (wiringRoomCount == null || wiringRoomCount == 0) {
             throw badRequest("设备只能安装在配线间的机柜中");
         }
-        resolveDeviceModel(device);
+        resolveDeviceModel(device, excludedDeviceId);
         Integer capacity;
         try {
             capacity = jdbcTemplate.queryForObject(
@@ -72,7 +72,7 @@ public class DevicePlacementService {
         );
     }
 
-    private void resolveDeviceModel(Device device) {
+    private void resolveDeviceModel(Device device, Long excludedDeviceId) {
         if (device.getModelId() == null) {
             throw badRequest("请选择交换机、配线架或DTU设备型号");
         }
@@ -88,16 +88,26 @@ public class DevicePlacementService {
             device.setDeviceType(category);
             device.setModel(String.valueOf(model.get("modelCode")));
             device.setUHeight(Math.max(1, ((Number) model.get("uHeight")).intValue()));
-            normalizeManagementFields(device, category);
+            normalizeManagementFields(device, category, excludedDeviceId);
         } catch (EmptyResultDataAccessException exception) {
             throw badRequest("所选设备型号不存在，请刷新后重新选择");
         }
     }
 
-    private void normalizeManagementFields(Device device, String category) {
-        device.setName(device.getName() == null ? null : device.getName().trim());
-        device.setAssetNo(device.getAssetNo() == null ? null : device.getAssetNo().trim());
-        device.setDeviceAlias(null);
+    private void normalizeManagementFields(Device device, String category, Long excludedDeviceId) {
+        device.setDeviceId(device.getDeviceId() == null ? null : device.getDeviceId().trim());
+        if (!StringUtils.hasText(device.getDeviceId())) {
+            throw badRequest("设备ID不能为空");
+        }
+        Long duplicateCount = jdbcTemplate.queryForObject(
+            "select count(*) from devices where device_id = ? and id <> coalesce(?, -1)",
+            Long.class,
+            device.getDeviceId(),
+            excludedDeviceId
+        );
+        if (duplicateCount != null && duplicateCount > 0) {
+            throw badRequest("设备ID已存在：" + device.getDeviceId());
+        }
         if ("ELECTRONIC_PATCH_PANEL".equals(category)) {
             device.setIpAddress(null);
         } else if (StringUtils.hasText(device.getIpAddress())) {

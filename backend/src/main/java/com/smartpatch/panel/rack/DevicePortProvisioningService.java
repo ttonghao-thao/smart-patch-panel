@@ -50,7 +50,7 @@ public class DevicePortProvisioningService {
         );
         List<TemplatePort> templates = jdbcTemplate.query(
             """
-                select id, port_name, port_type
+                select id, port_name, port_type, port_order
                 from device_model_ports
                 where model_id = ? and visual_role = 'PORT'
                 order by row_no, port_order, id
@@ -58,15 +58,17 @@ public class DevicePortProvisioningService {
             (resultSet, rowNum) -> new TemplatePort(
                 resultSet.getLong("id"),
                 resultSet.getString("port_name"),
-                resultSet.getString("port_type")
+                resultSet.getString("port_type"),
+                resultSet.getInt("port_order")
             ),
             device.getModelId()
         );
         List<ExistingPort> existing = new ArrayList<>(jdbcTemplate.query(
-            "select id, name, model_port_id from ports where device_id = ? order by id",
+            "select id, port_id, port_name, model_port_id from ports where device_id = ? order by port_id, id",
             (resultSet, rowNum) -> new ExistingPort(
                 resultSet.getLong("id"),
-                resultSet.getString("name"),
+                resultSet.getInt("port_id"),
+                resultSet.getString("port_name"),
                 resultSet.getObject("model_port_id", Long.class)
             ),
             device.getId()
@@ -78,16 +80,18 @@ public class DevicePortProvisioningService {
             }
             if (matched == null) {
                 jdbcTemplate.update(
-                    "insert into ports(device_id, model_port_id, name, port_type, status) values (?, ?, ?, ?, 'FREE')",
+                    "insert into ports(device_id, model_port_id, port_id, port_name, port_type, status) values (?, ?, ?, ?, ?, 'FREE')",
                     device.getId(),
                     template.id(),
+                    template.order(),
                     template.name(),
                     template.type()
                 );
             } else {
                 jdbcTemplate.update(
-                    "update ports set model_port_id = ?, name = ?, port_type = ?, updated_at = now() where id = ?",
+                    "update ports set model_port_id = ?, port_id = ?, port_name = ?, port_type = ?, updated_at = now() where id = ?",
                     template.id(),
+                    template.order(),
                     template.name(),
                     template.type(),
                     matched.id()
@@ -119,9 +123,9 @@ public class DevicePortProvisioningService {
         return value == null ? "" : value.trim().toUpperCase(Locale.ROOT);
     }
 
-    private record TemplatePort(Long id, String name, String type) {
+    private record TemplatePort(Long id, String name, String type, int order) {
     }
 
-    private record ExistingPort(Long id, String name, Long modelPortId) {
+    private record ExistingPort(Long id, int portId, String name, Long modelPortId) {
     }
 }
