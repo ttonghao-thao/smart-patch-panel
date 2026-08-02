@@ -229,7 +229,7 @@ function toWorkbenchDevice(
   return {
     id: String(device.id),
     sourceId: device.id,
-    name: device.deviceAlias || device.name,
+    name: device.name,
     model: device.model,
     frontImageUrl: String(model?.rackFrontImageUrl || model?.rack_front_image_url || model?.panel_image_url || model?.originalImageUrl || ''),
     originalWidth,

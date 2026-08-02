@@ -44,9 +44,10 @@ const staticLinkImportDialogVisible = ref(false);
 const staticLinkDuplicateStrategy = ref<'overwrite' | 'skip' | 'error'>('overwrite');
 const staticLinkImportPreview = ref<ImportPreview>();
 const switchForm = ref({
+  name: '',
+  deviceType: undefined as string | undefined,
   modelId: undefined as number | undefined,
   assetNo: '',
-  deviceAlias: '',
   ipAddress: '',
   snmpVersion: 'v2c',
   snmpCommunity: 'public',
@@ -129,6 +130,16 @@ const snapshot = computed(() => rackStore.snapshot);
 const selectedRack = computed(() => racks.value.find((rack) => rack.id === selectedRackId.value));
 const selectedRoom = computed(() => rooms.value.find((room) => room.id === selectedRack.value?.roomId));
 const selectedDeviceModel = computed(() => deviceModels.value.find((model) => Number(model.id) === Number(switchForm.value.modelId)));
+const deviceTypeOptions = computed(() => [
+  { label: '交换机', value: 'SWITCH' },
+  { label: '配线架', value: 'ELECTRONIC_PATCH_PANEL' },
+  { label: 'DTU设备', value: 'DTU' }
+].filter((option) => deviceModels.value.some((model) => String(model.device_category || '').toUpperCase() === option.value)));
+const filteredDeviceModels = computed(() => switchForm.value.deviceType
+  ? deviceModels.value.filter((model) => String(model.device_category || '').toUpperCase() === switchForm.value.deviceType)
+  : []);
+const isSwitchDevice = computed(() => switchForm.value.deviceType === 'SWITCH');
+const hasDeviceIp = computed(() => Boolean(switchForm.value.deviceType && switchForm.value.deviceType !== 'ELECTRONIC_PATCH_PANEL'));
 const selectedTemplateUHeight = computed(() => Math.max(1, Number(selectedDeviceModel.value?.u_height || switchForm.value.uHeight || 1)));
 const maxStartU = computed(() => Math.max(1, Number(selectedRack.value?.capacityU || 42) - selectedTemplateUHeight.value + 1));
 const switchDialogTitle = computed(() => (switchDialogMode.value === 'edit' ? '编辑设备' : '上架设备'));
@@ -146,7 +157,7 @@ const formRooms = computed(() => rackForm.value.floorId
 const allPorts = computed(() => (snapshot.value?.deviceDetails || []).flatMap((detail) =>
   detail.ports.map((port) => ({
     ...port,
-    deviceName: detail.device.deviceAlias || detail.device.name
+    deviceName: detail.device.name
   }))
 ));
 const statusCounts = computed(() => {
@@ -437,25 +448,37 @@ function openSwitchDialog(unit: number) {
     ElMessage.warning('请先选择机柜');
     return;
   }
-  const defaultModel = deviceModels.value[0];
-  const defaultUHeight = Math.max(1, Number(defaultModel?.u_height || 1));
   const capacity = Math.max(1, Number(selectedRack.value?.capacityU || 42));
   switchDialogMode.value = 'create';
   editingDeviceId.value = undefined;
   switchForm.value = {
-    modelId: defaultModel?.id,
+    name: '',
+    deviceType: undefined,
+    modelId: undefined,
     assetNo: '',
-    deviceAlias: '',
     ipAddress: '',
     snmpVersion: 'v2c',
     snmpCommunity: 'public',
-    startU: Math.min(unit, Math.max(1, capacity - defaultUHeight + 1)),
-    uHeight: defaultUHeight
+    startU: Math.min(unit, capacity),
+    uHeight: 1
   };
   switchDialogVisible.value = true;
 }
 
+function onDeviceTypeChange() {
+  switchForm.value.modelId = undefined;
+  switchForm.value.uHeight = 1;
+  if (!hasDeviceIp.value) {
+    switchForm.value.ipAddress = '';
+  }
+  if (!isSwitchDevice.value) {
+    switchForm.value.snmpVersion = 'v2c';
+    switchForm.value.snmpCommunity = '';
+  }
+}
+
 function onModelChange() {
+  switchForm.value.deviceType = String(selectedDeviceModel.value?.device_category || switchForm.value.deviceType || '').toUpperCase();
   switchForm.value.uHeight = Number(selectedDeviceModel.value?.u_height || switchForm.value.uHeight || 1);
   switchForm.value.startU = Math.min(switchForm.value.startU, maxStartU.value);
 }
@@ -471,9 +494,10 @@ function openEditDeviceDialog(deviceId?: number) {
   switchDialogMode.value = 'edit';
   editingDeviceId.value = device.id;
   switchForm.value = {
+    name: device.name || '',
+    deviceType: String(device.deviceType || '').toUpperCase(),
     modelId: device.modelId,
     assetNo: device.assetNo || '',
-    deviceAlias: device.deviceAlias || device.name || '',
     ipAddress: device.ipAddress || '',
     snmpVersion: device.snmpVersion || 'v2c',
     snmpCommunity: device.snmpCommunity || 'public',
@@ -490,12 +514,22 @@ async function saveSwitch() {
   if (!selectedRackId.value) {
     return;
   }
-  if (!switchForm.value.modelId) {
-    ElMessage.warning('请选择设备模板');
+  const deviceName = switchForm.value.name.trim();
+  const deviceCode = switchForm.value.assetNo.trim();
+  if (!deviceName || !deviceCode) {
+    ElMessage.warning('请填写设备名称和设备编号');
     return;
   }
-  if (!switchForm.value.assetNo && !switchForm.value.deviceAlias) {
-    ElMessage.warning('请填写设备编号或设备别名');
+  if (deviceName.length > 32 || deviceCode.length > 32) {
+    ElMessage.warning('设备名称和设备编号最多 32 个字符');
+    return;
+  }
+  if (!switchForm.value.deviceType || !switchForm.value.modelId) {
+    ElMessage.warning('请选择设备类型和设备型号');
+    return;
+  }
+  if (isSwitchDevice.value && (!switchForm.value.snmpVersion || !switchForm.value.snmpCommunity.trim())) {
+    ElMessage.warning('交换机必须选择 SNMP 版本并填写 SNMP 团体字');
     return;
   }
   if (!validateSwitchPlacement()) {
@@ -506,16 +540,16 @@ async function saveSwitch() {
     const model = selectedDeviceModel.value;
     const payload = {
       rackId: selectedRackId.value,
-      name: switchForm.value.deviceAlias || switchForm.value.assetNo || '交换机',
-      deviceAlias: switchForm.value.deviceAlias,
-      deviceType: model?.device_category || 'SWITCH',
+      name: deviceName,
+      deviceAlias: null,
+      deviceType: model?.device_category,
       vendor: model?.brand_name,
-      model: model?.name,
+      model: model?.model_code,
       modelId: switchForm.value.modelId,
-      assetNo: switchForm.value.assetNo,
-      ipAddress: switchForm.value.ipAddress,
-      snmpVersion: switchForm.value.snmpVersion,
-      snmpCommunity: switchForm.value.snmpCommunity,
+      assetNo: deviceCode,
+      ipAddress: hasDeviceIp.value ? switchForm.value.ipAddress.trim() || null : null,
+      snmpVersion: isSwitchDevice.value ? switchForm.value.snmpVersion : null,
+      snmpCommunity: isSwitchDevice.value ? switchForm.value.snmpCommunity.trim() : null,
       startU: switchForm.value.startU,
       uHeight: selectedTemplateUHeight.value,
       status: 'ACTIVE'
@@ -572,7 +606,7 @@ async function deleteSelectedDevice() {
   }
   try {
     await ElMessageBox.confirm(
-      `删除设备「${device.deviceAlias || device.name}」会同步删除该设备端口、规划链路和实际链路，确认继续？`,
+      `删除设备「${device.name}」会同步删除该设备端口、规划链路和实际链路，确认继续？`,
       '删除设备',
       { type: 'warning', confirmButtonText: '确认删除', cancelButtonText: '取消' }
     );
@@ -884,38 +918,43 @@ function readError(error: unknown) {
 
   <el-dialog v-model="switchDialogVisible" :title="switchDialogTitle" width="min(720px, calc(100vw - 32px))">
     <el-form label-width="120px" class="crud-form">
-      <el-form-item label="U 位">
-        <el-input-number v-model="switchForm.startU" :min="1" :max="maxStartU" />
+      <el-form-item label="设备名称" required>
+        <el-input v-model="switchForm.name" maxlength="32" show-word-limit placeholder="例如 核心交换机" />
       </el-form-item>
-      <el-form-item label="选择设备">
-        <el-select v-model="switchForm.modelId" filterable clearable class="full-input" @change="onModelChange">
-          <el-option v-for="model in deviceModels" :key="model.id" :label="`${model.name} · ${model.device_category || '设备'}`" :value="model.id" />
+      <el-form-item label="设备编号" required>
+        <el-input v-model="switchForm.assetNo" maxlength="32" show-word-limit placeholder="例如 SW-001" />
+      </el-form-item>
+      <el-form-item label="设备类型" required>
+        <el-select v-model="switchForm.deviceType" class="full-input" placeholder="请选择设备类型" @change="onDeviceTypeChange">
+          <el-option v-for="option in deviceTypeOptions" :key="option.value" :label="option.label" :value="option.value" />
         </el-select>
       </el-form-item>
-      <el-form-item label="设备编号">
-        <el-input v-model="switchForm.assetNo" placeholder="例如 SW-001" />
+      <el-form-item label="设备型号" required>
+        <el-select v-model="switchForm.modelId" filterable class="full-input" placeholder="请先选择设备类型" :disabled="!switchForm.deviceType" @change="onModelChange">
+          <el-option v-for="model in filteredDeviceModels" :key="model.id" :label="model.model_code" :value="model.id" />
+        </el-select>
       </el-form-item>
-      <el-form-item label="设备别名">
-        <el-input v-model="switchForm.deviceAlias" placeholder="例如 核心交换机" />
-      </el-form-item>
-      <el-form-item label="IP 地址">
+      <el-form-item v-if="hasDeviceIp" label="设备 IP">
         <el-input v-model="switchForm.ipAddress" placeholder="例如 192.168.1.10" />
       </el-form-item>
-      <el-form-item label="SNMP 版本">
+      <el-form-item v-if="isSwitchDevice" label="SNMP 版本" required>
         <el-select v-model="switchForm.snmpVersion" class="full-input">
           <el-option label="v1" value="v1" />
           <el-option label="v2c" value="v2c" />
           <el-option label="v3" value="v3" />
         </el-select>
       </el-form-item>
-      <el-form-item label="SNMP 团体字">
-        <el-input v-model="switchForm.snmpCommunity" />
+      <el-form-item v-if="isSwitchDevice" label="SNMP 团体字" required>
+        <el-input v-model="switchForm.snmpCommunity" maxlength="128" />
       </el-form-item>
       <el-form-item label="高度 U">
         <div class="template-u-height-readonly">
           <el-tag type="info">{{ selectedTemplateUHeight }}U</el-tag>
           <span>高度来自设备模板，只能在设备模板页面修改</span>
         </div>
+      </el-form-item>
+      <el-form-item label="安装 U 位">
+        <el-input-number v-model="switchForm.startU" :min="1" :max="maxStartU" />
       </el-form-item>
     </el-form>
     <div v-if="selectedDeviceModel?.panel_image_url" class="switch-image-preview">

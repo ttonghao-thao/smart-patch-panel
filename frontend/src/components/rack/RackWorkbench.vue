@@ -44,7 +44,6 @@ const actualUnitHeight = computed(() => UNIT_HEIGHT_PRESETS[unitHeightPreset.val
           <el-radio-button value="normal">标准</el-radio-button>
           <el-radio-button value="large">放大</el-radio-button>
         </el-radio-group>
-        <span>1U {{ Math.round(actualUnitHeight) }}px</span>
       </div>
     </div>
 

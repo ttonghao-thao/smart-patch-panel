@@ -11,9 +11,11 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.Base64;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import com.smartpatch.panel.mapper.DeviceMapper;
 import com.smartpatch.panel.rack.DevicePanelTemplateService;
@@ -25,6 +27,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -119,22 +122,22 @@ public class DeviceTemplateActionController {
 
     @PostMapping("/templates")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
+    @Transactional
     public Map<String, Object> createTemplate(@RequestBody Map<String, Object> payload) {
         Map<String, Object> values = validateTemplatePayload(payload, false);
         try {
             Long id = jdbcTemplate.queryForObject(
                 """
                     insert into device_models(
-                        brand_id, model_code, name, device_category, panel_image_url, port_count,
+                        brand_id, model_code, device_category, panel_image_url, port_count,
                         u_height, panel_layout, system_default, standard_width, standard_height, remark
                     )
-                    values (?, ?, ?, ?, ?, ?, ?, ?, false, ?, ?, ?)
+                    values (?, ?, ?, ?, ?, ?, ?, false, ?, ?, ?)
                     returning id
                     """,
                 Long.class,
                 values.get("brand_id"),
                 values.get("model_code"),
-                values.get("name"),
                 values.get("device_category"),
                 values.get("panel_image_url"),
                 values.get("port_count"),
@@ -152,6 +155,7 @@ public class DeviceTemplateActionController {
 
     @PutMapping("/templates/{id}")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
+    @Transactional
     public Map<String, Object> updateTemplate(@PathVariable Long id, @RequestBody Map<String, Object> payload) {
         Map<String, Object> existing = jdbcTemplate.queryForMap("select * from device_models where id = ?", id);
         Map<String, Object> merged = new LinkedHashMap<>(existing);
@@ -162,7 +166,6 @@ public class DeviceTemplateActionController {
                 update device_models
                 set brand_id = ?,
                     model_code = ?,
-                    name = ?,
                     device_category = ?,
                     panel_image_url = ?,
                     port_count = ?,
@@ -176,7 +179,6 @@ public class DeviceTemplateActionController {
                 """,
             values.get("brand_id"),
             values.get("model_code"),
-            values.get("name"),
             values.get("device_category"),
             values.get("panel_image_url"),
             values.get("port_count"),
@@ -193,6 +195,7 @@ public class DeviceTemplateActionController {
 
     @DeleteMapping("/templates/{id}")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
+    @Transactional
     public Map<String, Object> deleteTemplate(@PathVariable Long id) {
         Long count = jdbcTemplate.queryForObject("select count(*) from device_models where id = ? and system_default = true", Long.class, id);
         if (count != null && count > 0) {
@@ -378,6 +381,7 @@ public class DeviceTemplateActionController {
 
     @PostMapping(value = "/{id}/ports/detect", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
+    @Transactional
     public Map<String, Object> detectPanelPorts(
         @PathVariable Long id,
         @RequestParam(defaultValue = "true") boolean save,
@@ -392,6 +396,7 @@ public class DeviceTemplateActionController {
 
     @PostMapping(value = "/{id}/ports/detect", consumes = MediaType.APPLICATION_JSON_VALUE)
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
+    @Transactional
     public Map<String, Object> detectStoredPanelPorts(
         @PathVariable Long id,
         @RequestParam(defaultValue = "true") boolean save,
@@ -494,6 +499,7 @@ public class DeviceTemplateActionController {
 
     @PostMapping("/{id}/generate-ports")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
+    @Transactional
     public Map<String, Object> generatePorts(
         @PathVariable Long id,
         @RequestParam(defaultValue = "24") int count,
@@ -503,7 +509,7 @@ public class DeviceTemplateActionController {
         String resolvedLayout = devicePanelTemplateService.resolveLayout(
             layout,
             String.valueOf(model.getOrDefault("device_category", "")),
-            String.valueOf(model.getOrDefault("name", ""))
+            String.valueOf(model.getOrDefault("model_code", ""))
         );
         var ports = devicePanelTemplateService.generate(resolvedLayout, count);
         double originalWidth = toDouble(model.get("standard_width"), PANEL_IMAGE_WIDTH);
@@ -553,6 +559,7 @@ public class DeviceTemplateActionController {
 
     @PostMapping("/{modelId}/apply-to-device/{deviceId}")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
+    @Transactional
     public Map<String, Object> applyToDevice(@PathVariable Long modelId, @PathVariable Long deviceId) {
         jdbcTemplate.update(
             """
@@ -572,47 +579,75 @@ public class DeviceTemplateActionController {
 
     @PutMapping("/{id}/ports")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
+    @Transactional
     public Map<String, Object> replacePorts(@PathVariable Long id, @RequestBody Map<String, Object> payload) {
         @SuppressWarnings("unchecked")
         var ports = (java.util.List<Map<String, Object>>) payload.getOrDefault("ports", java.util.List.of());
-        jdbcTemplate.update("delete from device_model_ports where model_id = ?", id);
+        List<Long> existingPortIds = jdbcTemplate.queryForList(
+            "select id from device_model_ports where model_id = ?",
+            Long.class,
+            id
+        );
+        Set<Long> retainedPortIds = new HashSet<>();
+        for (Map<String, Object> port : ports) {
+            Long portId = nullableLong(port.get("id"));
+            if (portId != null && existingPortIds.contains(portId)) {
+                retainedPortIds.add(portId);
+            }
+        }
+        for (Long existingPortId : existingPortIds) {
+            if (!retainedPortIds.contains(existingPortId)) {
+                jdbcTemplate.update("delete from device_model_ports where id = ? and model_id = ?", existingPortId, id);
+            }
+        }
         int order = 1;
         for (Map<String, Object> port : ports) {
             PortGeometry geometry = geometryFromPayload(port);
-            jdbcTemplate.update(
-                """
-                    insert into device_model_ports(
-                        model_id, port_name, port_type, port_order, x_percent, y_percent, row_no, col_no,
-                        width_percent, height_percent, original_width, original_height, x_px, y_px, width_px, height_px,
-                        x_ratio, y_ratio, width_ratio, height_ratio,
-                        indicator_x_percent, indicator_y_percent, indicator_size_percent, visual_role, status
-                    )
-                    values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PORT', 'TEMPLATE')
-                    """,
-                id,
-                String.valueOf(port.getOrDefault("port_name", "P" + order)),
-                String.valueOf(port.getOrDefault("port_type", "RJ45")),
-                toInt(port.get("port_order"), order),
-                geometry.centerXPercent(),
-                geometry.centerYPercent(),
-                toInt(port.get("row_no"), 1),
-                toInt(port.get("col_no"), order),
-                geometry.widthPercent(),
-                geometry.heightPercent(),
-                geometry.originalWidth(),
-                geometry.originalHeight(),
-                geometry.x(),
-                geometry.y(),
-                geometry.width(),
-                geometry.height(),
-                geometry.xRatio(),
-                geometry.yRatio(),
-                geometry.widthRatio(),
-                geometry.heightRatio(),
-                toNullablePercent(port, "indicator_center_x", "indicator_x_percent", geometry.originalWidth()),
-                toNullablePercent(port, "indicator_center_y", "indicator_y_percent", geometry.originalHeight()),
-                toNullableDouble(port.get("indicator_size_percent"))
-            );
+            String portName = String.valueOf(port.getOrDefault("port_name", "P" + order));
+            String portType = String.valueOf(port.getOrDefault("port_type", "RJ45"));
+            int portOrder = toInt(port.get("port_order"), order);
+            int rowNo = toInt(port.get("row_no"), 1);
+            int colNo = toInt(port.get("col_no"), order);
+            Double indicatorX = toNullablePercent(port, "indicator_center_x", "indicator_x_percent", geometry.originalWidth());
+            Double indicatorY = toNullablePercent(port, "indicator_center_y", "indicator_y_percent", geometry.originalHeight());
+            Double indicatorSize = toNullableDouble(port.get("indicator_size_percent"));
+            Long portId = nullableLong(port.get("id"));
+            if (portId != null && retainedPortIds.contains(portId)) {
+                jdbcTemplate.update(
+                    """
+                        update device_model_ports
+                        set port_name = ?, port_type = ?, port_order = ?, x_percent = ?, y_percent = ?, row_no = ?, col_no = ?,
+                            width_percent = ?, height_percent = ?, original_width = ?, original_height = ?,
+                            x_px = ?, y_px = ?, width_px = ?, height_px = ?,
+                            x_ratio = ?, y_ratio = ?, width_ratio = ?, height_ratio = ?,
+                            indicator_x_percent = ?, indicator_y_percent = ?, indicator_size_percent = ?,
+                            visual_role = 'PORT', status = 'TEMPLATE', updated_at = now()
+                        where id = ? and model_id = ?
+                        """,
+                    portName, portType, portOrder, geometry.centerXPercent(), geometry.centerYPercent(), rowNo, colNo,
+                    geometry.widthPercent(), geometry.heightPercent(), geometry.originalWidth(), geometry.originalHeight(),
+                    geometry.x(), geometry.y(), geometry.width(), geometry.height(),
+                    geometry.xRatio(), geometry.yRatio(), geometry.widthRatio(), geometry.heightRatio(),
+                    indicatorX, indicatorY, indicatorSize, portId, id
+                );
+            } else {
+                jdbcTemplate.update(
+                    """
+                        insert into device_model_ports(
+                            model_id, port_name, port_type, port_order, x_percent, y_percent, row_no, col_no,
+                            width_percent, height_percent, original_width, original_height, x_px, y_px, width_px, height_px,
+                            x_ratio, y_ratio, width_ratio, height_ratio,
+                            indicator_x_percent, indicator_y_percent, indicator_size_percent, visual_role, status
+                        )
+                        values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PORT', 'TEMPLATE')
+                        """,
+                    id, portName, portType, portOrder, geometry.centerXPercent(), geometry.centerYPercent(), rowNo, colNo,
+                    geometry.widthPercent(), geometry.heightPercent(), geometry.originalWidth(), geometry.originalHeight(),
+                    geometry.x(), geometry.y(), geometry.width(), geometry.height(),
+                    geometry.xRatio(), geometry.yRatio(), geometry.widthRatio(), geometry.heightRatio(),
+                    indicatorX, indicatorY, indicatorSize
+                );
+            }
             order++;
         }
         int standardWidth = ports.isEmpty() ? (int) PANEL_IMAGE_WIDTH : originalWidth(ports.get(0));
@@ -630,6 +665,7 @@ public class DeviceTemplateActionController {
 
     @PostMapping("/{id}/ports/detected")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
+    @Transactional
     public Map<String, Object> importDetectedPorts(@PathVariable Long id, @RequestBody Map<String, Object> payload) {
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> detections = (List<Map<String, Object>>) payload.getOrDefault("ports", List.of());
@@ -973,7 +1009,6 @@ public class DeviceTemplateActionController {
 
     private Map<String, Object> validateTemplatePayload(Map<String, Object> payload, boolean systemDefault) {
         String modelCode = required(string(payload.get("model_code")), "型号ID不能为空");
-        String name = required(string(payload.get("name")), "设备名称不能为空");
         String deviceCategory = normalizeType(string(payload.get("device_category")));
         String panelImageUrl = required(string(payload.get("panel_image_url")), "设备样张不能为空");
         Object brandId = payload.get("brand_id");
@@ -983,7 +1018,6 @@ public class DeviceTemplateActionController {
         Map<String, Object> values = new LinkedHashMap<>();
         values.put("brand_id", brandId);
         values.put("model_code", systemDefault ? modelCode : modelCode.trim());
-        values.put("name", name);
         values.put("device_category", deviceCategory);
         values.put("panel_image_url", panelImageUrl);
         values.put("port_count", toInt(payload.get("port_count"), defaultPortCount(deviceCategory)));
@@ -1051,5 +1085,19 @@ public class DeviceTemplateActionController {
 
     private String string(Object value) {
         return value == null ? "" : String.valueOf(value);
+    }
+
+    private Long nullableLong(Object value) {
+        if (value instanceof Number number) {
+            return number.longValue();
+        }
+        if (!StringUtils.hasText(string(value))) {
+            return null;
+        }
+        try {
+            return Long.parseLong(string(value).trim());
+        } catch (NumberFormatException ignored) {
+            return null;
+        }
     }
 }

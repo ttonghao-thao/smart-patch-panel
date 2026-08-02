@@ -116,6 +116,7 @@ describe('rack workbench model', () => {
     expect(rackWorkbenchSource).not.toContain('zoomOut');
     expect(rackWorkbenchSource).not.toContain('resetZoom');
     expect(rackWorkbenchSource).toContain('const actualUnitHeight = computed(() => UNIT_HEIGHT_PRESETS[unitHeightPreset.value])');
+    expect(rackWorkbenchSource).not.toContain('1U {{ Math.round(actualUnitHeight) }}px');
   });
 
   it('keeps the device detail panel port labels small', () => {
@@ -224,6 +225,19 @@ describe('rack workbench model', () => {
     expect(rackPageSource).toContain('uHeight: selectedTemplateUHeight.value');
     expect(rackPageSource).toContain('高度来自设备模板');
     expect(rackPageSource).not.toContain('v-model="switchForm.uHeight"');
+  });
+
+  it('creates rack devices with required instance identity and type-specific fields', () => {
+    expect(rackPageSource).toContain('label="设备名称" required');
+    expect(rackPageSource).toContain('label="设备编号" required');
+    expect(rackPageSource).toContain('maxlength="32"');
+    expect(rackPageSource).toContain('label="设备类型" required');
+    expect(rackPageSource).toContain('label="设备型号" required');
+    expect(rackPageSource).toContain('v-if="hasDeviceIp" label="设备 IP"');
+    expect(rackPageSource).toContain('v-if="isSwitchDevice" label="SNMP 版本" required');
+    expect(rackPageSource).toContain('v-if="isSwitchDevice" label="SNMP 团体字" required');
+    expect(rackPageSource).toContain(':label="model.model_code"');
+    expect(rackPageSource).not.toContain('label="设备别名"');
   });
 
   it('keeps rack links anchored to current port DOM centers', () => {

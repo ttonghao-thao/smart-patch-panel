@@ -40,6 +40,7 @@ public class RackVisualizationService {
                 select d.id, d.rack_id as "rackId", d.name, d.device_alias as "deviceAlias",
                        d.device_type as "deviceType", d.vendor, d.model, d.model_id as "modelId",
                        d.asset_no as "assetNo", d.ip_address as "ipAddress",
+                       d.snmp_version as "snmpVersion", d.snmp_community as "snmpCommunity",
                        d.start_u as "startU", coalesce(dm.u_height, d.u_height) as "uHeight", d.depth_mm as "depthMm", d.status
                 from devices d
                 left join device_models dm on dm.id = d.model_id
@@ -70,10 +71,19 @@ public class RackVisualizationService {
                            (select count(*) from alerts a
                              where a.source_type = 'PORT' and a.source_id = p.id and a.status = 'unhandled') as alert_count
                     from ports p
+                    left join device_model_ports linked_template on linked_template.id = p.model_port_id
                     where p.device_id = ?
-                    order by p.id
+                      and (
+                        p.model_port_id is not null
+                        or not exists (
+                          select 1 from device_model_ports available_template
+                          where available_template.model_id = ? and available_template.visual_role = 'PORT'
+                        )
+                      )
+                    order by linked_template.row_no, linked_template.port_order, p.id
                     """,
-                deviceId
+                deviceId,
+                modelId
             );
             mergeStatuses(ports, statuses);
             List<Map<String, Object>> modelPorts = modelId == null ? List.of() : jdbcTemplate.queryForList(
@@ -84,7 +94,7 @@ public class RackVisualizationService {
                            x_ratio, y_ratio, width_ratio, height_ratio,
                            indicator_x_percent, indicator_y_percent, indicator_size_percent, visual_role, status
                     from device_model_ports
-                    where model_id = ?
+                    where model_id = ? and visual_role = 'PORT'
                     order by row_no, port_order, id
                     """,
                 modelId
@@ -156,10 +166,17 @@ public class RackVisualizationService {
                 Function.identity(),
                 (first, ignored) -> first
             ));
+        Map<Long, Map<String, Object>> templatesById = modelPorts.stream()
+            .filter(template -> template.get("id") instanceof Number)
+            .collect(Collectors.toMap(
+                template -> number(template.get("id")),
+                Function.identity(),
+                (first, ignored) -> first
+            ));
         List<Map<String, Object>> usedTemplates = new ArrayList<>();
         for (int index = 0; index < ports.size(); index++) {
             Map<String, Object> port = ports.get(index);
-            Map<String, Object> template = templateForPort(port, modelPorts, templatesByName, usedTemplates, index);
+            Map<String, Object> template = templateForPort(port, modelPorts, templatesById, templatesByName, usedTemplates, index);
             if (!template.isEmpty()) {
                 usedTemplates.add(template);
             }
@@ -224,10 +241,15 @@ public class RackVisualizationService {
     private Map<String, Object> templateForPort(
         Map<String, Object> port,
         List<Map<String, Object>> modelPorts,
+        Map<Long, Map<String, Object>> templatesById,
         Map<String, Map<String, Object>> templatesByName,
         List<Map<String, Object>> usedTemplates,
         int index
     ) {
+        Map<String, Object> byId = templatesById.get(number(port.get("model_port_id")));
+        if (byId != null && !usedTemplates.contains(byId)) {
+            return byId;
+        }
         Map<String, Object> byName = templatesByName.get(normalizeName(port.get("name")));
         if (byName != null && !usedTemplates.contains(byName)) {
             return byName;

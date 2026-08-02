@@ -13,3 +13,4 @@ ADR（Architecture Decision Record）记录长期有效、会影响后续实现�
 - [ADR-005：MQTT Gateway 永久装配且运行时只启用一条 Broker 配置](ADR-005-single-active-mqtt-runtime.md)
 - [ADR-006：认证用户详情采用短缓存并在用户写入后主动失效](ADR-006-short-lived-auth-user-cache.md)
 - [ADR-007：Compose 服务统一运行时区但协议时间戳保持 UTC](ADR-007-compose-runtime-timezone.md)
+- [ADR-008：设备型号与上架设备实例分离并稳定绑定端口](ADR-008-device-model-rack-instance-boundary.md)

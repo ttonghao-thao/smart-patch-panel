@@ -19,23 +19,22 @@ export const baseResourceConfigs: ResourceConfigMap = {
       writeRoles: ['SUPER_ADMIN', 'ADMIN']
     },
   systemDevices: {
-      title: '设备信息管理',
+      title: '设备型号管理',
       apiPath: '/phase2/device-models',
-      description: '维护交换机、配线架及DTU设备型号；设备型号和设备名称均不可重复',
+      description: '维护交换机、配线架及 DTU 的型号、类型、端口数量、样张和 U 高度；设备名称属于上架后的设备实例',
       columns: [
         { prop: 'model_code', label: '设备型号' },
-        { prop: 'name', label: '设备名称' },
         { prop: 'device_category', label: '设备类型', options: [
           { label: '交换机', value: 'SWITCH' },
           { label: '配线架', value: 'ELECTRONIC_PATCH_PANEL' },
           { label: 'DTU设备', value: 'DTU' }
         ] },
         { prop: 'brand_id', label: '设备品牌', lookupApiPath: '/system/device-brands', lookupLabelFields: ['code', 'name'] },
+        { prop: 'port_count', label: '端口数量' },
         { prop: 'u_height', label: '设备高度（U）' }
       ],
       fields: [
         { prop: 'model_code', label: '设备型号', required: true },
-        { prop: 'name', label: '设备名称', required: true },
         { prop: 'device_category', label: '设备类型', type: 'select', required: true, options: [
           { label: '交换机', value: 'SWITCH' },
           { label: '配线架', value: 'ELECTRONIC_PATCH_PANEL' },
@@ -49,9 +48,10 @@ export const baseResourceConfigs: ResourceConfigMap = {
           optionsApiPath: '/system/device-brands',
           optionLabelFields: ['code', 'name']
         },
+        { prop: 'port_count', label: '端口数量', type: 'number', required: true, min: 0 },
         { prop: 'u_height', label: '设备高度（U）', type: 'number', required: true, min: 1 }
       ],
-      defaults: { device_category: 'SWITCH', u_height: 1 },
+      defaults: { device_category: 'SWITCH', port_count: 0, u_height: 1 },
       writeRoles: ['SUPER_ADMIN', 'ADMIN']
     },
   users: {
@@ -199,10 +199,9 @@ export const baseResourceConfigs: ResourceConfigMap = {
         { prop: 'rackId', label: '机柜 ID' },
         { prop: 'name', label: '设备名称' },
         { prop: 'deviceType', label: '类型' },
-        { prop: 'deviceAlias', label: '设备别名' },
-        { prop: 'modelId', label: '模板 ID' },
+        { prop: 'modelId', label: '设备型号 ID' },
+        { prop: 'assetNo', label: '设备编号' },
         { prop: 'ipAddress', label: 'IP' },
-        { prop: 'assetNo', label: '资产号' },
         { prop: 'startU', label: '起始 U' },
         { prop: 'uHeight', label: '高度 U' },
         { prop: 'status', label: '状态' }
@@ -216,7 +215,7 @@ export const baseResourceConfigs: ResourceConfigMap = {
           optionLabelFields: ['code', 'name']
         },
         { prop: 'name', label: '设备名称', required: true },
-        { prop: 'deviceAlias', label: '设备别名' },
+        { prop: 'assetNo', label: '设备编号', required: true },
         { prop: 'deviceType', label: '设备类型' },
         { prop: 'vendor', label: '厂商' },
         { prop: 'model', label: '型号' },
@@ -225,10 +224,9 @@ export const baseResourceConfigs: ResourceConfigMap = {
           label: '设备模板',
           type: 'select',
           optionsApiPath: '/phase2/device-models',
-          optionLabelFields: ['name', 'device_category']
+          optionLabelFields: ['model_code', 'device_category']
         },
         { prop: 'serialNo', label: '序列号' },
-        { prop: 'assetNo', label: '资产号' },
         { prop: 'ipAddress', label: 'IP 地址' },
         { prop: 'snmpVersion', label: 'SNMP 版本' },
         { prop: 'snmpCommunity', label: 'SNMP 团体字' },

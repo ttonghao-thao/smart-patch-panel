@@ -65,10 +65,12 @@ class DevicePlacementServiceTest {
         device.setModelId(3L);
         device.setStartU(12);
         device.setUHeight(1);
+        device.setSnmpVersion("v2c");
+        device.setSnmpCommunity("public");
         when(jdbcTemplate.queryForObject(contains("join rooms"), eq(Long.class), eq(9L))).thenReturn(1L);
         when(jdbcTemplate.queryForObject("select capacity_u from racks where id = ?", Integer.class, 9L)).thenReturn(42);
         when(jdbcTemplate.queryForMap(contains("from device_models"), eq(3L)))
-            .thenReturn(Map.of("name", "交换机型号", "deviceCategory", "SWITCH", "uHeight", 1));
+            .thenReturn(Map.of("modelCode", "SW-24", "deviceCategory", "SWITCH", "uHeight", 1));
         when(jdbcTemplate.query(
             anyString(),
             ArgumentMatchers.<RowMapper<DevicePlacementService.OccupiedRange>>any(),
@@ -98,7 +100,7 @@ class DevicePlacementServiceTest {
         when(jdbcTemplate.queryForObject(contains("join rooms"), eq(Long.class), eq(9L))).thenReturn(1L);
         when(jdbcTemplate.queryForObject("select capacity_u from racks where id = ?", Integer.class, 9L)).thenReturn(42);
         when(jdbcTemplate.queryForMap(contains("from device_models"), eq(3L)))
-            .thenReturn(Map.of("name", "配线架型号", "deviceCategory", "ELECTRONIC_PATCH_PANEL", "uHeight", 2));
+            .thenReturn(Map.of("modelCode", "PP-24", "deviceCategory", "ELECTRONIC_PATCH_PANEL", "uHeight", 2));
         when(jdbcTemplate.query(
             anyString(),
             ArgumentMatchers.<RowMapper<DevicePlacementService.OccupiedRange>>any(),
@@ -122,7 +124,7 @@ class DevicePlacementServiceTest {
         when(jdbcTemplate.queryForObject(contains("join rooms"), eq(Long.class), eq(9L))).thenReturn(1L);
         when(jdbcTemplate.queryForObject("select capacity_u from racks where id = ?", Integer.class, 9L)).thenReturn(42);
         when(jdbcTemplate.queryForMap(contains("from device_models"), eq(3L)))
-            .thenReturn(Map.of("name", "DTU型号", "deviceCategory", "DTU", "uHeight", 1));
+            .thenReturn(Map.of("modelCode", "DTU-4", "deviceCategory", "DTU", "uHeight", 1));
         when(jdbcTemplate.query(
             anyString(),
             ArgumentMatchers.<RowMapper<DevicePlacementService.OccupiedRange>>any(),
@@ -165,10 +167,60 @@ class DevicePlacementServiceTest {
         device.setModelId(3L);
         when(jdbcTemplate.queryForObject(contains("join rooms"), eq(Long.class), eq(9L))).thenReturn(1L);
         when(jdbcTemplate.queryForMap(contains("from device_models"), eq(3L)))
-            .thenReturn(Map.of("name", "其他设备", "deviceCategory", "OTHER", "uHeight", 1));
+            .thenReturn(Map.of("modelCode", "OTHER", "deviceCategory", "OTHER", "uHeight", 1));
 
         ResponseStatusException error = assertThrows(ResponseStatusException.class, () -> placementService.validate(device, null));
 
         assertTrue(error.getReason().contains("仅支持"));
+    }
+
+    @Test
+    void patchPanelClearsIpAndSnmpAndUsesModelCode() {
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+        DevicePlacementService placementService = new DevicePlacementService(jdbcTemplate);
+        Device device = new Device();
+        device.setRackId(9L);
+        device.setModelId(3L);
+        device.setName(" 配线架一 ");
+        device.setAssetNo(" PP-001 ");
+        device.setIpAddress("192.168.1.20");
+        device.setSnmpVersion("v2c");
+        device.setSnmpCommunity("public");
+        device.setStartU(1);
+        when(jdbcTemplate.queryForObject(contains("join rooms"), eq(Long.class), eq(9L))).thenReturn(1L);
+        when(jdbcTemplate.queryForObject("select capacity_u from racks where id = ?", Integer.class, 9L)).thenReturn(42);
+        when(jdbcTemplate.queryForMap(contains("from device_models"), eq(3L)))
+            .thenReturn(Map.of("modelCode", "PP-24", "deviceCategory", "ELECTRONIC_PATCH_PANEL", "uHeight", 1));
+        when(jdbcTemplate.query(
+            anyString(),
+            ArgumentMatchers.<RowMapper<DevicePlacementService.OccupiedRange>>any(),
+            ArgumentMatchers.<Object[]>any()
+        )).thenReturn(List.of());
+
+        placementService.validate(device, null);
+
+        assertEquals("配线架一", device.getName());
+        assertEquals("PP-001", device.getAssetNo());
+        assertEquals("PP-24", device.getModel());
+        assertEquals(null, device.getIpAddress());
+        assertEquals(null, device.getSnmpVersion());
+        assertEquals(null, device.getSnmpCommunity());
+    }
+
+    @Test
+    void switchRequiresSnmpVersionAndCommunity() {
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+        DevicePlacementService placementService = new DevicePlacementService(jdbcTemplate);
+        Device device = new Device();
+        device.setRackId(9L);
+        device.setModelId(3L);
+        device.setStartU(1);
+        when(jdbcTemplate.queryForObject(contains("join rooms"), eq(Long.class), eq(9L))).thenReturn(1L);
+        when(jdbcTemplate.queryForMap(contains("from device_models"), eq(3L)))
+            .thenReturn(Map.of("modelCode", "SW-24", "deviceCategory", "SWITCH", "uHeight", 1));
+
+        ResponseStatusException error = assertThrows(ResponseStatusException.class, () -> placementService.validate(device, null));
+
+        assertTrue(error.getReason().contains("SNMP"));
     }
 }

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, reactive, ref } from 'vue';
-import { Delete, MagicStick, Plus, Refresh, Select, UploadFilled } from '@element-plus/icons-vue';
+import { Delete, MagicStick, Refresh, Select, UploadFilled } from '@element-plus/icons-vue';
 import { ElMessage } from 'element-plus';
 import http, { listResource } from '../api/http';
 import DevicePortImage from '../components/DevicePortImage.vue';
@@ -14,7 +14,6 @@ interface DeviceModel {
   brand_id?: number;
   vendor?: string;
   model_code?: string;
-  name?: string;
   device_category?: DeviceType | string;
   panel_image_url?: string;
   originalImageUrl?: string;
@@ -55,9 +54,9 @@ interface TemplatePort {
 }
 
 const deviceTypes = [
-  { label: 'DTU', value: 'DTU', defaultModelCode: 'ws-0', defaultName: '默认DTU', layout: 'DTU_RACK_1U', portCount: 4 },
-  { label: '配线架', value: 'ELECTRONIC_PATCH_PANEL', defaultModelCode: 'panel-x', defaultName: '默认配线架', layout: 'ELECTRONIC_PATCH_24', portCount: 24 },
-  { label: '交换机', value: 'SWITCH', defaultModelCode: 'switch-s', defaultName: '默认交换机', layout: 'SWITCH_24_4', portCount: 28 }
+  { label: 'DTU', value: 'DTU', defaultModelCode: 'ws-0', layout: 'DTU_RACK_1U', portCount: 4 },
+  { label: '配线架', value: 'ELECTRONIC_PATCH_PANEL', defaultModelCode: 'panel-x', layout: 'ELECTRONIC_PATCH_24', portCount: 24 },
+  { label: '交换机', value: 'SWITCH', defaultModelCode: 'switch-s', layout: 'SWITCH_24_4', portCount: 28 }
 ] as const;
 
 const RACK_FRONT_WIDTH = 1000;
@@ -80,7 +79,6 @@ const detecting = ref(false);
 const form = reactive<DeviceModel>({
   device_category: 'SWITCH',
   model_code: '',
-  name: '',
   vendor: '',
   panel_image_url: '',
   port_count: 24,
@@ -103,7 +101,6 @@ function resetForm(type: DeviceType = 'SWITCH') {
     brand_id: undefined,
     vendor: '',
     model_code: '',
-    name: '',
     device_category: meta.value,
     panel_image_url: '',
     originalImageUrl: '',
@@ -127,7 +124,6 @@ function syncForm(model: DeviceModel) {
     brand_id: model.brand_id,
     vendor: model.vendor || '',
     model_code: model.model_code || '',
-    name: model.name || '',
     device_category: model.device_category || 'SWITCH',
     panel_image_url: model.panel_image_url || '',
     originalImageUrl: model.originalImageUrl || model.panel_image_url || '',
@@ -168,11 +164,6 @@ async function loadEditor() {
   syncForm(data.model);
 }
 
-function beginCreate() {
-  selectedModelId.value = undefined;
-  resetForm();
-}
-
 async function chooseModel(value: number) {
   selectedModelId.value = Number(value);
   await loadEditor();
@@ -189,7 +180,7 @@ function onTypeChange(value: DeviceType) {
 
 function validateTemplate() {
   if (!form.id) {
-    ElMessage.warning('请从设备信息管理数据中选择设备名称和设备型号');
+    ElMessage.warning('请从设备型号管理中选择设备型号');
     return false;
   }
   if (!form.device_category) {
@@ -198,10 +189,6 @@ function validateTemplate() {
   }
   if (!form.model_code?.trim()) {
     ElMessage.warning('请输入型号ID');
-    return false;
-  }
-  if (!form.name?.trim()) {
-    ElMessage.warning('请输入设备名称');
     return false;
   }
   if (!form.panel_image_url?.trim()) {
@@ -264,7 +251,6 @@ async function saveTemplate() {
       vendor: form.vendor,
       brand_id: form.brand_id,
       model_code: form.model_code,
-      name: form.name,
       device_category: form.device_category,
       panel_image_url: form.panel_image_url,
       originalImageUrl: form.originalImageUrl || form.panel_image_url,
@@ -292,7 +278,7 @@ async function saveTemplate() {
 
 async function uploadPanelImage(options: any) {
   if (uploadDisabled.value) {
-    ElMessage.warning('请先从设备信息管理中选择设备名称和设备型号');
+    ElMessage.warning('请先从设备型号管理中选择设备型号');
     options.onError?.(new Error('missing model code'));
     return;
   }
@@ -625,11 +611,10 @@ onMounted(() => loadModels(false));
     <div class="page-toolbar">
       <div>
         <h2>设备列表</h2>
-        <p>从“设备信息管理”选择设备型号，为交换机、配线架或 DTU 配置样张与端口数量</p>
+        <p>从“设备型号管理”选择型号，为交换机、配线架或 DTU 配置样张与端口数量</p>
       </div>
       <div class="toolbar-actions">
         <el-button :icon="Refresh" @click="loadModels()">刷新</el-button>
-        <el-button v-if="canOperate" type="primary" :icon="Plus" @click="beginCreate()">新增端口配置</el-button>
       </div>
     </div>
 
@@ -637,7 +622,6 @@ onMounted(() => loadModels(false));
       <aside class="device-template-list">
         <el-table :data="models" border height="320" highlight-current-row :current-row-key="selectedModelId" row-key="id" @row-click="(row: DeviceModel) => { selectedModelId = row.id; loadEditor(); }">
           <el-table-column prop="model_code" label="设备型号" width="160" />
-          <el-table-column prop="name" label="设备名称" min-width="150" />
           <el-table-column label="类型" width="92">
             <template #default="{ row }">
               {{ deviceTypes.find((type) => type.value === row.device_category)?.label || row.device_category }}
@@ -657,13 +641,6 @@ onMounted(() => loadModels(false));
         <el-form label-width="96px" class="device-template-form">
           <el-row :gutter="16">
             <el-col :span="8">
-              <el-form-item label="设备名称" required>
-                <el-select v-model="selectedModelId" filterable placeholder="请选择设备名称" @change="chooseModel">
-                  <el-option v-for="model in models" :key="model.id" :label="model.name" :value="model.id" />
-                </el-select>
-              </el-form-item>
-            </el-col>
-            <el-col :span="8">
               <el-form-item label="设备型号" required>
                 <el-select v-model="selectedModelId" filterable placeholder="请选择设备型号" @change="chooseModel">
                   <el-option v-for="model in models" :key="model.id" :label="model.model_code" :value="model.id" />
@@ -672,7 +649,7 @@ onMounted(() => loadModels(false));
             </el-col>
             <el-col :span="8">
               <el-form-item label="设备类型" required>
-                <el-select v-model="form.device_category" :disabled="!canOperate" @change="onTypeChange">
+                <el-select v-model="form.device_category" disabled @change="onTypeChange">
                   <el-option v-for="type in deviceTypes" :key="type.value" :label="type.label" :value="type.value" />
                 </el-select>
               </el-form-item>
@@ -696,7 +673,7 @@ onMounted(() => loadModels(false));
         </el-form>
 
         <div class="toolbar-actions template-actions">
-          <span v-if="selectedType" class="muted-text">当前类型：{{ selectedType.label }}；设备名称和型号来源于设备信息管理</span>
+          <span v-if="selectedType" class="muted-text">当前类型：{{ selectedType.label }}；设备型号来源于设备型号管理</span>
           <el-button v-if="canOperate" type="primary" :icon="Select" :loading="saving" :disabled="!form.id" @click="saveTemplate">保存设备配置</el-button>
         </div>
       </main>

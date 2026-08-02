@@ -383,7 +383,7 @@ class DeviceTemplateActionControllerTest {
     }
 
     @Test
-    void replacePortsUsesMatchingInsertPlaceholdersForSavedCoordinates() {
+    void replacePortsPreservesExistingTemplatePortIdentityAndCoordinates() {
         StorageProperties properties = new StorageProperties();
         properties.setLocalPath(tempDir.toString());
         JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
@@ -392,12 +392,14 @@ class DeviceTemplateActionControllerTest {
         when(jdbcTemplate.update(any(String.class), any(Object[].class))).thenAnswer(invocation -> {
             String sql = invocation.getArgument(0);
             Object[] args = java.util.Arrays.copyOfRange(invocation.getArguments(), 1, invocation.getArguments().length);
-            if (sql.contains("insert into device_model_ports")) {
-                assertEquals(args.length, countPlaceholders(sql), "insert placeholders must match bound arguments");
-                persistedPortName[0] = String.valueOf(args[1]);
+            if (sql.contains("update device_model_ports")) {
+                assertEquals(args.length, countPlaceholders(sql), "update placeholders must match bound arguments");
+                persistedPortName[0] = String.valueOf(args[0]);
             }
             return 1;
         });
+        when(jdbcTemplate.queryForList("select id from device_model_ports where model_id = ?", Long.class, 7L))
+            .thenReturn(List.of(1L));
         when(jdbcTemplate.queryForMap(org.mockito.ArgumentMatchers.any(String.class), eq(7L))).thenReturn(Map.of(
             "id", 7L,
             "model_code", "switch-s",
@@ -423,6 +425,7 @@ class DeviceTemplateActionControllerTest {
         );
 
         var result = controller.replacePorts(7L, Map.of("ports", List.of(Map.ofEntries(
+            Map.entry("id", 1L),
             Map.entry("port_name", "24"),
             Map.entry("port_type", "RJ45"),
             Map.entry("port_order", 1),
@@ -463,7 +466,6 @@ class DeviceTemplateActionControllerTest {
             eq(Long.class),
             eq(null),
             eq("custom-switch"),
-            eq("自定义交换机"),
             eq("SWITCH"),
             eq("/uploads/device-panels/custom.png"),
             eq(24),
@@ -475,8 +477,7 @@ class DeviceTemplateActionControllerTest {
         )).thenReturn(8L);
         when(jdbcTemplate.queryForMap(org.mockito.ArgumentMatchers.any(String.class), eq(8L))).thenReturn(Map.of(
             "id", 8L,
-            "model_code", "custom-switch",
-            "name", "自定义交换机"
+            "model_code", "custom-switch"
         ));
         when(jdbcTemplate.queryForList("select * from device_model_ports where model_id = ? order by row_no, port_order, id", 8L))
             .thenReturn(List.of());
@@ -484,7 +485,6 @@ class DeviceTemplateActionControllerTest {
         @SuppressWarnings("unchecked")
         Map<String, Object> model = (Map<String, Object>) controller.createTemplate(Map.of(
             "model_code", "custom-switch",
-            "name", "自定义交换机",
             "device_category", "SWITCH",
             "panel_image_url", "/uploads/device-panels/custom.png",
             "port_count", 24,

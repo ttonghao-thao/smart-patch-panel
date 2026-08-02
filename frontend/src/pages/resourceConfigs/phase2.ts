@@ -286,12 +286,12 @@ export const phase2ResourceConfigs: ResourceConfigMap = {
       writeRoles: ['ADMIN', 'OPERATOR']
     },
   deviceModels: {
-      title: '设备型号',
+      title: '设备型号管理',
       apiPath: '/phase2/device-models',
       columns: [
         { prop: 'id', label: 'ID', width: 80 },
         { prop: 'brand_id', label: '品牌 ID' },
-        { prop: 'name', label: '型号' },
+        { prop: 'model_code', label: '设备型号' },
         { prop: 'device_category', label: '类别' },
         { prop: 'port_count', label: '端口数' },
         { prop: 'u_height', label: 'U 高度' },
@@ -299,7 +299,7 @@ export const phase2ResourceConfigs: ResourceConfigMap = {
       ],
       fields: [
         { prop: 'brand_id', label: '品牌 ID', type: 'number' },
-        { prop: 'name', label: '型号', required: true },
+        { prop: 'model_code', label: '设备型号', required: true },
         { prop: 'device_category', label: '类别' },
         { prop: 'panel_image_url', label: '前面板图片' },
         { prop: 'port_count', label: '端口数', type: 'number' },

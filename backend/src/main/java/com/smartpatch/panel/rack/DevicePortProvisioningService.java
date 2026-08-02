@@ -1,7 +1,9 @@
 package com.smartpatch.panel.rack;
 
 import com.smartpatch.panel.model.entity.Device;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -35,21 +37,91 @@ public class DevicePortProvisioningService {
         }
         jdbcTemplate.update(
             """
-                insert into ports(device_id, name, port_type, status)
-                select ?, template.port_name, template.port_type, 'FREE'
-                from device_model_ports template
-                where template.model_id = ?
-                  and template.visual_role = 'PORT'
-                  and not exists (
-                    select 1
-                    from ports existing
-                    where existing.device_id = ?
-                      and existing.name = template.port_name
+                update ports
+                set model_port_id = null
+                where device_id = ?
+                  and model_port_id is not null
+                  and model_port_id not in (
+                    select id from device_model_ports where model_id = ? and visual_role = 'PORT'
                   )
                 """,
             device.getId(),
-            device.getModelId(),
-            device.getId()
+            device.getModelId()
         );
+        List<TemplatePort> templates = jdbcTemplate.query(
+            """
+                select id, port_name, port_type
+                from device_model_ports
+                where model_id = ? and visual_role = 'PORT'
+                order by row_no, port_order, id
+                """,
+            (resultSet, rowNum) -> new TemplatePort(
+                resultSet.getLong("id"),
+                resultSet.getString("port_name"),
+                resultSet.getString("port_type")
+            ),
+            device.getModelId()
+        );
+        List<ExistingPort> existing = new ArrayList<>(jdbcTemplate.query(
+            "select id, name, model_port_id from ports where device_id = ? order by id",
+            (resultSet, rowNum) -> new ExistingPort(
+                resultSet.getLong("id"),
+                resultSet.getString("name"),
+                resultSet.getObject("model_port_id", Long.class)
+            ),
+            device.getId()
+        ));
+        for (TemplatePort template : templates) {
+            ExistingPort matched = removeMatch(existing, template);
+            if (matched == null) {
+                matched = removeFirstUnlinked(existing);
+            }
+            if (matched == null) {
+                jdbcTemplate.update(
+                    "insert into ports(device_id, model_port_id, name, port_type, status) values (?, ?, ?, ?, 'FREE')",
+                    device.getId(),
+                    template.id(),
+                    template.name(),
+                    template.type()
+                );
+            } else {
+                jdbcTemplate.update(
+                    "update ports set model_port_id = ?, name = ?, port_type = ?, updated_at = now() where id = ?",
+                    template.id(),
+                    template.name(),
+                    template.type(),
+                    matched.id()
+                );
+            }
+        }
+    }
+
+    private ExistingPort removeMatch(List<ExistingPort> existing, TemplatePort template) {
+        for (int index = 0; index < existing.size(); index++) {
+            ExistingPort candidate = existing.get(index);
+            if (template.id().equals(candidate.modelPortId()) || normalize(template.name()).equals(normalize(candidate.name()))) {
+                return existing.remove(index);
+            }
+        }
+        return null;
+    }
+
+    private ExistingPort removeFirstUnlinked(List<ExistingPort> existing) {
+        for (int index = 0; index < existing.size(); index++) {
+            if (existing.get(index).modelPortId() == null) {
+                return existing.remove(index);
+            }
+        }
+        return null;
+    }
+
+    private String normalize(String value) {
+        return value == null ? "" : value.trim().toUpperCase(Locale.ROOT);
+    }
+
+    private record TemplatePort(Long id, String name, String type) {
+    }
+
+    private record ExistingPort(Long id, String name, Long modelPortId) {
     }
 }

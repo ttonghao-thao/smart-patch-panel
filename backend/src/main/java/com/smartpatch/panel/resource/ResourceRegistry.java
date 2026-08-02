@@ -87,8 +87,8 @@ public class ResourceRegistry {
             List.of("code", "name", "remark"),
             List.of("code", "name", "remark"));
         registerOperations("device-models", "device_models",
-            List.of("brand_id", "model_code", "name", "device_category", "panel_image_url", "port_count", "u_height", "panel_layout", "system_default", "standard_width", "standard_height", "remark"),
-            List.of("model_code", "name", "device_category", "panel_layout", "remark"));
+            List.of("brand_id", "model_code", "device_category", "panel_image_url", "port_count", "u_height", "panel_layout", "system_default", "standard_width", "standard_height", "remark"),
+            List.of("model_code", "device_category", "panel_layout", "remark"));
         registerOperations("device-model-ports", "device_model_ports",
             List.of("model_id", "port_name", "port_type", "port_order", "row_no", "col_no", "x_percent", "y_percent", "width_percent", "height_percent", "original_width", "original_height", "x_px", "y_px", "width_px", "height_px", "x_ratio", "y_ratio", "width_ratio", "height_ratio", "indicator_x_percent", "indicator_y_percent", "indicator_size_percent", "visual_role"),
             List.of("port_name", "port_type"));

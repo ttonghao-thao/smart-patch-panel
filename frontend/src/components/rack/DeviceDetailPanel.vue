@@ -91,7 +91,7 @@ function linkText(link: PortLink) {
         <el-descriptions v-else :column="1" border size="small">
           <el-descriptions-item label="型号">{{ selectedDevice.model || '-' }}</el-descriptions-item>
           <el-descriptions-item label="IP">{{ selectedDevice.ipAddress || '-' }}</el-descriptions-item>
-          <el-descriptions-item label="资产编号">{{ selectedDevice.assetNo || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="设备编号">{{ selectedDevice.assetNo || '-' }}</el-descriptions-item>
           <el-descriptions-item label="端口数量">{{ selectedDevice.ports.length }}</el-descriptions-item>
         </el-descriptions>
       </section>

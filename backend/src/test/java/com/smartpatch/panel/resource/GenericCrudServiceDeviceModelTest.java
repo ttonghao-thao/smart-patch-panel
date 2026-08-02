@@ -38,15 +38,13 @@ class GenericCrudServiceDeviceModelTest {
         });
         when(jdbcTemplate.queryForMap("select * from device_models where id = ?", 4L)).thenReturn(Map.of(
             "id", 4L,
-            "model_code", "WL-12233",
-            "name", "switch123"
+            "model_code", "WL-12233"
         ));
         GenericCrudService service = new GenericCrudService(jdbcTemplate, new ResourceRegistry());
 
         Map<String, Object> created = service.create("device-models", Map.of(
             "brand_id", 2L,
             "model_code", "wl-12233",
-            "name", "switch123",
             "device_category", "SWITCH"
         ));
 

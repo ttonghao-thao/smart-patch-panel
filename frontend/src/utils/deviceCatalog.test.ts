@@ -20,7 +20,7 @@ describe('current system management requirements', () => {
     );
     const systemMenu = adminLayoutSource.slice(adminLayoutSource.indexOf("title: '系统'"));
     expect(systemMenu).toContain("path: '/system/device-brands', label: '设备品牌'");
-    expect(systemMenu).toContain("path: '/system/device-info', label: '设备信息管理'");
+    expect(systemMenu).toContain("path: '/system/device-info', label: '设备型号管理'");
     expect(systemMenu).toContain("path: '/system/device-ports', label: '设备端口管理'");
     expect(systemMenu).toContain("path: '/system/config', label: '系统配置'");
     expect(systemMenu).toContain("path: '/system/firmware-upgrade', label: '固件升级'");
@@ -34,20 +34,25 @@ describe('current system management requirements', () => {
     expect(routerSource).toContain("path: 'phase2/device-templates', redirect: '/system/device-ports'");
   });
 
-  it('defines device information as unique device-model configuration', () => {
-    expect(baseConfigSource).toContain("apiPath: '/phase2/device-models'");
-    expect(baseConfigSource).toContain('维护交换机、配线架及DTU设备型号；设备型号和设备名称均不可重复');
-    expect(baseConfigSource).toContain("prop: 'model_code', label: '设备型号'");
-    expect(baseConfigSource).toContain("{ label: '配线架', value: 'ELECTRONIC_PATCH_PANEL' }");
-    expect(baseConfigSource).toContain("prop: 'brand_id', label: '设备品牌'");
-    expect(baseConfigSource).toContain("prop: 'u_height', label: '设备高度（U）'");
+  it('defines model management without a device-name property', () => {
+    const modelConfigSource = baseConfigSource.slice(
+      baseConfigSource.indexOf('systemDevices:'),
+      baseConfigSource.indexOf('users:')
+    );
+    expect(modelConfigSource).toContain("apiPath: '/phase2/device-models'");
+    expect(modelConfigSource).toContain("title: '设备型号管理'");
+    expect(modelConfigSource).toContain("prop: 'model_code', label: '设备型号'");
+    expect(modelConfigSource).not.toContain("prop: 'name', label: '设备名称'");
+    expect(modelConfigSource).toContain("{ label: '配线架', value: 'ELECTRONIC_PATCH_PANEL' }");
+    expect(modelConfigSource).toContain("prop: 'brand_id', label: '设备品牌'");
+    expect(modelConfigSource).toContain("prop: 'u_height', label: '设备高度（U）'");
   });
 
   it('supports upper device selection and lower editable port recognition', () => {
     expect(devicePortSource).toContain('<h2>设备列表</h2>');
     expect(devicePortSource).toContain('<h2>端口识别</h2>');
-    expect(devicePortSource).toContain('placeholder="请选择设备名称"');
     expect(devicePortSource).toContain('placeholder="请选择设备型号"');
+    expect(devicePortSource).not.toContain('设备名称');
     expect(devicePortSource).toContain('上传样张');
     expect(devicePortSource).toContain('params: { save: false }');
     expect(devicePortSource).toContain("imageUrl.startsWith('/uploads/device-panels/')");

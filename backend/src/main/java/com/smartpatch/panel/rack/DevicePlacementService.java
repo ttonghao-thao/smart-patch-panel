@@ -10,6 +10,7 @@ import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.util.StringUtils;
 import org.springframework.web.server.ResponseStatusException;
 
 @Service
@@ -77,7 +78,7 @@ public class DevicePlacementService {
         }
         try {
             Map<String, Object> model = jdbcTemplate.queryForMap(
-                "select name, device_category as \"deviceCategory\", u_height as \"uHeight\" from device_models where id = ?",
+                "select model_code as \"modelCode\", device_category as \"deviceCategory\", u_height as \"uHeight\" from device_models where id = ?",
                 device.getModelId()
             );
             String category = String.valueOf(model.get("deviceCategory")).toUpperCase();
@@ -85,11 +86,42 @@ public class DevicePlacementService {
                 throw badRequest("机柜仅支持交换机、配线架和DTU设备");
             }
             device.setDeviceType(category);
-            device.setModel(String.valueOf(model.get("name")));
+            device.setModel(String.valueOf(model.get("modelCode")));
             device.setUHeight(Math.max(1, ((Number) model.get("uHeight")).intValue()));
+            normalizeManagementFields(device, category);
         } catch (EmptyResultDataAccessException exception) {
             throw badRequest("所选设备型号不存在，请刷新后重新选择");
         }
+    }
+
+    private void normalizeManagementFields(Device device, String category) {
+        device.setName(device.getName() == null ? null : device.getName().trim());
+        device.setAssetNo(device.getAssetNo() == null ? null : device.getAssetNo().trim());
+        device.setDeviceAlias(null);
+        if ("ELECTRONIC_PATCH_PANEL".equals(category)) {
+            device.setIpAddress(null);
+        } else if (StringUtils.hasText(device.getIpAddress())) {
+            device.setIpAddress(device.getIpAddress().trim());
+        } else {
+            device.setIpAddress(null);
+        }
+        if (!"SWITCH".equals(category)) {
+            device.setSnmpVersion(null);
+            device.setSnmpCommunity(null);
+            return;
+        }
+        if (!StringUtils.hasText(device.getSnmpVersion())) {
+            throw badRequest("交换机必须选择 SNMP 版本");
+        }
+        String version = device.getSnmpVersion().trim().toLowerCase(java.util.Locale.ROOT);
+        if (!Set.of("v1", "v2c", "v3").contains(version)) {
+            throw badRequest("SNMP 版本只能是 v1、v2c 或 v3");
+        }
+        if (!StringUtils.hasText(device.getSnmpCommunity())) {
+            throw badRequest("交换机必须填写 SNMP 团体字");
+        }
+        device.setSnmpVersion(version);
+        device.setSnmpCommunity(device.getSnmpCommunity().trim());
     }
 
     public void validatePlacement(int capacity, int startU, int uHeight, List<OccupiedRange> occupied) {

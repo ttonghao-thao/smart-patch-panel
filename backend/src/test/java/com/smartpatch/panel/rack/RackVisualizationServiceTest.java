@@ -72,6 +72,23 @@ class RackVisualizationServiceTest {
     }
 
     @Test
+    void matchesSwitchGeometryByStableModelPortIdBeforeNameOrRowOrder() throws Exception {
+        RackVisualizationService service = new RackVisualizationService(null, null, null);
+        List<Map<String, Object>> ports = new ArrayList<>();
+        ports.add(new java.util.HashMap<>(Map.of("id", 1L, "model_port_id", 202L, "name", "GE1")));
+        List<Map<String, Object>> templates = List.of(
+            new java.util.HashMap<>(Map.of("id", 201L, "port_name", "GE1", "x_ratio", 0.10, "y_ratio", 0.20, "width_ratio", 0.03, "height_ratio", 0.10)),
+            new java.util.HashMap<>(Map.of("id", 202L, "port_name", "GE2", "x_ratio", 0.70, "y_ratio", 0.20, "width_ratio", 0.03, "height_ratio", 0.10))
+        );
+
+        Method method = RackVisualizationService.class.getDeclaredMethod("applyTemplateGeometry", List.class, List.class);
+        method.setAccessible(true);
+        method.invoke(service, ports, templates);
+
+        assertEquals(0.70, ((Number) ports.get(0).get("xRatio")).doubleValue(), 0.0001);
+    }
+
+    @Test
     void publishesRackPortGeometryAsRatioFieldsForFrontend() throws Exception {
         RackVisualizationService service = new RackVisualizationService(null, null, null);
         List<Map<String, Object>> ports = new ArrayList<>();

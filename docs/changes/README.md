@@ -6,6 +6,7 @@
 
 ## 索引
 
+- [2026-08-02 设备型号、上架实例与机柜端口对齐](2026-08-02-device-model-rack-instance-port-alignment.md)
 - [2026-08-02 OTA 协议闭环审计与 manifest 模板](2026-08-02-ota-protocol-audit.md)
 - [2026-08-02 首页快捷操作与楼栋刷新布局](2026-08-02-dashboard-building-actions.md)
 - [2026-08-02 系统配置与固件升级页面精简](2026-08-02-system-config-firmware-page-cleanup.md)

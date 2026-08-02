@@ -33,6 +33,7 @@ describe('building management workbench', () => {
     expect(buildingWorkbenchSource).toContain('/info-points/${point.id}/position');
     expect(buildingWorkbenchSource).toContain("http.get<Record<string, unknown>[]>('/info-points/map-markers'");
     expect(buildingWorkbenchSource).toContain('<el-icon aria-hidden="true"><Location /></el-icon>');
+    expect(buildingWorkbenchSource).toContain('class="legend-info-point"');
     expect(buildingWorkbenchSource).toContain('xPercent');
     expect(buildingWorkbenchSource).toContain('yPercent');
     expect(mapEditorSource).toContain('/info-points/${point.id}/position');

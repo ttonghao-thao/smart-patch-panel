@@ -213,9 +213,6 @@ public class GenericCrudService {
             if (message.contains("uk_device_models_model_code")) {
                 return new ResponseStatusException(HttpStatus.CONFLICT, "设备型号已存在", ex);
             }
-            if (message.contains("uk_device_models_name_ci")) {
-                return new ResponseStatusException(HttpStatus.CONFLICT, "设备名称已存在", ex);
-            }
         }
         return new ResponseStatusException(HttpStatus.BAD_REQUEST, "数据不满足唯一性或外键约束", ex);
     }
@@ -233,9 +230,6 @@ public class GenericCrudService {
         if (values.containsKey("model_code")) {
             values.put("model_code", text(values.get("model_code")).toUpperCase(java.util.Locale.ROOT));
         }
-        if (values.containsKey("name")) {
-            values.put("name", text(values.get("name")));
-        }
         if (values.containsKey("device_category")) {
             String category = text(values.get("device_category")).toUpperCase(java.util.Locale.ROOT);
             if (!List.of("SWITCH", "ELECTRONIC_PATCH_PANEL", "DTU").contains(category)) {
@@ -246,9 +240,6 @@ public class GenericCrudService {
         if (creating) {
             if (!StringUtils.hasText(text(values.get("model_code")))) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "设备型号不能为空");
-            }
-            if (!StringUtils.hasText(text(values.get("name")))) {
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "设备名称不能为空");
             }
             if (values.get("brand_id") == null) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "设备品牌不能为空");
