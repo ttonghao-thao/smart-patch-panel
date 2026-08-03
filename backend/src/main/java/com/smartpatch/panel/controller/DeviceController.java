@@ -15,6 +15,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -45,7 +46,14 @@ public class DeviceController extends BaseCrudController<Device> {
     @Transactional
     @CacheEvict(value = "dashboard", allEntries = true)
     public Device create(@Valid @RequestBody Device entity) {
+        entity.setDeviceType("SWITCH");
+        entity.setSourceType("MANUAL");
+        entity.setCustomerId(null);
+        entity.setProfileStatus("READY");
         devicePlacementService.validate(entity, null);
+        if (!"SWITCH".equals(entity.getDeviceType())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "设备管理只能手动新增交换机型号");
+        }
         Device created = super.create(entity);
         devicePortProvisioningService.provisionMissingPorts(created);
         return created;
@@ -57,9 +65,29 @@ public class DeviceController extends BaseCrudController<Device> {
     @Transactional
     @CacheEvict(value = "dashboard", allEntries = true)
     public Device update(@PathVariable Long id, @Valid @RequestBody Device entity) {
+        Device existing = deviceMapper.selectById(id);
+        if (existing == null) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Resource not found");
+        }
+        String requiredDeviceType = "MQTT".equals(existing.getSourceType()) ? existing.getDeviceType() : "SWITCH";
+        if ("MQTT".equals(existing.getSourceType())) {
+            entity.setDeviceId(existing.getDeviceId());
+            entity.setDeviceType(existing.getDeviceType());
+            entity.setSourceType("MQTT");
+            entity.setCustomerId(existing.getCustomerId());
+            entity.setStatus(existing.getStatus());
+        } else {
+            entity.setDeviceType("SWITCH");
+            entity.setSourceType("MANUAL");
+            entity.setCustomerId(null);
+        }
         devicePlacementService.validate(entity, id);
+        if (!requiredDeviceType.equals(entity.getDeviceType())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "设备型号必须属于" + requiredDeviceType + "设备类型");
+        }
         Device updated = super.update(id, entity);
         devicePortProvisioningService.provisionMissingPorts(updated);
+        syncOperationalTables(updated);
         return updated;
     }
 
@@ -69,8 +97,12 @@ public class DeviceController extends BaseCrudController<Device> {
     @Transactional
     @CacheEvict(value = "dashboard", allEntries = true)
     public Map<String, Object> delete(@PathVariable Long id) {
-        if (deviceMapper.selectById(id) == null) {
+        Device existing = deviceMapper.selectById(id);
+        if (existing == null) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Resource not found");
+        }
+        if (!"MANUAL".equals(existing.getSourceType()) || !"SWITCH".equals(existing.getDeviceType())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "MQTT 同步的 DTU 和配线架不允许删除");
         }
         cleanDeviceResources(id);
         int deleted = deviceMapper.deleteById(id);
@@ -78,6 +110,23 @@ public class DeviceController extends BaseCrudController<Device> {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Resource not found");
         }
         return Map.of("deleted", true, "id", id);
+    }
+
+    @GetMapping("/available-for-rack")
+    public Map<String, Object> availableForRack() {
+        return Map.of("records", jdbcTemplate.queryForList(
+            """
+            select d.*, dm.model_code, dm.device_category, dm.port_count,
+                   dm.u_height as model_u_height, dm.panel_image_url,
+                   brand.name as brand_name
+            from devices d
+            join device_models dm on dm.id = d.model_id
+            left join device_brands brand on brand.id = dm.brand_id
+            where d.rack_id is null
+              and d.profile_status = 'READY'
+            order by d.device_type, d.device_id
+            """
+        ));
     }
 
     private void cleanDeviceResources(Long deviceId) {
@@ -121,5 +170,24 @@ public class DeviceController extends BaseCrudController<Device> {
             deviceId
         );
         jdbcTemplate.update("delete from ports where device_id = ?", deviceId);
+    }
+
+    private void syncOperationalTables(Device device) {
+        if ("DTU".equals(device.getDeviceType())) {
+            jdbcTemplate.update(
+                "update dtu_controllers set ip_address = ?, rack_id = ?, u_position = ?, updated_at = now() where device_id = ?",
+                device.getIpAddress(), device.getRackId(), device.getStartU(), device.getId()
+            );
+        } else if ("ELECTRONIC_PATCH_PANEL".equals(device.getDeviceType())) {
+            jdbcTemplate.update(
+                """
+                update nms_patch_panels
+                set model_id = ?, port_count = (select port_count from device_models where id = ?),
+                    rack_id = ?, u_position = ?, updated_at = now()
+                where device_id = ?
+                """,
+                device.getModelId(), device.getModelId(), device.getRackId(), device.getStartU(), device.getId()
+            );
+        }
     }
 }

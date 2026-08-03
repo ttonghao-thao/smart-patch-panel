@@ -135,31 +135,12 @@ class NmsDtuPortalControllerTest {
     }
 
     @Test
-    void updatesCustomDtu() {
-        when(jdbcTemplate.queryForObject(
-            "select record_source from dtu_controllers where id = ?",
-            String.class,
-            9L
-        )).thenReturn("CUSTOM");
-        when(mqttClientConfigService.isCustomerAllowed("CUST_A")).thenReturn(true);
-        when(jdbcTemplate.update(any(String.class), eq("核心 DTU"), eq("192.168.1.10"), eq("CUST_A"), eq("自定义设备"), eq(9L)))
-            .thenReturn(1);
-        when(jdbcTemplate.queryForMap(any(String.class), eq(9L))).thenReturn(Map.of(
-            "id", 9L,
-            "code", "DTU-001",
-            "name", "核心 DTU",
-            "record_source", "CUSTOM"
-        ));
-
-        Map<String, Object> result = controller.update(9L, Map.of(
-            "name", "核心 DTU",
-            "ipAddress", "192.168.1.10",
-            "customerId", "CUST_A",
-            "remark", "自定义设备"
-        ));
-
-        assertThat(result.get("record_source")).isEqualTo("CUSTOM");
-        verify(jdbcTemplate).update(any(String.class), eq("核心 DTU"), eq("192.168.1.10"), eq("CUST_A"), eq("自定义设备"), eq(9L));
+    void rejectsManualDtuUpdate() {
+        assertThatThrownBy(() -> controller.update(9L, Map.of()))
+            .isInstanceOfSatisfying(ResponseStatusException.class, exception -> {
+                assertThat(exception.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+                assertThat(exception.getReason()).contains("MQTT", "设备管理");
+            });
     }
 
     @Test
@@ -173,7 +154,7 @@ class NmsDtuPortalControllerTest {
         assertThatThrownBy(() -> controller.update(9L, Map.of()))
             .isInstanceOfSatisfying(ResponseStatusException.class, exception -> {
                 assertThat(exception.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
-                assertThat(exception.getReason()).contains("7.14");
+                assertThat(exception.getReason()).contains("MQTT");
             });
     }
 

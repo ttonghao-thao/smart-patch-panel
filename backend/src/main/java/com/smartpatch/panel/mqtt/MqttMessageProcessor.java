@@ -8,6 +8,7 @@ import java.util.LinkedHashMap;
 import java.util.Iterator;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -16,6 +17,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 @RequiredArgsConstructor
+@Slf4j
 public class MqttMessageProcessor {
 
     private final JdbcTemplate jdbcTemplate;
@@ -131,11 +133,11 @@ public class MqttMessageProcessor {
     private void handleRegister(MqttTopic topic, MqttEnvelope envelope) {
         JsonNode payload = envelope.payload();
         String discoveryRequestId = nullableText(payload, "discovery_request_id");
-        String recordSource = discoveryRequestId == null ? "CUSTOM" : "DISCOVERED";
+        String recordSource = "MQTT";
         jdbcTemplate.update(
             """
-            insert into dtu_controllers(code, customer_id, name, firmware_version, hardware_version, panel_count, network_type, signal_strength, uptime_ms, record_source, discovery_request_id, discovered_at, online_status, alarm_status, mqtt_connected, last_register_at, heartbeat_time, updated_at)
-            values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, case when ?::varchar is null then null else now() end, 'ONLINE', 'NORMAL', true, now(), now(), now())
+            insert into dtu_controllers(code, customer_id, name, firmware_version, hardware_version, panel_count, network_type, signal_strength, uptime_ms, record_source, discovery_request_id, discovered_at, online_status, alarm_status, mqtt_connected, last_register_at, heartbeat_time, last_presence_at, last_status_timestamp, offline_at, offline_reason, archived, updated_at)
+            values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, case when ?::varchar is null then null else now() end, 'ONLINE', 'NORMAL', true, now(), now(), now(), ?, null, null, false, now())
             on conflict (customer_id, code) do update set
                 firmware_version = excluded.firmware_version,
                 hardware_version = excluded.hardware_version,
@@ -143,13 +145,10 @@ public class MqttMessageProcessor {
                 network_type = excluded.network_type,
                 signal_strength = excluded.signal_strength,
                 uptime_ms = excluded.uptime_ms,
-                record_source = case
-                    when excluded.record_source = 'DISCOVERED' then 'DISCOVERED'
-                    else dtu_controllers.record_source
-                end,
+                record_source = 'MQTT',
                 discovery_request_id = coalesce(excluded.discovery_request_id, dtu_controllers.discovery_request_id),
                 discovered_at = case
-                    when excluded.record_source = 'DISCOVERED' then coalesce(dtu_controllers.discovered_at, now())
+                    when excluded.discovery_request_id is not null then coalesce(dtu_controllers.discovered_at, now())
                     else dtu_controllers.discovered_at
                 end,
                 online_status = 'ONLINE',
@@ -157,6 +156,11 @@ public class MqttMessageProcessor {
                 mqtt_connected = true,
                 last_register_at = now(),
                 heartbeat_time = now(),
+                last_presence_at = now(),
+                last_status_timestamp = excluded.last_status_timestamp,
+                offline_at = null,
+                offline_reason = null,
+                archived = false,
                 updated_at = now()
             """,
             envelope.dtuId(),
@@ -170,19 +174,25 @@ public class MqttMessageProcessor {
             longValue(payload, "uptime"),
             recordSource,
             discoveryRequestId,
-            discoveryRequestId
+            discoveryRequestId,
+            envelope.timestamp()
         );
         Long dtuId = dtuDbId(topic.customerId(), envelope.dtuId());
+        Long dtuDeviceId = upsertMqttDevice(topic.customerId(), envelope.dtuId(), "DTU");
+        jdbcTemplate.update("update dtu_controllers set device_id = ? where id = ?", dtuDeviceId, dtuId);
         confirmOtaByRegister(dtuId, requiredText(payload, "firmware_version"));
+        jdbcTemplate.update("update dtu_panels set active = false, online = false, updated_at = now() where dtu_id = ?", dtuId);
+        jdbcTemplate.update("update nms_patch_panels set online_status = 'OFFLINE', updated_at = now() where dtu_id = ?", dtuId);
         JsonNode panels = payload.get("panels");
         if (panels != null && panels.isArray()) {
             for (JsonNode panel : panels) {
                 String panelId = requiredText(panel, "panel_id");
                 Integer address = intValue(panel, "address");
                 Integer position = intValue(panel, "position");
-                upsertPanel(dtuId, panelId, address, position, true, null);
+                Long panelDeviceId = upsertMqttDevice(topic.customerId(), panelId, "ELECTRONIC_PATCH_PANEL");
+                upsertPanel(dtuId, panelDeviceId, panelId, address, position, true, null);
                 String panelUid = nullablePanelUid(panel, "panel_uid");
-                Long nmsPanelId = upsertNmsPanel(topic.customerId(), dtuId, panelId, panelUid, address, position, true, null);
+                Long nmsPanelId = upsertNmsPanel(topic.customerId(), dtuId, panelDeviceId, panelId, panelUid, address, position, true, null);
                 upsertRs485Node(topic.customerId(), dtuId, nmsPanelId, panelId, panelUid, address, position, true, null);
             }
         }
@@ -198,26 +208,41 @@ public class MqttMessageProcessor {
         Boolean mqttConnected = payload.hasNonNull("mqtt_connected")
             ? payload.get("mqtt_connected").asBoolean()
             : "ONLINE".equals(onlineStatus);
+        long statusTimestamp = envelope.timestamp() == null ? System.currentTimeMillis() : envelope.timestamp();
+        boolean online = "ONLINE".equals(onlineStatus);
         jdbcTemplate.update(
             """
             update dtu_controllers
             set online_status = coalesce(?::varchar, online_status),
-                heartbeat_time = now(),
+                heartbeat_time = case when ?::boolean then now() else heartbeat_time end,
+                last_presence_at = now(),
                 mqtt_connected = coalesce(?::boolean, mqtt_connected),
                 rs485_status = coalesce(?::varchar, rs485_status),
-                panel_online = coalesce(?::integer, panel_online),
-                panel_offline = coalesce(?::integer, panel_offline),
+                panel_online = case when ?::boolean then coalesce(?::integer, panel_online) else 0 end,
+                panel_offline = case when ?::boolean then coalesce(?::integer, panel_offline) else panel_count end,
+                offline_at = case when ?::boolean then null else now() end,
+                offline_reason = case when ?::boolean then null else coalesce(?::varchar, 'STATUS_OFFLINE') end,
+                last_status_timestamp = ?,
                 updated_at = now()
             where code = ?
               and customer_id = ?
+              and (last_status_timestamp is null or last_status_timestamp <= ?)
             """,
             onlineStatus,
+            online,
             mqttConnected,
             nullableText(payload, "rs485_status"),
+            online,
             intValue(payload, "panel_online"),
+            online,
             intValue(payload, "panel_offline"),
+            online,
+            online,
+            nullableText(payload, "reason"),
+            statusTimestamp,
             envelope.dtuId(),
-            topic.customerId()
+            topic.customerId(),
+            statusTimestamp
         );
         if (hasDtuStatusMetric(payload) && envelope.timestamp() != null) {
             jdbcTemplate.update(
@@ -321,9 +346,10 @@ public class MqttMessageProcessor {
         Integer position = intValue(payload, "position");
         boolean online = boolValue(payload, "online", true);
         Long lastPollTime = longValue(payload, "last_poll_time");
-        upsertPanel(dtuId, panelId, address, position, online, lastPollTime);
+        Long panelDeviceId = upsertMqttDevice(topic.customerId(), panelId, "ELECTRONIC_PATCH_PANEL");
+        upsertPanel(dtuId, panelDeviceId, panelId, address, position, online, lastPollTime);
         String panelUid = nullablePanelUid(payload, "panel_uid");
-        Long nmsPanelId = upsertNmsPanel(topic.customerId(), dtuId, panelId, panelUid, address, position, online, lastPollTime);
+        Long nmsPanelId = upsertNmsPanel(topic.customerId(), dtuId, panelDeviceId, panelId, panelUid, address, position, online, lastPollTime);
         upsertRs485Node(topic.customerId(), dtuId, nmsPanelId, panelId, panelUid, address, position, online, lastPollTime);
         JsonNode ports = payload.get("ports");
         if (ports != null && ports.isArray()) {
@@ -357,9 +383,10 @@ public class MqttMessageProcessor {
         }
         for (JsonNode panel : panels) {
             String panelId = requiredText(panel, "panel_id");
-            upsertPanel(dtuId, panelId, null, intValue(panel, "position"), true, null);
+            Long panelDeviceId = upsertMqttDevice(topic.customerId(), panelId, "ELECTRONIC_PATCH_PANEL");
+            upsertPanel(dtuId, panelDeviceId, panelId, null, intValue(panel, "position"), true, null);
             String panelUid = nullablePanelUid(panel, "panel_uid");
-            Long nmsPanelId = upsertNmsPanel(topic.customerId(), dtuId, panelId, panelUid, null, intValue(panel, "position"), true, null);
+            Long nmsPanelId = upsertNmsPanel(topic.customerId(), dtuId, panelDeviceId, panelId, panelUid, null, intValue(panel, "position"), true, null);
             upsertRs485Node(topic.customerId(), dtuId, nmsPanelId, panelId, panelUid, null, intValue(panel, "position"), true, null);
             JsonNode ports = panel.get("ports");
             if (ports != null && ports.isArray()) {
@@ -375,12 +402,23 @@ public class MqttMessageProcessor {
     }
 
     private void handleEnvSensor(MqttEnvelope envelope, Long dtuId) {
+        Long sensorUpdateTime = longValue(envelope.payload(), "sensor_update_time");
+        if (sensorUpdateTime == null) {
+            log.info(
+                "MQTT environment sensor has no sensor_update_time; persistence skipped dtuId={} msgId={}",
+                envelope.dtuId(),
+                envelope.msgId()
+            );
+            return;
+        }
+        Double temperature = nullableDouble(envelope.payload(), "temperature");
+        Double humidity = nullableDouble(envelope.payload(), "humidity");
         jdbcTemplate.update(
             "insert into dtu_env_readings(dtu_id, temperature, humidity, sensor_update_time) values (?, ?, ?, to_timestamp(? / 1000.0))",
             dtuId,
-            nullableDouble(envelope.payload(), "temperature"),
-            nullableDouble(envelope.payload(), "humidity"),
-            longValue(envelope.payload(), "sensor_update_time")
+            temperature,
+            humidity,
+            sensorUpdateTime
         );
     }
 
@@ -469,19 +507,23 @@ public class MqttMessageProcessor {
         }
     }
 
-    private void upsertPanel(Long dtuId, String panelId, Integer address, Integer position, boolean online, Long lastPollTime) {
+    private void upsertPanel(Long dtuId, Long deviceId, String panelId, Integer address, Integer position, boolean online, Long lastPollTime) {
         jdbcTemplate.update(
             """
-            insert into dtu_panels(dtu_id, panel_id, address, position, online, updated_at)
-            values (?, ?, ?, ?, ?, now())
+            insert into dtu_panels(dtu_id, device_id, panel_id, address, position, online, active, last_seen_at, updated_at)
+            values (?, ?, ?, ?, ?, ?, true, now(), now())
             on conflict (dtu_id, panel_id) do update set
+                device_id = coalesce(excluded.device_id, dtu_panels.device_id),
                 address = coalesce(excluded.address, dtu_panels.address),
                 position = coalesce(excluded.position, dtu_panels.position),
                 online = excluded.online,
+                active = true,
+                last_seen_at = now(),
                 last_poll_time = coalesce(case when ?::bigint is null then null else to_timestamp(?::bigint / 1000.0) end, dtu_panels.last_poll_time),
                 updated_at = now()
             """,
             dtuId,
+            deviceId,
             panelId,
             address,
             position,
@@ -514,16 +556,17 @@ public class MqttMessageProcessor {
         );
     }
 
-    private Long upsertNmsPanel(String customerCode, Long dtuId, String panelId, String panelUid, Integer address, Integer position, boolean online, Long lastPollTime) {
+    private Long upsertNmsPanel(String customerCode, Long dtuId, Long deviceId, String panelId, String panelUid, Integer address, Integer position, boolean online, Long lastPollTime) {
         Long customerId = customerDbId(customerCode);
         return jdbcTemplate.queryForObject(
             """
-            insert into nms_patch_panels(customer_id, panel_code, panel_name, panel_uid, dtu_id, port_count, modbus_address, chain_position, online_status, rs485_status, last_poll_time, updated_at)
-            values (?, ?, ?, ?, ?, 24, ?, ?, ?, 'UNKNOWN', case when ?::bigint is null then null else to_timestamp(?::bigint / 1000.0) end, now())
+            insert into nms_patch_panels(customer_id, panel_code, panel_name, panel_uid, dtu_id, device_id, port_count, modbus_address, chain_position, online_status, rs485_status, last_poll_time, updated_at)
+            values (?, ?, ?, ?, ?, ?, 24, ?, ?, ?, 'UNKNOWN', case when ?::bigint is null then null else to_timestamp(?::bigint / 1000.0) end, now())
             on conflict (panel_code) do update set
                 customer_id = coalesce(excluded.customer_id, nms_patch_panels.customer_id),
                 panel_uid = coalesce(excluded.panel_uid, nms_patch_panels.panel_uid),
                 dtu_id = excluded.dtu_id,
+                device_id = coalesce(excluded.device_id, nms_patch_panels.device_id),
                 modbus_address = coalesce(excluded.modbus_address, nms_patch_panels.modbus_address),
                 chain_position = coalesce(excluded.chain_position, nms_patch_panels.chain_position),
                 online_status = excluded.online_status,
@@ -537,11 +580,28 @@ public class MqttMessageProcessor {
             panelId,
             panelUid,
             dtuId,
+            deviceId,
             address,
             position,
             online ? "ONLINE" : "OFFLINE",
             lastPollTime,
             lastPollTime
+        );
+    }
+
+    private Long upsertMqttDevice(String customerId, String deviceId, String deviceType) {
+        return jdbcTemplate.queryForObject(
+            """
+            insert into devices(device_id, device_type, source_type, customer_id, profile_status, status, created_at, updated_at)
+            values (?, ?, 'MQTT', ?, 'PENDING_MODEL', 'ACTIVE', now(), now())
+            on conflict (customer_id, device_type, device_id) where source_type = 'MQTT'
+            do update set updated_at = now()
+            returning id
+            """,
+            Long.class,
+            deviceId,
+            deviceType,
+            customerId
         );
     }
 

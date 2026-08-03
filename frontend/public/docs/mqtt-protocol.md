@@ -891,7 +891,9 @@ add 43 00 CRC_L CRC_H
 |------|------|------|------|
 | `temperature` | float | 否 | 温度，单位摄氏度 |
 | `humidity` | float | 否 | 湿度，0~100 |
-| `sensor_update_time` | long | 是 | 传感器最近一次采样时间戳；与信封 `timestamp` 区分，后者是 MQTT 发送时间 |
+| `sensor_update_time` | long | 否 | 传感器最近一次采样时间戳；与信封 `timestamp` 区分，后者是 MQTT 发送时间 |
+
+> `temperature`、`humidity`、`sensor_update_time` 均可为 `null` 或不传。业务系统先检查 `sensor_update_time`；只要该字段为空或未传，即使温湿度有值，也仅记录 INFO 日志，不新增或更新环境读数。
 
 ### 7.10 下行控制指令
 

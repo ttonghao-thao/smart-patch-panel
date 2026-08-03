@@ -49,11 +49,24 @@ class DevicePlacementServiceTest {
 
     @Test
     void rejectsPlacementOverlappingExistingDevice() {
-        assertThrows(ResponseStatusException.class, () ->
+        ResponseStatusException error = assertThrows(ResponseStatusException.class, () ->
             service.validatePlacement(42, 10, 3, List.of(
                 new DevicePlacementService.OccupiedRange(12, 2)
             ))
         );
+
+        assertEquals("安装失败：U12 已被其他设备占用", error.getReason());
+    }
+
+    @Test
+    void threeUnitDeviceReportsTheExactOccupiedConflict() {
+        ResponseStatusException error = assertThrows(ResponseStatusException.class, () ->
+            service.validatePlacement(42, 2, 3, List.of(
+                new DevicePlacementService.OccupiedRange(4, 1)
+            ))
+        );
+
+        assertEquals("安装失败：U4 已被其他设备占用", error.getReason());
     }
 
     @Test
@@ -64,6 +77,7 @@ class DevicePlacementServiceTest {
         device.setDeviceId("SW-001");
         device.setRackId(9L);
         device.setModelId(3L);
+        device.setStartU(1);
         device.setStartU(12);
         device.setUHeight(1);
         device.setSnmpVersion("v2c");
@@ -155,6 +169,7 @@ class DevicePlacementServiceTest {
         device.setDeviceId("SW-OUTSIDE");
         device.setRackId(9L);
         device.setModelId(3L);
+        device.setStartU(1);
         when(jdbcTemplate.queryForObject(contains("join rooms"), eq(Long.class), eq(9L))).thenReturn(0L);
 
         ResponseStatusException error = assertThrows(ResponseStatusException.class, () -> placementService.validate(device, null));
@@ -170,6 +185,7 @@ class DevicePlacementServiceTest {
         device.setDeviceId("OTHER-001");
         device.setRackId(9L);
         device.setModelId(3L);
+        device.setStartU(1);
         when(jdbcTemplate.queryForObject(contains("join rooms"), eq(Long.class), eq(9L))).thenReturn(1L);
         when(jdbcTemplate.queryForMap(contains("from device_models"), eq(3L)))
             .thenReturn(Map.of("modelCode", "OTHER", "deviceCategory", "OTHER", "uHeight", 1));
@@ -180,7 +196,7 @@ class DevicePlacementServiceTest {
     }
 
     @Test
-    void patchPanelClearsIpAndSnmpAndUsesModelCode() {
+    void patchPanelKeepsOptionalDisplayIpAndClearsSnmp() {
         JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
         DevicePlacementService placementService = new DevicePlacementService(jdbcTemplate);
         Device device = new Device();
@@ -205,7 +221,7 @@ class DevicePlacementServiceTest {
 
         assertEquals("PP-001", device.getDeviceId());
         assertEquals("PP-24", device.getModel());
-        assertEquals(null, device.getIpAddress());
+        assertEquals("192.168.1.20", device.getIpAddress());
         assertEquals(null, device.getSnmpVersion());
         assertEquals(null, device.getSnmpCommunity());
     }

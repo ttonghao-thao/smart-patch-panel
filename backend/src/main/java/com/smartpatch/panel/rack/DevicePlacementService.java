@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.http.HttpStatus;
@@ -22,8 +23,12 @@ public class DevicePlacementService {
     private final JdbcTemplate jdbcTemplate;
 
     public void validate(Device device, Long excludedDeviceId) {
-        if (device.getRackId() == null) {
-            throw badRequest("请选择设备所属机柜");
+        if (device.getRackId() == null && device.getStartU() == null) {
+            resolveDeviceModel(device, excludedDeviceId);
+            return;
+        }
+        if (device.getRackId() == null || device.getStartU() == null) {
+            throw badRequest("所属机柜和起始 U 必须同时填写或同时留空");
         }
         Long wiringRoomCount = jdbcTemplate.queryForObject(
             "select count(*) from racks rack join rooms room on room.id = rack.room_id where rack.id = ? and room.wiring_room = true",
@@ -88,6 +93,7 @@ public class DevicePlacementService {
             device.setDeviceType(category);
             device.setModel(String.valueOf(model.get("modelCode")));
             device.setUHeight(Math.max(1, ((Number) model.get("uHeight")).intValue()));
+            device.setProfileStatus("READY");
             normalizeManagementFields(device, category, excludedDeviceId);
         } catch (EmptyResultDataAccessException exception) {
             throw badRequest("所选设备型号不存在，请刷新后重新选择");
@@ -108,9 +114,7 @@ public class DevicePlacementService {
         if (duplicateCount != null && duplicateCount > 0) {
             throw badRequest("设备ID已存在：" + device.getDeviceId());
         }
-        if ("ELECTRONIC_PATCH_PANEL".equals(category)) {
-            device.setIpAddress(null);
-        } else if (StringUtils.hasText(device.getIpAddress())) {
+        if (StringUtils.hasText(device.getIpAddress())) {
             device.setIpAddress(device.getIpAddress().trim());
         } else {
             device.setIpAddress(null);
@@ -143,15 +147,30 @@ public class DevicePlacementService {
         }
         int endU = startU + uHeight - 1;
         if (endU > capacity) {
-            throw badRequest("设备超出机柜容量，最大允许 U 位为 " + capacity);
+            throw badRequest("安装失败：设备将占用 " + formatUnits(startU, endU) + "，超出机柜最大 U" + capacity);
         }
-        boolean overlaps = occupied.stream().anyMatch(range -> {
+        Set<Integer> conflictingUnits = new TreeSet<>();
+        occupied.forEach(range -> {
             int occupiedEnd = range.startU() + range.uHeight() - 1;
-            return startU <= occupiedEnd && endU >= range.startU();
+            int conflictStart = Math.max(startU, range.startU());
+            int conflictEnd = Math.min(endU, occupiedEnd);
+            for (int unit = conflictStart; unit <= conflictEnd; unit++) {
+                conflictingUnits.add(unit);
+            }
         });
-        if (overlaps) {
-            throw badRequest("所选 U 位已被其他设备占用");
+        if (!conflictingUnits.isEmpty()) {
+            throw badRequest("安装失败：" + conflictingUnits.stream()
+                .map(unit -> "U" + unit)
+                .collect(java.util.stream.Collectors.joining(" / ")) + " 已被其他设备占用");
         }
+    }
+
+    private String formatUnits(int startU, int endU) {
+        List<String> units = new ArrayList<>();
+        for (int unit = startU; unit <= endU; unit++) {
+            units.add("U" + unit);
+        }
+        return String.join(" / ", units);
     }
 
     private ResponseStatusException badRequest(String message) {

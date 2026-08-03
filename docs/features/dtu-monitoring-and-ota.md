@@ -4,18 +4,21 @@
 
 DTU 身份固定为 `customer_id + dtu_id`。DTU监控大屏和【系统 > 固件升级】共同读取 `/api/ops-monitor/dtus`，不得创建另一套设备编号或使用前端模拟数据。
 
-DTU 台账来源分为 `CUSTOM` 和 `DISCOVERED`。Web/API 主动创建及迁移前已有记录（包括默认 `DTU-001`）为 `CUSTOM`，可新增、更新、删除；带 7.14 `discovery_request_id` 的 REGISTER 会把同一 DTU 单向标记为 `DISCOVERED`，不得通过台账接口更新或删除。
+DTU 只能由 MQTT REGISTER 同步。REGISTER 同时创建或更新统一设备资产；型号、可选 IP 和安装位置在【设备管理】维护。历史未注册自定义 DTU 归档隐藏，监控页不提供台账增删改。
 
 `dtu_id` 不强制使用大写，但 Topic 和消息信封必须大小写敏感地完全一致；REGISTER、status、env、panel 和 response 必须保持相同格式，系统不会以忽略大小写查询合并设备。
 
 ## 监控
 
-- 展示注册、心跳、RS-485、配线架在线数、CPU、内存、硬件温度、环境温湿度和 7 天趋势。
+- 展示注册、心跳、RS-485、配线架在线数、CPU、内存、硬件温度、环境温湿度和趋势。1小时固定60个分钟桶，24小时固定24个小时桶，7天固定168个小时桶；无数据时间桶为空值。
+- 环境传感器上报的 `temperature`、`humidity`、`sensor_update_time` 均为可选字段。处理时先检查 `sensor_update_time`：为空或未传时仅记录 INFO，不写入 `dtu_env_readings`；有有效采样时间时才保存本次温湿度读数，温度或湿度本身可为空。
 - 自动轮询只读取 Backend 已持久化的数据，不主动下发 MQTT 命令：当前 DTU 最新快照每 5 秒刷新，历史趋势每 60 秒刷新。切换 DTU 时立即加载快照和趋势，切换 `1h/24h/7d` 范围时只立即重载趋势。
 - 顶部“刷新”只针对当前选中的 `customer_id + dtu_id`，通过后端下发 `QUERY_DTU_STATUS` 与 `QUERY_ENV_SENSOR`，并展示两个真实命令号。
 - 主动“刷新”下发成功后等待 DTU 上报，再立即读取最新快照和趋势；发布成功仍不等于 DTU 已执行成功。
 - 顶部“DTU发现”按当前启用 MQTT 配置发布 `broadcast/dtu/discover`；配置绑定租户时使用其 `customer_id`，未绑定租户时发送空字符串并按 7.14 发现所有租户。即使尚无已登记 DTU，也可用于首次部署发现。平台记录发现请求和 REGISTER 响应，页面在 5 秒窗口后展示响应设备数或明确超时，再刷新设备列表。
-- 顶部提供自定义 DTU 新增、编辑和删除；编辑可维护名称、IP、租户和备注，编码创建后不可修改。页面展示数据来源，7.14 同步 DTU 的编辑和删除入口禁用，后端同时返回 `409` 兜底。
+- 顶部只保留刷新和 DTU发现；选择项只显示 DTU ID，不显示名称或来源。`POST/PUT/DELETE /api/dtus` 拒绝台账写入。
+- REGISTER `uptime` 必须是非负毫秒时长，明显为 Unix 毫秒时间戳时拒绝并保留入站错误；页面按“天/小时/分钟/秒”完整展示，并以最后 REGISTER 为在线运行基准。
+- 配线架总数来自最后 REGISTER；在线数来自最后有效 STATUS，离线数由总数减在线数。LWT 或180秒心跳超时后在线数为0、离线数等于总数。
 - “刷新”与“DTU发现”仅 `SUPER_ADMIN/ADMIN/OPERATOR` 可见，后端接口继续执行角色和租户校验。
 - MQTT 历史和状态查询按 `customer_id + dtu_id` 隔离。
 - 所有 MQTT 上行先写入独立收件箱；未知 DTU 消息进入 `WAITING_DTU`，相同且大小写完全一致的 REGISTER 入库后自动按接收顺序重放。协议失败保留原始报文和错误原因，不进入业务表。

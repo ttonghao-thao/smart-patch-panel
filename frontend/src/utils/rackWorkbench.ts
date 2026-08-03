@@ -64,14 +64,31 @@ export function isRackRangeAvailable(
   if (end > capacity) {
     return false;
   }
-  return !devices.some((device) => {
+  return occupiedRackUnits(devices, start, height, excludedDeviceId).length === 0;
+}
+
+export function rackUnitRange(startU: number, uHeight: number) {
+  const start = Math.max(1, Number(startU || 1));
+  const height = Math.max(1, Number(uHeight || 1));
+  return Array.from({ length: height }, (_, index) => start + index);
+}
+
+export function occupiedRackUnits(
+  devices: Array<Pick<RackDevice, 'id' | 'uStart' | 'uHeight'>>,
+  startU: number,
+  uHeight: number,
+  excludedDeviceId?: string
+) {
+  const requestedUnits = rackUnitRange(startU, uHeight);
+  const occupied = new Set<number>();
+  devices.forEach((device) => {
     if (excludedDeviceId && String(device.id) === String(excludedDeviceId)) {
-      return false;
+      return;
     }
     const occupiedStart = Math.max(1, Number(device.uStart || 1));
-    const occupiedEnd = occupiedStart + Math.max(1, Number(device.uHeight || 1)) - 1;
-    return start <= occupiedEnd && end >= occupiedStart;
+    rackUnitRange(occupiedStart, device.uHeight).forEach((unit) => occupied.add(unit));
   });
+  return requestedUnits.filter((unit) => occupied.has(unit));
 }
 
 export function fittedPanelRect(

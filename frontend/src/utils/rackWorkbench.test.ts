@@ -17,7 +17,9 @@ import {
   isRackRangeAvailable,
   linkVisibleForMode,
   mapPortStatus,
+  occupiedRackUnits,
   rackDeviceStyle,
+  rackUnitRange,
   toRackWorkbenchModel
 } from './rackWorkbench';
 
@@ -238,25 +240,25 @@ describe('rack workbench model', () => {
   it('keeps rack page U height controlled by the selected device template', () => {
     expect(rackPageSource).toContain('selectedTemplateUHeight');
     expect(rackPageSource).toContain('uHeight: selectedTemplateUHeight.value');
-    expect(rackPageSource).toContain('高度来自设备模板');
+    expect(rackPageSource).not.toContain('高度来自设备模板，只能在设备模板页面修改');
     expect(rackPageSource).not.toContain('v-model="switchForm.uHeight"');
+    expect(rackPageSource).toContain('请选择开始 U 位');
+    expect(rackPageSource).toContain('selectedOccupiedUnitsLabel');
   });
 
-  it('creates rack devices with required instance identity and type-specific fields', () => {
+  it('selects existing profiled devices for rack placement instead of creating assets', () => {
+    expect(rackPageSource).toContain('/devices/available-for-rack');
+    expect(rackPageSource).toContain('label="选择设备" required');
     expect(rackPageSource).toContain('label="设备ID" required');
-    expect(rackPageSource).toContain('maxlength="32"');
     expect(rackPageSource).toContain('label="设备类型" required');
     expect(rackPageSource).toContain('label="设备型号" required');
-    expect(rackPageSource).toContain('v-if="hasDeviceIp" label="设备 IP"');
-    expect(rackPageSource).toContain('v-if="isSwitchDevice" label="SNMP 版本" required');
-    expect(rackPageSource).toContain('v-if="isSwitchDevice" label="SNMP 团体字" required');
-    expect(rackPageSource).toContain(':label="model.model_code"');
+    expect(rackPageSource).toContain('await http.put<SnapshotRackDevice>(`/devices/${targetId}`, payload)');
+    expect(rackPageSource).not.toContain("await http.post<SnapshotRackDevice>('/devices'");
     expect(rackPageSource).not.toContain('label="设备名称"');
     expect(rackPageSource).not.toContain('label="设备编号"');
   });
 
   it('plans only switch-to-panel links and closes each plan through one available information point', () => {
-    expect(rackLinkPlanningPanelSource).toContain('交换机端口 → 配线架端口 → 信息点');
     expect(rackLinkPlanningPanelSource).toContain('detail.device.deviceId');
     expect(rackLinkPlanningPanelSource).toContain('port.port_id');
     expect(rackLinkPlanningPanelSource).toContain('port.port_name');
@@ -266,6 +268,13 @@ describe('rack workbench model', () => {
     expect(rackLinkPlanningPanelSource).toContain('infoPointId: selectedInfoPointPk.value');
     expect(rackLinkPlanningPanelSource).toContain("link.source === 'STATIC' ? '静态导入' : '手动创建'");
     expect(rackLinkPlanningPanelSource).toContain('v-if="canOperate"');
+    expect(rackLinkPlanningPanelSource).toContain('class="planning-top-row"');
+    expect(rackLinkPlanningPanelSource).toContain('class="planning-location-selectors"');
+    expect(rackLinkPlanningPanelSource).toContain('fixed="left"');
+    expect(rackLinkPlanningPanelSource).toContain("return '数据'");
+    expect(rackLinkPlanningPanelSource).toContain("return '语音'");
+    expect(rackLinkPlanningPanelSource).not.toContain('仅支持交换机端口');
+    expect(rackLinkPlanningPanelSource).not.toContain('包含静态导入和手动创建的规划');
   });
 
   it('keeps rack links anchored to current port DOM centers', () => {
@@ -329,6 +338,8 @@ describe('rack workbench model', () => {
     expect(isRackRangeAvailable(42, devices, 39, 1)).toBe(false);
     expect(isRackRangeAvailable(42, devices, 42, 2)).toBe(false);
     expect(isRackRangeAvailable(42, devices, 38, 2, '10')).toBe(true);
+    expect(rackUnitRange(2, 3)).toEqual([2, 3, 4]);
+    expect(occupiedRackUnits(devices, 37, 3)).toEqual([38, 39]);
   });
 
   it('defaults link visibility to selected port mode', () => {

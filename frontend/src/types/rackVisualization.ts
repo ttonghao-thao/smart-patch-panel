@@ -27,6 +27,8 @@ export interface RackDevice {
   rackId?: number;
   deviceId: string;
   deviceType?: string;
+  sourceType?: 'MANUAL' | 'MQTT';
+  customerId?: string;
   vendor?: string;
   model?: string;
   modelId?: number;

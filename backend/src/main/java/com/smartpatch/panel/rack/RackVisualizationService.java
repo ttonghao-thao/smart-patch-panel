@@ -44,7 +44,8 @@ public class RackVisualizationService {
         List<Map<String, Object>> devices = jdbcTemplate.queryForList(
             """
                 select d.id, d.rack_id as "rackId", d.device_id as "deviceId",
-                       d.device_type as "deviceType", d.vendor, d.model, d.model_id as "modelId",
+                       d.device_type as "deviceType", d.source_type as "sourceType", d.customer_id as "customerId",
+                       d.vendor, d.model, d.model_id as "modelId",
                        d.ip_address as "ipAddress",
                        d.snmp_version as "snmpVersion", d.snmp_community as "snmpCommunity",
                        d.start_u as "startU", coalesce(dm.u_height, d.u_height) as "uHeight", d.depth_mm as "depthMm", d.status

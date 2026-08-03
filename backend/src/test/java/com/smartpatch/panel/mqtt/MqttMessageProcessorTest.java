@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -75,34 +76,9 @@ class MqttMessageProcessorTest {
             insert into mqtt_messages(topic, msg_id, customer_id, dtu_code, message_type, direction, payload)
             values (?, ?, ?, ?, ?, 'UPLINK', ?::jsonb)
             """), eq("线架系统/CUST_001/dtu/DTU_001/register"), eq("reg_001"), eq("CUST_001"), eq("DTU_001"), eq("REGISTER"), any(String.class));
-        verify(jdbcTemplate).update(eq("""
-            insert into dtu_controllers(code, customer_id, name, firmware_version, hardware_version, panel_count, network_type, signal_strength, uptime_ms, record_source, discovery_request_id, discovered_at, online_status, alarm_status, mqtt_connected, last_register_at, heartbeat_time, updated_at)
-            values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, case when ?::varchar is null then null else now() end, 'ONLINE', 'NORMAL', true, now(), now(), now())
-            on conflict (customer_id, code) do update set
-                firmware_version = excluded.firmware_version,
-                hardware_version = excluded.hardware_version,
-                panel_count = excluded.panel_count,
-                network_type = excluded.network_type,
-                signal_strength = excluded.signal_strength,
-                uptime_ms = excluded.uptime_ms,
-                record_source = case
-                    when excluded.record_source = 'DISCOVERED' then 'DISCOVERED'
-                    else dtu_controllers.record_source
-                end,
-                discovery_request_id = coalesce(excluded.discovery_request_id, dtu_controllers.discovery_request_id),
-                discovered_at = case
-                    when excluded.record_source = 'DISCOVERED' then coalesce(dtu_controllers.discovered_at, now())
-                    else dtu_controllers.discovered_at
-                end,
-                online_status = 'ONLINE',
-                alarm_status = 'NORMAL',
-                mqtt_connected = true,
-                last_register_at = now(),
-                heartbeat_time = now(),
-                updated_at = now()
-            """), eq("DTU_001"), eq("CUST_001"), eq("DTU_001"), eq("v1.2.3"), eq("v2.0"), eq(2), eq("ethernet"), eq(null), eq(3600000L), eq("DISCOVERED"), eq("discover_001"), eq("discover_001"));
-        verify(jdbcTemplate).update(contains("insert into dtu_panels"), eq(7L), eq("PANEL_001"), eq(1), eq(1), eq(true), eq(null), eq(null));
-        verify(jdbcTemplate).update(contains("insert into dtu_panels"), eq(7L), eq("PANEL_002"), eq(2), eq(2), eq(true), eq(null), eq(null));
+        verify(jdbcTemplate).update(contains("record_source = 'MQTT'"), eq("DTU_001"), eq("CUST_001"), eq("DTU_001"), eq("v1.2.3"), eq("v2.0"), eq(2), eq("ethernet"), eq(null), eq(3600000L), eq("MQTT"), eq("discover_001"), eq("discover_001"), eq(1718092800000L));
+        verify(jdbcTemplate).update(contains("insert into dtu_panels"), eq(7L), eq(null), eq("PANEL_001"), eq(1), eq(1), eq(true), eq(null), eq(null));
+        verify(jdbcTemplate).update(contains("insert into dtu_panels"), eq(7L), eq(null), eq("PANEL_002"), eq(2), eq(2), eq(true), eq(null), eq(null));
         verify(jdbcTemplate).update(contains("insert into nms_dtu_rs485_nodes"), eq(null), eq(7L), eq(null), eq("PANEL_001"), eq(null), eq(1), eq(1), eq(true), eq(null), eq(null), eq("ONLINE"));
         verify(jdbcTemplate).update(contains("insert into nms_dtu_rs485_nodes"), eq(null), eq(7L), eq(null), eq("PANEL_002"), eq(null), eq(2), eq(2), eq(true), eq(null), eq(null), eq("ONLINE"));
     }
@@ -149,18 +125,78 @@ class MqttMessageProcessorTest {
         Map<String, Object> result = processor.process("线架系统/CUST_001/dtu/DTU_001/status", json);
 
         assertThat(result.get("duplicate")).isEqualTo(false);
-        verify(jdbcTemplate).update(eq("""
-            update dtu_controllers
-            set online_status = coalesce(?::varchar, online_status),
-                heartbeat_time = now(),
-                mqtt_connected = coalesce(?::boolean, mqtt_connected),
-                rs485_status = coalesce(?::varchar, rs485_status),
-                panel_online = coalesce(?::integer, panel_online),
-                panel_offline = coalesce(?::integer, panel_offline),
-                updated_at = now()
-            where code = ?
-              and customer_id = ?
-            """), eq("OFFLINE"), eq(false), eq(null), eq(null), eq(null), eq("DTU_001"), eq("CUST_001"));
+        verify(jdbcTemplate).update(contains("offline_reason"), eq("OFFLINE"), eq(false), eq(false), eq(null), eq(false), eq(null), eq(false), eq(null), eq(false), eq(false), eq("CONNECTION_LOST"), any(Long.class), eq("DTU_001"), eq("CUST_001"), any(Long.class));
+    }
+
+    @Test
+    void skipsEnvironmentReadingWhenSensorUpdateTimeIsNullEvenWithMeasurements() {
+        String json = """
+            {
+              "msg_id":"sen_without_time",
+              "timestamp":1718092800000,
+              "dtu_id":"DTU_001",
+              "type":"STATUS",
+              "payload":{
+                "temperature":28.5,
+                "humidity":65.2,
+                "sensor_update_time":null
+              }
+            }
+            """;
+
+        Map<String, Object> result = processor.process("线架系统/CUST_001/env/DTU_001/sensor", json);
+
+        assertThat(result.get("duplicate")).isEqualTo(false);
+        verify(jdbcTemplate, never()).update(contains("insert into dtu_env_readings"), any(Object[].class));
+    }
+
+    @Test
+    void storesEnvironmentReadingWhenSensorUpdateTimeIsPresent() {
+        String json = """
+            {
+              "msg_id":"sen_with_time",
+              "timestamp":1718092800000,
+              "dtu_id":"DTU_001",
+              "type":"STATUS",
+              "payload":{
+                "temperature":28.5,
+                "humidity":null,
+                "sensor_update_time":1718092700000
+              }
+            }
+            """;
+
+        Map<String, Object> result = processor.process("线架系统/CUST_001/env/DTU_001/sensor", json);
+
+        assertThat(result.get("duplicate")).isEqualTo(false);
+        verify(jdbcTemplate).update(
+            contains("insert into dtu_env_readings"),
+            eq(7L),
+            eq(28.5),
+            eq(null),
+            eq(1718092700000L)
+        );
+    }
+
+    @Test
+    void rejectsEnvironmentReadingWithInvalidSensorUpdateTime() {
+        String json = """
+            {
+              "msg_id":"sen_invalid_time",
+              "timestamp":1718092800000,
+              "dtu_id":"DTU_001",
+              "type":"STATUS",
+              "payload":{
+                "temperature":28.5,
+                "humidity":65.2,
+                "sensor_update_time":"invalid"
+              }
+            }
+            """;
+
+        assertThatThrownBy(() -> processor.process("线架系统/CUST_001/env/DTU_001/sensor", json))
+            .isInstanceOf(MqttProtocolException.class)
+            .hasMessageContaining("sensor_update_time");
     }
 
     @Test
@@ -239,18 +275,7 @@ class MqttMessageProcessorTest {
         Map<String, Object> result = processor.process("线架系统/CUST_001/dtu/DTU_001/status", json);
 
         assertThat(result.get("duplicate")).isEqualTo(false);
-        verify(jdbcTemplate).update(eq("""
-            update dtu_controllers
-            set online_status = coalesce(?::varchar, online_status),
-                heartbeat_time = now(),
-                mqtt_connected = coalesce(?::boolean, mqtt_connected),
-                rs485_status = coalesce(?::varchar, rs485_status),
-                panel_online = coalesce(?::integer, panel_online),
-                panel_offline = coalesce(?::integer, panel_offline),
-                updated_at = now()
-            where code = ?
-              and customer_id = ?
-            """), eq("ONLINE"), eq(true), eq(null), eq(null), eq(null), eq("DTU_001"), eq("CUST_001"));
+        verify(jdbcTemplate).update(contains("last_status_timestamp"), eq("ONLINE"), eq(true), eq(true), eq(null), eq(true), eq(null), eq(true), eq(null), eq(true), eq(true), eq(null), eq(1718092800000L), eq("DTU_001"), eq("CUST_001"), eq(1718092800000L));
     }
 
     @Test

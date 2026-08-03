@@ -2,18 +2,15 @@ export type MonitorRange = '1h' | '24h' | '7d';
 
 export function formatMonitorUptime(value: unknown) {
   const ms = Number(value || 0);
-  if (!Number.isFinite(ms) || ms <= 0) {
-    return '刚刚启动';
+  if (!Number.isFinite(ms) || ms < 0 || ms >= 1_000_000_000_000) {
+    return '运行时间数据异常';
   }
-  const totalMinutes = Math.floor(ms / 60000);
-  const days = Math.floor(totalMinutes / 1440);
-  const hours = Math.floor((totalMinutes % 1440) / 60);
-  const minutes = totalMinutes % 60;
-  const parts: string[] = [];
-  if (days > 0) parts.push(`${days}天`);
-  if (hours > 0) parts.push(`${hours}小时`);
-  if (minutes > 0) parts.push(`${minutes}分钟`);
-  return parts.length ? parts.join(' ') : '刚刚启动';
+  const totalSeconds = Math.floor(ms / 1000);
+  const days = Math.floor(totalSeconds / 86400);
+  const hours = Math.floor((totalSeconds % 86400) / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  return `${days}天 ${hours}小时 ${minutes}分钟 ${seconds}秒`;
 }
 
 export function normalizePercent(value: unknown) {

@@ -131,7 +131,7 @@ class OpsMonitorControllerTest {
 
         assertThat(hardwareSql).contains("select date_trunc('minute', sample_time)");
         assertThat(hardwareSql).contains("now() - interval '1 hour'");
-        assertThat(hardwareSql).contains("interval '1 hour'\ngroup by 1");
+        assertThat(hardwareSql).contains("generate_series", "interval '1 minute'", "group by 1");
         assertThat(hardwareSql).doesNotContain("selectdate_trunc", "-interval", "'1 hour'group");
         assertThat(environmentSql).contains("select date_trunc('minute', coalesce(sensor_update_time, created_at))");
         assertThat(environmentSql).doesNotContain("selectdate_trunc", "-interval", "'1 hour'group");

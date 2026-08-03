@@ -97,14 +97,21 @@ function portLabel(port: RackPort) {
 function uPosition(detail: DeviceDetail | undefined) {
   if (!detail) return '-';
   const start = Number(detail.device.startU || 1);
-  const end = start + Number(detail.device.uHeight || 1) - 1;
-  return start === end ? `U${start}` : `U${start}–U${end}`;
+  const height = Math.max(1, Number(detail.device.uHeight || 1));
+  return Array.from({ length: height }, (_, index) => `U${start + index}`).join(' / ');
 }
 
 function linkUPosition(startU?: number, uHeight?: number) {
   const start = Number(startU || 1);
-  const end = start + Number(uHeight || 1) - 1;
-  return start === end ? `U${start}` : `U${start}–U${end}`;
+  const height = Math.max(1, Number(uHeight || 1));
+  return Array.from({ length: height }, (_, index) => `U${start + index}`).join(' / ');
+}
+
+function infoPointTypeLabel(value?: string) {
+  const normalized = String(value || '').trim().toUpperCase();
+  if (['VOICE', 'PHONE', '语音'].includes(normalized)) return '语音';
+  if (['DATA', 'NETWORK', '数据'].includes(normalized)) return '数据';
+  return value || '-';
 }
 
 function openPlanning() {
@@ -208,11 +215,7 @@ async function removeLink(link: PortLink) {
   <div class="rack-link-planning-panel">
     <section class="planning-section">
       <div class="planning-heading">
-        <div>
-          <h4>链路操作</h4>
-          <p>仅支持交换机端口 → 配线架端口 → 信息点</p>
-        </div>
-        <el-tag effect="plain">交换机 → 配线架</el-tag>
+        <h4>链路操作</h4>
       </div>
 
       <div class="endpoint-block">
@@ -258,10 +261,7 @@ async function removeLink(link: PortLink) {
 
     <section class="planning-section">
       <div class="planning-heading">
-        <div>
-          <h4>规划链路</h4>
-          <p>包含静态导入和手动创建的规划</p>
-        </div>
+        <h4>规划链路</h4>
         <el-tag type="info">{{ snapshot.plannedLinks.length }} 条</el-tag>
       </div>
       <div v-if="snapshot.plannedLinks.length" class="planned-link-list">
@@ -286,26 +286,24 @@ async function removeLink(link: PortLink) {
     </section>
 
     <el-dialog v-model="planningVisible" title="创建规划" width="min(1180px, calc(100vw - 32px))" append-to-body>
-      <div class="selected-path-summary">
-        <div>
-          <b>{{ selectedSwitch?.device.deviceId }} · 端口ID {{ selectedSwitchPort?.port_id }}</b>
-          <span>{{ selectedSwitchPort?.port_name }} · {{ uPosition(selectedSwitch) }}</span>
+      <div class="planning-top-row">
+        <div class="planning-location-selectors">
+          <el-select v-model="planningFloorId" filterable placeholder="楼层（必选）">
+            <el-option v-for="floor in planningFloors" :key="floor.id" :label="floor.name" :value="floor.id" />
+          </el-select>
+          <el-select v-model="planningRoomId" clearable filterable placeholder="房间（可不选）" :disabled="!planningFloorId">
+            <el-option v-for="room in planningRooms" :key="room.id" :label="`${room.code ? `${room.code} ` : ''}${room.name}`" :value="room.id" />
+          </el-select>
         </div>
-        <strong>→</strong>
-        <div>
-          <b>{{ selectedPanel?.device.deviceId }} · 端口ID {{ selectedPanelPort?.port_id }}</b>
-          <span>{{ selectedPanelPort?.port_name }} · {{ uPosition(selectedPanel) }}</span>
+        <div class="planning-path-endpoint">
+          <b>{{ selectedSwitch?.device.deviceId }} · 端口ID {{ selectedSwitchPort?.port_id }} · {{ uPosition(selectedSwitch) }}</b>
+          <span>{{ selectedSwitchPort?.port_name }}</span>
         </div>
-      </div>
-
-      <div class="planning-filters">
-        <el-input :model-value="snapshot.rack.buildingName || ''" disabled placeholder="配线架所在楼栋" />
-        <el-select v-model="planningFloorId" filterable placeholder="楼层（必选）">
-          <el-option v-for="floor in planningFloors" :key="floor.id" :label="floor.name" :value="floor.id" />
-        </el-select>
-        <el-select v-model="planningRoomId" clearable filterable placeholder="房间（可不选）" :disabled="!planningFloorId">
-          <el-option v-for="room in planningRooms" :key="room.id" :label="`${room.code ? `${room.code} ` : ''}${room.name}`" :value="room.id" />
-        </el-select>
+        <strong class="planning-path-arrow">→</strong>
+        <div class="planning-path-endpoint">
+          <b>{{ selectedPanel?.device.deviceId }} · 端口ID {{ selectedPanelPort?.port_id }} · {{ uPosition(selectedPanel) }}</b>
+          <span>{{ selectedPanelPort?.port_name }}</span>
+        </div>
       </div>
 
       <el-table
@@ -318,18 +316,19 @@ async function removeLink(link: PortLink) {
         empty-text="当前筛选条件下没有可用信息点，请前往信息点管理新增或维护"
         @current-change="selectedInfoPointPk = $event?.id"
       >
-        <el-table-column width="52">
+        <el-table-column width="56" align="center" fixed="left">
           <template #default="{ row }"><el-radio v-model="selectedInfoPointPk" :value="row.id"><span /></el-radio></template>
         </el-table-column>
-        <el-table-column prop="infoPointId" label="信息点ID" min-width="130" fixed />
+        <el-table-column prop="infoPointId" label="信息点ID" min-width="130" />
         <el-table-column prop="ipAddress" label="信息点IP" min-width="130" />
         <el-table-column prop="macAddress" label="信息点MAC" min-width="150" />
         <el-table-column prop="hostName" label="主机名称" min-width="130" />
         <el-table-column prop="department" label="部门" min-width="110" />
         <el-table-column prop="contactName" label="联系人" min-width="100" />
         <el-table-column prop="phone" label="电话" min-width="140" />
-        <el-table-column prop="serviceType" label="类型" min-width="90" />
-        <el-table-column prop="roomName" label="房间" min-width="130" />
+        <el-table-column label="类型" min-width="90">
+          <template #default="{ row }">{{ infoPointTypeLabel(row.serviceType || row.pointType) }}</template>
+        </el-table-column>
       </el-table>
 
       <template #footer>
@@ -358,7 +357,7 @@ async function removeLink(link: PortLink) {
 .endpoint-fields,
 .endpoint-confirm,
 .rack-link-actions,
-.selected-path-summary {
+.planning-top-row {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -367,12 +366,6 @@ async function removeLink(link: PortLink) {
 .planning-heading,
 .planned-link-title {
   justify-content: space-between;
-}
-
-.planning-heading p {
-  margin: 3px 0 0;
-  color: #64748b;
-  font-size: 12px;
 }
 
 .endpoint-block {
@@ -406,8 +399,9 @@ async function removeLink(link: PortLink) {
 .planned-link-card dt { color: #64748b; }
 .planned-link-card dd { margin: 0; color: #334155; overflow-wrap: anywhere; }
 
-.selected-path-summary {
-  justify-content: space-between;
+.planning-top-row {
+  display: grid;
+  grid-template-columns: minmax(230px, 1.1fr) minmax(230px, 1fr) 36px minmax(230px, 1fr);
   margin-bottom: 16px;
   padding: 12px 14px;
   border: 1px solid #dbeafe;
@@ -415,13 +409,15 @@ async function removeLink(link: PortLink) {
   background: #eff6ff;
 }
 
-.selected-path-summary div { display: grid; gap: 4px; flex: 1; }
-.selected-path-summary span { color: #64748b; font-size: 12px; }
-.planning-filters { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
+.planning-location-selectors,
+.planning-path-endpoint { display: grid; gap: 8px; min-width: 0; }
+.planning-path-endpoint span { color: #64748b; font-size: 12px; }
+.planning-path-endpoint b { overflow-wrap: anywhere; }
+.planning-path-arrow { color: #409eff; font-size: 24px; text-align: center; }
 
 @media (max-width: 760px) {
-  .endpoint-fields,
-  .selected-path-summary { align-items: stretch; flex-direction: column; }
-  .planning-filters { grid-template-columns: 1fr; }
+  .endpoint-fields { align-items: stretch; flex-direction: column; }
+  .planning-top-row { grid-template-columns: 1fr; align-items: stretch; }
+  .planning-path-arrow { transform: rotate(90deg); }
 }
 </style>

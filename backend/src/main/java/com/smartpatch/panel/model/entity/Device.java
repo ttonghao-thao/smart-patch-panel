@@ -15,6 +15,12 @@ public class Device extends BaseEntity {
 
     private Long rackId;
 
+    private String sourceType;
+
+    private String customerId;
+
+    private String profileStatus;
+
     private String deviceType;
 
     private String vendor;

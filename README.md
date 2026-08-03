@@ -66,14 +66,14 @@
 
 ### 机柜可视化与链路状态
 
-- 系统不创建默认机柜；机柜必须由用户在既有配线间中按现场实际情况新增。
+- 系统不创建默认机柜、上架设备或信息点；三个业务台账初始均可为空，必须由用户按现场实际资源新增。
 - 机柜支持 42U、37U 和自定义容量。
 - 机柜可视化工作台使用动态左右布局，左侧为机柜主视图，右侧为设备详情。
 - 标准 1U 设备前面板按当前视图比例展示；紧凑、标准和放大模式同步调整 U 位高度和宽度，页面不显示内部像素换算提示。
-- 点击空闲 U 位弹出上架设备窗口，依次填写设备ID、设备类型、设备型号、可选 IP 和安装信息；设备ID区分大小写、全局唯一、必填且最长 32 个字符，设备高度只读来自型号。配线架无 IP 属性，交换机和 DTU 的 IP 选填，交换机必须填写 SNMP 版本和团体字。后端校验必填项、U 位越界和冲突。
+- 【设备管理】只允许手工新增交换机；DTU和配线架由 MQTT 同步后补齐同类型型号。三类设备 IP 均为选填资产资料，配线架 IP 不参与 MQTT 通信。点击机柜空闲 U 位只选择已有且尚未上架的设备，并按型号高度连续占位，冲突时提示具体 U 位。
 - 设备实例端口稳定关联型号端口；设备前面板、端口状态、端口点击区域和链路线使用型号坐标及同一当前 DOM 几何重新计算，窗口缩放、浏览器缩放、滚动和 U 位高度切换后端口不偏移或错标。
 - 设备实例端口以设备内唯一正整数端口ID表示识别出的端口序号，以端口名称表示 `GE 0/0/5`、`GE5`、`P21` 等可读标识；数据库主键不作为页面或导入标识。
-- 规划链路只允许交换机端口连接配线架端口，并必须选择配线架同楼栋内一个未占用信息点；楼层必选、房间可选。手工创建和静态导入统一展示完整端点、信息点和来源，并支持移除。
+- 规划链路只允许交换机端口连接配线架端口，并必须选择配线架同楼栋内一个未占用信息点；创建弹窗同一行展示楼层/房间筛选和两端设备ID、端口ID、端口名称、完整 U 位范围，信息点表格首列单选，类型统一显示为“数据/语音”。手工创建和静态导入统一展示完整端点、信息点和来源，并支持移除。
 - 支持规划链路、实际链路、端口状态、端口选中、设备选中、链路过滤和 WebSocket 增量推送。
 - 端口链路状态包含 `IDLE`、`CORRECT`、`ERROR`、`UNKNOWN`。
 - 支持房间 3D 机柜视图、机柜状态颜色、告警闪烁、点击详情和双击进入 2D 机柜页。
@@ -86,7 +86,7 @@
 - Backend 业务代码默认 DEBUG，MQTT 主动发布与被动接收会记录 Topic、QoS、状态、消息大小和完整 JSON，处理完成后记录协议 `msgId`、类型和重复状态；第三方框架保持 INFO。
 - DTU监控大屏顶部“刷新”仅向当前选中 DTU 下发 `QUERY_DTU_STATUS` 与 `QUERY_ENV_SENSOR`；旁边的“DTU发现”按当前启用的 `customer_id` 发布 `broadcast/dtu/discover`，并在发现响应窗口后自动刷新设备列表。
 - DTU监控大屏每 5 秒读取一次当前 DTU 最新快照，每 60 秒读取一次历史趋势；切换 DTU、切换趋势范围和主动刷新等待上报后会立即读取对应数据，自动轮询本身不向 DTU 下发命令。
-- DTU监控大屏可新增、更新和删除 `CUSTOM` 自定义 DTU；迁移前记录及默认 `DTU-001` 保持可编辑。携带 7.14 `discovery_request_id` 注册同步的 `DISCOVERED` DTU 会展示只读来源，前后端均禁止更新和删除。
+- DTU监控大屏只展示 MQTT 同步设备，不提供新增、编辑、删除、名称和数据来源；型号、可选 IP 与安装位置在【设备管理】维护。心跳180秒超时自动离线，运行时间按毫秒时长显示到秒，趋势提供固定分钟/小时桶。
 - NMS 核心页支持 SNMP 全量采集、单交换机采集、关联分析、DTU 发现、DTU 配置广播、RS-485 拓扑和端口关联状态聚合。
 - 端口关联导入通过信息点ID、配线架设备ID/端口ID、交换机设备ID/端口ID/端口名称建立静态关系；三段楼栋、楼层、房间和房间类型严格匹配已有位置。
 - 智能跳线支持连接、断开、移动、非法连接、非法断开、静态/动态链路对比、告警和待核查指令。
@@ -216,7 +216,7 @@ Topic 解析规则：
 | 配线架告警 | `ALARM` | `panel_id`、`port_id`、`alarm_type`、`severity`、`expected_jumper_uid`、`actual_jumper_uid` | 更新端口异常状态，写入 NMS 端口告警并创建告警中心记录 |
 | 配线架状态 | `STATUS` | `panel_id`、`address`、`position`、`online`、`last_poll_time`、`ports[]` | 更新配线架、RS-485 节点和端口状态快照 |
 | 跳线状态 | `STATUS` | `panels[].ports[]` | 批量刷新多配线架端口状态 |
-| 环境传感器 | `STATUS` | `temperature`、`humidity`、`sensor_update_time` | 写入 DTU 环境读数 |
+| 环境传感器 | `STATUS` | 可选的 `temperature`、`humidity`、`sensor_update_time` | `sensor_update_time` 有值时才写入 DTU 环境读数；该字段为空时仅记录 INFO 日志 |
 | 指令响应 | `RESPONSE` | `original_msg_id`、`command`、`success`、`result`、`error_code`、`error_message` | 根据 `original_msg_id` 更新指令状态和指令日志 |
 
 入站消息先以独立事务写入 `mqtt_inbound_inbox`，再执行协议校验和业务事务；成功消息继续写入 `mqtt_messages` 并通过 `msg_id` 去重。未知 DTU 消息标记为 `WAITING_DTU`，相同且大小写完全一致的 `customer_id + dtu_id` REGISTER 成功后按接收顺序重放；协议/业务失败保留原始报文和错误原因。绑定租户的 MQTT 配置拒绝非允许租户上行，未绑定租户时允许所有租户。
@@ -361,7 +361,7 @@ REST 接口：
 ### 与 MQTT 相关的 REST 管理接口
 
 - `GET/POST/PUT/DELETE /api/phase2/mqtt-configs`：维护 MQTT 客户端配置。
-- `GET/POST/PUT/DELETE /api/dtus`：维护 `CUSTOM` DTU 台账和 `customer_id`；`DISCOVERED` DTU 的 PUT/DELETE 返回 `409`。
+- `GET /api/dtus`：读取兼容 DTU 视图；`POST/PUT/DELETE /api/dtus` 拒绝手工维护，DTU只能通过 MQTT REGISTER 同步。
 - `POST /api/dtus/{id}/query-status`：生成并发布 `QUERY_DTU_STATUS`。
 - `POST /api/dtus/{id}/query-env-sensor`：生成并发布 `QUERY_ENV_SENSOR`。
 - `POST /api/dtus/{id}/query-jumpers`：生成并发布 `QUERY_JUMPER_STATUS`。
@@ -393,7 +393,8 @@ REST 接口：
 - `DELETE /api/floors/{floorId}/markers/{markerId}`
 - `GET/POST/PUT/DELETE /api/rooms`
 - `GET/POST/PUT/DELETE /api/racks`
-- `GET/POST/PUT/DELETE /api/devices`
+- `GET/PUT /api/devices`：查询并完善统一设备资产；`POST` 只允许新增交换机，`DELETE` 只允许删除手工交换机。
+- `GET /api/devices/available-for-rack`：查询已完善型号且尚未上架的设备。
 - `GET/POST/PUT/DELETE /api/ports`
 - `GET/POST/PUT/DELETE /api/info-points`
 - `GET /api/info-points/room-summary`
@@ -748,7 +749,7 @@ backend/src/main/resources/db/migration/
 1. 登录后台，按首次登录提示修改默认密码。
 2. 在楼栋工作台创建楼栋、楼层、普通房间和配线间，上传户型图并添加信息点/房间/配线间标记。
 3. 在【设备型号管理】新增设备型号，再到【设备端口管理】选择该型号、上传样张、填写端口数量，执行识别，双击端口名称（如将 AUX1 改为 24），修改/删除坐标并保存，切换型号确认名称和坐标均已持久化。
-4. 在机柜工作台点击空 U 位上架设备，双击设备编辑，切换紧凑/标准/放大，确认设备和端口 overlay 同步缩放。
+4. 先在设备管理新增交换机或为 MQTT 设备完善型号，再在机柜空 U 位选择已有设备上架；确认连续 U 位占用和端口 overlay 正确。
 5. 维护 MQTT 客户端配置和 `customer_id`，新增 DTU 并执行主动发现、查询状态、查询环境、查询跳线状态。
 6. 在【系统 > 固件升级】上传固件 ZIP，确认后端返回 HTTP/HTTPS `firmware_url`，核对 DTU ID 与 `customer_id` 和监控大屏一致，再对单台或多台 DTU 下发 `OTA_UPGRADE`，检查命令号、status 进度、response 错误码及重启后的 register 新版本。
 7. 使用 Mosquitto 或真实 DTU 发布 register/status/event/alarm/status 快照消息，确认 NMS 表、机柜端口状态、告警中心和命令日志同步更新。

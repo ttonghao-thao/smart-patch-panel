@@ -8,7 +8,7 @@ import RackWorkbench from '../components/rack/RackWorkbench.vue';
 import RackLinkPlanningPanel from '../components/rack/RackLinkPlanningPanel.vue';
 import { useAuthStore } from '../stores/auth';
 import { useRackVisualizationStore } from '../stores/rackVisualization';
-import { isRackRangeAvailable } from '../utils/rackWorkbench';
+import { isRackRangeAvailable, occupiedRackUnits, rackUnitRange } from '../utils/rackWorkbench';
 import { readApiErrorMessage } from '../utils/apiError';
 import type { RackDevice as SnapshotRackDevice, RackPort, RackRecord } from '../types/rackVisualization';
 import type { DevicePort as WorkbenchPort, RackDevice as WorkbenchDevice } from '../types/rackWorkbench';
@@ -27,6 +27,8 @@ const filterRoomId = ref<number>();
 const filterKeyword = ref('');
 const selectedRackId = ref<number>();
 const deviceModels = ref<any[]>([]);
+const availableDevices = ref<any[]>([]);
+const selectedAvailableDeviceId = ref<number>();
 const savingSwitch = ref(false);
 const savingRack = ref(false);
 const switchDialogVisible = ref(false);
@@ -125,6 +127,7 @@ const snapshot = computed(() => rackStore.snapshot);
 const selectedRack = computed(() => racks.value.find((rack) => rack.id === selectedRackId.value));
 const selectedRoom = computed(() => rooms.value.find((room) => room.id === selectedRack.value?.roomId));
 const selectedDeviceModel = computed(() => deviceModels.value.find((model) => Number(model.id) === Number(switchForm.value.modelId)));
+const selectedAvailableDevice = computed(() => availableDevices.value.find((device) => Number(device.id) === Number(selectedAvailableDeviceId.value)));
 const deviceTypeOptions = computed(() => [
   { label: '交换机', value: 'SWITCH' },
   { label: '配线架', value: 'ELECTRONIC_PATCH_PANEL' },
@@ -137,6 +140,9 @@ const isSwitchDevice = computed(() => switchForm.value.deviceType === 'SWITCH');
 const hasDeviceIp = computed(() => Boolean(switchForm.value.deviceType && switchForm.value.deviceType !== 'ELECTRONIC_PATCH_PANEL'));
 const selectedTemplateUHeight = computed(() => Math.max(1, Number(selectedDeviceModel.value?.u_height || switchForm.value.uHeight || 1)));
 const maxStartU = computed(() => Math.max(1, Number(selectedRack.value?.capacityU || 42) - selectedTemplateUHeight.value + 1));
+const installUOptions = computed(() => Array.from({ length: maxStartU.value }, (_, index) => index + 1));
+const selectedOccupiedUnits = computed(() => rackUnitRange(switchForm.value.startU, selectedTemplateUHeight.value));
+const selectedOccupiedUnitsLabel = computed(() => selectedOccupiedUnits.value.map((unit) => `U${unit}`).join(' / '));
 const switchDialogTitle = computed(() => (switchDialogMode.value === 'edit' ? '编辑设备' : '上架设备'));
 const rackDialogTitle = computed(() => (rackDialogMode.value === 'edit' ? '编辑机柜信息' : '新增机柜'));
 const filterFloors = computed(() => filterBuildingId.value
@@ -204,6 +210,11 @@ async function loadDeviceModels() {
   deviceModels.value = data.records.filter((model) => ['SWITCH', 'ELECTRONIC_PATCH_PANEL', 'DTU'].includes(String(model.device_category || '').toUpperCase()));
 }
 
+async function loadAvailableDevices() {
+  const { data } = await http.get('/devices/available-for-rack');
+  availableDevices.value = data.records || [];
+}
+
 async function loadLocationOptions() {
   const [buildingData, floorResponse, roomResponse] = await Promise.all([
     listResource<BuildingOption>('/buildings', 1, 500),
@@ -224,7 +235,7 @@ async function loadLocationOptions() {
 }
 
 async function refreshAll() {
-  await Promise.all([loadLocationOptions(), loadDeviceModels()]);
+  await Promise.all([loadLocationOptions(), loadDeviceModels(), loadAvailableDevices()]);
   await loadRacks();
   await loadVisualization();
 }
@@ -436,6 +447,7 @@ function openSwitchDialog(unit: number) {
   const capacity = Math.max(1, Number(selectedRack.value?.capacityU || 42));
   switchDialogMode.value = 'create';
   editingDeviceId.value = undefined;
+  selectedAvailableDeviceId.value = undefined;
   switchForm.value = {
     deviceType: undefined,
     modelId: undefined,
@@ -447,6 +459,21 @@ function openSwitchDialog(unit: number) {
     uHeight: 1
   };
   switchDialogVisible.value = true;
+}
+
+function onAvailableDeviceChange() {
+  const device = selectedAvailableDevice.value;
+  if (!device) return;
+  switchForm.value = {
+    deviceType: device.device_type,
+    modelId: Number(device.model_id),
+    deviceId: device.device_id,
+    ipAddress: device.ip_address || '',
+    snmpVersion: device.snmp_version || 'v2c',
+    snmpCommunity: device.snmp_community || '',
+    startU: switchForm.value.startU,
+    uHeight: Number(device.model_u_height || device.u_height || 1)
+  };
 }
 
 function onDeviceTypeChange() {
@@ -498,6 +525,10 @@ async function saveSwitch() {
   if (!selectedRackId.value) {
     return;
   }
+  if (switchDialogMode.value === 'create' && !selectedAvailableDeviceId.value) {
+    ElMessage.warning('请选择需要上架的设备');
+    return;
+  }
   const deviceId = switchForm.value.deviceId.trim();
   if (!deviceId) {
     ElMessage.warning('请填写设备ID');
@@ -535,12 +566,12 @@ async function saveSwitch() {
       uHeight: selectedTemplateUHeight.value,
       status: 'ACTIVE'
     };
-    const { data } = switchDialogMode.value === 'edit' && editingDeviceId.value
-      ? await http.put<SnapshotRackDevice>(`/devices/${editingDeviceId.value}`, payload)
-      : await http.post<SnapshotRackDevice>('/devices', payload);
+    const targetId = switchDialogMode.value === 'edit' ? editingDeviceId.value : selectedAvailableDeviceId.value;
+    const { data } = await http.put<SnapshotRackDevice>(`/devices/${targetId}`, payload);
     switchDialogVisible.value = false;
     rackStore.selectDevice(data.id);
-    ElMessage.success(switchDialogMode.value === 'edit' ? '设备信息已保存' : '设备已上架，模板端口已同步生成');
+    ElMessage.success(switchDialogMode.value === 'edit' ? '设备安装位置已保存' : '设备已上架');
+    await loadAvailableDevices();
     await loadVisualization();
     rackStore.selectDevice(data.id);
   } catch (error) {
@@ -574,7 +605,20 @@ function validateSwitchPlacement() {
     excludedDeviceId
   );
   if (!available) {
-    ElMessage.warning('所选连续 U 位不足或已被其他设备占用');
+    const requestedUnits = rackUnitRange(switchForm.value.startU, uHeight);
+    const capacity = Number(rack.capacityU || 42);
+    const overflowUnits = requestedUnits.filter((unit) => unit > capacity);
+    const conflictingUnits = occupiedRackUnits(
+      devices,
+      switchForm.value.startU,
+      uHeight,
+      excludedDeviceId
+    );
+    if (overflowUnits.length) {
+      ElMessage.warning(`安装失败：设备将占用 ${requestedUnits.map((unit) => `U${unit}`).join(' / ')}，超出机柜最大 U${capacity}`);
+    } else {
+      ElMessage.warning(`安装失败：${conflictingUnits.map((unit) => `U${unit}`).join(' / ')} 已被其他设备占用`);
+    }
   }
   return available;
 }
@@ -796,7 +840,7 @@ function readError(error: unknown) {
       <template v-if="canOperate" #device-actions>
         <div v-if="rackStore.selectedDevice" class="section-actions">
           <el-button size="small" :icon="Edit" @click="openEditDeviceDialog()">编辑</el-button>
-          <el-button size="small" type="danger" plain :icon="Delete" :loading="savingSwitch" @click="deleteSelectedDevice">删除</el-button>
+          <el-button v-if="rackStore.selectedDevice.sourceType === 'MANUAL' && rackStore.selectedDevice.deviceType === 'SWITCH'" size="small" type="danger" plain :icon="Delete" :loading="savingSwitch" @click="deleteSelectedDevice">删除</el-button>
         </div>
       </template>
 
@@ -821,40 +865,30 @@ function readError(error: unknown) {
 
   <el-dialog v-model="switchDialogVisible" :title="switchDialogTitle" width="min(720px, calc(100vw - 32px))">
     <el-form label-width="120px" class="crud-form">
+      <el-form-item v-if="switchDialogMode === 'create'" label="选择设备" required>
+        <el-select v-model="selectedAvailableDeviceId" class="full-input" filterable placeholder="选择已完善型号且尚未上架的设备" @change="onAvailableDeviceChange">
+          <el-option v-for="device in availableDevices" :key="device.id" :label="`${device.device_id} · ${device.model_code}`" :value="Number(device.id)" />
+        </el-select>
+      </el-form-item>
       <el-form-item label="设备ID" required>
-        <el-input v-model="switchForm.deviceId" maxlength="32" show-word-limit placeholder="例如 SW-001、DTU-001、PANEL-001" />
+        <el-input v-model="switchForm.deviceId" disabled />
       </el-form-item>
       <el-form-item label="设备类型" required>
-        <el-select v-model="switchForm.deviceType" class="full-input" placeholder="请选择设备类型" @change="onDeviceTypeChange">
-          <el-option v-for="option in deviceTypeOptions" :key="option.value" :label="option.label" :value="option.value" />
-        </el-select>
+        <el-input :model-value="deviceTypeOptions.find(option => option.value === switchForm.deviceType)?.label || '-'" disabled />
       </el-form-item>
       <el-form-item label="设备型号" required>
-        <el-select v-model="switchForm.modelId" filterable class="full-input" placeholder="请先选择设备类型" :disabled="!switchForm.deviceType" @change="onModelChange">
-          <el-option v-for="model in filteredDeviceModels" :key="model.id" :label="model.model_code" :value="model.id" />
-        </el-select>
-      </el-form-item>
-      <el-form-item v-if="hasDeviceIp" label="设备 IP">
-        <el-input v-model="switchForm.ipAddress" placeholder="例如 192.168.1.10" />
-      </el-form-item>
-      <el-form-item v-if="isSwitchDevice" label="SNMP 版本" required>
-        <el-select v-model="switchForm.snmpVersion" class="full-input">
-          <el-option label="v1" value="v1" />
-          <el-option label="v2c" value="v2c" />
-          <el-option label="v3" value="v3" />
-        </el-select>
-      </el-form-item>
-      <el-form-item v-if="isSwitchDevice" label="SNMP 团体字" required>
-        <el-input v-model="switchForm.snmpCommunity" maxlength="128" />
+        <el-input :model-value="selectedDeviceModel?.model_code || '-'" disabled />
       </el-form-item>
       <el-form-item label="高度 U">
-        <div class="template-u-height-readonly">
-          <el-tag type="info">{{ selectedTemplateUHeight }}U</el-tag>
-          <span>高度来自设备模板，只能在设备模板页面修改</span>
-        </div>
+        <el-tag type="info">{{ selectedTemplateUHeight }}U</el-tag>
       </el-form-item>
       <el-form-item label="安装 U 位">
-        <el-input-number v-model="switchForm.startU" :min="1" :max="maxStartU" />
+        <div class="rack-install-units">
+          <el-select v-model="switchForm.startU" class="full-input" placeholder="请选择开始 U 位">
+            <el-option v-for="unit in installUOptions" :key="unit" :label="`U${unit}`" :value="unit" />
+          </el-select>
+          <el-tag effect="plain">占用 {{ selectedOccupiedUnitsLabel }}</el-tag>
+        </div>
       </el-form-item>
     </el-form>
     <div v-if="selectedDeviceModel?.panel_image_url" class="switch-image-preview">
@@ -978,15 +1012,15 @@ function readError(error: unknown) {
 </template>
 
 <style scoped>
-.template-u-height-readonly {
+.rack-install-units {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  min-height: 32px;
-  color: #64748b;
-  font-size: 13px;
+  width: 100%;
 }
+
+.rack-install-units .full-input { flex: 1; min-width: 180px; }
 
 .rack-filter-bar {
   display: grid;

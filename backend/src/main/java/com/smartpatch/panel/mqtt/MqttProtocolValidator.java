@@ -99,7 +99,10 @@ final class MqttProtocolValidator {
             throw new MqttProtocolException("Invalid MQTT network_type: " + networkType);
         }
         requireInt(payload, "panel_count");
-        requireLong(payload, "uptime");
+        long uptime = requireLong(payload, "uptime");
+        if (uptime < 0 || uptime >= 1_000_000_000_000L) {
+            throw new MqttProtocolException("MQTT uptime must be a non-negative duration in milliseconds, not a Unix timestamp");
+        }
         JsonNode panels = requireArray(payload, "panels");
         if (payload.get("panel_count").asInt() != panels.size()) {
             throw new MqttProtocolException("MQTT panel_count must match panels length");
@@ -200,7 +203,23 @@ final class MqttProtocolValidator {
     }
 
     static void validateEnvSensorPayload(JsonNode payload) {
-        requireLong(payload, "sensor_update_time");
+        if (payload == null || !payload.isObject()) {
+            throw new MqttProtocolException("Invalid MQTT environment sensor payload");
+        }
+        if (!payload.hasNonNull("sensor_update_time")) {
+            return;
+        }
+        if (!payload.get("sensor_update_time").canConvertToLong()) {
+            throw new MqttProtocolException("Invalid MQTT sensor_update_time");
+        }
+        validateOptionalNumber(payload, "temperature");
+        if (payload.hasNonNull("humidity")) {
+            validateOptionalNumber(payload, "humidity");
+            double humidity = payload.get("humidity").asDouble();
+            if (humidity < 0 || humidity > 100) {
+                throw new MqttProtocolException("Invalid MQTT humidity: " + humidity);
+            }
+        }
     }
 
     static void validateResponsePayload(JsonNode payload) {
@@ -468,6 +487,12 @@ final class MqttProtocolValidator {
     private static void requireRange(String field, int value, int min, int max) {
         if (value < min || value > max) {
             throw new MqttProtocolException("Invalid MQTT " + field + ": " + value);
+        }
+    }
+
+    private static void validateOptionalNumber(JsonNode node, String field) {
+        if (node.hasNonNull(field) && !node.get(field).isNumber()) {
+            throw new MqttProtocolException("Invalid MQTT " + field);
         }
     }
 

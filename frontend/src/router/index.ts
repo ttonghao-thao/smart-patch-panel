@@ -6,6 +6,7 @@ import ChangePasswordPage from '../pages/ChangePasswordPage.vue';
 import CommandManagePage from '../pages/CommandManagePage.vue';
 import DashboardPage from '../pages/DashboardPage.vue';
 import DeviceTemplatePage from '../pages/DeviceTemplatePage.vue';
+import DeviceManagePage from '../pages/DeviceManagePage.vue';
 import DtuManagePage from '../pages/DtuManagePage.vue';
 import FirmwareUpgradePage from '../pages/FirmwareUpgradePage.vue';
 import GisCampusPage from '../pages/GisCampusPage.vue';
@@ -60,7 +61,7 @@ const router = createRouter({
         { path: 'floors', redirect: '/building-workbench' },
         { path: 'rooms', redirect: '/building-workbench' },
         { path: 'racks', component: RackPage, meta: { title: '机柜管理' } },
-        { path: 'devices', component: ResourcePage, meta: { title: '设备管理', resourceKey: 'devices' } },
+        { path: 'devices', component: DeviceManagePage, meta: { title: '设备管理' } },
         { path: 'ports', component: ResourcePage, meta: { title: '端口管理', resourceKey: 'ports' } },
         { path: 'info-points', component: InfoPointManagePage, meta: { title: '信息点管理' } },
         { path: 'links', component: LinkPage, meta: { title: '链路管理' } },

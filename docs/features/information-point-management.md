@@ -6,6 +6,8 @@
 
 每个信息点必须关联既有楼栋、楼层和房间；房间类型由房间数据确定。IP、MAC、主机名称、部门、联系人、电话、类型和重要程度允许为空。
 
+系统不创建默认信息点，台账初始允许为空；信息点类型在页面统一显示为“数据”或“语音”，数据库/API 仍使用 `DATA/VOICE` 稳定编码。
+
 ## 创建方式
 
 1. 信息点管理页面新增：信息点ID必填，楼栋/楼层/房间必选。
@@ -25,5 +27,6 @@
 ## 相关记录
 
 - [设备型号与机柜设备实例边界](../changes/2026-08-02-device-model-rack-instance-port-alignment.md)
+- [机柜 U 位、规划弹窗与默认业务数据优化](../changes/2026-08-03-rack-planning-and-default-data-optimization.md)
 - [系统资源管理集中交付](../changes/2026-07-23-system-resource-management.md)
 - [楼栋与信息点回归](../regression/building-information-point.md)

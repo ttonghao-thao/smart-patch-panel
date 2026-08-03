@@ -97,76 +97,19 @@ public class NmsDtuPortalController {
     @PostMapping
     @PreAuthorize("hasAnyRole('ADMIN','OPERATOR')")
     public Map<String, Object> create(@RequestBody Map<String, Object> body) {
-        String code = requiredText(body, "code", "DTU 编码不能为空");
-        String name = requiredText(body, "name", "DTU 名称不能为空");
-        String customerId = requiredText(body, "customerId", "请选择租户 ID");
-        requireActiveCustomer(customerId);
-        try {
-            Long id = jdbcTemplate.queryForObject(
-                """
-                insert into dtu_controllers(code, name, ip_address, customer_id, remark, record_source, online_status, alarm_status, mqtt_connected, created_at, updated_at)
-                values (?, ?, ?, ?, ?, 'CUSTOM', 'UNKNOWN', 'NORMAL', false, now(), now())
-                returning id
-                """,
-                Long.class,
-                code,
-                name,
-                nullableText(body, "ipAddress", "ip_address"),
-                customerId,
-                nullableText(body, "remark")
-            );
-            return detail(id);
-        } catch (DuplicateKeyException e) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "同一 customer_id 下 DTU 编码已存在", e);
-        }
+        throw new ResponseStatusException(HttpStatus.CONFLICT, "DTU 只能通过 MQTT REGISTER 同步，不能手动创建");
     }
 
     @PutMapping("/{id}")
     @PreAuthorize("hasAnyRole('ADMIN','OPERATOR')")
     public Map<String, Object> update(@PathVariable Long id, @RequestBody Map<String, Object> body) {
-        requireCustomDtu(id);
-        String name = requiredText(body, "name", "DTU 名称不能为空");
-        String customerId = requiredText(body, "customerId", "请选择租户 ID");
-        requireActiveCustomer(customerId);
-        int updated;
-        try {
-            updated = jdbcTemplate.update(
-                """
-                update dtu_controllers
-                set name = ?,
-                    ip_address = ?,
-                    customer_id = ?,
-                    remark = ?,
-                    updated_at = now()
-                where id = ?
-                  and record_source = 'CUSTOM'
-                """,
-                name,
-                nullableText(body, "ipAddress", "ip_address"),
-                customerId,
-                nullableText(body, "remark"),
-                id
-            );
-        } catch (DuplicateKeyException e) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "同一 customer_id 下 DTU 编码已存在", e);
-        }
-        if (updated == 0) {
-            requireCustomDtu(id);
-            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "DTU 不存在");
-        }
-        return dtuDetail(id);
+        throw new ResponseStatusException(HttpStatus.CONFLICT, "DTU 身份只能通过 MQTT 同步；型号、IP和安装位置请在设备管理中维护");
     }
 
     @DeleteMapping("/{id}")
     @PreAuthorize("hasAnyRole('ADMIN','OPERATOR')")
     public Map<String, Object> delete(@PathVariable Long id) {
-        requireCustomDtu(id);
-        int deleted = jdbcTemplate.update("delete from dtu_controllers where id = ? and record_source = 'CUSTOM'", id);
-        if (deleted == 0) {
-            requireCustomDtu(id);
-            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "DTU 不存在");
-        }
-        return Map.of("deleted", deleted);
+        throw new ResponseStatusException(HttpStatus.CONFLICT, "MQTT 同步的 DTU 不允许删除");
     }
 
     @PostMapping("/{id}/location")

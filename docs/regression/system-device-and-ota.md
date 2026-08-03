@@ -36,6 +36,8 @@
 
 ## DTU 监控与发现
 
+- [ ] 环境传感器上报缺少 `sensor_update_time` 或该字段为 `null` 时，即使温湿度有值，也只记录 INFO，不新增 `dtu_env_readings`；采样时间有效时正常入库，温度或湿度允许为空。
+
 - [ ] 未注册 DTU 的 status/env/panel/response 原始消息先进入 `mqtt_inbound_inbox` 并标记 `WAITING_DTU`，不得因业务事务回滚而丢失。
 - [ ] 相同且大小写完全一致的 `customer_id + dtu_id` REGISTER 成功后按接收顺序重放等待消息；不同租户或不同大小写不得互相认领。
 - [ ] Topic 与 Payload 的 `dtu_id` 必须完全一致；不强制大写，大小写不一致时拒绝并记录错误。
@@ -48,10 +50,12 @@
 - [ ] 广播发布成功展示真实 `msgId`，等待覆盖 DTU 最多 3 秒随机延迟的 5 秒平台窗口后自动刷新 DTU 列表和当前监控数据。
 - [ ] 发现请求状态接口按 requestId 返回响应数量、设备列表和 5 秒超时状态；页面不得把“已发布”提示为“DTU 已响应”。
 - [ ] 未启用 MQTT 配置时不发布广播并给出明确提示；已启用但未配置 `customer_id` 时允许发布全租户发现广播。
-- [ ] “新增DTU”写入 `CUSTOM` 来源；保存后回读真实记录，默认 `DTU-001` 和迁移前已有记录仍可编辑。
-- [ ] 自定义 DTU 可更新名称、IP、租户和备注，编码不可修改；删除前二次确认，成功后列表和监控数据同步刷新。
-- [ ] 携带 `discovery_request_id` 的 REGISTER 将 DTU 单向标记为 `DISCOVERED`；后续普通 REGISTER 不得恢复为 `CUSTOM`。
-- [ ] 7.14 同步 DTU 显示来源，编辑/删除按钮禁用；直接 PUT/DELETE `/api/dtus/{id}` 均返回 `409`，刷新和控制功能仍可用。
+- [ ] DTU监控大屏不出现新增、编辑、删除、DTU名称和数据来源；选择框只显示 `dtu_id`，刷新与发现保持可用。
+- [ ] `POST/PUT/DELETE /api/dtus` 均拒绝台账写入；从未 REGISTER 的历史自定义 DTU 归档且不出现在监控列表。
+- [ ] REGISTER 为 DTU及其 panels 创建 `PENDING_MODEL` 设备资产，缺少型号不阻断上报；设备管理只能分配同类型型号。
+- [ ] REGISTER `uptime=60542000` 显示为 `0天 16小时 49分钟 2秒`；明显的 Unix 毫秒时间戳被协议校验拒绝。
+- [ ] 配线架显示满足“总数=在线+离线”；LWT或180秒超时后在线为0、离线等于最后 REGISTER 总数。
+- [ ] 趋势分别返回60个分钟桶、24个小时桶和168个小时桶，无采样的桶返回空值而不是0。
 - [ ] 默认配置下，MQTT 主动发布 DEBUG 日志包含 Topic、QoS、retained、消息大小和完整 JSON；Paho 接受后输出确认日志。
 - [ ] MQTT 被动接收 DEBUG 日志包含 Topic、QoS、retained、duplicate、消息大小和完整 JSON；处理完成后包含协议 `msgId`、类型和重复状态。
 - [ ] MQTT 未连接、发布异常和接收处理异常使用 ERROR；设置 `BACKEND_LOG_LEVEL=INFO` 后不再输出完整 MQTT Payload。

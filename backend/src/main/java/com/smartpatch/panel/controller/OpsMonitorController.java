@@ -115,6 +115,7 @@ public class OpsMonitorController {
                 order by mm.received_at desc
                 limit 1
             ) ota_response on true
+            where d.archived = false
             order by coalesce(heartbeat_time, last_register_at, updated_at, created_at) desc, id desc
             """
         ));
@@ -141,9 +142,11 @@ public class OpsMonitorController {
                    panel_online,
                    panel_offline,
                    rs485_status,
-                   uptime_ms
+                   uptime_ms,
+                   last_register_at,
+                   offline_reason
             from dtu_controllers
-            where id = ?
+            where id = ? and archived = false
             """,
             id
         );
@@ -182,11 +185,7 @@ public class OpsMonitorController {
         Map<String, Object> device = ordered();
         device.put("id", dtu.get("id"));
         device.put("deviceId", dtu.get("code"));
-        device.put("name", dtu.get("name"));
         device.put("customerId", dtu.get("customer_id"));
-        device.put("recordSource", dtu.get("record_source"));
-        device.put("discoveryRequestId", dtu.get("discovery_request_id"));
-        device.put("discoveredAt", iso(dtu.get("discovered_at")));
         device.put("firmwareVersion", dtu.get("firmware_version"));
         device.put("hardwareVersion", dtu.get("hardware_version"));
         device.put("networkType", dtu.get("network_type"));
@@ -194,10 +193,15 @@ public class OpsMonitorController {
         device.put("onlineStatus", dtu.get("online_status"));
         device.put("heartbeatTime", iso(dtu.get("heartbeat_time")));
         device.put("panelCount", dtu.get("panel_count"));
-        device.put("panelOnline", coalesce(status.get("panel_online"), dtu.get("panel_online")));
-        device.put("panelOffline", coalesce(status.get("panel_offline"), dtu.get("panel_offline")));
-        device.put("rs485Status", coalesce(status.get("rs485_status"), dtu.get("rs485_status")));
-        device.put("uptimeMs", dtu.get("uptime_ms"));
+        int panelCount = number(dtu.get("panel_count"));
+        boolean online = "ONLINE".equalsIgnoreCase(String.valueOf(dtu.get("online_status")));
+        int panelOnline = online ? Math.min(panelCount, Math.max(0, number(dtu.get("panel_online")))) : 0;
+        device.put("panelOnline", panelOnline);
+        device.put("panelOffline", Math.max(0, panelCount - panelOnline));
+        device.put("rs485Status", dtu.get("rs485_status"));
+        device.put("uptimeMs", currentUptime(dtu, online));
+        device.put("uptimeInvalid", numberLong(dtu.get("uptime_ms")) >= 1_000_000_000_000L);
+        device.put("offlineReason", dtu.get("offline_reason"));
 
         Map<String, Object> latest = ordered();
         latest.put("cpuUsage", status.get("cpu_usage"));
@@ -221,29 +225,39 @@ public class OpsMonitorController {
         RangeSpec spec = RangeSpec.of(range);
         List<Map<String, Object>> hardware = jdbcTemplate.queryForList(
             """
-            select %s as sample_time,
-                   round(avg(cpu_usage)::numeric, 2) as cpu_usage,
-                   round(avg(memory_usage)::numeric, 2) as memory_usage,
-                   round(avg(hardware_temperature)::numeric, 2) as hardware_temperature
-            from dtu_status_metric_readings
-            where dtu_id = ?
-              and sample_time >= now() - %s
-            group by 1
-            order by 1 asc
-            """.formatted(spec.bucketSql(), spec.windowSql()),
+            with buckets as (
+                select generate_series(%s, %s, %s) as sample_time
+            ), aggregated as (
+                select %s as sample_time,
+                       round(avg(cpu_usage)::numeric, 2) as cpu_usage,
+                       round(avg(memory_usage)::numeric, 2) as memory_usage,
+                       round(avg(hardware_temperature)::numeric, 2) as hardware_temperature
+                from dtu_status_metric_readings
+                where dtu_id = ? and sample_time >= now() - %s
+                group by 1
+            )
+            select buckets.sample_time, aggregated.cpu_usage, aggregated.memory_usage, aggregated.hardware_temperature
+            from buckets left join aggregated using (sample_time)
+            order by buckets.sample_time
+            """.formatted(spec.startSql(), spec.endSql(), spec.stepSql(), spec.bucketSql(), spec.windowSql()),
             id
         );
         List<Map<String, Object>> environment = jdbcTemplate.queryForList(
             """
-            select %s as sample_time,
-                   round(avg(temperature)::numeric, 2) as environment_temperature,
-                   round(avg(humidity)::numeric, 2) as humidity
-            from dtu_env_readings
-            where dtu_id = ?
-              and coalesce(sensor_update_time, created_at) >= now() - %s
-            group by 1
-            order by 1 asc
-            """.formatted(spec.envBucketSql(), spec.windowSql()),
+            with buckets as (
+                select generate_series(%s, %s, %s) as sample_time
+            ), aggregated as (
+                select %s as sample_time,
+                       round(avg(temperature)::numeric, 2) as environment_temperature,
+                       round(avg(humidity)::numeric, 2) as humidity
+                from dtu_env_readings
+                where dtu_id = ? and coalesce(sensor_update_time, created_at) >= now() - %s
+                group by 1
+            )
+            select buckets.sample_time, aggregated.environment_temperature, aggregated.humidity
+            from buckets left join aggregated using (sample_time)
+            order by buckets.sample_time
+            """.formatted(spec.startSql(), spec.endSql(), spec.stepSql(), spec.envBucketSql(), spec.windowSql()),
             id
         );
         Map<String, Object> result = ordered();
@@ -285,6 +299,26 @@ public class OpsMonitorController {
         return primary == null ? fallback : primary;
     }
 
+    private int number(Object value) {
+        return value instanceof Number number ? number.intValue() : 0;
+    }
+
+    private long numberLong(Object value) {
+        return value instanceof Number number ? number.longValue() : 0L;
+    }
+
+    private long currentUptime(Map<String, Object> dtu, boolean online) {
+        long baseline = numberLong(dtu.get("uptime_ms"));
+        if (!online || baseline <= 0 || baseline >= 1_000_000_000_000L) {
+            return baseline;
+        }
+        Object registered = dtu.get("last_register_at");
+        if (registered instanceof Timestamp timestamp) {
+            return baseline + Math.max(0, System.currentTimeMillis() - timestamp.getTime());
+        }
+        return baseline;
+    }
+
     private String iso(Object value) {
         if (value instanceof Timestamp timestamp) {
             return timestamp.toInstant().toString();
@@ -295,13 +329,17 @@ public class OpsMonitorController {
         return value == null ? null : String.valueOf(value);
     }
 
-    private record RangeSpec(String range, String windowSql, String bucketSql, String envBucketSql) {
+    private record RangeSpec(String range, String windowSql, String startSql, String endSql, String stepSql, String bucketSql, String envBucketSql) {
         static RangeSpec of(String range) {
             return switch (range == null ? "" : range) {
-                case "24h" -> new RangeSpec("24h", "interval '24 hours'", "date_trunc('hour', sample_time)", "date_trunc('hour', coalesce(sensor_update_time, created_at))");
-                case "7d" -> new RangeSpec("7d", "interval '7 days'", "date_trunc('day', sample_time)", "date_trunc('day', coalesce(sensor_update_time, created_at))");
-                default -> new RangeSpec("1h", "interval '1 hour'", "date_trunc('minute', sample_time)", "date_trunc('minute', coalesce(sensor_update_time, created_at))");
+                case "24h" -> hourly("24h", "interval '24 hours'");
+                case "7d" -> hourly("7d", "interval '7 days'");
+                default -> new RangeSpec("1h", "interval '1 hour'", "date_trunc('minute', now() - interval '1 hour') + interval '1 minute'", "date_trunc('minute', now())", "interval '1 minute'", "date_trunc('minute', sample_time)", "date_trunc('minute', coalesce(sensor_update_time, created_at))");
             };
+        }
+
+        private static RangeSpec hourly(String range, String window) {
+            return new RangeSpec(range, window, "date_trunc('hour', now() - " + window + ") + interval '1 hour'", "date_trunc('hour', now())", "interval '1 hour'", "date_trunc('hour', sample_time)", "date_trunc('hour', coalesce(sensor_update_time, created_at))");
         }
     }
 }
