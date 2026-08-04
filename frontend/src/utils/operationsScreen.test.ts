@@ -16,8 +16,13 @@ describe('comprehensive operations screen contract', () => {
     expect(screenPageSource).toContain('params: { buildingId: selectedBuildingId.value }');
     expect(screenPageSource).toContain('overview.value.assets.buildings');
     expect(screenPageSource).toContain('overview.value.assets.floors');
+    expect(screenPageSource).toContain('overview.value.assets.rooms');
     expect(screenPageSource).toContain('overview.value.assets.racks');
-    expect(screenPageSource).toContain('overview.value.assets.devices');
+    expect(screenPageSource).toContain('overview.assets.dtus');
+    expect(screenPageSource).toContain('overview.assets.switches');
+    expect(screenPageSource).toContain('overview.assets.patchPanels');
+    expect(screenPageSource).toContain('overview.assets.infoPoints');
+    expect(screenPageSource).not.toContain('overview.value.assets.devices');
     expect(screenPageSource).toContain('overview.activeAlerts');
     expect(screenPageSource).toContain('overview.latestEvents');
   });
@@ -25,7 +30,9 @@ describe('comprehensive operations screen contract', () => {
   it('uses DTU online rate and real port counts without a fabricated health score', () => {
     expect(screenPageSource).toContain('ratioPercent(dtuOnline.value, dtuTotal.value)');
     expect(screenPageSource).toContain('overview.value.patchPanelPortUsage.abnormal');
-    expect(screenPageSource).toContain('DTU 在线率');
+    expect(screenPageSource).toContain('DTU 在线状态');
+    expect(screenPageSource).not.toContain('class="center-status-strip"');
+    expect(screenPageSource).not.toContain('今日变更');
     expect(screenPageSource).not.toContain('健康评分');
     expect(screenPageSource).not.toContain('mockData');
   });

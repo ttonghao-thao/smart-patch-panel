@@ -2,6 +2,7 @@
 import {
   DataBoard,
   FullScreen,
+  House,
   Location,
   Monitor,
   OfficeBuilding,
@@ -35,8 +36,8 @@ const emptyOverview = (): ScreenOverview => ({
   assets: {
     buildings: 0,
     floors: 0,
+    rooms: 0,
     racks: 0,
-    devices: 0,
     dtus: 0,
     patchPanels: 0,
     switches: 0,
@@ -76,8 +77,8 @@ const selectedFloor = computed(() =>
 const assetCards = computed(() => [
   { key: 'buildings', label: '楼栋', value: overview.value.assets.buildings, icon: OfficeBuilding },
   { key: 'floors', label: '楼层', value: overview.value.assets.floors, icon: Location },
-  { key: 'racks', label: '机柜', value: overview.value.assets.racks, icon: DataBoard },
-  { key: 'devices', label: '设备', value: overview.value.assets.devices, icon: Monitor }
+  { key: 'rooms', label: '房间', value: overview.value.assets.rooms, icon: House },
+  { key: 'racks', label: '机柜', value: overview.value.assets.racks, icon: DataBoard }
 ]);
 const currentBuildingSummary = computed(() => twinData.value.floors.reduce((summary, floor) => ({
   floors: summary.floors + 1,
@@ -210,7 +211,7 @@ onUnmounted(() => {
       </div>
       <div class="title-wrap">
         <span class="title-wing left"></span>
-        <h1>工作台 / 综合运营大屏</h1>
+        <h1>综合运营大屏</h1>
         <span class="title-wing right"></span>
       </div>
       <div class="header-actions">
@@ -231,8 +232,9 @@ onUnmounted(() => {
             </div>
           </div>
           <div class="asset-support">
-            <div><span>配线架</span><strong>{{ overview.assets.patchPanels }}</strong></div>
+            <div><span>DTU</span><strong>{{ overview.assets.dtus }}</strong></div>
             <div><span>交换机</span><strong>{{ overview.assets.switches }}</strong></div>
+            <div><span>配线架</span><strong>{{ overview.assets.patchPanels }}</strong></div>
             <div><span>信息点</span><strong>{{ overview.assets.infoPoints }}</strong></div>
           </div>
         </article>
@@ -310,12 +312,6 @@ onUnmounted(() => {
               <small>房间 {{ selectedFloor.room_count }} · 机柜 {{ selectedFloor.rack_count }}</small>
             </template>
           </div>
-        </div>
-
-        <div class="center-status-strip">
-          <div><span>DTU 在线率</span><strong>{{ dtuPercent }}%</strong><i class="cyan"></i></div>
-          <div><span>活跃告警</span><strong>{{ overview.activeAlerts.length }}</strong><i class="red"></i></div>
-          <div><span>今日变更</span><strong>{{ overview.todayChanges }}</strong><i class="amber"></i></div>
         </div>
       </section>
 
@@ -402,7 +398,7 @@ onUnmounted(() => {
 .asset-card div { display:flex; flex-direction:column; }
 .asset-card strong { color:#fff; font-size:22px; line-height:1; }
 .asset-card span { margin-top:5px; color:#78a9c4; font-size:12px; }
-.asset-support { display:grid; grid-template-columns:repeat(3,1fr); margin-top:13px; padding-top:11px; border-top:1px dashed rgba(70,167,222,.25); }
+.asset-support { display:grid; grid-template-columns:repeat(4,1fr); margin-top:13px; padding-top:11px; border-top:1px dashed rgba(70,167,222,.25); }
 .asset-support div { display:flex; flex-direction:column; align-items:center; border-right:1px solid rgba(70,167,222,.18); }
 .asset-support div:last-child { border:0; }
 .asset-support span { color:#719fb8; font-size:11px; }
@@ -424,7 +420,7 @@ onUnmounted(() => {
 .severity.critical,.severity.major { color:#ff7e89; border-color:rgba(255,65,82,.45); background:rgba(255,65,82,.1); }
 .alert-copy { min-width:0; }.alert-copy strong,.event-item strong { display:block; overflow:hidden; color:#cdebf5; font-size:12px; font-weight:500; text-overflow:ellipsis; white-space:nowrap; }.alert-copy small,.event-item small { display:block; margin-top:4px; color:#547f98; font-size:10px; }.alert-item > i { width:5px; height:5px; border-radius:50%; background:#ff5c6d; box-shadow:0 0 7px #ff5c6d; }
 .panel-empty { display:grid; place-items:center; min-height:105px; color:#547e96; font-size:12px; }
-.digital-twin-center { display:grid; grid-template-rows:38px 66px minmax(410px,1fr) 58px; gap:8px; min-width:0; min-height:0; }
+.digital-twin-center { display:grid; grid-template-rows:38px 66px minmax(410px,1fr); gap:8px; min-width:0; min-height:0; }
 .center-toolbar { display:flex; align-items:center; justify-content:space-between; min-width:0; padding:0 8px; color:#77a9c2; font-size:12px; }
 .building-picker { display:flex; align-items:center; gap:10px; }.building-picker :deep(.el-select){width:178px}.building-picker :deep(.el-select__wrapper){min-height:30px;background:rgba(4,35,67,.88);box-shadow:0 0 0 1px rgba(52,169,236,.35) inset}.building-picker :deep(.el-select__selected-item){color:#dff8ff}.data-time{white-space:nowrap}
 .floating-kpis { display:grid; grid-template-columns:repeat(4,minmax(90px,1fr)); gap:10px; padding:0 5%; }
@@ -434,8 +430,6 @@ onUnmounted(() => {
 .stage-corner { position:absolute; z-index:3; width:38px; height:38px; pointer-events:none; }.stage-corner.top-left{top:4px;left:4px;border-top:2px solid #35c9ff;border-left:2px solid #35c9ff}.stage-corner.top-right{top:4px;right:4px;border-top:2px solid #35c9ff;border-right:2px solid #35c9ff}.stage-corner.bottom-left{bottom:4px;left:4px;border-bottom:2px solid #35c9ff;border-left:2px solid #35c9ff}.stage-corner.bottom-right{right:4px;bottom:4px;border-right:2px solid #35c9ff;border-bottom:2px solid #35c9ff}
 .building-caption { position:absolute; z-index:4; bottom:16px; left:50%; display:flex; flex-direction:column; align-items:center; transform:translateX(-50%); pointer-events:none; }.building-caption span{color:#36cfff;font-size:10px;letter-spacing:3px}.building-caption strong{margin-top:3px;color:#e6fbff;font-size:16px;letter-spacing:2px;text-shadow:0 0 10px #159ee5}.building-caption small{margin-top:4px;color:#527f98;font-size:10px;white-space:nowrap}
 .selection-card { position:absolute; z-index:4; right:16px; bottom:16px; display:flex; flex-direction:column; min-width:150px; padding:9px 11px; border-left:2px solid #2fd8ff; background:rgba(3,25,49,.78); pointer-events:none; }.selection-card span{color:#5995b0;font-size:10px}.selection-card strong{margin:3px 0;color:#dff9ff;font-size:13px}.selection-card small{color:#6c9fb7;font-size:10px}
-.center-status-strip { display:grid; grid-template-columns:repeat(3,1fr); align-items:center; border-top:1px solid rgba(51,180,246,.28); border-bottom:1px solid rgba(51,180,246,.15); background:linear-gradient(90deg,transparent,rgba(8,62,108,.55),transparent); }
-.center-status-strip div { position:relative; display:flex; align-items:baseline; justify-content:center; gap:10px; border-right:1px solid rgba(48,151,211,.18); }.center-status-strip div:last-child{border:0}.center-status-strip span{color:#76a9c0;font-size:11px}.center-status-strip strong{font-size:21px}.center-status-strip i{width:6px;height:6px;border-radius:50%}.center-status-strip i.cyan{background:#31e5ff;box-shadow:0 0 8px #31e5ff}.center-status-strip i.red{background:#ff5b6c;box-shadow:0 0 8px #ff5b6c}.center-status-strip i.amber{background:#ffc14f;box-shadow:0 0 8px #ffc14f}
 .dtu-numbers { display:grid; grid-template-columns:1fr 1fr; gap:10px; }.dtu-numbers div{display:flex;align-items:center;justify-content:space-between;padding:13px;border:1px solid rgba(66,170,228,.16);background:rgba(13,62,104,.24)}.dtu-numbers span{color:#719fb8;font-size:12px}.dtu-numbers strong{font-size:27px}.dtu-numbers .online strong{color:#43e7ff}.dtu-numbers .offline strong{color:#ff6d79}
 .rate-track { height:7px; margin-top:17px; overflow:hidden; background:rgba(52,93,123,.35); }.rate-track i{display:block;height:100%;background:linear-gradient(90deg,#188eff,#34ecff);box-shadow:0 0 8px #24cfff;transition:width .5s}.rate-copy{display:flex;align-items:center;margin-top:8px;color:#6d9db6;font-size:11px}.rate-copy strong{margin-left:auto;color:#e7faff;font-size:16px}.rate-copy small{margin-left:10px;color:#547e95}
 .info-point-row { display:flex;align-items:center;justify-content:space-between;margin:10px 0;padding:12px 14px;border-left:3px solid #37cfff;background:linear-gradient(90deg,rgba(36,133,203,.22),transparent);color:#8ebace;font-size:12px}.info-point-row strong{color:#e7fbff;font-size:22px}.info-point-row.important{border-color:#ffbd4b;background:linear-gradient(90deg,rgba(210,135,30,.15),transparent)}.info-point-row.important strong{color:#ffcb62}.info-point-total{padding-top:5px;color:#557e96;font-size:11px;text-align:right}
@@ -443,5 +437,5 @@ onUnmounted(() => {
 @media (max-width:1450px){.screen-layout{grid-template-columns:minmax(235px,270px) minmax(500px,1fr) minmax(245px,285px);gap:10px;padding:10px}.data-panel{padding:12px}.panel-title{margin-bottom:9px}.asset-card{padding:8px 6px}.asset-card strong{font-size:19px}.title-wing{width:70px}.kpi-chip span{display:none}}
 @media (max-width:1180px){.operations-screen-v2{overflow:auto}.screen-header{grid-template-columns:1fr auto 1fr}.title-wrap h1{font-size:23px}.title-wing{display:none}.screen-layout{grid-template-columns:minmax(230px,290px) minmax(520px,1fr);grid-template-areas:"left center" "right center";min-width:900px}.left-column{grid-area:left}.right-column{grid-area:right}.digital-twin-center{grid-area:center;min-height:760px}}
 @media (max-width:900px){.screen-header{grid-template-columns:1fr;gap:6px;height:auto;min-width:0;padding:12px}.header-clock,.header-actions{justify-self:center}.header-actions{justify-content:center}.screen-layout{display:flex;flex-direction:column;min-width:0}.digital-twin-center{order:-1;min-height:680px}.screen-column{grid-template-rows:none}.data-panel{min-height:180px}}
-@media (max-width:620px){.floating-kpis{grid-template-columns:1fr 1fr}.digital-twin-center{grid-template-rows:38px 120px minmax(400px,1fr) 58px}.center-toolbar{align-items:flex-start;gap:6px}.data-time{display:none}.selection-card{display:none}.center-status-strip span{display:none}.title-wrap h1{font-size:20px;letter-spacing:4px}}
+@media (max-width:620px){.floating-kpis{grid-template-columns:1fr 1fr}.digital-twin-center{grid-template-rows:38px 120px minmax(400px,1fr)}.center-toolbar{align-items:flex-start;gap:6px}.data-time{display:none}.selection-card{display:none}.title-wrap h1{font-size:20px;letter-spacing:4px}}
 </style>

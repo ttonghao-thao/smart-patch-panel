@@ -120,7 +120,7 @@ git status --short --branch
 | DTU 管理 | 注册/心跳、硬件与固件版本、环境、RS-485 和位置台账 | `/system/dtus`、`NmsDtuPortalController` |
 | 固件升级 | 与监控大屏共用 DTU 身份、ZIP 解析校验、单台/批量 OTA、进度/响应/错误码闭环 | `/system/firmware-upgrade`、`NmsDtuPortalController` |
 | 综合运维大屏 | DTU 选择、实时快照、状态指标、环境温湿度、7 天趋势和命令刷新 | `/system/ops-monitor`、`OpsMonitorController` |
-| 综合运营大屏 | 单楼栋切换、程序化 3D 楼层/机柜、资产与端口指标、DTU 在线率、告警和最新事件 | `/screen`、`ScreenController`、`OperationsDigitalTwin.vue` |
+| 综合运营大屏 | 单楼栋切换、程序化 3D 楼层/机柜、八类资产概览、与 DTU监控一致的在线状态、端口、告警和最新事件 | `/screen`、`ScreenController`、`OperationsDigitalTwin.vue` |
 
 README 的“已实现功能”和“MQTT 接口与协议实现”是更完整的功能说明；任务板记录最新增量，不能仅根据历史设计稿判断实现状态。
 
@@ -136,7 +136,7 @@ README 的“已实现功能”和“MQTT 接口与协议实现”是更完整�
 - 设备 U 高度只来自设备型号主数据。DTU、配线架只能由 MQTT 同步创建，设备管理补齐同类型型号和可选 IP；配线架 IP 只是页面一致性的资产资料，不参与 MQTT。交换机可手工创建且必须提供 SNMP 版本和团体字。机柜空 U 位只选择已有、已完善型号且未上架的设备。
 - 设备实例端口必须通过 `ports.model_port_id` 稳定关联型号端口，机柜坐标优先按该关联读取，不得依赖数据库 ID 或实例端口插入顺序推断交换机端口位置。`ports.port_id` 是设备内唯一正整数端口序号，`ports.port_name` 是可读端口标识；`ports.id` 只用于内部关联。
 - 机柜规划链路只允许交换机端口连接配线架端口，并必须绑定一个未占用信息点；DTU 不参与。信息点筛选固定为配线架所在楼栋，楼层必选、房间可选。静态导入与手工规划使用同一规划读模型并保留来源。
-- 系统不得创建默认机柜或预填默认机柜编号；机柜必须由用户在既有配线间中按真实现场资源创建。
+- 系统不得创建默认 DTU、配线架、交换机、机柜、上架设备或信息点，也不得预填默认机柜编号；这些业务资产必须由用户操作或真实 MQTT REGISTER 按现场资源创建，内置设备型号模板不属于设备资产。
 
 ### 6.2 MQTT、DTU 与数据边界
 

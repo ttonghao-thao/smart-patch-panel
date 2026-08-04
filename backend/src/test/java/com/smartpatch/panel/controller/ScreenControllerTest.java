@@ -23,12 +23,13 @@ class ScreenControllerTest {
             if (sql.contains("sum(greatest")) return 96L;
             if (sql.contains("from buildings")) return 2L;
             if (sql.contains("from floors")) return 7L;
+            if (sql.contains("from rooms")) return 11L;
             if (sql.contains("from racks")) return 8L;
-            if (sql.contains("from devices")) return 64L;
-            if (sql.contains("from dtu_controllers") && sql.contains("upper(online_status)")) return 3L;
-            if (sql.contains("from dtu_controllers")) return 4L;
-            if (sql.contains("from nms_patch_panels")) return 4L;
-            if (sql.contains("from nms_switches")) return 6L;
+            if (sql.contains("from devices") && sql.contains("'DTU'")) return 4L;
+            if (sql.contains("from devices") && sql.contains("'ELECTRONIC_PATCH_PANEL'")) return 5L;
+            if (sql.contains("from devices") && sql.contains("'SWITCH'")) return 6L;
+            if (sql.contains("from dtu_controllers") && sql.contains("archived = false") && sql.contains("upper(online_status)")) return 3L;
+            if (sql.contains("from dtu_controllers") && sql.contains("archived = false")) return 4L;
             if (sql.contains("from nms_patch_panel_ports") && sql.contains("alarm_active")) return 2L;
             if (sql.contains("from nms_patch_panel_ports")) return 33L;
             if (sql.contains("from info_points") && sql.contains("IMPORTANT")) return 5L;
@@ -50,12 +51,13 @@ class ScreenControllerTest {
         Map<?, ?> assets = (Map<?, ?>) result.get("assets");
         assertThat(assets.get("buildings")).isEqualTo(2L);
         assertThat(assets.get("floors")).isEqualTo(7L);
+        assertThat(assets.get("rooms")).isEqualTo(11L);
         assertThat(assets.get("racks")).isEqualTo(8L);
-        assertThat(assets.get("devices")).isEqualTo(64L);
         assertThat(assets.get("dtus")).isEqualTo(4L);
-        assertThat(assets.get("patchPanels")).isEqualTo(4L);
+        assertThat(assets.get("patchPanels")).isEqualTo(5L);
         assertThat(assets.get("switches")).isEqualTo(6L);
         assertThat(assets.get("infoPoints")).isEqualTo(50L);
+        assertThat(assets.containsKey("devices")).isFalse();
 
         Map<?, ?> dtuUsage = (Map<?, ?>) result.get("dtuUsage");
         assertThat(dtuUsage.get("online")).isEqualTo(3L);

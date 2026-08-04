@@ -32,16 +32,16 @@ public class ScreenController {
         result.put("assets", Map.of(
             "buildings", count("buildings", "1 = 1"),
             "floors", count("floors", "1 = 1"),
+            "rooms", count("rooms", "1 = 1"),
             "racks", count("racks", "1 = 1"),
-            "devices", count("devices", "1 = 1"),
-            "dtus", count("dtu_controllers", "1 = 1"),
-            "patchPanels", count("nms_patch_panels", "1 = 1"),
-            "switches", count("nms_switches", "1 = 1"),
+            "dtus", count("devices", "upper(device_type) = 'DTU'"),
+            "patchPanels", count("devices", "upper(device_type) = 'ELECTRONIC_PATCH_PANEL'"),
+            "switches", count("devices", "upper(device_type) = 'SWITCH'"),
             "infoPoints", count("info_points", "1 = 1")
         ));
         result.put("dtuUsage", Map.of(
-            "online", count("dtu_controllers", "upper(online_status) = 'ONLINE'"),
-            "total", count("dtu_controllers", "1 = 1")
+            "online", count("dtu_controllers", "archived = false and upper(online_status) = 'ONLINE'"),
+            "total", count("dtu_controllers", "archived = false")
         ));
         result.put("patchPanelPortUsage", Map.of(
             "used", usedPorts,

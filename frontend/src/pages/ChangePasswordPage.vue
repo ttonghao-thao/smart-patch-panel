@@ -31,7 +31,7 @@ async function submit() {
     });
     auth.setUser(data);
     ElMessage.success('密码已更新');
-    await router.push('/dashboard');
+    await router.push('/workbench/dtu-monitor');
   } finally {
     loading.value = false;
   }

@@ -36,6 +36,8 @@
 
 ## DTU 监控与发现
 
+- [ ] 全新部署和已有数据库升级后均不存在 V3 内置的 `DTU-001 / 默认 DTU 控制器`；V43 只删除从未 REGISTER 且完整匹配种子特征的记录，真实同名 DTU 不受影响。
+- [ ] 系统不创建默认 DTU、配线架、交换机、机柜或信息点资产；设备型号模板仍保留为主数据。
 - [ ] 环境传感器上报缺少 `sensor_update_time` 或该字段为 `null` 时，即使温湿度有值，也只记录 INFO，不新增 `dtu_env_readings`；采样时间有效时正常入库，温度或湿度允许为空。
 
 - [ ] 未注册 DTU 的 status/env/panel/response 原始消息先进入 `mqtt_inbound_inbox` 并标记 `WAITING_DTU`，不得因业务事务回滚而丢失。
