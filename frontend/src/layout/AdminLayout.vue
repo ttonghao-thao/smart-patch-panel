@@ -5,7 +5,6 @@ import {
   Compass,
   Connection,
   Cpu,
-  DataBoard,
   Grid,
   House,
   Location,
@@ -38,7 +37,6 @@ const menuGroups = [
   {
     title: '工作台',
     items: [
-      { path: '/dashboard', label: '首页工作台', icon: DataBoard },
       { path: '/workbench/dtu-monitor', label: 'DTU监控大屏', icon: Monitor },
       { path: '/screen', label: '综合运营大屏', icon: TrendCharts }
     ]
@@ -129,7 +127,7 @@ const currentMenuTitle = computed(() => {
   for (const group of menuGroups) {
     const item = group.items.find((menuItem) => menuItem.path === route.path);
     if (item) {
-      return `${group.title} / ${item.label}`;
+      return item.label;
     }
   }
   return String(route.meta.title || '管理后台');

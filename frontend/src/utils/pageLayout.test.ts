@@ -2,10 +2,10 @@ import { describe, expect, it } from 'vitest';
 import crudPageSource from '../components/CrudPage.vue?raw';
 import adminLayoutSource from '../layout/AdminLayout.vue?raw';
 import buildingWorkbenchSource from '../pages/BuildingWorkbenchPage.vue?raw';
-import dashboardSource from '../pages/DashboardPage.vue?raw';
 import infoPointManageSource from '../pages/InfoPointManagePage.vue?raw';
 import operationsScreenSource from '../pages/OperationsScreenPage.vue?raw';
 import resourcePageSource from '../pages/ResourcePage.vue?raw';
+import routerSource from '../router/index.ts?raw';
 
 const pageSources = import.meta.glob('../pages/*.vue', {
   eager: true,
@@ -19,7 +19,6 @@ const pagesWithoutPageHeading = [
   'BuildingWorkbenchPage.vue',
   'CadImportPage.vue',
   'CommandManagePage.vue',
-  'DashboardPage.vue',
   'DynamicPatchPage.vue',
   'FirmwareUpgradePage.vue',
   'GisCampusPage.vue',
@@ -46,13 +45,22 @@ const pagesWithoutPageHeading = [
 ];
 
 describe('second-level page layout', () => {
-  it('renders the top title from the sidebar group and item labels without a description', () => {
-    expect(adminLayoutSource).toContain('return `${group.title} / ${item.label}`');
+  it('renders only the second-level menu name as the top title', () => {
+    expect(adminLayoutSource).toContain('return item.label;');
+    expect(adminLayoutSource).not.toContain('`${group.title} / ${item.label}`');
     expect(adminLayoutSource).toContain("{ path: '/building-workbench', label: '楼栋管理'");
     expect(adminLayoutSource).toContain("{ path: '/info-points', label: '信息点管理'");
     expect(adminLayoutSource).toContain('<h1>{{ currentMenuTitle }}</h1>');
     expect(adminLayoutSource).not.toContain('综合布线资源、端口和链路管理');
-    expect(operationsScreenSource).toContain('<h1>工作台 / 综合运营大屏</h1>');
+    expect(operationsScreenSource).toContain('<h1>综合运营大屏</h1>');
+    expect(operationsScreenSource).not.toContain('<h1>工作台 / 综合运营大屏</h1>');
+  });
+
+  it('removes the home dashboard menu, route and page entry', () => {
+    expect(adminLayoutSource).not.toContain('首页工作台');
+    expect(routerSource).not.toContain('DashboardPage');
+    expect(routerSource).not.toContain("path: 'dashboard'");
+    expect(routerSource).toContain("redirect: '/workbench/dtu-monitor'");
   });
 
   it('removes page-level headings and descriptions from custom second-level pages', () => {
@@ -88,23 +96,7 @@ describe('second-level page layout', () => {
     expect(helpSource).toContain('overflow-y: auto;');
   });
 
-  it('places the six dashboard shortcuts beside status refresh and building refresh beside delete', () => {
-    const dashboardToolbar = dashboardSource.slice(
-      dashboardSource.indexOf('<div class="page-toolbar">'),
-      dashboardSource.indexOf('<div class="section-label">')
-    );
-    const dashboardActions = dashboardSource.slice(
-      dashboardSource.indexOf('const quickActions = ['),
-      dashboardSource.indexOf('];', dashboardSource.indexOf('const quickActions = ['))
-    );
-    ['快速查询', '机柜视图', '告警处理', '工单管理', '报表中心', '运营大屏'].forEach((label) => {
-      expect(dashboardActions).toContain(`label: '${label}'`);
-    });
-    expect(dashboardToolbar).toContain('v-for="action in quickActions"');
-    expect(dashboardToolbar).toContain(':icon="Refresh" @click="loadSummary">状态刷新</el-button>');
-    expect(dashboardSource).not.toContain("label: '地图定位'");
-    expect(dashboardSource).not.toContain('class="quick-actions"');
-
+  it('keeps building refresh beside delete', () => {
     const buildingActions = buildingWorkbenchSource.slice(
       buildingWorkbenchSource.indexOf('<div class="search-actions">'),
       buildingWorkbenchSource.indexOf('</div>\n      </section>')

@@ -1,8 +1,8 @@
 export interface ScreenAssetSummary {
   buildings: number;
   floors: number;
+  rooms: number;
   racks: number;
-  devices: number;
   dtus: number;
   patchPanels: number;
   switches: number;

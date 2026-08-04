@@ -4,7 +4,6 @@ import AnalysisPage from '../pages/AnalysisPage.vue';
 import CadImportPage from '../pages/CadImportPage.vue';
 import ChangePasswordPage from '../pages/ChangePasswordPage.vue';
 import CommandManagePage from '../pages/CommandManagePage.vue';
-import DashboardPage from '../pages/DashboardPage.vue';
 import DeviceTemplatePage from '../pages/DeviceTemplatePage.vue';
 import DeviceManagePage from '../pages/DeviceManagePage.vue';
 import DtuManagePage from '../pages/DtuManagePage.vue';
@@ -51,9 +50,8 @@ const router = createRouter({
     {
       path: '/',
       component: AdminLayout,
-      redirect: '/dashboard',
+      redirect: '/workbench/dtu-monitor',
       children: [
-        { path: 'dashboard', component: DashboardPage, meta: { title: '首页工作台' } },
         { path: 'workbench/dtu-monitor', component: OpsMonitorPage, meta: { title: 'DTU监控大屏' } },
         { path: 'users', component: ResourcePage, meta: { title: '用户管理', resourceKey: 'users' } },
         { path: 'building-workbench', component: BuildingWorkbenchPage, meta: { title: '楼栋管理' } },
