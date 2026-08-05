@@ -2,7 +2,7 @@
 
 - 日期：2026-08-05
 - Issue：无
-- Pull Request：待创建
+- Pull Request：https://github.com/ttonghao-thao/thao/pull/8
 - 状态：实施完成，待部署验收
 
 ## 背景与目标
