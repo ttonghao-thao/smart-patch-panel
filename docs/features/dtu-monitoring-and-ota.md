@@ -6,6 +6,8 @@ DTU 身份固定为 `customer_id + dtu_id`。DTU监控大屏和【系统 > 固�
 
 DTU 只能由 MQTT REGISTER 同步。REGISTER 同时创建或更新统一设备资产；型号、可选 IP 和安装位置在【设备管理】维护。历史未注册自定义 DTU 归档隐藏，监控页不提供台账增删改。
 
+【系统 > 控制接口测试】复用同一未归档 DTU 身份，并从 `dtu_panels`、统一设备端口和 MQTT/NMS 已上报端口读取真实配线架与端口；不建立测试台账或前端模拟数据。
+
 `dtu_id` 不强制使用大写，但 Topic 和消息信封必须大小写敏感地完全一致；REGISTER、status、env、panel 和 response 必须保持相同格式，系统不会以忽略大小写查询合并设备。
 
 ## 监控
@@ -53,3 +55,4 @@ DTU 只能由 MQTT REGISTER 同步。REGISTER 同时创建或更新统一设备�
 - [MQTT 入站可靠性、未知 DTU 重放与发现闭环](../changes/2026-07-31-mqtt-inbound-reliability.md)
 - [系统资源管理集中交付](../changes/2026-07-23-system-resource-management.md)
 - [系统设备与 OTA 回归](../regression/system-device-and-ota.md)
+- [7.10 控制接口测试入口](../changes/2026-08-05-control-interface-test.md)

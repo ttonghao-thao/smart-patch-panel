@@ -2,7 +2,7 @@
 
 ## 范围与入口
 
-【系统】一级菜单固定展示：系统配置、设备品牌、设备型号管理、设备端口管理、固件升级、用户管理、邮件通知、帮助文档。历史 DTU 管理与通知事件路由仅兼容旧链接，不显示为菜单。
+【系统】一级菜单固定展示：系统配置、设备品牌、设备型号管理、设备端口管理、控制接口测试、固件升级、用户管理、邮件通知、帮助文档。历史 DTU 管理与通知事件路由仅兼容旧链接，不显示为菜单。
 
 ## 当前功能
 
@@ -16,25 +16,27 @@
 - 设备品牌：维护唯一品牌编号和唯一品牌名称，支持新增、编辑、删除。
 - 设备型号管理：维护设备型号主数据，不表示机柜设备实例；型号属性为唯一型号编码、设备类型、品牌、端口数量、样张和 U 高度，不保存设备名称。类型仅允许交换机、配线架、DTU设备。
 - 设备端口管理：只选择既有设备型号，不展示或编辑设备名称；为型号上传 JPG/JPEG/PNG 样张、维护端口数量、识别/编辑/删除端口坐标并保存。端口名称可通过双击图片热区或表格名称编辑。
+- 控制接口测试：选择未归档真实 DTU、MQTT 注册配线架和已配置或已上报的真实端口，测试 `SET_PORT_LED`、`READ_PANEL_STATUS`、`QUERY_JUMPER_STATUS`、`QUERY_ENV_SENSOR`、`SYNC_PORT_MAPPING`、`SYNC_ALL_MAPPING`、`QUERY_DTU_STATUS`、`REBOOT`。页面预览 Topic/Payload，发布后展示真实命令号和 Topic；`OTA_UPGRADE` 不在此页出现，继续由固件升级处理。
 - 固件升级：见 [DTU 监控与固件升级](dtu-monitoring-and-ota.md)。
 - 用户管理：固定超级管理员 `admin` 维护普通管理员；新建或重置密码后首次登录强制改密。
 - 帮助文档：只读展示完整协议，发布副本为 `frontend/public/docs/mqtt-protocol.md`；页面工具栏固定，左侧目录和右侧正文独立滚动，目录跳转不移动后台主工作区。
 
 ## 权限与结果
 
-- 写操作仅对 `SUPER_ADMIN/ADMIN` 开放；用户维护仅超级管理员可执行。
+- 常规系统配置写操作仅对 `SUPER_ADMIN/ADMIN` 开放；控制接口测试对 `SUPER_ADMIN/ADMIN/OPERATOR` 开放，用户维护仅超级管理员可执行。
 - 前端按钮可见性和后端 `@PreAuthorize` 必须同时校验。
 - 唯一性冲突返回明确冲突信息；失败写操作必须回滚，不能出现数据库已写入但页面提示登录失效。
 - 前端只有真实 HTTP 401 才提示登录失效，403、409、428 和 5xx 分别展示对应错误。
 
 ## 主要入口
 
-- 前端：`frontend/src/layout/AdminLayout.vue`、`frontend/src/pages/SystemConfigPage.vue`、`DeviceTemplatePage.vue`、`FirmwareUpgradePage.vue`、`HelpDocumentPage.vue`
-- 后端：`DeviceBrandController`、`SystemMqttConfigController`、`DeviceTemplateActionController`、`UserController`
+- 前端：`frontend/src/layout/AdminLayout.vue`、`frontend/src/pages/SystemConfigPage.vue`、`DeviceTemplatePage.vue`、`ControlInterfaceTestPage.vue`、`FirmwareUpgradePage.vue`、`HelpDocumentPage.vue`
+- 后端：`DeviceBrandController`、`SystemMqttConfigController`、`DeviceTemplateActionController`、`ControlInterfaceTestController`、`UserController`
 - 数据：`device_brands`、`device_models`、`mqtt_client_configs`、用户表及设备模板/端口表
 
 ## 相关记录
 
+- [7.10 控制接口测试入口](../changes/2026-08-05-control-interface-test.md)
 - [设备型号与机柜设备实例边界](../changes/2026-08-02-device-model-rack-instance-port-alignment.md)
 - [系统配置与固件升级页面精简](../changes/2026-08-02-system-config-firmware-page-cleanup.md)
 - [登录页系统名称与提示精简](../changes/2026-08-01-login-page-copy.md)

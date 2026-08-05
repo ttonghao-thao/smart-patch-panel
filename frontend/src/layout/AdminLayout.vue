@@ -115,6 +115,12 @@ const menuGroups = [
       { path: '/system/device-brands', label: '设备品牌', icon: Box },
       { path: '/system/device-info', label: '设备型号管理', icon: Cpu },
       { path: '/system/device-ports', label: '设备端口管理', icon: Cpu },
+      {
+        path: '/system/control-interface-test',
+        label: '控制接口测试',
+        icon: Tools,
+        roles: ['SUPER_ADMIN', 'ADMIN', 'OPERATOR']
+      },
       { path: '/system/firmware-upgrade', label: '固件升级', icon: Upload },
       { path: '/users', label: '用户管理', icon: User },
       { path: '/phase2/notification-configs', label: '邮件通知', icon: Promotion },
@@ -122,6 +128,11 @@ const menuGroups = [
     ]
   }
 ];
+
+function canSeeMenuItem(item: { roles?: string[] }) {
+  const role = String(auth.user?.role || '').toUpperCase();
+  return !item.roles?.length || item.roles.includes(role);
+}
 
 const currentMenuTitle = computed(() => {
   for (const group of menuGroups) {
@@ -166,7 +177,7 @@ onUnmounted(() => alertSocket?.close());
       <el-menu router :default-active="route.path" class="side-menu" data-scroll-region="navigation-menu">
         <el-menu-item-group v-for="group in menuGroups" :key="group.title" :title="group.title">
           <template v-for="item in group.items" :key="item.path">
-            <el-menu-item :index="item.path">
+            <el-menu-item v-if="canSeeMenuItem(item)" :index="item.path">
               <el-icon><component :is="item.icon" /></el-icon>
               <span>{{ item.label }}</span>
             </el-menu-item>

@@ -77,3 +77,13 @@
 - [ ] 新 OTA 下发后只读取发布时间之后、目标版本一致的 status，并只读取 `original_msg_id` 等于最新命令号的 response；旧任务消息不得污染状态。
 - [ ] `response.success=true`、`restart_required=true` 或 `ota_status=SUCCESS` 时仍显示等待重启确认，命令不提前完成；重启后 register 新版本与目标版本一致才确认最终成功。
 - [ ] 1021~1025 分别提示无需升级、校验值、下载地址/网络、固件写入和存储空间处理建议；FAILED 缺少错误码时也不得显示为 `-`。
+
+## 7.10 控制接口测试
+
+- [ ] 【系统】菜单向 `SUPER_ADMIN/ADMIN/OPERATOR` 展示“控制接口测试”，其他角色不可见且直接访问路由或接口不能下发命令。
+- [ ] 页面 command 只包含 `SET_PORT_LED`、`READ_PANEL_STATUS`、`QUERY_JUMPER_STATUS`、`QUERY_ENV_SENSOR`、`SYNC_PORT_MAPPING`、`SYNC_ALL_MAPPING`、`QUERY_DTU_STATUS`、`REBOOT`；不得出现 `OTA_UPGRADE`。
+- [ ] DTU 下拉只读取未归档 `dtu_controllers`；配线架只读取所选 DTU 的活动 `dtu_panels`；端口只来自该配线架统一设备端口、`dtu_port_states` 或 `nms_patch_panel_ports`，页面和接口不得生成 1~24 模拟端口。
+- [ ] 手工篡改请求中的 DTU、panel_id 或 port_id 时，后端拒绝不属于当前真实拓扑的数据，且不得发布 MQTT。
+- [ ] 每种命令的 target/params 与 7.10 一致；`READ_PANEL_STATUS` 支持单配线架或 `all`，`SYNC_ALL_MAPPING` 每项必须选择真实 panel_id 和 port_id，空 jumper_uid 明确转换为 `null`。
+- [ ] `REBOOT` 下发前有二次确认；发布成功展示真实 commandNo、mqttMsgId 和 MQTT Topic，并明确“已发布”不等于 DTU 已执行成功。
+- [ ] 成功或发布失败写入 `nms_operation_logs`，action 为 `MQTT_CONTROL_TEST`；命令本身继续写入 `commands` 和 `command_logs`，通过 response/status 确认最终结果。
