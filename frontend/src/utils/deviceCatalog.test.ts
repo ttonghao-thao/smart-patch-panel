@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import crudPageSource from '../components/CrudPage.vue?raw';
 import adminLayoutSource from '../layout/AdminLayout.vue?raw';
 import changePasswordSource from '../pages/ChangePasswordPage.vue?raw';
+import controlInterfaceTestSource from '../pages/ControlInterfaceTestPage.vue?raw';
 import devicePortSource from '../pages/DeviceTemplatePage.vue?raw';
 import devicePortImageSource from '../components/DevicePortImage.vue?raw';
 import helpDocumentSource from '../pages/HelpDocumentPage.vue?raw';
@@ -23,6 +24,8 @@ describe('current system management requirements', () => {
     expect(systemMenu).toContain("path: '/system/device-info', label: '设备型号管理'");
     expect(systemMenu).toContain("path: '/system/device-ports', label: '设备端口管理'");
     expect(systemMenu).toContain("path: '/system/config', label: '系统配置'");
+    expect(systemMenu).toContain("path: '/system/control-interface-test'");
+    expect(systemMenu).toContain("label: '控制接口测试'");
     expect(systemMenu).toContain("path: '/system/firmware-upgrade', label: '固件升级'");
     expect(systemMenu).toContain("path: '/users', label: '用户管理'");
     expect(systemMenu).toContain("path: '/phase2/notification-configs', label: '邮件通知'");
@@ -31,7 +34,22 @@ describe('current system management requirements', () => {
     expect(systemMenu).not.toContain("label: '通知事件'");
     expect(automationMenu).not.toContain('device-templates');
     expect(routerSource).toContain("path: 'system/device-ports', component: DeviceTemplatePage");
+    expect(routerSource).toContain("path: 'system/control-interface-test'");
+    expect(routerSource).toContain("meta: { title: '控制接口测试', roles: ['SUPER_ADMIN', 'ADMIN', 'OPERATOR'] }");
+    expect(routerSource).toContain('allowedRoles.includes(currentRole)');
     expect(routerSource).toContain("path: 'phase2/device-templates', redirect: '/system/device-ports'");
+  });
+
+  it('tests all 7.10 commands except OTA with real DTU topology and protected dispatch', () => {
+    expect(controlInterfaceTestSource).toContain("http.get('/system/control-interface-test/options')");
+    expect(controlInterfaceTestSource).toContain('/system/control-interface-test/dtus/${dtuId}/topology');
+    expect(controlInterfaceTestSource).toContain("http.post<DispatchResult>('/system/control-interface-test/commands'");
+    expect(controlInterfaceTestSource).toContain("['SUPER_ADMIN', 'ADMIN', 'OPERATOR']");
+    expect(controlInterfaceTestSource).toContain("form.command === 'SYNC_ALL_MAPPING'");
+    expect(controlInterfaceTestSource).toContain("form.command === 'REBOOT'");
+    expect(controlInterfaceTestSource).toContain('下发成功不代表 DTU 已执行成功');
+    expect(controlInterfaceTestSource).toContain('OTA_UPGRADE 请在“固件升级”菜单操作');
+    expect(controlInterfaceTestSource).not.toContain("value: 'OTA_UPGRADE'");
   });
 
   it('defines model management without a device-name property', () => {

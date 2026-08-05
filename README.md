@@ -36,7 +36,8 @@
 - CORS 白名单、上传文件类型与大小限制、健康检查接口。
 - 系统配置页维护 Broker URI、MQTT 客户端 ID、用户、密码、根 Topic、选填的租户 ID 和启用状态，展示真实联通状态并提供“测试”；客户端 ID 唯一且不可编辑，密码不回传明文，编辑已有密码时显示固定掩码 `********` 且不修改会保留原值，空租户表示连接不绑定单一租户。
 - 后端启动时将 `APP_MQTT_*` 同步到默认数据库配置，门户编辑后重载运行连接；租户类型由数据库内部自动维护，不在门户展示。
-- 【系统】菜单固定展示系统配置、设备品牌、设备型号管理、设备端口管理、固件升级、用户管理、邮件通知和帮助文档；帮助文档只读展示完整 MQTT 协议与接口定义。
+- 【系统】菜单固定展示系统配置、设备品牌、设备型号管理、设备端口管理、控制接口测试、固件升级、用户管理、邮件通知和帮助文档；帮助文档只读展示完整 MQTT 协议与接口定义。
+- 【系统 > 控制接口测试】提供 7.10 下行控制指令的运维测试入口，支持除 `OTA_UPGRADE` 外的八种命令；DTU、配线架和端口全部读取真实数据库关系，后端再次校验归属并保留命令号与操作审计。
 
 ### 楼栋、楼层、房间与信息点
 
@@ -296,6 +297,8 @@ DISCONNECTED, CONNECTED, ILLEGAL, UNKNOWN
 | `OTA_UPGRADE` | `dtu` | `firmware_url`、`firmware_version`、`file_size`、`checksum`、`checksum_type`、可选 `force_upgrade` |
 | `REBOOT` | `dtu` | `{}` |
 
+【系统 > 控制接口测试】可直接选择上述命令中的 `SET_PORT_LED`、`READ_PANEL_STATUS`、`QUERY_JUMPER_STATUS`、`QUERY_ENV_SENSOR`、`SYNC_PORT_MAPPING`、`SYNC_ALL_MAPPING`、`QUERY_DTU_STATUS` 和 `REBOOT`。`OTA_UPGRADE` 继续只在【固件升级】操作。页面只提供 MQTT REGISTER 同步的 DTU/配线架及统一设备端口或已上报端口，发布后展示真实命令号和 Topic；“已发布”不等于 DTU 已执行成功，仍需依据 response 或对应 status 主题确认。
+
 `led_mode` 取值：
 
 ```text
@@ -366,6 +369,9 @@ REST 接口：
 - `POST /api/dtus/{id}/query-status`：生成并发布 `QUERY_DTU_STATUS`。
 - `POST /api/dtus/{id}/query-env-sensor`：生成并发布 `QUERY_ENV_SENSOR`。
 - `POST /api/dtus/{id}/query-jumpers`：生成并发布 `QUERY_JUMPER_STATUS`。
+- `GET /api/system/control-interface-test/options`：读取当前 MQTT 根 Topic、八种非 OTA 控制命令和未归档真实 DTU。
+- `GET /api/system/control-interface-test/dtus/{id}/topology`：读取该 DTU 通过 MQTT 同步的真实配线架，以及已配置或已上报的真实端口。
+- `POST /api/system/control-interface-test/commands`：校验 DTU、配线架和端口归属后发布 7.10 控制指令，并返回真实命令号与 MQTT Topic；仅 `SUPER_ADMIN/ADMIN/OPERATOR` 可调用。
 - `POST /api/dtus/firmware/upload`：上传 DTU 固件 ZIP；页面可下载 `manifest.yml` 模板。后端要求 ZIP 仅包含一个 `manifest.yml/.yaml` 和一个 `.bin`，限制解压后大小，校验 `force_upgrade`、文件大小及 MD5/SHA256 checksum，并返回 DTU 可下载的 `firmware_url`。
 - `POST /api/dtus/{id}/ota-upgrade`：生成并发布 `OTA_UPGRADE`，参数包含 `firmware_url`、`firmware_version`、`file_size`、`checksum`、`checksum_type` 和可选 `force_upgrade`。
 - `GET /api/dtus/{id}/ota-status`：查看 DTU 当前硬件版本、固件版本，以及与最新 OTA 命令号、发布时间和目标版本匹配的 status/response；`SUCCESS` 只表示固件写入完成，最终成功必须由重启后 REGISTER 上报目标版本确认。

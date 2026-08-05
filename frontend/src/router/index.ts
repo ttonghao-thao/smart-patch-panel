@@ -4,6 +4,7 @@ import AnalysisPage from '../pages/AnalysisPage.vue';
 import CadImportPage from '../pages/CadImportPage.vue';
 import ChangePasswordPage from '../pages/ChangePasswordPage.vue';
 import CommandManagePage from '../pages/CommandManagePage.vue';
+import ControlInterfaceTestPage from '../pages/ControlInterfaceTestPage.vue';
 import DeviceTemplatePage from '../pages/DeviceTemplatePage.vue';
 import DeviceManagePage from '../pages/DeviceManagePage.vue';
 import DtuManagePage from '../pages/DtuManagePage.vue';
@@ -89,6 +90,11 @@ const router = createRouter({
         { path: 'system/device-brands', component: ResourcePage, meta: { title: '设备品牌', resourceKey: 'systemDeviceBrands' } },
         { path: 'system/device-info', component: ResourcePage, meta: { title: '设备型号管理', resourceKey: 'systemDevices' } },
         { path: 'system/device-ports', component: DeviceTemplatePage, meta: { title: '设备端口管理' } },
+        {
+          path: 'system/control-interface-test',
+          component: ControlInterfaceTestPage,
+          meta: { title: '控制接口测试', roles: ['SUPER_ADMIN', 'ADMIN', 'OPERATOR'] }
+        },
         { path: 'system/ops-monitor', redirect: '/workbench/dtu-monitor' },
         { path: 'system/mqtt-configs', redirect: '/system/config' },
         { path: 'system/dtus', component: DtuManagePage, meta: { title: 'DTU 管理' } },
@@ -135,6 +141,13 @@ router.beforeEach((to) => {
   }
   if (auth.isLoggedIn && auth.user?.passwordChangeRequired && to.path !== '/change-password') {
     return '/change-password';
+  }
+  const allowedRoles = to.meta.roles as string[] | undefined;
+  if (auth.isLoggedIn && allowedRoles?.length) {
+    const currentRole = String(auth.user?.role || '').toUpperCase();
+    if (!allowedRoles.includes(currentRole)) {
+      return '/workbench/dtu-monitor';
+    }
   }
   return true;
 });

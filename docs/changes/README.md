@@ -6,6 +6,7 @@
 
 ## 索引
 
+- [2026-08-05 7.10 控制接口测试入口](2026-08-05-control-interface-test.md)
 - [2026-08-04 二级标题、工作台与运营大屏数据优化](2026-08-04-secondary-title-dashboard-screen-assets.md)
 - [2026-08-03 设备与端口身份统一及链路规划闭环](2026-08-03-rack-link-planning-and-identity.md)
 - [2026-08-02 机柜设备详情编辑按钮修复](2026-08-02-rack-device-edit-button.md)
