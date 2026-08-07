@@ -35,4 +35,9 @@ public class ControlInterfaceTestController {
     public Map<String, Object> execute(@RequestBody CommandRequest request, Principal principal) {
         return service.execute(request, principal == null ? "system" : principal.getName());
     }
+
+    @GetMapping("/commands/{commandId}")
+    public Map<String, Object> commandStatus(@PathVariable Long commandId) {
+        return service.commandStatus(commandId);
+    }
 }

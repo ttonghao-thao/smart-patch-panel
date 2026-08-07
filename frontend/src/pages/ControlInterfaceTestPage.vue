@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { Delete, Plus, Refresh, VideoPlay } from '@element-plus/icons-vue';
+import { Delete, Plus, Refresh, Search, VideoPlay } from '@element-plus/icons-vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
-import { computed, onMounted, reactive, ref, watch } from 'vue';
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import http from '../api/http';
 import { useAuthStore } from '../stores/auth';
 import { readApiErrorMessage } from '../utils/apiError';
+import { commandStatusBadge } from '../utils/controlInterface';
 
 type CommandName =
   | 'SET_PORT_LED'
@@ -63,6 +64,27 @@ interface DispatchResult {
   };
 }
 
+interface CommandLogEntry {
+  status: string;
+  message: string | null;
+  created_at: string | null;
+}
+
+interface CommandStatus {
+  commandId: number;
+  commandNo: string;
+  commandType: string;
+  status: string;
+  resultMessage: string | null;
+  errorCode: number | null;
+  errorMessage: string | null;
+  publishedAt: string | null;
+  respondedAt: string | null;
+  finishedAt: string | null;
+  terminal: boolean;
+  logs: CommandLogEntry[];
+}
+
 const auth = useAuthStore();
 const loading = ref(false);
 const topologyLoading = ref(false);
@@ -73,6 +95,14 @@ const commands = ref<CommandOption[]>([]);
 const dtus = ref<DtuOption[]>([]);
 const panels = ref<PanelOption[]>([]);
 const dispatchResult = ref<DispatchResult>();
+const commandStatus = ref<CommandStatus>();
+const polling = ref(false);
+const pollTimedOut = ref(false);
+const statusLoading = ref(false);
+let pollTimer: ReturnType<typeof setInterval> | undefined;
+let pollStartedAt = 0;
+const POLL_INTERVAL = 2000;
+const POLL_TIMEOUT = 60000;
 const form = reactive({
   dtuId: undefined as number | undefined,
   command: 'QUERY_DTU_STATUS' as CommandName,
@@ -147,6 +177,50 @@ const previewPayload = computed(() => JSON.stringify({
   }
 }, null, 2));
 
+const statusBadge = computed(() => {
+  if (pollTimedOut.value) return commandStatusBadge('timeout');
+  return commandStatusBadge(commandStatus.value?.status || 'running');
+});
+
+async function loadCommandStatus() {
+  const commandId = dispatchResult.value?.commandId;
+  if (!commandId) return;
+  statusLoading.value = true;
+  try {
+    const { data } = await http.get<CommandStatus>(`/system/control-interface-test/commands/${commandId}`);
+    commandStatus.value = data;
+    if (data.terminal) {
+      stopPolling();
+    } else if (pollStartedAt && Date.now() - pollStartedAt > POLL_TIMEOUT) {
+      pollTimedOut.value = true;
+      stopPolling();
+    }
+  } catch (error) {
+    stopPolling();
+    ElMessage.error(readApiErrorMessage(error, 'DTU 响应结果查询失败'));
+  } finally {
+    statusLoading.value = false;
+  }
+}
+
+function startPolling(commandId: number) {
+  stopPolling();
+  commandStatus.value = undefined;
+  pollTimedOut.value = false;
+  pollStartedAt = Date.now();
+  polling.value = true;
+  void loadCommandStatus();
+  pollTimer = setInterval(() => void loadCommandStatus(), POLL_INTERVAL);
+}
+
+function stopPolling() {
+  if (pollTimer) {
+    clearInterval(pollTimer);
+    pollTimer = undefined;
+  }
+  polling.value = false;
+}
+
 async function loadOptions() {
   loading.value = true;
   try {
@@ -188,7 +262,10 @@ function resetPanelSelection() {
   form.panelId = '';
   form.portId = undefined;
   form.mappings = [];
+  stopPolling();
   dispatchResult.value = undefined;
+  commandStatus.value = undefined;
+  pollTimedOut.value = false;
 }
 
 function selectPanel(panelId: string) {
@@ -248,6 +325,7 @@ async function submitCommand() {
   }
   submitting.value = true;
   dispatchResult.value = undefined;
+  stopPolling();
   try {
     const { data } = await http.post<DispatchResult>('/system/control-interface-test/commands', {
       dtuId: form.dtuId,
@@ -256,7 +334,10 @@ async function submitCommand() {
       params: requestParams.value
     });
     dispatchResult.value = data;
+    commandStatus.value = undefined;
+    pollTimedOut.value = false;
     ElMessage.success(`命令 ${data.commandNo} 已下发，等待 DTU 响应`);
+    startPolling(data.commandId);
   } catch (error) {
     ElMessage.error(readApiErrorMessage(error, {
       fallback: '控制指令下发失败',
@@ -267,12 +348,16 @@ async function submitCommand() {
   }
 }
 
-watch(() => form.command, (command) => {
+watch(() => form.command, () => {
+  stopPolling();
   dispatchResult.value = undefined;
-  if (command === 'SYNC_ALL_MAPPING' && !form.mappings.length) resetMappings();
+  commandStatus.value = undefined;
+  pollTimedOut.value = false;
+  if (form.command === 'SYNC_ALL_MAPPING' && !form.mappings.length) resetMappings();
 });
 
 onMounted(loadOptions);
+onUnmounted(stopPolling);
 </script>
 
 <template>
@@ -421,16 +506,41 @@ onMounted(loadOptions);
           <span>Payload 预览</span>
           <pre>{{ previewPayload }}</pre>
         </div>
-        <el-result v-if="dispatchResult" icon="success" title="指令已发布" sub-title="请通过 response 或对应 status 主题确认 DTU 实际执行结果">
-          <template #extra>
-            <dl class="dispatch-result">
-              <div><dt>命令号</dt><dd>{{ dispatchResult.commandNo }}</dd></div>
-              <div><dt>MQTT Msg ID</dt><dd>{{ dispatchResult.publish.mqttMsgId }}</dd></div>
-              <div><dt>实际 Topic</dt><dd>{{ dispatchResult.publish.mqttTopic }}</dd></div>
-              <div><dt>状态</dt><dd>{{ dispatchResult.publish.status }}</dd></div>
-            </dl>
-          </template>
-        </el-result>
+        <section v-if="dispatchResult" class="dispatch-card">
+          <div class="dispatch-card__head">
+            <div class="dispatch-card__title">
+              <strong>指令已发布</strong>
+              <el-tag :type="statusBadge.type" effect="dark" size="small">{{ statusBadge.label }}</el-tag>
+              <span v-if="polling" class="dispatch-card__hint">每 2 秒自动查询，最长等待 60 秒</span>
+            </div>
+            <el-button :icon="Search" size="small" :loading="statusLoading" @click="loadCommandStatus">查询结果</el-button>
+          </div>
+          <p class="dispatch-card__note">下发成功不代表 DTU 已执行成功，最终结果以 response / status 主题上报为准。</p>
+          <dl class="dispatch-result">
+            <div><dt>命令号</dt><dd>{{ dispatchResult.commandNo }}</dd></div>
+            <div><dt>MQTT Msg ID</dt><dd>{{ dispatchResult.publish.mqttMsgId }}</dd></div>
+            <div><dt>实际 Topic</dt><dd>{{ dispatchResult.publish.mqttTopic }}</dd></div>
+            <div><dt>发布状态</dt><dd>{{ dispatchResult.publish.status }}</dd></div>
+            <div v-if="commandStatus"><dt>DTU 执行结果</dt><dd>{{ commandStatus.resultMessage || '—' }}</dd></div>
+            <div v-if="commandStatus?.errorCode != null"><dt>错误码</dt><dd>{{ commandStatus.errorCode }}</dd></div>
+            <div v-if="commandStatus?.errorMessage"><dt>错误信息</dt><dd>{{ commandStatus.errorMessage }}</dd></div>
+            <div v-if="commandStatus?.respondedAt"><dt>响应时间</dt><dd>{{ commandStatus.respondedAt }}</dd></div>
+            <div v-if="commandStatus?.finishedAt"><dt>完成时间</dt><dd>{{ commandStatus.finishedAt }}</dd></div>
+          </dl>
+          <div v-if="pollTimedOut" class="dispatch-card__timeout">
+            等待 DTU 响应超时（60 秒），命令仍在后端记录中，可点击“查询结果”继续确认。
+          </div>
+          <div v-if="commandStatus?.logs?.length" class="dispatch-logs">
+            <span class="dispatch-logs__title">响应时间线</span>
+            <ol class="dispatch-logs__list">
+              <li v-for="(log, index) in commandStatus.logs" :key="index">
+                <el-tag :type="commandStatusBadge(log.status).type" size="small" effect="plain">{{ commandStatusBadge(log.status).label }}</el-tag>
+                <span class="dispatch-logs__message">{{ log.message || '—' }}</span>
+                <span v-if="log.created_at" class="dispatch-logs__time">{{ log.created_at }}</span>
+              </li>
+            </ol>
+          </div>
+        </section>
       </section>
     </div>
   </section>
@@ -547,6 +657,89 @@ onMounted(loadOptions);
 .dispatch-result dd {
   margin: 0;
   overflow-wrap: anywhere;
+}
+
+.dispatch-card {
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid #dfe5ee;
+  border-radius: 8px;
+  background: #ffffff;
+}
+
+.dispatch-card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.dispatch-card__title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.dispatch-card__title strong {
+  font-size: 15px;
+}
+
+.dispatch-card__hint,
+.dispatch-card__note {
+  margin: 0;
+  color: #69758a;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.dispatch-card__timeout {
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: var(--el-color-warning-light-9);
+  color: var(--el-color-warning);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.dispatch-logs {
+  display: grid;
+  gap: 8px;
+}
+
+.dispatch-logs__title {
+  color: #526078;
+  font-weight: 700;
+  font-size: 13px;
+}
+
+.dispatch-logs__list {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding-left: 16px;
+}
+
+.dispatch-logs__list li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 13px;
+  color: #183153;
+}
+
+.dispatch-logs__message {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.dispatch-logs__time {
+  color: #8a94a6;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
 @media (max-width: 1100px) {

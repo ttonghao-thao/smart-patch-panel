@@ -102,6 +102,59 @@ public class ControlInterfaceTestService {
         return Map.of("dtu", dtu, "panels", panelOptions);
     }
 
+    public Map<String, Object> commandStatus(Long commandId) {
+        if (commandId == null) {
+            throw badRequest("命令 ID 不能为空");
+        }
+        Map<String, Object> command;
+        try {
+            command = jdbcTemplate.queryForMap(
+                """
+                select id,
+                       command_no,
+                       command_type,
+                       status,
+                       result_message,
+                       error_code,
+                       error_message,
+                       published_at,
+                       responded_at,
+                       finished_at
+                from commands
+                where id = ?
+                """,
+                commandId
+            );
+        } catch (EmptyResultDataAccessException error) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "命令不存在或已被清理", error);
+        }
+        List<Map<String, Object>> logs = jdbcTemplate.queryForList(
+            """
+            select status, message, created_at
+            from command_logs
+            where command_id = ?
+            order by created_at asc, id asc
+            """,
+            commandId
+        );
+        String status = String.valueOf(command.get("status"));
+        boolean terminal = "success".equals(status) || "failed".equals(status);
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("commandId", command.get("id"));
+        result.put("commandNo", command.get("command_no"));
+        result.put("commandType", command.get("command_type"));
+        result.put("status", status);
+        result.put("resultMessage", command.get("result_message"));
+        result.put("errorCode", command.get("error_code"));
+        result.put("errorMessage", command.get("error_message"));
+        result.put("publishedAt", command.get("published_at"));
+        result.put("respondedAt", command.get("responded_at"));
+        result.put("finishedAt", command.get("finished_at"));
+        result.put("terminal", terminal);
+        result.put("logs", logs);
+        return result;
+    }
+
     public Map<String, Object> execute(CommandRequest request, String operator) {
         if (request == null || request.dtuId() == null) {
             throw badRequest("请选择真实 DTU");

@@ -19,6 +19,7 @@ import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.server.ResponseStatusException;
@@ -187,9 +188,85 @@ class ControlInterfaceTestServiceTest {
         verify(commandDispatchService, never()).dispatchDtuCommand(any(), any(), any(), any(), any());
     }
 
+    @Test
+    void commandStatusExposesTerminalStateAndLogs() {
+        when(jdbcTemplate.queryForMap(contains("from commands"), eq(8L))).thenReturn(row(
+            "id", 8L,
+            "command_no", "NMS-001",
+            "command_type", "QUERY_DTU_STATUS",
+            "status", "success",
+            "result_message", "MQTT command success",
+            "error_code", null,
+            "error_message", null,
+            "published_at", java.sql.Timestamp.valueOf("2026-08-07 10:00:00"),
+            "responded_at", java.sql.Timestamp.valueOf("2026-08-07 10:00:03"),
+            "finished_at", java.sql.Timestamp.valueOf("2026-08-07 10:00:03")
+        ));
+        when(jdbcTemplate.queryForList(contains("from command_logs"), eq(8L))).thenReturn(List.of(
+            row("status", "running", "message", "MQTT command published", "created_at", java.sql.Timestamp.valueOf("2026-08-07 10:00:00")),
+            row("status", "success", "message", "MQTT command success", "created_at", java.sql.Timestamp.valueOf("2026-08-07 10:00:03"))
+        ));
+
+        Map<String, Object> result = service.commandStatus(8L);
+
+        assertThat(result.get("commandId")).isEqualTo(8L);
+        assertThat(result.get("commandNo")).isEqualTo("NMS-001");
+        assertThat(result.get("status")).isEqualTo("success");
+        assertThat(result.get("resultMessage")).isEqualTo("MQTT command success");
+        assertThat(result.get("terminal")).isEqualTo(true);
+        assertThat(result.get("respondedAt")).isNotNull();
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> logs = (List<Map<String, Object>>) result.get("logs");
+        assertThat(logs).hasSize(2);
+        assertThat(logs.get(0)).containsEntry("status", "running");
+        assertThat(logs.get(1)).containsEntry("status", "success");
+    }
+
+    @Test
+    void commandStatusMarksRunningCommandAsNonTerminal() {
+        when(jdbcTemplate.queryForMap(contains("from commands"), eq(15L))).thenReturn(row(
+            "id", 15L,
+            "command_no", "NMS-002",
+            "command_type", "REBOOT",
+            "status", "running",
+            "result_message", "MQTT command published",
+            "error_code", null,
+            "error_message", null,
+            "published_at", java.sql.Timestamp.valueOf("2026-08-07 10:00:00"),
+            "responded_at", null,
+            "finished_at", null
+        ));
+        when(jdbcTemplate.queryForList(contains("from command_logs"), eq(15L))).thenReturn(List.of());
+
+        Map<String, Object> result = service.commandStatus(15L);
+
+        assertThat(result.get("status")).isEqualTo("running");
+        assertThat(result.get("terminal")).isEqualTo(false);
+        assertThat(result.get("errorCode")).isNull();
+    }
+
+    @Test
+    void commandStatusReturnsNotFoundForUnknownCommand() {
+        org.mockito.Mockito.doThrow(new EmptyResultDataAccessException(1))
+            .when(jdbcTemplate).queryForMap(contains("from commands"), eq(999L));
+
+        assertThatThrownBy(() -> service.commandStatus(999L))
+            .isInstanceOf(ResponseStatusException.class)
+            .satisfies(error -> assertThat(((ResponseStatusException) error).getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND))
+            .hasMessageContaining("命令不存在");
+    }
+
     private void stubDtu() {
         when(jdbcTemplate.queryForMap(contains("from dtu_controllers"), eq(8L))).thenReturn(Map.of(
             "id", 8L, "dtu_id", "DTU_200", "customer_id", "TENANT_A"
         ));
+    }
+
+    private static Map<String, Object> row(Object... keyValuePairs) {
+        Map<String, Object> map = new java.util.LinkedHashMap<>();
+        for (int i = 0; i < keyValuePairs.length; i += 2) {
+            map.put((String) keyValuePairs[i], keyValuePairs[i + 1]);
+        }
+        return map;
     }
 }
