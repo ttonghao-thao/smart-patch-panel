@@ -13,8 +13,10 @@ DTU 只能由 MQTT REGISTER 同步。REGISTER 同时创建或更新统一设备�
 ## 监控
 
 - 展示注册、心跳、RS-485、配线架在线数、CPU、内存、硬件温度、环境温湿度和趋势。1小时固定60个分钟桶，24小时固定24个小时桶，7天固定168个小时桶；无数据时间桶为空值。
+- “最后心跳”依据 7.4 DTU 状态/心跳（上行）更新：只要平台收到 DTU 真实上报的 `dtu/{dtu_id}/status`（信封携带 `timestamp`），无论 `network_status` 为 online/offline/weak 都刷新 `heartbeat_time`，不依赖 payload 业务参数；仅 Broker 代发的 LWT（`{online:false, reason:CONNECTION_LOST}`，无 `timestamp`，非 DTU 真实心跳）不刷新心跳。
+- 趋势支持历史窗口导航：1 小时（分钟桶）每步后退/前进 30 分钟，24 小时（小时桶）每步 24 小时，7 天（小时桶）不支持滚动。左滚不得早于 7 天前（数据库仅保留 7 天数据），右端不得晚于现在；窗口标签实时显示当前时间范围。回看历史期间暂停趋势 60 秒自动轮询（快照 5 秒轮询继续），切换 DTU/范围或点击“回到最新”后恢复。
 - 环境传感器上报的 `temperature`、`humidity`、`sensor_update_time` 均为可选字段。处理时先检查 `sensor_update_time`：为空或未传时仅记录 INFO，不写入 `dtu_env_readings`；有有效采样时间时才保存本次温湿度读数，温度或湿度本身可为空。
-- 自动轮询只读取 Backend 已持久化的数据，不主动下发 MQTT 命令：当前 DTU 最新快照每 5 秒刷新，历史趋势每 60 秒刷新。切换 DTU 时立即加载快照和趋势，切换 `1h/24h/7d` 范围时只立即重载趋势。
+- 自动轮询只读取 Backend 已持久化的数据，不主动下发 MQTT 命令：当前 DTU 最新快照每 5 秒刷新，历史趋势每 60 秒刷新（回看历史时暂停）。切换 DTU 时立即加载快照和趋势并回到最新窗口，切换 `1h/24h/7d` 范围时只立即重载趋势并回到最新窗口。
 - 顶部“刷新”只针对当前选中的 `customer_id + dtu_id`，通过后端下发 `QUERY_DTU_STATUS` 与 `QUERY_ENV_SENSOR`，并展示两个真实命令号。
 - 主动“刷新”下发成功后等待 DTU 上报，再立即读取最新快照和趋势；发布成功仍不等于 DTU 已执行成功。
 - 顶部“DTU发现”按当前启用 MQTT 配置发布 `broadcast/dtu/discover`；配置绑定租户时使用其 `customer_id`，未绑定租户时发送空字符串并按 7.14 发现所有租户。即使尚无已登记 DTU，也可用于首次部署发现。平台记录发现请求和 REGISTER 响应，页面在 5 秒窗口后展示响应设备数或明确超时，再刷新设备列表。
@@ -41,6 +43,7 @@ DTU 只能由 MQTT REGISTER 同步。REGISTER 同时创建或更新统一设备�
 
 - [系统配置与固件升级页面精简](../changes/2026-08-02-system-config-firmware-page-cleanup.md)
 - [OTA 协议闭环审计与 manifest 模板](../changes/2026-08-02-ota-protocol-audit.md)
+- [趋势窗口导航与 7.4 心跳更新](../changes/2026-08-07-ops-monitor-trend-nav-and-heartbeat.md)
 
 ## 权限
 

@@ -16,7 +16,7 @@
 - 设备品牌：维护唯一品牌编号和唯一品牌名称，支持新增、编辑、删除。
 - 设备型号管理：维护设备型号主数据，不表示机柜设备实例；型号属性为唯一型号编码、设备类型、品牌、端口数量、样张和 U 高度，不保存设备名称。类型仅允许交换机、配线架、DTU设备。
 - 设备端口管理：只选择既有设备型号，不展示或编辑设备名称；为型号上传 JPG/JPEG/PNG 样张、维护端口数量、识别/编辑/删除端口坐标并保存。端口名称可通过双击图片热区或表格名称编辑。
-- 控制接口测试：选择未归档真实 DTU、MQTT 注册配线架和已配置或已上报的真实端口，测试 `SET_PORT_LED`、`READ_PANEL_STATUS`、`QUERY_JUMPER_STATUS`、`QUERY_ENV_SENSOR`、`SYNC_PORT_MAPPING`、`SYNC_ALL_MAPPING`、`QUERY_DTU_STATUS`、`REBOOT`。页面预览 Topic/Payload，发布后展示真实命令号和 Topic；`OTA_UPGRADE` 不在此页出现，继续由固件升级处理。
+- 控制接口测试：选择未归档真实 DTU、MQTT 注册配线架和已配置或已上报的真实端口，测试 `SET_PORT_LED`、`READ_PANEL_STATUS`、`QUERY_JUMPER_STATUS`、`QUERY_ENV_SENSOR`、`SYNC_PORT_MAPPING`、`SYNC_ALL_MAPPING`、`QUERY_DTU_STATUS`、`REBOOT`。页面预览 Topic/Payload，发布后展示真实命令号和 Topic；`OTA_UPGRADE` 不在此页出现，继续由固件升级处理。下发成功后结果区每 2 秒轮询命令状态，展示 DTU 实际 response（成功/失败、`error_code`、`error_message`、响应时间）和 `command_logs` 响应时间线，直到 success/failed 终态或超过 60 秒等待超时；提供「查询结果」按钮手动刷新。
 - 固件升级：见 [DTU 监控与固件升级](dtu-monitoring-and-ota.md)。
 - 用户管理：固定超级管理员 `admin` 维护普通管理员；新建或重置密码后首次登录强制改密。
 - 帮助文档：只读展示完整协议，发布副本为 `frontend/public/docs/mqtt-protocol.md`；页面工具栏固定，左侧目录和右侧正文独立滚动，目录跳转不移动后台主工作区。
@@ -37,6 +37,7 @@
 ## 相关记录
 
 - [7.10 控制接口测试入口](../changes/2026-08-05-control-interface-test.md)
+- [控制接口测试展示 DTU 响应结果](../changes/2026-08-07-control-interface-test-response.md)
 - [设备型号与机柜设备实例边界](../changes/2026-08-02-device-model-rack-instance-port-alignment.md)
 - [系统配置与固件升级页面精简](../changes/2026-08-02-system-config-firmware-page-cleanup.md)
 - [登录页系统名称与提示精简](../changes/2026-08-01-login-page-copy.md)

@@ -66,3 +66,63 @@ export function rs485Label(status?: string) {
 export function rangeLabel(range: MonitorRange) {
   return range === '1h' ? '1小时' : range === '24h' ? '24小时' : '7天';
 }
+
+const MINUTE = 60_000;
+const HOUR = 3_600_000;
+const DAY = 86_400_000;
+
+// 1 小时窗口每步后退/前进 30 分钟；24 小时每步 24 小时；7 天不支持滚动。
+export function stepMillis(range: MonitorRange): number | null {
+  if (range === '1h') return 30 * MINUTE;
+  if (range === '24h') return DAY;
+  return null;
+}
+
+// 窗口结束时刻对齐到桶边界：1 小时对齐到分钟，24 小时对齐到整点。
+export function alignEnd(range: MonitorRange, ts: number): number {
+  const step = range === '1h' ? MINUTE : HOUR;
+  return Math.floor(ts / step) * step;
+}
+
+// 左边界不早于 7 天前（数据库仅保留 7 天）。
+export function clampEndForBackward(range: MonitorRange, end: number): number {
+  const step = stepMillis(range);
+  if (step === null) return end;
+  const sevenDaysAgo = Date.now() - 7 * DAY;
+  const windowSize = range === '1h' ? HOUR : DAY;
+  // 左端 = end - step - windowSize；若早于 7 天前则夹紧 end
+  const minEnd = sevenDaysAgo + step + windowSize;
+  return Math.max(end, minEnd);
+}
+
+// ◀ 后退一步：end 减去步进，并夹紧不早于 7 天前。
+export function stepBackward(range: MonitorRange, end: number): number {
+  const step = stepMillis(range);
+  if (step === null) return end;
+  return clampEndForBackward(range, end - step);
+}
+
+// ▶ 前进一步：end 加步进；若超过“现在”则返回 null（表示已回到最新）。
+export function stepForward(range: MonitorRange, end: number): number | null {
+  const step = stepMillis(range);
+  if (step === null) return null;
+  const next = alignEnd(range, end + step);
+  return next >= alignEnd(range, Date.now()) ? null : next;
+}
+
+function pad(value: number): string {
+  return String(value).padStart(2, '0');
+}
+
+// 窗口标签：1 小时显示 HH:MM — HH:MM；24 小时显示 MM-DD HH:00 ~ MM-DD HH:00。
+export function formatWindowLabel(range: MonitorRange, end: number | null | undefined): string {
+  if (range === '7d') return '最近 7 天 · 小时桶';
+  if (end === null || end === undefined) return range === '1h' ? '最近 1 小时' : '最近 24 小时';
+  const endDate = new Date(end);
+  const windowMs = range === '1h' ? HOUR : DAY;
+  const startDate = new Date(end - windowMs + 1);
+  if (range === '1h') {
+    return `${pad(startDate.getHours())}:${pad(startDate.getMinutes())} — ${pad(endDate.getHours())}:${pad(endDate.getMinutes())}`;
+  }
+  return `${pad(startDate.getMonth() + 1)}-${pad(startDate.getDate())} ${pad(startDate.getHours())}:00 ~ ${pad(endDate.getMonth() + 1)}-${pad(endDate.getDate())} ${pad(endDate.getHours())}:00`;
+}

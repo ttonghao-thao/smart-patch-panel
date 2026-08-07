@@ -129,6 +129,49 @@ class MqttMessageProcessorTest {
     }
 
     @Test
+    void realDtuStatusHeartbeatRefreshesEvenWhenOffline() {
+        // 7.4 dtu/{dtu_id}/status 即心跳通道：DTU 真实上报（带 timestamp）即使 network_status=offline，
+        // 也应刷新 heartbeat_time；仅 LWT（无 timestamp）不刷新。
+        String json = """
+            {
+              "msg_id":"status_offline_real",
+              "timestamp":1718092800000,
+              "dtu_id":"DTU_001",
+              "type":"STATUS",
+              "payload":{
+                "network_status":"offline",
+                "panel_online":0,
+                "panel_offline":4,
+                "mqtt_connected":true,
+                "rs485_status":"normal"
+              }
+            }
+            """;
+
+        Map<String, Object> result = processor.process("线架系统/CUST_001/dtu/DTU_001/status", json);
+
+        assertThat(result.get("duplicate")).isEqualTo(false);
+        // heartbeat 标志（第 2 个参数）为 true：真实上报刷新最后心跳，尽管离线。
+        // 使用 ArgumentCaptor 精确定位 dtu_controllers 的 update(String, Object[]) 重载。
+        ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<Object[]> argsCaptor = ArgumentCaptor.forClass(Object[].class);
+        verify(jdbcTemplate, org.mockito.Mockito.atLeastOnce()).update(sqlCaptor.capture(), argsCaptor.capture());
+        // 找到 dtu_controllers 的 update（包含 heartbeat_time，不含 insert into mqtt_messages）
+        Object[] statusArgs = null;
+        for (int i = 0; i < sqlCaptor.getAllValues().size(); i++) {
+            String sql = sqlCaptor.getAllValues().get(i);
+            if (sql != null && sql.contains("update dtu_controllers") && sql.contains("heartbeat_time")) {
+                statusArgs = argsCaptor.getAllValues().get(i);
+                break;
+            }
+        }
+        assertThat(statusArgs).as("dtu_controllers update args").isNotNull();
+        // onlineStatus=OFFLINE 但 heartbeat 标志（第 2 参数）= true：真实上报刷新最后心跳
+        assertThat(statusArgs[0]).isEqualTo("OFFLINE");
+        assertThat(statusArgs[1]).isEqualTo(true);
+    }
+
+    @Test
     void skipsEnvironmentReadingWhenSensorUpdateTimeIsNullEvenWithMeasurements() {
         String json = """
             {

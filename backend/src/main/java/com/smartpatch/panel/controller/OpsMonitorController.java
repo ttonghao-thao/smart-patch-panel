@@ -221,8 +221,12 @@ public class OpsMonitorController {
     }
 
     @GetMapping("/dtus/{id}/trend")
-    public Map<String, Object> trend(@PathVariable Long id, @RequestParam(defaultValue = "1h") String range) {
-        RangeSpec spec = RangeSpec.of(range);
+    public Map<String, Object> trend(
+        @PathVariable Long id,
+        @RequestParam(defaultValue = "1h") String range,
+        @RequestParam(required = false) Long end
+    ) {
+        RangeSpec spec = RangeSpec.of(range, end);
         List<Map<String, Object>> hardware = jdbcTemplate.queryForList(
             """
             with buckets as (
@@ -233,13 +237,13 @@ public class OpsMonitorController {
                        round(avg(memory_usage)::numeric, 2) as memory_usage,
                        round(avg(hardware_temperature)::numeric, 2) as hardware_temperature
                 from dtu_status_metric_readings
-                where dtu_id = ? and sample_time >= now() - %s
+                where dtu_id = ? and sample_time >= %s and sample_time < %s
                 group by 1
             )
             select buckets.sample_time, aggregated.cpu_usage, aggregated.memory_usage, aggregated.hardware_temperature
             from buckets left join aggregated using (sample_time)
             order by buckets.sample_time
-            """.formatted(spec.startSql(), spec.endSql(), spec.stepSql(), spec.bucketSql(), spec.windowSql()),
+            """.formatted(spec.startSql(), spec.endSql(), spec.stepSql(), spec.bucketSql(), spec.lowerBoundSql(), spec.endSql()),
             id
         );
         List<Map<String, Object>> environment = jdbcTemplate.queryForList(
@@ -251,13 +255,13 @@ public class OpsMonitorController {
                        round(avg(temperature)::numeric, 2) as environment_temperature,
                        round(avg(humidity)::numeric, 2) as humidity
                 from dtu_env_readings
-                where dtu_id = ? and coalesce(sensor_update_time, created_at) >= now() - %s
+                where dtu_id = ? and coalesce(sensor_update_time, created_at) >= %s and coalesce(sensor_update_time, created_at) < %s
                 group by 1
             )
             select buckets.sample_time, aggregated.environment_temperature, aggregated.humidity
             from buckets left join aggregated using (sample_time)
             order by buckets.sample_time
-            """.formatted(spec.startSql(), spec.endSql(), spec.stepSql(), spec.envBucketSql(), spec.windowSql()),
+            """.formatted(spec.startSql(), spec.endSql(), spec.stepSql(), spec.envBucketSql(), spec.lowerBoundSql(), spec.endSql()),
             id
         );
         Map<String, Object> result = ordered();
@@ -329,17 +333,66 @@ public class OpsMonitorController {
         return value == null ? null : String.valueOf(value);
     }
 
-    private record RangeSpec(String range, String windowSql, String startSql, String endSql, String stepSql, String bucketSql, String envBucketSql) {
-        static RangeSpec of(String range) {
+    private record RangeSpec(
+        String range,
+        String windowSql,
+        String startSql,
+        String endSql,
+        String stepSql,
+        String bucketSql,
+        String envBucketSql,
+        String lowerBoundSql
+    ) {
+        static RangeSpec of(String range, Long endEpochMillis) {
             return switch (range == null ? "" : range) {
-                case "24h" -> hourly("24h", "interval '24 hours'");
-                case "7d" -> hourly("7d", "interval '7 days'");
-                default -> new RangeSpec("1h", "interval '1 hour'", "date_trunc('minute', now() - interval '1 hour') + interval '1 minute'", "date_trunc('minute', now())", "interval '1 minute'", "date_trunc('minute', sample_time)", "date_trunc('minute', coalesce(sensor_update_time, created_at))");
+                case "24h" -> hourly("24h", "interval '24 hours'", "hour", endEpochMillis);
+                case "7d" -> hourly("7d", "interval '7 days'", "hour", endEpochMillis);
+                default -> minute("1h", "interval '1 hour'", endEpochMillis);
             };
         }
 
-        private static RangeSpec hourly(String range, String window) {
-            return new RangeSpec(range, window, "date_trunc('hour', now() - " + window + ") + interval '1 hour'", "date_trunc('hour', now())", "interval '1 hour'", "date_trunc('hour', sample_time)", "date_trunc('hour', coalesce(sensor_update_time, created_at))");
+        private static RangeSpec minute(String range, String window, Long endEpochMillis) {
+            if (endEpochMillis == null) {
+                return new RangeSpec(range, window,
+                    "date_trunc('minute', now() - " + window + ") + interval '1 minute'",
+                    "date_trunc('minute', now())",
+                    "interval '1 minute'",
+                    "date_trunc('minute', sample_time)",
+                    "date_trunc('minute', coalesce(sensor_update_time, created_at))",
+                    "now() - " + window
+                );
+            }
+            String endExpr = "date_trunc('minute', to_timestamp(" + endEpochMillis + " / 1000.0))";
+            return new RangeSpec(range, window,
+                endExpr + " - " + window + " + interval '1 minute'",
+                endExpr,
+                "interval '1 minute'",
+                "date_trunc('minute', sample_time)",
+                "date_trunc('minute', coalesce(sensor_update_time, created_at))",
+                endExpr + " - " + window
+            );
+        }
+
+        private static RangeSpec hourly(String range, String window, String trunc, Long endEpochMillis) {
+            if (endEpochMillis == null) {
+                return new RangeSpec(range, window,
+                    "date_trunc('" + trunc + "', now() - " + window + ") + interval '1 hour'",
+                    "date_trunc('" + trunc + "', now())",
+                    "interval '1 hour'",
+                    "date_trunc('" + trunc + "', sample_time)",
+                    "date_trunc('" + trunc + "', coalesce(sensor_update_time, created_at))",
+                    "now() - " + window
+                );
+            }
+            String endExpr = "date_trunc('" + trunc + "', to_timestamp(" + endEpochMillis + " / 1000.0))";
+            return new RangeSpec(range, window,
+                endExpr + " - " + window + " + interval '1 hour'",
+                endExpr,
+                "interval '1 hour'",
+                "date_trunc('" + trunc + "', sample_time)",
+                "date_trunc('" + trunc + "', coalesce(sensor_update_time, created_at))",
+                endExpr + " - " + window
+            );
         }
     }
 }

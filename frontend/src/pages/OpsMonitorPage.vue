@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Connection, Cpu, Monitor, Refresh, Share, TrendCharts } from '@element-plus/icons-vue';
+import { ArrowLeft, ArrowRight, Connection, Cpu, Monitor, Refresh, Share, TrendCharts } from '@element-plus/icons-vue';
 import * as echarts from 'echarts';
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue';
 import { ElMessage } from 'element-plus';
@@ -7,7 +7,9 @@ import http from '../api/http';
 import { useAuthStore } from '../stores/auth';
 import { readApiErrorMessage } from '../utils/apiError';
 import {
+  alignEnd,
   formatMonitorUptime,
+  formatWindowLabel,
   networkLabel,
   normalizeMetric,
   normalizePercent,
@@ -15,6 +17,9 @@ import {
   rs485Label,
   signalLevel,
   statusLabel,
+  stepBackward,
+  stepForward,
+  stepMillis,
   type MonitorRange
 } from '../utils/opsMonitor';
 
@@ -35,6 +40,7 @@ const selectedDtuId = ref<number>();
 const snapshot = ref<Record<string, any>>({});
 const trend = ref<Record<string, any>>({ hardware: [], environment: [] });
 const currentRange = ref<MonitorRange>('1h');
+const trendEnd = ref<number | null>(null);
 const chartEl = ref<HTMLElement>();
 let chart: echarts.ECharts | undefined;
 const SNAPSHOT_REFRESH_INTERVAL_MS = 5000;
@@ -58,6 +64,13 @@ const panelOnline = computed(() => Number(device.value.panelOnline || 0));
 const panelOffline = computed(() => Number(device.value.panelOffline || 0));
 const deviceOnlineStatus = computed(() => String(device.value.onlineStatus || '').toLowerCase());
 const canOperate = computed(() => ['SUPER_ADMIN', 'ADMIN', 'OPERATOR'].includes(String(auth.user?.role || '').toUpperCase()));
+
+// 趋势窗口导航：7 天不支持滚动；回看历史时 trendEnd 不为 null。
+const canScrollTrend = computed(() => stepMillis(currentRange.value) !== null);
+const isLatestWindow = computed(() => trendEnd.value === null);
+const windowLabel = computed(() => formatWindowLabel(currentRange.value, trendEnd.value));
+const canStepBack = computed(() => canScrollTrend.value && selectedDtuId.value !== undefined);
+const canStepForward = computed(() => canScrollTrend.value && !isLatestWindow.value);
 
 const metricCards = computed(() => [
   { key: 'cpu', label: 'CPU 使用率', value: normalizePercent(latest.value.cpuUsage), unit: '%', tone: 'blue' },
@@ -104,7 +117,7 @@ async function loadTrend() {
     renderChart();
     return;
   }
-  const trendResult = await http.get(`/ops-monitor/dtus/${selectedDtuId.value}/trend`, { params: { range: currentRange.value } });
+  const trendResult = await http.get(`/ops-monitor/dtus/${selectedDtuId.value}/trend`, { params: { range: currentRange.value, end: trendEnd.value } });
   trend.value = trendResult.data || { hardware: [], environment: [] };
   await nextTick();
   renderChart();
@@ -158,11 +171,38 @@ async function discoverDtus() {
 }
 
 async function changeDtu() {
+  // 切换 DTU 回到最新窗口并恢复趋势自动轮询
+  trendEnd.value = null;
   await loadCurrentData();
 }
 
 async function changeRange(range: MonitorRange) {
   currentRange.value = range;
+  // 切换范围回到最新窗口并恢复趋势自动轮询
+  trendEnd.value = null;
+  await loadTrend();
+}
+
+async function trendStepBack() {
+  if (!canStepBack.value || !selectedDtuId.value) return;
+  const base = trendEnd.value ?? alignEnd(currentRange.value, Date.now());
+  trendEnd.value = stepBackward(currentRange.value, base);
+  await loadTrend();
+}
+
+async function trendStepForward() {
+  if (!canStepForward.value || trendEnd.value === null) return;
+  const next = stepForward(currentRange.value, trendEnd.value);
+  if (next === null) {
+    await trendBackToLatest();
+    return;
+  }
+  trendEnd.value = next;
+  await loadTrend();
+}
+
+async function trendBackToLatest() {
+  trendEnd.value = null;
   await loadTrend();
 }
 
@@ -271,6 +311,8 @@ onMounted(async () => {
     void loadSnapshot();
   }, SNAPSHOT_REFRESH_INTERVAL_MS);
   trendTimer = window.setInterval(() => {
+    // 回看历史窗口时暂停自动轮询，避免把窗口拉回最新；回到最新后恢复。
+    if (trendEnd.value !== null) return;
     void loadTrend();
   }, TREND_REFRESH_INTERVAL_MS);
 });
@@ -346,7 +388,16 @@ onUnmounted(() => {
 
       <div class="trend-panel">
         <div class="trend-header">
-          <h3><el-icon><TrendCharts /></el-icon> 指标趋势</h3>
+          <div class="trend-header__left">
+            <h3><el-icon><TrendCharts /></el-icon> 指标趋势</h3>
+            <div v-if="canScrollTrend" class="trend-nav">
+              <el-button :icon="ArrowLeft" size="small" :disabled="!canStepBack" @click="trendStepBack">后退</el-button>
+              <span class="trend-window-label">{{ windowLabel }}</span>
+              <el-button :icon="ArrowRight" size="small" :disabled="!canStepForward" @click="trendStepForward">前进</el-button>
+              <el-button v-if="!isLatestWindow" size="small" type="primary" link @click="trendBackToLatest">回到最新</el-button>
+            </div>
+            <span v-else class="trend-window-label">{{ windowLabel }}</span>
+          </div>
           <el-segmented v-model="currentRange" :options="[
             { label: rangeLabel('1h'), value: '1h' },
             { label: rangeLabel('24h'), value: '24h' },
@@ -541,6 +592,14 @@ onUnmounted(() => {
   justify-content: space-between;
   align-items: center;
   gap: 12px;
+  flex-wrap: wrap;
+}
+
+.trend-header__left {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
 }
 
 .trend-header h3 {
@@ -548,6 +607,19 @@ onUnmounted(() => {
   align-items: center;
   gap: 8px;
   font-size: 17px;
+}
+
+.trend-nav {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.trend-window-label {
+  color: #475569;
+  font-size: 13px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  white-space: nowrap;
 }
 
 .trend-chart {

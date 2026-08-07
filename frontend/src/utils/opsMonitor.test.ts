@@ -2,7 +2,17 @@ import { describe, expect, it } from 'vitest';
 import adminLayoutSource from '../layout/AdminLayout.vue?raw';
 import routerSource from '../router/index.ts?raw';
 import opsMonitorPageSource from '../pages/OpsMonitorPage.vue?raw';
-import { formatMonitorUptime, normalizePercent, signalLevel } from './opsMonitor';
+import {
+  alignEnd,
+  clampEndForBackward,
+  formatMonitorUptime,
+  formatWindowLabel,
+  normalizePercent,
+  signalLevel,
+  stepBackward,
+  stepForward,
+  stepMillis
+} from './opsMonitor';
 
 describe('operations monitor page contract', () => {
   it('uses DTU ID as the device identifier without SN wording', () => {
@@ -64,5 +74,59 @@ describe('operations monitor page contract', () => {
     expect(normalizePercent('35.50')).toBe(35.5);
     expect(signalLevel(-45)).toBe(5);
     expect(signalLevel(-85)).toBe(1);
+  });
+});
+
+describe('trend window navigation', () => {
+  it('uses 30-minute steps for 1h and 24-hour steps for 24h; 7d has no step', () => {
+    expect(stepMillis('1h')).toBe(30 * 60_000);
+    expect(stepMillis('24h')).toBe(86_400_000);
+    expect(stepMillis('7d')).toBeNull();
+  });
+
+  it('aligns end to minute bucket for 1h and hour bucket for 24h', () => {
+    const messy = new Date('2026-08-07T10:30:45.999Z').getTime();
+    const aligned1h = alignEnd('1h', messy);
+    expect(new Date(aligned1h).getUTCSeconds()).toBe(0);
+    expect(new Date(aligned1h).getUTCMilliseconds()).toBe(0);
+    const aligned24h = alignEnd('24h', messy);
+    expect(new Date(aligned24h).getUTCMinutes()).toBe(0);
+    expect(new Date(aligned24h).getUTCSeconds()).toBe(0);
+  });
+
+  it('clamps backward navigation so the window never starts earlier than 7 days ago', () => {
+    // 模拟“现在”接近 7 天边界：构造一个 end，使其左端会早于 7 天前
+    const now = Date.now();
+    const sevenDaysAgo = now - 7 * 86_400_000;
+    // end 取 6 天 23 小时前，再后退 30 分钟（1h），左端应被夹紧到不早于 7 天前
+    const end = sevenDaysAgo + 23 * 3_600_000;
+    const clamped = stepBackward('1h', end);
+    const windowLeft = clamped - 3_600_000 + 1;
+    expect(windowLeft).toBeGreaterThanOrEqual(sevenDaysAgo);
+  });
+
+  it('returns null when forward step reaches the latest window', () => {
+    const now = Date.now();
+    const alignedNow = alignEnd('1h', now);
+    // 从“现在”再前进 30 分钟应返回 null（已最新）
+    expect(stepForward('1h', alignedNow)).toBeNull();
+    // 从 1 小时前前进一步应回到现在附近（非 null）
+    expect(stepForward('1h', alignedNow - 60 * 60_000)).not.toBeNull();
+  });
+
+  it('formats window labels per range', () => {
+    const end = new Date('2026-08-07T11:30:00.000Z').getTime();
+    expect(formatWindowLabel('1h', end)).toMatch(/^\d{2}:\d{2} — \d{2}:\d{2}$/);
+    expect(formatWindowLabel('24h', end)).toMatch(/^\d{2}-\d{2} \d{2}:00 ~ \d{2}-\d{2} \d{2}:00$/);
+    expect(formatWindowLabel('7d', end)).toBe('最近 7 天 · 小时桶');
+    expect(formatWindowLabel('1h', null)).toBe('最近 1 小时');
+    expect(formatWindowLabel('24h', undefined)).toBe('最近 24 小时');
+  });
+
+  it('page wires navigation controls and sends end param to trend API', () => {
+    expect(opsMonitorPageSource).toContain('stepBackward');
+    expect(opsMonitorPageSource).toContain('stepForward');
+    expect(opsMonitorPageSource).toContain('formatWindowLabel');
+    expect(opsMonitorPageSource).toContain('params: { range: currentRange.value, end: trendEnd.value }');
   });
 });

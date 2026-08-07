@@ -46,7 +46,9 @@
 - [ ] 当前唯一启用配置绑定租户时拒绝其他租户上行并保留失败记录；未绑定租户时允许当前 Broker 下所有租户，停用配置的租户不得进入白名单。
 - [ ] “刷新”必须要求先选择 DTU，并只向该 DTU 的 `{customer_id}/dtu/{dtu_id}/control` 下发 `QUERY_DTU_STATUS(target=dtu)` 与 `QUERY_ENV_SENSOR(target=all)`。
 - [ ] “刷新”成功提示展示两个真实命令号，不将“已下发”提示为 DTU 已执行成功。
-- [ ] DTU监控大屏自动刷新只查询数据库：快照每 5 秒、趋势每 60 秒；切换 DTU 立即加载两者，切换趋势范围只加载趋势，主动刷新等待上报后加载两者。
+- [ ] DTU监控大屏自动刷新只查询数据库：快照每 5 秒、趋势每 60 秒（回看历史窗口时趋势轮询暂停，快照继续）；切换 DTU 立即加载两者并回到最新窗口，切换趋势范围只加载趋势并回到最新窗口，主动刷新等待上报后加载两者。
+- [ ] “最后心跳”依据 7.4 状态/心跳：只要收到 DTU 真实上报的 `dtu/{dtu_id}/status`（携带 `timestamp`）即刷新 `heartbeat_time`，不依赖 online/offline 参数；LWT（无 `timestamp`）不刷新心跳。
+- [ ] 趋势历史窗口导航：1 小时每步 30 分钟、24 小时每步 24 小时、7 天不支持滚动；左滚不超过 7 天前、右端不超过现在；回看时显示窗口标签与“回到最新”，前进到最新时 ▶ 禁用。
 - [ ] “DTU发现”位于顶部“刷新”旁，只对 `SUPER_ADMIN/ADMIN/OPERATOR` 可见，并调用真实 `/api/mqtt/broadcast/discover` 接口。
 - [ ] “DTU发现”使用已启用 MQTT 配置中的 `customer_id`；配置未绑定租户时发送 `customer_id: ""` 并发现所有租户，没有任何已登记 DTU 时仍可发布首次发现。
 - [ ] 广播发布成功展示真实 `msgId`，等待覆盖 DTU 最多 3 秒随机延迟的 5 秒平台窗口后自动刷新 DTU 列表和当前监控数据。
@@ -87,3 +89,7 @@
 - [ ] 每种命令的 target/params 与 7.10 一致；`READ_PANEL_STATUS` 支持单配线架或 `all`，`SYNC_ALL_MAPPING` 每项必须选择真实 panel_id 和 port_id，空 jumper_uid 明确转换为 `null`。
 - [ ] `REBOOT` 下发前有二次确认；发布成功展示真实 commandNo、mqttMsgId 和 MQTT Topic，并明确“已发布”不等于 DTU 已执行成功。
 - [ ] 成功或发布失败写入 `nms_operation_logs`，action 为 `MQTT_CONTROL_TEST`；命令本身继续写入 `commands` 和 `command_logs`，通过 response/status 确认最终结果。
+- [ ] 下发成功后结果区每 2 秒轮询 `GET /api/system/control-interface-test/commands/{commandId}`，展示 DTU 实际 response：`success/failed` 状态徽标、`result_message`、`error_code`、`error_message`、响应/完成时间及 `command_logs` 响应时间线；到达终态或离开页面后停止轮询。
+- [ ] DTU 未在 60 秒内上报 response 时，页面停止轮询并提示“等待响应超时”，命令仍保留在 `commands` 中，可通过「查询结果」按钮或【指令管理】继续确认。
+- [ ] 切换命令、切换 DTU 或重新下发时，上一次轮询立即停止并清空旧结果，不出现多条结果并存。
+- [ ] 无权限账号不能访问命令状态查询接口（沿用 `SUPER_ADMIN/ADMIN/OPERATOR`）。

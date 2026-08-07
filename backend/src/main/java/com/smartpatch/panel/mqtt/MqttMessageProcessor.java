@@ -210,6 +210,9 @@ public class MqttMessageProcessor {
             : "ONLINE".equals(onlineStatus);
         long statusTimestamp = envelope.timestamp() == null ? System.currentTimeMillis() : envelope.timestamp();
         boolean online = "ONLINE".equals(onlineStatus);
+        // 7.4 dtu/{dtu_id}/status 即心跳通道：凡由 DTU 真实上报（信封携带 timestamp）均刷新“最后心跳”，
+        // 与在线/离线状态无关；LWT 代理消息（无 timestamp）不视为 DTU 心跳。
+        boolean realStatusHeartbeat = envelope.timestamp() != null;
         jdbcTemplate.update(
             """
             update dtu_controllers
@@ -229,7 +232,7 @@ public class MqttMessageProcessor {
               and (last_status_timestamp is null or last_status_timestamp <= ?)
             """,
             onlineStatus,
-            online,
+            realStatusHeartbeat,
             mqttConnected,
             nullableText(payload, "rs485_status"),
             online,

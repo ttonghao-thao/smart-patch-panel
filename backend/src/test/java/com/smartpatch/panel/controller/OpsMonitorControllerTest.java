@@ -122,7 +122,7 @@ class OpsMonitorControllerTest {
 
     @Test
     void trendBuildsExecutableSqlWithRequiredWhitespace() {
-        controller.trend(9L, "1h");
+        controller.trend(9L, "1h", null);
 
         ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
         verify(jdbcTemplate, times(2)).queryForList(sqlCaptor.capture(), eq(9L));
@@ -135,5 +135,49 @@ class OpsMonitorControllerTest {
         assertThat(hardwareSql).doesNotContain("selectdate_trunc", "-interval", "'1 hour'group");
         assertThat(environmentSql).contains("select date_trunc('minute', coalesce(sensor_update_time, created_at))");
         assertThat(environmentSql).doesNotContain("selectdate_trunc", "-interval", "'1 hour'group");
+    }
+
+    @Test
+    void trendWithoutEndAlignsWindowToNowAndFiltersByLowerBound() {
+        controller.trend(9L, "1h", null);
+
+        ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
+        verify(jdbcTemplate, times(2)).queryForList(sqlCaptor.capture(), eq(9L));
+        String hardwareSql = sqlCaptor.getAllValues().get(0);
+
+        // 缺省窗口右端为 now()，向后兼容
+        assertThat(hardwareSql).contains("now() - interval '1 hour'");
+        assertThat(hardwareSql).contains("date_trunc('minute', now())");
+        // 过滤改为 [lowerBound, end) 闭开区间
+        assertThat(hardwareSql).contains("sample_time >= now() - interval '1 hour' and sample_time < date_trunc('minute', now())");
+    }
+
+    @Test
+    void trendWithEndEpochUsesSpecifiedWindowForHistoryNavigation() {
+        controller.trend(9L, "1h", 1_718_092_800_000L);
+
+        ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
+        verify(jdbcTemplate, times(2)).queryForList(sqlCaptor.capture(), eq(9L));
+        String hardwareSql = sqlCaptor.getAllValues().get(0);
+
+        // 传入 end 时窗口锚定在 to_timestamp(end)，对齐到分钟桶
+        assertThat(hardwareSql).contains("date_trunc('minute', to_timestamp(1718092800000 / 1000.0))");
+        assertThat(hardwareSql).contains("sample_time >= date_trunc('minute', to_timestamp(1718092800000 / 1000.0)) - interval '1 hour'");
+        assertThat(hardwareSql).contains("sample_time < date_trunc('minute', to_timestamp(1718092800000 / 1000.0))");
+        // 不再回退到 now()
+        assertThat(hardwareSql).doesNotContain("now() -");
+    }
+
+    @Test
+    void trendWithEndOnDailyRangeAlignsToHourBuckets() {
+        controller.trend(9L, "24h", 1_718_092_800_000L);
+
+        ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
+        verify(jdbcTemplate, times(2)).queryForList(sqlCaptor.capture(), eq(9L));
+        String hardwareSql = sqlCaptor.getAllValues().get(0);
+
+        assertThat(hardwareSql).contains("date_trunc('hour', to_timestamp(1718092800000 / 1000.0))");
+        assertThat(hardwareSql).contains("interval '24 hours'");
+        assertThat(hardwareSql).contains("sample_time < date_trunc('hour', to_timestamp(1718092800000 / 1000.0))");
     }
 }
