@@ -8,6 +8,7 @@ import { useAuthStore } from '../stores/auth';
 import { readApiErrorMessage } from '../utils/apiError';
 import {
   alignEnd,
+  formatDateTime,
   formatMonitorUptime,
   formatWindowLabel,
   networkLabel,
@@ -353,7 +354,7 @@ onUnmounted(() => {
               设备详情
               <span>DTU ID: {{ device.deviceId || selectedDtu.code }}</span>
             </h3>
-            <p>最后心跳：{{ device.heartbeatTime || '-' }}</p>
+            <p>最后心跳：{{ formatDateTime(device.heartbeatTime) }}</p>
           </div>
           <el-tag :class="statusClass(deviceOnlineStatus)" effect="plain">{{ statusLabel(deviceOnlineStatus) }}</el-tag>
         </div>

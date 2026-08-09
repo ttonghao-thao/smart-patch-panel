@@ -71,6 +71,16 @@ const MINUTE = 60_000;
 const HOUR = 3_600_000;
 const DAY = 86_400_000;
 
+// 将后端 ISO-8601（UTC，如 2026-08-09T00:38:01.658Z）格式化为浏览器本地时区的
+// YYYY-MM-DD HH:mm:ss，避免直接显示 UTC 导致与系统时间相差数小时。
+export function formatDateTime(value: unknown): string {
+  if (value === null || value === undefined || value === '') return '-';
+  const date = new Date(String(value));
+  if (Number.isNaN(date.getTime())) return String(value);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+}
+
 // 1 小时窗口每步后退/前进 30 分钟；24 小时每步 24 小时；7 天不支持滚动。
 export function stepMillis(range: MonitorRange): number | null {
   if (range === '1h') return 30 * MINUTE;

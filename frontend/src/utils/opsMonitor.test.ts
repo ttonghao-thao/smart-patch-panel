@@ -5,6 +5,7 @@ import opsMonitorPageSource from '../pages/OpsMonitorPage.vue?raw';
 import {
   alignEnd,
   clampEndForBackward,
+  formatDateTime,
   formatMonitorUptime,
   formatWindowLabel,
   normalizePercent,
@@ -128,5 +129,30 @@ describe('trend window navigation', () => {
     expect(opsMonitorPageSource).toContain('stepForward');
     expect(opsMonitorPageSource).toContain('formatWindowLabel');
     expect(opsMonitorPageSource).toContain('params: { range: currentRange.value, end: trendEnd.value }');
+  });
+});
+
+describe('formatDateTime local timezone', () => {
+  it('returns "-" for empty values and echoes invalid strings', () => {
+    expect(formatDateTime(null)).toBe('-');
+    expect(formatDateTime(undefined)).toBe('-');
+    expect(formatDateTime('')).toBe('-');
+    expect(formatDateTime('not-a-date')).toBe('not-a-date');
+  });
+
+  it('formats an ISO timestamp in local timezone as YYYY-MM-DD HH:mm:ss', () => {
+    const iso = '2026-08-09T00:38:01.658Z';
+    const date = new Date(iso);
+    const pad = (n: number) => String(n).padStart(2, '0');
+    const expected = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+    expect(formatDateTime(iso)).toBe(expected);
+    // 关键：UTC 输入不得原样以 Z 结尾返回，必须转换为本地时区
+    expect(formatDateTime(iso)).not.toMatch(/Z$/);
+    expect(formatDateTime(iso)).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
+  });
+
+  it('page formats heartbeat time through formatDateTime instead of raw ISO', () => {
+    expect(opsMonitorPageSource).toContain("最后心跳：{{ formatDateTime(device.heartbeatTime) }}");
+    expect(opsMonitorPageSource).not.toContain("{{ device.heartbeatTime || '-' }}");
   });
 });
