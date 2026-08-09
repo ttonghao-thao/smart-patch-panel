@@ -33,14 +33,13 @@ public class MqttClientConfigService {
                 select id
                 from mqtt_client_configs
                 where config_name = '默认 MQTT 客户端'
-                   or lower(client_id) = lower(?)
-                   or customer_id = ?
+                   or (lower(client_id) = lower(?) and broker_uri = ?)
                 order by customer_type asc, id asc
                 limit 1
                 """,
             Long.class,
             clientId,
-            customerId
+            brokerUri
         );
         Long configId;
         if (matchingIds.isEmpty()) {

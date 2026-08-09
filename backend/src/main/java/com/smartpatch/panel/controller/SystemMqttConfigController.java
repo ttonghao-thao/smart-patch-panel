@@ -89,15 +89,11 @@ public class SystemMqttConfigController {
     @Transactional
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     public Map<String, Object> create(@Valid @RequestBody MqttConfigRequest request) {
-        // client_id 默认取环境变量，但允许为不同 Broker/租户录入独立客户端 ID；
-        // 唯一性由 uk_mqtt_client_configs_client_id_ci + assertUniqueClientId 双重校验。
-        String envClientId = required(properties.getClientId(), "环境变量中的客户端 ID 不能为空");
-        String clientId = StringUtils.hasText(request.clientId())
-            ? request.clientId().trim()
-            : envClientId;
+        // client_id 在本系统全局唯一，恒取自环境变量 APP_MQTT_CLIENT_ID，忽略请求体中的值；
+        // 同一 client_id 可配置多个不同 broker_uri，唯一性由 uk_mqtt_client_configs_client_id_broker 联合校验。
+        String clientId = required(properties.getClientId(), "环境变量中的客户端 ID 不能为空");
         Values values = values(request, true);
-        assertUniqueClientId(clientId, null);
-        assertUniqueCustomerId(values.customerId(), null);
+        assertUniqueBroker(clientId, values.brokerUri(), null);
         try {
             if (values.enabled()) {
                 configService.deactivateOtherConfigs(null);
@@ -121,7 +117,7 @@ public class SystemMqttConfigController {
                 properties.getQos(),
                 values.enabled(),
                 values.enabled() ? "ACTIVE" : "INACTIVE",
-                "通过系统配置页面维护；手动新增的用户配置（customer_type=1）"
+                "通过系统配置页面维护；同一客户端 ID 接入不同 Broker 的用户配置（customer_type=1）"
             );
             Map<String, Object> created = requireConfig(id);
             eventPublisher.publishEvent(new MqttConfigChangedEvent(id, "CREATE"));
@@ -137,7 +133,8 @@ public class SystemMqttConfigController {
     public Map<String, Object> update(@PathVariable Long id, @Valid @RequestBody MqttConfigRequest request) {
         Map<String, Object> existing = requireConfig(id);
         Values values = values(request, false);
-        assertUniqueCustomerId(values.customerId(), id);
+        // client_id 不可改；broker_uri 可改，唯一性按 (client_id, broker_uri) 联合校验
+        assertUniqueBroker(String.valueOf(existing.get("client_id")), values.brokerUri(), id);
         try {
             if (values.enabled()) {
                 configService.deactivateOtherConfigs(id);
@@ -233,24 +230,16 @@ public class SystemMqttConfigController {
         );
     }
 
-    private void assertUniqueClientId(String clientId, Long excludedId) {
+    private void assertUniqueBroker(String clientId, String brokerUri, Long excludedId) {
         Long count = excludedId == null
-            ? jdbcTemplate.queryForObject("select count(*) from mqtt_client_configs where lower(client_id) = lower(?)", Long.class, clientId)
-            : jdbcTemplate.queryForObject("select count(*) from mqtt_client_configs where lower(client_id) = lower(?) and id <> ?", Long.class, clientId, excludedId);
+            ? jdbcTemplate.queryForObject(
+                "select count(*) from mqtt_client_configs where lower(client_id) = lower(?) and broker_uri = ?",
+                Long.class, clientId, brokerUri)
+            : jdbcTemplate.queryForObject(
+                "select count(*) from mqtt_client_configs where lower(client_id) = lower(?) and broker_uri = ? and id <> ?",
+                Long.class, clientId, brokerUri, excludedId);
         if (count != null && count > 0) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "客户端 ID 已存在");
-        }
-    }
-
-    private void assertUniqueCustomerId(String customerId, Long excludedId) {
-        if (!StringUtils.hasText(customerId)) {
-            return;
-        }
-        Long customerCount = excludedId == null
-            ? jdbcTemplate.queryForObject("select count(*) from mqtt_client_configs where customer_id = ?", Long.class, customerId)
-            : jdbcTemplate.queryForObject("select count(*) from mqtt_client_configs where customer_id = ? and id <> ?", Long.class, customerId, excludedId);
-        if (customerCount != null && customerCount > 0) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "租户 ID 已存在");
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "该 Broker URI 已存在相同客户端 ID 的配置");
         }
     }
 
@@ -313,8 +302,8 @@ public class SystemMqttConfigController {
         if (message.contains("single_default")) {
             return new ResponseStatusException(HttpStatus.CONFLICT, "环境默认配置已存在，不能重复创建默认类型配置", ex);
         }
-        if (message.contains("client_id")) {
-            return new ResponseStatusException(HttpStatus.CONFLICT, "客户端 ID 已存在", ex);
+        if (message.contains("client_id_broker") || message.contains("client_id")) {
+            return new ResponseStatusException(HttpStatus.CONFLICT, "该 Broker URI 已存在相同客户端 ID 的配置", ex);
         }
         if (message.contains("customer_id")) {
             return new ResponseStatusException(HttpStatus.CONFLICT, "租户 ID 已存在", ex);

@@ -2,6 +2,7 @@
 
 ## Done
 
+- 2026-08-09: 【系统配置】MQTT 配置模型对齐：同一 client_id 配多个 Broker。client_id 全局唯一取自 `APP_MQTT_CLIENT_ID`（本系统只有一个），新增/编辑只读、忽略请求体值；V44 migration 把唯一约束由 client_id 全局唯一改为 `(lower(client_id), broker_uri)` 联合唯一，并解除 customer_id 全局唯一；`create()` 用 `assertUniqueBroker` 按 (client_id, broker_uri) 校验，`synchronizeEnvironmentConfig()` 匹配现有行条件收窄为 client_id+broker_uri。前端 client_id 字段改回 `readonly: true`，broker_uri 必填可改。
 - 2026-08-09: 【系统配置】修复新增 MQTT 配置第二个 400：client_id 放行后 INSERT 撞上 V25 的部分唯一索引 `uk_mqtt_client_configs_single_default`（全局只允许一条 `customer_type=0` 的环境默认配置）；`create()` 的 INSERT 把硬编码的 `customer_type` 由 0 改为 1（手动新增即用户配置），并给 `integrityConflict()` 补 `single_default` 分支映射为清晰 409。`customer_id` 唯一约束保持不变（沿用既有租户 ID 撞 409，留空可新增）。
 - 2026-08-09: 【系统配置】修复新增 MQTT 客户端配置 409：`create()` 改为采纳请求 `client_id`（为空回退环境变量）并按请求值唯一校验，使不同 Broker/租户可录入独立客户端 ID；新增默认不启用（`defaults` 的 `enabled` 由 true 改 false），「同时只能启用一条」继续由 V37 部分唯一索引与应用层停用逻辑保障。通用 CRUD 组件新增 `readonlyOnEdit`（新增可编辑、编辑只读），MQTT 客户端 ID 字段改用该选项。
 - 2026-08-09: 【DTU监控大屏】指标趋势前后滚动按钮去掉「后退」「前进」正文文字，只保留箭头图标（带 `title`/`aria-label`）；窗口标签与「回到最新」按钮保留。
@@ -93,6 +94,7 @@
 
 ## Verified
 
+- MQTT 配置模型对齐（同一 client_id 配多个 Broker）：`mvn -Dtest=SystemMqttConfigControllerTest,MqttClientConfigServiceTest test`（16 项通过，覆盖 client_id 恒 env 忽略请求值、同/不同 broker 唯一校验、`client_id_broker` 与 `single_default` 约束映射、启动匹配条件收窄）；`mvn test`（279 项通过）；`npm test -- --run`（12 个测试文件、95 项通过，更新 `deviceCatalog.test.ts` 断言 client_id `readonly: true`）；`vue-tsc --noEmit`、`npm run build` 通过；`git diff --check` 通过，Flyway V1-V44 版本唯一。macOS 无 `pwsh`，仓库治理脚本待 GitHub CI 执行。
 - MQTT 新增第二个 400 修复（customer_type）：`mvn -Dtest=SystemMqttConfigControllerTest test`（9 项通过，新增/重写覆盖 INSERT 写 `customer_type=1`、`single_default` 约束映射为清晰 409）；`mvn test`（278 项通过）；`git diff --check` 通过，无新 Flyway migration。macOS 无 `pwsh`，仓库治理脚本待 GitHub CI 执行。
 - MQTT 配置新增修复与趋势导航去文字：`mvn -Dtest=SystemMqttConfigControllerTest test`（8 项通过，覆盖请求 client_id 优先、回退环境变量、新增默认不启用、冲突 409、角色校验）；`mvn test`（277 项通过）；`npm test -- --run`（12 个测试文件、95 项通过，更新 `deviceCatalog.test.ts` 断言 `readonlyOnEdit` 与 `isFieldDisabled`）；`vue-tsc --noEmit`、`npm run build` 通过，保留现有 Rollup PURE 注释和大包体积警告；`git diff --check` 通过，无新 Flyway migration。macOS 无 `pwsh`，仓库治理脚本待 GitHub CI 执行。
 - DTU 监控心跳时区修复：`npm test -- --run`（12 个测试文件、95 项通过，新增 `formatDateTime` 3 项覆盖空值、本地时区格式化与不再带 `Z`）；`vue-tsc --noEmit`、`npm run build` 通过，保留现有 Rollup PURE 注释和大包体积警告；`git diff --check` 通过。macOS 无 `pwsh`，仓库治理脚本待 GitHub CI 执行。

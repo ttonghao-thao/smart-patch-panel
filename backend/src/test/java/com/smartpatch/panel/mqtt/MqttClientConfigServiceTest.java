@@ -108,11 +108,13 @@ class MqttClientConfigServiceTest {
         properties.setBrokerUri("mqtt://mqtt.example:8581");
         properties.setUsername("mqtt-user");
         properties.setPassword("mqtt-password");
+        // 匹配现有配置行的条件：(config_name='默认 MQTT 客户端') or (client_id=env and broker_uri=env)
+        // broker 经 MqttBrokerUri.normalize 规范化：mqtt:// → tcp://
         when(jdbcTemplate.queryForList(
             contains("config_name = '默认 MQTT 客户端'"),
             eq(Long.class),
             eq("smart-patch-panel-nms"),
-            eq("CUST_001")
+            eq("tcp://mqtt.example:8581")
         )).thenReturn(List.of(9L));
 
         service.synchronizeEnvironmentConfig();
@@ -130,7 +132,7 @@ class MqttClientConfigServiceTest {
             contains("config_name = '默认 MQTT 客户端'"),
             eq(Long.class),
             eq("smart-patch-panel-nms"),
-            isNull()
+            eq("tcp://mosquitto:1883")
         )).thenReturn(List.of(9L));
 
         service.synchronizeEnvironmentConfig();

@@ -57,43 +57,17 @@ class SystemMqttConfigControllerTest {
     }
 
     @Test
-    void createUsesRequestedClientIdAndRejectsConflict() {
-        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
-        MqttProperties properties = properties();
-        SystemMqttConfigController controller = controller(jdbcTemplate, properties);
-        // 请求中的 client_id 优先于环境变量，唯一性按请求值校验
-        when(jdbcTemplate.queryForObject(
-            "select count(*) from mqtt_client_configs where lower(client_id) = lower(?)",
-            Long.class,
-            "custom-client-002"
-        )).thenReturn(1L);
-
-        ResponseStatusException exception = assertThrows(ResponseStatusException.class, () -> controller.create(
-            new SystemMqttConfigController.MqttConfigRequest(
-                "custom-client-002",
-                "tcp://other:1883",
-                "mqtt-user",
-                "mqtt-password",
-                "root",
-                "CUST_002",
-                false
-            )
-        ));
-
-        assertThat(exception.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
-        assertThat(exception.getReason()).isEqualTo("客户端 ID 已存在");
-    }
-
-    @Test
-    void createInsertsUserCustomerTypeWithRequestedClientIdAndDisabled() {
+    void createIgnoresRequestedClientIdAndAlwaysUsesEnvironmentValue() {
+        // client_id 在本系统全局唯一，恒取自环境变量，请求体中的 client_id（含非空值）一律忽略
         JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
         MqttProperties properties = properties();
         MqttClientConfigService configService = mock(MqttClientConfigService.class);
         SystemMqttConfigController controller = controller(jdbcTemplate, properties, configService);
         when(jdbcTemplate.queryForObject(
-            eq("select count(*) from mqtt_client_configs where lower(client_id) = lower(?)"),
+            eq("select count(*) from mqtt_client_configs where lower(client_id) = lower(?) and broker_uri = ?"),
             eq(Long.class),
-            eq("custom-client-002")
+            eq("smart-patch-panel-test"),
+            eq("tcp://other-broker:1883")
         )).thenReturn(0L);
         when(jdbcTemplate.queryForObject(
             ArgumentMatchers.contains("insert into mqtt_client_configs"),
@@ -102,14 +76,15 @@ class SystemMqttConfigControllerTest {
         )).thenReturn(42L);
         Map<String, Object> created = new java.util.LinkedHashMap<>();
         created.put("id", 42L);
-        created.put("client_id", "custom-client-002");
+        created.put("client_id", "smart-patch-panel-test");
+        created.put("broker_uri", "tcp://other-broker:1883");
         created.put("enabled", false);
         when(jdbcTemplate.queryForMap(anyString(), eq(42L))).thenReturn(created);
 
         controller.create(
             new SystemMqttConfigController.MqttConfigRequest(
-                "custom-client-002",
-                "tcp://other:1883",
+                "attempted-override-client-id",   // 应被忽略
+                "tcp://other-broker:1883",
                 "mqtt-user",
                 "mqtt-password",
                 "线架系统",
@@ -118,18 +93,92 @@ class SystemMqttConfigControllerTest {
             )
         );
 
-        // 手动新增必须写入 customer_type=1（用户配置），不得为 0（环境默认，唯一）
         ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
         ArgumentCaptor<Object[]> argsCaptor = ArgumentCaptor.forClass(Object[].class);
         verify(jdbcTemplate, org.mockito.Mockito.atLeastOnce()).queryForObject(sqlCaptor.capture(), eq(Long.class), argsCaptor.capture());
+        // INSERT 参数的 client_id 必须是 env 值，而不是请求中的 "attempted-override-client-id"
+        assertThat(argsCaptor.getAllValues())
+            .anyMatch(args -> java.util.Arrays.asList(args).contains("smart-patch-panel-test")
+                && !java.util.Arrays.asList(args).contains("attempted-override-client-id"));
+        // 手动新增写入 customer_type=1
         assertThat(sqlCaptor.getAllValues())
             .anyMatch(sql -> sql.contains("insert into mqtt_client_configs") && sql.contains(", 1, ?, 60,"));
-        assertThat(sqlCaptor.getAllValues()).allMatch(sql -> !sql.contains(", 0, ?, 60,"));
-        // INSERT 参数包含请求 client_id，且默认不启用（enabled=false → status=INACTIVE）
-        assertThat(argsCaptor.getAllValues())
-            .anyMatch(args -> java.util.Arrays.asList(args).containsAll(java.util.Arrays.asList("custom-client-002", false, "INACTIVE")));
         // 新增默认不启用，不会触发停用其他配置
         verify(configService, never()).deactivateOtherConfigs(any());
+    }
+
+    @Test
+    void createRejectsDuplicateBrokerForSameClientId() {
+        // 同一 client_id + 同一 broker_uri 已存在 → 409
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+        MqttProperties properties = properties();
+        SystemMqttConfigController controller = controller(jdbcTemplate, properties);
+        when(jdbcTemplate.queryForObject(
+            eq("select count(*) from mqtt_client_configs where lower(client_id) = lower(?) and broker_uri = ?"),
+            eq(Long.class),
+            eq("smart-patch-panel-test"),
+            eq("tcp://mosquitto:1883")
+        )).thenReturn(1L);
+
+        ResponseStatusException exception = assertThrows(ResponseStatusException.class, () -> controller.create(
+            new SystemMqttConfigController.MqttConfigRequest(
+                "ignored",
+                "tcp://mosquitto:1883",
+                "mqtt-user",
+                "mqtt-password",
+                "线架系统",
+                "CUST_002",
+                false
+            )
+        ));
+
+        assertThat(exception.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(exception.getReason()).isEqualTo("该 Broker URI 已存在相同客户端 ID 的配置");
+    }
+
+    @Test
+    void createAllowsDifferentBrokerForSameClientId() {
+        // 同一 client_id + 不同 broker_uri → 通过唯一校验，进入 INSERT
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+        MqttProperties properties = properties();
+        MqttClientConfigService configService = mock(MqttClientConfigService.class);
+        SystemMqttConfigController controller = controller(jdbcTemplate, properties, configService);
+        when(jdbcTemplate.queryForObject(
+            eq("select count(*) from mqtt_client_configs where lower(client_id) = lower(?) and broker_uri = ?"),
+            eq(Long.class),
+            eq("smart-patch-panel-test"),
+            eq("tcp://secondary-broker:1883")
+        )).thenReturn(0L);
+        when(jdbcTemplate.queryForObject(
+            ArgumentMatchers.contains("insert into mqtt_client_configs"),
+            eq(Long.class),
+            ArgumentMatchers.<Object[]>any()
+        )).thenReturn(7L);
+        Map<String, Object> created = new java.util.LinkedHashMap<>();
+        created.put("id", 7L);
+        created.put("client_id", "smart-patch-panel-test");
+        created.put("broker_uri", "tcp://secondary-broker:1883");
+        when(jdbcTemplate.queryForMap(anyString(), eq(7L))).thenReturn(created);
+
+        controller.create(
+            new SystemMqttConfigController.MqttConfigRequest(
+                null,
+                "tcp://secondary-broker:1883",
+                "mqtt-user",
+                "mqtt-password",
+                "线架系统",
+                null,
+                null
+            )
+        );
+
+        // 验证 INSERT 参数包含 env client_id 与新 broker_uri（与默认 broker 不同）
+        ArgumentCaptor<Object[]> argsCaptor = ArgumentCaptor.forClass(Object[].class);
+        verify(jdbcTemplate, org.mockito.Mockito.atLeastOnce())
+            .queryForObject(ArgumentMatchers.contains("insert into mqtt_client_configs"), eq(Long.class), argsCaptor.capture());
+        assertThat(argsCaptor.getAllValues())
+            .anyMatch(args -> java.util.Arrays.asList(args).containsAll(
+                java.util.Arrays.asList("smart-patch-panel-test", "tcp://secondary-broker:1883")));
     }
 
     @Test
@@ -139,9 +188,10 @@ class SystemMqttConfigControllerTest {
         MqttProperties properties = properties();
         SystemMqttConfigController controller = controller(jdbcTemplate, properties);
         when(jdbcTemplate.queryForObject(
-            eq("select count(*) from mqtt_client_configs where lower(client_id) = lower(?)"),
+            eq("select count(*) from mqtt_client_configs where lower(client_id) = lower(?) and broker_uri = ?"),
             eq(Long.class),
-            eq("custom-client-003")
+            eq("smart-patch-panel-test"),
+            eq("tcp://other:1883")
         )).thenReturn(0L);
         org.mockito.Mockito.doThrow(new org.springframework.dao.DataIntegrityViolationException(
             "duplicate key value violates unique constraint \"uk_mqtt_client_configs_single_default\""
@@ -153,7 +203,7 @@ class SystemMqttConfigControllerTest {
 
         ResponseStatusException exception = assertThrows(ResponseStatusException.class, () -> controller.create(
             new SystemMqttConfigController.MqttConfigRequest(
-                "custom-client-003",
+                null,
                 "tcp://other:1883",
                 "mqtt-user",
                 "mqtt-password",
@@ -168,37 +218,39 @@ class SystemMqttConfigControllerTest {
     }
 
     @Test
-    void createFallsBackToEnvironmentClientIdWhenRequestBlank() {
+    void createMapsBrokerUniqueConflictToClearMessage() {
+        // 应用层 assertUniqueBroker 漏判后，DB 层 client_id_broker 联合唯一冲突也应映射为清晰 409
         JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
         MqttProperties properties = properties();
         SystemMqttConfigController controller = controller(jdbcTemplate, properties);
         when(jdbcTemplate.queryForObject(
-            "select count(*) from mqtt_client_configs where lower(client_id) = lower(?)",
-            Long.class,
-            "smart-patch-panel-test"
+            eq("select count(*) from mqtt_client_configs where lower(client_id) = lower(?) and broker_uri = ?"),
+            eq(Long.class),
+            eq("smart-patch-panel-test"),
+            eq("tcp://dup:1883")
         )).thenReturn(0L);
-        when(jdbcTemplate.queryForObject(
+        org.mockito.Mockito.doThrow(new org.springframework.dao.DataIntegrityViolationException(
+            "duplicate key value violates unique constraint \"uk_mqtt_client_configs_client_id_broker\""
+        )).when(jdbcTemplate).queryForObject(
             ArgumentMatchers.contains("insert into mqtt_client_configs"),
             eq(Long.class),
-            ArgumentMatchers.<Object[]>any()
-        )).thenReturn(1L);
+            any(Object[].class)
+        );
 
-        controller.create(
+        ResponseStatusException exception = assertThrows(ResponseStatusException.class, () -> controller.create(
             new SystemMqttConfigController.MqttConfigRequest(
-                "  ",
-                "tcp://other:1883",
+                null,
+                "tcp://dup:1883",
                 "mqtt-user",
                 "mqtt-password",
                 "线架系统",
-                "CUST_002",
+                null,
                 null
             )
-        );
+        ));
 
-        // 请求 client_id 为空 → 回退环境变量值，INSERT 参数使用 env client_id
-        ArgumentCaptor<Object[]> insertArgs = ArgumentCaptor.forClass(Object[].class);
-        verify(jdbcTemplate).queryForObject(ArgumentMatchers.contains("insert into mqtt_client_configs"), eq(Long.class), insertArgs.capture());
-        assertThat(insertArgs.getValue()).contains("smart-patch-panel-test");
+        assertThat(exception.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(exception.getReason()).isEqualTo("该 Broker URI 已存在相同客户端 ID 的配置");
     }
 
     @Test
