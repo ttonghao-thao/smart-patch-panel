@@ -4,6 +4,7 @@ import com.smartpatch.panel.phase2.CsvResponse;
 import com.smartpatch.panel.importing.CsvParser;
 import com.smartpatch.panel.importing.ImportModule;
 import com.smartpatch.panel.service.NmsPortRelationImportService;
+import com.smartpatch.panel.service.TemplateExcelImportService;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -17,9 +18,13 @@ import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.DataFormatter;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.WorkbookFactory;
+import org.springframework.http.ContentDisposition;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.util.StringUtils;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -33,19 +38,24 @@ import org.springframework.web.multipart.MultipartFile;
 @RestController
 @RequestMapping("/api")
 @RequiredArgsConstructor
+@PreAuthorize("isAuthenticated()")
 public class ImportExportController {
 
     private final JdbcTemplate jdbcTemplate;
     private final NmsPortRelationImportService nmsPortRelationImportService;
+    private final TemplateExcelImportService templateExcelImportService;
 
     @GetMapping("/imports/templates/{module}")
     public ResponseEntity<byte[]> template(@PathVariable String module) {
+        rejectLegacyStaticLinkOperation(module);
         ImportModule importModule = requireImportModule(module);
         return CsvResponse.download(module + "-template.csv", String.join(",", importModule.headers()) + "\n");
     }
 
     @PostMapping("/imports/{module}")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     public Map<String, Object> importFile(@PathVariable String module, @RequestParam("file") MultipartFile file) throws IOException {
+        rejectLegacyStaticLinkOperation(module);
         List<String> headers = requireImportModule(module).headers();
         Map<String, Object> job = jdbcTemplate.queryForMap(
             "insert into import_jobs(module, file_name, status) values (?, ?, 'RUNNING') returning *",
@@ -96,7 +106,17 @@ public class ImportExportController {
     }
 
     @GetMapping("/exports/{module}")
-    public ResponseEntity<byte[]> export(@PathVariable String module) {
+    public ResponseEntity<byte[]> export(@PathVariable String module) throws IOException {
+        rejectLegacyStaticLinkOperation(module);
+        if ("info-points".equals(module)) {
+            String filename = "info-points-export.xlsx";
+            byte[] content = templateExcelImportService.exportInfoPoints();
+            recordExport(module, filename);
+            HttpHeaders headers = new HttpHeaders();
+            headers.setContentType(MediaType.parseMediaType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"));
+            headers.setContentDisposition(ContentDisposition.attachment().filename(filename).build());
+            return ResponseEntity.ok().headers(headers).body(content);
+        }
         List<Map<String, Object>> rows = queryExportRows(module);
         StringBuilder csv = new StringBuilder();
         if (!rows.isEmpty()) {
@@ -105,12 +125,9 @@ public class ImportExportController {
                 csv.append(row.values().stream().map(value -> escape(value == null ? "" : String.valueOf(value))).reduce((a, b) -> a + "," + b).orElse("")).append("\n");
             }
         }
-        jdbcTemplate.update(
-            "insert into export_jobs(module, status, file_name, operator_name) values (?, 'SUCCESS', ?, 'system')",
-            module,
-            module + "-export.csv"
-        );
-        return CsvResponse.download(module + "-export.csv", csv.toString());
+        String filename = module + "-export.csv";
+        recordExport(module, filename);
+        return CsvResponse.download(filename, csv.toString());
     }
 
     private List<Map<String, String>> readRows(MultipartFile file, List<String> headers) throws IOException {
@@ -227,32 +244,6 @@ public class ImportExportController {
                     buildSearchText(code, location, macAddress, ipAddress, department, personName, phone, importanceLevel, serviceType)
                 );
             }
-            case "static-links" -> {
-                if (StringUtils.hasText(value(row, "SwitchPortInfo", "PannelPortInfo", "PanelPortInfo", "PointInfo"))) {
-                    insertStaticLinkFromOperationsTemplate(row);
-                    return;
-                }
-                if (!StringUtils.hasText(row.get("link_code")) || !StringUtils.hasText(row.get("name"))) {
-                    throw new IllegalArgumentException("link_code and name are required");
-                }
-                Map<String, Object> link = jdbcTemplate.queryForMap(
-                    "insert into static_links(link_code, name, info_point_id, owner_department, start_label, end_label) values (?, ?, nullif(?, '')::bigint, ?, ?, ?) returning *",
-                    row.get("link_code"),
-                    row.get("name"),
-                    row.get("info_point_id"),
-                    row.get("owner_department"),
-                    row.get("start_label"),
-                    row.get("switch_port")
-                );
-                long linkId = ((Number) link.get("id")).longValue();
-                long infoPointNodeId = createStaticNode(linkId, 1, "INFO_POINT", row.get("info_point_id"), row.get("start_label"));
-                long idfNodeId = createStaticNode(linkId, 2, "IDF_PATCH_PORT", "", row.get("idf_patch_port"));
-                long switchPatchNodeId = createStaticNode(linkId, 3, "SWITCH_PATCH_PORT", "", row.get("switch_patch_port"));
-                long switchPortNodeId = createStaticNode(linkId, 4, "SWITCH_PORT", "", row.get("switch_port"));
-                createStaticSegment(linkId, infoPointNodeId, idfNodeId, row.get("link_code") + "-A");
-                createStaticSegment(linkId, idfNodeId, switchPatchNodeId, row.get("link_code") + "-PATCH");
-                createStaticSegment(linkId, switchPatchNodeId, switchPortNodeId, row.get("link_code") + "-B");
-            }
             case "devices" -> jdbcTemplate.update(
                 """
                     insert into devices(device_id, rack_id, device_type, vendor, model, ip_address, start_u, u_height, status)
@@ -271,60 +262,6 @@ public class ImportExportController {
             case "nms-port-relations" -> nmsPortRelationImportService.importRow(row);
             default -> throw new IllegalArgumentException("Unsupported import module: " + module);
         }
-    }
-
-    private void insertStaticLinkFromOperationsTemplate(Map<String, String> row) {
-        String switchPortInfo = normalizePath(value(row, "SwitchPortInfo"));
-        String panelPortInfo = normalizePath(value(row, "PannelPortInfo", "PanelPortInfo"));
-        String pointInfo = normalizePath(value(row, "PointInfo"));
-        if (!StringUtils.hasText(switchPortInfo) || !StringUtils.hasText(panelPortInfo) || !StringUtils.hasText(pointInfo)) {
-            throw new IllegalArgumentException("SwitchPortInfo, PannelPortInfo and PointInfo are required");
-        }
-
-        List<String> pointParts = splitPath(pointInfo);
-        if (pointParts.size() < 4) {
-            throw new IllegalArgumentException("PointInfo must use 楼栋｜楼层｜房间｜信息点编号");
-        }
-        String buildingName = pointParts.get(0);
-        String floorName = pointParts.get(1);
-        String roomName = pointParts.get(2);
-        String pointCode = pointParts.get(3);
-        Map<String, Object> point = jdbcTemplate.queryForMap(
-            """
-                select ip.id as info_point_id, concat_ws('｜', b.name, f.name, r.name) as location
-                from info_points ip
-                join rooms r on r.id = ip.room_id
-                join floors f on f.id = ip.floor_id
-                join buildings b on b.id = f.building_id
-                where b.name = ? and f.name = ? and (r.name = ? or r.code = ?) and ip.code = ?
-                order by ip.id
-                limit 1
-                """,
-            buildingName,
-            floorName,
-            roomName,
-            roomName,
-            pointCode
-        );
-        Long infoPointId = ((Number) point.get("info_point_id")).longValue();
-        String linkCode = StringUtils.hasText(value(row, "link_code", "链路编号")) ? value(row, "link_code", "链路编号") : "SL-" + pointCode;
-        String linkName = StringUtils.hasText(value(row, "name", "链路名称")) ? value(row, "name", "链路名称") : pointCode + " 静态链路";
-
-        Map<String, Object> link = jdbcTemplate.queryForMap(
-            "insert into static_links(link_code, name, info_point_id, owner_department, start_label, end_label) values (?, ?, ?, ?, ?, ?) returning *",
-            linkCode,
-            linkName,
-            infoPointId,
-            null,
-            pointInfo,
-            switchPortInfo
-        );
-        long linkId = ((Number) link.get("id")).longValue();
-        long infoPointNodeId = createStaticNode(linkId, 1, "INFO_POINT", String.valueOf(infoPointId), pointInfo);
-        long patchPanelNodeId = createStaticNode(linkId, 2, "PATCH_PANEL_PORT", "", panelPortInfo);
-        long switchPortNodeId = createStaticNode(linkId, 3, "SWITCH_PORT", "", switchPortInfo);
-        createStaticSegment(linkId, infoPointNodeId, patchPanelNodeId, linkCode + "-A");
-        createStaticSegment(linkId, patchPanelNodeId, switchPortNodeId, linkCode + "-B");
     }
 
     private LocationRef resolveRoomLocation(String location) {
@@ -403,41 +340,22 @@ public class ImportExportController {
             .orElse("");
     }
 
-    private long createStaticNode(long linkId, int order, String type, String refId, String label) {
-        Long nodeId = jdbcTemplate.queryForObject(
-            "insert into static_link_nodes(static_link_id, node_order, node_type, ref_id, label) values (?, ?, ?, nullif(?, '')::bigint, ?) returning id",
-            Long.class,
-            linkId,
-            order,
-            type,
-            refId,
-            StringUtils.hasText(label) ? label : type + "-" + order
-        );
-        return nodeId == null ? 0 : nodeId;
-    }
-
-    private void createStaticSegment(long linkId, long fromNodeId, long toNodeId, String cableCode) {
-        jdbcTemplate.update(
-            "insert into static_link_segments(static_link_id, from_node_id, to_node_id, cable_code, medium, status) values (?, ?, ?, ?, 'copper', 'ACTIVE')",
-            linkId,
-            fromNodeId,
-            toNodeId,
-            cableCode
-        );
-    }
-
     private List<Map<String, Object>> queryExportRows(String module) {
         return switch (module) {
-            case "info-points" -> jdbcTemplate.queryForList(
-                "select p.*, profile.person_name, profile.phone, profile.department, profile.ip_address, profile.mac_address from info_points p left join info_point_profiles profile on profile.info_point_id = p.id order by p.id desc"
-            );
-            case "static-links" -> jdbcTemplate.queryForList("select * from static_links order by id desc");
             case "devices" -> jdbcTemplate.queryForList("select * from devices order by id desc");
             case "alerts" -> jdbcTemplate.queryForList("select * from alerts order by id desc");
             case "commands" -> jdbcTemplate.queryForList("select * from commands order by id desc");
             case "nms-port-relations" -> jdbcTemplate.queryForList("select * from nms_relation_status_view order by updated_at desc");
             default -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unsupported export module: " + module);
         };
+    }
+
+    private void recordExport(String module, String filename) {
+        jdbcTemplate.update(
+            "insert into export_jobs(module, status, file_name, operator_name) values (?, 'SUCCESS', ?, 'system')",
+            module,
+            filename
+        );
     }
 
     private String escape(String value) {
@@ -448,6 +366,15 @@ public class ImportExportController {
     private ImportModule requireImportModule(String module) {
         return ImportModule.find(module)
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unsupported import module: " + module));
+    }
+
+    private void rejectLegacyStaticLinkOperation(String module) {
+        if ("static-links".equals(module)) {
+            throw new ResponseStatusException(
+                HttpStatus.BAD_REQUEST,
+                "静态链路请使用机柜管理中的静态链路模板和静态链路导入"
+            );
+        }
     }
 
     private record LocationRef(Long floorId, Long roomId) {

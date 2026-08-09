@@ -39,7 +39,6 @@ const editingDeviceId = ref<number>();
 const importingStaticLinks = ref(false);
 const committingStaticLinks = ref(false);
 const staticLinkImportDialogVisible = ref(false);
-const staticLinkDuplicateStrategy = ref<'overwrite' | 'skip' | 'error'>('overwrite');
 const staticLinkImportPreview = ref<ImportPreview>();
 const switchForm = ref({
   deviceType: undefined as string | undefined,
@@ -699,11 +698,15 @@ async function commitStaticLinkImport() {
   try {
     const { data } = await http.post('/rack/static-links/import/commit', {
       importId: preview.importId,
-      onlyValid: true,
-      duplicateStrategy: staticLinkDuplicateStrategy.value
+      onlyValid: true
     });
     staticLinkImportDialogVisible.value = false;
-    ElMessage.success(`静态链路导入完成：成功 ${data.imported || 0} 条，失败 ${data.failed || 0} 条`);
+    const message = `静态链路导入完成：成功 ${data.imported || 0} 条，失败 ${data.failed || 0} 条`;
+    if (data.failed) {
+      ElMessage.warning(message);
+    } else {
+      ElMessage.success(message);
+    }
     if (selectedRackId.value) {
       await rackStore.load(selectedRackId.value);
     }
@@ -953,11 +956,6 @@ function readError(error: unknown) {
       <el-tag type="info">总数 {{ staticLinkImportPreview.total }}</el-tag>
       <el-tag type="success">可导入 {{ staticLinkImportPreview.validCount }}</el-tag>
       <el-tag :type="staticLinkImportPreview.invalidCount ? 'danger' : 'success'">错误 {{ staticLinkImportPreview.invalidCount }}</el-tag>
-      <el-select v-model="staticLinkDuplicateStrategy" size="small" style="width: 180px">
-        <el-option label="重复时覆盖" value="overwrite" />
-        <el-option label="重复时跳过" value="skip" />
-        <el-option label="重复时报错" value="error" />
-      </el-select>
       <el-button size="small" :icon="Download" :disabled="!staticLinkImportPreview.invalidCount" @click="downloadStaticLinkImportErrors">
         下载错误明细
       </el-button>

@@ -299,7 +299,7 @@ async function downloadTemplate() {
 }
 
 async function exportPoints() {
-  await downloadBlob('/exports/info-points', 'info-points-export.csv');
+  await downloadBlob('/exports/info-points', 'info-points-export.xlsx');
 }
 
 async function importFile(options: UploadRequestOptions) {

@@ -77,6 +77,34 @@ public class PortTopologyService {
 
     @Transactional
     public Map<String, Object> createPlannedLink(Long rackId, Long portAId, Long portBId, Long infoPointId, String label) {
+        Map<String, Object> link = createPlannedLinkRecord(
+            rackId,
+            portAId,
+            portBId,
+            infoPointId,
+            "MANUAL",
+            null,
+            label
+        );
+        return plannedLink(rackId, ((Number) link.get("id")).longValue());
+    }
+
+    @Transactional
+    public Map<String, Object> createStaticPlannedLink(
+        Long rackId,
+        Long portAId,
+        Long portBId,
+        Long infoPointId,
+        Long staticLinkId,
+        String label
+    ) {
+        if (staticLinkId == null) {
+            throw badRequest("静态链路记录不能为空");
+        }
+        return createPlannedLinkRecord(rackId, portAId, portBId, infoPointId, "STATIC", staticLinkId, label);
+    }
+
+    public EndpointPair validatePlannedLink(Long rackId, Long portAId, Long portBId, Long infoPointId) {
         validateEndpointPair(portAId, portBId, Set.of());
         validateRackPorts(rackId, portAId, portBId);
         EndpointPair endpoints = normalizeSwitchPatchEndpoints(portAId, portBId);
@@ -85,30 +113,45 @@ public class PortTopologyService {
             """
                 select port_id
                 from (
-                    select port_a_id as port_id from planned_port_links where rack_id = ? and status = 'ACTIVE'
+                    select port_a_id as port_id from planned_port_links where status = 'ACTIVE'
                     union all
-                    select port_b_id as port_id from planned_port_links where rack_id = ? and status = 'ACTIVE'
+                    select port_b_id as port_id from planned_port_links where status = 'ACTIVE'
                 ) occupied_ports
                 """,
-            Long.class,
-            rackId,
-            rackId
+            Long.class
         ));
         validateEndpointPair(endpoints.switchPortId(), endpoints.panelPortId(), occupied);
+        return endpoints;
+    }
+
+    private Map<String, Object> createPlannedLinkRecord(
+        Long rackId,
+        Long portAId,
+        Long portBId,
+        Long infoPointId,
+        String source,
+        Long staticLinkId,
+        String label
+    ) {
+        EndpointPair endpoints = validatePlannedLink(rackId, portAId, portBId, infoPointId);
         Map<String, Object> link = jdbcTemplate.queryForMap(
             """
-                insert into planned_port_links(rack_id, port_a_id, port_b_id, info_point_id, source, link_label)
-                values (?, ?, ?, ?, 'MANUAL', ?)
+                insert into planned_port_links(
+                    rack_id, port_a_id, port_b_id, info_point_id, source, static_link_id, link_label
+                )
+                values (?, ?, ?, ?, ?, ?, ?)
                 returning *
                 """,
             rackId,
             endpoints.switchPortId(),
             endpoints.panelPortId(),
             infoPointId,
+            source,
+            staticLinkId,
             label
         );
         publishSnapshot(rackId, "LINK_CHANGED", link);
-        return plannedLink(rackId, ((Number) link.get("id")).longValue());
+        return link;
     }
 
     public List<Map<String, Object>> availableInfoPoints(
@@ -295,7 +338,16 @@ public class PortTopologyService {
                 select count(*)
                 from ports p
                 join devices d on d.id = p.device_id
-                where d.rack_id = ? and p.id in (?, ?)
+                join racks rack on rack.id = d.rack_id
+                join rooms room on room.id = rack.room_id
+                join floors floor on floor.id = room.floor_id
+                join buildings building on building.id = floor.building_id
+                where rack.id = ?
+                  and p.id in (?, ?)
+                  and rack.status = 'ACTIVE'
+                  and d.status = 'ACTIVE'
+                  and d.profile_status = 'READY'
+                  and upper(coalesce(p.status, 'FREE')) not in ('INACTIVE', 'DISABLED')
                 """,
             Integer.class,
             rackId,
@@ -303,7 +355,7 @@ public class PortTopologyService {
             portBId
         );
         if (count == null || count != 2) {
-            throw badRequest("端口不存在或不属于当前机柜");
+            throw badRequest("端口、设备、机柜或所属位置不存在、未启用或不属于当前机柜");
         }
     }
 
@@ -356,6 +408,8 @@ public class PortTopologyService {
                 select count(*)
                 from info_points info_point
                 join floors floor on floor.id = info_point.floor_id
+                join buildings building on building.id = floor.building_id
+                join rooms room on room.id = info_point.room_id and room.floor_id = floor.id
                 where info_point.id = ?
                   and floor.building_id = ?
                   and info_point.status = 'ACTIVE'
@@ -369,7 +423,7 @@ public class PortTopologyService {
             buildingId
         );
         if (count == null || count != 1) {
-            throw badRequest("信息点不存在、已被占用或不属于配线架所在楼栋");
+            throw badRequest("信息点不存在、未启用、已被占用或不属于配线架所在楼栋");
         }
     }
 
@@ -384,6 +438,10 @@ public class PortTopologyService {
                 join floors floor on floor.id = room.floor_id
                 where rack.id = ?
                   and port.id = ?
+                  and rack.status = 'ACTIVE'
+                  and device.status = 'ACTIVE'
+                  and device.profile_status = 'READY'
+                  and upper(coalesce(port.status, 'FREE')) not in ('INACTIVE', 'DISABLED')
                   and (
                     upper(coalesce(device.device_type, '')) like '%PATCH%'
                     or upper(coalesce(device.device_type, '')) like '%PANEL%'
@@ -432,6 +490,6 @@ public class PortTopologyService {
         return new ResponseStatusException(HttpStatus.BAD_REQUEST, message);
     }
 
-    private record EndpointPair(Long switchPortId, Long panelPortId) {
+    public record EndpointPair(Long switchPortId, Long panelPortId) {
     }
 }

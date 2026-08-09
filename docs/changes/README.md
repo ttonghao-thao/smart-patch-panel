@@ -6,6 +6,8 @@
 
 ## 索引
 
+- [2026-08-09 静态链路导入与规划创建统一](2026-08-09-static-link-import-planning-alignment.md)
+- [2026-08-09 信息点导入导出 15 列对齐](2026-08-09-information-point-import-export-alignment.md)
 - [2026-08-09 全新环境最终数据库基线](2026-08-09-final-database-schema-baseline.md)
 - [2026-08-05 7.10 控制接口测试入口](2026-08-05-control-interface-test.md)
 - [2026-08-04 二级标题、工作台与运营大屏数据优化](2026-08-04-secondary-title-dashboard-screen-assets.md)

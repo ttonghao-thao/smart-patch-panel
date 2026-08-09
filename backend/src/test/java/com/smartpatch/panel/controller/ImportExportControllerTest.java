@@ -6,18 +6,44 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.smartpatch.panel.service.NmsPortRelationImportService;
+import com.smartpatch.panel.service.TemplateExcelImportService;
 import java.lang.reflect.Method;
 import java.util.Map;
+import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.web.server.ResponseStatusException;
 
 class ImportExportControllerTest {
 
     private final JdbcTemplate jdbcTemplate = org.mockito.Mockito.mock(JdbcTemplate.class);
+    private final TemplateExcelImportService templateExcelImportService = org.mockito.Mockito.mock(TemplateExcelImportService.class);
     private final ImportExportController controller = new ImportExportController(
         jdbcTemplate,
-        org.mockito.Mockito.mock(NmsPortRelationImportService.class)
+        org.mockito.Mockito.mock(NmsPortRelationImportService.class),
+        templateExcelImportService
     );
+
+    @Test
+    void exportsInfoPointsAsImportCompatibleWorkbook() throws Exception {
+        byte[] workbook = new byte[] {1, 2, 3};
+        when(templateExcelImportService.exportInfoPoints()).thenReturn(workbook);
+
+        var response = controller.export("info-points");
+
+        Assertions.assertArrayEquals(workbook, response.getBody());
+        Assertions.assertEquals(
+            MediaType.parseMediaType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+            response.getHeaders().getContentType()
+        );
+        Assertions.assertEquals("info-points-export.xlsx", response.getHeaders().getContentDisposition().getFilename());
+        verify(jdbcTemplate).update(
+            any(String.class),
+            eq("info-points"),
+            eq("info-points-export.xlsx")
+        );
+    }
 
     @Test
     void importsInfoPointByChineseHeadersAndLocationPath() throws Exception {
@@ -51,30 +77,9 @@ class ImportExportControllerTest {
     }
 
     @Test
-    void importsStaticLinkFromSampleColumns() throws Exception {
-        when(jdbcTemplate.queryForMap(any(String.class), eq("研发楼"), eq("1F"), eq("办公室"), eq("办公室"), eq("IP-001")))
-            .thenReturn(Map.of("info_point_id", 8L, "location", "研发楼｜1F｜办公室"));
-        when(jdbcTemplate.queryForMap(any(String.class), any(), any(), any(), any(), any(), any()))
-            .thenReturn(Map.of("id", 12L));
-        when(jdbcTemplate.queryForObject(any(String.class), eq(Long.class), any(), any(), any(), any(), any()))
-            .thenReturn(21L, 22L, 23L);
-
-        invokeInsert("static-links", Map.of(
-            "SwitchPortInfo", "研发楼｜1F｜弱电间｜核心机柜｜U18｜GE0/0/1",
-            "PannelPortInfo", "研发楼｜1F｜弱电间｜配线机柜｜U10｜P01",
-            "PointInfo", "研发楼｜1F｜办公室｜IP-001",
-            "PointLevel", "普通"
-        ));
-
-        verify(jdbcTemplate).queryForMap(
-            any(String.class),
-            eq("SL-IP-001"),
-            eq("IP-001 静态链路"),
-            eq(8L),
-            eq(null),
-            eq("研发楼｜1F｜办公室｜IP-001"),
-            eq("研发楼｜1F｜弱电间｜核心机柜｜U18｜GE0/0/1")
-        );
+    void rejectsLegacyStaticLinkTemplateImportAndExportPath() {
+        Assertions.assertThrows(ResponseStatusException.class, () -> controller.template("static-links"));
+        Assertions.assertThrows(ResponseStatusException.class, () -> controller.export("static-links"));
     }
 
     private void invokeInsert(String module, Map<String, String> row) throws Exception {

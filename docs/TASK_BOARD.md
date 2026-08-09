@@ -2,6 +2,8 @@
 
 ## Done
 
+- 2026-08-09: 【机柜管理】静态链路模板与导入固定为唯一 18 列 XLSX，表头和列数严格一致且全部字段必填；静态导入与手工创建共用规划链路校验和落库，要求位置真实存在、机柜/交换机/配线架/信息点启用、设备资料完善、端口真实可用、信息点同楼栋且未占用，成功导入必建 `source=STATIC` 规划记录并发布机柜事件，冲突不再覆盖既有规划；停用【批量运维】旧 4 列静态链路旁路。
+- 2026-08-09: 【信息点管理】“模板”“导出”“导入”统一以确认的 15 列 XLSX 为唯一字段基线；现有 `/api/exports/info-points` 改为导出 Sheet“信息点”的 XLSX，楼栋/楼层/房间字段独立输出并将房间类型、信息点类型、重要程度转换成导入允许的业务值，空台账也保留表头，导出文件可直接重新上传预校验。
 - 2026-08-09: 已将本机 `.zcode/plans/plan-sess_5c3473e4-be9b-499e-a0db-b09a4b477306.md` 的近期 MQTT 配置/趋势导航编码记录收敛至正式变更记录；明确该文件的“可填写独立 client_id、无新 migration”是已废弃中间方案，当前 `main` 以 V44 的环境固定 client_id + `(lower(client_id), broker_uri)` 联合唯一模型为准。阶段性数据库重构已实施：全新零数据环境启动只执行 `db/final-schema/V1__final_schema.sql` 的最终 Schema，历史 V1～V44 不再参与运行；无旧库数据迁移、无默认业务资产，仅保留技术参考数据和设备型号模板。
 - 2026-08-09: 【系统配置】MQTT 配置模型对齐：同一 client_id 配多个 Broker。client_id 全局唯一取自 `APP_MQTT_CLIENT_ID`（本系统只有一个），新增/编辑只读、忽略请求体值；V44 migration 把唯一约束由 client_id 全局唯一改为 `(lower(client_id), broker_uri)` 联合唯一，并解除 customer_id 全局唯一；`create()` 用 `assertUniqueBroker` 按 (client_id, broker_uri) 校验，`synchronizeEnvironmentConfig()` 匹配现有行条件收窄为 client_id+broker_uri。前端 client_id 字段改回 `readonly: true`，broker_uri 必填可改。
 - 2026-08-09: 【系统配置】修复新增 MQTT 配置第二个 400：client_id 放行后 INSERT 撞上 V25 的部分唯一索引 `uk_mqtt_client_configs_single_default`（全局只允许一条 `customer_type=0` 的环境默认配置）；`create()` 的 INSERT 把硬编码的 `customer_type` 由 0 改为 1（手动新增即用户配置），并给 `integrityConflict()` 补 `single_default` 分支映射为清晰 409。`customer_id` 唯一约束保持不变（沿用既有租户 ID 撞 409，留空可新增）。
@@ -95,6 +97,8 @@
 
 ## Verified
 
+- 静态链路导入与规划创建统一：`mvn -Dtest=TemplateExcelImportServiceTest,PortTopologyServiceTest,ImportExportControllerTest,ImportModuleTest test`（21 项通过，覆盖 18 列表头、逐字段非空、额外字段、真实启用资源、同楼栋、统一规划写入、事件及旧入口停用）；`mvn test`（289 项通过）；`npm test -- --run`（12 个测试文件、97 项通过，其中机柜工作台 23 项）；`vue-tsc --noEmit`、`npm run build` 通过，保留现有 Rollup PURE 注释和大包体积警告；`git diff --check` 通过，无新 Flyway migration。macOS 无 `pwsh`，仓库治理脚本待 GitHub CI 执行。
+- 信息点 15 列模板/导入/导出对齐：`mvn -Dtest=TemplateExcelImportServiceTest,ImportExportControllerTest test`（8 项通过，覆盖表头顺序、空台账、业务值转换、XLSX 响应头及导出文件回送导入预校验）；`mvn test`（283 项通过）；`npm test -- --run`（12 个测试文件、96 项通过）；`vue-tsc --noEmit`、`npm run build` 通过，保留现有 Rollup PURE 注释和大包体积警告；`git diff --check` 通过，无新 Flyway migration。macOS 无 `pwsh`，仓库治理脚本待 GitHub CI 执行。
 - MQTT 配置模型对齐（同一 client_id 配多个 Broker）：`mvn -Dtest=SystemMqttConfigControllerTest,MqttClientConfigServiceTest test`（16 项通过，覆盖 client_id 恒 env 忽略请求值、同/不同 broker 唯一校验、`client_id_broker` 与 `single_default` 约束映射、启动匹配条件收窄）；`mvn test`（279 项通过）；`npm test -- --run`（12 个测试文件、95 项通过，更新 `deviceCatalog.test.ts` 断言 client_id `readonly: true`）；`vue-tsc --noEmit`、`npm run build` 通过；`git diff --check` 通过，Flyway V1-V44 版本唯一。macOS 无 `pwsh`，仓库治理脚本待 GitHub CI 执行。
 - MQTT 新增第二个 400 修复（customer_type）：`mvn -Dtest=SystemMqttConfigControllerTest test`（9 项通过，新增/重写覆盖 INSERT 写 `customer_type=1`、`single_default` 约束映射为清晰 409）；`mvn test`（278 项通过）；`git diff --check` 通过，无新 Flyway migration。macOS 无 `pwsh`，仓库治理脚本待 GitHub CI 执行。
 - MQTT 配置新增修复与趋势导航去文字：`mvn -Dtest=SystemMqttConfigControllerTest test`（8 项通过，覆盖请求 client_id 优先、回退环境变量、新增默认不启用、冲突 409、角色校验）；`mvn test`（277 项通过）；`npm test -- --run`（12 个测试文件、95 项通过，更新 `deviceCatalog.test.ts` 断言 `readonlyOnEdit` 与 `isFieldDisabled`）；`vue-tsc --noEmit`、`npm run build` 通过，保留现有 Rollup PURE 注释和大包体积警告；`git diff --check` 通过，无新 Flyway migration。macOS 无 `pwsh`，仓库治理脚本待 GitHub CI 执行。
