@@ -22,12 +22,7 @@ class ImportModuleTest {
     }
 
     @Test
-    void staticLinkTemplateMatchesSampleWorkbookHeaders() {
-        assertThat(ImportModule.STATIC_LINKS.headers()).containsExactly(
-            "SwitchPortInfo",
-            "PannelPortInfo",
-            "PointInfo",
-            "PointLevel"
-        );
+    void legacyStaticLinkModuleIsNotAvailable() {
+        assertThat(ImportModule.find("static-links")).isEmpty();
     }
 }

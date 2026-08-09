@@ -1,5 +1,6 @@
 package com.smartpatch.panel.service;
 
+import com.smartpatch.panel.rack.PortTopologyService;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -50,11 +51,17 @@ public class TemplateExcelImportService {
 
     private final JdbcTemplate jdbcTemplate;
     private final TransactionTemplate rowTransactionTemplate;
+    private final PortTopologyService topologyService;
     private final Map<String, ImportPreview> previews = new ConcurrentHashMap<>();
 
     @Autowired
-    public TemplateExcelImportService(JdbcTemplate jdbcTemplate, PlatformTransactionManager transactionManager) {
+    public TemplateExcelImportService(
+        JdbcTemplate jdbcTemplate,
+        PlatformTransactionManager transactionManager,
+        PortTopologyService topologyService
+    ) {
         this.jdbcTemplate = jdbcTemplate;
+        this.topologyService = topologyService;
         this.rowTransactionTemplate = new TransactionTemplate(transactionManager);
         this.rowTransactionTemplate.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
     }
@@ -62,6 +69,13 @@ public class TemplateExcelImportService {
     TemplateExcelImportService(JdbcTemplate jdbcTemplate) {
         this.jdbcTemplate = jdbcTemplate;
         this.rowTransactionTemplate = null;
+        this.topologyService = null;
+    }
+
+    TemplateExcelImportService(JdbcTemplate jdbcTemplate, PortTopologyService topologyService) {
+        this.jdbcTemplate = jdbcTemplate;
+        this.rowTransactionTemplate = null;
+        this.topologyService = topologyService;
     }
 
     public Map<String, Object> validateStaticLinks(MultipartFile file) throws IOException {
@@ -117,6 +131,9 @@ public class TemplateExcelImportService {
                 if (switchDevice != null && panelDevice != null && !switchDevice.rackId().equals(panelDevice.rackId())) {
                     errors.add("交换机端口和配线架端口必须位于同一机柜");
                 }
+                if (panelLocation != null && pointLocation != null && !panelLocation.buildingId().equals(pointLocation.buildingId())) {
+                    errors.add("信息点必须属于配线架所在楼栋");
+                }
                 putRef(refs, "switchDeviceId", switchDevice == null ? null : switchDevice.deviceId());
                 putRef(refs, "switchRackId", switchDevice == null ? null : switchDevice.rackId());
                 putRef(refs, "switchPortId", switchPort == null ? null : switchPort.portId());
@@ -124,6 +141,18 @@ public class TemplateExcelImportService {
                 putRef(refs, "panelRackId", panelDevice == null ? null : panelDevice.rackId());
                 putRef(refs, "panelPortId", panelPort == null ? null : panelPort.portId());
                 putRef(refs, "infoPointId", infoPoint == null ? null : infoPoint.infoPointId());
+                if (errors.isEmpty() && topologyService != null) {
+                    try {
+                        topologyService.validatePlannedLink(
+                            switchDevice.rackId(),
+                            switchPort.portId(),
+                            panelPort.portId(),
+                            infoPoint.infoPointId()
+                        );
+                    } catch (ResponseStatusException exception) {
+                        errors.add(exception.getReason() == null ? "静态链路不满足规划规则" : exception.getReason());
+                    }
+                }
             }
             rows.add(new ImportRow(excelRow.rowIndex(), errors.isEmpty(), data, errors, refs));
         }
@@ -136,6 +165,54 @@ public class TemplateExcelImportService {
 
     public byte[] infoPointTemplate() throws IOException {
         return templateWorkbook("信息点", INFO_POINT_HEADERS);
+    }
+
+    public byte[] exportInfoPoints() throws IOException {
+        List<Map<String, Object>> records = jdbcTemplate.queryForList(
+            """
+                select b.name as building_name,
+                       f.name as floor_name,
+                       f.floor_no,
+                       r.name as room_name,
+                       r.code as room_code,
+                       r.room_type,
+                       ip.code as info_point_code,
+                       profile.ip_address,
+                       profile.mac_address,
+                       ip.name as host_name,
+                       profile.department,
+                       profile.person_name,
+                       profile.phone,
+                       ip.service_type,
+                       ip.importance_level
+                from info_points ip
+                left join floors f on f.id = ip.floor_id
+                left join buildings b on b.id = f.building_id
+                left join rooms r on r.id = ip.room_id
+                left join info_point_profiles profile on profile.info_point_id = ip.id
+                order by ip.id desc
+                """
+        );
+        List<List<String>> rows = records.stream()
+            .map(record -> List.of(
+                exportText(record.get("building_name")),
+                exportText(record.get("floor_name")),
+                exportText(record.get("floor_no")),
+                exportText(record.get("room_name")),
+                exportText(record.get("room_code")),
+                exportRoomType(record.get("room_type")),
+                exportText(record.get("info_point_code")),
+                exportText(record.get("ip_address")),
+                exportText(record.get("mac_address")),
+                exportText(record.get("host_name")),
+                exportText(record.get("department")),
+                exportText(record.get("person_name")),
+                exportText(record.get("phone")),
+                exportServiceType(record.get("service_type")),
+                exportImportance(record.get("importance_level"))
+            ))
+            .toList();
+        return workbook("信息点", INFO_POINT_HEADERS, rows);
     }
 
     public Map<String, Object> validateInfoPoints(MultipartFile file) throws IOException {
@@ -195,7 +272,6 @@ public class TemplateExcelImportService {
     public Map<String, Object> commitStaticLinks(Map<String, Object> payload) {
         ImportPreview preview = requirePreview(payload, "static-links");
         boolean onlyValid = Boolean.parseBoolean(String.valueOf(payload.getOrDefault("onlyValid", "true")));
-        String duplicateStrategy = normalizeDuplicateStrategy(payload.get("duplicateStrategy"));
         int imported = 0;
         int failed = 0;
         List<Map<String, Object>> failures = new ArrayList<>();
@@ -208,7 +284,7 @@ public class TemplateExcelImportService {
                 continue;
             }
             try {
-                runInRowTransaction(() -> importStaticLink(row, duplicateStrategy));
+                runInRowTransaction(() -> importStaticLink(row));
                 imported++;
             } catch (RuntimeException ex) {
                 failed++;
@@ -338,32 +414,12 @@ public class TemplateExcelImportService {
         );
     }
 
-    private void importStaticLink(ImportRow row, String duplicateStrategy) {
+    private void importStaticLink(ImportRow row) {
         Map<String, String> data = row.data();
         Long rackId = number(row.refs().get("switchRackId"));
         Long switchPortId = number(row.refs().get("switchPortId"));
         Long panelPortId = number(row.refs().get("panelPortId"));
         Long infoPointId = number(row.refs().get("infoPointId"));
-        if ("error".equals(duplicateStrategy) && endpointOccupied(rackId, switchPortId, panelPortId, infoPointId)) {
-            throw new IllegalArgumentException("静态链路端点已存在绑定");
-        }
-        if ("skip".equals(duplicateStrategy) && endpointOccupied(rackId, switchPortId, panelPortId, infoPointId)) {
-            return;
-        }
-        deleteStaticLinksForEndpoints(switchPortId, panelPortId, infoPointId);
-        jdbcTemplate.update(
-            """
-                update planned_port_links
-                set status = 'INACTIVE', updated_at = now()
-                where rack_id = ? and status = 'ACTIVE'
-                  and (port_a_id in (?, ?) or port_b_id in (?, ?))
-                """,
-            rackId,
-            switchPortId,
-            panelPortId,
-            switchPortId,
-            panelPortId
-        );
         String linkCode = "SL-" + sanitize(data.get("E 交换机ID")) + "-" + sanitize(data.get("F 交换机端口ID")) + "-" + sanitize(data.get("L 配线架ID")) + "-" + sanitize(data.get("M 配线架端口")) + "-" + infoPointId;
         String pointLabel = String.join("｜", data.get("N 楼栋名称"), data.get("O 楼层名称"), data.get("P 房间名称"), data.get("R 信息点ID"));
         String panelLabel = String.join("｜", data.get("H 楼栋名称"), data.get("I 楼层名称"), data.get("J 房间名称"), data.get("L 配线架ID"), "端口ID " + data.get("M 配线架端口"));
@@ -386,13 +442,10 @@ public class TemplateExcelImportService {
         Long switchNodeId = createStaticNode(linkId, 3, "SWITCH_PORT", switchPortId, switchLabel);
         createStaticSegment(linkId, infoNodeId, panelNodeId, linkCode + "-POINT-PANEL");
         createStaticSegment(linkId, panelNodeId, switchNodeId, linkCode + "-PANEL-SWITCH");
-        jdbcTemplate.update(
-            """
-                insert into planned_port_links(
-                    rack_id, port_a_id, port_b_id, info_point_id, source, static_link_id, link_label, status
-                )
-                values (?, ?, ?, ?, 'STATIC', ?, ?, 'ACTIVE')
-                """,
+        if (topologyService == null) {
+            throw new IllegalStateException("规划链路服务不可用");
+        }
+        topologyService.createStaticPlannedLink(
             rackId,
             switchPortId,
             panelPortId,
@@ -447,16 +500,67 @@ public class TemplateExcelImportService {
     }
 
     private byte[] templateWorkbook(String sheetName, List<String> headers) throws IOException {
+        return workbook(sheetName, headers, List.of());
+    }
+
+    private byte[] workbook(String sheetName, List<String> headers, List<List<String>> rows) throws IOException {
         try (Workbook workbook = new XSSFWorkbook(); var output = new java.io.ByteArrayOutputStream()) {
             Sheet sheet = workbook.createSheet(sheetName);
-            Row row = sheet.createRow(0);
+            Row headerRow = sheet.createRow(0);
             for (int index = 0; index < headers.size(); index++) {
-                row.createCell(index).setCellValue(headers.get(index));
+                headerRow.createCell(index).setCellValue(headers.get(index));
                 sheet.setColumnWidth(index, 18 * 256);
+            }
+            for (int rowIndex = 0; rowIndex < rows.size(); rowIndex++) {
+                Row row = sheet.createRow(rowIndex + 1);
+                List<String> values = rows.get(rowIndex);
+                for (int column = 0; column < headers.size(); column++) {
+                    row.createCell(column).setCellValue(column < values.size() ? values.get(column) : "");
+                }
             }
             workbook.write(output);
             return output.toByteArray();
         }
+    }
+
+    private String exportText(Object value) {
+        return value == null ? "" : String.valueOf(value);
+    }
+
+    private String exportRoomType(Object value) {
+        String text = exportText(value).trim();
+        if (text.isEmpty()) {
+            return "";
+        }
+        return switch (text.toUpperCase(Locale.ROOT)) {
+            case "NORMAL", "普通房间" -> "普通房间";
+            case "WIRING", "配线间" -> "配线间";
+            default -> throw new IllegalStateException("不支持的信息点房间类型: " + text);
+        };
+    }
+
+    private String exportServiceType(Object value) {
+        String text = exportText(value).trim();
+        if (text.isEmpty()) {
+            return "";
+        }
+        return switch (text.toUpperCase(Locale.ROOT)) {
+            case "DATA" -> "Data";
+            case "VOICE" -> "Voice";
+            default -> throw new IllegalStateException("不支持的信息点类型: " + text);
+        };
+    }
+
+    private String exportImportance(Object value) {
+        String text = exportText(value).trim();
+        if (text.isEmpty()) {
+            return "";
+        }
+        return switch (text.toUpperCase(Locale.ROOT)) {
+            case "NORMAL" -> "Common";
+            case "IMPORTANT" -> "Important";
+            default -> throw new IllegalStateException("不支持的信息点重要程度: " + text);
+        };
     }
 
     private void validateHeaders(Row headerRow, DataFormatter formatter, List<String> expected) {
@@ -469,6 +573,11 @@ public class TemplateExcelImportService {
         }
         if (!actual.equals(expected)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Excel 表头必须严格匹配模板字段：" + String.join("，", expected));
+        }
+        for (int index = expected.size(); index < headerRow.getLastCellNum(); index++) {
+            if (StringUtils.hasText(text(headerRow.getCell(index), formatter))) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Excel 只能包含模板定义的 " + expected.size() + " 个字段");
+            }
         }
     }
 
@@ -492,7 +601,7 @@ public class TemplateExcelImportService {
     private LocationRef resolveLocation(String buildingName, String floorName, String roomName, String expectedRoomType, String role, List<String> errors) {
         List<Map<String, Object>> rows = jdbcTemplate.queryForList(
             """
-                select f.id as floor_id, r.id as room_id, r.room_type, r.normal_room, r.wiring_room
+                select b.id as building_id, f.id as floor_id, r.id as room_id, r.room_type, r.normal_room, r.wiring_room
                 from buildings b
                 join floors f on f.building_id = b.id
                 join rooms r on r.floor_id = f.id
@@ -514,7 +623,7 @@ public class TemplateExcelImportService {
         if ("普通房间".equals(expectedRoomType) && !roomSupports(row, false)) {
             errors.add(role + "所在房间必须是普通房间：" + roomName);
         }
-        return new LocationRef(number(row.get("floor_id")), number(row.get("room_id")));
+        return new LocationRef(number(row.get("building_id")), number(row.get("floor_id")), number(row.get("room_id")));
     }
 
     private LocationRef resolveInfoPointLocation(
@@ -531,7 +640,7 @@ public class TemplateExcelImportService {
         }
         List<Map<String, Object>> rows = jdbcTemplate.queryForList(
             """
-                select f.id as floor_id, r.id as room_id, r.room_type, r.normal_room, r.wiring_room
+                select b.id as building_id, f.id as floor_id, r.id as room_id, r.room_type, r.normal_room, r.wiring_room
                 from buildings b
                 join floors f on f.building_id = b.id
                 join rooms r on r.floor_id = f.id
@@ -555,7 +664,7 @@ public class TemplateExcelImportService {
         if ("普通房间".equals(expectedRoomType) && !roomSupports(row, false)) {
             errors.add("信息点所在房间必须是普通房间：" + roomName);
         }
-        return new LocationRef(number(row.get("floor_id")), number(row.get("room_id")));
+        return new LocationRef(number(row.get("building_id")), number(row.get("floor_id")), number(row.get("room_id")));
     }
 
     private Integer parseFloorNo(String value, List<String> errors) {
@@ -581,7 +690,7 @@ public class TemplateExcelImportService {
     private DeviceRef resolveDevice(Long roomId, String deviceIdentifier, String expectedType, String role, List<String> errors) {
         List<Map<String, Object>> rows = jdbcTemplate.queryForList(
             """
-                select d.id as device_id, d.rack_id, d.device_type
+                select d.id as device_id, d.rack_id, d.device_type, d.status, d.profile_status, r.status as rack_status
                 from devices d
                 join racks r on r.id = d.rack_id
                 where r.room_id = ?
@@ -599,6 +708,15 @@ public class TemplateExcelImportService {
         if (!deviceTypeMatches(String.valueOf(row.get("device_type")), expectedType)) {
             errors.add(role + "类型不匹配：" + deviceIdentifier);
         }
+        if (!"ACTIVE".equalsIgnoreCase(String.valueOf(row.get("status")))) {
+            errors.add(role + "未启用：" + deviceIdentifier);
+        }
+        if (!"READY".equalsIgnoreCase(String.valueOf(row.get("profile_status")))) {
+            errors.add(role + "资料未完善：" + deviceIdentifier);
+        }
+        if (!"ACTIVE".equalsIgnoreCase(String.valueOf(row.get("rack_status")))) {
+            errors.add(role + "所在机柜未启用：" + deviceIdentifier);
+        }
         return new DeviceRef(number(row.get("device_id")), number(row.get("rack_id")));
     }
 
@@ -612,7 +730,7 @@ public class TemplateExcelImportService {
     ) {
         List<Map<String, Object>> rows = jdbcTemplate.queryForList(
             """
-                select id, port_id, port_name
+                select id, port_id, port_name, port_type, status
                 from ports
                 where device_id = ?
                   and port_id = ?
@@ -628,6 +746,16 @@ public class TemplateExcelImportService {
         String actualPortName = String.valueOf(rows.get(0).get("port_name"));
         if (verifyPortName && !actualPortName.equals(portName == null ? "" : portName.trim())) {
             errors.add(role + "ID与端口名不一致：" + businessPortId + " 应为 " + actualPortName);
+            return null;
+        }
+        String portType = exportText(rows.get(0).get("port_type")).trim();
+        if (StringUtils.hasText(portType) && !portType.toUpperCase(Locale.ROOT).contains("RJ45") && !portType.toUpperCase(Locale.ROOT).contains("GE")) {
+            errors.add(role + "只支持 RJ45 端口：" + businessPortId);
+            return null;
+        }
+        String status = exportText(rows.get(0).get("status")).trim();
+        if ("INACTIVE".equalsIgnoreCase(status) || "DISABLED".equalsIgnoreCase(status)) {
+            errors.add(role + "未启用：" + businessPortId);
             return null;
         }
         return new PortRef(number(rows.get(0).get("id")), businessPortId, actualPortName);
@@ -648,7 +776,7 @@ public class TemplateExcelImportService {
 
     private InfoPointRef resolveInfoPoint(LocationRef location, String code, List<String> errors) {
         List<Map<String, Object>> rows = jdbcTemplate.queryForList(
-            "select id from info_points where floor_id = ? and room_id = ? and code = ? order by id limit 1",
+            "select id, status from info_points where floor_id = ? and room_id = ? and code = ? order by id limit 1",
             location.floorId(),
             location.roomId(),
             code
@@ -657,58 +785,11 @@ public class TemplateExcelImportService {
             errors.add("信息点不存在，请先导入信息点：" + code);
             return null;
         }
+        if (!"ACTIVE".equalsIgnoreCase(String.valueOf(rows.get(0).get("status")))) {
+            errors.add("信息点未启用：" + code);
+            return null;
+        }
         return new InfoPointRef(number(rows.get(0).get("id")));
-    }
-
-    private void deleteStaticLinksForEndpoints(Long switchPortId, Long panelPortId, Long infoPointId) {
-        jdbcTemplate.update(
-            """
-                delete from static_links
-                where id in (
-                    select static_link_id
-                    from static_link_nodes
-                    where (node_type in ('SWITCH_PORT', 'PATCH_PANEL_PORT', 'IDF_PATCH_PORT', 'SWITCH_PATCH_PORT') and ref_id in (?, ?))
-                       or (node_type = 'INFO_POINT' and ref_id = ?)
-                )
-                """,
-            switchPortId,
-            panelPortId,
-            infoPointId
-        );
-    }
-
-    private boolean endpointOccupied(Long rackId, Long switchPortId, Long panelPortId, Long infoPointId) {
-        Integer planned = jdbcTemplate.queryForObject(
-            """
-                select count(*)
-                from planned_port_links
-                where rack_id = ? and status = 'ACTIVE'
-                  and (port_a_id in (?, ?) or port_b_id in (?, ?))
-                """,
-            Integer.class,
-            rackId,
-            switchPortId,
-            panelPortId,
-            switchPortId,
-            panelPortId
-        );
-        Integer staticLinks = jdbcTemplate.queryForObject(
-            """
-                select count(*)
-                from static_link_nodes node
-                join static_links static_link on static_link.id = node.static_link_id
-                where static_link.status = 'ACTIVE'
-                  and (
-                    (node.node_type in ('SWITCH_PORT', 'PATCH_PANEL_PORT', 'IDF_PATCH_PORT', 'SWITCH_PATCH_PORT') and node.ref_id in (?, ?))
-                    or (node.node_type = 'INFO_POINT' and node.ref_id = ?)
-                  )
-                """,
-            Integer.class,
-            switchPortId,
-            panelPortId,
-            infoPointId
-        );
-        return (planned != null && planned > 0) || (staticLinks != null && staticLinks > 0);
     }
 
     private Long createStaticNode(Long linkId, int order, String type, Long refId, String label) {
@@ -864,7 +945,7 @@ public class TemplateExcelImportService {
     private record ExcelRow(int rowIndex, Map<String, String> data) {
     }
 
-    private record LocationRef(Long floorId, Long roomId) {
+    private record LocationRef(Long buildingId, Long floorId, Long roomId) {
     }
 
     private record DeviceRef(Long deviceId, Long rackId) {

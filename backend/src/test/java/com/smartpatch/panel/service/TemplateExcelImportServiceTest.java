@@ -2,23 +2,91 @@ package com.smartpatch.panel.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.contains;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.smartpatch.panel.rack.PortTopologyService;
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import org.apache.poi.ss.usermodel.DataFormatter;
 import org.apache.poi.ss.usermodel.Workbook;
 import org.apache.poi.hssf.usermodel.HSSFWorkbook;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.web.server.ResponseStatusException;
 
 class TemplateExcelImportServiceTest {
+
+    @Test
+    void exportsInfoPointsWithConfirmedHeadersAndPassesImportValidation() throws Exception {
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+        when(jdbcTemplate.queryForList(anyString())).thenReturn(List.of(
+            exportRecord("一号楼", "一层", 1, "办公室", "102", "NORMAL", "TD1", "DataHost", "DATA", "NORMAL"),
+            exportRecord("一号楼", "一层", 1, "弱电间", "101", "WIRING", "TD2", "VoiceHost", "VOICE", "IMPORTANT")
+        ));
+        when(jdbcTemplate.queryForList(anyString(), any(Object[].class))).thenReturn(
+            List.of(Map.of("floor_id", 1L, "room_id", 2L, "normal_room", true, "wiring_room", false)),
+            List.of(Map.of("floor_id", 1L, "room_id", 3L, "normal_room", false, "wiring_room", true))
+        );
+        TemplateExcelImportService service = new TemplateExcelImportService(jdbcTemplate);
+
+        byte[] exported = service.exportInfoPoints();
+
+        try (Workbook workbook = new XSSFWorkbook(new ByteArrayInputStream(exported))) {
+            var sheet = workbook.getSheet("信息点");
+            assertEquals(2, sheet.getLastRowNum());
+            assertEquals(TemplateExcelImportService.INFO_POINT_HEADERS, rowValues(sheet.getRow(0)));
+            assertEquals("普通房间", sheet.getRow(1).getCell(5).getStringCellValue());
+            assertEquals("Data", sheet.getRow(1).getCell(13).getStringCellValue());
+            assertEquals("Common", sheet.getRow(1).getCell(14).getStringCellValue());
+            assertEquals("配线间", sheet.getRow(2).getCell(5).getStringCellValue());
+            assertEquals("Voice", sheet.getRow(2).getCell(13).getStringCellValue());
+            assertEquals("Important", sheet.getRow(2).getCell(14).getStringCellValue());
+        }
+
+        Map<String, Object> preview = service.validateInfoPoints(new MockMultipartFile(
+            "file",
+            "info-points-export.xlsx",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            exported
+        ));
+        assertEquals(2, preview.get("total"));
+        assertEquals(2, preview.get("validCount"));
+        assertEquals(0, preview.get("invalidCount"));
+    }
+
+    @Test
+    void exportsHeadersWhenThereAreNoInfoPoints() throws Exception {
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+        when(jdbcTemplate.queryForList(anyString())).thenReturn(List.of());
+        TemplateExcelImportService service = new TemplateExcelImportService(jdbcTemplate);
+
+        byte[] template = service.infoPointTemplate();
+        byte[] exported = service.exportInfoPoints();
+
+        try (
+            Workbook templateWorkbook = new XSSFWorkbook(new ByteArrayInputStream(template));
+            Workbook exportWorkbook = new XSSFWorkbook(new ByteArrayInputStream(exported))
+        ) {
+            var templateSheet = templateWorkbook.getSheet("信息点");
+            var exportSheet = exportWorkbook.getSheet("信息点");
+            assertEquals(0, exportSheet.getLastRowNum());
+            assertEquals(rowValues(templateSheet.getRow(0)), rowValues(exportSheet.getRow(0)));
+            assertEquals(TemplateExcelImportService.INFO_POINT_HEADERS, rowValues(exportSheet.getRow(0)));
+        }
+    }
 
     @Test
     void validateInfoPointsUsesStrictTemplateRulesAndKeepsPhoneAsText() throws Exception {
@@ -70,6 +138,93 @@ class TemplateExcelImportServiceTest {
         List<String> errors = (List<String>) rows.get(0).get("errors");
         assertTrue(errors.contains("交换机房间类型必须为配线间"));
         assertTrue(errors.contains("配线架端口不能为空"));
+    }
+
+    @Test
+    void staticLinkTemplateAndImportUseExactlyTheSameEighteenHeaders() throws Exception {
+        TemplateExcelImportService service = new TemplateExcelImportService(mock(JdbcTemplate.class));
+
+        try (Workbook workbook = new XSSFWorkbook(new ByteArrayInputStream(service.staticLinkTemplate()))) {
+            var header = workbook.getSheet("静态链路信息").getRow(0);
+            assertEquals(18, header.getLastCellNum());
+            assertEquals(TemplateExcelImportService.STATIC_LINK_HEADERS, rowValues(header, 18));
+        }
+
+        List<String> headersWithExtraColumn = new ArrayList<>(TemplateExcelImportService.STATIC_LINK_HEADERS);
+        headersWithExtraColumn.add("额外字段");
+        assertThrows(ResponseStatusException.class, () ->
+            service.validateStaticLinks(workbook("静态链路信息", headersWithExtraColumn, List.of()))
+        );
+    }
+
+    @Test
+    void staticLinkImportRequiresEveryTemplateField() throws Exception {
+        TemplateExcelImportService service = new TemplateExcelImportService(mock(JdbcTemplate.class));
+        List<String> complete = List.of(
+            "一号楼", "一层", "弱电间", "配线间", "SW-01", "1", "GE1",
+            "一号楼", "一层", "弱电间", "配线间", "PP-01", "1",
+            "一号楼", "一层", "办公室", "普通房间", "IP-001"
+        );
+        List<List<String>> rows = new ArrayList<>();
+        for (int missing = 0; missing < complete.size(); missing++) {
+            List<String> row = new ArrayList<>(complete);
+            row.set(missing, "");
+            rows.add(row);
+        }
+
+        Map<String, Object> result = service.validateStaticLinks(workbook(
+            "静态链路信息",
+            TemplateExcelImportService.STATIC_LINK_HEADERS,
+            rows
+        ));
+
+        assertEquals(18, result.get("total"));
+        assertEquals(0, result.get("validCount"));
+        assertEquals(18, result.get("invalidCount"));
+    }
+
+    @Test
+    void validStaticImportCreatesItsPlannedLinkThroughTopologyService() throws Exception {
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+        PortTopologyService topologyService = mock(PortTopologyService.class);
+        when(jdbcTemplate.queryForList(contains("where b.name = ?"), any(Object[].class))).thenReturn(
+            List.of(location(1L, 10L, true)),
+            List.of(location(1L, 10L, true)),
+            List.of(location(1L, 20L, false))
+        );
+        when(jdbcTemplate.queryForList(contains("from devices d"), any(Object[].class))).thenReturn(
+            List.of(device(101L, 7L, "SWITCH")),
+            List.of(device(202L, 7L, "ELECTRONIC_PATCH_PANEL"))
+        );
+        when(jdbcTemplate.queryForList(contains("from ports"), any(Object[].class))).thenReturn(
+            List.of(port(11L, 1, "GE1")),
+            List.of(port(22L, 1, "P1"))
+        );
+        when(jdbcTemplate.queryForList(contains("from info_points"), any(Object[].class))).thenReturn(
+            List.of(Map.of("id", 33L, "status", "ACTIVE"))
+        );
+        when(jdbcTemplate.queryForObject(contains("insert into static_links"), eq(Long.class), any(Object[].class))).thenReturn(44L);
+        when(jdbcTemplate.queryForObject(contains("insert into static_link_nodes"), eq(Long.class), any(Object[].class))).thenReturn(51L, 52L, 53L);
+        when(topologyService.createStaticPlannedLink(7L, 11L, 22L, 33L, 44L, "IP-001 配线链路"))
+            .thenReturn(Map.of("id", 55L));
+        TemplateExcelImportService service = new TemplateExcelImportService(jdbcTemplate, topologyService);
+
+        Map<String, Object> preview = service.validateStaticLinks(workbook(
+            "静态链路信息",
+            TemplateExcelImportService.STATIC_LINK_HEADERS,
+            List.of(List.of(
+                "一号楼", "一层", "弱电间", "配线间", "SW-01", "1", "GE1",
+                "一号楼", "一层", "弱电间", "配线间", "PP-01", "1",
+                "一号楼", "一层", "办公室", "普通房间", "IP-001"
+            ))
+        ));
+        Map<String, Object> committed = service.commitStaticLinks(Map.of("importId", preview.get("importId"), "onlyValid", true));
+
+        assertEquals(1, preview.get("validCount"));
+        assertEquals(1, committed.get("imported"));
+        assertEquals(0, committed.get("failed"));
+        verify(topologyService).validatePlannedLink(7L, 11L, 22L, 33L);
+        verify(topologyService).createStaticPlannedLink(7L, 11L, 22L, 33L, 44L, "IP-001 配线链路");
     }
 
     @Test
@@ -135,5 +290,81 @@ class TemplateExcelImportServiceTest {
             workbook.write(output);
             return new MockMultipartFile("file", "template.xls", "application/vnd.ms-excel", output.toByteArray());
         }
+    }
+
+    private Map<String, Object> exportRecord(
+        String buildingName,
+        String floorName,
+        int floorNo,
+        String roomName,
+        String roomCode,
+        String roomType,
+        String infoPointCode,
+        String hostName,
+        String serviceType,
+        String importanceLevel
+    ) {
+        return Map.ofEntries(
+            Map.entry("building_name", buildingName),
+            Map.entry("floor_name", floorName),
+            Map.entry("floor_no", floorNo),
+            Map.entry("room_name", roomName),
+            Map.entry("room_code", roomCode),
+            Map.entry("room_type", roomType),
+            Map.entry("info_point_code", infoPointCode),
+            Map.entry("ip_address", "172.19.21.19"),
+            Map.entry("mac_address", "d0:11:e5:82:37:99"),
+            Map.entry("host_name", hostName),
+            Map.entry("department", "开发部"),
+            Map.entry("person_name", "张三"),
+            Map.entry("phone", "021-82738123"),
+            Map.entry("service_type", serviceType),
+            Map.entry("importance_level", importanceLevel)
+        );
+    }
+
+    private List<String> rowValues(org.apache.poi.ss.usermodel.Row row) {
+        return rowValues(row, TemplateExcelImportService.INFO_POINT_HEADERS.size());
+    }
+
+    private List<String> rowValues(org.apache.poi.ss.usermodel.Row row, int size) {
+        DataFormatter formatter = new DataFormatter();
+        List<String> values = new ArrayList<>();
+        for (int index = 0; index < size; index++) {
+            values.add(formatter.formatCellValue(row.getCell(index)));
+        }
+        return values;
+    }
+
+    private Map<String, Object> location(long buildingId, long roomId, boolean wiringRoom) {
+        return Map.of(
+            "building_id", buildingId,
+            "floor_id", 2L,
+            "room_id", roomId,
+            "room_type", wiringRoom ? "WIRING" : "NORMAL",
+            "normal_room", !wiringRoom,
+            "wiring_room", wiringRoom
+        );
+    }
+
+    private Map<String, Object> device(long deviceId, long rackId, String deviceType) {
+        return Map.of(
+            "device_id", deviceId,
+            "rack_id", rackId,
+            "device_type", deviceType,
+            "status", "ACTIVE",
+            "profile_status", "READY",
+            "rack_status", "ACTIVE"
+        );
+    }
+
+    private Map<String, Object> port(long id, int portId, String portName) {
+        return Map.of(
+            "id", id,
+            "port_id", portId,
+            "port_name", portName,
+            "port_type", "RJ45",
+            "status", "FREE"
+        );
     }
 }

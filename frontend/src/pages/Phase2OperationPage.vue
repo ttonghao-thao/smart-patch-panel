@@ -11,7 +11,6 @@ const moduleForm = reactive({ module: 'info-points' });
 const importing = ref(false);
 const modules = [
   { label: '信息点', value: 'info-points', importable: true },
-  { label: '静态链接', value: 'static-links', importable: true },
   { label: '设备信息', value: 'devices', importable: true },
   { label: 'NMS 端口关联', value: 'nms-port-relations', importable: true },
   { label: '告警报表', value: 'alerts', importable: false },

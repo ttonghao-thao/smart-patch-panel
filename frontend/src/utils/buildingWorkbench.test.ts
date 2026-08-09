@@ -85,4 +85,13 @@ describe('building management workbench', () => {
     expect(infoPointManageSource).toContain('label="位置信息"');
     expect(infoPointManageSource).toContain('prop="hostName" label="主机名称"');
   });
+
+  it('keeps information-point template import and export on the same workbook format', () => {
+    expect(infoPointManageSource).toContain('@click="downloadTemplate">模板</el-button>');
+    expect(infoPointManageSource).toContain('>导入</el-button>');
+    expect(infoPointManageSource).toContain('@click="exportPoints">导出</el-button>');
+    expect(infoPointManageSource).toContain("'/information-points/import/template', 'info-points-template.xlsx'");
+    expect(infoPointManageSource).toContain("'/exports/info-points', 'info-points-export.xlsx'");
+    expect(infoPointManageSource).not.toContain('info-points-export.csv');
+  });
 });
