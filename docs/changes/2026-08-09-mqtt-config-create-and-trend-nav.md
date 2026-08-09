@@ -35,6 +35,12 @@
 - 「同时只能启用一条运行配置」继续由数据库部分唯一索引 `uk_mqtt_client_configs_single_active`（V37，仅约束 `enabled = true`）与应用层 `deactivateOtherConfigs` 双重保障，行为不变。
 - 前端通用 CRUD 组件新增字段级 `readonlyOnEdit`（新增可编辑、编辑只读）能力；MQTT 客户端 ID 字段由 `readonly: true` 改为 `readonlyOnEdit: true`，新增表单默认「是否启用」关闭。
 
+### 第二个 400 根因修复（client_id 放行后暴露）
+
+- 上一步把 client_id 唯一校验放行后，新增请求第一次走到 INSERT，立即撞上 V25 的部分唯一索引 `uk_mqtt_client_configs_single_default on (customer_type) where customer_type = 0`（全局只允许一条 `customer_type=0` 的“环境默认配置”）。根因是 `create()` 的 INSERT 硬编码 `customer_type = 0`，而启动时 `synchronizeEnvironmentConfig()` 同步出的默认配置已占用 `customer_type=0`。`integrityConflict()` 当时只识别 `single_active/client_id/customer_id`，不识别 `single_default`，于是落到通用 400「MQTT 客户端配置不满足约束」。
+- 修复：`create()` 的 INSERT 把 `customer_type` 由 `0` 改为 `1`（手动新增即用户配置，环境默认才用 0）；`integrityConflict()` 新增 `single_default` 分支，映射为 409「环境默认配置已存在，不能重复创建默认类型配置」。
+- `customer_id` 唯一约束保持不变：不同租户 ID 唯一，新增时沿用既有租户 ID 会撞 409「租户 ID 已存在」，留空（不绑定租户）则可新增。
+
 ## 影响范围
 
 - 前端：`OpsMonitorPage.vue`、`components/CrudPage.vue`、`types/resource.ts`、`pages/resourceConfigs/phase2.ts`、`utils/deviceCatalog.test.ts`。
@@ -43,6 +49,6 @@
 
 ## 验证
 
-- 后端 `mvn test`：277 项通过，其中 `SystemMqttConfigControllerTest` 8 项（新增/重写 3 条覆盖请求 client_id、回退环境变量、默认不启用；原冲突用例改为按请求值校验冲突）。
+- 后端 `mvn test`：278 项通过，其中 `SystemMqttConfigControllerTest` 9 项（新增/重写覆盖：请求 client_id 冲突 409、回退环境变量、INSERT 写入 `customer_type=1` 且默认不启用、`single_default` 约束映射为清晰 409）。
 - 前端 `npm test`：95 项通过；`npx vue-tsc --noEmit`、`npm run build` 通过（仅保留现有大包体积告警）。
-- `git diff --check` 通过；未新增 Flyway migration（不涉及 DB 结构变更，客户端 ID 唯一索引本就存在）。
+- `git diff --check` 通过；未新增 Flyway migration（不涉及 DB 结构变更，`customer_type` 唯一索引与客户端 ID 唯一索引本就存在）。

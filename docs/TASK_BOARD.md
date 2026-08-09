@@ -2,6 +2,7 @@
 
 ## Done
 
+- 2026-08-09: 【系统配置】修复新增 MQTT 配置第二个 400：client_id 放行后 INSERT 撞上 V25 的部分唯一索引 `uk_mqtt_client_configs_single_default`（全局只允许一条 `customer_type=0` 的环境默认配置）；`create()` 的 INSERT 把硬编码的 `customer_type` 由 0 改为 1（手动新增即用户配置），并给 `integrityConflict()` 补 `single_default` 分支映射为清晰 409。`customer_id` 唯一约束保持不变（沿用既有租户 ID 撞 409，留空可新增）。
 - 2026-08-09: 【系统配置】修复新增 MQTT 客户端配置 409：`create()` 改为采纳请求 `client_id`（为空回退环境变量）并按请求值唯一校验，使不同 Broker/租户可录入独立客户端 ID；新增默认不启用（`defaults` 的 `enabled` 由 true 改 false），「同时只能启用一条」继续由 V37 部分唯一索引与应用层停用逻辑保障。通用 CRUD 组件新增 `readonlyOnEdit`（新增可编辑、编辑只读），MQTT 客户端 ID 字段改用该选项。
 - 2026-08-09: 【DTU监控大屏】指标趋势前后滚动按钮去掉「后退」「前进」正文文字，只保留箭头图标（带 `title`/`aria-label`）；窗口标签与「回到最新」按钮保留。
 - 2026-08-09: 【DTU监控大屏】修复“最后心跳”时区显示：心跳时间原样显示后端 UTC ISO 字符串（带 `Z`），与系统时间相差 8 小时；新增 `formatDateTime` 将 ISO 时间按浏览器本地时区格式化为 `YYYY-MM-DD HH:mm:ss`。
@@ -92,6 +93,7 @@
 
 ## Verified
 
+- MQTT 新增第二个 400 修复（customer_type）：`mvn -Dtest=SystemMqttConfigControllerTest test`（9 项通过，新增/重写覆盖 INSERT 写 `customer_type=1`、`single_default` 约束映射为清晰 409）；`mvn test`（278 项通过）；`git diff --check` 通过，无新 Flyway migration。macOS 无 `pwsh`，仓库治理脚本待 GitHub CI 执行。
 - MQTT 配置新增修复与趋势导航去文字：`mvn -Dtest=SystemMqttConfigControllerTest test`（8 项通过，覆盖请求 client_id 优先、回退环境变量、新增默认不启用、冲突 409、角色校验）；`mvn test`（277 项通过）；`npm test -- --run`（12 个测试文件、95 项通过，更新 `deviceCatalog.test.ts` 断言 `readonlyOnEdit` 与 `isFieldDisabled`）；`vue-tsc --noEmit`、`npm run build` 通过，保留现有 Rollup PURE 注释和大包体积警告；`git diff --check` 通过，无新 Flyway migration。macOS 无 `pwsh`，仓库治理脚本待 GitHub CI 执行。
 - DTU 监控心跳时区修复：`npm test -- --run`（12 个测试文件、95 项通过，新增 `formatDateTime` 3 项覆盖空值、本地时区格式化与不再带 `Z`）；`vue-tsc --noEmit`、`npm run build` 通过，保留现有 Rollup PURE 注释和大包体积警告；`git diff --check` 通过。macOS 无 `pwsh`，仓库治理脚本待 GitHub CI 执行。
 - DTU 监控趋势导航与 7.4 心跳更新：`mvn -Dtest=MqttMessageProcessorTest,OpsMonitorControllerTest test`（30 项通过，覆盖真实离线状态刷新心跳、trend `end` 参数 1h/24h/7d 三档与左边界、LWT 不刷新）；`mvn test`（275 项通过）；`npm test -- --run`（12 个测试文件、92 项通过，新增趋势导航工具函数 6 项覆盖步进、对齐、7 天夹紧、回到最新与窗口标签）；`vue-tsc --noEmit`、`npm run build` 通过，保留现有 Rollup PURE 注释和大包体积警告；`git diff --check` 通过，无新 Flyway migration。macOS 无 `pwsh`，仓库治理脚本待 GitHub CI 执行。

@@ -85,7 +85,7 @@ class SystemMqttConfigControllerTest {
     }
 
     @Test
-    void createPersistsRequestedClientIdAndDefaultsDisabled() {
+    void createInsertsUserCustomerTypeWithRequestedClientIdAndDisabled() {
         JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
         MqttProperties properties = properties();
         MqttClientConfigService configService = mock(MqttClientConfigService.class);
@@ -118,12 +118,53 @@ class SystemMqttConfigControllerTest {
             )
         );
 
-        // 校验 INSERT 参数包含请求 client_id，且默认不启用（enabled=false → status=INACTIVE）
-        ArgumentCaptor<Object[]> insertArgs = ArgumentCaptor.forClass(Object[].class);
-        verify(jdbcTemplate).queryForObject(ArgumentMatchers.contains("insert into mqtt_client_configs"), eq(Long.class), insertArgs.capture());
-        assertThat(insertArgs.getValue()).contains("custom-client-002", false, "INACTIVE");
+        // 手动新增必须写入 customer_type=1（用户配置），不得为 0（环境默认，唯一）
+        ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<Object[]> argsCaptor = ArgumentCaptor.forClass(Object[].class);
+        verify(jdbcTemplate, org.mockito.Mockito.atLeastOnce()).queryForObject(sqlCaptor.capture(), eq(Long.class), argsCaptor.capture());
+        assertThat(sqlCaptor.getAllValues())
+            .anyMatch(sql -> sql.contains("insert into mqtt_client_configs") && sql.contains(", 1, ?, 60,"));
+        assertThat(sqlCaptor.getAllValues()).allMatch(sql -> !sql.contains(", 0, ?, 60,"));
+        // INSERT 参数包含请求 client_id，且默认不启用（enabled=false → status=INACTIVE）
+        assertThat(argsCaptor.getAllValues())
+            .anyMatch(args -> java.util.Arrays.asList(args).containsAll(java.util.Arrays.asList("custom-client-002", false, "INACTIVE")));
         // 新增默认不启用，不会触发停用其他配置
         verify(configService, never()).deactivateOtherConfigs(any());
+    }
+
+    @Test
+    void createMapsSingleDefaultConflictToClearMessage() {
+        // 即便主路径已写 customer_type=1，仍把 single_default 约束冲突映射为清晰 409，避免落到通用 400
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+        MqttProperties properties = properties();
+        SystemMqttConfigController controller = controller(jdbcTemplate, properties);
+        when(jdbcTemplate.queryForObject(
+            eq("select count(*) from mqtt_client_configs where lower(client_id) = lower(?)"),
+            eq(Long.class),
+            eq("custom-client-003")
+        )).thenReturn(0L);
+        org.mockito.Mockito.doThrow(new org.springframework.dao.DataIntegrityViolationException(
+            "duplicate key value violates unique constraint \"uk_mqtt_client_configs_single_default\""
+        )).when(jdbcTemplate).queryForObject(
+            ArgumentMatchers.contains("insert into mqtt_client_configs"),
+            eq(Long.class),
+            any(Object[].class)
+        );
+
+        ResponseStatusException exception = assertThrows(ResponseStatusException.class, () -> controller.create(
+            new SystemMqttConfigController.MqttConfigRequest(
+                "custom-client-003",
+                "tcp://other:1883",
+                "mqtt-user",
+                "mqtt-password",
+                "线架系统",
+                null,
+                null
+            )
+        ));
+
+        assertThat(exception.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(exception.getReason()).isEqualTo("环境默认配置已存在，不能重复创建默认类型配置");
     }
 
     @Test

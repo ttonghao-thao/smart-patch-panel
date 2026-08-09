@@ -107,7 +107,7 @@ public class SystemMqttConfigController {
                     insert into mqtt_client_configs(
                         config_name, broker_uri, client_id, username, password, root_topic, customer_id,
                         customer_type, qos, keep_alive_seconds, clean_session, tls_enabled, enabled, status, remark
-                    ) values (?, ?, ?, ?, ?, ?, ?, 0, ?, 60, true, false, ?, ?, ?)
+                    ) values (?, ?, ?, ?, ?, ?, ?, 1, ?, 60, true, false, ?, ?, ?)
                     returning id
                     """,
                 Long.class,
@@ -121,7 +121,7 @@ public class SystemMqttConfigController {
                 properties.getQos(),
                 values.enabled(),
                 values.enabled() ? "ACTIVE" : "INACTIVE",
-                "通过系统配置页面维护；客户端 ID 来自环境变量且不可修改"
+                "通过系统配置页面维护；手动新增的用户配置（customer_type=1）"
             );
             Map<String, Object> created = requireConfig(id);
             eventPublisher.publishEvent(new MqttConfigChangedEvent(id, "CREATE"));
@@ -309,6 +309,9 @@ public class SystemMqttConfigController {
         String message = String.valueOf(ex.getMostSpecificCause().getMessage()).toLowerCase(Locale.ROOT);
         if (message.contains("single_active")) {
             return new ResponseStatusException(HttpStatus.CONFLICT, "同时只能启用一条 MQTT 客户端配置", ex);
+        }
+        if (message.contains("single_default")) {
+            return new ResponseStatusException(HttpStatus.CONFLICT, "环境默认配置已存在，不能重复创建默认类型配置", ex);
         }
         if (message.contains("client_id")) {
             return new ResponseStatusException(HttpStatus.CONFLICT, "客户端 ID 已存在", ex);
