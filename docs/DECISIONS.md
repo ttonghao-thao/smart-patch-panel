@@ -38,3 +38,4 @@
 - 机柜规划链路只允许“交换机端口 → 配线架端口 → 一个信息点”，不允许 DTU 参与。手工创建和静态模板导入写入同一规划链路读模型并标记来源；静态模板的楼栋名称、楼层名称、房间名称、房间类型按三段现场位置严格匹配。详见 ADR-009。
 - 系统不配置默认 DTU、配线架、交换机、机柜、上架设备或信息点，也不在巡检等业务页面预填默认机柜编号；这些业务台账允许为空，必须由用户操作或真实 MQTT REGISTER 按现场资源创建。历史 `RACK-001 / 核心机柜`、核心交换机、`IP-001`、`DTU-001 / 默认 DTU 控制器` 及其内置关联示例数据分别由 V39、V41、V43 定向清理；设备型号模板属于主数据，不属于默认设备资产。
 - MQTT 客户端配置模型：客户端 ID（client_id）在本系统全局唯一，恒取自环境变量 `APP_MQTT_CLIENT_ID`，页面新增与编辑均只读；同一 client_id 可配置多个 Broker URI，唯一性由 `(lower(client_id), broker_uri)` 联合保证（V44），不再要求 client_id 或 customer_id 全局唯一。每个 Broker 一组用户/密码/根Topic/租户ID，client_id、broker_uri、root_topic 必填，其余可空；同时只能启用一条运行配置（V37 `uk_mqtt_client_configs_single_active`），手动新增写入 `customer_type=1`，环境默认配置（`customer_type=0`）唯一由启动同步保留。
+- 项目交付目标已确定为全新零数据环境：Flyway 运行目录只使用 `backend/src/main/resources/db/final-schema/` 的单一最终 V1 基线，不再按 V1～V44 演进创建表，也不执行旧库数据迁移。基线不得写入客户、楼宇、机柜、DTU、信息点或链路等业务资产；仅保留运行必需的技术参考数据和设备型号模板。V1 发布后结构变化只可在该目录追加新版本；旧 `db/migration/` 仅作历史参考。详见 ADR-011。

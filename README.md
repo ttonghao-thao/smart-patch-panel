@@ -741,15 +741,17 @@ npm run dev
 
 前端开发服务默认地址为 http://localhost:5173，并通过 Vite proxy 转发 `/api`、`/uploads` 和 `/ws` 到后端 `8080`。
 
-## 数据库迁移
+## 数据库初始化与后续迁移
 
-Flyway 迁移脚本位于：
+全新零数据环境由 Flyway 执行一次最终基线：
 
 ```text
-backend/src/main/resources/db/migration/
+backend/src/main/resources/db/final-schema/V1__final_schema.sql
 ```
 
-后端启动时自动执行 `V*.sql` 迁移并创建基础示例数据。
+启动配置只扫描 `classpath:db/final-schema`，不会执行 `db/migration/` 中的 V1～V44 历史演进文件。基线直接创建当前全部表、索引、触发器和视图；仅写入系统运行必需的邮件默认配置、角色权限和设备型号模板，不创建客户、楼宇、机柜、DTU、信息点、链路等业务资产。初始管理员由 `APP_BOOTSTRAP_ADMIN_PASSWORD` 启动创建，默认 MQTT 配置由 `APP_MQTT_*` 启动同步。
+
+该交付不提供旧数据库升级或数据迁移能力。数据库已包含业务数据时不得直接指向此版本启动；应使用新建的空 PostgreSQL 数据库。完成首次发布后，任何结构变化只可在 `db/final-schema/` 追加新的递增 Flyway 脚本（V2、V3……），不得修改已发布的 V1。`db/migration/` 仅保留为历史实现参考，不参与运行。
 
 ## 验收建议
 

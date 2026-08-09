@@ -1,0 +1,52 @@
+package com.smartpatch.panel.config;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.nio.charset.StandardCharsets;
+import org.junit.jupiter.api.Test;
+
+class FinalSchemaBaselineTest {
+
+    @Test
+    void freshInstallUsesOneFinalSchemaWithoutBusinessSeedData() throws Exception {
+        String sql = readResource("/db/final-schema/V1__final_schema.sql").toLowerCase();
+        String application = readResource("/application.yml");
+
+        assertThat(application).contains(
+            "locations: classpath:db/final-schema",
+            "baseline-on-migrate: false"
+        );
+        assertThat(sql).contains(
+            "create table app_user",
+            "create table mqtt_client_configs",
+            "create table mqtt_inbound_inbox",
+            "create table nms_port_relations",
+            "create table nms_role_permissions",
+            "create table nms_user_modes",
+            "create or replace view nms_relation_status_view",
+            "create trigger trg_validate_rack_wiring_room",
+            "uk_mqtt_client_configs_client_id_broker",
+            "uk_devices_mqtt_identity",
+            "trg_planned_port_endpoint_unique"
+        );
+        assertThat(sql).doesNotContain(
+            "alter table",
+            "drop table",
+            "rack-001",
+            "ip-001",
+            "dtu-001",
+            "cust_001"
+        );
+        assertThat(sql.lines())
+            .noneMatch(line -> line.trim().startsWith("update "))
+            .noneMatch(line -> line.trim().startsWith("delete "));
+        assertThat(sql).contains("insert into notification_configs", "insert into device_models");
+    }
+
+    private String readResource(String path) throws Exception {
+        try (var input = getClass().getResourceAsStream(path)) {
+            assertThat(input).as("resource %s", path).isNotNull();
+            return new String(input.readAllBytes(), StandardCharsets.UTF_8);
+        }
+    }
+}

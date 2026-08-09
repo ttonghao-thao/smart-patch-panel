@@ -36,7 +36,7 @@ Git 不会同步：
 - `data/`、`uploads/`、`logs/`、本地 PostgreSQL/Redis/MinIO/MQTT 数据。
 - 浏览器登录状态和本地运行中的服务状态。
 
-因此，新的业务约束不能只留在 Codex 对话里；数据库结构变化必须有 Flyway migration；新环境变量必须同步更新 `.env.example` 和 README；本地测试数据如需共享，应使用迁移、种子脚本或脱敏样例。
+因此，新的业务约束不能只留在 Codex 对话里；数据库结构变化必须通过运行中的 Flyway 基线/迁移脚本交付；新环境变量必须同步更新 `.env.example` 和 README；本地测试数据如需共享，应使用迁移、种子脚本或脱敏样例。
 
 ## 3. 设备切换标准流程
 
@@ -103,7 +103,7 @@ git status --short --branch
 - 可视化：ECharts、Three.js、OpenLayers。
 - 前端目录：`frontend/src/pages`、`frontend/src/components`、`frontend/src/api`、`frontend/src/router`。
 - 后端目录：`backend/src/main/java/com/smartpatch/panel/controller`、`service`、`mqtt`、`nms`、`rack`、`resource`。
-- 数据库迁移：`backend/src/main/resources/db/migration`，只能追加 migration，不能依赖手工修改数据库作为跨设备交付。
+- 数据库运行基线：`backend/src/main/resources/db/final-schema/V1__final_schema.sql`。全新零数据环境启动时只扫描该目录；首次发布后只可在该目录追加递增 Flyway migration，不能依赖手工修改数据库。`backend/src/main/resources/db/migration` 是 V1～V44 历史演进参考，不参与运行，也不能作为旧库升级方案。
 - 前端锁文件：`frontend/package-lock.json`，安装依赖优先使用 `npm ci`。
 
 ## 5. 已实现功能与模块入口
@@ -202,7 +202,7 @@ npm run build
 - `dtuFirmware.test.ts`
 - `opsMonitor.test.ts`
 
-仅修改 Markdown 文档时至少执行 `git diff --check` 并检查文档引用；修改 Docker 配置时增加 `docker compose config`；修改数据库时检查 migration 顺序并运行后端测试。
+仅修改 Markdown 文档时至少执行 `git diff --check` 并检查文档引用；修改 Docker 配置时增加 `docker compose config`；修改数据库时检查运行目录的 Flyway 版本顺序、最终基线不含历史演进语句，并运行后端测试。
 
 仓库资料、敏感文件、Flyway 版本和协议发布副本统一检查：
 

@@ -15,3 +15,5 @@ ADR（Architecture Decision Record）记录长期有效、会影响后续实现�
 - [ADR-007：Compose 服务统一运行时区但协议时间戳保持 UTC](ADR-007-compose-runtime-timezone.md)
 - [ADR-008：设备型号与上架设备实例分离并稳定绑定端口](ADR-008-device-model-rack-instance-boundary.md)
 - [ADR-009：统一设备/端口业务身份并限定机柜规划链路](ADR-009-unified-device-port-identity-and-rack-planning.md)
+- [ADR-010：MQTT 管理 DTU/配线架设备资产](ADR-010-mqtt-managed-device-assets.md)
+- [ADR-011：全新环境使用最终数据库基线](ADR-011-final-schema-baseline.md)
