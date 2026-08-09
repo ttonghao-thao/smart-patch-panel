@@ -245,6 +245,13 @@ function selectOptions(field: CrudField) {
   return field.options || remoteOptions.value[field.prop] || [];
 }
 
+function isFieldDisabled(field: CrudField) {
+  if (field.readonly) {
+    return true;
+  }
+  return Boolean(field.readonlyOnEdit) && editingId.value !== null;
+}
+
 function optionLabel(row: EntityRow, fields?: string[]) {
   const parts = (fields?.length ? fields : ['name', 'code', 'username', 'id'])
     .map((field) => row[field])
@@ -365,11 +372,11 @@ async function loadLookupOptions() {
             v-if="field.type === 'number'"
             v-model="form[field.prop]"
             :min="field.min ?? 0"
-            :disabled="field.readonly"
+            :disabled="isFieldDisabled(field)"
             controls-position="right"
             class="full-input"
           />
-          <el-select v-else-if="field.type === 'select'" v-model="form[field.prop]" class="full-input" filterable clearable :disabled="field.readonly">
+          <el-select v-else-if="field.type === 'select'" v-model="form[field.prop]" class="full-input" filterable clearable :disabled="isFieldDisabled(field)">
             <el-option
               v-for="option in selectOptions(field)"
               :key="String(option.value)"
@@ -377,14 +384,14 @@ async function loadLookupOptions() {
               :value="option.value"
             />
           </el-select>
-          <el-switch v-else-if="field.type === 'switch'" v-model="form[field.prop]" :disabled="field.readonly" />
+          <el-switch v-else-if="field.type === 'switch'" v-model="form[field.prop]" :disabled="isFieldDisabled(field)" />
           <el-input
             v-else
             v-model="form[field.prop]"
             :type="fieldComponent(field)"
             :rows="3"
             :placeholder="field.placeholder"
-            :disabled="field.readonly"
+            :disabled="isFieldDisabled(field)"
             @focus="beginPasswordEdit(field)"
             @input="markPasswordEdited(field)"
           />

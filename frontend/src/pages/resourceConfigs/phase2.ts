@@ -168,7 +168,7 @@ export const phase2ResourceConfigs: ResourceConfigMap = {
         ] },
       ],
       fields: [
-        { prop: 'client_id', label: '客户端 ID', required: true, readonly: true },
+        { prop: 'client_id', label: '客户端 ID', required: true, readonlyOnEdit: true, placeholder: '默认填充环境变量；可为不同 Broker/租户指定独立客户端 ID，新增后不可修改' },
         { prop: 'broker_uri', label: 'Broker URI', required: true, placeholder: '例如 mqtt://broker.example:1883 或 tcp://mosquitto:1883' },
         { prop: 'username', label: '用户' },
         { prop: 'password', label: '密码', type: 'password', editMaskFrom: 'password_configured', placeholder: '已配置时显示 ********；输入新密码即可替换' },
@@ -177,7 +177,7 @@ export const phase2ResourceConfigs: ResourceConfigMap = {
         { prop: 'enabled', label: '是否启用', type: 'switch' }
       ],
       defaults: {
-        enabled: true
+        enabled: false
       },
       operationWidth: 230,
       writeRoles: ['SUPER_ADMIN', 'ADMIN']

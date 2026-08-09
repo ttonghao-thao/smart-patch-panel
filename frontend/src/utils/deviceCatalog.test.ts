@@ -97,13 +97,14 @@ describe('current system management requirements', () => {
     expect(helpDocumentSource).not.toContain('MODBUS-RTU、MQTT Topic、Payload、字段和错误码定义');
   });
 
-  it('uses env defaults and keeps the MQTT client ID readonly', () => {
+  it('lets the MQTT client ID be editable on create and readonly on edit', () => {
     expect(systemConfigSource).not.toContain('smart-patch-panel 作为 MQTT 客户端');
     expect(phase2ConfigSource).toContain("apiPath: '/system/mqtt-configs'");
     expect(phase2ConfigSource).toContain("defaultsApiPath: '/system/mqtt-configs/defaults'");
-    expect(phase2ConfigSource).toContain("prop: 'client_id', label: '客户端 ID', required: true, readonly: true");
+    expect(phase2ConfigSource).toContain("prop: 'client_id', label: '客户端 ID', required: true, readonlyOnEdit: true");
     expect(crudPageSource).toContain('props.config.defaultsApiPath');
-    expect(crudPageSource).toContain(':disabled="field.readonly"');
+    expect(crudPageSource).toContain('function isFieldDisabled(field: CrudField)');
+    expect(crudPageSource).toContain('Boolean(field.readonlyOnEdit) && editingId.value !== null');
     expect(systemConfigSource).not.toContain('APP_MQTT_* 环境变量在后端启动时同步');
     expect(systemConfigSource).not.toContain('MQTT Gateway 始终加载，同时只能启用一条运行配置');
     expect(phase2ConfigSource).toContain('同时只能启用一条运行配置，启用新配置会自动停用原配置');

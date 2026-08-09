@@ -2,9 +2,12 @@ package com.smartpatch.panel.controller;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -17,6 +20,7 @@ import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.ArgumentMatchers;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -39,7 +43,7 @@ class SystemMqttConfigControllerTest {
             .containsEntry("username", "mqtt-user")
             .containsEntry("root_topic", "线架系统")
             .containsEntry("customer_id", "CUST_TEST")
-            .containsEntry("enabled", true);
+            .containsEntry("enabled", false);
         assertThat(defaults).doesNotContainKeys("customer_type", "password");
     }
 
@@ -53,7 +57,77 @@ class SystemMqttConfigControllerTest {
     }
 
     @Test
-    void createUsesImmutableEnvironmentClientIdAndRejectsConflict() {
+    void createUsesRequestedClientIdAndRejectsConflict() {
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+        MqttProperties properties = properties();
+        SystemMqttConfigController controller = controller(jdbcTemplate, properties);
+        // 请求中的 client_id 优先于环境变量，唯一性按请求值校验
+        when(jdbcTemplate.queryForObject(
+            "select count(*) from mqtt_client_configs where lower(client_id) = lower(?)",
+            Long.class,
+            "custom-client-002"
+        )).thenReturn(1L);
+
+        ResponseStatusException exception = assertThrows(ResponseStatusException.class, () -> controller.create(
+            new SystemMqttConfigController.MqttConfigRequest(
+                "custom-client-002",
+                "tcp://other:1883",
+                "mqtt-user",
+                "mqtt-password",
+                "root",
+                "CUST_002",
+                false
+            )
+        ));
+
+        assertThat(exception.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(exception.getReason()).isEqualTo("客户端 ID 已存在");
+    }
+
+    @Test
+    void createPersistsRequestedClientIdAndDefaultsDisabled() {
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+        MqttProperties properties = properties();
+        MqttClientConfigService configService = mock(MqttClientConfigService.class);
+        SystemMqttConfigController controller = controller(jdbcTemplate, properties, configService);
+        when(jdbcTemplate.queryForObject(
+            eq("select count(*) from mqtt_client_configs where lower(client_id) = lower(?)"),
+            eq(Long.class),
+            eq("custom-client-002")
+        )).thenReturn(0L);
+        when(jdbcTemplate.queryForObject(
+            ArgumentMatchers.contains("insert into mqtt_client_configs"),
+            eq(Long.class),
+            ArgumentMatchers.<Object[]>any()
+        )).thenReturn(42L);
+        Map<String, Object> created = new java.util.LinkedHashMap<>();
+        created.put("id", 42L);
+        created.put("client_id", "custom-client-002");
+        created.put("enabled", false);
+        when(jdbcTemplate.queryForMap(anyString(), eq(42L))).thenReturn(created);
+
+        controller.create(
+            new SystemMqttConfigController.MqttConfigRequest(
+                "custom-client-002",
+                "tcp://other:1883",
+                "mqtt-user",
+                "mqtt-password",
+                "线架系统",
+                "CUST_002",
+                null
+            )
+        );
+
+        // 校验 INSERT 参数包含请求 client_id，且默认不启用（enabled=false → status=INACTIVE）
+        ArgumentCaptor<Object[]> insertArgs = ArgumentCaptor.forClass(Object[].class);
+        verify(jdbcTemplate).queryForObject(ArgumentMatchers.contains("insert into mqtt_client_configs"), eq(Long.class), insertArgs.capture());
+        assertThat(insertArgs.getValue()).contains("custom-client-002", false, "INACTIVE");
+        // 新增默认不启用，不会触发停用其他配置
+        verify(configService, never()).deactivateOtherConfigs(any());
+    }
+
+    @Test
+    void createFallsBackToEnvironmentClientIdWhenRequestBlank() {
         JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
         MqttProperties properties = properties();
         SystemMqttConfigController controller = controller(jdbcTemplate, properties);
@@ -61,22 +135,29 @@ class SystemMqttConfigControllerTest {
             "select count(*) from mqtt_client_configs where lower(client_id) = lower(?)",
             Long.class,
             "smart-patch-panel-test"
+        )).thenReturn(0L);
+        when(jdbcTemplate.queryForObject(
+            ArgumentMatchers.contains("insert into mqtt_client_configs"),
+            eq(Long.class),
+            ArgumentMatchers.<Object[]>any()
         )).thenReturn(1L);
 
-        ResponseStatusException exception = assertThrows(ResponseStatusException.class, () -> controller.create(
+        controller.create(
             new SystemMqttConfigController.MqttConfigRequest(
-                "attempted-change",
+                "  ",
                 "tcp://other:1883",
                 "mqtt-user",
                 "mqtt-password",
-                "root",
+                "线架系统",
                 "CUST_002",
-                true
+                null
             )
-        ));
+        );
 
-        assertThat(exception.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
-        assertThat(exception.getReason()).isEqualTo("客户端 ID 已存在");
+        // 请求 client_id 为空 → 回退环境变量值，INSERT 参数使用 env client_id
+        ArgumentCaptor<Object[]> insertArgs = ArgumentCaptor.forClass(Object[].class);
+        verify(jdbcTemplate).queryForObject(ArgumentMatchers.contains("insert into mqtt_client_configs"), eq(Long.class), insertArgs.capture());
+        assertThat(insertArgs.getValue()).contains("smart-patch-panel-test");
     }
 
     @Test

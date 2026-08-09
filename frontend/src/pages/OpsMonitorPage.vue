@@ -392,9 +392,9 @@ onUnmounted(() => {
           <div class="trend-header__left">
             <h3><el-icon><TrendCharts /></el-icon> 指标趋势</h3>
             <div v-if="canScrollTrend" class="trend-nav">
-              <el-button :icon="ArrowLeft" size="small" :disabled="!canStepBack" @click="trendStepBack">后退</el-button>
+              <el-button :icon="ArrowLeft" size="small" :disabled="!canStepBack" title="后退" aria-label="后退" @click="trendStepBack" />
               <span class="trend-window-label">{{ windowLabel }}</span>
-              <el-button :icon="ArrowRight" size="small" :disabled="!canStepForward" @click="trendStepForward">前进</el-button>
+              <el-button :icon="ArrowRight" size="small" :disabled="!canStepForward" title="前进" aria-label="前进" @click="trendStepForward" />
               <el-button v-if="!isLatestWindow" size="small" type="primary" link @click="trendBackToLatest">回到最新</el-button>
             </div>
             <span v-else class="trend-window-label">{{ windowLabel }}</span>

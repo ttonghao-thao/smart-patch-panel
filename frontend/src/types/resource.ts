@@ -16,6 +16,8 @@ export interface CrudField {
   optionsApiPath?: string;
   optionLabelFields?: string[];
   readonly?: boolean;
+  /** 编辑既有记录时只读，新增时可编辑（例如 MQTT 客户端 ID 新增可录入、编辑不可改） */
+  readonlyOnEdit?: boolean;
   editMaskFrom?: string;
 }
 

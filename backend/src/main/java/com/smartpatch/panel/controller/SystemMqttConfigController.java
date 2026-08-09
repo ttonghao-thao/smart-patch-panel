@@ -81,7 +81,7 @@ public class SystemMqttConfigController {
             "username", nullable(properties.getUsername()) == null ? "" : nullable(properties.getUsername()),
             "root_topic", required(properties.getRootTopic(), "环境变量中的根 Topic 不能为空"),
             "customer_id", valueOrEmpty(properties.getDefaultCustomerId()),
-            "enabled", true
+            "enabled", false
         );
     }
 
@@ -89,7 +89,12 @@ public class SystemMqttConfigController {
     @Transactional
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     public Map<String, Object> create(@Valid @RequestBody MqttConfigRequest request) {
-        String clientId = required(properties.getClientId(), "环境变量中的客户端 ID 不能为空");
+        // client_id 默认取环境变量，但允许为不同 Broker/租户录入独立客户端 ID；
+        // 唯一性由 uk_mqtt_client_configs_client_id_ci + assertUniqueClientId 双重校验。
+        String envClientId = required(properties.getClientId(), "环境变量中的客户端 ID 不能为空");
+        String clientId = StringUtils.hasText(request.clientId())
+            ? request.clientId().trim()
+            : envClientId;
         Values values = values(request, true);
         assertUniqueClientId(clientId, null);
         assertUniqueCustomerId(values.customerId(), null);
@@ -325,7 +330,7 @@ public class SystemMqttConfigController {
     }
 
     public record MqttConfigRequest(
-        @JsonProperty("client_id") String clientId,
+        @JsonProperty("client_id") @Size(max = 128) String clientId,
         @JsonProperty("broker_uri") @NotBlank @Size(max = 255) String brokerUri,
         @Size(max = 128) String username,
         @Size(max = 255) String password,

@@ -2,6 +2,8 @@
 
 ## Done
 
+- 2026-08-09: 【系统配置】修复新增 MQTT 客户端配置 409：`create()` 改为采纳请求 `client_id`（为空回退环境变量）并按请求值唯一校验，使不同 Broker/租户可录入独立客户端 ID；新增默认不启用（`defaults` 的 `enabled` 由 true 改 false），「同时只能启用一条」继续由 V37 部分唯一索引与应用层停用逻辑保障。通用 CRUD 组件新增 `readonlyOnEdit`（新增可编辑、编辑只读），MQTT 客户端 ID 字段改用该选项。
+- 2026-08-09: 【DTU监控大屏】指标趋势前后滚动按钮去掉「后退」「前进」正文文字，只保留箭头图标（带 `title`/`aria-label`）；窗口标签与「回到最新」按钮保留。
 - 2026-08-09: 【DTU监控大屏】修复“最后心跳”时区显示：心跳时间原样显示后端 UTC ISO 字符串（带 `Z`），与系统时间相差 8 小时；新增 `formatDateTime` 将 ISO 时间按浏览器本地时区格式化为 `YYYY-MM-DD HH:mm:ss`。
 - 2026-08-07: 【DTU监控大屏】趋势窗口历史导航与 7.4 心跳更新：1 小时趋势每步后退/前进 30 分钟、24 小时每步 24 小时，7 天不支持滚动；左滚不超过 7 天前、右端不超过现在，回看历史时暂停趋势 60 秒轮询（快照 5 秒继续）；后端 `trend` 接口新增可选 `end` 参数锚定窗口结束时刻（缺省回退 `now()`）。“最后心跳”改为只要收到 DTU 真实上报的 7.4 状态（携带 `timestamp`）即刷新 `heartbeat_time`，不依赖 online/offline 参数；仅 LWT 不刷新。
 - 2026-08-07: 【控制接口测试】展示 DTU 真实 response：新增只读命令状态查询接口 `GET /api/system/control-interface-test/commands/{commandId}`，下发成功后页面每 2 秒轮询并展示 success/failed 状态徽标、`result_message`、`error_code`、`error_message`、响应/完成时间及 `command_logs` 响应时间线，60 秒未响应停止轮询并提示超时，提供「查询结果」手动刷新；切换命令/DTU 或重新下发立即停止旧轮询。
@@ -90,6 +92,7 @@
 
 ## Verified
 
+- MQTT 配置新增修复与趋势导航去文字：`mvn -Dtest=SystemMqttConfigControllerTest test`（8 项通过，覆盖请求 client_id 优先、回退环境变量、新增默认不启用、冲突 409、角色校验）；`mvn test`（277 项通过）；`npm test -- --run`（12 个测试文件、95 项通过，更新 `deviceCatalog.test.ts` 断言 `readonlyOnEdit` 与 `isFieldDisabled`）；`vue-tsc --noEmit`、`npm run build` 通过，保留现有 Rollup PURE 注释和大包体积警告；`git diff --check` 通过，无新 Flyway migration。macOS 无 `pwsh`，仓库治理脚本待 GitHub CI 执行。
 - DTU 监控心跳时区修复：`npm test -- --run`（12 个测试文件、95 项通过，新增 `formatDateTime` 3 项覆盖空值、本地时区格式化与不再带 `Z`）；`vue-tsc --noEmit`、`npm run build` 通过，保留现有 Rollup PURE 注释和大包体积警告；`git diff --check` 通过。macOS 无 `pwsh`，仓库治理脚本待 GitHub CI 执行。
 - DTU 监控趋势导航与 7.4 心跳更新：`mvn -Dtest=MqttMessageProcessorTest,OpsMonitorControllerTest test`（30 项通过，覆盖真实离线状态刷新心跳、trend `end` 参数 1h/24h/7d 三档与左边界、LWT 不刷新）；`mvn test`（275 项通过）；`npm test -- --run`（12 个测试文件、92 项通过，新增趋势导航工具函数 6 项覆盖步进、对齐、7 天夹紧、回到最新与窗口标签）；`vue-tsc --noEmit`、`npm run build` 通过，保留现有 Rollup PURE 注释和大包体积警告；`git diff --check` 通过，无新 Flyway migration。macOS 无 `pwsh`，仓库治理脚本待 GitHub CI 执行。
 - 控制接口测试展示 DTU 响应结果：`mvn -Dtest=ControlInterfaceTestServiceTest,ControlInterfaceTestControllerTest test`（12 项通过，覆盖终态/运行态判断、未知命令 404 与既有命令下发）；`mvn test`（271 项通过）；`npm test -- --run`（12 个测试文件、86 项通过，新增 `controlInterface.test.ts` 7 项覆盖状态徽标映射、大小写、超时、轮询常量与结果区渲染）；`vue-tsc --noEmit`、`npm run build` 通过，保留现有 Rollup PURE 注释和大包体积警告；`git diff --check` 通过，无新 Flyway migration。macOS 无 `pwsh`，仓库治理脚本待 GitHub CI 执行。
