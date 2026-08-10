@@ -71,7 +71,7 @@
 - 机柜支持 42U、37U 和自定义容量。
 - 机柜可视化工作台使用动态左右布局，左侧为机柜主视图，右侧为设备详情。
 - 标准 1U 设备前面板按当前视图比例展示；紧凑、标准和放大模式同步调整 U 位高度和宽度，页面不显示内部像素换算提示。
-- 【设备管理】只允许手工新增交换机；DTU和配线架由 MQTT 同步后补齐同类型型号。三类设备 IP 均为选填资产资料，配线架 IP 不参与 MQTT 通信。点击机柜空闲 U 位只选择已有且尚未上架的设备，并按型号高度连续占位，冲突时提示具体 U 位。
+- 【设备管理】只允许手工新增交换机；DTU和配线架由 MQTT 同步后补齐同类型型号。页面提供 DTU→配线架关系和按机柜位置两种视图；同一 DTU 的活动配线架由组级策略统一型号，批量更新后续 MQTT 新配线架自动继承，配线架不允许逐台改型号。三类设备 IP 均为选填资产资料，配线架 IP 不参与 MQTT 通信。点击机柜空闲 U 位只选择已有且尚未上架的设备，并按型号高度连续占位，冲突时提示具体 U 位。
 - 设备实例端口稳定关联型号端口；设备前面板、端口状态、端口点击区域和链路线使用型号坐标及同一当前 DOM 几何重新计算，窗口缩放、浏览器缩放、滚动和 U 位高度切换后端口不偏移或错标。
 - 设备实例端口以设备内唯一正整数端口ID表示识别出的端口序号，以端口名称表示 `GE 0/0/5`、`GE5`、`P21` 等可读标识；数据库主键不作为页面或导入标识。
 - 规划链路只允许交换机端口连接配线架端口，并必须选择配线架同楼栋内一个未占用信息点；创建弹窗同一行展示楼层/房间筛选和两端设备ID、端口ID、端口名称、完整 U 位范围，信息点表格首列单选，类型统一显示为“数据/语音”。机柜管理使用唯一的 18 列静态链路 XLSX 模板，所有字段必填；手工创建和静态导入共用真实资源、启用状态、端口类型、占用关系及同楼栋校验，统一生成规划链路并标记来源。
@@ -297,7 +297,7 @@ DISCONNECTED, CONNECTED, ILLEGAL, UNKNOWN
 | `OTA_UPGRADE` | `dtu` | `firmware_url`、`firmware_version`、`file_size`、`checksum`、`checksum_type`、可选 `force_upgrade` |
 | `REBOOT` | `dtu` | `{}` |
 
-【系统 > 控制接口测试】可直接选择上述命令中的 `SET_PORT_LED`、`READ_PANEL_STATUS`、`QUERY_JUMPER_STATUS`、`QUERY_ENV_SENSOR`、`SYNC_PORT_MAPPING`、`SYNC_ALL_MAPPING`、`QUERY_DTU_STATUS` 和 `REBOOT`。`OTA_UPGRADE` 继续只在【固件升级】操作。页面只提供 MQTT REGISTER 同步的 DTU/配线架及统一设备端口或已上报端口，发布后展示真实命令号和 Topic；“已发布”不等于 DTU 已执行成功，仍需依据 response 或对应 status 主题确认。
+【系统 > 控制接口测试】可直接选择上述命令中的 `SET_PORT_LED`、`READ_PANEL_STATUS`、`QUERY_JUMPER_STATUS`、`QUERY_ENV_SENSOR`、`SYNC_PORT_MAPPING`、`SYNC_ALL_MAPPING`、`QUERY_DTU_STATUS` 和 `REBOOT`。`OTA_UPGRADE` 继续只在【固件升级】操作。页面只提供 MQTT REGISTER 同步的 DTU/配线架及统一设备端口或已上报端口，发布后展示真实命令号和 Topic；“已发布”不等于 DTU 已执行成功。只有表中响应方式为 `response` 的命令按7.11确认，查询命令严格按7.10规定的对应 status 主题确认。
 
 `led_mode` 取值：
 

@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.smartpatch.panel.mqtt.CommandMqttService;
 import com.smartpatch.panel.mqtt.MqttClientConfigService;
+import com.smartpatch.panel.mqtt.MqttStatusCommandTracker;
 import java.util.Map;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
@@ -22,6 +23,7 @@ public class NmsCommandDispatchService {
     private final ObjectMapper objectMapper;
     private final CommandMqttService commandMqttService;
     private final MqttClientConfigService mqttClientConfigService;
+    private final MqttStatusCommandTracker statusCommandTracker;
 
     @Transactional
     public Map<String, Object> dispatchDtuCommand(Long dtuId, String commandType, String target, ObjectNode params, String operator) {
@@ -44,6 +46,7 @@ public class NmsCommandDispatchService {
         payload.put("target", target);
         payload.set("params", params == null ? objectMapper.createObjectNode() : params);
         Long commandId = insertCommand(commandNo, commandType, "DTU", dtuId, payload, operator);
+        statusCommandTracker.register(commandId, dtuId, commandType, target);
         Map<String, Object> publishResult = commandMqttService.publishCommand(commandId);
         return Map.of(
             "commandId", commandId,

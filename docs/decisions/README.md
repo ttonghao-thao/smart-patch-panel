@@ -17,3 +17,5 @@ ADR（Architecture Decision Record）记录长期有效、会影响后续实现�
 - [ADR-009：统一设备/端口业务身份并限定机柜规划链路](ADR-009-unified-device-port-identity-and-rack-planning.md)
 - [ADR-010：MQTT 管理 DTU/配线架设备资产](ADR-010-mqtt-managed-device-assets.md)
 - [ADR-011：全新环境使用最终数据库基线](ADR-011-final-schema-baseline.md)
+- [ADR-012：DTU 配线架统一型号策略与双视图设备管理](ADR-012-dtu-panel-model-policy-and-device-views.md)
+- [ADR-013：MQTT状态查询闭环与实际链路协调](ADR-013-mqtt-status-query-and-actual-link-reconciliation.md)

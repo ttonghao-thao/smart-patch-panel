@@ -12,6 +12,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.smartpatch.panel.mqtt.CommandMqttService;
 import com.smartpatch.panel.mqtt.MqttClientConfigService;
+import com.smartpatch.panel.mqtt.MqttStatusCommandTracker;
 import java.util.HashMap;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -26,11 +27,13 @@ class NmsCommandDispatchServiceTest {
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final CommandMqttService commandMqttService = org.mockito.Mockito.mock(CommandMqttService.class);
     private final MqttClientConfigService mqttClientConfigService = org.mockito.Mockito.mock(MqttClientConfigService.class);
+    private final MqttStatusCommandTracker statusCommandTracker = org.mockito.Mockito.mock(MqttStatusCommandTracker.class);
     private final NmsCommandDispatchService service = new NmsCommandDispatchService(
         jdbcTemplate,
         objectMapper,
         commandMqttService,
-        mqttClientConfigService
+        mqttClientConfigService,
+        statusCommandTracker
     );
 
     @Test

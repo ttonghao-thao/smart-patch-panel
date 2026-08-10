@@ -19,9 +19,9 @@ public class PortLinkStatusService {
         PortLinkState state;
         if (!adapterOnline) {
             state = PortLinkState.UNKNOWN;
-        } else if (actualPeerId == null) {
+        } else if (plannedPeerId == null && actualPeerId == null) {
             state = PortLinkState.IDLE;
-        } else if (Objects.equals(plannedPeerId, actualPeerId)) {
+        } else if (actualPeerId != null && Objects.equals(plannedPeerId, actualPeerId)) {
             state = PortLinkState.CORRECT;
         } else {
             state = PortLinkState.ERROR;
@@ -30,17 +30,21 @@ public class PortLinkStatusService {
     }
 
     public List<PortStatusView> statusesForRack(Long rackId) {
-        List<Long> portIds = jdbcTemplate.queryForList(
+        List<Map<String, Object>> portRows = jdbcTemplate.queryForList(
             """
-                select p.id
+                select p.id, coalesce(panel.online, true) as adapter_online
                 from ports p
                 join devices d on d.id = p.device_id
+                left join dtu_panels panel on panel.device_id = d.id and panel.active = true
                 where d.rack_id = ?
                 order by p.id
                 """,
-            Long.class,
             rackId
         );
+        Map<Long, Boolean> adapterStates = new HashMap<>();
+        for (Map<String, Object> row : portRows) {
+            adapterStates.put(number(row.get("id")), Boolean.TRUE.equals(row.get("adapter_online")));
+        }
         Map<Long, Long> plannedPeers = peerMap(jdbcTemplate.queryForList(
             """
                 select port_a_id, port_b_id
@@ -60,13 +64,13 @@ public class PortLinkStatusService {
             rackId
         );
         Map<Long, Long> actualPeers = peerMap(actualRows);
-        Map<Long, Boolean> adapterStates = new HashMap<>();
         for (Map<String, Object> row : actualRows) {
             boolean online = Boolean.TRUE.equals(row.get("adapter_online"));
-            adapterStates.putIfAbsent(number(row.get("port_a_id")), online);
-            adapterStates.putIfAbsent(number(row.get("port_b_id")), online);
+            adapterStates.compute(number(row.get("port_a_id")), (ignored, current) -> current == null ? online : current && online);
+            adapterStates.compute(number(row.get("port_b_id")), (ignored, current) -> current == null ? online : current && online);
         }
-        return portIds.stream()
+        return portRows.stream()
+            .map(row -> number(row.get("id")))
             .map(portId -> calculate(
                 portId,
                 plannedPeers.get(portId),

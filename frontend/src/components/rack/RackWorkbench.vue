@@ -21,26 +21,31 @@ const emit = defineEmits<{
   unitClick: [unit: number];
 }>();
 
-const linkMode = ref<LinkMode>('selectedPort');
+const linkMode = ref<LinkMode>('all');
 const unitHeightPreset = ref<UnitHeightPreset>('normal');
 const rack = computed(() => toRackWorkbenchModel(props.snapshot, props.roomName));
 const selectedDevice = computed(() => rack.value.devices.find((device) => device.id === props.selectedDeviceId));
 const selectedPort = computed(() => selectedDevice.value?.ports.find((port) => port.id === props.selectedPortId));
 const actualUnitHeight = computed(() => UNIT_HEIGHT_PRESETS[unitHeightPreset.value]);
+const linkCount = computed(() => props.snapshot.plannedLinks.length + props.snapshot.actualLinks.length);
+const hasLinks = computed(() => linkCount.value > 0);
 </script>
 
 <template>
   <div class="rack-workbench-view">
     <div class="rack-view-toolbar">
-      <el-radio-group v-model="linkMode">
+      <el-radio-group v-model="linkMode" :disabled="!hasLinks">
         <el-radio-button value="none">不显示链路</el-radio-button>
-        <el-radio-button value="selectedPort">选中端口</el-radio-button>
-        <el-radio-button value="selectedDevice">选中设备</el-radio-button>
+        <el-radio-button value="selectedPort" :disabled="!selectedPortId">选中端口</el-radio-button>
+        <el-radio-button value="selectedDevice" :disabled="!selectedDeviceId">选中设备</el-radio-button>
         <el-radio-button value="all">全部链路</el-radio-button>
       </el-radio-group>
+      <span v-if="!hasLinks" class="link-mode-hint">当前机柜暂无规划链路和实际链路</span>
+      <span v-else-if="linkMode === 'selectedPort' && !selectedPortId" class="link-mode-hint">请先选择端口</span>
+      <span v-else-if="linkMode === 'selectedDevice' && !selectedDeviceId" class="link-mode-hint">请先选择设备</span>
+      <span v-else class="link-style-legend"><i class="planned-line" />规划虚线 <i class="actual-line" />实际实线</span>
       <div class="unit-height-actions">
         <el-radio-group v-model="unitHeightPreset">
-          <el-radio-button value="compact">紧凑</el-radio-button>
           <el-radio-button value="normal">标准</el-radio-button>
           <el-radio-button value="large">放大</el-radio-button>
         </el-radio-group>
@@ -106,6 +111,29 @@ const actualUnitHeight = computed(() => UNIT_HEIGHT_PRESETS[unitHeightPreset.val
   align-items: center;
   color: #64748b;
   font-size: 13px;
+}
+
+.link-mode-hint {
+  color: #64748b;
+  font-size: 13px;
+}
+
+.link-style-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #64748b;
+  font-size: 12px;
+}
+
+.link-style-legend i {
+  display: inline-block;
+  width: 18px;
+  border-top: 2px solid #64748b;
+}
+
+.link-style-legend .planned-line {
+  border-top-style: dashed;
 }
 
 .rack-workbench-body {

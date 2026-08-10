@@ -6,6 +6,7 @@ import com.smartpatch.panel.mapper.DeviceMapper;
 import com.smartpatch.panel.model.entity.Device;
 import com.smartpatch.panel.rack.DevicePlacementService;
 import com.smartpatch.panel.rack.DevicePortProvisioningService;
+import com.smartpatch.panel.service.DeviceManagementService;
 import jakarta.validation.Valid;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
@@ -33,6 +34,7 @@ public class DeviceController extends BaseCrudController<Device> {
     private final DeviceMapper deviceMapper;
     private final DevicePlacementService devicePlacementService;
     private final DevicePortProvisioningService devicePortProvisioningService;
+    private final DeviceManagementService deviceManagementService;
     private final JdbcTemplate jdbcTemplate;
 
     @Override
@@ -76,6 +78,10 @@ public class DeviceController extends BaseCrudController<Device> {
             entity.setSourceType("MQTT");
             entity.setCustomerId(existing.getCustomerId());
             entity.setStatus(existing.getStatus());
+            if ("ELECTRONIC_PATCH_PANEL".equals(existing.getDeviceType())
+                && !java.util.Objects.equals(existing.getModelId(), entity.getModelId())) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "配线架型号必须通过所属 DTU 的批量型号操作统一修改");
+            }
         } else {
             entity.setDeviceType("SWITCH");
             entity.setSourceType("MANUAL");
@@ -127,6 +133,32 @@ public class DeviceController extends BaseCrudController<Device> {
             order by d.device_type, d.device_id
             """
         ));
+    }
+
+    @GetMapping("/management-overview")
+    public Map<String, Object> managementOverview(
+        @org.springframework.web.bind.annotation.RequestParam(required = false) String keyword,
+        @org.springframework.web.bind.annotation.RequestParam(required = false) String customerId,
+        @org.springframework.web.bind.annotation.RequestParam(required = false) Long rackId,
+        @org.springframework.web.bind.annotation.RequestParam(required = false) String profileStatus,
+        @org.springframework.web.bind.annotation.RequestParam(required = false) String online
+    ) {
+        return deviceManagementService.overview(keyword, customerId, rackId, profileStatus, online);
+    }
+
+    @PutMapping("/dtu-groups/{dtuDeviceId}/panel-model")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
+    @Transactional
+    @CacheEvict(value = "dashboard", allEntries = true)
+    public Map<String, Object> setDtuPanelModel(
+        @PathVariable Long dtuDeviceId,
+        @RequestBody Map<String, Object> payload
+    ) {
+        Object rawModelId = payload.get("modelId");
+        if (!(rawModelId instanceof Number number)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请选择配线架设备型号");
+        }
+        return deviceManagementService.setPanelModel(dtuDeviceId, number.longValue());
     }
 
     private void cleanDeviceResources(Long deviceId) {

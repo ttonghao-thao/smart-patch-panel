@@ -4,6 +4,8 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.smartpatch.panel.phase2.AlertService;
+import com.smartpatch.panel.rack.MqttActualLinkReconciliationService;
+import com.smartpatch.panel.service.DeviceManagementService;
 import java.util.LinkedHashMap;
 import java.util.Iterator;
 import java.util.Map;
@@ -26,6 +28,9 @@ public class MqttMessageProcessor {
     private final MqttTopicRouter topicRouter;
     private final MqttClientConfigService configService;
     private final MqttDiscoveryTracker discoveryTracker;
+    private final DeviceManagementService deviceManagementService;
+    private final MqttStatusCommandTracker statusCommandTracker;
+    private final MqttActualLinkReconciliationService actualLinkReconciliationService;
 
     @Transactional
     public Map<String, Object> process(String topicName, String jsonPayload) {
@@ -193,6 +198,7 @@ public class MqttMessageProcessor {
                 upsertPanel(dtuId, panelDeviceId, panelId, address, position, true, null);
                 String panelUid = nullablePanelUid(panel, "panel_uid");
                 Long nmsPanelId = upsertNmsPanel(topic.customerId(), dtuId, panelDeviceId, panelId, panelUid, address, position, true, null);
+                deviceManagementService.inheritPanelModel(dtuId, panelDeviceId);
                 upsertRs485Node(topic.customerId(), dtuId, nmsPanelId, panelId, panelUid, address, position, true, null);
             }
         }
@@ -267,6 +273,7 @@ public class MqttMessageProcessor {
                 envelope.timestamp()
             );
         }
+        statusCommandTracker.complete(dtuId, MqttStatusCommandTracker.DTU_STATUS, null, envelope.msgId());
     }
 
     private boolean hasDtuStatusMetric(JsonNode payload) {
@@ -309,6 +316,14 @@ public class MqttMessageProcessor {
             requiredText(payload, "event_type"),
             nullableText(payload, "event_id"),
             envelope.timestamp()
+        );
+        actualLinkReconciliationService.reconcilePanelPort(
+            dtuId,
+            panelId,
+            intValue(payload, "port_id"),
+            nullableJumperUid(payload, "jumper_uid"),
+            "MQTT_EVENT",
+            envelope.msgId()
         );
     }
 
@@ -353,6 +368,7 @@ public class MqttMessageProcessor {
         upsertPanel(dtuId, panelDeviceId, panelId, address, position, online, lastPollTime);
         String panelUid = nullablePanelUid(payload, "panel_uid");
         Long nmsPanelId = upsertNmsPanel(topic.customerId(), dtuId, panelDeviceId, panelId, panelUid, address, position, online, lastPollTime);
+        deviceManagementService.inheritPanelModel(dtuId, panelDeviceId);
         upsertRs485Node(topic.customerId(), dtuId, nmsPanelId, panelId, panelUid, address, position, online, lastPollTime);
         JsonNode ports = payload.get("ports");
         if (ports != null && ports.isArray()) {
@@ -375,8 +391,10 @@ public class MqttMessageProcessor {
                     null,
                     envelope.timestamp()
                 );
+                actualLinkReconciliationService.reconcilePanelPort(dtuId, panelId, portId, jumperUid, "PANEL_STATUS", envelope.msgId());
             }
         }
+        statusCommandTracker.complete(dtuId, MqttStatusCommandTracker.PANEL_STATUS, panelId, envelope.msgId());
     }
 
     private void handleJumperStatus(MqttTopic topic, MqttEnvelope envelope, Long dtuId) {
@@ -390,6 +408,7 @@ public class MqttMessageProcessor {
             upsertPanel(dtuId, panelDeviceId, panelId, null, intValue(panel, "position"), true, null);
             String panelUid = nullablePanelUid(panel, "panel_uid");
             Long nmsPanelId = upsertNmsPanel(topic.customerId(), dtuId, panelDeviceId, panelId, panelUid, null, intValue(panel, "position"), true, null);
+            deviceManagementService.inheritPanelModel(dtuId, panelDeviceId);
             upsertRs485Node(topic.customerId(), dtuId, nmsPanelId, panelId, panelUid, null, intValue(panel, "position"), true, null);
             JsonNode ports = panel.get("ports");
             if (ports != null && ports.isArray()) {
@@ -399,9 +418,11 @@ public class MqttMessageProcessor {
                     String jumperUid = nullableJumperUid(port, "jumper_uid");
                     upsertPortState(dtuId, panelId, portId, status, jumperUid, null, null);
                     upsertNmsPortState(topic.customerId(), dtuId, panelId, portId, jumperUid, status, "NORMAL", null, false, "JUMPER_STATUS", null, envelope.timestamp());
+                    actualLinkReconciliationService.reconcilePanelPort(dtuId, panelId, portId, jumperUid, "JUMPER_STATUS", envelope.msgId());
                 }
             }
         }
+        statusCommandTracker.complete(dtuId, MqttStatusCommandTracker.JUMPER_STATUS, null, envelope.msgId());
     }
 
     private void handleEnvSensor(MqttEnvelope envelope, Long dtuId) {
@@ -423,6 +444,7 @@ public class MqttMessageProcessor {
             humidity,
             sensorUpdateTime
         );
+        statusCommandTracker.complete(dtuId, MqttStatusCommandTracker.ENV_SENSOR, null, envelope.msgId());
     }
 
     private void handleResponse(MqttTopic topic, MqttEnvelope envelope) {

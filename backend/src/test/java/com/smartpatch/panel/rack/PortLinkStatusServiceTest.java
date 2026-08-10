@@ -16,10 +16,17 @@ class PortLinkStatusServiceTest {
     }
 
     @Test
-    void returnsIdleWhenThereIsNoActualPeer() {
-        PortStatusView status = service.calculate(10L, 20L, null, true);
+    void returnsIdleWhenThereIsNeitherPlanNorActualPeer() {
+        PortStatusView status = service.calculate(10L, null, null, true);
 
         assertEquals(PortLinkState.IDLE, status.state());
+    }
+
+    @Test
+    void returnsErrorWhenPlannedPeerIsNotPhysicallyConnected() {
+        PortStatusView status = service.calculate(10L, 20L, null, true);
+
+        assertEquals(PortLinkState.ERROR, status.state());
     }
 
     @Test

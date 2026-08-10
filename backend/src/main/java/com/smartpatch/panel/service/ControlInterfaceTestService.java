@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.smartpatch.panel.mqtt.MqttClientConfigService;
 import com.smartpatch.panel.mqtt.MqttProtocolException;
 import com.smartpatch.panel.mqtt.MqttRuntimeConfig;
+import com.smartpatch.panel.mqtt.MqttStatusCommandTracker;
 import com.smartpatch.panel.nms.NmsOperationAuditService;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -44,6 +45,7 @@ public class ControlInterfaceTestService {
     private final NmsCommandDispatchService commandDispatchService;
     private final MqttClientConfigService mqttClientConfigService;
     private final NmsOperationAuditService operationAuditService;
+    private final MqttStatusCommandTracker statusCommandTracker;
 
     public Map<String, Object> options() {
         MqttRuntimeConfig mqttConfig = mqttClientConfigService.current();
@@ -106,6 +108,7 @@ public class ControlInterfaceTestService {
         if (commandId == null) {
             throw badRequest("命令 ID 不能为空");
         }
+        statusCommandTracker.timeoutIfExpired(commandId);
         Map<String, Object> command;
         try {
             command = jdbcTemplate.queryForMap(
@@ -138,7 +141,7 @@ public class ControlInterfaceTestService {
             commandId
         );
         String status = String.valueOf(command.get("status"));
-        boolean terminal = "success".equals(status) || "failed".equals(status);
+        boolean terminal = "success".equals(status) || "failed".equals(status) || "timeout".equals(status);
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("commandId", command.get("id"));
         result.put("commandNo", command.get("command_no"));

@@ -11,6 +11,7 @@ import com.smartpatch.panel.mapper.DeviceMapper;
 import com.smartpatch.panel.model.entity.Device;
 import com.smartpatch.panel.rack.DevicePlacementService;
 import com.smartpatch.panel.rack.DevicePortProvisioningService;
+import com.smartpatch.panel.service.DeviceManagementService;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.server.ResponseStatusException;
@@ -23,7 +24,7 @@ class DeviceControllerTest {
         DevicePlacementService placementService = mock(DevicePlacementService.class);
         DevicePortProvisioningService provisioningService = mock(DevicePortProvisioningService.class);
         JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
-        DeviceController controller = new DeviceController(deviceMapper, placementService, provisioningService, jdbcTemplate);
+        DeviceController controller = new DeviceController(deviceMapper, placementService, provisioningService, mock(DeviceManagementService.class), jdbcTemplate);
         Device existing = new Device();
         existing.setId(7L);
         existing.setSourceType("MANUAL");
@@ -52,6 +53,7 @@ class DeviceControllerTest {
             deviceMapper,
             mock(DevicePlacementService.class),
             mock(DevicePortProvisioningService.class),
+            mock(DeviceManagementService.class),
             mock(JdbcTemplate.class)
         );
 

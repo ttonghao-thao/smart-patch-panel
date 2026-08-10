@@ -13,6 +13,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.smartpatch.panel.mqtt.MqttClientConfigService;
 import com.smartpatch.panel.mqtt.MqttRuntimeConfig;
+import com.smartpatch.panel.mqtt.MqttStatusCommandTracker;
 import com.smartpatch.panel.nms.NmsOperationAuditService;
 import com.smartpatch.panel.service.ControlInterfaceTestService.CommandRequest;
 import java.util.List;
@@ -31,12 +32,14 @@ class ControlInterfaceTestServiceTest {
     private final NmsCommandDispatchService commandDispatchService = org.mockito.Mockito.mock(NmsCommandDispatchService.class);
     private final MqttClientConfigService mqttClientConfigService = org.mockito.Mockito.mock(MqttClientConfigService.class);
     private final NmsOperationAuditService auditService = org.mockito.Mockito.mock(NmsOperationAuditService.class);
+    private final MqttStatusCommandTracker statusCommandTracker = org.mockito.Mockito.mock(MqttStatusCommandTracker.class);
     private final ControlInterfaceTestService service = new ControlInterfaceTestService(
         jdbcTemplate,
         objectMapper,
         commandDispatchService,
         mqttClientConfigService,
-        auditService
+        auditService,
+        statusCommandTracker
     );
 
     @Test

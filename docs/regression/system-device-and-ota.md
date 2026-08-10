@@ -73,6 +73,16 @@
 - [ ] MQTT 被动接收 DEBUG 日志包含 Topic、QoS、retained、duplicate、消息大小和完整 JSON；处理完成后包含协议 `msgId`、类型和重复状态。
 - [ ] MQTT 未连接、发布异常和接收处理异常使用 ERROR；设置 `BACKEND_LOG_LEVEL=INFO` 后不再输出完整 MQTT Payload。
 
+## 设备管理关系与批量型号
+
+- [ ] 【设备管理】默认“设备关系”视图按真实 `dtu_controllers → dtu_panels → devices` 展示 DTU 与配线架，配线架按 MQTT `position` 排序，显示 `address`、活动/非活动、在线状态和所属 DTU；交换机不混入 DTU 树。
+- [ ] 切换“机柜位置”视图后，设备按楼栋、楼层、配线间、机柜分组并按 U 位排序；未上架设备单独显示，机柜跳转进入既有机柜工作台。
+- [ ] MQTT DTU/配线架仍不能手工新增或删除，设备ID、类型和租户只读；仅交换机可新增/删除，所有写按钮只对 `SUPER_ADMIN/ADMIN` 可见且后端拒绝越权请求。
+- [ ] 在 DTU 行设置配线架型号时，只能选择 `ELECTRONIC_PATCH_PANEL` 型号，所有活动子配线架的型号、U 高度、端口和 NMS 镜像在一个事务中更新；任一失败不保留部分更新。
+- [ ] 设置后下一次 REGISTER、配线架状态或跳线汇总新增的该 DTU 配线架自动继承组级型号；无组级策略的设备保持 `PENDING_MODEL`，不阻断 MQTT 上报。
+- [ ] 配线架单台编辑不能修改型号；已有不一致历史数据显式显示“型号不一致”，不能静默选择其中一个型号。
+- [ ] 批量改型号后若 U 高度导致越界/冲突，或型号端口数减少且端口已有规划/实际链路，接口返回明确错误、数据库不改变。
+
 ## OTA
 
 - [ ] 页面可下载文件名为 `manifest.yml` 的模板，内容包含 `firmware_version`、`checksum`、`checksum_type`、`force_upgrade` 及 checksum 生成说明。
@@ -98,7 +108,9 @@
 - [ ] 每种命令的 target/params 与 7.10 一致；`READ_PANEL_STATUS` 支持单配线架或 `all`，`SYNC_ALL_MAPPING` 每项必须选择真实 panel_id 和 port_id，空 jumper_uid 明确转换为 `null`。
 - [ ] `REBOOT` 下发前有二次确认；发布成功展示真实 commandNo、mqttMsgId 和 MQTT Topic，并明确“已发布”不等于 DTU 已执行成功。
 - [ ] 成功或发布失败写入 `nms_operation_logs`，action 为 `MQTT_CONTROL_TEST`；命令本身继续写入 `commands` 和 `command_logs`，通过 response/status 确认最终结果。
-- [ ] 下发成功后结果区每 2 秒轮询 `GET /api/system/control-interface-test/commands/{commandId}`，展示 DTU 实际 response：`success/failed` 状态徽标、`result_message`、`error_code`、`error_message`、响应/完成时间及 `command_logs` 响应时间线；到达终态或离开页面后停止轮询。
-- [ ] DTU 未在 60 秒内上报 response 时，页面停止轮询并提示“等待响应超时”，命令仍保留在 `commands` 中，可通过「查询结果」按钮或【指令管理】继续确认。
+- [ ] `SET_PORT_LED`、`SYNC_PORT_MAPPING`、`SYNC_ALL_MAPPING`、`REBOOT` 只通过7.11 `response` 主题结束命令；不得把状态主题当作这些命令的成功响应。
+- [ ] `READ_PANEL_STATUS`、`QUERY_JUMPER_STATUS`、`QUERY_ENV_SENSOR`、`QUERY_DTU_STATUS` 分别只通过7.10规定的 `patchpanel/.../status`、`jumper/{dtu_id}/status`、`env/{dtu_id}/sensor`、`dtu/{dtu_id}/status` 结束命令，不等待7.11 response；同一 DTU 同种查询不能并发等待，`READ_PANEL_STATUS(all)` 必须等待下发时活动配线架的全部状态。
+- [ ] 下发成功后结果区每 2 秒轮询 `GET /api/system/control-interface-test/commands/{commandId}`，展示最终 `success/failed/timeout` 状态、`result_message`、`error_code`、`error_message`、响应/完成时间及 `command_logs` 时间线；到达终态或离开页面后停止轮询。
+- [ ] DTU 未在 60 秒内上报规定的 response/status 主题时，命令记录为 `timeout`，页面停止轮询并提示“等待响应超时”，可通过「查询结果」按钮或【指令管理】继续确认。
 - [ ] 切换命令、切换 DTU 或重新下发时，上一次轮询立即停止并清空旧结果，不出现多条结果并存。
 - [ ] 无权限账号不能访问命令状态查询接口（沿用 `SUPER_ADMIN/ADMIN/OPERATOR`）。

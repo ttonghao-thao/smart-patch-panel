@@ -9,7 +9,6 @@ import type {
 import type { DevicePort, LinkMode, PortStatus, PortType, Rack, RackDevice, RackDeviceType, RackLink } from '../types/rackWorkbench';
 
 export const UNIT_HEIGHT_PRESETS = {
-  compact: 48,
   normal: 60,
   large: 72
 } as const;

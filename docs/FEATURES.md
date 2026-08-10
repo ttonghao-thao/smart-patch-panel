@@ -7,6 +7,7 @@
 | 页面框架 | [二级菜单内容页框架](features/secondary-menu-page-layout.md) | [后台壳层与帮助文档滚动](regression/page-shell-and-help-scroll.md) |
 | 容器部署 | [容器运行时与时区](features/deployment-runtime.md) | [容器时区](regression/container-timezone.md) |
 | 系统管理 | [系统管理](features/system-management.md) | [系统设备与 OTA](regression/system-device-and-ota.md) |
+| 设备资产 | [设备管理](features/device-management.md) | [系统设备与 OTA](regression/system-device-and-ota.md)、[机柜与端口链路](regression/rack-and-port-link.md) |
 | 楼栋资源 | [楼栋管理](features/building-management.md) | [楼栋与信息点](regression/building-information-point.md) |
 | 信息点 | [信息点管理](features/information-point-management.md) | [楼栋与信息点](regression/building-information-point.md) |
 | 机柜 | [机柜管理](features/rack-management.md) | [机柜与端口链路](regression/rack-and-port-link.md) |

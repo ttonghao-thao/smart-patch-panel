@@ -28,7 +28,7 @@ const emit = defineEmits<{
 
 const unitHeight = computed(() => {
   const height = Number(props.unitHeight || DEFAULT_UNIT_HEIGHT);
-  return Math.max(UNIT_HEIGHT_PRESETS.compact, height);
+  return Math.max(UNIT_HEIGHT_PRESETS.normal, height);
 });
 const rackHeight = computed(() => unitHeight.value * props.rack.capacityU);
 const rackFrameWidth = computed(() => Math.round(unitHeight.value * 1000 / 120));

@@ -67,9 +67,11 @@ describe('rack workbench model', () => {
   });
 
   it('uses 60px as the default 1U height for 500px rack front scaling', () => {
-    expect(UNIT_HEIGHT_PRESETS).toEqual({ compact: 48, normal: 60, large: 72 });
+    expect(UNIT_HEIGHT_PRESETS).toEqual({ normal: 60, large: 72 });
     expect(DEFAULT_UNIT_HEIGHT).toBe(60);
     expect(rackDeviceStyle({ uStart: 38, uHeight: 1 }, 42, DEFAULT_UNIT_HEIGHT).height).toBe(60);
+    expect(rackWorkbenchSource).toContain("const unitHeightPreset = ref<UnitHeightPreset>('normal')");
+    expect(rackWorkbenchSource).not.toContain('value="compact"');
   });
 
   it('renders rack devices as installed front panels without right-side device labels', () => {
@@ -127,6 +129,14 @@ describe('rack workbench model', () => {
     expect(rackWorkbenchSource).not.toContain('resetZoom');
     expect(rackWorkbenchSource).toContain('const actualUnitHeight = computed(() => UNIT_HEIGHT_PRESETS[unitHeightPreset.value])');
     expect(rackWorkbenchSource).not.toContain('1U {{ Math.round(actualUnitHeight) }}px');
+    expect(rackCanvasSource).toContain('Math.max(UNIT_HEIGHT_PRESETS.normal, height)');
+  });
+
+  it('defaults to all links and distinguishes planned from actual paths', () => {
+    expect(rackWorkbenchSource).toContain("const linkMode = ref<LinkMode>('all')");
+    expect(rackWorkbenchSource).toContain('当前机柜暂无规划链路和实际链路');
+    expect(linkOverlaySource).toContain("path.kind === 'planned' ? '7 5' : undefined");
+    expect(linkOverlaySource).toContain('条链路端点无法定位');
   });
 
   it('keeps the device detail panel port labels small', () => {

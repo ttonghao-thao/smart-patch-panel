@@ -10,6 +10,8 @@ class FinalSchemaBaselineTest {
     @Test
     void freshInstallUsesOneFinalSchemaWithoutBusinessSeedData() throws Exception {
         String sql = readResource("/db/final-schema/V1__final_schema.sql").toLowerCase();
+        String policy = readResource("/db/final-schema/V2__dtu_panel_model_policy.sql").toLowerCase();
+        String commandTracking = readResource("/db/final-schema/V3__mqtt_status_command_tracking.sql").toLowerCase();
         String application = readResource("/application.yml");
 
         assertThat(application).contains(
@@ -41,6 +43,12 @@ class FinalSchemaBaselineTest {
             .noneMatch(line -> line.trim().startsWith("update "))
             .noneMatch(line -> line.trim().startsWith("delete "));
         assertThat(sql).contains("insert into notification_configs", "insert into device_models");
+        assertThat(policy).contains("default_panel_model_id", "references device_models");
+        assertThat(policy.lines())
+            .noneMatch(line -> line.trim().startsWith("insert into")
+                || line.trim().startsWith("update ")
+                || line.trim().startsWith("delete "));
+        assertThat(commandTracking).contains("create table command_status_expectations", "response_kind", "fulfilled_at");
     }
 
     private String readResource(String path) throws Exception {
