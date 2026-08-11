@@ -260,14 +260,15 @@ public class InfoPointController extends BaseCrudController<InfoPoint> {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Info point not found");
         }
         Map<String, Object> point = details.get(0);
-        List<Map<String, Object>> relations = relationRows(id);
         List<Map<String, Object>> staticNodes = staticLinkRows(id);
-        Map<String, Object> topology = topology(point, relations, staticNodes);
+        List<Map<String, Object>> actualLinks = actualLinkRows(staticNodes);
+        Map<String, Object> topology = topology(point, staticNodes, actualLinks);
         return Map.of(
             "point", point,
             "topology", topology,
-            "relations", relations,
-            "staticNodes", staticNodes
+            "relations", List.of(),
+            "staticNodes", staticNodes,
+            "actualLinks", actualLinks
         );
     }
 
@@ -508,38 +509,108 @@ public class InfoPointController extends BaseCrudController<InfoPoint> {
                        sl.name as "staticLinkName",
                        n.node_order as "nodeOrder",
                        n.node_type as "nodeType",
-                       n.label
+                       n.ref_id as "refId",
+                       n.label,
+                       port.port_id as "businessPortId",
+                       port.port_name as "portName",
+                       device.device_id as "deviceId",
+                       device.model as "deviceModel",
+                       device.rack_id as "rackId",
+                       device.start_u as "startU",
+                       device.u_height as "uHeight"
                 from static_links sl
                 left join static_link_nodes n on n.static_link_id = sl.id
-                where sl.info_point_id = ? and sl.status = 'ACTIVE'
-                order by sl.id desc, n.node_order
+                left join ports port on port.id = n.ref_id
+                  and n.node_type in ('SWITCH_PORT', 'PATCH_PANEL_PORT', 'IDF_PATCH_PORT', 'SWITCH_PATCH_PORT')
+                left join devices device on device.id = port.device_id
+                where sl.id = (
+                    select candidate.id from static_links candidate
+                    where candidate.info_point_id = ? and candidate.status = 'ACTIVE'
+                    order by candidate.id desc limit 1
+                )
+                order by n.node_order
                 """,
             infoPointId
         );
     }
 
+    private List<Map<String, Object>> actualLinkRows(List<Map<String, Object>> staticNodes) {
+        Long switchPortId = refIdOf(staticNodes, "SWITCH_PORT");
+        Long panelPortId = firstRefId(
+            staticNodes,
+            "PATCH_PANEL_PORT",
+            "IDF_PATCH_PORT",
+            "SWITCH_PATCH_PORT"
+        );
+        if (switchPortId == null || panelPortId == null) {
+            return List.of();
+        }
+        return jdbcTemplate.queryForList(
+            """
+                select actual.id,
+                       actual.port_a_id as "portAId",
+                       actual.port_b_id as "portBId",
+                       actual.detected_by as "detectedBy",
+                       actual.adapter_online as "adapterOnline",
+                       actual.detected_at as "detectedAt",
+                       port_a.port_name as "portAName",
+                       device_a.device_id as "deviceAId",
+                       port_b.port_name as "portBName",
+                       device_b.device_id as "deviceBId"
+                from actual_port_links actual
+                join ports port_a on port_a.id = actual.port_a_id
+                join devices device_a on device_a.id = port_a.device_id
+                join ports port_b on port_b.id = actual.port_b_id
+                join devices device_b on device_b.id = port_b.device_id
+                where actual.status = 'CONNECTED'
+                  and (actual.port_a_id in (?, ?) or actual.port_b_id in (?, ?))
+                order by actual.detected_at desc, actual.id desc
+                """,
+            switchPortId,
+            panelPortId,
+            switchPortId,
+            panelPortId
+        );
+    }
+
     private Map<String, Object> topology(
         Map<String, Object> point,
-        List<Map<String, Object>> relations,
-        List<Map<String, Object>> staticNodes
+        List<Map<String, Object>> staticNodes,
+        List<Map<String, Object>> actualLinks
     ) {
-        Map<String, Object> relation = relations.isEmpty() ? Map.of() : relations.get(0);
-        String switchPort = staticNodes.isEmpty() ? "" : firstText(relation.get("switchPort"));
-        String patchPort = staticNodes.isEmpty() ? "" : firstText(relation.get("patchPanelPort"));
-        String switchName = firstText(labelOf(staticNodes, "SWITCH_PORT"));
-        String patchPanelName = firstText(
-            labelOf(staticNodes, "PATCH_PANEL_PORT"),
-            labelOf(staticNodes, "IDF_PATCH_PORT"),
-            labelOf(staticNodes, "SWITCH_PATCH_PORT")
-        );
+        Map<String, Object> switchNode = rowOf(staticNodes, "SWITCH_PORT");
+        Map<String, Object> panelNode = firstRow(staticNodes, "PATCH_PANEL_PORT", "IDF_PATCH_PORT", "SWITCH_PATCH_PORT");
+        Map<String, Object> infoNode = rowOf(staticNodes, "INFO_POINT");
+        String switchDeviceId = firstText(switchNode.get("deviceId"));
+        String panelDeviceId = firstText(panelNode.get("deviceId"));
+        String switchName = firstText(switchDeviceId, switchNode.get("label"));
+        String patchPanelName = firstText(panelDeviceId, panelNode.get("label"));
+        String switchPort = switchDeviceId.isBlank() ? "" : firstText(switchNode.get("portName"), switchNode.get("label"));
+        String patchPort = panelDeviceId.isBlank() ? "" : firstText(panelNode.get("portName"), panelNode.get("label"));
         String dtuName = "";
-        String infoPointName = firstText(labelOf(staticNodes, "INFO_POINT"));
-        String relationStatus = firstText(relation.get("relationStatus"), "UNKNOWN");
+        String infoPointName = staticNodes.isEmpty() ? "" : firstText(infoNode.get("label"), point.get("code"));
         boolean hasSwitch = !switchName.isBlank() || !switchPort.isBlank();
         boolean hasPatchPanel = !patchPanelName.isBlank() || !patchPort.isBlank();
         boolean hasInfoPoint = !infoPointName.isBlank();
         boolean hasDtu = !dtuName.isBlank();
-        boolean hasTopology = !staticNodes.isEmpty() && (hasSwitch || hasPatchPanel);
+        boolean hasTopology = !staticNodes.isEmpty() && hasSwitch && hasPatchPanel && hasInfoPoint;
+        Long switchPortId = refIdOf(staticNodes, "SWITCH_PORT");
+        Long panelPortId = firstRefId(staticNodes, "PATCH_PANEL_PORT", "IDF_PATCH_PORT", "SWITCH_PATCH_PORT");
+        Map<String, Object> matchingActual = actualLinks.stream()
+            .filter(row -> matchesPair(row, switchPortId, panelPortId))
+            .findFirst()
+            .orElse(Map.of());
+        String comparisonStatus;
+        if (!hasTopology) {
+            comparisonStatus = staticNodes.isEmpty() ? "NO_STATIC" : "STATIC_INVALID";
+        } else if (!matchingActual.isEmpty()) {
+            comparisonStatus = "MATCHED";
+        } else if (!actualLinks.isEmpty()) {
+            comparisonStatus = "MISMATCH";
+        } else {
+            comparisonStatus = "NOT_CONNECTED";
+        }
+        boolean matched = "MATCHED".equals(comparisonStatus);
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("switchName", switchName);
         result.put("switchPort", switchPort);
@@ -547,27 +618,74 @@ public class InfoPointController extends BaseCrudController<InfoPoint> {
         result.put("patchPanelPort", patchPort);
         result.put("infoPointName", infoPointName);
         result.put("dtuName", dtuName);
-        result.put("dtuCode", firstText(relation.get("dtuCode")));
-        result.put("rs485PanelId", firstText(relation.get("rs485PanelId")));
-        result.put("rs485BusNo", relation.get("rs485BusNo"));
-        result.put("relationStatus", relationStatus);
+        result.put("switchBusinessPortId", switchNode.get("businessPortId"));
+        result.put("switchRackId", switchNode.get("rackId"));
+        result.put("switchStartU", switchNode.get("startU"));
+        result.put("switchUHeight", switchNode.get("uHeight"));
+        result.put("patchPanelBusinessPortId", panelNode.get("businessPortId"));
+        result.put("patchPanelRackId", panelNode.get("rackId"));
+        result.put("patchPanelStartU", panelNode.get("startU"));
+        result.put("patchPanelUHeight", panelNode.get("uHeight"));
+        result.put("dtuCode", "");
+        result.put("rs485PanelId", "");
+        result.put("rs485BusNo", "");
+        result.put("relationStatus", comparisonStatus);
+        result.put("comparisonStatus", comparisonStatus);
         result.put("hasSwitch", hasSwitch);
         result.put("hasPatchPanel", hasPatchPanel);
         result.put("hasInfoPoint", hasInfoPoint);
         result.put("hasDtu", hasDtu);
         result.put("dtuToPatchOk", hasDtu && hasPatchPanel);
-        result.put("switchToPatchOk", hasSwitch && hasPatchPanel);
-        result.put("patchToInfoPointOk", hasPatchPanel && hasInfoPoint);
+        result.put("switchToPatchOk", matched);
+        result.put("patchToInfoPointOk", matched);
         result.put("hasTopology", hasTopology);
+        result.put("actualDetectedBy", firstText(matchingActual.get("detectedBy")));
+        result.put("actualDetectedAt", matchingActual.get("detectedAt") == null ? "" : matchingActual.get("detectedAt"));
+        if ("MISMATCH".equals(comparisonStatus)) {
+            Map<String, Object> actual = actualLinks.get(0);
+            result.put("actualDeviceAId", firstText(actual.get("deviceAId")));
+            result.put("actualPortAName", firstText(actual.get("portAName")));
+            result.put("actualDeviceBId", firstText(actual.get("deviceBId")));
+            result.put("actualPortBName", firstText(actual.get("portBName")));
+        }
         if (!staticNodes.isEmpty()) {
             result.put("staticLinkCode", firstText(staticNodes.get(0).get("staticLinkCode")));
             result.put("staticLinkName", firstText(staticNodes.get(0).get("staticLinkName")));
         }
-        if (!relations.isEmpty()) {
-            result.put("relationId", relation.get("relationId"));
-            result.put("relationCode", firstText(relation.get("relationCode")));
-        }
         return result;
+    }
+
+    private boolean matchesPair(Map<String, Object> row, Long expectedA, Long expectedB) {
+        Long actualA = longValue(row.get("portAId"));
+        Long actualB = longValue(row.get("portBId"));
+        return expectedA != null && expectedB != null
+            && ((expectedA.equals(actualA) && expectedB.equals(actualB))
+                || (expectedA.equals(actualB) && expectedB.equals(actualA)));
+    }
+
+    private Long refIdOf(List<Map<String, Object>> rows, String nodeType) {
+        return longValue(rowOf(rows, nodeType).get("refId"));
+    }
+
+    private Long firstRefId(List<Map<String, Object>> rows, String... nodeTypes) {
+        return longValue(firstRow(rows, nodeTypes).get("refId"));
+    }
+
+    private Map<String, Object> rowOf(List<Map<String, Object>> rows, String nodeType) {
+        return rows.stream()
+            .filter(row -> nodeType.equalsIgnoreCase(string(row.get("nodeType"))))
+            .findFirst()
+            .orElse(Map.of());
+    }
+
+    private Map<String, Object> firstRow(List<Map<String, Object>> rows, String... nodeTypes) {
+        for (String nodeType : nodeTypes) {
+            Map<String, Object> row = rowOf(rows, nodeType);
+            if (!row.isEmpty()) {
+                return row;
+            }
+        }
+        return Map.of();
     }
 
     private String labelOf(List<Map<String, Object>> rows, String nodeType) {

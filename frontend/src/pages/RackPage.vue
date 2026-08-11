@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Delete, Download, Edit, Plus, Refresh, Upload } from '@element-plus/icons-vue';
+import { Connection, Delete, Download, Edit, Plus, Refresh, Upload } from '@element-plus/icons-vue';
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
@@ -10,13 +10,19 @@ import { useAuthStore } from '../stores/auth';
 import { useRackVisualizationStore } from '../stores/rackVisualization';
 import { isRackRangeAvailable, occupiedRackUnits, rackUnitRange } from '../utils/rackWorkbench';
 import { readApiErrorMessage } from '../utils/apiError';
-import type { RackDevice as SnapshotRackDevice, RackPort, RackRecord } from '../types/rackVisualization';
+import type { PortLink, RackDevice as SnapshotRackDevice, RackPort, RackRecord } from '../types/rackVisualization';
 import type { DevicePort as WorkbenchPort, RackDevice as WorkbenchDevice } from '../types/rackWorkbench';
 
 const route = useRoute();
 const auth = useAuthStore();
 const canOperate = computed(() => ['SUPER_ADMIN', 'ADMIN'].includes(String(auth.user?.role || '').toUpperCase()));
 const rackStore = useRackVisualizationStore();
+interface PlanningPanelExpose {
+  openForPorts: (switchPortId: number, panelPortId: number) => Promise<void>;
+}
+const planningPanelRef = ref<PlanningPanelExpose>();
+const quickPlanningMode = ref(false);
+const quickFirstPortId = ref<number>();
 const racks = ref<RackRecord[]>([]);
 const buildings = ref<BuildingOption[]>([]);
 const floors = ref<FloorOption[]>([]);
@@ -132,8 +138,20 @@ const deviceTypeOptions = computed(() => [
   { label: '配线架', value: 'ELECTRONIC_PATCH_PANEL' },
   { label: 'DTU设备', value: 'DTU' }
 ].filter((option) => deviceModels.value.some((model) => String(model.device_category || '').toUpperCase() === option.value)));
+const availableDeviceTypeOptions = computed(() => deviceTypeOptions.value.filter((option) =>
+  availableDevices.value.some((device) => String(device.device_type || '').toUpperCase() === option.value)
+));
 const filteredDeviceModels = computed(() => switchForm.value.deviceType
-  ? deviceModels.value.filter((model) => String(model.device_category || '').toUpperCase() === switchForm.value.deviceType)
+  ? deviceModels.value.filter((model) =>
+    String(model.device_category || '').toUpperCase() === switchForm.value.deviceType
+    && availableDevices.value.some((device) => Number(device.model_id) === Number(model.id))
+  )
+  : []);
+const filteredAvailableDevices = computed(() => switchForm.value.deviceType && switchForm.value.modelId
+  ? availableDevices.value.filter((device) =>
+    String(device.device_type || '').toUpperCase() === switchForm.value.deviceType
+    && Number(device.model_id) === Number(switchForm.value.modelId)
+  )
   : []);
 const isSwitchDevice = computed(() => switchForm.value.deviceType === 'SWITCH');
 const hasDeviceIp = computed(() => Boolean(switchForm.value.deviceType && switchForm.value.deviceType !== 'ELECTRONIC_PATCH_PANEL'));
@@ -406,20 +424,125 @@ watch(() => route.query.roomId, async (roomId, previous) => {
   await loadVisualization();
 });
 
-onMounted(refreshAll);
-onUnmounted(() => rackStore.disconnect());
+function onRackKeydown(event: KeyboardEvent) {
+  if (event.key !== 'Escape' || !quickPlanningMode.value) return;
+  quickPlanningMode.value = false;
+  quickFirstPortId.value = undefined;
+  rackStore.selectPort();
+}
+
+onMounted(() => {
+  window.addEventListener('keydown', onRackKeydown);
+  void refreshAll();
+});
+onUnmounted(() => {
+  window.removeEventListener('keydown', onRackKeydown);
+  rackStore.disconnect();
+});
 
 function onRackClick() {
+  if (quickPlanningMode.value) return;
   rackStore.selectPort();
   rackStore.selectDevice();
 }
 
-function onPortClick(port: RackPort | WorkbenchPort) {
+async function onPortClick(port: RackPort | WorkbenchPort) {
   const portId = Number(port.id);
   if (!Number.isFinite(portId)) {
     return;
   }
   rackStore.selectPort(portId);
+  if (!quickPlanningMode.value || !snapshot.value || !selectedRackId.value) return;
+  const context = portContext(portId);
+  if (!context || !['SWITCH', 'PANEL'].includes(context.kind)) {
+    ElMessage.warning('快速创建规划只支持交换机端口和配线架端口');
+    return;
+  }
+  const occupied = snapshot.value.plannedLinks.some((link) =>
+    Number(link.port_a_id) === portId || Number(link.port_b_id) === portId
+  );
+  if (occupied) {
+    ElMessage.warning('该端口已被活动规划链路占用');
+    return;
+  }
+  if (!quickFirstPortId.value) {
+    quickFirstPortId.value = portId;
+    ElMessage.info(`已选择${context.kind === 'SWITCH' ? '交换机' : '配线架'}端口，请选择另一类端口`);
+    return;
+  }
+  if (quickFirstPortId.value === portId) {
+    quickFirstPortId.value = undefined;
+    rackStore.selectPort();
+    ElMessage.info('已取消第一个端口');
+    return;
+  }
+  const first = portContext(quickFirstPortId.value);
+  if (!first || first.kind === context.kind) {
+    ElMessage.warning('链路两端必须分别为交换机端口和配线架端口');
+    return;
+  }
+  const switchPortId = first.kind === 'SWITCH' ? first.port.id : context.port.id;
+  const panelPortId = first.kind === 'PANEL' ? first.port.id : context.port.id;
+  try {
+    await http.post(`/racks/${selectedRackId.value}/planned-links/precheck`, {
+      portAId: switchPortId,
+      portBId: panelPortId
+    });
+    quickPlanningMode.value = false;
+    quickFirstPortId.value = undefined;
+    await planningPanelRef.value?.openForPorts(switchPortId, panelPortId);
+  } catch (error) {
+    ElMessage.error(readApiErrorMessage(error, '所选端口不能创建规划'));
+  }
+}
+
+function portContext(portId: number) {
+  if (!snapshot.value) return undefined;
+  for (const detail of snapshot.value.deviceDetails) {
+    const port = detail.ports.find((item) => Number(item.id) === portId);
+    if (!port) continue;
+    const type = String(detail.device.deviceType || '').toUpperCase();
+    const kind = type.includes('SWITCH') ? 'SWITCH' : (type.includes('PATCH') || type.includes('PANEL') ? 'PANEL' : 'OTHER');
+    return { detail, port, kind } as const;
+  }
+  return undefined;
+}
+
+function toggleQuickPlanning() {
+  quickPlanningMode.value = !quickPlanningMode.value;
+  quickFirstPortId.value = undefined;
+  rackStore.selectPort();
+  if (quickPlanningMode.value) {
+    ElMessage.info('快速创建规划已开启，请选择交换机端口或配线架端口');
+  }
+}
+
+async function movePlannedEndpoint(payload: { link: PortLink; movingEnd: 'SWITCH' | 'PANEL'; targetPortId: number }) {
+  if (!selectedRackId.value || payload.link.source !== 'MANUAL') return;
+  const currentPort = payload.movingEnd === 'SWITCH'
+    ? `${payload.link.switch_device_id || '-'} / ${payload.link.switch_port_name || payload.link.switch_port_id || '-'}`
+    : `${payload.link.panel_device_id || '-'} / ${payload.link.panel_port_name || payload.link.panel_port_id || '-'}`;
+  try {
+    await ElMessageBox.confirm(
+      `确认将${payload.movingEnd === 'SWITCH' ? '交换机端' : '配线架端'}从 ${currentPort} 移动到目标端口？已选择的信息点保持不变，静态链路不会修改。`,
+      '移动规划链路端点',
+      { type: 'warning', confirmButtonText: '确认移动', cancelButtonText: '取消' }
+    );
+  } catch {
+    return;
+  }
+  try {
+    await http.patch(`/racks/${selectedRackId.value}/planned-links/${payload.link.id}/endpoint`, {
+      movingEnd: payload.movingEnd,
+      targetPortId: payload.targetPortId,
+      expectedVersion: Number(payload.link.version || 0)
+    });
+    ElMessage.success('规划链路端点已移动');
+    await loadVisualization();
+  } catch (error) {
+    ElMessage.error(readApiErrorMessage(error, '移动规划链路端点失败'));
+    await loadVisualization();
+  }
 }
 
 function onDeviceClick(device: SnapshotRackDevice | WorkbenchDevice) {
@@ -464,8 +587,8 @@ function onAvailableDeviceChange() {
   const device = selectedAvailableDevice.value;
   if (!device) return;
   switchForm.value = {
-    deviceType: device.device_type,
-    modelId: Number(device.model_id),
+    deviceType: switchForm.value.deviceType,
+    modelId: switchForm.value.modelId,
     deviceId: device.device_id,
     ipAddress: device.ip_address || '',
     snmpVersion: device.snmp_version || 'v2c',
@@ -477,18 +600,21 @@ function onAvailableDeviceChange() {
 
 function onDeviceTypeChange() {
   switchForm.value.modelId = undefined;
+  selectedAvailableDeviceId.value = undefined;
+  switchForm.value.deviceId = '';
+  switchForm.value.ipAddress = '';
   switchForm.value.uHeight = 1;
-  if (!hasDeviceIp.value) {
-    switchForm.value.ipAddress = '';
-  }
-  if (!isSwitchDevice.value) {
-    switchForm.value.snmpVersion = 'v2c';
-    switchForm.value.snmpCommunity = '';
-  }
+  switchForm.value.snmpVersion = 'v2c';
+  switchForm.value.snmpCommunity = '';
 }
 
 function onModelChange() {
   switchForm.value.deviceType = String(selectedDeviceModel.value?.device_category || switchForm.value.deviceType || '').toUpperCase();
+  selectedAvailableDeviceId.value = undefined;
+  switchForm.value.deviceId = '';
+  switchForm.value.ipAddress = '';
+  switchForm.value.snmpVersion = 'v2c';
+  switchForm.value.snmpCommunity = '';
   switchForm.value.uHeight = Number(selectedDeviceModel.value?.u_height || switchForm.value.uHeight || 1);
   switchForm.value.startU = Math.min(switchForm.value.startU, maxStartU.value);
 }
@@ -524,9 +650,17 @@ async function saveSwitch() {
   if (!selectedRackId.value) {
     return;
   }
-  if (switchDialogMode.value === 'create' && !selectedAvailableDeviceId.value) {
-    ElMessage.warning('请选择需要上架的设备');
-    return;
+  const availableDevice = selectedAvailableDevice.value;
+  if (switchDialogMode.value === 'create') {
+    if (!availableDevice) {
+      ElMessage.warning('请选择需要上架的设备');
+      return;
+    }
+    if (String(availableDevice.device_type || '').toUpperCase() !== switchForm.value.deviceType
+      || Number(availableDevice.model_id) !== Number(switchForm.value.modelId)) {
+      ElMessage.warning('请选择与设备类型和设备型号一致的设备');
+      return;
+    }
   }
   const deviceId = switchForm.value.deviceId.trim();
   if (!deviceId) {
@@ -825,6 +959,16 @@ function readError(error: unknown) {
       <span><i class="port-dot unknown"></i>未知 {{ statusCounts.UNKNOWN }}</span>
       <span>规划链路 {{ snapshot.plannedLinks.length }}</span>
       <span>实际链路 {{ snapshot.actualLinks.length }}</span>
+      <el-button
+        v-if="canOperate"
+        size="small"
+        :type="quickPlanningMode ? 'primary' : 'default'"
+        :icon="Connection"
+        @click="toggleQuickPlanning"
+      >{{ quickPlanningMode ? '退出快速创建' : '快速创建规划' }}</el-button>
+      <span v-if="quickPlanningMode" class="quick-planning-hint">
+        {{ quickFirstPortId ? '已选择 1/2，请选择另一类未占用端口' : '请选择交换机端口或配线架端口' }}
+      </span>
     </div>
 
     <RackWorkbench
@@ -834,10 +978,12 @@ function readError(error: unknown) {
       :room-name="roomLabel(selectedRoom)"
       :selected-device-id="rackStore.selectedDeviceId ? String(rackStore.selectedDeviceId) : undefined"
       :selected-port-id="rackStore.selectedPortId ? String(rackStore.selectedPortId) : undefined"
+      :can-operate="canOperate"
       @rack-click="onRackClick"
       @device-click="onDeviceClick"
       @device-edit="onDeviceEdit"
       @port-click="onPortClick"
+      @link-endpoint-move="movePlannedEndpoint"
       @unit-click="openSwitchDialog"
     >
       <template v-if="canOperate" #device-actions>
@@ -849,6 +995,7 @@ function readError(error: unknown) {
 
       <template #planned-links>
         <RackLinkPlanningPanel
+          ref="planningPanelRef"
           v-if="selectedRackId"
           :rack-id="selectedRackId"
           :snapshot="snapshot"
@@ -868,19 +1015,25 @@ function readError(error: unknown) {
 
   <el-dialog v-model="switchDialogVisible" :title="switchDialogTitle" width="min(720px, calc(100vw - 32px))">
     <el-form label-width="120px" class="crud-form">
+      <el-form-item label="设备类型" required>
+        <el-select v-if="switchDialogMode === 'create'" v-model="switchForm.deviceType" class="full-input" placeholder="请选择设备类型" @change="onDeviceTypeChange">
+          <el-option v-for="option in availableDeviceTypeOptions" :key="option.value" :label="option.label" :value="option.value" />
+        </el-select>
+        <el-input v-else :model-value="deviceTypeOptions.find(option => option.value === switchForm.deviceType)?.label || '-'" disabled />
+      </el-form-item>
+      <el-form-item label="设备型号" required>
+        <el-select v-if="switchDialogMode === 'create'" v-model="switchForm.modelId" class="full-input" filterable placeholder="请先选择设备类型" :disabled="!switchForm.deviceType" @change="onModelChange">
+          <el-option v-for="model in filteredDeviceModels" :key="model.id" :label="model.model_code" :value="Number(model.id)" />
+        </el-select>
+        <el-input v-else :model-value="selectedDeviceModel?.model_code || '-'" disabled />
+      </el-form-item>
       <el-form-item v-if="switchDialogMode === 'create'" label="选择设备" required>
-        <el-select v-model="selectedAvailableDeviceId" class="full-input" filterable placeholder="选择已完善型号且尚未上架的设备" @change="onAvailableDeviceChange">
-          <el-option v-for="device in availableDevices" :key="device.id" :label="`${device.device_id} · ${device.model_code}`" :value="Number(device.id)" />
+        <el-select v-model="selectedAvailableDeviceId" class="full-input" filterable placeholder="请先选择设备类型和设备型号" :disabled="!switchForm.modelId" @change="onAvailableDeviceChange">
+          <el-option v-for="device in filteredAvailableDevices" :key="device.id" :label="device.device_id" :value="Number(device.id)" />
         </el-select>
       </el-form-item>
       <el-form-item label="设备ID" required>
         <el-input v-model="switchForm.deviceId" disabled />
-      </el-form-item>
-      <el-form-item label="设备类型" required>
-        <el-input :model-value="deviceTypeOptions.find(option => option.value === switchForm.deviceType)?.label || '-'" disabled />
-      </el-form-item>
-      <el-form-item label="设备型号" required>
-        <el-input :model-value="selectedDeviceModel?.model_code || '-'" disabled />
       </el-form-item>
       <el-form-item label="高度 U">
         <el-tag type="info">{{ selectedTemplateUHeight }}U</el-tag>

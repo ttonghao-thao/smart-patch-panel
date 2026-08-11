@@ -2,6 +2,9 @@
 
 ## Done
 
+- 2026-08-12: 【机柜管理/楼栋管理】按确认样张完成链路规划交互：`MANUAL` 信息点可选且可后补，`STATIC` 保持 18 列和信息点全部必填并只读；两类规划统一以设备图片上层蓝线连接真实端口，支持从交换机或配线架任一空闲端口快速创建，仅手动规划可拖动任一端点且保留另一端与信息点。楼栋信息点详情改为静态链路期望与实际端口对比，只有完全匹配显示绿色。新增最终 Schema V4、管理员接口、服务端占用/类型/版本校验和 ADR-014。
+- 2026-08-11: 【机柜管理】创建规划弹窗严格按确认样张重构：展示固定楼栋、楼层/房间筛选、交换机 → 配线架 → 信息点三段路径卡、可用信息点数量和单选高亮；选择信息点后同步回填路径卡与底部摘要，右下角保留取消和创建规划。真实接口、管理员权限和后端规划校验保持不变。前端 13 个测试文件、100 项测试，`vue-tsc` 和生产构建均通过；本地服务未运行，真实数据浏览器视觉验收待执行。
+- 2026-08-11: 【机柜管理】上架设备改为“设备类型 → 设备型号 → 设备”三级联动；类型、型号和设备均按已完善型号且未上架的真实设备逐级筛选，切换上级条件会清空下级选择，提交前复核三者一致；后端上架、权限和 U 位校验保持不变。前端 13 个测试文件、100 项测试，`vue-tsc` 和生产构建均通过；浏览器实机验收待执行。
 - 2026-08-11: 修复【设备管理】读模型引用不存在的 floors.code 导致页面 500；改为最终 Schema 真实的 floors.floor_no，新增专用服务回归测试。
 - 2026-08-10: 【机柜管理与7.10控制】机柜缩放只保留默认“标准”和“放大”，链路默认“全部链路”，无链路/未选对象/端点无法定位均有反馈，规划虚线与实际实线可区分；端口状态改为无规划无实际为空闲、规划缺失实际或不一致为错误、离线或无法确认未知。7.10查询命令按协议规定的状态主题完成命令，`response` 类命令继续按7.11处理；新增持久化状态等待项和超时状态。MQTT端口事件/状态仅在同一 UID 唯一解析为两个已上架同机柜端口时更新实际链路，单端或冲突 UID 不推测对端。
 - 2026-08-10: 【设备管理】改为“设备关系/机柜位置”双视图：DTU 与配线架按真实 MQTT `dtu_panels` 归属、RS485 position/address 和活动状态展示，交换机保持独立手工资产列表；新增 DTU 组级配线架型号策略与批量事务更新，写入后自动继承到后续 MQTT 同步的配线架。批量更新预检型号类型、机柜 U 位冲突和端口缩减对既有规划/实际链路的影响；配线架不再允许单台改型号。
@@ -100,6 +103,7 @@
 
 ## Verified
 
+- 机柜链路交互与信息点静态实际拓扑：`mvn test`（303 项通过，覆盖 MANUAL 可空信息点与保留信息点的端点移动、STATIC 必填/只读、信息点静态实际匹配及既有 18 列导入）；`npm test -- --run`（13 个测试文件、101 项通过，其中机柜 25 项、楼栋 8 项）；`vue-tsc --noEmit`、`npm run build`、`git diff --check` 通过，保留现有 Rollup PURE 注释和大包体积警告。本地 Backend/Frontend 未运行，未执行真实 PostgreSQL Flyway、登录权限、浏览器拖动及 MQTT 实际链路现场验收；macOS 无 `pwsh`，仓库治理脚本待 GitHub CI 执行。
 - 设备管理 DTU/配线架关系与组级型号：`mvn test -q`（290 项通过，覆盖最终 Schema V2、DTU 活动配线架批量型号更新、MQTT 同步构造与既有设备回归）；`npm test -- --run`（13 个测试文件、99 项通过，覆盖关系读模型、双视图和组级型号入口）；`npm run build` 通过，保留现有 Rollup PURE 注释和大包体积警告；`git diff --check` 通过。当前未运行本地服务，真实 MQTT REGISTER 与浏览器联调待部署环境验收；macOS 未安装 `pwsh/powershell.exe`，仓库治理脚本待 CI 执行。
 - 静态链路导入与规划创建统一：`mvn -Dtest=TemplateExcelImportServiceTest,PortTopologyServiceTest,ImportExportControllerTest,ImportModuleTest test`（21 项通过，覆盖 18 列表头、逐字段非空、额外字段、真实启用资源、同楼栋、统一规划写入、事件及旧入口停用）；`mvn test`（289 项通过）；`npm test -- --run`（12 个测试文件、97 项通过，其中机柜工作台 23 项）；`vue-tsc --noEmit`、`npm run build` 通过，保留现有 Rollup PURE 注释和大包体积警告；`git diff --check` 通过，无新 Flyway migration。macOS 无 `pwsh`，仓库治理脚本待 GitHub CI 执行。
 - 信息点 15 列模板/导入/导出对齐：`mvn -Dtest=TemplateExcelImportServiceTest,ImportExportControllerTest test`（8 项通过，覆盖表头顺序、空台账、业务值转换、XLSX 响应头及导出文件回送导入预校验）；`mvn test`（283 项通过）；`npm test -- --run`（12 个测试文件、96 项通过）；`vue-tsc --noEmit`、`npm run build` 通过，保留现有 Rollup PURE 注释和大包体积警告；`git diff --check` 通过，无新 Flyway migration。macOS 无 `pwsh`，仓库治理脚本待 GitHub CI 执行。

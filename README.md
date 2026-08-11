@@ -74,7 +74,7 @@
 - 【设备管理】只允许手工新增交换机；DTU和配线架由 MQTT 同步后补齐同类型型号。页面提供 DTU→配线架关系和按机柜位置两种视图；同一 DTU 的活动配线架由组级策略统一型号，批量更新后续 MQTT 新配线架自动继承，配线架不允许逐台改型号。三类设备 IP 均为选填资产资料，配线架 IP 不参与 MQTT 通信。点击机柜空闲 U 位只选择已有且尚未上架的设备，并按型号高度连续占位，冲突时提示具体 U 位。
 - 设备实例端口稳定关联型号端口；设备前面板、端口状态、端口点击区域和链路线使用型号坐标及同一当前 DOM 几何重新计算，窗口缩放、浏览器缩放、滚动和 U 位高度切换后端口不偏移或错标。
 - 设备实例端口以设备内唯一正整数端口ID表示识别出的端口序号，以端口名称表示 `GE 0/0/5`、`GE5`、`P21` 等可读标识；数据库主键不作为页面或导入标识。
-- 规划链路只允许交换机端口连接配线架端口，并必须选择配线架同楼栋内一个未占用信息点；创建弹窗同一行展示楼层/房间筛选和两端设备ID、端口ID、端口名称、完整 U 位范围，信息点表格首列单选，类型统一显示为“数据/语音”。机柜管理使用唯一的 18 列静态链路 XLSX 模板，所有字段必填；手工创建和静态导入共用真实资源、启用状态、端口类型、占用关系及同楼栋校验，统一生成规划链路并标记来源。
+- 规划链路只允许交换机端口连接配线架端口；`MANUAL` 信息点可选并支持后补，`STATIC` 继续使用唯一 18 列全字段必填 XLSX。机柜内可从任一侧空闲端口快速创建，静态/手动规划统一以图片上层蓝线清晰连接端口；仅手动规划可拖动任一端到同类型空闲端口，静态规划只读。楼栋信息点详情以静态链路为基线，只有实际端口对完全匹配时显示绿色。
 - 支持规划链路、实际链路、端口状态、端口选中、设备选中、链路过滤和 WebSocket 增量推送。
 - 端口链路状态包含 `IDLE`、`CORRECT`、`ERROR`、`UNKNOWN`。
 - 支持房间 3D 机柜视图、机柜状态颜色、告警闪烁、点击详情和双击进入 2D 机柜页。
@@ -413,6 +413,9 @@ REST 接口：
 
 - `GET /api/racks/{id}/visualization`
 - `GET/POST /api/racks/{rackId}/planned-links`
+- `POST /api/racks/{rackId}/planned-links/precheck`
+- `PUT /api/racks/{rackId}/planned-links/{linkId}/info-point`
+- `PATCH /api/racks/{rackId}/planned-links/{linkId}/endpoint`
 - `DELETE /api/racks/{rackId}/planned-links/{linkId}`
 - `GET /api/racks/{rackId}/actual-links`
 - `GET /api/racks/{rackId}/port-statuses`

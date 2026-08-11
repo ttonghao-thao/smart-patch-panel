@@ -131,6 +131,7 @@ export interface PortLink {
   confidence?: number;
   adapter_online?: boolean;
   status?: string;
+  version?: number;
 }
 
 export interface PortStatus {

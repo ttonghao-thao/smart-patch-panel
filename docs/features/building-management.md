@@ -20,6 +20,7 @@
 - 普通房间、配线间和信息点图标均可拖动，坐标按比例持久化。
 - 替换或删除底图不得删除楼层、房间、信息点、链路或原坐标。
 - 配线间无需关联 DTU 位置；双击配线间标记进入机柜管理。
+- 双击信息点的链路关系以最新活动静态链路为期望基线，展示真实交换机、配线架、端口和信息点资料；只有实际端口对完全匹配静态基线时两段连线为绿色。未检测到实际连接、端口不一致、状态未知、无静态链路或静态数据异常分别显示状态，手动规划不参与匹配判定。
 
 ## 操作
 
@@ -39,4 +40,5 @@
 - [楼层地图标记与图例图标统一](../changes/2026-08-02-floor-marker-legend-icons.md)
 - [信息点创建后图标不显示修复](../changes/2026-07-26-information-point-marker-persistence.md)
 - [系统资源管理集中交付](../changes/2026-07-23-system-resource-management.md)
+- [机柜链路交互与信息点静态实际拓扑](../changes/2026-08-12-rack-link-interaction-and-info-topology.md)
 - [楼栋与信息点回归](../regression/building-information-point.md)

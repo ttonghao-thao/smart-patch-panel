@@ -19,3 +19,4 @@ ADR（Architecture Decision Record）记录长期有效、会影响后续实现�
 - [ADR-011：全新环境使用最终数据库基线](ADR-011-final-schema-baseline.md)
 - [ADR-012：DTU 配线架统一型号策略与双视图设备管理](ADR-012-dtu-panel-model-policy-and-device-views.md)
 - [ADR-013：MQTT状态查询闭环与实际链路协调](ADR-013-mqtt-status-query-and-actual-link-reconciliation.md)
+- [ADR-014：手动规划可选信息点与静态实际链路边界](ADR-014-manual-planning-static-actual-boundary.md)

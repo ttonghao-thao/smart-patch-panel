@@ -370,4 +370,42 @@ class InfoPointControllerTest {
         assertEquals(true, topology.get("hasTopology"));
         assertEquals("信息点 IP-003", topology.get("infoPointName"));
     }
+
+    @Test
+    void operationDetailMarksGreenOnlyWhenActualPortsMatchStaticTopology() {
+        InfoPointMapper mapper = mock(InfoPointMapper.class);
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+        InfoPointController controller = new InfoPointController(mapper, jdbcTemplate);
+        when(jdbcTemplate.queryForList(contains("from info_points ip"), eq(8L)))
+            .thenReturn(List.of(Map.of("id", 8L, "code", "IP-008", "name", "主机008")));
+        when(jdbcTemplate.queryForList(contains("from static_links sl"), eq(8L)))
+            .thenReturn(List.of(
+                Map.of("staticLinkId", 38L, "staticLinkCode", "SL-008", "staticLinkName", "静态链路008", "nodeType", "SWITCH_PORT", "label", "SW-001 GE48", "refId", 11L, "deviceId", "SW-001", "portName", "GE48"),
+                Map.of("staticLinkId", 38L, "staticLinkCode", "SL-008", "staticLinkName", "静态链路008", "nodeType", "PATCH_PANEL_PORT", "label", "PP-001 P06", "refId", 22L, "deviceId", "PP-001", "portName", "P06"),
+                Map.of("staticLinkId", 38L, "staticLinkCode", "SL-008", "staticLinkName", "静态链路008", "nodeType", "INFO_POINT", "label", "信息点 IP-008", "refId", 8L)
+            ));
+        when(jdbcTemplate.queryForList(contains("from actual_port_links actual"), eq(11L), eq(22L), eq(11L), eq(22L)))
+            .thenReturn(List.of(Map.of(
+                "portAId", 22L,
+                "portBId", 11L,
+                "adapterOnline", true,
+                "detectedBy", "MQTT",
+                "deviceAId", "PP-001",
+                "portAName", "P06",
+                "deviceBId", "SW-001",
+                "portBName", "GE48"
+            )));
+
+        Map<String, Object> detail = controller.operationDetail(8L);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> topology = (Map<String, Object>) detail.get("topology");
+
+        assertEquals("MATCHED", topology.get("comparisonStatus"));
+        assertEquals(true, topology.get("switchToPatchOk"));
+        assertEquals(true, topology.get("patchToInfoPointOk"));
+        assertEquals("SW-001", topology.get("switchName"));
+        assertEquals("GE48", topology.get("switchPort"));
+        assertEquals("PP-001", topology.get("patchPanelName"));
+        assertEquals("P06", topology.get("patchPanelPort"));
+    }
 }

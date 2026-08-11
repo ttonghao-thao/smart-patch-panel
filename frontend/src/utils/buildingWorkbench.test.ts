@@ -51,6 +51,12 @@ describe('building management workbench', () => {
     expect(buildingWorkbenchSource).toContain("'信息点'");
     expect(buildingWorkbenchSource).toContain('activeInfoPointTopology.patchPanelName');
     expect(buildingWorkbenchSource).toContain('activeInfoPointTopology.switchName');
+    expect(buildingWorkbenchSource).toContain("MATCHED: '实际链路正常'");
+    expect(buildingWorkbenchSource).toContain("MISMATCH: '实际链路与静态链路不一致'");
+    expect(buildingWorkbenchSource).toContain('实际连接');
+    expect(buildingWorkbenchSource).toContain('固定布线');
+    expect(buildingWorkbenchSource).toContain("topologyComparisonStatus.value === 'MATCHED'");
+    expect(buildingWorkbenchSource).toContain("['MISMATCH', 'STATIC_INVALID']");
   });
 
   it('uses fuzzy name search and exactly one room type', () => {

@@ -13,6 +13,7 @@ const props = withDefaults(defineProps<{
   selectedPortId?: string;
   linkMode?: LinkMode;
   unitHeight?: number;
+  canOperate?: boolean;
 }>(), {
   linkMode: 'selectedPort',
   unitHeight: DEFAULT_UNIT_HEIGHT
@@ -23,6 +24,7 @@ const emit = defineEmits<{
   deviceClick: [device: RackDevice];
   deviceEdit: [device: RackDevice];
   portClick: [port: DevicePort];
+  linkEndpointMove: [payload: { link: import('../../types/rackVisualization').PortLink; movingEnd: 'SWITCH' | 'PANEL'; targetPortId: number }];
   unitClick: [unit: number];
 }>();
 
@@ -153,6 +155,8 @@ onUnmounted(() => {
           :link-mode="linkMode"
           :selected-device-id="selectedDeviceId"
           :selected-port-id="selectedPortId"
+          :can-operate="canOperate"
+          @endpoint-move="emit('linkEndpointMove', $event)"
         />
         <RackDeviceItem
           v-for="device in rack.devices"
