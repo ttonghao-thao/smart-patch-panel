@@ -17,6 +17,17 @@ import org.springframework.jdbc.core.JdbcTemplate;
 class DeviceManagementServiceTest {
 
     @Test
+    void overviewUsesTheFinalSchemaFloorNumberInsteadOfANonexistentFloorCode() {
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+        DeviceManagementService service = new DeviceManagementService(jdbcTemplate, mock(DevicePortProvisioningService.class));
+        when(jdbcTemplate.queryForList(contains("from devices d"), eq("%device%"))).thenReturn(List.of());
+
+        service.overview("device", null, null, null, null);
+
+        verify(jdbcTemplate).queryForList(contains("floor.floor_no as \"floorNo\""), eq("%device%"));
+    }
+
+    @Test
     void appliesOnePanelModelToEveryActivePanelAndRecordsTheDtuDefault() {
         JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
         DevicePortProvisioningService provisioningService = mock(DevicePortProvisioningService.class);

@@ -75,6 +75,7 @@
 
 ## 设备管理关系与批量型号
 
+- [ ] 打开【设备管理】调用 GET /api/devices/management-overview 时，位置查询使用 floors.floor_no 与 floors.name；不得引用最终 Schema 中不存在的 floors.code，无设备记录时也应正常返回空读模型。
 - [ ] 【设备管理】默认“设备关系”视图按真实 `dtu_controllers → dtu_panels → devices` 展示 DTU 与配线架，配线架按 MQTT `position` 排序，显示 `address`、活动/非活动、在线状态和所属 DTU；交换机不混入 DTU 树。
 - [ ] 切换“机柜位置”视图后，设备按楼栋、楼层、配线间、机柜分组并按 U 位排序；未上架设备单独显示，机柜跳转进入既有机柜工作台。
 - [ ] MQTT DTU/配线架仍不能手工新增或删除，设备ID、类型和租户只读；仅交换机可新增/删除，所有写按钮只对 `SUPER_ADMIN/ADMIN` 可见且后端拒绝越权请求。

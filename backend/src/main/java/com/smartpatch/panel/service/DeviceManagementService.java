@@ -41,7 +41,7 @@ public class DeviceManagementService {
                    dm.model_code as \"modelCode\", dm.port_count as \"portCount\", dm.u_height as \"modelUHeight\",
                    brand.name as \"brandName\",
                    rack.code as \"rackCode\", rack.name as \"rackName\", room.code as \"roomCode\",
-                   room.name as \"roomName\", floor.code as \"floorCode\", floor.name as \"floorName\",
+                   room.name as \"roomName\", floor.floor_no as \"floorNo\", floor.name as \"floorName\",
                    building.code as \"buildingCode\", building.name as \"buildingName\",
                    dtu.id as \"dtuControllerId\", dtu.code as \"dtuCode\",
                    dtu.online_status as \"dtuOnlineStatus\", dtu.archived as \"dtuArchived\",

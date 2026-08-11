@@ -6,6 +6,7 @@
 
 ## 索引
 
+- [2026-08-11 修复设备管理楼层字段查询](2026-08-11-device-management-floor-query.md)
 - [2026-08-10 机柜链路状态与7.10状态响应闭环](2026-08-10-rack-link-status-command-reconciliation.md)
 - [2026-08-10 DTU 配线架关系与设备管理双视图](2026-08-10-device-management-dtu-panel-topology.md)
 - [2026-08-09 静态链路导入与规划创建统一](2026-08-09-static-link-import-planning-alignment.md)
