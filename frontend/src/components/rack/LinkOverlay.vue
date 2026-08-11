@@ -1,11 +1,13 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, onMounted, onUnmounted, ref } from 'vue';
 import type { LinkMode, Rack } from '../../types/rackWorkbench';
 import type { RackVisualizationSnapshot, PortLink } from '../../types/rackVisualization';
 import { linkVisibleForMode, toRackLinks } from '../../utils/rackWorkbench';
 import { PORT_STATUS_COLOR } from './panelUtils';
 
-const props = defineProps<{
+const PLANNED_LINK_COLOR = '#18b7f1';
+
+const props = withDefaults(defineProps<{
   rack: Rack;
   snapshot: RackVisualizationSnapshot;
   portCenters: Record<string, { x: number; y: number }>;
@@ -14,51 +16,229 @@ const props = defineProps<{
   linkMode: LinkMode;
   selectedPortId?: string;
   selectedDeviceId?: string;
+  canOperate?: boolean;
+}>(), { canOperate: false });
+
+const emit = defineEmits<{
+  endpointMove: [payload: { link: PortLink; movingEnd: 'SWITCH' | 'PANEL'; targetPortId: number }];
 }>();
 
-const paths = computed(() => toRackLinks(props.snapshot)
+const svgRef = ref<SVGSVGElement>();
+const selectedPlannedLinkId = ref<number>();
+const dragState = ref<{
+  link: PortLink;
+  movingEnd: 'SWITCH' | 'PANEL';
+  fixed: { x: number; y: number };
+  pointer: { x: number; y: number };
+  targetPortId?: number;
+}>();
+
+const visibleLinks = computed(() => toRackLinks(props.snapshot)
   .filter((link) => linkVisibleForMode(link.raw, props.linkMode, props.selectedPortId, props.selectedDeviceId, props.snapshot))
-  .map((link) => {
+  .sort((a, b) => Number(a.kind === 'planned') - Number(b.kind === 'planned')));
+
+const paths = computed(() => visibleLinks.value
+  .map((link, index) => {
     const from = portPoint(link.raw, 'a');
     const to = portPoint(link.raw, 'b');
-    if (!from || !to) {
-      return undefined;
-    }
-    const controlX = Math.max(from.x, to.x, props.overlaySize.width - 44);
+    if (!from || !to) return undefined;
     return {
       id: link.id,
       kind: link.kind,
       status: link.status,
-      label: `${link.raw.device_a_id || link.raw.switch_device_id || ''} ${link.raw.port_a_name || link.raw.switch_port_name || link.raw.port_a_id} → ${link.raw.device_b_id || link.raw.panel_device_id || ''} ${link.raw.port_b_name || link.raw.panel_port_name || link.raw.port_b_id}`,
-      d: `M ${from.x} ${from.y} C ${controlX} ${from.y}, ${controlX} ${to.y}, ${to.x} ${to.y}`
+      raw: link.raw,
+      from,
+      to,
+      label: linkLabel(link.raw, link.kind),
+      d: cablePath(from, to, index)
     };
   })
-  .filter((path): path is { id: string; kind: 'planned' | 'actual'; status: keyof typeof PORT_STATUS_COLOR; label: string; d: string } => Boolean(path)));
+  .filter((path): path is NonNullable<typeof path> => Boolean(path)));
 
-const unresolvedLinkCount = computed(() => toRackLinks(props.snapshot)
-  .filter((link) => linkVisibleForMode(link.raw, props.linkMode, props.selectedPortId, props.selectedDeviceId, props.snapshot))
+const selectedPath = computed(() => paths.value.find((path) =>
+  path.kind === 'planned' && Number(path.raw.id) === selectedPlannedLinkId.value
+));
+
+const unresolvedLinkCount = computed(() => visibleLinks.value
   .filter((link) => !portPoint(link.raw, 'a') || !portPoint(link.raw, 'b')).length);
 
 function portPoint(link: PortLink, side: 'a' | 'b') {
-  const portId = String(side === 'a' ? link.port_a_id : link.port_b_id);
-  return props.portCenters[portId];
+  return props.portCenters[String(side === 'a' ? link.port_a_id : link.port_b_id)];
 }
+
+function cablePath(from: { x: number; y: number }, to: { x: number; y: number }, index: number) {
+  const direction = to.y >= from.y ? 1 : -1;
+  const vertical = Math.max(24, Math.min(86, Math.abs(to.y - from.y) * 0.45));
+  const laneOffset = ((index % 5) - 2) * 10;
+  return `M ${from.x} ${from.y} C ${from.x + laneOffset} ${from.y + direction * vertical}, ${to.x + laneOffset} ${to.y - direction * vertical}, ${to.x} ${to.y}`;
+}
+
+function linkLabel(link: PortLink, kind: 'planned' | 'actual') {
+  const source = kind === 'planned'
+    ? (link.source === 'STATIC' ? '静态导入规划（只读）' : '手动规划')
+    : '实际链路';
+  const info = link.info_point_code ? ` · 信息点 ${link.info_point_code}` : ' · 未补充信息点';
+  return `${source}：${link.device_a_id || link.switch_device_id || ''} ${link.port_a_name || link.switch_port_name || link.port_a_id} → ${link.device_b_id || link.panel_device_id || ''} ${link.port_b_name || link.panel_port_name || link.port_b_id}${kind === 'planned' ? info : ''}`;
+}
+
+function selectPath(path: NonNullable<typeof paths.value[number]>) {
+  if (path.kind !== 'planned') return;
+  selectedPlannedLinkId.value = Number(path.raw.id);
+}
+
+function beginDrag(event: PointerEvent, link: PortLink, movingEnd: 'SWITCH' | 'PANEL') {
+  if (!props.canOperate || link.source !== 'MANUAL') return;
+  event.preventDefault();
+  event.stopPropagation();
+  const from = portPoint(link, 'a');
+  const to = portPoint(link, 'b');
+  if (!from || !to) return;
+  const movingPoint = movingEnd === 'SWITCH' ? from : to;
+  dragState.value = {
+    link,
+    movingEnd,
+    fixed: movingEnd === 'SWITCH' ? to : from,
+    pointer: movingPoint
+  };
+}
+
+function onPointerMove(event: PointerEvent) {
+  if (!dragState.value) return;
+  const pointer = localPoint(event);
+  if (!pointer) return;
+  dragState.value.pointer = pointer;
+  dragState.value.targetPortId = nearestValidPort(pointer, dragState.value.link, dragState.value.movingEnd);
+  if (dragState.value.targetPortId) {
+    dragState.value.pointer = props.portCenters[String(dragState.value.targetPortId)] || pointer;
+  }
+}
+
+function onPointerUp() {
+  const drag = dragState.value;
+  dragState.value = undefined;
+  if (!drag?.targetPortId) return;
+  const currentPortId = Number(drag.movingEnd === 'SWITCH' ? drag.link.port_a_id : drag.link.port_b_id);
+  if (drag.targetPortId === currentPortId) return;
+  emit('endpointMove', {
+    link: drag.link,
+    movingEnd: drag.movingEnd,
+    targetPortId: drag.targetPortId
+  });
+}
+
+function localPoint(event: PointerEvent) {
+  const svg = svgRef.value;
+  if (!svg) return undefined;
+  const rect = svg.getBoundingClientRect();
+  return {
+    x: (event.clientX - rect.left) * props.overlaySize.width / Math.max(1, rect.width),
+    y: (event.clientY - rect.top) * props.overlaySize.height / Math.max(1, rect.height)
+  };
+}
+
+function nearestValidPort(pointer: { x: number; y: number }, link: PortLink, movingEnd: 'SWITCH' | 'PANEL') {
+  const occupied = new Set<number>();
+  props.snapshot.plannedLinks.forEach((candidate) => {
+    if (Number(candidate.id) === Number(link.id)) return;
+    occupied.add(Number(candidate.port_a_id));
+    occupied.add(Number(candidate.port_b_id));
+  });
+  let nearest: { id: number; distance: number } | undefined;
+  props.snapshot.deviceDetails.forEach((detail) => {
+    const type = String(detail.device.deviceType || '').toUpperCase();
+    const correctType = movingEnd === 'SWITCH'
+      ? type.includes('SWITCH')
+      : (type.includes('PATCH') || type.includes('PANEL'));
+    if (!correctType) return;
+    detail.ports.forEach((port) => {
+      if (occupied.has(Number(port.id)) || ['INACTIVE', 'DISABLED'].includes(String(port.status || '').toUpperCase())) return;
+      const center = props.portCenters[String(port.id)];
+      if (!center) return;
+      const distance = Math.hypot(pointer.x - center.x, pointer.y - center.y);
+      if (distance <= 28 && (!nearest || distance < nearest.distance)) {
+        nearest = { id: Number(port.id), distance };
+      }
+    });
+  });
+  return nearest?.id;
+}
+
+onMounted(() => {
+  window.addEventListener('pointermove', onPointerMove);
+  window.addEventListener('pointerup', onPointerUp);
+});
+
+onUnmounted(() => {
+  window.removeEventListener('pointermove', onPointerMove);
+  window.removeEventListener('pointerup', onPointerUp);
+});
 </script>
 
 <template>
-  <svg class="link-overlay" :viewBox="`0 0 ${overlaySize.width} ${overlaySize.height}`" preserveAspectRatio="none">
+  <svg ref="svgRef" class="link-overlay" :viewBox="`0 0 ${overlaySize.width} ${overlaySize.height}`" preserveAspectRatio="none">
+    <g v-for="path in paths" :key="path.id">
+      <path
+        v-if="path.kind === 'planned'"
+        :d="path.d"
+        fill="none"
+        stroke="rgba(255,255,255,.9)"
+        stroke-width="7"
+        class="link-halo"
+      />
+      <path
+        :d="path.d"
+        fill="none"
+        :stroke="path.kind === 'planned' ? PLANNED_LINK_COLOR : PORT_STATUS_COLOR[path.status]"
+        :stroke-width="path.kind === 'planned' ? 3.5 : 2.5"
+        :stroke-dasharray="path.kind === 'actual' && path.status === 'unknown' ? '8 6' : undefined"
+        class="link-path"
+        :class="{
+          editable: canOperate && path.kind === 'planned' && path.raw.source === 'MANUAL',
+          selected: path.kind === 'planned' && Number(path.raw.id) === selectedPlannedLinkId
+        }"
+        @click.stop="selectPath(path)"
+      >
+        <title>{{ path.label }}</title>
+      </path>
+      <template v-if="path.kind === 'planned'">
+        <circle :cx="path.from.x" :cy="path.from.y" r="4.5" :fill="PLANNED_LINK_COLOR" class="link-endpoint" />
+        <circle :cx="path.to.x" :cy="path.to.y" r="4.5" :fill="PLANNED_LINK_COLOR" class="link-endpoint" />
+      </template>
+    </g>
+
+    <template v-if="selectedPath && canOperate && selectedPath.raw.source === 'MANUAL'">
+      <circle
+        :cx="selectedPath.from.x"
+        :cy="selectedPath.from.y"
+        r="9"
+        class="drag-handle"
+        @pointerdown="beginDrag($event, selectedPath.raw, 'SWITCH')"
+      />
+      <circle
+        :cx="selectedPath.to.x"
+        :cy="selectedPath.to.y"
+        r="9"
+        class="drag-handle"
+        @pointerdown="beginDrag($event, selectedPath.raw, 'PANEL')"
+      />
+    </template>
+
     <path
-      v-for="path in paths"
-      :key="path.id"
-      :d="path.d"
+      v-if="dragState"
+      :d="cablePath(dragState.fixed, dragState.pointer, 0)"
       fill="none"
-      :stroke="PORT_STATUS_COLOR[path.status]"
-      :stroke-width="path.status === 'error' ? 3 : 2"
-      :stroke-dasharray="path.status === 'unknown' ? '8 6' : (path.kind === 'planned' ? '7 5' : undefined)"
-      class="link-path"
-    >
-      <title>{{ path.label }}</title>
-    </path>
+      :stroke="PLANNED_LINK_COLOR"
+      stroke-width="4"
+      stroke-dasharray="6 4"
+      class="drag-preview"
+    />
+    <circle
+      v-if="dragState?.targetPortId"
+      :cx="dragState.pointer.x"
+      :cy="dragState.pointer.y"
+      r="10"
+      class="drag-target"
+    />
     <text v-if="unresolvedLinkCount" x="12" y="22" class="link-diagnostic">{{ unresolvedLinkCount }} 条链路端点无法定位</text>
   </svg>
 </template>
@@ -67,15 +247,49 @@ function portPoint(link: PortLink, side: 'a' | 'b') {
 .link-overlay {
   position: absolute;
   inset: 0;
-  z-index: 3;
+  z-index: 6;
   width: 100%;
   height: 100%;
   pointer-events: none;
 }
 
 .link-path {
-  opacity: 0.82;
-  filter: drop-shadow(0 1px 2px rgba(15, 23, 42, 0.2));
+  opacity: 0.94;
+  filter: drop-shadow(0 1px 2px rgba(15, 23, 42, 0.35));
+  pointer-events: none;
+}
+
+.link-path.editable {
+  cursor: pointer;
+  pointer-events: stroke;
+}
+
+.link-path.selected {
+  stroke-width: 4.5;
+}
+
+.link-halo,
+.link-endpoint {
+  pointer-events: none;
+}
+
+.drag-handle {
+  fill: #fff;
+  stroke: #18b7f1;
+  stroke-width: 4;
+  cursor: grab;
+  pointer-events: all;
+}
+
+.drag-preview,
+.drag-target {
+  pointer-events: none;
+}
+
+.drag-target {
+  fill: rgba(24, 183, 241, 0.2);
+  stroke: #18b7f1;
+  stroke-width: 3;
 }
 
 .link-diagnostic {

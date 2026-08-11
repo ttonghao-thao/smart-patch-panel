@@ -132,10 +132,15 @@ describe('rack workbench model', () => {
     expect(rackCanvasSource).toContain('Math.max(UNIT_HEIGHT_PRESETS.normal, height)');
   });
 
-  it('defaults to all links and distinguishes planned from actual paths', () => {
+  it('renders planned links above device images with one clear blue cable style', () => {
     expect(rackWorkbenchSource).toContain("const linkMode = ref<LinkMode>('all')");
     expect(rackWorkbenchSource).toContain('当前机柜暂无规划链路和实际链路');
-    expect(linkOverlaySource).toContain("path.kind === 'planned' ? '7 5' : undefined");
+    expect(linkOverlaySource).toContain("const PLANNED_LINK_COLOR = '#18b7f1'");
+    expect(linkOverlaySource).toContain('class="link-halo"');
+    expect(linkOverlaySource).toContain('z-index: 6');
+    expect(linkOverlaySource).toContain('path.raw.source === \'MANUAL\'');
+    expect(linkOverlaySource).toContain('class="drag-handle"');
+    expect(linkOverlaySource).not.toContain("path.kind === 'planned' ? '7 5'");
     expect(linkOverlaySource).toContain('条链路端点无法定位');
   });
 
@@ -257,19 +262,28 @@ describe('rack workbench model', () => {
     expect(rackPageSource).toContain('selectedOccupiedUnitsLabel');
   });
 
-  it('selects existing profiled devices for rack placement instead of creating assets', () => {
+  it('selects existing profiled devices by device type, model, and then device for rack placement', () => {
     expect(rackPageSource).toContain('/devices/available-for-rack');
-    expect(rackPageSource).toContain('label="选择设备" required');
-    expect(rackPageSource).toContain('label="设备ID" required');
     expect(rackPageSource).toContain('label="设备类型" required');
+    expect(rackPageSource).toContain('placeholder="请选择设备类型"');
     expect(rackPageSource).toContain('label="设备型号" required');
+    expect(rackPageSource).toContain('placeholder="请先选择设备类型"');
+    expect(rackPageSource).toContain('label="选择设备" required');
+    expect(rackPageSource).toContain('placeholder="请先选择设备类型和设备型号"');
+    expect(rackPageSource).toContain('const availableDeviceTypeOptions = computed');
+    expect(rackPageSource).toContain('const filteredAvailableDevices = computed');
+    expect(rackPageSource).toContain('Number(device.model_id) === Number(switchForm.value.modelId)');
+    expect(rackPageSource).toContain('function onDeviceTypeChange()');
+    expect(rackPageSource).toContain('function onModelChange()');
+    expect(rackPageSource).toContain('请选择与设备类型和设备型号一致的设备');
+    expect(rackPageSource).toContain('label="设备ID" required');
     expect(rackPageSource).toContain('await http.put<SnapshotRackDevice>(`/devices/${targetId}`, payload)');
     expect(rackPageSource).not.toContain("await http.post<SnapshotRackDevice>('/devices'");
     expect(rackPageSource).not.toContain('label="设备名称"');
     expect(rackPageSource).not.toContain('label="设备编号"');
   });
 
-  it('plans only switch-to-panel links and closes each plan through one available information point', () => {
+  it('creates switch-to-panel manual plans with an optional information point', () => {
     expect(rackLinkPlanningPanelSource).toContain('detail.device.deviceId');
     expect(rackLinkPlanningPanelSource).toContain('port.port_id');
     expect(rackLinkPlanningPanelSource).toContain('port.port_name');
@@ -279,13 +293,38 @@ describe('rack workbench model', () => {
     expect(rackLinkPlanningPanelSource).toContain('infoPointId: selectedInfoPointPk.value');
     expect(rackLinkPlanningPanelSource).toContain("link.source === 'STATIC' ? '静态导入' : '手动创建'");
     expect(rackLinkPlanningPanelSource).toContain('v-if="canOperate"');
-    expect(rackLinkPlanningPanelSource).toContain('class="planning-top-row"');
-    expect(rackLinkPlanningPanelSource).toContain('class="planning-location-selectors"');
+    expect(rackLinkPlanningPanelSource).toContain('固定楼栋：{{ fixedBuildingName }}');
+    expect(rackLinkPlanningPanelSource).toContain('class="planning-filter-row"');
+    expect(rackLinkPlanningPanelSource).toContain('信息点可选；仅显示配线架所在楼栋内未占用的信息点');
+    expect(rackLinkPlanningPanelSource).toContain('class="planning-path-overview"');
+    expect(rackLinkPlanningPanelSource).toContain('planning-path-node--info-point');
+    expect(rackLinkPlanningPanelSource).toContain("selectedInfoPoint?.infoPointId || '暂未选择'");
+    expect(rackLinkPlanningPanelSource).toContain('共 {{ infoPoints.length }} 条可用');
+    expect(rackLinkPlanningPanelSource).toContain('选择信息点（可选）');
+    expect(rackLinkPlanningPanelSource).toContain("selectedInfoPoint ? '创建完整规划' : '创建端口链路'");
+    expect(rackLinkPlanningPanelSource).toContain('defineExpose({ openForPorts })');
+    expect(rackLinkPlanningPanelSource).toContain('selectedSwitch.value?.ports.some((port) => port.id === switchPortPk.value)');
+    expect(rackLinkPlanningPanelSource).toContain('selectedPanel.value?.ports.some((port) => port.id === panelPortPk.value)');
+    expect(rackLinkPlanningPanelSource).toContain('/info-point`');
+    expect(rackLinkPlanningPanelSource).not.toContain('>确认创建规划</el-button>');
+    expect(rackLinkPlanningPanelSource).toContain(':row-class-name="infoPointRowClass"');
     expect(rackLinkPlanningPanelSource).toContain('fixed="left"');
     expect(rackLinkPlanningPanelSource).toContain("return '数据'");
     expect(rackLinkPlanningPanelSource).toContain("return '语音'");
     expect(rackLinkPlanningPanelSource).not.toContain('仅支持交换机端口');
     expect(rackLinkPlanningPanelSource).not.toContain('包含静态导入和手动创建的规划');
+  });
+
+  it('supports quick planning from either free rack endpoint and moves manual endpoints only', () => {
+    expect(rackPageSource).toContain('快速创建规划');
+    expect(rackPageSource).toContain('quickPlanningMode');
+    expect(rackPageSource).toContain('/planned-links/precheck');
+    expect(rackPageSource).toContain('planningPanelRef.value?.openForPorts');
+    expect(rackPageSource).toContain('/endpoint`');
+    expect(linkOverlaySource).toContain("movingEnd: 'SWITCH' | 'PANEL'");
+    expect(linkOverlaySource).toContain("selectedPath.raw.source === 'MANUAL'");
+    expect(linkOverlaySource).toContain('occupied.has(Number(port.id))');
+    expect(linkOverlaySource).toContain("emit('endpointMove'");
   });
 
   it('keeps one strict static-link import entry in rack management', () => {

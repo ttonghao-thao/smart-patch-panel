@@ -128,6 +128,7 @@ interface InfoPointTopology {
   patchPanelPort?: string;
   infoPointName?: string;
   relationStatus?: string;
+  comparisonStatus?: 'MATCHED' | 'NOT_CONNECTED' | 'MISMATCH' | 'UNKNOWN' | 'NO_STATIC' | 'STATIC_INVALID';
   staticLinkCode?: string;
   staticLinkName?: string;
   relationCode?: string;
@@ -139,6 +140,20 @@ interface InfoPointTopology {
   dtuToPatchOk?: boolean;
   switchToPatchOk?: boolean;
   patchToInfoPointOk?: boolean;
+  switchBusinessPortId?: number;
+  switchRackId?: number;
+  switchStartU?: number;
+  switchUHeight?: number;
+  patchPanelBusinessPortId?: number;
+  patchPanelRackId?: number;
+  patchPanelStartU?: number;
+  patchPanelUHeight?: number;
+  actualDetectedBy?: string;
+  actualDetectedAt?: string;
+  actualDeviceAId?: string;
+  actualPortAName?: string;
+  actualDeviceBId?: string;
+  actualPortBName?: string;
 }
 
 interface InfoPointOperationDetail {
@@ -305,6 +320,12 @@ const hasTopologyPatchPanel = computed(() => Boolean(activeInfoPointTopology.val
 const hasTopologyInfoPoint = computed(() => Boolean(activeInfoPointTopology.value.hasInfoPoint ?? (activeInfoPointTopology.value.infoPointName || activeDialogInfoPoint.value?.name || activeDialogInfoPoint.value?.code)));
 const switchToPatchOk = computed(() => Boolean(activeInfoPointTopology.value.switchToPatchOk ?? (hasTopologySwitch.value && hasTopologyPatchPanel.value)));
 const patchToInfoPointOk = computed(() => Boolean(activeInfoPointTopology.value.patchToInfoPointOk ?? (hasTopologyPatchPanel.value && hasTopologyInfoPoint.value)));
+const topologyComparisonStatus = computed(() => String(activeInfoPointTopology.value.comparisonStatus || activeInfoPointTopology.value.relationStatus || 'NO_STATIC').toUpperCase());
+const topologyLineClass = computed(() => `topology-line--${topologyComparisonStatus.value.toLowerCase().replace('_', '-')}`);
+const showTopologyCross = computed(() => ['MISMATCH', 'STATIC_INVALID'].includes(topologyComparisonStatus.value));
+const topologyStatusTagType = computed(() => topologyComparisonStatus.value === 'MATCHED'
+  ? 'success'
+  : (['MISMATCH', 'STATIC_INVALID'].includes(topologyComparisonStatus.value) ? 'danger' : 'warning'));
 const floorDialogTitle = computed(() => (floorDialogMode.value === 'edit' ? '修改楼层名称' : '创建楼层'));
 const roomDialogTitle = computed(() => (roomDialogMode.value === 'edit' ? '修改房间' : '创建房间'));
 const canUsePlanImage = computed(() => {
@@ -1536,7 +1557,12 @@ function relationStatusText(value?: string) {
     PLANNED: '规划',
     UNBOUND: '未绑定',
     UNKNOWN: '未知',
-    ERROR: '异常'
+    ERROR: '异常',
+    MATCHED: '实际链路正常',
+    NOT_CONNECTED: '尚未检测到实际连接',
+    MISMATCH: '实际链路与静态链路不一致',
+    NO_STATIC: '未配置静态链路',
+    STATIC_INVALID: '静态链路数据异常'
   }[status] || status || '未知';
 }
 
@@ -2183,16 +2209,18 @@ onBeforeUnmount(() => {
               <span>{{ activeInfoPointTopology.switchPort || '' }}</span>
               <i v-if="hasTopologySwitch" class="lan-icon">LAN</i>
             </div>
-            <div class="topology-line" :class="{ broken: !switchToPatchOk }">
-              <span v-if="!switchToPatchOk" class="topology-cross">×</span>
+            <div class="topology-line" :class="topologyLineClass">
+              <span v-if="showTopologyCross" class="topology-cross">×</span>
+              <span class="topology-line-label">实际连接</span>
             </div>
             <div class="topology-node" :class="{ missing: !hasTopologyPatchPanel }">
               <strong>{{ hasTopologyPatchPanel ? activeInfoPointTopology.patchPanelName : '配线架' }}</strong>
               <span>{{ activeInfoPointTopology.patchPanelPort || '' }}</span>
               <i v-if="hasTopologyPatchPanel" class="lan-icon">LAN</i>
             </div>
-            <div class="topology-line" :class="{ broken: !patchToInfoPointOk }">
-              <span v-if="!patchToInfoPointOk" class="topology-cross">×</span>
+            <div class="topology-line" :class="topologyLineClass">
+              <span v-if="showTopologyCross" class="topology-cross">×</span>
+              <span class="topology-line-label">固定布线</span>
             </div>
             <div class="topology-node info-node" :class="{ missing: !activeInfoPointTopology.hasTopology }">
               <strong>{{ activeInfoPointTopology.hasTopology ? (activeInfoPointTopology.infoPointName || '信息点') : '信息点' }}</strong>
@@ -2201,11 +2229,16 @@ onBeforeUnmount(() => {
           </section>
 
           <div class="info-point-status-row">
-            <el-tag :type="activeInfoPointTopology.hasTopology ? 'success' : 'warning'">
-              {{ activeInfoPointTopology.hasTopology ? '链路已绑定' : '链路未绑定' }}
+            <el-tag :type="activeInfoPointTopology.hasTopology ? 'info' : 'warning'">
+              {{ activeInfoPointTopology.hasTopology ? '静态链路已配置' : '静态链路未配置' }}
             </el-tag>
-            <el-tag>{{ relationStatusText(activeInfoPointTopology.relationStatus) }}</el-tag>
+            <el-tag :type="topologyStatusTagType">{{ relationStatusText(topologyComparisonStatus) }}</el-tag>
             <span v-if="activeInfoPointTopology.staticLinkCode">静态链路：{{ activeInfoPointTopology.staticLinkCode }}</span>
+            <span v-if="activeInfoPointTopology.actualDetectedAt">最近检测：{{ activeInfoPointTopology.actualDetectedAt }}</span>
+            <span v-if="topologyComparisonStatus === 'MISMATCH'">
+              实际连接：{{ activeInfoPointTopology.actualDeviceAId }} {{ activeInfoPointTopology.actualPortAName }}
+              → {{ activeInfoPointTopology.actualDeviceBId }} {{ activeInfoPointTopology.actualPortBName }}
+            </span>
           </div>
 
           <section class="info-point-form-grid">
@@ -2682,11 +2715,41 @@ onBeforeUnmount(() => {
 .topology-line {
   position: relative;
   height: 3px;
-  background: #2f6fed;
+  background: #94a3b8;
 }
 
-.topology-line.broken {
+.topology-line--matched {
+  height: 4px;
+  background: #22c55e;
+  box-shadow: 0 0 8px rgba(34, 197, 94, 0.35);
+}
+
+.topology-line--mismatch,
+.topology-line--static-invalid {
   background: #e60000;
+}
+
+.topology-line--not-connected,
+.topology-line--no-static {
+  height: 0;
+  border-top: 3px dashed #94a3b8;
+  background: transparent;
+}
+
+.topology-line--unknown {
+  height: 0;
+  border-top: 3px dashed #eab308;
+  background: transparent;
+}
+
+.topology-line-label {
+  position: absolute;
+  left: 50%;
+  top: -22px;
+  transform: translateX(-50%);
+  color: #64748b;
+  font-size: 11px;
+  white-space: nowrap;
 }
 
 .topology-cross {

@@ -6,12 +6,16 @@ import com.smartpatch.panel.rack.PortLinkStatusService;
 import com.smartpatch.panel.rack.PortTopologyService;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import lombok.RequiredArgsConstructor;
+import java.security.Principal;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -47,14 +51,64 @@ public class RackTopologyController {
         );
     }
 
+    @PostMapping("/planned-links/precheck")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
+    public Map<String, Object> precheckPlannedLink(
+        @PathVariable Long rackId,
+        @RequestBody Map<String, Object> payload
+    ) {
+        return topologyService.precheckManualLink(
+            rackId,
+            number(payload, "portAId", "port_a_id"),
+            number(payload, "portBId", "port_b_id")
+        );
+    }
+
+    @PutMapping("/planned-links/{linkId}/info-point")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
+    public Map<String, Object> updatePlannedLinkInfoPoint(
+        @PathVariable Long rackId,
+        @PathVariable Long linkId,
+        @RequestBody Map<String, Object> payload,
+        Principal principal
+    ) {
+        return topologyService.updateManualInfoPoint(
+            rackId,
+            linkId,
+            number(payload, "infoPointId", "info_point_id"),
+            principal == null ? "system" : principal.getName(),
+            traceId(payload)
+        );
+    }
+
+    @PatchMapping("/planned-links/{linkId}/endpoint")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
+    public Map<String, Object> movePlannedLinkEndpoint(
+        @PathVariable Long rackId,
+        @PathVariable Long linkId,
+        @RequestBody Map<String, Object> payload,
+        Principal principal
+    ) {
+        return topologyService.moveManualEndpoint(
+            rackId,
+            linkId,
+            String.valueOf(payload.getOrDefault("movingEnd", payload.getOrDefault("moving_end", ""))),
+            number(payload, "targetPortId", "target_port_id"),
+            number(payload, "expectedVersion", "expected_version"),
+            principal == null ? "system" : principal.getName(),
+            traceId(payload)
+        );
+    }
+
     @GetMapping("/available-info-points")
     public List<Map<String, Object>> availableInfoPoints(
         @PathVariable Long rackId,
         @RequestParam Long panelPortId,
-        @RequestParam Long floorId,
-        @RequestParam(required = false) Long roomId
+        @RequestParam(required = false) Long floorId,
+        @RequestParam(required = false) Long roomId,
+        @RequestParam(required = false) Long excludeLinkId
     ) {
-        return topologyService.availableInfoPoints(rackId, panelPortId, floorId, roomId);
+        return topologyService.availableInfoPoints(rackId, panelPortId, floorId, roomId, excludeLinkId);
     }
 
     @DeleteMapping("/planned-links/{linkId}")
@@ -87,5 +141,10 @@ public class RackTopologyController {
             return null;
         }
         return value instanceof Number number ? number.longValue() : Long.parseLong(String.valueOf(value));
+    }
+
+    private String traceId(Map<String, Object> payload) {
+        Object value = payload.containsKey("traceId") ? payload.get("traceId") : payload.get("trace_id");
+        return value == null || String.valueOf(value).isBlank() ? UUID.randomUUID().toString() : String.valueOf(value);
     }
 }

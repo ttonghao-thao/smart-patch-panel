@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Connection, Delete } from '@element-plus/icons-vue';
+import { ArrowRightBold, Connection, Delete, EditPen } from '@element-plus/icons-vue';
 import { computed, ref, watch } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import http from '../../api/http';
@@ -51,6 +51,7 @@ const switchPortPk = ref<number>();
 const panelDevicePk = ref<number>();
 const panelPortPk = ref<number>();
 const planningVisible = ref(false);
+const editingLink = ref<PortLink>();
 const planningFloorId = ref<number>();
 const planningRoomId = ref<number>();
 const selectedInfoPointPk = ref<number>();
@@ -70,11 +71,26 @@ const selectedPanelPort = computed(() => panelPorts.value.find((port) => port.id
 const buildingId = computed(() => Number(props.snapshot.rack.buildingId || 0));
 const planningFloors = computed(() => props.floors.filter((floor) => floor.buildingId === buildingId.value));
 const planningRooms = computed(() => props.rooms.filter((room) => room.floorId === planningFloorId.value));
-const canSelectInfoPoint = computed(() => Boolean(planningFloorId.value && selectedPanelPort.value));
-const canConfirm = computed(() => Boolean(selectedInfoPointPk.value && infoPoints.value.length && !saving.value));
+const selectedInfoPoint = computed(() => infoPoints.value.find((infoPoint) => infoPoint.id === selectedInfoPointPk.value));
+const fixedBuildingName = computed(() => props.snapshot.rack.buildingName || selectedInfoPoint.value?.buildingName || '-');
+const selectedInfoPointLocation = computed(() => [
+  selectedInfoPoint.value?.buildingName,
+  selectedInfoPoint.value?.floorName,
+  selectedInfoPoint.value?.roomName
+].filter(Boolean).join(' / '));
+const canSelectInfoPoint = computed(() => Boolean(selectedPanelPort.value));
+const canConfirm = computed(() => Boolean(selectedSwitchPort.value && selectedPanelPort.value && !saving.value));
 
-watch(switchDevicePk, () => { switchPortPk.value = undefined; });
-watch(panelDevicePk, () => { panelPortPk.value = undefined; });
+watch(switchDevicePk, () => {
+  if (!selectedSwitch.value?.ports.some((port) => port.id === switchPortPk.value)) {
+    switchPortPk.value = undefined;
+  }
+});
+watch(panelDevicePk, () => {
+  if (!selectedPanel.value?.ports.some((port) => port.id === panelPortPk.value)) {
+    panelPortPk.value = undefined;
+  }
+});
 watch(planningFloorId, () => {
   planningRoomId.value = undefined;
   void loadInfoPoints();
@@ -114,29 +130,70 @@ function infoPointTypeLabel(value?: string) {
   return value || '-';
 }
 
+function infoPointRowClass({ row }: { row: InfoPointOption }) {
+  return row.id === selectedInfoPointPk.value ? 'planning-info-point-row--selected' : '';
+}
+
 function openPlanning() {
   if (!selectedSwitchPort.value || !selectedPanelPort.value) {
     ElMessage.warning('请先选择交换机端口和配线架端口');
     return;
   }
+  editingLink.value = undefined;
   planningFloorId.value = undefined;
   planningRoomId.value = undefined;
   selectedInfoPointPk.value = undefined;
   infoPoints.value = [];
   planningVisible.value = true;
+  void loadInfoPoints();
 }
 
-async function loadInfoPoints() {
-  selectedInfoPointPk.value = undefined;
+function selectEndpointPorts(switchPortId: number, panelPortId: number) {
+  const switchDetail = switchDevices.value.find((detail) => detail.ports.some((port) => port.id === switchPortId));
+  const panelDetail = panelDevices.value.find((detail) => detail.ports.some((port) => port.id === panelPortId));
+  if (!switchDetail || !panelDetail) return false;
+  switchDevicePk.value = switchDetail.device.id;
+  panelDevicePk.value = panelDetail.device.id;
+  switchPortPk.value = switchPortId;
+  panelPortPk.value = panelPortId;
+  return true;
+}
+
+async function openForPorts(switchPortId: number, panelPortId: number) {
+  if (!selectEndpointPorts(switchPortId, panelPortId)) {
+    ElMessage.error('所选端口不在当前机柜快照中，请刷新后重试');
+    return;
+  }
+  openPlanning();
+}
+
+async function openInfoPointEditor(link: PortLink) {
+  if (!selectEndpointPorts(Number(link.port_a_id), Number(link.port_b_id))) {
+    ElMessage.error('规划链路端点无法定位，请刷新后重试');
+    return;
+  }
+  editingLink.value = link;
+  planningFloorId.value = undefined;
+  planningRoomId.value = undefined;
+  selectedInfoPointPk.value = link.info_point_id;
   infoPoints.value = [];
-  if (!canSelectInfoPoint.value || !planningFloorId.value || !selectedPanelPort.value) return;
+  planningVisible.value = true;
+  await loadInfoPoints(false);
+  selectedInfoPointPk.value = link.info_point_id;
+}
+
+async function loadInfoPoints(resetSelection = true) {
+  if (resetSelection) selectedInfoPointPk.value = undefined;
+  infoPoints.value = [];
+  if (!canSelectInfoPoint.value || !selectedPanelPort.value) return;
   loadingInfoPoints.value = true;
   try {
     const { data } = await http.get<InfoPointOption[]>(`/racks/${props.rackId}/available-info-points`, {
       params: {
         panelPortId: selectedPanelPort.value.id,
         floorId: planningFloorId.value,
-        roomId: planningRoomId.value
+        roomId: planningRoomId.value,
+        excludeLinkId: editingLink.value?.id
       }
     });
     infoPoints.value = data;
@@ -148,17 +205,23 @@ async function loadInfoPoints() {
 }
 
 async function createPlannedLink() {
-  if (!selectedSwitchPort.value || !selectedPanelPort.value || !selectedInfoPointPk.value) return;
+  if (!selectedSwitchPort.value || !selectedPanelPort.value) return;
   saving.value = true;
   try {
-    await http.post(`/racks/${props.rackId}/planned-links`, {
-      portAId: selectedSwitchPort.value.id,
-      portBId: selectedPanelPort.value.id,
-      infoPointId: selectedInfoPointPk.value,
-      label: `${selectedSwitch.value?.device.deviceId}:${selectedSwitchPort.value.port_id}-${selectedPanel.value?.device.deviceId}:${selectedPanelPort.value.port_id}`
-    });
+    if (editingLink.value) {
+      await http.put(`/racks/${props.rackId}/planned-links/${editingLink.value.id}/info-point`, {
+        infoPointId: selectedInfoPointPk.value
+      });
+    } else {
+      await http.post(`/racks/${props.rackId}/planned-links`, {
+        portAId: selectedSwitchPort.value.id,
+        portBId: selectedPanelPort.value.id,
+        infoPointId: selectedInfoPointPk.value,
+        label: `${selectedSwitch.value?.device.deviceId}:${selectedSwitchPort.value.port_id}-${selectedPanel.value?.device.deviceId}:${selectedPanelPort.value.port_id}`
+      });
+    }
     planningVisible.value = false;
-    ElMessage.success('规划链路已创建');
+    ElMessage.success(editingLink.value ? '规划链路信息点已更新' : '规划链路已创建');
     emit('refresh');
   } catch (error) {
     ElMessage.error(readApiErrorMessage(error, '创建规划失败'));
@@ -166,6 +229,12 @@ async function createPlannedLink() {
     saving.value = false;
   }
 }
+
+function clearInfoPointSelection() {
+  selectedInfoPointPk.value = undefined;
+}
+
+defineExpose({ openForPorts });
 
 async function mockLink(action: 'CONNECT' | 'DISCONNECT') {
   if (!selectedSwitchPort.value || !selectedPanelPort.value) {
@@ -270,7 +339,16 @@ async function removeLink(link: PortLink) {
             <el-tag size="small" :type="link.source === 'STATIC' ? 'warning' : 'success'">
               {{ link.source === 'STATIC' ? '静态导入' : '手动创建' }}
             </el-tag>
-            <el-button v-if="canOperate" text type="danger" :icon="Delete" @click="removeLink(link)">移除</el-button>
+            <div v-if="canOperate" class="planned-link-actions">
+              <el-button
+                v-if="link.source === 'MANUAL'"
+                text
+                type="primary"
+                :icon="EditPen"
+                @click="openInfoPointEditor(link)"
+              >{{ link.info_point_id ? '变更信息点' : '补充信息点' }}</el-button>
+              <el-button text type="danger" :icon="Delete" @click="removeLink(link)">移除</el-button>
+            </div>
           </div>
           <dl>
             <dt>交换机</dt>
@@ -285,35 +363,67 @@ async function removeLink(link: PortLink) {
       <el-empty v-else description="暂无规划链路" :image-size="64" />
     </section>
 
-    <el-dialog v-model="planningVisible" title="创建规划" width="min(1180px, calc(100vw - 32px))" append-to-body>
-      <div class="planning-top-row">
-        <div class="planning-location-selectors">
-          <el-select v-model="planningFloorId" filterable placeholder="楼层（必选）">
-            <el-option v-for="floor in planningFloors" :key="floor.id" :label="floor.name" :value="floor.id" />
-          </el-select>
-          <el-select v-model="planningRoomId" clearable filterable placeholder="房间（可不选）" :disabled="!planningFloorId">
-            <el-option v-for="room in planningRooms" :key="room.id" :label="`${room.code ? `${room.code} ` : ''}${room.name}`" :value="room.id" />
-          </el-select>
-        </div>
-        <div class="planning-path-endpoint">
-          <b>{{ selectedSwitch?.device.deviceId }} · 端口ID {{ selectedSwitchPort?.port_id }} · {{ uPosition(selectedSwitch) }}</b>
-          <span>{{ selectedSwitchPort?.port_name }}</span>
-        </div>
-        <strong class="planning-path-arrow">→</strong>
-        <div class="planning-path-endpoint">
-          <b>{{ selectedPanel?.device.deviceId }} · 端口ID {{ selectedPanelPort?.port_id }} · {{ uPosition(selectedPanel) }}</b>
-          <span>{{ selectedPanelPort?.port_name }}</span>
+    <el-dialog
+      v-model="planningVisible"
+      :title="editingLink ? '编辑规划信息点' : '创建规划'"
+      width="min(1180px, calc(100vw - 32px))"
+      class="planning-dialog"
+      append-to-body
+    >
+      <div class="planning-building-context">
+        <el-tag type="primary" effect="light">固定楼栋：{{ fixedBuildingName }}</el-tag>
+      </div>
+
+      <div class="planning-filter-row">
+        <label class="planning-filter-label">楼层</label>
+        <el-select v-model="planningFloorId" clearable filterable placeholder="全部楼层">
+          <el-option v-for="floor in planningFloors" :key="floor.id" :label="floor.name" :value="floor.id" />
+        </el-select>
+        <label class="planning-filter-label">房间</label>
+        <el-select v-model="planningRoomId" clearable filterable placeholder="全部房间" :disabled="!planningFloorId">
+          <el-option v-for="room in planningRooms" :key="room.id" :label="`${room.code ? `${room.code} ` : ''}${room.name}`" :value="room.id" />
+        </el-select>
+        <span class="planning-filter-help">信息点可选；仅显示配线架所在楼栋内未占用的信息点</span>
+      </div>
+
+      <div class="planning-path-overview">
+        <article class="planning-path-node">
+          <span class="planning-path-node-title">交换机</span>
+          <strong>{{ selectedSwitch?.device.deviceId }}</strong>
+          <span>端口ID {{ selectedSwitchPort?.port_id }} · {{ selectedSwitchPort?.port_name }} · {{ uPosition(selectedSwitch) }}</span>
+        </article>
+        <el-icon class="planning-path-arrow"><ArrowRightBold /></el-icon>
+        <article class="planning-path-node">
+          <span class="planning-path-node-title">配线架</span>
+          <strong>{{ selectedPanel?.device.deviceId }}</strong>
+          <span>端口ID {{ selectedPanelPort?.port_id }} · {{ selectedPanelPort?.port_name }} · {{ uPosition(selectedPanel) }}</span>
+        </article>
+        <el-icon class="planning-path-arrow"><ArrowRightBold /></el-icon>
+        <article class="planning-path-node planning-path-node--info-point">
+          <span class="planning-path-node-title">信息点</span>
+          <strong>{{ selectedInfoPoint?.infoPointId || '暂未选择' }}</strong>
+          <span>{{ selectedInfoPointLocation || '信息点可在创建后补充' }}</span>
+        </article>
+      </div>
+
+      <div class="planning-info-heading">
+        <h4>选择信息点（可选）</h4>
+        <div class="planning-info-heading-actions">
+          <el-button v-if="selectedInfoPointPk" text type="primary" @click="clearInfoPointSelection">暂不选择信息点</el-button>
+          <span>共 {{ infoPoints.length }} 条可用</span>
         </div>
       </div>
 
       <el-table
+        class="planning-info-table"
         v-loading="loadingInfoPoints"
         :data="infoPoints"
+        :row-class-name="infoPointRowClass"
         border
         stripe
         highlight-current-row
-        height="420"
-        empty-text="当前筛选条件下没有可用信息点，请前往信息点管理新增或维护"
+        height="360"
+        empty-text="当前筛选条件下没有可用信息点，仍可直接创建端口链路"
         @current-change="selectedInfoPointPk = $event?.id"
       >
         <el-table-column width="56" align="center" fixed="left">
@@ -321,7 +431,7 @@ async function removeLink(link: PortLink) {
         </el-table-column>
         <el-table-column prop="infoPointId" label="信息点ID" min-width="130" />
         <el-table-column prop="ipAddress" label="信息点IP" min-width="130" />
-        <el-table-column prop="macAddress" label="信息点MAC" min-width="150" />
+        <el-table-column prop="macAddress" label="信息点MAC" min-width="170" />
         <el-table-column prop="hostName" label="主机名称" min-width="130" />
         <el-table-column prop="department" label="部门" min-width="110" />
         <el-table-column prop="contactName" label="联系人" min-width="100" />
@@ -332,8 +442,17 @@ async function removeLink(link: PortLink) {
       </el-table>
 
       <template #footer>
-        <el-button @click="planningVisible = false">取消</el-button>
-        <el-button type="primary" :loading="saving" :disabled="!canConfirm" @click="createPlannedLink">确认创建规划</el-button>
+        <div class="planning-dialog-footer">
+          <span class="planning-selection-summary">
+            {{ selectedInfoPoint ? `已选择：信息点 ${selectedInfoPoint.infoPointId}` : '未选择信息点，将仅创建交换机端口与配线架端口规划' }}
+          </span>
+          <div class="planning-dialog-actions">
+            <el-button @click="planningVisible = false">取消</el-button>
+            <el-button type="primary" :icon="Connection" :loading="saving" :disabled="!canConfirm" @click="createPlannedLink">
+              {{ editingLink ? '保存信息点' : (selectedInfoPoint ? '创建完整规划' : '创建端口链路') }}
+            </el-button>
+          </div>
+        </div>
       </template>
     </el-dialog>
   </div>
@@ -354,10 +473,11 @@ async function removeLink(link: PortLink) {
 
 .planning-heading,
 .planned-link-title,
+.planned-link-actions,
+.planning-info-heading-actions,
 .endpoint-fields,
 .endpoint-confirm,
-.rack-link-actions,
-.planning-top-row {
+.rack-link-actions {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -381,6 +501,8 @@ async function removeLink(link: PortLink) {
 .endpoint-confirm { flex-wrap: wrap; color: #64748b; font-size: 12px; }
 .endpoint-confirm b { color: #334155; }
 .rack-link-actions { flex-wrap: wrap; }
+.planned-link-actions,
+.planning-info-heading-actions { display: flex; align-items: center; gap: 8px; }
 
 .planned-link-card {
   padding: 12px;
@@ -399,25 +521,150 @@ async function removeLink(link: PortLink) {
 .planned-link-card dt { color: #64748b; }
 .planned-link-card dd { margin: 0; color: #334155; overflow-wrap: anywhere; }
 
-.planning-top-row {
+.planning-building-context {
+  margin-bottom: 14px;
+}
+
+.planning-filter-row {
   display: grid;
-  grid-template-columns: minmax(230px, 1.1fr) minmax(230px, 1fr) 36px minmax(230px, 1fr);
-  margin-bottom: 16px;
-  padding: 12px 14px;
-  border: 1px solid #dbeafe;
+  grid-template-columns: auto minmax(190px, 260px) auto minmax(190px, 260px) minmax(260px, 1fr);
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+
+.planning-filter-label {
+  color: #303133;
+  white-space: nowrap;
+}
+
+.planning-filter-label span {
+  margin-right: 4px;
+  color: #f56c6c;
+}
+
+.planning-filter-help {
+  color: #909399;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.planning-path-overview {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 52px minmax(0, 1fr) 52px minmax(0, 1fr);
+  align-items: center;
+  gap: 18px;
+  margin-bottom: 26px;
+  padding: 22px 52px;
+  border: 1px solid #bfdbfe;
   border-radius: 8px;
   background: #eff6ff;
 }
 
-.planning-location-selectors,
-.planning-path-endpoint { display: grid; gap: 8px; min-width: 0; }
-.planning-path-endpoint span { color: #64748b; font-size: 12px; }
-.planning-path-endpoint b { overflow-wrap: anywhere; }
-.planning-path-arrow { color: #409eff; font-size: 24px; text-align: center; }
+.planning-path-node {
+  display: grid;
+  min-width: 0;
+  min-height: 126px;
+  align-content: center;
+  gap: 12px;
+  padding: 18px;
+  border: 1px solid #bfdbfe;
+  border-radius: 8px;
+  background: #fff;
+  box-shadow: 0 1px 3px rgb(64 158 255 / 8%);
+}
 
-@media (max-width: 760px) {
+.planning-path-node-title {
+  color: #409eff;
+  font-weight: 600;
+}
+
+.planning-path-node strong {
+  color: #111827;
+  font-size: 20px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.planning-path-node > span:last-child {
+  color: #606266;
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.planning-path-arrow {
+  justify-self: center;
+  color: #409eff;
+  font-size: 36px;
+}
+
+.planning-info-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+
+.planning-info-heading h4 {
+  margin: 0;
+  color: #303133;
+  font-size: 16px;
+}
+
+.planning-info-heading span {
+  color: #606266;
+  font-size: 14px;
+}
+
+.planning-dialog-footer {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.planning-selection-summary {
+  color: #606266;
+  font-size: 14px;
+}
+
+.planning-selection-summary b {
+  margin-left: 4px;
+  color: #409eff;
+  font-size: 16px;
+}
+
+.planning-dialog-actions {
+  display: flex;
+  gap: 10px;
+}
+
+:deep(.planning-info-table .planning-info-point-row--selected > td.el-table__cell) {
+  background: #ecf5ff !important;
+}
+
+:deep(.planning-dialog .el-dialog__body) {
+  padding: 18px 28px 24px;
+}
+
+:deep(.planning-dialog .el-dialog__footer) {
+  padding: 18px 28px;
+  border-top: 1px solid #ebeef5;
+}
+
+@media (max-width: 900px) {
   .endpoint-fields { align-items: stretch; flex-direction: column; }
-  .planning-top-row { grid-template-columns: 1fr; align-items: stretch; }
+  .planning-filter-row { grid-template-columns: auto minmax(0, 1fr); }
+  .planning-filter-help { grid-column: 1 / -1; }
+  .planning-path-overview {
+    grid-template-columns: 1fr;
+    gap: 12px;
+    padding: 18px;
+  }
   .planning-path-arrow { transform: rotate(90deg); }
+  .planning-dialog-footer { align-items: flex-start; flex-direction: column; }
+  .planning-dialog-actions { align-self: flex-end; }
 }
 </style>

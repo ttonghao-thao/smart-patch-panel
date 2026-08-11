@@ -1,8 +1,10 @@
 package com.smartpatch.panel.rack;
 
 import com.smartpatch.panel.phase2.AlertService;
+import com.smartpatch.panel.nms.NmsOperationAuditService;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -22,6 +24,7 @@ public class PortTopologyService {
     private final PortLinkStatusService statusService;
     private final RackEventPublisher eventPublisher;
     private final AlertService alertService;
+    private final NmsOperationAuditService auditService;
 
     public List<Map<String, Object>> plannedLinks(Long rackId) {
         return jdbcTemplate.queryForList(
@@ -101,26 +104,48 @@ public class PortTopologyService {
         if (staticLinkId == null) {
             throw badRequest("静态链路记录不能为空");
         }
+        if (infoPointId == null) {
+            throw badRequest("静态链路必须绑定信息点");
+        }
         return createPlannedLinkRecord(rackId, portAId, portBId, infoPointId, "STATIC", staticLinkId, label);
     }
 
     public EndpointPair validatePlannedLink(Long rackId, Long portAId, Long portBId, Long infoPointId) {
+        return validatePlannedLink(rackId, portAId, portBId, infoPointId, null);
+    }
+
+    private EndpointPair validatePlannedLink(
+        Long rackId,
+        Long portAId,
+        Long portBId,
+        Long infoPointId,
+        Long excludedLinkId
+    ) {
         validateEndpointPair(portAId, portBId, Set.of());
         validateRackPorts(rackId, portAId, portBId);
         EndpointPair endpoints = normalizeSwitchPatchEndpoints(portAId, portBId);
-        validateInfoPoint(rackId, endpoints.panelPortId(), infoPointId);
+        if (infoPointId != null) {
+            validateInfoPoint(rackId, endpoints.panelPortId(), infoPointId, excludedLinkId);
+        }
         Set<Long> occupied = new HashSet<>(jdbcTemplate.queryForList(
             """
                 select port_id
                 from (
-                    select port_a_id as port_id from planned_port_links where status = 'ACTIVE'
+                    select port_a_id as port_id from planned_port_links
+                    where status = 'ACTIVE' and (?::bigint is null or id <> ?)
                     union all
-                    select port_b_id as port_id from planned_port_links where status = 'ACTIVE'
+                    select port_b_id as port_id from planned_port_links
+                    where status = 'ACTIVE' and (?::bigint is null or id <> ?)
                 ) occupied_ports
                 """,
-            Long.class
+            Long.class,
+            excludedLinkId,
+            excludedLinkId,
+            excludedLinkId,
+            excludedLinkId
         ));
         validateEndpointPair(endpoints.switchPortId(), endpoints.panelPortId(), occupied);
+        validateActualOccupancy(rackId, endpoints.switchPortId(), endpoints.panelPortId());
         return endpoints;
     }
 
@@ -158,15 +183,19 @@ public class PortTopologyService {
         Long rackId,
         Long panelPortId,
         Long floorId,
-        Long roomId
+        Long roomId,
+        Long excludedLinkId
     ) {
-        if (floorId == null) {
-            throw badRequest("请选择楼层");
-        }
         Long buildingId = panelBuildingId(rackId, panelPortId);
         List<Object> args = new ArrayList<>();
         args.add(buildingId);
-        args.add(floorId);
+        args.add(excludedLinkId);
+        args.add(excludedLinkId);
+        String floorFilter = "";
+        if (floorId != null) {
+            floorFilter = " and floor.id = ?";
+            args.add(floorId);
+        }
         String roomFilter = "";
         if (roomId != null) {
             roomFilter = " and info_point.room_id = ?";
@@ -194,15 +223,122 @@ public class PortTopologyService {
                 join rooms room on room.id = info_point.room_id
                 left join info_point_profiles profile on profile.info_point_id = info_point.id
                 where building.id = ?
-                  and floor.id = ?
                   and info_point.status = 'ACTIVE'
                   and not exists (
                     select 1 from planned_port_links occupied
                     where occupied.info_point_id = info_point.id and occupied.status = 'ACTIVE'
+                      and (?::bigint is null or occupied.id <> ?)
                   )
-                """ + roomFilter + " order by room.name, info_point.code",
+                """ + floorFilter + roomFilter + " order by floor.floor_no, room.name, info_point.code",
             args.toArray()
         );
+    }
+
+    public Map<String, Object> precheckManualLink(Long rackId, Long portAId, Long portBId) {
+        EndpointPair endpoints = validatePlannedLink(rackId, portAId, portBId, null);
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("switchPortId", endpoints.switchPortId());
+        result.put("panelPortId", endpoints.panelPortId());
+        result.put("available", true);
+        return result;
+    }
+
+    @Transactional
+    public Map<String, Object> updateManualInfoPoint(
+        Long rackId,
+        Long linkId,
+        Long infoPointId,
+        String operator,
+        String traceId
+    ) {
+        Map<String, Object> existing = activeLinkForUpdate(rackId, linkId);
+        requireManual(existing);
+        Long panelPortId = number(existing.get("port_b_id"));
+        if (infoPointId != null) {
+            validateInfoPoint(rackId, panelPortId, infoPointId, linkId);
+        }
+        Map<String, Object> updated = jdbcTemplate.queryForMap(
+            """
+                update planned_port_links
+                set info_point_id = ?, version = version + 1, updated_at = now()
+                where id = ? and rack_id = ? and status = 'ACTIVE' and source = 'MANUAL'
+                returning *
+                """,
+            infoPointId,
+            linkId,
+            rackId
+        );
+        audit(operator, "RACK_PLANNED_LINK_INFO_POINT_UPDATE", linkId, Map.of(
+            "traceId", safe(traceId),
+            "oldInfoPointId", nullable(existing.get("info_point_id")),
+            "newInfoPointId", nullable(infoPointId)
+        ), "手动规划信息点已更新");
+        publishSnapshot(rackId, "LINK_CHANGED", updated);
+        return plannedLink(rackId, linkId);
+    }
+
+    @Transactional
+    public Map<String, Object> moveManualEndpoint(
+        Long rackId,
+        Long linkId,
+        String movingEnd,
+        Long targetPortId,
+        Long expectedVersion,
+        String operator,
+        String traceId
+    ) {
+        Map<String, Object> existing = activeLinkForUpdate(rackId, linkId);
+        requireManual(existing);
+        Long currentVersion = number(existing.get("version"));
+        if (expectedVersion == null || !expectedVersion.equals(currentVersion)) {
+            throw conflict("规划链路已被其他操作修改，请刷新后重试");
+        }
+        String normalizedEnd = normalize(movingEnd);
+        Long oldSwitchPortId = number(existing.get("port_a_id"));
+        Long oldPanelPortId = number(existing.get("port_b_id"));
+        Long candidateA;
+        Long candidateB;
+        if ("SWITCH".equals(normalizedEnd)) {
+            candidateA = targetPortId;
+            candidateB = oldPanelPortId;
+        } else if ("PANEL".equals(normalizedEnd) || "PATCH_PANEL".equals(normalizedEnd)) {
+            candidateA = oldSwitchPortId;
+            candidateB = targetPortId;
+            normalizedEnd = "PANEL";
+        } else {
+            throw badRequest("请选择要移动的交换机端或配线架端");
+        }
+        EndpointPair endpoints = validatePlannedLink(
+            rackId,
+            candidateA,
+            candidateB,
+            number(existing.get("info_point_id")),
+            linkId
+        );
+        Map<String, Object> updated = jdbcTemplate.queryForMap(
+            """
+                update planned_port_links
+                set port_a_id = ?, port_b_id = ?, version = version + 1, updated_at = now()
+                where id = ? and rack_id = ? and status = 'ACTIVE' and source = 'MANUAL' and version = ?
+                returning *
+                """,
+            endpoints.switchPortId(),
+            endpoints.panelPortId(),
+            linkId,
+            rackId,
+            expectedVersion
+        );
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("traceId", safe(traceId));
+        payload.put("movingEnd", normalizedEnd);
+        payload.put("oldSwitchPortId", oldSwitchPortId);
+        payload.put("newSwitchPortId", endpoints.switchPortId());
+        payload.put("oldPanelPortId", oldPanelPortId);
+        payload.put("newPanelPortId", endpoints.panelPortId());
+        payload.put("infoPointId", nullable(existing.get("info_point_id")));
+        audit(operator, "RACK_PLANNED_LINK_ENDPOINT_MOVE", linkId, payload, "手动规划端点已移动");
+        publishSnapshot(rackId, "LINK_CHANGED", updated);
+        return plannedLink(rackId, linkId);
     }
 
     @Transactional
@@ -398,10 +534,7 @@ public class PortTopologyService {
             : new EndpointPair(portBId, portAId);
     }
 
-    private void validateInfoPoint(Long rackId, Long panelPortId, Long infoPointId) {
-        if (infoPointId == null) {
-            throw badRequest("请选择一个可用信息点");
-        }
+    private void validateInfoPoint(Long rackId, Long panelPortId, Long infoPointId, Long excludedLinkId) {
         Long buildingId = panelBuildingId(rackId, panelPortId);
         Integer count = jdbcTemplate.queryForObject(
             """
@@ -416,15 +549,84 @@ public class PortTopologyService {
                   and not exists (
                     select 1 from planned_port_links occupied
                     where occupied.info_point_id = info_point.id and occupied.status = 'ACTIVE'
+                      and (?::bigint is null or occupied.id <> ?)
                   )
                 """,
             Integer.class,
             infoPointId,
-            buildingId
+            buildingId,
+            excludedLinkId,
+            excludedLinkId
         );
         if (count == null || count != 1) {
             throw badRequest("信息点不存在、未启用、已被占用或不属于配线架所在楼栋");
         }
+    }
+
+    private void validateActualOccupancy(Long rackId, Long switchPortId, Long panelPortId) {
+        List<Map<String, Object>> actual = jdbcTemplate.queryForList(
+            """
+                select port_a_id, port_b_id
+                from actual_port_links
+                where rack_id = ? and status = 'CONNECTED'
+                  and (port_a_id in (?, ?) or port_b_id in (?, ?))
+                for update
+                """,
+            rackId,
+            switchPortId,
+            panelPortId,
+            switchPortId,
+            panelPortId
+        );
+        boolean hasDifferentPeer = actual.stream().anyMatch(row -> {
+            Long a = number(row.get("port_a_id"));
+            Long b = number(row.get("port_b_id"));
+            return !((switchPortId.equals(a) && panelPortId.equals(b))
+                || (switchPortId.equals(b) && panelPortId.equals(a)));
+        });
+        if (hasDifferentPeer) {
+            throw badRequest("目标端口已存在连接到其他端口的实际链路");
+        }
+    }
+
+    private Map<String, Object> activeLinkForUpdate(Long rackId, Long linkId) {
+        List<Map<String, Object>> rows = jdbcTemplate.queryForList(
+            """
+                select * from planned_port_links
+                where id = ? and rack_id = ? and status = 'ACTIVE'
+                for update
+                """,
+            linkId,
+            rackId
+        );
+        if (rows.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "规划链路不存在");
+        }
+        return rows.get(0);
+    }
+
+    private void requireManual(Map<String, Object> link) {
+        if (!"MANUAL".equals(normalize(String.valueOf(link.get("source"))))) {
+            throw badRequest("静态导入规划保持只读，请通过静态链路数据调整");
+        }
+    }
+
+    private void audit(String operator, String action, Long linkId, Object payload, String message) {
+        if (auditService != null) {
+            auditService.log(safe(operator), action, "PLANNED_PORT_LINK", linkId, payload, "SUCCESS", message);
+        }
+    }
+
+    private Object nullable(Object value) {
+        return value == null ? "" : value;
+    }
+
+    private String safe(String value) {
+        return value == null ? "" : value;
+    }
+
+    private Long number(Object value) {
+        return value == null ? null : ((Number) value).longValue();
     }
 
     private Long panelBuildingId(Long rackId, Long panelPortId) {
@@ -488,6 +690,10 @@ public class PortTopologyService {
 
     private ResponseStatusException badRequest(String message) {
         return new ResponseStatusException(HttpStatus.BAD_REQUEST, message);
+    }
+
+    private ResponseStatusException conflict(String message) {
+        return new ResponseStatusException(HttpStatus.CONFLICT, message);
     }
 
     public record EndpointPair(Long switchPortId, Long panelPortId) {

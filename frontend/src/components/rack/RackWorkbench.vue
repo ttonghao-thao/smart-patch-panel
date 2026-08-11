@@ -11,6 +11,7 @@ const props = defineProps<{
   roomName?: string;
   selectedDeviceId?: string;
   selectedPortId?: string;
+  canOperate?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -18,6 +19,7 @@ const emit = defineEmits<{
   deviceClick: [device: RackDevice];
   deviceEdit: [device: RackDevice];
   portClick: [port: DevicePort];
+  linkEndpointMove: [payload: { link: import('../../types/rackVisualization').PortLink; movingEnd: 'SWITCH' | 'PANEL'; targetPortId: number }];
   unitClick: [unit: number];
 }>();
 
@@ -43,7 +45,7 @@ const hasLinks = computed(() => linkCount.value > 0);
       <span v-if="!hasLinks" class="link-mode-hint">当前机柜暂无规划链路和实际链路</span>
       <span v-else-if="linkMode === 'selectedPort' && !selectedPortId" class="link-mode-hint">请先选择端口</span>
       <span v-else-if="linkMode === 'selectedDevice' && !selectedDeviceId" class="link-mode-hint">请先选择设备</span>
-      <span v-else class="link-style-legend"><i class="planned-line" />规划虚线 <i class="actual-line" />实际实线</span>
+      <span v-else class="link-style-legend"><i class="planned-line" />规划蓝线 <i class="actual-line" />实际链路</span>
       <div class="unit-height-actions">
         <el-radio-group v-model="unitHeightPreset">
           <el-radio-button value="normal">标准</el-radio-button>
@@ -61,10 +63,12 @@ const hasLinks = computed(() => linkCount.value > 0);
           :selected-port-id="selectedPortId"
           :link-mode="linkMode"
           :unit-height="actualUnitHeight"
+          :can-operate="canOperate"
           @rack-click="emit('rackClick')"
           @device-click="emit('deviceClick', $event)"
           @device-edit="emit('deviceEdit', $event)"
           @port-click="emit('portClick', $event)"
+          @link-endpoint-move="emit('linkEndpointMove', $event)"
           @unit-click="emit('unitClick', $event)"
         />
       </div>
@@ -133,7 +137,8 @@ const hasLinks = computed(() => linkCount.value > 0);
 }
 
 .link-style-legend .planned-line {
-  border-top-style: dashed;
+  border-top-color: #18b7f1;
+  border-top-width: 3px;
 }
 
 .rack-workbench-body {

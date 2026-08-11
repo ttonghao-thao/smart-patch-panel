@@ -12,6 +12,7 @@ class FinalSchemaBaselineTest {
         String sql = readResource("/db/final-schema/V1__final_schema.sql").toLowerCase();
         String policy = readResource("/db/final-schema/V2__dtu_panel_model_policy.sql").toLowerCase();
         String commandTracking = readResource("/db/final-schema/V3__mqtt_status_command_tracking.sql").toLowerCase();
+        String manualPlanning = readResource("/db/final-schema/V4__manual_planned_link_optional_info_point.sql").toLowerCase();
         String application = readResource("/application.yml");
 
         assertThat(application).contains(
@@ -49,6 +50,12 @@ class FinalSchemaBaselineTest {
                 || line.trim().startsWith("update ")
                 || line.trim().startsWith("delete "));
         assertThat(commandTracking).contains("create table command_status_expectations", "response_kind", "fulfilled_at");
+        assertThat(manualPlanning).contains(
+            "drop constraint if exists ck_planned_port_links_active_info_point",
+            "source = 'manual'",
+            "info_point_id is not null",
+            "add column if not exists version bigint not null default 0"
+        );
     }
 
     private String readResource(String path) throws Exception {
