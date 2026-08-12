@@ -235,35 +235,6 @@ export const baseResourceConfigs: ResourceConfigMap = {
       ],
       defaults: { startU: 1, uHeight: 1, status: 'ACTIVE' }
     },
-  ports: {
-      title: '端口管理',
-      apiPath: '/ports',
-      columns: [
-        { prop: 'id', label: 'ID', width: 80 },
-        { prop: 'deviceId', label: '设备 ID' },
-        { prop: 'portId', label: '端口ID' },
-        { prop: 'portName', label: '端口名称' },
-        { prop: 'portType', label: '端口类型' },
-        { prop: 'speed', label: '速率' },
-        { prop: 'status', label: '状态' }
-      ],
-      fields: [
-        {
-          prop: 'deviceId',
-          label: '所属设备',
-          type: 'select',
-          optionsApiPath: '/devices',
-          optionLabelFields: ['deviceId', 'ipAddress']
-        },
-        { prop: 'portId', label: '端口ID', type: 'number', required: true, min: 1 },
-        { prop: 'portName', label: '端口名称', required: true },
-        { prop: 'portType', label: '端口类型' },
-        { prop: 'speed', label: '速率' },
-        { prop: 'status', label: '状态', type: 'select', options: statusOptions },
-        { prop: 'remark', label: '备注', type: 'textarea' }
-      ],
-      defaults: { status: 'FREE' }
-    },
   infoPoints: {
       title: '信息点管理',
       apiPath: '/info-points',

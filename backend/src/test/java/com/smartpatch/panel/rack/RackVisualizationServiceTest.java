@@ -19,13 +19,14 @@ class RackVisualizationServiceTest {
         ports.add(new java.util.HashMap<>(Map.of("id", 1L, "status", "USED")));
 
         service.mergeStatuses(ports, List.of(
-            new PortStatusView(1L, 2L, 3L, true, PortLinkState.ERROR)
+            new PortStatusView(1L, 9L, 2L, PortLinkState.ERROR, "PANEL_ILLEGAL")
         ));
 
         assertEquals("USED", ports.get(0).get("status"));
         assertEquals("ERROR", ports.get(0).get("link_state"));
         assertEquals(2L, ports.get(0).get("planned_peer_id"));
-        assertEquals(3L, ports.get(0).get("actual_peer_id"));
+        assertEquals(9L, ports.get(0).get("planned_link_id"));
+        assertEquals("PANEL_ILLEGAL", ports.get(0).get("verification_reason_code"));
     }
 
     @Test

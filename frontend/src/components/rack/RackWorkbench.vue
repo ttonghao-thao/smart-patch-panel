@@ -29,7 +29,7 @@ const rack = computed(() => toRackWorkbenchModel(props.snapshot, props.roomName)
 const selectedDevice = computed(() => rack.value.devices.find((device) => device.id === props.selectedDeviceId));
 const selectedPort = computed(() => selectedDevice.value?.ports.find((port) => port.id === props.selectedPortId));
 const actualUnitHeight = computed(() => UNIT_HEIGHT_PRESETS[unitHeightPreset.value]);
-const linkCount = computed(() => props.snapshot.plannedLinks.length + props.snapshot.actualLinks.length);
+const linkCount = computed(() => props.snapshot.plannedLinks.length);
 const hasLinks = computed(() => linkCount.value > 0);
 </script>
 
@@ -42,10 +42,10 @@ const hasLinks = computed(() => linkCount.value > 0);
         <el-radio-button value="selectedDevice" :disabled="!selectedDeviceId">选中设备</el-radio-button>
         <el-radio-button value="all">全部链路</el-radio-button>
       </el-radio-group>
-      <span v-if="!hasLinks" class="link-mode-hint">当前机柜暂无规划链路和实际链路</span>
+      <span v-if="!hasLinks" class="link-mode-hint">当前机柜暂无规划链路</span>
       <span v-else-if="linkMode === 'selectedPort' && !selectedPortId" class="link-mode-hint">请先选择端口</span>
       <span v-else-if="linkMode === 'selectedDevice' && !selectedDeviceId" class="link-mode-hint">请先选择设备</span>
-      <span v-else class="link-style-legend"><i class="planned-line" />规划蓝线 <i class="actual-line" />实际链路</span>
+      <span v-else class="link-style-legend"><i class="planned-line" />规划链路颜色表示联合核验状态</span>
       <div class="unit-height-actions">
         <el-radio-group v-model="unitHeightPreset">
           <el-radio-button value="normal">标准</el-radio-button>

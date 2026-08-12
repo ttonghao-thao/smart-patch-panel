@@ -32,6 +32,7 @@ let clickable: THREE.Object3D[] = [];
 function stateColor(state: PortLinkState | undefined) {
   return {
     IDLE: 0x94a3b8,
+    PENDING: 0x3b82f6,
     CORRECT: 0x22c55e,
     ERROR: 0xef4444,
     UNKNOWN: 0xeab308
@@ -141,22 +142,11 @@ function render() {
   });
 
   if (props.showCables) {
-    props.snapshot.actualLinks.forEach((link) => {
-      const from = portPositions.get(Number(link.port_a_id));
-      const to = portPositions.get(Number(link.port_b_id));
-      if (!from || !to) {
-        return;
-      }
-      const error = props.snapshot.portStatuses.some((status) =>
-        (status.portId === link.port_a_id || status.portId === link.port_b_id) && status.state === 'ERROR'
-      );
-      addCable(from, to, error ? 0xef4444 : 0x22c55e, false);
-    });
     props.snapshot.plannedLinks.forEach((link) => {
       const from = portPositions.get(Number(link.port_a_id));
       const to = portPositions.get(Number(link.port_b_id));
       if (from && to) {
-        addCable(from, to, 0x3b82f6, true);
+        addCable(from, to, stateColor(link.verification_state || 'PENDING'), true);
       }
     });
   }

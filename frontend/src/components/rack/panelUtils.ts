@@ -2,6 +2,7 @@ import type { DevicePort, PortStatus } from '../../types/rackWorkbench';
 
 export const PORT_STATUS_COLOR: Record<PortStatus, string> = {
   idle: '#94a3b8',
+  pending: '#3b82f6',
   normal: '#22c55e',
   error: '#ef4444',
   unknown: '#eab308'
@@ -14,7 +15,8 @@ export function portColor(port: DevicePort, selected = false) {
 export function statusLabel(status?: PortStatus) {
   return {
     idle: '空闲',
-    normal: '正确',
+    pending: '核验中',
+    normal: '核验通过',
     error: '错误',
     unknown: '未知'
   }[status || 'unknown'];
@@ -22,8 +24,7 @@ export function statusLabel(status?: PortStatus) {
 
 export function portTooltip(port: DevicePort) {
   const planned = port.plannedLinkedTo ? `${port.plannedLinkedTo.deviceId}/${port.plannedLinkedTo.portId}` : '无';
-  const actual = port.linkedTo ? `${port.linkedTo.deviceId}/${port.linkedTo.portId}` : '无';
-  return `${port.portName} · ${statusLabel(port.status)}\n规划连接：${planned}\n实际连接：${actual}`;
+  return `${port.portName} · ${statusLabel(port.status)}\n规划连接：${planned}`;
 }
 
 export function businessPorts(ports: DevicePort[]) {

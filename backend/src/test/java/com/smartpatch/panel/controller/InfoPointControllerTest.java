@@ -372,7 +372,7 @@ class InfoPointControllerTest {
     }
 
     @Test
-    void operationDetailMarksGreenOnlyWhenActualPortsMatchStaticTopology() {
+    void operationDetailMarksGreenOnlyWhenCombinedVerificationPasses() {
         InfoPointMapper mapper = mock(InfoPointMapper.class);
         JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
         InfoPointController controller = new InfoPointController(mapper, jdbcTemplate);
@@ -384,16 +384,12 @@ class InfoPointControllerTest {
                 Map.of("staticLinkId", 38L, "staticLinkCode", "SL-008", "staticLinkName", "静态链路008", "nodeType", "PATCH_PANEL_PORT", "label", "PP-001 P06", "refId", 22L, "deviceId", "PP-001", "portName", "P06"),
                 Map.of("staticLinkId", 38L, "staticLinkCode", "SL-008", "staticLinkName", "静态链路008", "nodeType", "INFO_POINT", "label", "信息点 IP-008", "refId", 8L)
             ));
-        when(jdbcTemplate.queryForList(contains("from actual_port_links actual"), eq(11L), eq(22L), eq(11L), eq(22L)))
+        when(jdbcTemplate.queryForList(contains("from planned_port_links link"), eq(11L), eq(22L), eq(11L), eq(22L)))
             .thenReturn(List.of(Map.of(
-                "portAId", 22L,
-                "portBId", 11L,
-                "adapterOnline", true,
-                "detectedBy", "MQTT",
-                "deviceAId", "PP-001",
-                "portAName", "P06",
-                "deviceBId", "SW-001",
-                "portBName", "GE48"
+                "plannedLinkId", 91L,
+                "state", "CORRECT",
+                "reasonCode", "DUAL_SIGNAL_ACTIVE",
+                "verificationLevel", "DUAL_SIGNAL"
             )));
 
         Map<String, Object> detail = controller.operationDetail(8L);

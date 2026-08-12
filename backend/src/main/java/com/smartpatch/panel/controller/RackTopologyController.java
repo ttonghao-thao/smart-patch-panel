@@ -1,9 +1,8 @@
 package com.smartpatch.panel.controller;
 
-import com.smartpatch.panel.rack.LinkDiscoveryAdapter;
-import com.smartpatch.panel.rack.MockLinkDiscoveryAdapter;
 import com.smartpatch.panel.rack.PortLinkStatusService;
 import com.smartpatch.panel.rack.PortTopologyService;
+import com.smartpatch.panel.rack.PlannedLinkVerificationService;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -29,7 +28,7 @@ public class RackTopologyController {
 
     private final PortTopologyService topologyService;
     private final PortLinkStatusService statusService;
-    private final MockLinkDiscoveryAdapter mockAdapter;
+    private final PlannedLinkVerificationService verificationService;
 
     @GetMapping("/planned-links")
     public List<Map<String, Object>> plannedLinks(@PathVariable Long rackId) {
@@ -118,21 +117,16 @@ public class RackTopologyController {
         return Map.of("deleted", true, "id", linkId);
     }
 
-    @GetMapping("/actual-links")
-    public List<Map<String, Object>> actualLinks(@PathVariable Long rackId) {
-        return topologyService.actualLinks(rackId);
-    }
-
     @GetMapping("/port-statuses")
     public Object portStatuses(@PathVariable Long rackId) {
         return statusService.statusesForRack(rackId);
     }
 
-    @PostMapping("/demo/events")
+    @PostMapping("/planned-links/{linkId}/verify")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
-    public Map<String, Object> mockEvent(@PathVariable Long rackId, @RequestBody Map<String, Object> payload) {
-        LinkDiscoveryAdapter.DiscoveryEvent event = mockAdapter.normalize(rackId, payload);
-        return topologyService.applyDiscoveryEvent(event);
+    public Map<String, Object> verifyPlannedLink(@PathVariable Long rackId, @PathVariable Long linkId) {
+        verificationService.requestForRack(rackId, linkId, "MANUAL_REVERIFY");
+        return Map.of("rackId", rackId, "plannedLinkId", linkId, "state", "PENDING");
     }
 
     private Long number(Map<String, Object> payload, String camel, String snake) {

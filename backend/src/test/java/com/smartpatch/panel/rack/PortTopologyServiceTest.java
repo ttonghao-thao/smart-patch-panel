@@ -20,7 +20,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 class PortTopologyServiceTest {
 
-    private final PortTopologyService service = new PortTopologyService(null, null, null, null, null);
+    private final PortTopologyService service = new PortTopologyService(null, null, null, null);
 
     @Test
     void acceptsTwoDifferentUnusedEndpoints() {
@@ -62,9 +62,9 @@ class PortTopologyServiceTest {
     @Test
     void createsImportedPlanThroughTheSameActiveResourceValidation() {
         JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
-        PortLinkStatusService statusService = mock(PortLinkStatusService.class);
         RackEventPublisher eventPublisher = mock(RackEventPublisher.class);
-        PortTopologyService topologyService = new PortTopologyService(jdbcTemplate, statusService, eventPublisher, null, null);
+        PlannedLinkVerificationService verificationService = mock(PlannedLinkVerificationService.class);
+        PortTopologyService topologyService = new PortTopologyService(jdbcTemplate, eventPublisher, null, verificationService);
         when(jdbcTemplate.queryForObject(contains("from ports p"), eq(Integer.class), eq(7L), eq(11L), eq(22L))).thenReturn(2);
         when(jdbcTemplate.queryForList(contains("coalesce(p.port_type"), eq(11L), eq(22L))).thenReturn(List.of(
             Map.of("id", 11L, "port_type", "RJ45", "device_type", "SWITCH"),
@@ -73,21 +73,20 @@ class PortTopologyServiceTest {
         when(jdbcTemplate.queryForList(contains("select floor.building_id"), eq(Long.class), eq(7L), eq(22L))).thenReturn(List.of(5L));
         when(jdbcTemplate.queryForObject(contains("from info_points info_point"), eq(Integer.class), eq(33L), eq(5L), eq(null), eq(null))).thenReturn(1);
         when(jdbcTemplate.queryForList(contains("select port_id"), eq(Long.class), eq(null), eq(null), eq(null), eq(null))).thenReturn(List.of());
-        when(jdbcTemplate.queryForList(contains("from actual_port_links"), eq(7L), eq(11L), eq(22L), eq(11L), eq(22L))).thenReturn(List.of());
         when(jdbcTemplate.queryForMap(contains("insert into planned_port_links"), eq(7L), eq(11L), eq(22L), eq(33L), eq("STATIC"), eq(44L), eq("IP-001 配线链路")))
             .thenReturn(Map.of("id", 55L, "rack_id", 7L));
-        when(statusService.statusesForRack(7L)).thenReturn(List.of());
 
         Map<String, Object> result = topologyService.createStaticPlannedLink(7L, 11L, 22L, 33L, 44L, "IP-001 配线链路");
 
         assertEquals(55L, result.get("id"));
         verify(eventPublisher).publish(eq(7L), eq("LINK_CHANGED"), any());
+        verify(verificationService).request(55L, "PLAN_CREATED");
     }
 
     @Test
     void rejectsLinksWhenRackDeviceOrPortIsNotActiveAndUsable() {
         JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
-        PortTopologyService topologyService = new PortTopologyService(jdbcTemplate, null, null, null, null);
+        PortTopologyService topologyService = new PortTopologyService(jdbcTemplate, null, null, null);
         when(jdbcTemplate.queryForObject(contains("from ports p"), eq(Integer.class), eq(7L), eq(11L), eq(22L))).thenReturn(1);
 
         ResponseStatusException exception = assertThrows(ResponseStatusException.class, () ->
@@ -100,7 +99,7 @@ class PortTopologyServiceTest {
     @Test
     void rejectsInactiveOrCrossBuildingInformationPoint() {
         JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
-        PortTopologyService topologyService = new PortTopologyService(jdbcTemplate, null, null, null, null);
+        PortTopologyService topologyService = new PortTopologyService(jdbcTemplate, null, null, null);
         when(jdbcTemplate.queryForObject(contains("from ports p"), eq(Integer.class), eq(7L), eq(11L), eq(22L))).thenReturn(2);
         when(jdbcTemplate.queryForList(contains("coalesce(p.port_type"), eq(11L), eq(22L))).thenReturn(List.of(
             Map.of("id", 11L, "port_type", "RJ45", "device_type", "SWITCH"),
@@ -119,14 +118,13 @@ class PortTopologyServiceTest {
     @Test
     void acceptsManualPlannedLinkWithoutInformationPoint() {
         JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
-        PortTopologyService topologyService = new PortTopologyService(jdbcTemplate, null, null, null, null);
+        PortTopologyService topologyService = new PortTopologyService(jdbcTemplate, null, null, null);
         when(jdbcTemplate.queryForObject(contains("from ports p"), eq(Integer.class), eq(7L), eq(11L), eq(22L))).thenReturn(2);
         when(jdbcTemplate.queryForList(contains("coalesce(p.port_type"), eq(11L), eq(22L))).thenReturn(List.of(
             Map.of("id", 11L, "port_type", "RJ45", "device_type", "SWITCH"),
             Map.of("id", 22L, "port_type", "RJ45", "device_type", "ELECTRONIC_PATCH_PANEL")
         ));
         when(jdbcTemplate.queryForList(contains("select port_id"), eq(Long.class), eq(null), eq(null), eq(null), eq(null))).thenReturn(List.of());
-        when(jdbcTemplate.queryForList(contains("from actual_port_links"), eq(7L), eq(11L), eq(22L), eq(11L), eq(22L))).thenReturn(List.of());
 
         PortTopologyService.EndpointPair pair = topologyService.validatePlannedLink(7L, 11L, 22L, null);
 
@@ -137,7 +135,7 @@ class PortTopologyServiceTest {
 
     @Test
     void rejectsStaticPlannedLinkWithoutInformationPoint() {
-        PortTopologyService topologyService = new PortTopologyService(null, null, null, null, null);
+        PortTopologyService topologyService = new PortTopologyService(null, null, null, null);
         ResponseStatusException exception = assertThrows(ResponseStatusException.class, () ->
             topologyService.createStaticPlannedLink(7L, 11L, 22L, null, 44L, "静态链路")
         );
@@ -147,7 +145,7 @@ class PortTopologyServiceTest {
     @Test
     void keepsImportedPlannedLinkReadOnlyDuringEndpointMove() {
         JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
-        PortTopologyService topologyService = new PortTopologyService(jdbcTemplate, null, null, null, null);
+        PortTopologyService topologyService = new PortTopologyService(jdbcTemplate, null, null, null);
         when(jdbcTemplate.queryForList(contains("select * from planned_port_links"), eq(55L), eq(7L))).thenReturn(List.of(
             Map.of("id", 55L, "rack_id", 7L, "source", "STATIC", "status", "ACTIVE", "version", 0L)
         ));
@@ -162,9 +160,9 @@ class PortTopologyServiceTest {
     @Test
     void movesOnlyTheSelectedManualEndpointAndKeepsInformationPoint() {
         JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
-        PortLinkStatusService statusService = mock(PortLinkStatusService.class);
         RackEventPublisher eventPublisher = mock(RackEventPublisher.class);
-        PortTopologyService topologyService = new PortTopologyService(jdbcTemplate, statusService, eventPublisher, null, null);
+        PlannedLinkVerificationService verificationService = mock(PlannedLinkVerificationService.class);
+        PortTopologyService topologyService = new PortTopologyService(jdbcTemplate, eventPublisher, null, verificationService);
         when(jdbcTemplate.queryForList(contains("select * from planned_port_links"), eq(55L), eq(7L))).thenReturn(List.of(
             Map.of(
                 "id", 55L,
@@ -185,13 +183,11 @@ class PortTopologyServiceTest {
         when(jdbcTemplate.queryForList(contains("select floor.building_id"), eq(Long.class), eq(7L), eq(23L))).thenReturn(List.of(5L));
         when(jdbcTemplate.queryForObject(contains("from info_points info_point"), eq(Integer.class), eq(33L), eq(5L), eq(55L), eq(55L))).thenReturn(1);
         when(jdbcTemplate.queryForList(contains("select port_id"), eq(Long.class), eq(55L), eq(55L), eq(55L), eq(55L))).thenReturn(List.of());
-        when(jdbcTemplate.queryForList(contains("from actual_port_links"), eq(7L), eq(11L), eq(23L), eq(11L), eq(23L))).thenReturn(List.of());
         when(jdbcTemplate.queryForMap(contains("update planned_port_links"), eq(11L), eq(23L), eq(55L), eq(7L), eq(0L)))
             .thenReturn(Map.of("id", 55L, "rack_id", 7L));
         when(jdbcTemplate.queryForList(contains("from planned_port_links link"), eq(7L))).thenReturn(List.of(
             Map.of("id", 55L, "rack_id", 7L, "port_a_id", 11L, "port_b_id", 23L, "info_point_id", 33L, "version", 1L)
         ));
-        when(statusService.statusesForRack(7L)).thenReturn(List.of());
 
         Map<String, Object> moved = topologyService.moveManualEndpoint(7L, 55L, "PANEL", 23L, 0L, "admin", "trace-1");
 
@@ -199,5 +195,6 @@ class PortTopologyServiceTest {
         assertEquals(23L, moved.get("port_b_id"));
         assertEquals(33L, moved.get("info_point_id"));
         verify(eventPublisher).publish(eq(7L), eq("LINK_CHANGED"), any());
+        verify(verificationService).request(55L, "PLAN_ENDPOINT_MOVED");
     }
 }

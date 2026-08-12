@@ -176,9 +176,10 @@ const allPorts = computed(() => (snapshot.value?.deviceDetails || []).flatMap((d
   detail.ports
 ));
 const statusCounts = computed(() => {
-  const counts = { IDLE: 0, CORRECT: 0, ERROR: 0, UNKNOWN: 0 };
-  allPorts.value.forEach((port) => {
-    counts[port.link_state || 'IDLE'] += 1;
+  const counts = { IDLE: allPorts.value.filter((port) => (port.link_state || 'IDLE') === 'IDLE').length, PENDING: 0, CORRECT: 0, ERROR: 0, UNKNOWN: 0 };
+  (snapshot.value?.plannedLinks || []).forEach((link) => {
+    const state = link.verification_state || 'PENDING';
+    counts[state === 'IDLE' ? 'PENDING' : state] += 1;
   });
   return counts;
 });
@@ -386,7 +387,7 @@ async function deleteRack() {
   }
   try {
     await ElMessageBox.confirm(
-      `删除机柜「${rack.code} · ${rack.name}」会同步删除机柜内设备、端口、规划链路和实际链路，确认继续？`,
+      `删除机柜「${rack.code} · ${rack.name}」会同步删除机柜内设备、端口和规划链路核验记录，确认继续？`,
       '删除机柜',
       { type: 'warning', confirmButtonText: '确认删除', cancelButtonText: '取消' }
     );
@@ -764,7 +765,7 @@ async function deleteSelectedDevice() {
   }
   try {
     await ElMessageBox.confirm(
-      `删除设备「${device.deviceId}」会同步删除该设备端口、规划链路和实际链路，确认继续？`,
+      `删除设备「${device.deviceId}」会同步删除该设备端口、规划链路和核验记录，确认继续？`,
       '删除设备',
       { type: 'warning', confirmButtonText: '确认删除', cancelButtonText: '取消' }
     );
@@ -954,11 +955,11 @@ function readError(error: unknown) {
 
     <div v-if="snapshot" class="rack-state-strip">
       <span><i class="port-dot idle"></i>空闲 {{ statusCounts.IDLE }}</span>
-      <span><i class="port-dot correct"></i>正确 {{ statusCounts.CORRECT }}</span>
+      <span><i class="port-dot correct"></i>核验通过 {{ statusCounts.CORRECT }}</span>
       <span><i class="port-dot error"></i>错误 {{ statusCounts.ERROR }}</span>
       <span><i class="port-dot unknown"></i>未知 {{ statusCounts.UNKNOWN }}</span>
+      <span><i class="port-dot pending"></i>核验中 {{ statusCounts.PENDING }}</span>
       <span>规划链路 {{ snapshot.plannedLinks.length }}</span>
-      <span>实际链路 {{ snapshot.actualLinks.length }}</span>
       <el-button
         v-if="canOperate"
         size="small"

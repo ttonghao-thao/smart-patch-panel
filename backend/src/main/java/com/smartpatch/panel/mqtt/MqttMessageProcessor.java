@@ -4,7 +4,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.smartpatch.panel.phase2.AlertService;
-import com.smartpatch.panel.rack.MqttActualLinkReconciliationService;
+import com.smartpatch.panel.rack.PlannedLinkVerificationService;
 import com.smartpatch.panel.service.DeviceManagementService;
 import java.util.LinkedHashMap;
 import java.util.Iterator;
@@ -30,7 +30,7 @@ public class MqttMessageProcessor {
     private final MqttDiscoveryTracker discoveryTracker;
     private final DeviceManagementService deviceManagementService;
     private final MqttStatusCommandTracker statusCommandTracker;
-    private final MqttActualLinkReconciliationService actualLinkReconciliationService;
+    private final PlannedLinkVerificationService plannedLinkVerificationService;
 
     @Transactional
     public Map<String, Object> process(String topicName, String jsonPayload) {
@@ -317,13 +317,11 @@ public class MqttMessageProcessor {
             nullableText(payload, "event_id"),
             envelope.timestamp()
         );
-        actualLinkReconciliationService.reconcilePanelPort(
+        plannedLinkVerificationService.verifyForPanelPort(
             dtuId,
             panelId,
             intValue(payload, "port_id"),
-            nullableJumperUid(payload, "jumper_uid"),
-            "MQTT_EVENT",
-            envelope.msgId()
+            "MQTT_EVENT"
         );
     }
 
@@ -355,6 +353,7 @@ public class MqttMessageProcessor {
             "DTU 非法跳线告警",
             nullableText(payload, "description")
         );
+        plannedLinkVerificationService.verifyForPanelPort(dtuId, panelId, portId, "MQTT_ALARM");
     }
 
     private void handlePanelStatus(MqttTopic topic, MqttEnvelope envelope, Long dtuId) {
@@ -391,7 +390,7 @@ public class MqttMessageProcessor {
                     null,
                     envelope.timestamp()
                 );
-                actualLinkReconciliationService.reconcilePanelPort(dtuId, panelId, portId, jumperUid, "PANEL_STATUS", envelope.msgId());
+                plannedLinkVerificationService.verifyForPanelPort(dtuId, panelId, portId, "PANEL_STATUS");
             }
         }
         statusCommandTracker.complete(dtuId, MqttStatusCommandTracker.PANEL_STATUS, panelId, envelope.msgId());
@@ -418,7 +417,7 @@ public class MqttMessageProcessor {
                     String jumperUid = nullableJumperUid(port, "jumper_uid");
                     upsertPortState(dtuId, panelId, portId, status, jumperUid, null, null);
                     upsertNmsPortState(topic.customerId(), dtuId, panelId, portId, jumperUid, status, "NORMAL", null, false, "JUMPER_STATUS", null, envelope.timestamp());
-                    actualLinkReconciliationService.reconcilePanelPort(dtuId, panelId, portId, jumperUid, "JUMPER_STATUS", envelope.msgId());
+                    plannedLinkVerificationService.verifyForPanelPort(dtuId, panelId, portId, "JUMPER_STATUS");
                 }
             }
         }

@@ -1,0 +1,514 @@
+package com.smartpatch.panel.service;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.smartpatch.panel.nms.NmsOperationAuditService;
+import java.security.Principal;
+import java.sql.Timestamp;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.EmptyResultDataAccessException;
+import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.util.StringUtils;
+import org.springframework.web.server.ResponseStatusException;
+
+/**
+ * Read model for concrete device ports. Device-model ports only provide visual
+ * position metadata. A planned switch-to-panel link is verified from RFID and
+ * SNMP evidence without inventing a precise actual endpoint pair.
+ */
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class PortOverviewService {
+
+    private static final Set<String> LED_MODES = Set.of("OFF", "BLINK_RED", "BLINK_GREEN", "BLINK_BLUE");
+    private final JdbcTemplate jdbcTemplate;
+    private final ObjectMapper objectMapper;
+    private final NmsCommandDispatchService commandDispatchService;
+    private final ControlInterfaceTestService controlInterfaceTestService;
+    private final NmsOperationAuditService operationAuditService;
+
+    @Value("${app.port-overview.snmp-stale-after:5m}")
+    private Duration snmpStaleAfter = Duration.ofMinutes(5);
+
+    public Map<String, Object> options() {
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("buildings", jdbcTemplate.queryForList("""
+            select distinct building.id, building.code, building.name
+            from buildings building
+            join floors floor on floor.building_id = building.id
+            join rooms room on room.floor_id = floor.id and room.wiring_room = true
+            join racks rack on rack.room_id = room.id
+            join devices device on device.rack_id = rack.id
+            join ports port on port.device_id = device.id
+            where device.status = 'ACTIVE'
+            order by building.name, building.id
+            """));
+        result.put("floors", jdbcTemplate.queryForList("""
+            select distinct floor.id, floor.building_id as "buildingId", floor.name, floor.floor_no as "floorNo"
+            from floors floor
+            join rooms room on room.floor_id = floor.id and room.wiring_room = true
+            join racks rack on rack.room_id = room.id
+            join devices device on device.rack_id = rack.id
+            join ports port on port.device_id = device.id
+            where device.status = 'ACTIVE'
+            order by floor.building_id, floor.floor_no, floor.id
+            """));
+        result.put("rooms", jdbcTemplate.queryForList("""
+            select distinct room.id, room.floor_id as "floorId", room.code, room.name
+            from rooms room
+            join racks rack on rack.room_id = room.id
+            join devices device on device.rack_id = rack.id
+            join ports port on port.device_id = device.id
+            where room.wiring_room = true and device.status = 'ACTIVE'
+            order by room.floor_id, room.code, room.id
+            """));
+        result.put("racks", jdbcTemplate.queryForList("""
+            select distinct rack.id, rack.room_id as "roomId", rack.code, rack.name
+            from racks rack
+            join devices device on device.rack_id = rack.id
+            join ports port on port.device_id = device.id
+            where device.status = 'ACTIVE'
+            order by rack.room_id, rack.display_order, rack.id
+            """));
+        result.put("models", jdbcTemplate.queryForList("""
+            select distinct model.id, model.model_code as "modelCode", model.device_category as "deviceType"
+            from device_models model
+            join devices device on device.model_id = model.id and device.status = 'ACTIVE'
+            join ports port on port.device_id = device.id
+            where model.device_category in ('SWITCH', 'ELECTRONIC_PATCH_PANEL')
+            order by model.device_category, model.model_code
+            """));
+        result.put("deviceTypes", List.of(
+            Map.of("value", "ELECTRONIC_PATCH_PANEL", "label", "配线架"),
+            Map.of("value", "SWITCH", "label", "交换机")
+        ));
+        result.put("states", List.of(
+            Map.of("value", "CORRECT", "label", "核验通过"),
+            Map.of("value", "ERROR", "label", "错误"),
+            Map.of("value", "UNKNOWN", "label", "未知"),
+            Map.of("value", "PENDING", "label", "核验中"),
+            Map.of("value", "IDLE", "label", "空闲")
+        ));
+        return result;
+    }
+
+    public Map<String, Object> overview(OverviewFilter filter) {
+        List<Map<String, Object>> ports = queryPorts(filter == null ? new OverviewFilter() : filter);
+        String keyword = filter == null ? null : normalizeKeyword(filter.keyword());
+        String stateFilter = filter == null ? null : normalizeUpper(filter.state());
+        boolean abnormalOnly = filter != null && Boolean.TRUE.equals(filter.abnormalOnly());
+
+        List<Map<String, Object>> visible = ports.stream()
+            .map(this::enrichState)
+            .filter(port -> matchesKeyword(port, keyword))
+            .filter(port -> !StringUtils.hasText(stateFilter) || stateFilter.equals(port.get("state")))
+            .filter(port -> !abnormalOnly || Set.of("ERROR", "UNKNOWN").contains(String.valueOf(port.get("state"))))
+            .toList();
+
+        Map<Long, Map<String, Object>> devices = new LinkedHashMap<>();
+        for (Map<String, Object> port : visible) {
+            Long deviceDbId = number(port.get("deviceDbId"));
+            Map<String, Object> device = devices.computeIfAbsent(deviceDbId, ignored -> deviceView(port));
+            @SuppressWarnings("unchecked")
+            List<Map<String, Object>> devicePorts = (List<Map<String, Object>>) device.get("ports");
+            devicePorts.add(port);
+        }
+        devices.values().forEach(this::finishDeviceView);
+
+        Map<String, Object> summary = new LinkedHashMap<>();
+        summary.put("patchPanels", devices.values().stream().filter(device -> "ELECTRONIC_PATCH_PANEL".equals(device.get("deviceType"))).count());
+        summary.put("switches", devices.values().stream().filter(device -> "SWITCH".equals(device.get("deviceType"))).count());
+        summary.put("ports", visible.size());
+        for (String state : List.of("CORRECT", "ERROR", "UNKNOWN", "PENDING", "IDLE")) {
+            summary.put(state.toLowerCase(Locale.ROOT), visible.stream().filter(port -> state.equals(port.get("state"))).count());
+        }
+
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("summary", summary);
+        result.put("devices", new ArrayList<>(devices.values()));
+        result.put("totalDevices", devices.size());
+        result.put("totalPorts", visible.size());
+        result.put("refreshedAt", Timestamp.from(Instant.now()));
+        return result;
+    }
+
+    public Map<String, Object> detail(Long portId) {
+        if (portId == null) {
+            throw badRequest("端口 ID 不能为空");
+        }
+        List<Map<String, Object>> rows = queryPorts(new OverviewFilter(null, null, null, null, null, null, null, null, false, portId));
+        if (rows.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "具体设备端口不存在");
+        }
+        Map<String, Object> port = enrichState(rows.get(0));
+        Map<String, Object> result = new LinkedHashMap<>(port);
+        result.put("events", events(port));
+        result.put("alarms", alarms(port));
+        result.put("ledCommands", ledCommands(port));
+        return result;
+    }
+
+    public Map<String, Object> setLed(Long portId, String requestedMode, Principal principal) {
+        String ledMode = normalizeUpper(requestedMode);
+        if (!LED_MODES.contains(ledMode)) {
+            throw badRequest("LED 模式必须是 OFF、BLINK_RED、BLINK_GREEN 或 BLINK_BLUE");
+        }
+        Map<String, Object> target;
+        try {
+            target = jdbcTemplate.queryForMap("""
+                select port.id as "portId", port.port_id as "businessPortId", device.device_id as "deviceId",
+                       panel.dtu_id as "dtuId", panel.panel_id as "panelId", panel.online as "panelOnline",
+                       controller.online_status as "dtuOnlineStatus"
+                from ports port
+                join devices device on device.id = port.device_id and device.device_type = 'ELECTRONIC_PATCH_PANEL'
+                join dtu_panels panel on panel.device_id = device.id and panel.active = true
+                join dtu_controllers controller on controller.id = panel.dtu_id and controller.archived = false
+                where port.id = ?
+                order by panel.updated_at desc
+                limit 1
+                """, portId);
+        } catch (EmptyResultDataAccessException error) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "端口不是已注册 DTU 下的真实配线架端口", error);
+        }
+        if (!Boolean.TRUE.equals(target.get("panelOnline")) || !"ONLINE".equals(target.get("dtuOnlineStatus"))) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "DTU 或配线架当前离线，不能下发 LED 定位指令");
+        }
+        String operator = principal == null ? "system" : principal.getName();
+        ObjectNode params = objectMapper.createObjectNode();
+        params.put("port_id", ((Number) target.get("businessPortId")).intValue());
+        params.put("led_mode", ledMode);
+        Map<String, Object> auditPayload = Map.of(
+            "deviceId", target.get("deviceId"),
+            "panelId", target.get("panelId"),
+            "portId", target.get("businessPortId"),
+            "ledMode", ledMode
+        );
+        try {
+            Map<String, Object> result = commandDispatchService.dispatchDtuCommand(
+                number(target.get("dtuId")), "SET_PORT_LED", String.valueOf(target.get("panelId")), params, operator
+            );
+            safeAudit(operator, portId, auditPayload, "SUCCESS", "LED 指令已发布，等待 7.11 response");
+            return result;
+        } catch (RuntimeException error) {
+            safeAudit(operator, portId, auditPayload, "FAILED", error.getMessage());
+            throw error;
+        }
+    }
+
+    public Map<String, Object> commandStatus(Long commandId) {
+        return controlInterfaceTestService.commandStatus(commandId);
+    }
+
+    private List<Map<String, Object>> queryPorts(OverviewFilter filter) {
+        StringBuilder sql = new StringBuilder("""
+            select port.id as "id", port.port_id as "businessPortId", port.port_name as "portName",
+                   port.port_type as "portType", port.speed, port.status as "assetPortStatus",
+                   template.id as "modelPortId", template.row_no as "rowNo", template.col_no as "colNo",
+                   template.port_order as "portOrder", template.x_percent as "xPercent", template.y_percent as "yPercent",
+                   template.indicator_x_percent as "indicatorXPercent", template.indicator_y_percent as "indicatorYPercent",
+                   device.id as "deviceDbId", device.device_id as "deviceId", device.device_type as "deviceType",
+                   device.model_id as "modelId", device.start_u as "startU", device.u_height as "uHeight",
+                   model.model_code as "modelCode", brand.name as "brandName",
+                   rack.id as "rackId", rack.code as "rackCode", rack.name as "rackName",
+                   room.id as "roomId", room.code as "roomCode", room.name as "roomName",
+                   floor.id as "floorId", floor.name as "floorName", floor.floor_no as "floorNo",
+                   building.id as "buildingId", building.code as "buildingCode", building.name as "buildingName",
+                   panel.dtu_id as "dtuId", controller.code as "dtuCode", controller.customer_id as "customerId",
+                   controller.online_status as "dtuOnlineStatus", panel.panel_id as "panelId",
+                   panel.address as "panelAddress", panel.position as "panelPosition", panel.online as "panelOnline",
+                   panel.last_seen_at as "panelLastSeenAt", nms_panel.id as "nmsPanelId",
+                   nms_port.id as "nmsPanelPortId", coalesce(observed.status, nms_port.raw_dtu_status, 'UNKNOWN') as "mqttStatus",
+                   coalesce(observed.jumper_uid, nms_port.actual_jumper_uid) as "jumperUid",
+                   nms_port.expected_jumper_uid as "expectedJumperUid", nms_port.active_alarm_type as "activeAlarmType",
+                   coalesce(nms_port.alarm_active, false) as "alarmActive",
+                   greatest(observed.last_seen_at, nms_port.last_seen_at, panel.last_seen_at) as "mqttLastSeenAt",
+                   nms_switch.id as "nmsSwitchId", nms_switch.switch_code as "nmsSwitchCode",
+                   nms_switch.online_status as "snmpOnlineStatus", nms_switch.last_poll_time as "switchLastPollTime",
+                   switch_port.id as "nmsSwitchPortId", switch_port.if_index as "ifIndex",
+                   switch_port.if_name as "ifName", switch_port.if_descr as "ifDescr",
+                   switch_port.port_no as "snmpPortNo", switch_port.admin_status as "adminStatus",
+                   switch_port.oper_status as "operStatus", switch_port.speed_mbps as "speedMbps",
+                   switch_port.last_poll_time as "portLastPollTime", switch_port.binding_method as "snmpBindingMethod",
+                   planned.id as "plannedLinkId", planned.source as "plannedSource",
+                   planned.link_label as "plannedLinkLabel", planned.peer_port_id as "plannedPeerPortId",
+                   planned.info_point_id as "infoPointDbId", info.code as "infoPointCode", info.name as "infoPointName",
+                   planned_peer.port_id as "plannedPeerBusinessPortId", planned_peer.port_name as "plannedPeerPortName",
+                   planned_device.device_id as "plannedPeerDeviceId", planned_device.device_type as "plannedPeerDeviceType",
+                   verification.state as "verificationState", verification.reason_code as "verificationReasonCode",
+                   verification.verification_level as "verificationLevel", verification.verified_at as "verifiedAt"
+            from ports port
+            join devices device on device.id = port.device_id
+            left join device_models model on model.id = device.model_id
+            left join device_brands brand on brand.id = model.brand_id
+            left join device_model_ports template on template.id = port.model_port_id
+            left join racks rack on rack.id = device.rack_id
+            left join rooms room on room.id = rack.room_id
+            left join floors floor on floor.id = room.floor_id
+            left join buildings building on building.id = floor.building_id
+            left join lateral (
+                select item.* from dtu_panels item
+                where item.device_id = device.id and item.active = true
+                order by item.updated_at desc, item.id desc limit 1
+            ) panel on device.device_type = 'ELECTRONIC_PATCH_PANEL'
+            left join dtu_controllers controller on controller.id = panel.dtu_id and controller.archived = false
+            left join dtu_port_states observed
+              on observed.dtu_id = panel.dtu_id and observed.panel_id = panel.panel_id and observed.port_id = port.port_id
+            left join nms_patch_panels nms_panel on nms_panel.device_id = device.id
+            left join nms_patch_panel_ports nms_port
+              on nms_port.patch_panel_id = nms_panel.id and nms_port.port_no = port.port_id
+            left join nms_switches nms_switch
+              on device.device_type = 'SWITCH' and nms_switch.device_id = device.id
+            left join nms_switch_ports switch_port
+              on switch_port.switch_id = nms_switch.id and switch_port.device_port_id = port.id
+            left join lateral (
+                select link.id, link.source, link.link_label, link.info_point_id,
+                       case when link.port_a_id = port.id then link.port_b_id else link.port_a_id end as peer_port_id
+                from planned_port_links link
+                where link.status = 'ACTIVE' and port.id in (link.port_a_id, link.port_b_id)
+                order by link.id limit 1
+            ) planned on true
+            left join info_points info on info.id = planned.info_point_id
+            left join ports planned_peer on planned_peer.id = planned.peer_port_id
+            left join devices planned_device on planned_device.id = planned_peer.device_id
+            left join planned_link_verifications verification on verification.planned_link_id = planned.id
+            where device.device_type in ('SWITCH', 'ELECTRONIC_PATCH_PANEL') and device.status = 'ACTIVE'
+            """);
+        List<Object> args = new ArrayList<>();
+        appendEquals(sql, args, "building.id", filter.buildingId());
+        appendEquals(sql, args, "floor.id", filter.floorId());
+        appendEquals(sql, args, "room.id", filter.roomId());
+        appendEquals(sql, args, "rack.id", filter.rackId());
+        appendEquals(sql, args, "model.id", filter.modelId());
+        appendEquals(sql, args, "port.id", filter.portId());
+        if (StringUtils.hasText(filter.deviceType())) {
+            sql.append(" and device.device_type = ?");
+            args.add(normalizeUpper(filter.deviceType()));
+        }
+        sql.append(" order by building.name nulls last, floor.floor_no nulls last, room.code nulls last, rack.display_order, device.start_u nulls last, device.id, coalesce(template.row_no, 1), coalesce(template.port_order, port.port_id), port.id");
+        return jdbcTemplate.queryForList(sql.toString(), args.toArray());
+    }
+
+    private Map<String, Object> enrichState(Map<String, Object> source) {
+        Map<String, Object> port = new LinkedHashMap<>(source);
+        String deviceType = string(port.get("deviceType"));
+        Long plannedPeer = number(port.get("plannedPeerPortId"));
+        String rawStatus = "ELECTRONIC_PATCH_PANEL".equals(deviceType)
+            ? normalizeUpper(string(port.get("mqttStatus")))
+            : normalizeUpper(string(port.get("operStatus")));
+        boolean illegal = Boolean.TRUE.equals(port.get("alarmActive")) || "ILLEGAL".equals(rawStatus);
+        String verificationState = normalizeUpper(string(port.get("verificationState")));
+        String state = aggregateState(plannedPeer, verificationState, deviceType, rawStatus, illegal);
+        port.put("state", state);
+        port.put("rawStatus", rawStatus == null || rawStatus.isBlank() ? "UNKNOWN" : rawStatus);
+        port.put("plannedStatus", plannedPeer == null ? "NONE" : "PLANNED");
+        port.put("verificationStatus", plannedPeer == null ? "NOT_APPLICABLE" : state);
+        port.put("telemetryKnown", telemetryKnown(port, deviceType, rawStatus));
+        port.put("ledAvailable", "ELECTRONIC_PATCH_PANEL".equals(deviceType)
+            && Boolean.TRUE.equals(port.get("panelOnline"))
+            && "ONLINE".equals(port.get("dtuOnlineStatus")));
+        return port;
+    }
+
+    static String aggregateState(Long plannedPeer, String verificationState, String deviceType, String rawStatus, boolean illegal) {
+        if (plannedPeer != null) {
+            return StringUtils.hasText(verificationState) ? verificationState : "PENDING";
+        }
+        if (illegal || ("ELECTRONIC_PATCH_PANEL".equals(deviceType) && "CONNECTED".equals(rawStatus))) {
+            return "ERROR";
+        }
+        if ("SWITCH".equals(deviceType) && "UP".equals(rawStatus)) {
+            return "UNKNOWN";
+        }
+        return "IDLE";
+    }
+
+    private boolean telemetryKnown(Map<String, Object> port, String deviceType, String rawStatus) {
+        if ("ELECTRONIC_PATCH_PANEL".equals(deviceType)) {
+            return Boolean.TRUE.equals(port.get("panelOnline"))
+                && "ONLINE".equals(port.get("dtuOnlineStatus"))
+                && Set.of("DISCONNECTED", "CONNECTED", "ILLEGAL").contains(rawStatus);
+        }
+        if (!"ONLINE".equals(port.get("snmpOnlineStatus"))
+            || port.get("nmsSwitchPortId") == null
+            || !Set.of("UP", "DOWN").contains(rawStatus)) {
+            return false;
+        }
+        Object timestamp = port.get("portLastPollTime") != null ? port.get("portLastPollTime") : port.get("switchLastPollTime");
+        return !isStale(timestamp);
+    }
+
+    private boolean isStale(Object timestamp) {
+        if (timestamp == null) {
+            return true;
+        }
+        Instant instant;
+        if (timestamp instanceof Timestamp value) {
+            instant = value.toInstant();
+        } else if (timestamp instanceof java.time.LocalDateTime value) {
+            instant = value.atZone(java.time.ZoneId.systemDefault()).toInstant();
+        } else {
+            return true;
+        }
+        return instant.isBefore(Instant.now().minus(snmpStaleAfter));
+    }
+
+    private Map<String, Object> deviceView(Map<String, Object> port) {
+        Map<String, Object> device = new LinkedHashMap<>();
+        for (String key : List.of(
+            "deviceDbId", "deviceId", "deviceType", "modelId", "modelCode", "brandName", "startU", "uHeight",
+            "rackId", "rackCode", "rackName", "roomId", "roomCode", "roomName", "floorId", "floorName", "floorNo",
+            "buildingId", "buildingCode", "buildingName", "dtuId", "dtuCode", "customerId", "dtuOnlineStatus",
+            "panelId", "panelAddress", "panelPosition", "panelOnline", "panelLastSeenAt", "nmsSwitchId", "nmsSwitchCode",
+            "snmpOnlineStatus", "switchLastPollTime"
+        )) {
+            device.put(key, port.get(key));
+        }
+        device.put("ports", new ArrayList<Map<String, Object>>());
+        return device;
+    }
+
+    private void finishDeviceView(Map<String, Object> device) {
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> ports = (List<Map<String, Object>>) device.get("ports");
+        int maxColumn = ports.stream().map(port -> number(port.get("colNo"))).filter(value -> value != null)
+            .mapToInt(Long::intValue).max().orElse(Math.min(24, Math.max(1, (ports.size() + 1) / 2)));
+        device.put("columnCount", Math.max(1, maxColumn));
+        device.put("portCount", ports.size());
+        device.put("errorCount", ports.stream().filter(port -> "ERROR".equals(port.get("state"))).count());
+        device.put("unknownCount", ports.stream().filter(port -> "UNKNOWN".equals(port.get("state"))).count());
+    }
+
+    private List<Map<String, Object>> events(Map<String, Object> port) {
+        if (!"ELECTRONIC_PATCH_PANEL".equals(port.get("deviceType")) || port.get("panelId") == null) {
+            return List.of();
+        }
+        return jdbcTemplate.queryForList("""
+            select id, msg_id as "msgId", payload #>> '{payload,event_id}' as "eventId",
+                   payload #>> '{payload,event_type}' as "eventType",
+                   payload #>> '{payload,jumper_uid}' as "jumperUid",
+                   payload #>> '{payload,previous_jumper_uid}' as "previousJumperUid",
+                   received_at as "receivedAt"
+            from mqtt_messages
+            where direction = 'UPLINK'
+              and payload #>> '{payload,panel_id}' = ?
+              and payload #>> '{payload,port_id}' = ?
+              and payload #>> '{payload,event_type}' in ('CONNECT', 'DISCONNECT', 'MOVE')
+            order by received_at desc, id desc
+            limit 100
+            """, String.valueOf(port.get("panelId")), String.valueOf(port.get("businessPortId")));
+    }
+
+    private List<Map<String, Object>> alarms(Map<String, Object> port) {
+        List<Object> args = new ArrayList<>();
+        args.add(port.get("id"));
+        args.add(port.get("nmsPanelPortId"));
+        return jdbcTemplate.queryForList("""
+            select id, alert_no as "alertNo", alert_type as "alertType", severity, title, content,
+                   status, lifecycle_status as "lifecycleStatus", first_seen_at as "firstSeenAt",
+                   last_seen_at as "lastSeenAt", occurrence_count as "occurrenceCount"
+            from alerts
+            where (source_type = 'PORT' and source_id = ?)
+               or (source_type in ('PATCH_PANEL_PORT', 'PANEL_PORT') and source_id = ?)
+            order by last_seen_at desc, id desc
+            limit 100
+            """, args.toArray());
+    }
+
+    private List<Map<String, Object>> ledCommands(Map<String, Object> port) {
+        if (!"ELECTRONIC_PATCH_PANEL".equals(port.get("deviceType")) || port.get("dtuId") == null || port.get("panelId") == null) {
+            return List.of();
+        }
+        return jdbcTemplate.queryForList("""
+            select id as "commandId", command_no as "commandNo", status, issued_by as "issuedBy",
+                   error_code as "errorCode", error_message as "errorMessage", result_message as "resultMessage",
+                   published_at as "publishedAt", responded_at as "respondedAt", finished_at as "finishedAt", created_at as "createdAt"
+            from commands
+            where command_type = 'SET_PORT_LED' and target_id = ?
+              and payload::jsonb #>> '{target}' = ?
+              and payload::jsonb #>> '{params,port_id}' = ?
+            order by created_at desc, id desc
+            limit 20
+            """, port.get("dtuId"), String.valueOf(port.get("panelId")), String.valueOf(port.get("businessPortId")));
+    }
+
+    private boolean matchesKeyword(Map<String, Object> port, String keyword) {
+        if (!StringUtils.hasText(keyword)) {
+            return true;
+        }
+        String haystack = String.join(" ",
+            string(port.get("deviceId")), string(port.get("businessPortId")), string(port.get("portName")),
+            string(port.get("infoPointCode")), string(port.get("infoPointName")),
+            string(port.get("plannedPeerDeviceId")), string(port.get("plannedPeerPortName"))
+        ).toLowerCase(Locale.ROOT);
+        return haystack.contains(keyword);
+    }
+
+    private void appendEquals(StringBuilder sql, List<Object> args, String expression, Long value) {
+        if (value != null) {
+            sql.append(" and ").append(expression).append(" = ?");
+            args.add(value);
+        }
+    }
+
+    private void safeAudit(String operator, Long portId, Object payload, String status, String message) {
+        try {
+            operationAuditService.log(operator, "PORT_LED_CONTROL", "PORT", portId, payload, status, message);
+        } catch (RuntimeException auditError) {
+            log.error("Failed to write port LED audit: portId={}, status={}", portId, status, auditError);
+        }
+    }
+
+    private String normalizeKeyword(String value) {
+        return StringUtils.hasText(value) ? value.trim().toLowerCase(Locale.ROOT) : null;
+    }
+
+    private String normalizeUpper(String value) {
+        return StringUtils.hasText(value) ? value.trim().toUpperCase(Locale.ROOT) : null;
+    }
+
+    private String string(Object value) {
+        return value == null ? "" : String.valueOf(value);
+    }
+
+    private Long number(Object value) {
+        return value instanceof Number number ? number.longValue() : null;
+    }
+
+    private long longValue(Object value) {
+        return value instanceof Number number ? number.longValue() : 0L;
+    }
+
+    private ResponseStatusException badRequest(String message) {
+        return new ResponseStatusException(HttpStatus.BAD_REQUEST, message);
+    }
+
+    public record OverviewFilter(
+        Long buildingId,
+        Long floorId,
+        Long roomId,
+        Long rackId,
+        String deviceType,
+        Long modelId,
+        String state,
+        String keyword,
+        Boolean abnormalOnly,
+        Long portId
+    ) {
+        public OverviewFilter() {
+            this(null, null, null, null, null, null, null, null, false, null);
+        }
+    }
+}

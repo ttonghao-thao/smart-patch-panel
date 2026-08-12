@@ -2,8 +2,10 @@ package com.smartpatch.panel.controller;
 
 import com.smartpatch.panel.service.NmsCommandDispatchService;
 import java.util.Map;
+import java.security.Principal;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -12,6 +14,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 @RestController
 @RequiredArgsConstructor
+@PreAuthorize("isAuthenticated()")
 public class NmsPatchPanelPortalController {
 
     private final JdbcTemplate jdbcTemplate;
@@ -31,13 +34,15 @@ public class NmsPatchPanelPortalController {
     }
 
     @PostMapping("/api/patch-panels/{id}/ports/{portId}/led")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')")
     public Map<String, Object> setLed(
         @PathVariable Long id,
         @PathVariable Long portId,
-        @RequestBody(required = false) Map<String, Object> payload
+        @RequestBody(required = false) Map<String, Object> payload,
+        Principal principal
     ) {
         String ledMode = payload == null ? "BLINK_BLUE" : String.valueOf(payload.getOrDefault("led_mode", "BLINK_BLUE"));
-        return commandDispatchService.dispatchPanelPortLed(id, portId, ledMode, "operator");
+        return commandDispatchService.dispatchPanelPortLed(id, portId, ledMode, principal == null ? "system" : principal.getName());
     }
 
     @GetMapping("/api/patch-panel-ports/{id}/events")

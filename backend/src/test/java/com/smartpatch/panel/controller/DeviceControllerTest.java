@@ -12,6 +12,7 @@ import com.smartpatch.panel.model.entity.Device;
 import com.smartpatch.panel.rack.DevicePlacementService;
 import com.smartpatch.panel.rack.DevicePortProvisioningService;
 import com.smartpatch.panel.service.DeviceManagementService;
+import com.smartpatch.panel.service.SwitchSnmpBindingService;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.server.ResponseStatusException;
@@ -24,7 +25,7 @@ class DeviceControllerTest {
         DevicePlacementService placementService = mock(DevicePlacementService.class);
         DevicePortProvisioningService provisioningService = mock(DevicePortProvisioningService.class);
         JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
-        DeviceController controller = new DeviceController(deviceMapper, placementService, provisioningService, mock(DeviceManagementService.class), jdbcTemplate);
+        DeviceController controller = new DeviceController(deviceMapper, placementService, provisioningService, mock(DeviceManagementService.class), mock(SwitchSnmpBindingService.class), jdbcTemplate);
         Device existing = new Device();
         existing.setId(7L);
         existing.setSourceType("MANUAL");
@@ -35,7 +36,6 @@ class DeviceControllerTest {
         controller.delete(7L);
 
         verify(jdbcTemplate).update(contains("delete from planned_port_links"), eq(7L), eq(7L));
-        verify(jdbcTemplate).update(contains("delete from actual_port_links"), eq(7L), eq(7L));
         verify(jdbcTemplate).update(contains("delete from links"), eq(7L), eq(7L));
         verify(jdbcTemplate).update(contains("delete from ports"), eq(7L));
         verify(deviceMapper).deleteById(7L);
@@ -54,6 +54,7 @@ class DeviceControllerTest {
             mock(DevicePlacementService.class),
             mock(DevicePortProvisioningService.class),
             mock(DeviceManagementService.class),
+            mock(SwitchSnmpBindingService.class),
             mock(JdbcTemplate.class)
         );
 

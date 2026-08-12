@@ -47,8 +47,7 @@ const snapshot: RackVisualizationSnapshot = {
       modelPorts: []
     }
   ],
-  plannedLinks: [{ id: 1, rack_id: 1, port_a_id: 101, port_b_id: 201 }],
-  actualLinks: [{ id: 2, rack_id: 1, port_a_id: 102, port_b_id: 201, status: 'ERROR' }],
+  plannedLinks: [{ id: 1, rack_id: 1, port_a_id: 101, port_b_id: 201, verification_state: 'CORRECT' }],
   portStatuses: [],
   alerts: []
 };
@@ -132,10 +131,10 @@ describe('rack workbench model', () => {
     expect(rackCanvasSource).toContain('Math.max(UNIT_HEIGHT_PRESETS.normal, height)');
   });
 
-  it('renders planned links above device images with one clear blue cable style', () => {
+  it('renders planned links with combined-verification state colors', () => {
     expect(rackWorkbenchSource).toContain("const linkMode = ref<LinkMode>('all')");
-    expect(rackWorkbenchSource).toContain('当前机柜暂无规划链路和实际链路');
-    expect(linkOverlaySource).toContain("const PLANNED_LINK_COLOR = '#18b7f1'");
+    expect(rackWorkbenchSource).toContain('当前机柜暂无规划链路');
+    expect(linkOverlaySource).toContain('PORT_STATUS_COLOR[path.status]');
     expect(linkOverlaySource).toContain('class="link-halo"');
     expect(linkOverlaySource).toContain('z-index: 6');
     expect(linkOverlaySource).toContain('path.raw.source === \'MANUAL\'');
@@ -350,6 +349,7 @@ describe('rack workbench model', () => {
     expect(mapPortStatus('CORRECT')).toBe('normal');
     expect(mapPortStatus('ERROR')).toBe('error');
     expect(mapPortStatus('UNKNOWN')).toBe('unknown');
+    expect(mapPortStatus('PENDING')).toBe('pending');
   });
 
   it('builds data-driven rack devices and port links', () => {
@@ -357,7 +357,7 @@ describe('rack workbench model', () => {
     expect(rack.devices[0].type).toBe('switch');
     expect(rack.devices[1].type).toBe('patchPanel');
     expect(rack.devices[0].ports[0].plannedLinkedTo).toEqual({ deviceId: '20', portId: '201' });
-    expect(rack.devices[0].ports[1].linkedTo).toEqual({ deviceId: '20', portId: '201' });
+    expect(rack.devices[0].ports[1].linkedTo).toBeUndefined();
   });
 
   it('keeps template port coordinates as ratios for rack overlays', () => {

@@ -113,7 +113,7 @@ git status --short --branch
 | 账号与系统配置 | 固定超级管理员 admin、普通管理员、首次改密、CORS、上传限制、启动时同步环境变量且支持联通性测试的 MQTT 客户端配置、7.10 控制接口测试，以及完整接口帮助文档 | Security、用户与系统配置 controller/page、`/system/control-interface-test`、`/system/help` |
 | 楼栋资源 | 楼栋、楼层、房间、户型图标记、信息点、二维码、导入导出和扫码巡检 | `backend/.../resource`、`frontend/src/pages` |
 | 设备型号与端口 | 品牌、型号主数据、标准前面板、端口识别和坐标持久化 | `/system/device-info`、`/system/device-ports`、`backend/.../rack` |
-| 机柜工作台 | U 位安装校验、设备编辑、比例缩放、端口热区、规划/实际链路和实时更新 | `frontend/src/components/rack`、`backend/.../rack` |
+| 机柜工作台 | U 位安装校验、设备编辑、比例缩放、端口热区、规划链路联合核验和实时更新 | `frontend/src/components/rack`、`backend/.../rack` |
 | NMS | 交换机、配线架、端口关联、SNMP、MAC、VCT、RS-485 拓扑、关联分析 | `backend/.../nms`、`service/snmp` |
 | 智能跳线 | 连接、断开、移动、非法事件、静态/动态链路比对、告警和指令 | MQTT processor、NMS 服务、机柜页面 |
 | 运维闭环 | 告警、工单、巡检、报表、GIS/CAD、运营大屏和运维健康 | 对应 controller/service/page |
@@ -135,7 +135,7 @@ README 的“已实现功能”和“MQTT 接口与协议实现”是更完整�
 - `device_models` 只描述型号、类型、品牌、端口数量、样张和 U 高度，不保存设备实例名称；交换机、DTU、配线架上架实例也不保存设备名称或别名，只使用区分大小写、全局唯一且最长 32 字符的 `devices.device_id` 业务设备ID。数据库 `devices.id` 只用于内部关联。
 - 设备 U 高度只来自设备型号主数据。DTU、配线架只能由 MQTT 同步创建，设备管理补齐同类型型号和可选 IP；配线架 IP 只是页面一致性的资产资料，不参与 MQTT。配线架型号以 DTU 的组级默认型号统一维护，批量更新活动子设备，后续 MQTT 新配线架自动继承；不允许单台配线架改型号。交换机可手工创建且必须提供 SNMP 版本和团体字。机柜空 U 位只选择已有、已完善型号且未上架的设备。
 - 设备实例端口必须通过 `ports.model_port_id` 稳定关联型号端口，机柜坐标优先按该关联读取，不得依赖数据库 ID 或实例端口插入顺序推断交换机端口位置。`ports.port_id` 是设备内唯一正整数端口序号，`ports.port_name` 是可读端口标识；`ports.id` 只用于内部关联。
-- 机柜规划链路只允许交换机端口连接配线架端口，DTU 不参与。`MANUAL` 可只创建两个空闲端口之间的链路，信息点可后续补充；`STATIC` 保持 18 列与信息点全部必填。两类来源共用真实资源、端口类型和占用校验并统一显示蓝色连线；仅手动规划允许拖动端点，静态导入规划只读。楼栋信息点详情以静态链路为期望基线，只有实际交换机端口和配线架端口完全匹配时显示绿色。
+- 机柜规划链路只允许交换机端口连接配线架端口，DTU 和配线架到配线架均不参与。`MANUAL` 可只创建两个空闲端口之间的链路，信息点可后续补充；`STATIC` 保持 18 列与信息点全部必填。两类来源共用真实资源、端口类型和占用校验；仅手动规划允许拖动端点，静态导入规划只读。规划链路由配线架 RFID 与规划交换机端口 SNMP 联合核验，连线按状态着色；不生成精确实际链路。楼栋信息点详情以静态链路为期望基线，只有对应规划的联合核验通过时显示绿色。详见 ADR-016。
 - 系统不得创建默认 DTU、配线架、交换机、机柜、上架设备或信息点，也不得预填默认机柜编号；这些业务资产必须由用户操作或真实 MQTT REGISTER 按现场资源创建，内置设备型号模板不属于设备资产。
 
 ### 6.2 MQTT、DTU 与数据边界
@@ -152,7 +152,7 @@ README 的“已实现功能”和“MQTT 接口与协议实现”是更完整�
 - Backend 业务包 `com.smartpatch.panel` 默认使用 DEBUG，MQTT 主动发布和被动接收必须记录 Topic、QoS、retained/duplicate、消息大小及完整 JSON；第三方根日志保持 INFO，可通过 `BACKEND_LOG_LEVEL` 覆盖。完整 Payload 仅用于当前调试阶段，生产环境必须降为 INFO。
 - 综合运维大屏刷新下发 `QUERY_DTU_STATUS` 和 `QUERY_ENV_SENSOR`，并展示后端返回的真实命令号。
 - 【系统 > 控制接口测试】只支持 7.10 中除 `OTA_UPGRADE` 外的八种命令。页面 DTU、配线架和端口必须来自未归档 REGISTER 台账、`dtu_panels` 和真实端口记录，后端必须复核归属；`OTA_UPGRADE` 继续只由固件升级页面处理。
-- 7.10命令必须按协议逐条处理响应主题：只有标为 `response` 的命令走7.11；`READ_PANEL_STATUS`、`QUERY_JUMPER_STATUS`、`QUERY_ENV_SENSOR`、`QUERY_DTU_STATUS` 由对应状态主题完成。上行端口事件/状态先保存为原始观测；仅同一 UID 在同一机柜可唯一解析为两个已上架核心端口时，才更新 `actual_port_links`，不得用规划或期望映射伪造实际链路。详见 ADR-013。
+- 7.10命令必须按协议逐条处理响应主题：只有标为 `response` 的命令走7.11；`READ_PANEL_STATUS`、`QUERY_JUMPER_STATUS`、`QUERY_ENV_SENSOR`、`QUERY_DTU_STATUS` 由对应状态主题完成。上行端口事件/状态先保存为配线架 RFID 原始观测；系统跳线只允许交换机端口到配线架端口，不得由两个配线架端口的 UID 推导实际链路。规划链路使用 RFID + SNMP 联合核验，详见 ADR-013、ADR-016。
 - DTU监控大屏自动轮询只读取数据库：最新快照每 5 秒刷新，历史趋势每 60 秒刷新；切换 DTU 时加载两者，切换趋势范围只立即加载趋势，主动查询等待上报后再加载两者。
 - OTA 通过 `OTA_UPGRADE` 下发；固件必须是后端可提供的 HTTP/HTTPS 地址，禁止使用浏览器 `blob:` URL。
 - 固件升级页与 DTU监控大屏必须共同使用 `/api/ops-monitor/dtus` 中的 `customer_id + dtu_id`，不得建立另一套设备身份或前端假数据。

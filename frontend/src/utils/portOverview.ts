@@ -1,0 +1,52 @@
+import type { TagProps } from 'element-plus';
+
+export type PortState = 'CORRECT' | 'ERROR' | 'UNKNOWN' | 'PENDING' | 'IDLE';
+
+const STATE_META: Record<PortState, { label: string; type: TagProps['type'] }> = {
+  CORRECT: { label: '核验通过', type: 'success' },
+  ERROR: { label: '错误', type: 'danger' },
+  UNKNOWN: { label: '未知', type: 'warning' },
+  PENDING: { label: '核验中', type: 'primary' },
+  IDLE: { label: '空闲', type: 'info' }
+};
+
+export function portStateMeta(state: unknown) {
+  return STATE_META[String(state || 'UNKNOWN').toUpperCase() as PortState] || STATE_META.UNKNOWN;
+}
+
+const VERIFICATION_REASON: Record<string, string> = {
+  AWAITING_EVIDENCE: '等待 RFID 与 SNMP 证据',
+  DUAL_SIGNAL_ACTIVE: 'RFID 已连接且交换机端口 UP',
+  PANEL_DISCONNECTED: '规划配线架端口未检测到跳线',
+  PANEL_ILLEGAL: '配线架上报非法跳线',
+  PANEL_EVIDENCE_MISSING: '缺少配线架端口状态',
+  PANEL_OFFLINE: '配线架离线',
+  PANEL_EVIDENCE_STALE: '配线架证据已过期',
+  PANEL_STATUS_UNKNOWN: '配线架端口状态未知',
+  PANEL_JUMPER_UID_MISSING: '配线架未提供有效跳线 UID',
+  SWITCH_PORT_UNBOUND: 'SNMP 端口未绑定到规划交换机端口',
+  SNMP_UNAVAILABLE: '交换机 SNMP 不可用',
+  SNMP_EVIDENCE_STALE: '交换机 SNMP 证据已过期',
+  SWITCH_ADMIN_DOWN: '规划交换机端口被管理关闭',
+  SWITCH_LINK_DOWN_UNCONFIRMED: '交换机端口 DOWN，无法区分断线或终端关机',
+  SWITCH_STATUS_UNKNOWN: '交换机端口状态未知',
+  LINK_OR_ENDPOINT_MAPPING_INVALID: '规划链路或端点映射异常',
+  SNMP_POLL_FAILED: '交换机 SNMP 采集失败'
+};
+
+export function verificationReasonText(reason: unknown) {
+  const code = String(reason || '').toUpperCase();
+  return VERIFICATION_REASON[code] || code || '—';
+}
+
+export function deviceTypeLabel(type: unknown) {
+  return String(type) === 'ELECTRONIC_PATCH_PANEL' ? '配线架' : String(type) === 'SWITCH' ? '交换机' : String(type || '-');
+}
+
+export function peerLabel(port: Record<string, any>) {
+  const device = port.plannedPeerDeviceId;
+  const businessPort = port.plannedPeerBusinessPortId;
+  const name = port.plannedPeerPortName;
+  if (!device || !businessPort) return '—';
+  return `${device} / ${name || `P${businessPort}`}（${businessPort}）`;
+}

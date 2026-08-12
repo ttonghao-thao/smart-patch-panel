@@ -7,6 +7,7 @@ import com.smartpatch.panel.mqtt.CommandMqttService;
 import com.smartpatch.panel.mqtt.MqttClientConfigService;
 import com.smartpatch.panel.mqtt.MqttStatusCommandTracker;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -18,6 +19,8 @@ import org.springframework.http.HttpStatus;
 @Service
 @RequiredArgsConstructor
 public class NmsCommandDispatchService {
+
+    private static final Set<String> LED_MODES = Set.of("OFF", "BLINK_RED", "BLINK_GREEN", "BLINK_BLUE");
 
     private final JdbcTemplate jdbcTemplate;
     private final ObjectMapper objectMapper;
@@ -58,11 +61,22 @@ public class NmsCommandDispatchService {
 
     @Transactional
     public Map<String, Object> dispatchPanelPortLed(Long patchPanelId, Long portId, String ledMode, String operator) {
+        String normalizedMode = ledMode == null || ledMode.isBlank() ? "BLINK_BLUE" : ledMode.trim().toUpperCase(java.util.Locale.ROOT);
+        if (!LED_MODES.contains(normalizedMode)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "LED 模式必须是 OFF、BLINK_RED、BLINK_GREEN 或 BLINK_BLUE");
+        }
         Map<String, Object> port = jdbcTemplate.queryForMap(
             """
-            select p.id, p.panel_id, p.port_no, coalesce(p.dtu_id, pp.dtu_id) as dtu_id
+            select p.id, p.panel_id, p.port_no, coalesce(p.dtu_id, pp.dtu_id) as dtu_id,
+                   pp.online_status as panel_online_status, controller.online_status as dtu_online_status,
+                   exists (
+                       select 1 from dtu_panels panel
+                       where panel.dtu_id = coalesce(p.dtu_id, pp.dtu_id)
+                         and panel.panel_id = p.panel_id and panel.active = true and panel.online = true
+                   ) as panel_active_online
             from nms_patch_panel_ports p
             join nms_patch_panels pp on pp.id = p.patch_panel_id
+            left join dtu_controllers controller on controller.id = coalesce(p.dtu_id, pp.dtu_id) and controller.archived = false
             where p.patch_panel_id = ? and p.id = ?
             """,
             patchPanelId,
@@ -72,9 +86,14 @@ public class NmsCommandDispatchService {
         if (dtuId == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Patch panel port is not bound to a DTU");
         }
+        if (!"ONLINE".equals(port.get("dtu_online_status"))
+            || !"ONLINE".equals(port.get("panel_online_status"))
+            || !Boolean.TRUE.equals(port.get("panel_active_online"))) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "DTU 或配线架当前离线，不能下发 LED 定位指令");
+        }
         ObjectNode params = objectMapper.createObjectNode();
         params.put("port_id", ((Number) port.get("port_no")).intValue());
-        params.put("led_mode", ledMode == null || ledMode.isBlank() ? "BLINK_BLUE" : ledMode);
+        params.put("led_mode", normalizedMode);
         return dispatchDtuCommand(dtuId, "SET_PORT_LED", String.valueOf(port.get("panel_id")), params, operator);
     }
 

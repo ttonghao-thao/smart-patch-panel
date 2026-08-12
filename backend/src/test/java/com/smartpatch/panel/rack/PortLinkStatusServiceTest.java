@@ -9,36 +9,36 @@ class PortLinkStatusServiceTest {
     private final PortLinkStatusService service = new PortLinkStatusService(null);
 
     @Test
-    void returnsUnknownWhenDiscoveryAdapterIsOffline() {
-        PortStatusView status = service.calculate(10L, 20L, 20L, false);
+    void returnsUnknownWhenEvidenceIsUnavailable() {
+        PortStatusView status = service.calculate(10L, 1L, 20L, "UNKNOWN", "SNMP_UNAVAILABLE");
 
         assertEquals(PortLinkState.UNKNOWN, status.state());
     }
 
     @Test
-    void returnsIdleWhenThereIsNeitherPlanNorActualPeer() {
-        PortStatusView status = service.calculate(10L, null, null, true);
+    void returnsIdleWhenThereIsNoPlan() {
+        PortStatusView status = service.calculate(10L, null, null, null, null);
 
         assertEquals(PortLinkState.IDLE, status.state());
     }
 
     @Test
-    void returnsErrorWhenPlannedPeerIsNotPhysicallyConnected() {
-        PortStatusView status = service.calculate(10L, 20L, null, true);
+    void returnsPendingBeforeEvidenceHasBeenEvaluated() {
+        PortStatusView status = service.calculate(10L, 1L, 20L, null, "AWAITING_EVIDENCE");
 
-        assertEquals(PortLinkState.ERROR, status.state());
+        assertEquals(PortLinkState.PENDING, status.state());
     }
 
     @Test
-    void returnsCorrectWhenActualPeerMatchesPlan() {
-        PortStatusView status = service.calculate(10L, 20L, 20L, true);
+    void returnsCorrectForDualSignalVerification() {
+        PortStatusView status = service.calculate(10L, 1L, 20L, "CORRECT", "DUAL_SIGNAL_ACTIVE");
 
         assertEquals(PortLinkState.CORRECT, status.state());
     }
 
     @Test
-    void returnsErrorWhenActualPeerDiffersFromPlan() {
-        PortStatusView status = service.calculate(10L, 20L, 30L, true);
+    void returnsErrorForExplicitPanelMismatch() {
+        PortStatusView status = service.calculate(10L, 1L, 20L, "ERROR", "PANEL_ILLEGAL");
 
         assertEquals(PortLinkState.ERROR, status.state());
     }

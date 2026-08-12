@@ -148,12 +148,10 @@ interface InfoPointTopology {
   patchPanelRackId?: number;
   patchPanelStartU?: number;
   patchPanelUHeight?: number;
-  actualDetectedBy?: string;
-  actualDetectedAt?: string;
-  actualDeviceAId?: string;
-  actualPortAName?: string;
-  actualDeviceBId?: string;
-  actualPortBName?: string;
+  verificationState?: string;
+  verificationReasonCode?: string;
+  verificationLevel?: string;
+  verificationAt?: string;
 }
 
 interface InfoPointOperationDetail {
@@ -1558,9 +1556,9 @@ function relationStatusText(value?: string) {
     UNBOUND: '未绑定',
     UNKNOWN: '未知',
     ERROR: '异常',
-    MATCHED: '实际链路正常',
-    NOT_CONNECTED: '尚未检测到实际连接',
-    MISMATCH: '实际链路与静态链路不一致',
+    MATCHED: '联合核验通过',
+    NOT_CONNECTED: '尚未开始联合核验',
+    MISMATCH: '联合核验发现错误',
     NO_STATIC: '未配置静态链路',
     STATIC_INVALID: '静态链路数据异常'
   }[status] || status || '未知';
@@ -2211,7 +2209,7 @@ onBeforeUnmount(() => {
             </div>
             <div class="topology-line" :class="topologyLineClass">
               <span v-if="showTopologyCross" class="topology-cross">×</span>
-              <span class="topology-line-label">实际连接</span>
+              <span class="topology-line-label">RFID + SNMP 联合核验</span>
             </div>
             <div class="topology-node" :class="{ missing: !hasTopologyPatchPanel }">
               <strong>{{ hasTopologyPatchPanel ? activeInfoPointTopology.patchPanelName : '配线架' }}</strong>
@@ -2234,11 +2232,8 @@ onBeforeUnmount(() => {
             </el-tag>
             <el-tag :type="topologyStatusTagType">{{ relationStatusText(topologyComparisonStatus) }}</el-tag>
             <span v-if="activeInfoPointTopology.staticLinkCode">静态链路：{{ activeInfoPointTopology.staticLinkCode }}</span>
-            <span v-if="activeInfoPointTopology.actualDetectedAt">最近检测：{{ activeInfoPointTopology.actualDetectedAt }}</span>
-            <span v-if="topologyComparisonStatus === 'MISMATCH'">
-              实际连接：{{ activeInfoPointTopology.actualDeviceAId }} {{ activeInfoPointTopology.actualPortAName }}
-              → {{ activeInfoPointTopology.actualDeviceBId }} {{ activeInfoPointTopology.actualPortBName }}
-            </span>
+            <span v-if="activeInfoPointTopology.verificationAt">最近核验：{{ activeInfoPointTopology.verificationAt }}</span>
+            <span v-if="activeInfoPointTopology.verificationReasonCode">原因：{{ activeInfoPointTopology.verificationReasonCode }}</span>
           </div>
 
           <section class="info-point-form-grid">

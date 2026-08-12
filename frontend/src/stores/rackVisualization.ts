@@ -86,8 +86,8 @@ export const useRackVisualizationStore = defineStore('rack-visualization', {
       if (event.type === 'PORT_STATUS_CHANGED') {
         this.mergeStatuses([event.data as PortStatus]);
       } else if (event.type === 'RACK_STATUS_SNAPSHOT') {
-        this.mergeStatuses(event.data as PortStatus[]);
-      } else if (event.type === 'LINK_CHANGED') {
+        void this.load(event.rackId);
+      } else if (event.type === 'LINK_CHANGED' || event.type === 'LINK_VERIFICATION_CHANGED') {
         void this.load(event.rackId);
       }
     },
@@ -105,8 +105,7 @@ export const useRackVisualizationStore = defineStore('rack-visualization', {
           if (status) {
             port.link_state = status.state;
             port.planned_peer_id = status.plannedPeerId;
-            port.actual_peer_id = status.actualPeerId;
-            port.adapter_online = status.adapterOnline;
+            port.verification_state = status.state;
           }
         });
       });

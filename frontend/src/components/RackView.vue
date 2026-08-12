@@ -120,15 +120,11 @@ const cables = computed(() => {
   const plannedLinks = props.showCables
     ? props.snapshot.plannedLinks
     : props.snapshot.plannedLinks.filter(isHoveredLink);
-  const actualLinks = props.showCables
-    ? props.snapshot.actualLinks
-    : props.snapshot.actualLinks.filter(isHoveredLink);
   const planned = plannedLinks.map((link) => cable(link, 'planned')).filter(Boolean);
-  const actual = actualLinks.map((link) => cable(link, 'actual')).filter(Boolean);
-  return [...planned, ...actual] as Array<{
+  return planned as Array<{
     key: string;
     path: string;
-    kind: 'planned' | 'actual';
+    kind: 'planned';
     state: PortLinkState;
     link: PortLink;
   }>;
@@ -138,7 +134,7 @@ function isHoveredLink(link: PortLink) {
   return Number(link.port_a_id) === hoveredPortId.value || Number(link.port_b_id) === hoveredPortId.value;
 }
 
-function cable(link: PortLink, kind: 'planned' | 'actual') {
+function cable(link: PortLink, kind: 'planned') {
   const from = portCenters.value.get(Number(link.port_a_id));
   const to = portCenters.value.get(Number(link.port_b_id));
   if (!from || !to) {
@@ -148,7 +144,7 @@ function cable(link: PortLink, kind: 'planned' | 'actual') {
     key: `${kind}-${link.id}`,
     path: cablePath(from, to),
     kind,
-    state: kind === 'actual' && (from.state === 'ERROR' || to.state === 'ERROR') ? 'ERROR' as const : 'CORRECT' as const,
+    state: link.verification_state || 'PENDING',
     link
   };
 }
@@ -156,6 +152,7 @@ function cable(link: PortLink, kind: 'planned' | 'actual') {
 function portColor(state: PortLinkState | undefined) {
   return {
     IDLE: '#94a3b8',
+    PENDING: '#3b82f6',
     CORRECT: '#22c55e',
     ERROR: '#ef4444',
     UNKNOWN: '#eab308'

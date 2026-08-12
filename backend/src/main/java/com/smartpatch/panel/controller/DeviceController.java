@@ -7,6 +7,7 @@ import com.smartpatch.panel.model.entity.Device;
 import com.smartpatch.panel.rack.DevicePlacementService;
 import com.smartpatch.panel.rack.DevicePortProvisioningService;
 import com.smartpatch.panel.service.DeviceManagementService;
+import com.smartpatch.panel.service.SwitchSnmpBindingService;
 import jakarta.validation.Valid;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
@@ -35,6 +36,7 @@ public class DeviceController extends BaseCrudController<Device> {
     private final DevicePlacementService devicePlacementService;
     private final DevicePortProvisioningService devicePortProvisioningService;
     private final DeviceManagementService deviceManagementService;
+    private final SwitchSnmpBindingService switchSnmpBindingService;
     private final JdbcTemplate jdbcTemplate;
 
     @Override
@@ -58,6 +60,7 @@ public class DeviceController extends BaseCrudController<Device> {
         }
         Device created = super.create(entity);
         devicePortProvisioningService.provisionMissingPorts(created);
+        switchSnmpBindingService.syncDevice(created.getId());
         return created;
     }
 
@@ -94,6 +97,9 @@ public class DeviceController extends BaseCrudController<Device> {
         Device updated = super.update(id, entity);
         devicePortProvisioningService.provisionMissingPorts(updated);
         syncOperationalTables(updated);
+        if ("SWITCH".equals(updated.getDeviceType())) {
+            switchSnmpBindingService.syncDevice(updated.getId());
+        }
         return updated;
     }
 
@@ -177,15 +183,6 @@ public class DeviceController extends BaseCrudController<Device> {
         jdbcTemplate.update(
             """
                 delete from planned_port_links
-                where port_a_id in (select id from ports where device_id = ?)
-                   or port_b_id in (select id from ports where device_id = ?)
-                """,
-            deviceId,
-            deviceId
-        );
-        jdbcTemplate.update(
-            """
-                delete from actual_port_links
                 where port_a_id in (select id from ports where device_id = ?)
                    or port_b_id in (select id from ports where device_id = ?)
                 """,

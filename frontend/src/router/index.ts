@@ -31,6 +31,7 @@ import OperationsScreenPage from '../pages/OperationsScreenPage.vue';
 import OpsMonitorPage from '../pages/OpsMonitorPage.vue';
 import OpticalFiberPage from '../pages/OpticalFiberPage.vue';
 import Phase2OperationPage from '../pages/Phase2OperationPage.vue';
+import PortOverviewPage from '../pages/PortOverviewPage.vue';
 import RackPage from '../pages/RackPage.vue';
 import ReportCenterPage from '../pages/ReportCenterPage.vue';
 import ResourcePage from '../pages/ResourcePage.vue';
@@ -61,7 +62,7 @@ const router = createRouter({
         { path: 'rooms', redirect: '/building-workbench' },
         { path: 'racks', component: RackPage, meta: { title: '机柜管理' } },
         { path: 'devices', component: DeviceManagePage, meta: { title: '设备管理' } },
-        { path: 'ports', component: ResourcePage, meta: { title: '端口管理', resourceKey: 'ports' } },
+        { path: 'ports', component: PortOverviewPage, meta: { title: '端口管理' } },
         { path: 'info-points', component: InfoPointManagePage, meta: { title: '信息点管理' } },
         { path: 'links', component: LinkPage, meta: { title: '链路管理' } },
         { path: 'maps', component: MapEditorPage, meta: { title: '地图标注' } },

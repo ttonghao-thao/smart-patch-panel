@@ -4,6 +4,7 @@ import { computed, ref, watch } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import http from '../../api/http';
 import { readApiErrorMessage } from '../../utils/apiError';
+import { portStateMeta, verificationReasonText } from '../../utils/portOverview';
 import type { DeviceDetail, PortLink, RackPort, RackVisualizationSnapshot } from '../../types/rackVisualization';
 
 interface FloorOption {
@@ -51,6 +52,7 @@ const switchPortPk = ref<number>();
 const panelDevicePk = ref<number>();
 const panelPortPk = ref<number>();
 const planningVisible = ref(false);
+const verifyingLinkId = ref<number>();
 const editingLink = ref<PortLink>();
 const planningFloorId = ref<number>();
 const planningRoomId = ref<number>();
@@ -58,7 +60,6 @@ const selectedInfoPointPk = ref<number>();
 const infoPoints = ref<InfoPointOption[]>([]);
 const loadingInfoPoints = ref(false);
 const saving = ref(false);
-const mockSaving = ref(false);
 
 const switchDevices = computed(() => props.snapshot.deviceDetails.filter((detail) => isSwitch(detail)));
 const panelDevices = computed(() => props.snapshot.deviceDetails.filter((detail) => isPanel(detail)));
@@ -234,31 +235,21 @@ function clearInfoPointSelection() {
   selectedInfoPointPk.value = undefined;
 }
 
-defineExpose({ openForPorts });
-
-async function mockLink(action: 'CONNECT' | 'DISCONNECT') {
-  if (!selectedSwitchPort.value || !selectedPanelPort.value) {
-    ElMessage.warning('请先选择交换机端口和配线架端口');
-    return;
-  }
-  mockSaving.value = true;
+async function reverifyLink(link: PortLink) {
+  verifyingLinkId.value = Number(link.id);
   try {
-    await http.post(`/racks/${props.rackId}/demo/events`, {
-      action,
-      portAId: selectedSwitchPort.value.id,
-      portBId: selectedPanelPort.value.id,
-      detectedBy: 'MOCK',
-      confidence: 1,
-      adapterOnline: true
-    });
-    ElMessage.success(action === 'CONNECT' ? '模拟连接事件已上报' : '模拟断开事件已上报');
+    await http.post(`/racks/${props.rackId}/planned-links/${link.id}/verify`);
+    ElMessage.success('已提交联合核验，正在采集交换机 SNMP');
     emit('refresh');
   } catch (error) {
-    ElMessage.error(readApiErrorMessage(error, '模拟事件提交失败'));
+    ElMessage.error(readApiErrorMessage(error, '重新核验失败'));
   } finally {
-    mockSaving.value = false;
+    verifyingLinkId.value = undefined;
   }
 }
+
+defineExpose({ openForPorts });
+
 
 async function removeLink(link: PortLink) {
   try {
@@ -323,8 +314,6 @@ async function removeLink(link: PortLink) {
 
       <div v-if="canOperate" class="rack-link-actions">
         <el-button type="primary" :icon="Connection" @click="openPlanning">创建规划</el-button>
-        <el-button type="success" :loading="mockSaving" @click="mockLink('CONNECT')">模拟连接</el-button>
-        <el-button :loading="mockSaving" @click="mockLink('DISCONNECT')">模拟断开</el-button>
       </div>
     </section>
 
@@ -339,7 +328,11 @@ async function removeLink(link: PortLink) {
             <el-tag size="small" :type="link.source === 'STATIC' ? 'warning' : 'success'">
               {{ link.source === 'STATIC' ? '静态导入' : '手动创建' }}
             </el-tag>
+            <el-tag size="small" :type="portStateMeta(link.verification_state).type">
+              {{ portStateMeta(link.verification_state).label }}
+            </el-tag>
             <div v-if="canOperate" class="planned-link-actions">
+              <el-button text type="primary" :loading="verifyingLinkId === Number(link.id)" @click="reverifyLink(link)">重新核验</el-button>
               <el-button
                 v-if="link.source === 'MANUAL'"
                 text
@@ -357,6 +350,8 @@ async function removeLink(link: PortLink) {
             <dd>{{ link.panel_device_id }} · 端口ID {{ link.panel_port_id }} · {{ link.panel_port_name }} · {{ linkUPosition(link.panel_start_u, link.panel_u_height) }}</dd>
             <dt>信息点</dt>
             <dd>{{ link.info_point_code || '-' }} · {{ [link.info_point_building_name, link.info_point_floor_name, link.info_point_room_name].filter(Boolean).join(' / ') || '-' }}</dd>
+            <dt>核验原因</dt>
+            <dd>{{ verificationReasonText(link.verification_reason_code) }}（{{ link.verification_reason_code || 'AWAITING_EVIDENCE' }}）</dd>
           </dl>
         </article>
       </div>

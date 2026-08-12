@@ -1,4 +1,4 @@
-export type PortLinkState = 'IDLE' | 'CORRECT' | 'ERROR' | 'UNKNOWN';
+export type PortLinkState = 'IDLE' | 'PENDING' | 'CORRECT' | 'ERROR' | 'UNKNOWN';
 export type RackViewMode = '2d' | '3d';
 
 export interface RackRecord {
@@ -51,8 +51,7 @@ export interface RackPort {
   status?: string;
   link_state?: PortLinkState;
   planned_peer_id?: number | null;
-  actual_peer_id?: number | null;
-  adapter_online?: boolean;
+  verification_state?: PortLinkState;
   in_static_link?: boolean;
   in_dynamic_link?: boolean;
   alert_count?: number;
@@ -127,19 +126,26 @@ export interface PortLink {
   info_point_room_name?: string;
   source?: 'MANUAL' | 'STATIC';
   link_label?: string;
-  detected_by?: string;
-  confidence?: number;
-  adapter_online?: boolean;
+  verification_state?: PortLinkState;
+  verification_reason_code?: string;
+  verification_level?: 'NONE' | 'PANEL_ONLY' | 'SWITCH_ONLY' | 'DUAL_SIGNAL';
+  panel_status?: string;
+  panel_jumper_uid?: string;
+  panel_observed_at?: string;
+  switch_admin_status?: string;
+  switch_oper_status?: string;
+  switch_observed_at?: string;
+  verified_at?: string;
   status?: string;
   version?: number;
 }
 
 export interface PortStatus {
   portId: number;
+  plannedLinkId?: number | null;
   plannedPeerId?: number | null;
-  actualPeerId?: number | null;
-  adapterOnline: boolean;
   state: PortLinkState;
+  reasonCode?: string | null;
 }
 
 export interface RackVisualizationSnapshot {
@@ -147,7 +153,6 @@ export interface RackVisualizationSnapshot {
   devices: RackDevice[];
   deviceDetails: DeviceDetail[];
   plannedLinks: PortLink[];
-  actualLinks: PortLink[];
   portStatuses: PortStatus[];
   alerts: Record<string, unknown>[];
 }

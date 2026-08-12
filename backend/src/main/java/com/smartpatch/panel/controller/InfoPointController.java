@@ -261,14 +261,14 @@ public class InfoPointController extends BaseCrudController<InfoPoint> {
         }
         Map<String, Object> point = details.get(0);
         List<Map<String, Object>> staticNodes = staticLinkRows(id);
-        List<Map<String, Object>> actualLinks = actualLinkRows(staticNodes);
-        Map<String, Object> topology = topology(point, staticNodes, actualLinks);
+        List<Map<String, Object>> verifications = verificationRows(staticNodes);
+        Map<String, Object> topology = topology(point, staticNodes, verifications);
         return Map.of(
             "point", point,
             "topology", topology,
             "relations", List.of(),
             "staticNodes", staticNodes,
-            "actualLinks", actualLinks
+            "verifications", verifications
         );
     }
 
@@ -534,7 +534,7 @@ public class InfoPointController extends BaseCrudController<InfoPoint> {
         );
     }
 
-    private List<Map<String, Object>> actualLinkRows(List<Map<String, Object>> staticNodes) {
+    private List<Map<String, Object>> verificationRows(List<Map<String, Object>> staticNodes) {
         Long switchPortId = refIdOf(staticNodes, "SWITCH_PORT");
         Long panelPortId = firstRefId(
             staticNodes,
@@ -547,24 +547,22 @@ public class InfoPointController extends BaseCrudController<InfoPoint> {
         }
         return jdbcTemplate.queryForList(
             """
-                select actual.id,
-                       actual.port_a_id as "portAId",
-                       actual.port_b_id as "portBId",
-                       actual.detected_by as "detectedBy",
-                       actual.adapter_online as "adapterOnline",
-                       actual.detected_at as "detectedAt",
-                       port_a.port_name as "portAName",
-                       device_a.device_id as "deviceAId",
-                       port_b.port_name as "portBName",
-                       device_b.device_id as "deviceBId"
-                from actual_port_links actual
-                join ports port_a on port_a.id = actual.port_a_id
-                join devices device_a on device_a.id = port_a.device_id
-                join ports port_b on port_b.id = actual.port_b_id
-                join devices device_b on device_b.id = port_b.device_id
-                where actual.status = 'CONNECTED'
-                  and (actual.port_a_id in (?, ?) or actual.port_b_id in (?, ?))
-                order by actual.detected_at desc, actual.id desc
+                select link.id as "plannedLinkId", verification.state,
+                       verification.reason_code as "reasonCode",
+                       verification.verification_level as "verificationLevel",
+                       verification.panel_status as "panelStatus",
+                       verification.panel_jumper_uid as "panelJumperUid",
+                       verification.panel_observed_at as "panelObservedAt",
+                       verification.switch_admin_status as "switchAdminStatus",
+                       verification.switch_oper_status as "switchOperStatus",
+                       verification.switch_observed_at as "switchObservedAt",
+                       verification.verified_at as "verifiedAt"
+                from planned_port_links link
+                left join planned_link_verifications verification on verification.planned_link_id = link.id
+                where link.status = 'ACTIVE'
+                  and ((link.port_a_id = ? and link.port_b_id = ?)
+                    or (link.port_a_id = ? and link.port_b_id = ?))
+                order by link.id desc
                 """,
             switchPortId,
             panelPortId,
@@ -576,7 +574,7 @@ public class InfoPointController extends BaseCrudController<InfoPoint> {
     private Map<String, Object> topology(
         Map<String, Object> point,
         List<Map<String, Object>> staticNodes,
-        List<Map<String, Object>> actualLinks
+        List<Map<String, Object>> verifications
     ) {
         Map<String, Object> switchNode = rowOf(staticNodes, "SWITCH_PORT");
         Map<String, Object> panelNode = firstRow(staticNodes, "PATCH_PANEL_PORT", "IDF_PATCH_PORT", "SWITCH_PATCH_PORT");
@@ -596,17 +594,17 @@ public class InfoPointController extends BaseCrudController<InfoPoint> {
         boolean hasTopology = !staticNodes.isEmpty() && hasSwitch && hasPatchPanel && hasInfoPoint;
         Long switchPortId = refIdOf(staticNodes, "SWITCH_PORT");
         Long panelPortId = firstRefId(staticNodes, "PATCH_PANEL_PORT", "IDF_PATCH_PORT", "SWITCH_PATCH_PORT");
-        Map<String, Object> matchingActual = actualLinks.stream()
-            .filter(row -> matchesPair(row, switchPortId, panelPortId))
-            .findFirst()
-            .orElse(Map.of());
+        Map<String, Object> verification = verifications.stream().findFirst().orElse(Map.of());
+        String verificationState = firstText(verification.get("state"));
         String comparisonStatus;
         if (!hasTopology) {
             comparisonStatus = staticNodes.isEmpty() ? "NO_STATIC" : "STATIC_INVALID";
-        } else if (!matchingActual.isEmpty()) {
+        } else if ("CORRECT".equals(verificationState)) {
             comparisonStatus = "MATCHED";
-        } else if (!actualLinks.isEmpty()) {
+        } else if ("ERROR".equals(verificationState)) {
             comparisonStatus = "MISMATCH";
+        } else if ("UNKNOWN".equals(verificationState) || "PENDING".equals(verificationState) || !verification.isEmpty()) {
+            comparisonStatus = "UNKNOWN";
         } else {
             comparisonStatus = "NOT_CONNECTED";
         }
@@ -639,28 +637,15 @@ public class InfoPointController extends BaseCrudController<InfoPoint> {
         result.put("switchToPatchOk", matched);
         result.put("patchToInfoPointOk", matched);
         result.put("hasTopology", hasTopology);
-        result.put("actualDetectedBy", firstText(matchingActual.get("detectedBy")));
-        result.put("actualDetectedAt", matchingActual.get("detectedAt") == null ? "" : matchingActual.get("detectedAt"));
-        if ("MISMATCH".equals(comparisonStatus)) {
-            Map<String, Object> actual = actualLinks.get(0);
-            result.put("actualDeviceAId", firstText(actual.get("deviceAId")));
-            result.put("actualPortAName", firstText(actual.get("portAName")));
-            result.put("actualDeviceBId", firstText(actual.get("deviceBId")));
-            result.put("actualPortBName", firstText(actual.get("portBName")));
-        }
+        result.put("verificationState", verificationState);
+        result.put("verificationReasonCode", firstText(verification.get("reasonCode")));
+        result.put("verificationLevel", firstText(verification.get("verificationLevel")));
+        result.put("verificationAt", verification.get("verifiedAt") == null ? "" : verification.get("verifiedAt"));
         if (!staticNodes.isEmpty()) {
             result.put("staticLinkCode", firstText(staticNodes.get(0).get("staticLinkCode")));
             result.put("staticLinkName", firstText(staticNodes.get(0).get("staticLinkName")));
         }
         return result;
-    }
-
-    private boolean matchesPair(Map<String, Object> row, Long expectedA, Long expectedB) {
-        Long actualA = longValue(row.get("portAId"));
-        Long actualB = longValue(row.get("portBId"));
-        return expectedA != null && expectedB != null
-            && ((expectedA.equals(actualA) && expectedB.equals(actualB))
-                || (expectedA.equals(actualB) && expectedB.equals(actualA)));
     }
 
     private Long refIdOf(List<Map<String, Object>> rows, String nodeType) {

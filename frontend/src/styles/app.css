@@ -602,6 +602,10 @@ body {
   background: #eab308;
 }
 
+.port-dot.pending {
+  background: #3b82f6;
+}
+
 .rack-workspace {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 360px;

@@ -40,6 +40,11 @@ mybatis-plus:
       id-type: auto
 
 app:
+  link-verification:
+    panel-stale-after: ${APP_LINK_VERIFICATION_PANEL_STALE_AFTER:5m}
+    snmp-stale-after: ${APP_LINK_VERIFICATION_SNMP_STALE_AFTER:5m}
+  port-overview:
+    snmp-stale-after: ${APP_PORT_OVERVIEW_SNMP_STALE_AFTER:5m}
   security:
     user-cache-ttl: ${APP_SECURITY_USER_CACHE_TTL:15s}
     cors:

@@ -1,10 +1,8 @@
 package com.smartpatch.panel.rack;
 
-import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -15,67 +13,59 @@ public class PortLinkStatusService {
 
     private final JdbcTemplate jdbcTemplate;
 
-    public PortStatusView calculate(Long portId, Long plannedPeerId, Long actualPeerId, boolean adapterOnline) {
-        PortLinkState state;
-        if (!adapterOnline) {
-            state = PortLinkState.UNKNOWN;
-        } else if (plannedPeerId == null && actualPeerId == null) {
-            state = PortLinkState.IDLE;
-        } else if (actualPeerId != null && Objects.equals(plannedPeerId, actualPeerId)) {
-            state = PortLinkState.CORRECT;
-        } else {
-            state = PortLinkState.ERROR;
-        }
-        return new PortStatusView(portId, plannedPeerId, actualPeerId, adapterOnline, state);
+    public PortStatusView calculate(Long portId, Long plannedLinkId, Long plannedPeerId, String verificationState, String reasonCode) {
+        PortLinkState state = plannedPeerId == null
+            ? PortLinkState.IDLE
+            : verificationState == null ? PortLinkState.PENDING : PortLinkState.valueOf(verificationState);
+        return new PortStatusView(portId, plannedLinkId, plannedPeerId, state, reasonCode);
     }
 
     public List<PortStatusView> statusesForRack(Long rackId) {
         List<Map<String, Object>> portRows = jdbcTemplate.queryForList(
             """
-                select p.id, coalesce(panel.online, true) as adapter_online
+                select p.id
                 from ports p
                 join devices d on d.id = p.device_id
-                left join dtu_panels panel on panel.device_id = d.id and panel.active = true
                 where d.rack_id = ?
                 order by p.id
                 """,
             rackId
         );
-        Map<Long, Boolean> adapterStates = new HashMap<>();
-        for (Map<String, Object> row : portRows) {
-            adapterStates.put(number(row.get("id")), Boolean.TRUE.equals(row.get("adapter_online")));
-        }
-        Map<Long, Long> plannedPeers = peerMap(jdbcTemplate.queryForList(
+        List<Map<String, Object>> plannedRows = jdbcTemplate.queryForList(
             """
-                select port_a_id, port_b_id
-                from planned_port_links
-                where rack_id = ? and status = 'ACTIVE'
-                order by id
-                """,
-            rackId
-        ));
-        List<Map<String, Object>> actualRows = jdbcTemplate.queryForList(
-            """
-                select port_a_id, port_b_id, adapter_online
-                from actual_port_links
-                where rack_id = ? and status = 'CONNECTED'
-                order by detected_at desc, id desc
+                select link.id, link.port_a_id, link.port_b_id,
+                       coalesce(verification.state, 'PENDING') as verification_state,
+                       coalesce(verification.reason_code, 'AWAITING_EVIDENCE') as reason_code
+                from planned_port_links link
+                left join planned_link_verifications verification on verification.planned_link_id = link.id
+                where link.rack_id = ? and link.status = 'ACTIVE'
+                order by link.id
                 """,
             rackId
         );
-        Map<Long, Long> actualPeers = peerMap(actualRows);
-        for (Map<String, Object> row : actualRows) {
-            boolean online = Boolean.TRUE.equals(row.get("adapter_online"));
-            adapterStates.compute(number(row.get("port_a_id")), (ignored, current) -> current == null ? online : current && online);
-            adapterStates.compute(number(row.get("port_b_id")), (ignored, current) -> current == null ? online : current && online);
+        Map<Long, Long> plannedPeers = peerMap(plannedRows);
+        Map<Long, Long> plannedLinkIds = new LinkedHashMap<>();
+        Map<Long, String> verificationStates = new LinkedHashMap<>();
+        Map<Long, String> reasonCodes = new LinkedHashMap<>();
+        for (Map<String, Object> row : plannedRows) {
+            Long linkId = number(row.get("id"));
+            String state = String.valueOf(row.get("verification_state"));
+            String reasonCode = String.valueOf(row.get("reason_code"));
+            plannedLinkIds.put(number(row.get("port_a_id")), linkId);
+            plannedLinkIds.put(number(row.get("port_b_id")), linkId);
+            verificationStates.put(number(row.get("port_a_id")), state);
+            verificationStates.put(number(row.get("port_b_id")), state);
+            reasonCodes.put(number(row.get("port_a_id")), reasonCode);
+            reasonCodes.put(number(row.get("port_b_id")), reasonCode);
         }
         return portRows.stream()
             .map(row -> number(row.get("id")))
             .map(portId -> calculate(
                 portId,
+                plannedLinkIds.get(portId),
                 plannedPeers.get(portId),
-                actualPeers.get(portId),
-                adapterStates.getOrDefault(portId, true)
+                verificationStates.get(portId),
+                reasonCodes.get(portId)
             ))
             .toList();
     }

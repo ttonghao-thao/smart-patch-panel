@@ -249,7 +249,7 @@ public class DeviceManagementService {
             Long panelId = number(panel.get("id"));
             Long currentPortCount = number(panel.get("portCount"));
             if (currentPortCount != null && currentPortCount > targetPortCount && hasActivePortLink(panelId)) {
-                throw badRequest("配线架型号端口数减少会影响已有规划或实际链路，无法批量更新");
+                throw badRequest("配线架型号端口数减少会影响已有规划链路，无法批量更新");
             }
         }
         Map<Long, List<Map<String, Object>>> byRack = new HashMap<>();
@@ -290,7 +290,6 @@ public class DeviceManagementService {
             select count(*) from ports p
             where p.device_id = ? and (
                 exists(select 1 from planned_port_links link where link.status = 'ACTIVE' and (link.port_a_id = p.id or link.port_b_id = p.id))
-                or exists(select 1 from actual_port_links link where link.port_a_id = p.id or link.port_b_id = p.id)
             )
             """, Long.class, deviceId);
         return count != null && count > 0;

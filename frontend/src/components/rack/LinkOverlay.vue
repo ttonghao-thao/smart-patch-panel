@@ -5,7 +5,7 @@ import type { RackVisualizationSnapshot, PortLink } from '../../types/rackVisual
 import { linkVisibleForMode, toRackLinks } from '../../utils/rackWorkbench';
 import { PORT_STATUS_COLOR } from './panelUtils';
 
-const PLANNED_LINK_COLOR = '#18b7f1';
+const PLANNED_LINK_COLOR = '#3b82f6';
 
 const props = withDefaults(defineProps<{
   rack: Rack;
@@ -74,11 +74,9 @@ function cablePath(from: { x: number; y: number }, to: { x: number; y: number },
 }
 
 function linkLabel(link: PortLink, kind: 'planned' | 'actual') {
-  const source = kind === 'planned'
-    ? (link.source === 'STATIC' ? '静态导入规划（只读）' : '手动规划')
-    : '实际链路';
+  const source = link.source === 'STATIC' ? '静态导入规划（只读）' : '手动规划';
   const info = link.info_point_code ? ` · 信息点 ${link.info_point_code}` : ' · 未补充信息点';
-  return `${source}：${link.device_a_id || link.switch_device_id || ''} ${link.port_a_name || link.switch_port_name || link.port_a_id} → ${link.device_b_id || link.panel_device_id || ''} ${link.port_b_name || link.panel_port_name || link.port_b_id}${kind === 'planned' ? info : ''}`;
+  return `${source}：${link.device_a_id || link.switch_device_id || ''} ${link.port_a_name || link.switch_port_name || link.port_a_id} → ${link.device_b_id || link.panel_device_id || ''} ${link.port_b_name || link.panel_port_name || link.port_b_id}${info} · ${link.verification_reason_code || 'AWAITING_EVIDENCE'}`;
 }
 
 function selectPath(path: NonNullable<typeof paths.value[number]>) {
@@ -188,9 +186,9 @@ onUnmounted(() => {
       <path
         :d="path.d"
         fill="none"
-        :stroke="path.kind === 'planned' ? PLANNED_LINK_COLOR : PORT_STATUS_COLOR[path.status]"
-        :stroke-width="path.kind === 'planned' ? 3.5 : 2.5"
-        :stroke-dasharray="path.kind === 'actual' && path.status === 'unknown' ? '8 6' : undefined"
+        :stroke="PORT_STATUS_COLOR[path.status]"
+        stroke-width="3.5"
+        :stroke-dasharray="path.status === 'unknown' || path.status === 'pending' ? '8 6' : undefined"
         class="link-path"
         :class="{
           editable: canOperate && path.kind === 'planned' && path.raw.source === 'MANUAL',
@@ -201,8 +199,8 @@ onUnmounted(() => {
         <title>{{ path.label }}</title>
       </path>
       <template v-if="path.kind === 'planned'">
-        <circle :cx="path.from.x" :cy="path.from.y" r="4.5" :fill="PLANNED_LINK_COLOR" class="link-endpoint" />
-        <circle :cx="path.to.x" :cy="path.to.y" r="4.5" :fill="PLANNED_LINK_COLOR" class="link-endpoint" />
+        <circle :cx="path.from.x" :cy="path.from.y" r="4.5" :fill="PORT_STATUS_COLOR[path.status]" class="link-endpoint" />
+        <circle :cx="path.to.x" :cy="path.to.y" r="4.5" :fill="PORT_STATUS_COLOR[path.status]" class="link-endpoint" />
       </template>
     </g>
 

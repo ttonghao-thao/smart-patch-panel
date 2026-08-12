@@ -1,0 +1,59 @@
+# 端口管理
+
+## 范围与入口
+
+入口为【资源台账 > 端口管理】。页面按具体设备实例显示配线架和交换机的前面板端口，不是设备型号模板编辑器。
+
+【系统 > 设备端口管理】继续维护 `device_model_ports` 的端口识别位置、名称、顺序和指示灯坐标；型号保存后由既有同步服务生成或对齐具体设备的 `ports`，两类页面不能互相替代。
+
+## 用户与权限
+
+所有已登录用户可读取实例端口、规划关系、联合核验证据、原始遥测、事件和端口级告警。页面不提供端口或关系写操作，`/api/ports` 的新增、编辑和删除均由后端拒绝。
+
+LED 定位沿用控制接口权限，只有 `SUPER_ADMIN/ADMIN/OPERATOR` 可见并可调用，当前正式账号模型实际只创建 `SUPER_ADMIN/ADMIN`。前端按钮控制与后端 `@PreAuthorize`、真实端口归属和在线校验同时生效。
+
+## 业务对象和字段
+
+- 设备实例：设备ID、设备类型、设备型号、机柜/U位和运行状态。
+- 型号位置：`model_port_id`、端口行列和端口顺序，只用于前面板定位。
+- 配线架端口：端口号、名称、信息点、规划交换机端口、MQTT 状态、jumper UID、DTU/Panel 归属。
+- 交换机端口：端口号、名称、规划配线架端口、SNMP admin/oper、采集时间。
+- 关系：`planned_port_links` 保存期望的交换机端口与配线架端口；`planned_link_verifications` 保存 RFID + SNMP 联合核验结果，不展示或推导精确实际对端。
+
+## 当前规则
+
+- 位置筛选为“楼栋 → 楼层 → 配线间 → 机柜”，设备筛选为“设备类型 → 设备型号”；没有模板筛选。
+- 关键词匹配设备ID、端口号/名称、信息点及规划对端。
+- `CORRECT/核验通过` 表示规划配线架端口的 RFID 为新鲜 `CONNECTED+UID`，且规划交换机端口的新鲜 SNMP `operStatus=UP`；`PENDING` 表示新建/移动后正在核验；`IDLE` 表示端口无规划；`ERROR` 表示配线架明确断开/非法或交换机管理关闭；`UNKNOWN` 表示设备离线、证据缺失/过期/未绑定或 `operStatus=DOWN`。
+- 页面“刷新数据”只重新读取数据库，不下发 MQTT 查询或 SNMP 轮询。
+- SNMP 与统一设备只按严格业务标识合并；默认 5 分钟未刷新为过期，部署可用 `APP_PORT_OVERVIEW_SNMP_STALE_AFTER` 调整。
+
+## 操作与结果
+
+点击端口卡打开只读抽屉，展示基本信息、完整位置、规划关系、联合核验状态/原因/证据级别、MQTT/SNMP 原始状态、事件、告警和历史 LED 命令。
+
+配线架端口可选择四种协议 LED 模式并下发。页面先显示真实命令号和发布结果，随后每 2 秒查询命令状态，最长等待 60 秒；最终结果来自 7.11 `response`。DTU/配线架离线、端口归属不符、MQTT 租户未启用、模式非法或无权限时不发布命令并显示后端错误。
+
+## API、数据表和代码入口
+
+- API：`GET /api/port-overview/options`、`GET /api/port-overview`、`GET /api/port-overview/ports/{id}`、`POST /api/port-overview/ports/{id}/led`、`GET /api/port-overview/commands/{id}`。
+- 数据：`devices`、`ports`、`device_model_ports`、位置资源、`planned_port_links`、`planned_link_verifications`、`dtu_*`、`nms_*`、`mqtt_messages`、`alerts`、`commands` 和 `command_logs`。
+- Backend：`PortOverviewController`、`PortOverviewService`、`NmsCommandDispatchService`。
+- Frontend：`PortOverviewPage.vue`、`portOverview.ts`。
+
+## 边界与异常
+
+- 本页不维护型号端口，也不改变规划关系或 SNMP 配置。
+- MQTT 的 `CONNECTED` 只能证明配线架端口观察到跳线；SNMP `UP` 只能证明规划交换机端口在使用。二者同时成立仍不能证明跳线身份，交叉跳线可能无法识别。
+- 当前告警列表只返回能精确关联统一端口或 NMS 配线架端口的告警，不把整台 DTU 的告警错误复制给每个端口。
+- 无型号、未生成实例端口或未上架设备不会凭空生成页面数据，应先在设备型号和设备管理流程中完成资料。
+
+## 验收与回归
+
+执行 [端口管理回归](../regression/port-management.md)，并继续执行 [机柜与端口链路回归](../regression/rack-and-port-link.md) 和 [系统设备与 OTA 回归](../regression/system-device-and-ota.md) 中的身份、规划、联合核验与 7.10/7.11 项。
+
+## 相关变更和 ADR
+
+- [端口实例前面板总览与 LED 闭环](../changes/2026-08-12-port-instance-overview-and-led.md)
+- [ADR-015](../decisions/ADR-015-port-instance-overview-and-controlled-led.md)
+- [ADR-016](../decisions/ADR-016-rfid-snmp-planned-link-verification.md)

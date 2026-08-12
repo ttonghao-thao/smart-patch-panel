@@ -1,0 +1,94 @@
+package com.smartpatch.panel.service;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.smartpatch.panel.nms.NmsOperationAuditService;
+import java.security.Principal;
+import java.util.Map;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.web.server.ResponseStatusException;
+
+class PortOverviewServiceTest {
+
+    private final JdbcTemplate jdbcTemplate = org.mockito.Mockito.mock(JdbcTemplate.class);
+    private final ObjectMapper objectMapper = new ObjectMapper();
+    private final NmsCommandDispatchService commandDispatchService = org.mockito.Mockito.mock(NmsCommandDispatchService.class);
+    private final ControlInterfaceTestService controlInterfaceTestService = org.mockito.Mockito.mock(ControlInterfaceTestService.class);
+    private final NmsOperationAuditService auditService = org.mockito.Mockito.mock(NmsOperationAuditService.class);
+    private final PortOverviewService service = new PortOverviewService(
+        jdbcTemplate, objectMapper, commandDispatchService, controlInterfaceTestService, auditService
+    );
+
+    @Test
+    void aggregateUsesPlannedLinkVerificationWithoutInventingActualPeers() {
+        assertThat(PortOverviewService.aggregateState(null, null, "SWITCH", "DOWN", false)).isEqualTo("IDLE");
+        assertThat(PortOverviewService.aggregateState(2L, "CORRECT", "SWITCH", "UP", false)).isEqualTo("CORRECT");
+        assertThat(PortOverviewService.aggregateState(2L, null, "SWITCH", "UNKNOWN", false)).isEqualTo("PENDING");
+        assertThat(PortOverviewService.aggregateState(2L, "UNKNOWN", "SWITCH", "DOWN", false)).isEqualTo("UNKNOWN");
+        assertThat(PortOverviewService.aggregateState(null, null, "ELECTRONIC_PATCH_PANEL", "CONNECTED", false)).isEqualTo("ERROR");
+        assertThat(PortOverviewService.aggregateState(null, null, "SWITCH", "UP", false)).isEqualTo("UNKNOWN");
+    }
+
+    @Test
+    void ledUsesConcreteOnlinePanelAndAuthenticatedOperator() {
+        when(jdbcTemplate.queryForMap(anyString(), eq(19L))).thenReturn(Map.of(
+            "portId", 19L,
+            "businessPortId", 6,
+            "deviceId", "PANEL_01",
+            "dtuId", 8L,
+            "panelId", "PANEL_01",
+            "panelOnline", true,
+            "dtuOnlineStatus", "ONLINE"
+        ));
+        when(commandDispatchService.dispatchDtuCommand(eq(8L), eq("SET_PORT_LED"), eq("PANEL_01"), any(), eq("admin")))
+            .thenReturn(Map.of("commandId", 31L, "commandNo", "NMS-31"));
+        Principal principal = () -> "admin";
+
+        Map<String, Object> result = service.setLed(19L, "blink_green", principal);
+
+        ArgumentCaptor<ObjectNode> params = ArgumentCaptor.forClass(ObjectNode.class);
+        verify(commandDispatchService).dispatchDtuCommand(
+            eq(8L), eq("SET_PORT_LED"), eq("PANEL_01"), params.capture(), eq("admin")
+        );
+        assertThat(params.getValue().get("port_id").asInt()).isEqualTo(6);
+        assertThat(params.getValue().get("led_mode").asText()).isEqualTo("BLINK_GREEN");
+        assertThat(result.get("commandId")).isEqualTo(31L);
+    }
+
+    @Test
+    void ledRejectsOfflinePanelBeforePublishing() {
+        when(jdbcTemplate.queryForMap(anyString(), eq(20L))).thenReturn(Map.of(
+            "portId", 20L,
+            "businessPortId", 7,
+            "deviceId", "PANEL_02",
+            "dtuId", 8L,
+            "panelId", "PANEL_02",
+            "panelOnline", false,
+            "dtuOnlineStatus", "ONLINE"
+        ));
+
+        assertThatThrownBy(() -> service.setLed(20L, "BLINK_BLUE", () -> "admin"))
+            .isInstanceOf(ResponseStatusException.class)
+            .extracting(error -> ((ResponseStatusException) error).getStatusCode())
+            .isEqualTo(HttpStatus.CONFLICT);
+    }
+
+    @Test
+    void ledRejectsModeOutsideProtocolDefinition() {
+        assertThatThrownBy(() -> service.setLed(20L, "STEADY_RED", () -> "admin"))
+            .isInstanceOf(ResponseStatusException.class)
+            .extracting(error -> ((ResponseStatusException) error).getStatusCode())
+            .isEqualTo(HttpStatus.BAD_REQUEST);
+    }
+}

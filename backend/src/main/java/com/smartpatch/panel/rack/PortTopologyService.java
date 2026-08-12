@@ -1,6 +1,5 @@
 package com.smartpatch.panel.rack;
 
-import com.smartpatch.panel.phase2.AlertService;
 import com.smartpatch.panel.nms.NmsOperationAuditService;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -21,10 +20,9 @@ import org.springframework.web.server.ResponseStatusException;
 public class PortTopologyService {
 
     private final JdbcTemplate jdbcTemplate;
-    private final PortLinkStatusService statusService;
     private final RackEventPublisher eventPublisher;
-    private final AlertService alertService;
     private final NmsOperationAuditService auditService;
+    private final PlannedLinkVerificationService verificationService;
 
     public List<Map<String, Object>> plannedLinks(Long rackId) {
         return jdbcTemplate.queryForList(
@@ -43,7 +41,17 @@ public class PortTopologyService {
                        info_point.code as info_point_code,
                        building.name as info_point_building_name,
                        floor.name as info_point_floor_name,
-                       room.name as info_point_room_name
+                       room.name as info_point_room_name,
+                       coalesce(verification.state, 'PENDING') as verification_state,
+                       coalesce(verification.reason_code, 'AWAITING_EVIDENCE') as verification_reason_code,
+                       coalesce(verification.verification_level, 'NONE') as verification_level,
+                       verification.panel_status,
+                       verification.panel_jumper_uid,
+                       verification.panel_observed_at,
+                       verification.switch_admin_status,
+                       verification.switch_oper_status,
+                       verification.switch_observed_at,
+                       verification.verified_at
                 from planned_port_links link
                 join ports switch_port on switch_port.id = link.port_a_id
                 join ports panel_port on panel_port.id = link.port_b_id
@@ -53,26 +61,9 @@ public class PortTopologyService {
                 left join floors floor on floor.id = info_point.floor_id
                 left join buildings building on building.id = floor.building_id
                 left join rooms room on room.id = info_point.room_id
+                left join planned_link_verifications verification on verification.planned_link_id = link.id
                 where link.rack_id = ? and link.status = 'ACTIVE'
                 order by link.id
-                """,
-            rackId
-        );
-    }
-
-    public List<Map<String, Object>> actualLinks(Long rackId) {
-        return jdbcTemplate.queryForList(
-            """
-                select link.*, pa.port_id as port_a_business_id, pb.port_id as port_b_business_id,
-                       pa.port_name as port_a_name, pb.port_name as port_b_name,
-                       da.device_id as device_a_id, db.device_id as device_b_id
-                from actual_port_links link
-                join ports pa on pa.id = link.port_a_id
-                join ports pb on pb.id = link.port_b_id
-                join devices da on da.id = pa.device_id
-                join devices db on db.id = pb.device_id
-                where link.rack_id = ? and link.status = 'CONNECTED'
-                order by link.detected_at desc, link.id desc
                 """,
             rackId
         );
@@ -145,7 +136,6 @@ public class PortTopologyService {
             excludedLinkId
         ));
         validateEndpointPair(endpoints.switchPortId(), endpoints.panelPortId(), occupied);
-        validateActualOccupancy(rackId, endpoints.switchPortId(), endpoints.panelPortId());
         return endpoints;
     }
 
@@ -175,6 +165,7 @@ public class PortTopologyService {
             staticLinkId,
             label
         );
+        verificationService.request(((Number) link.get("id")).longValue(), "PLAN_CREATED");
         publishSnapshot(rackId, "LINK_CHANGED", link);
         return link;
     }
@@ -337,6 +328,7 @@ public class PortTopologyService {
         payload.put("newPanelPortId", endpoints.panelPortId());
         payload.put("infoPointId", nullable(existing.get("info_point_id")));
         audit(operator, "RACK_PLANNED_LINK_ENDPOINT_MOVE", linkId, payload, "手动规划端点已移动");
+        verificationService.request(linkId, "PLAN_ENDPOINT_MOVED");
         publishSnapshot(rackId, "LINK_CHANGED", updated);
         return plannedLink(rackId, linkId);
     }
@@ -367,77 +359,6 @@ public class PortTopologyService {
             );
         }
         publishSnapshot(rackId, "LINK_CHANGED", Map.of("id", linkId, "status", "INACTIVE"));
-    }
-
-    @Transactional
-    public Map<String, Object> applyDiscoveryEvent(LinkDiscoveryAdapter.DiscoveryEvent event) {
-        validateEndpointPair(event.portAId(), event.portBId(), Set.of());
-        validateRackPorts(event.rackId(), event.portAId(), event.portBId());
-        Map<String, Object> link;
-        if ("DISCONNECT".equals(event.action())) {
-            jdbcTemplate.update(
-                """
-                    update actual_port_links
-                    set status = 'DISCONNECTED', disconnected_at = now(), updated_at = now()
-                    where rack_id = ? and status = 'CONNECTED'
-                      and ((port_a_id = ? and port_b_id = ?) or (port_a_id = ? and port_b_id = ?))
-                    """,
-                event.rackId(),
-                event.portAId(),
-                event.portBId(),
-                event.portBId(),
-                event.portAId()
-            );
-            link = Map.of(
-                "rack_id", event.rackId(),
-                "port_a_id", event.portAId(),
-                "port_b_id", event.portBId(),
-                "status", "DISCONNECTED"
-            );
-        } else {
-            jdbcTemplate.update(
-                """
-                    update actual_port_links
-                    set status = 'DISCONNECTED', disconnected_at = now(), updated_at = now()
-                    where rack_id = ? and status = 'CONNECTED'
-                      and (port_a_id in (?, ?) or port_b_id in (?, ?))
-                    """,
-                event.rackId(),
-                event.portAId(),
-                event.portBId(),
-                event.portAId(),
-                event.portBId()
-            );
-            link = jdbcTemplate.queryForMap(
-                """
-                    insert into actual_port_links(
-                        rack_id, port_a_id, port_b_id, detected_by, confidence,
-                        adapter_online, status, detected_at, metadata
-                    )
-                    values (?, ?, ?, ?, ?, ?, 'CONNECTED', now(), ?)
-                    returning *
-                    """,
-                event.rackId(),
-                event.portAId(),
-                event.portBId(),
-                event.detectedBy(),
-                event.confidence(),
-                event.adapterOnline(),
-                event.metadata()
-            );
-        }
-        List<PortStatusView> statuses = statusService.statusesForRack(event.rackId());
-        List<PortStatusView> changed = statuses.stream()
-            .filter(status -> status.portId().equals(event.portAId()) || status.portId().equals(event.portBId()))
-            .toList();
-        changed.forEach(status -> eventPublisher.publish(event.rackId(), "PORT_STATUS_CHANGED", status));
-        eventPublisher.publish(event.rackId(), "RACK_STATUS_SNAPSHOT", statuses);
-        changed.stream().filter(status -> status.state() == PortLinkState.ERROR).findFirst().ifPresent(status -> {
-            String message = "实际连接与规划不一致：端口 " + status.portId();
-            alertService.createAlert("ILLEGAL_PATCH", "critical", "PORT", status.portId(), "端口链路异常", message);
-            eventPublisher.publish(event.rackId(), "LINK_ERROR_ALARM", Map.of("portId", status.portId(), "message", message));
-        });
-        return Map.of("link", link, "statuses", changed);
     }
 
     public void validateEndpointPair(Long portAId, Long portBId, Set<Long> occupiedEndpoints) {
@@ -563,32 +484,6 @@ public class PortTopologyService {
         }
     }
 
-    private void validateActualOccupancy(Long rackId, Long switchPortId, Long panelPortId) {
-        List<Map<String, Object>> actual = jdbcTemplate.queryForList(
-            """
-                select port_a_id, port_b_id
-                from actual_port_links
-                where rack_id = ? and status = 'CONNECTED'
-                  and (port_a_id in (?, ?) or port_b_id in (?, ?))
-                for update
-                """,
-            rackId,
-            switchPortId,
-            panelPortId,
-            switchPortId,
-            panelPortId
-        );
-        boolean hasDifferentPeer = actual.stream().anyMatch(row -> {
-            Long a = number(row.get("port_a_id"));
-            Long b = number(row.get("port_b_id"));
-            return !((switchPortId.equals(a) && panelPortId.equals(b))
-                || (switchPortId.equals(b) && panelPortId.equals(a)));
-        });
-        if (hasDifferentPeer) {
-            throw badRequest("目标端口已存在连接到其他端口的实际链路");
-        }
-    }
-
     private Map<String, Object> activeLinkForUpdate(Long rackId, Long linkId) {
         List<Map<String, Object>> rows = jdbcTemplate.queryForList(
             """
@@ -685,7 +580,7 @@ public class PortTopologyService {
 
     private void publishSnapshot(Long rackId, String eventType, Object eventData) {
         eventPublisher.publish(rackId, eventType, eventData);
-        eventPublisher.publish(rackId, "RACK_STATUS_SNAPSHOT", statusService.statusesForRack(rackId));
+        eventPublisher.publish(rackId, "RACK_STATUS_SNAPSHOT", Map.of("rackId", rackId));
     }
 
     private ResponseStatusException badRequest(String message) {

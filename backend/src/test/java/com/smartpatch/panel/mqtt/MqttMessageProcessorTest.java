@@ -12,7 +12,7 @@ import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.smartpatch.panel.phase2.AlertService;
-import com.smartpatch.panel.rack.MqttActualLinkReconciliationService;
+import com.smartpatch.panel.rack.PlannedLinkVerificationService;
 import com.smartpatch.panel.service.DeviceManagementService;
 import java.util.List;
 import java.util.Map;
@@ -29,7 +29,7 @@ class MqttMessageProcessorTest {
     private final MqttDiscoveryTracker discoveryTracker = org.mockito.Mockito.mock(MqttDiscoveryTracker.class);
     private final DeviceManagementService deviceManagementService = org.mockito.Mockito.mock(DeviceManagementService.class);
     private final MqttStatusCommandTracker statusCommandTracker = org.mockito.Mockito.mock(MqttStatusCommandTracker.class);
-    private final MqttActualLinkReconciliationService actualLinkReconciliationService = org.mockito.Mockito.mock(MqttActualLinkReconciliationService.class);
+    private final PlannedLinkVerificationService plannedLinkVerificationService = org.mockito.Mockito.mock(PlannedLinkVerificationService.class);
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final MqttMessageProcessor processor = new MqttMessageProcessor(
         jdbcTemplate,
@@ -40,7 +40,7 @@ class MqttMessageProcessorTest {
         discoveryTracker,
         deviceManagementService,
         statusCommandTracker,
-        actualLinkReconciliationService
+        plannedLinkVerificationService
     );
 
     MqttMessageProcessorTest() {

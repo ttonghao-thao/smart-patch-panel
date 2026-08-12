@@ -1,5 +1,7 @@
 # ADR-013 MQTT状态查询闭环与实际链路协调
 
+> 2026-08-12 更新：本文的 7.10 查询完成语义继续有效；“由两个配线架 RFID 端口推导实际链路”的结论已被 [ADR-016](ADR-016-rfid-snmp-planned-link-verification.md) 替代，运行时不再写入 `actual_port_links`。
+
 - 日期：2026-08-10
 - 状态：已接受
 

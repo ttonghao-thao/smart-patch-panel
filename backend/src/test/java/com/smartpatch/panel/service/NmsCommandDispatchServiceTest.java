@@ -80,4 +80,14 @@ class NmsCommandDispatchServiceTest {
 
         verify(commandMqttService, never()).publishCommand(any());
     }
+
+    @Test
+    void legacyPanelLedEntryAlsoRejectsModesOutsideProtocol() {
+        assertThatThrownBy(() -> service.dispatchPanelPortLed(4L, 6L, "STEADY_RED", "admin"))
+            .isInstanceOf(ResponseStatusException.class)
+            .extracting(error -> ((ResponseStatusException) error).getStatusCode())
+            .isEqualTo(HttpStatus.BAD_REQUEST);
+
+        verify(commandMqttService, never()).publishCommand(any());
+    }
 }

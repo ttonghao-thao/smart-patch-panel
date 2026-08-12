@@ -13,6 +13,7 @@ class FinalSchemaBaselineTest {
         String policy = readResource("/db/final-schema/V2__dtu_panel_model_policy.sql").toLowerCase();
         String commandTracking = readResource("/db/final-schema/V3__mqtt_status_command_tracking.sql").toLowerCase();
         String manualPlanning = readResource("/db/final-schema/V4__manual_planned_link_optional_info_point.sql").toLowerCase();
+        String combinedVerification = readResource("/db/final-schema/V5__planned_link_combined_verification.sql").toLowerCase();
         String application = readResource("/application.yml");
 
         assertThat(application).contains(
@@ -56,6 +57,16 @@ class FinalSchemaBaselineTest {
             "info_point_id is not null",
             "add column if not exists version bigint not null default 0"
         );
+        assertThat(combinedVerification).contains(
+            "create table planned_link_verifications",
+            "add column device_id bigint references devices",
+            "add column device_port_id bigint references ports",
+            "dual_signal"
+        );
+        assertThat(combinedVerification.lines())
+            .noneMatch(line -> line.trim().startsWith("insert into")
+                || line.trim().startsWith("update ")
+                || line.trim().startsWith("delete "));
     }
 
     private String readResource(String path) throws Exception {

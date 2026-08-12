@@ -23,7 +23,6 @@ export function toRackWorkbenchModel(snapshot: RackVisualizationSnapshot, roomNa
     detail.ports.forEach((port) => deviceByPortId.set(Number(port.id), detail.device));
   });
   const plannedPeerByPortId = linkPeerMap(snapshot.plannedLinks, deviceByPortId);
-  const actualPeerByPortId = linkPeerMap(snapshot.actualLinks, deviceByPortId);
   const detailByDeviceId = new Map<number, DeviceDetail>(snapshot.deviceDetails.map((detail) => [detail.device.id, detail]));
 
   return {
@@ -35,7 +34,7 @@ export function toRackWorkbenchModel(snapshot: RackVisualizationSnapshot, roomNa
     roomName,
     devices: snapshot.devices.map((device) => {
       const detail = detailByDeviceId.get(device.id);
-      return toWorkbenchDevice(device, detail, plannedPeerByPortId, actualPeerByPortId);
+      return toWorkbenchDevice(device, detail, plannedPeerByPortId);
     })
   };
 }
@@ -133,6 +132,8 @@ export function mapPortStatus(state?: PortLinkState | string): PortStatus {
       return 'error';
     case 'UNKNOWN':
       return 'unknown';
+    case 'PENDING':
+      return 'pending';
     default:
       return 'idle';
   }
@@ -179,20 +180,12 @@ export function mapPortType(type?: string): PortType {
 }
 
 export function toRackLinks(snapshot: RackVisualizationSnapshot): RackLink[] {
-  return [
-    ...snapshot.plannedLinks.map((link) => ({
+  return snapshot.plannedLinks.map((link) => ({
       id: `planned-${link.id}`,
       kind: 'planned' as const,
       status: mapLinkStatus(link, snapshot),
       raw: link
-    })),
-    ...snapshot.actualLinks.map((link) => ({
-      id: `actual-${link.id}`,
-      kind: 'actual' as const,
-      status: mapLinkStatus(link, snapshot),
-      raw: link
-    }))
-  ];
+    }));
 }
 
 export function linkVisibleForMode(
@@ -229,14 +222,13 @@ export function portSummary(ports: DevicePort[]) {
   return ports.reduce((summary, port) => {
     summary[port.status] += 1;
     return summary;
-  }, { idle: 0, normal: 0, error: 0, unknown: 0 } as Record<PortStatus, number>);
+  }, { idle: 0, pending: 0, normal: 0, error: 0, unknown: 0 } as Record<PortStatus, number>);
 }
 
 function toWorkbenchDevice(
   device: SnapshotDevice,
   detail: DeviceDetail | undefined,
-  plannedPeerByPortId: Map<number, DevicePort['plannedLinkedTo']>,
-  actualPeerByPortId: Map<number, DevicePort['linkedTo']>
+  plannedPeerByPortId: Map<number, DevicePort['plannedLinkedTo']>
 ): RackDevice {
   const ports = detail?.ports || [];
   const model = detail?.model as Record<string, unknown> | undefined;
@@ -258,7 +250,7 @@ function toWorkbenchDevice(
     ports: ports
       .slice()
       .sort((a, b) => Number(a.port_index || a.id) - Number(b.port_index || b.id))
-      .map((port, index) => toWorkbenchPort(port, index, originalWidth, originalHeight, plannedPeerByPortId, actualPeerByPortId))
+      .map((port, index) => toWorkbenchPort(port, index, originalWidth, originalHeight, plannedPeerByPortId))
   };
 }
 
@@ -267,8 +259,7 @@ function toWorkbenchPort(
   index: number,
   originalWidth: number,
   originalHeight: number,
-  plannedPeerByPortId: Map<number, DevicePort['plannedLinkedTo']>,
-  actualPeerByPortId: Map<number, DevicePort['linkedTo']>
+  plannedPeerByPortId: Map<number, DevicePort['plannedLinkedTo']>
 ): DevicePort {
   const safeWidth = Math.max(1, originalWidth);
   const safeHeight = Math.max(1, originalHeight);
@@ -296,8 +287,7 @@ function toWorkbenchPort(
     widthRatio,
     heightRatio,
     resourceStatus: port.status,
-    plannedLinkedTo: plannedPeerByPortId.get(Number(port.id)),
-    linkedTo: actualPeerByPortId.get(Number(port.id))
+    plannedLinkedTo: plannedPeerByPortId.get(Number(port.id))
   };
 }
 
@@ -331,6 +321,9 @@ function clampRatio(value: number) {
 }
 
 function mapLinkStatus(link: PortLink, snapshot: RackVisualizationSnapshot): PortStatus {
+  if (link.verification_state === 'PENDING') {
+    return 'pending';
+  }
   if ((link.status || '').toUpperCase().includes('ERROR')) {
     return 'error';
   }

@@ -206,7 +206,6 @@ public class RackController extends BaseCrudController<Rack> {
             rackId
         );
         jdbcTemplate.update("delete from planned_port_links where rack_id = ?", rackId);
-        jdbcTemplate.update("delete from actual_port_links where rack_id = ?", rackId);
         jdbcTemplate.update(
             """
                 delete from links

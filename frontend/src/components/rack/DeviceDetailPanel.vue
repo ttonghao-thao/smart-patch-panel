@@ -19,7 +19,6 @@ const emit = defineEmits<{
 
 const summary = computed(() => props.selectedDevice ? portSummary(props.selectedDevice.ports) : undefined);
 const plannedLinks = computed(() => linksForPort(props.selectedPort?.id, props.snapshot.plannedLinks));
-const actualLinks = computed(() => linksForPort(props.selectedPort?.id, props.snapshot.actualLinks));
 const portById = computed(() => {
   const result = new Map<string, { port: DevicePort; device: RackDevice }>();
   props.rack.devices.forEach((device) => {
@@ -68,9 +67,10 @@ function linkText(link: PortLink) {
 
       <div v-if="summary" class="detail-summary">
         <span><i class="port-dot idle"></i>空闲 {{ summary.idle }}</span>
-        <span><i class="port-dot correct"></i>正确 {{ summary.normal }}</span>
+        <span><i class="port-dot correct"></i>核验通过 {{ summary.normal }}</span>
         <span><i class="port-dot error"></i>错误 {{ summary.error }}</span>
         <span><i class="port-dot unknown"></i>未知 {{ summary.unknown }}</span>
+        <span><i class="port-dot pending"></i>核验中 {{ summary.pending }}</span>
       </div>
 
       <section class="detail-section">
@@ -83,9 +83,6 @@ function linkText(link: PortLink) {
           <el-descriptions-item label="资源状态">{{ selectedPort.resourceStatus || '-' }}</el-descriptions-item>
           <el-descriptions-item label="规划连接">
             {{ selectedPort.plannedLinkedTo ? `${selectedPort.plannedLinkedTo.deviceId} / ${selectedPort.plannedLinkedTo.portId}` : '-' }}
-          </el-descriptions-item>
-          <el-descriptions-item label="实际连接">
-            {{ selectedPort.linkedTo ? `${selectedPort.linkedTo.deviceId} / ${selectedPort.linkedTo.portId}` : '-' }}
           </el-descriptions-item>
         </el-descriptions>
         <el-descriptions v-else :column="1" border size="small">
@@ -100,14 +97,10 @@ function linkText(link: PortLink) {
         <h4>端口链路</h4>
         <div class="link-list">
           <div v-for="link in plannedLinks" :key="`planned-${link.id}`" class="link-row">
-            <el-tag size="small">规划</el-tag>
+            <el-tag size="small">{{ statusLabel(selectedPort.status) }}</el-tag>
             <span>{{ linkText(link) }}</span>
           </div>
-          <div v-for="link in actualLinks" :key="`actual-${link.id}`" class="link-row">
-            <el-tag size="small" :type="String(link.status || '').toUpperCase().includes('ERROR') ? 'danger' : 'success'">实际</el-tag>
-            <span>{{ linkText(link) }}</span>
-          </div>
-          <el-empty v-if="!plannedLinks.length && !actualLinks.length" description="该端口暂无链路" :image-size="52" />
+          <el-empty v-if="!plannedLinks.length" description="该端口暂无规划链路" :image-size="52" />
         </div>
       </section>
 

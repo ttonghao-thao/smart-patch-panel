@@ -127,7 +127,6 @@ public class RackVisualizationService {
             "devices", devices,
             "deviceDetails", deviceDetails,
             "plannedLinks", topologyService.plannedLinks(rackId),
-            "actualLinks", topologyService.actualLinks(rackId),
             "portStatuses", statuses,
             "alerts", jdbcTemplate.queryForList(
                 """
@@ -163,8 +162,9 @@ public class RackVisualizationService {
             }
             port.put("link_state", status.state().name());
             port.put("planned_peer_id", status.plannedPeerId());
-            port.put("actual_peer_id", status.actualPeerId());
-            port.put("adapter_online", status.adapterOnline());
+            port.put("planned_link_id", status.plannedLinkId());
+            port.put("verification_state", status.state().name());
+            port.put("verification_reason_code", status.reasonCode());
         }
     }
 
