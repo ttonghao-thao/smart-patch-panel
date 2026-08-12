@@ -31,6 +31,11 @@ public class GenericCrudService {
         int offset = (safeCurrent - 1) * safeSize;
         List<Object> params = new ArrayList<>();
         String where = buildWhere(resource, keyword, params);
+        if ("device_models".equals(resource.tableName())) {
+            where = StringUtils.hasText(where)
+                ? where + " and configuration_status = 'READY'"
+                : " where configuration_status = 'READY'";
+        }
 
         Long total = jdbcTemplate.queryForObject("select count(*) from " + resource.tableName() + where, Long.class, params.toArray());
         params.add(safeSize);
@@ -55,6 +60,7 @@ public class GenericCrudService {
     public Map<String, Object> create(String resourceKey, Map<String, Object> payload) {
         CrudResource resource = registry.require(resourceKey);
         rejectLegacyMqttMutation(resource);
+        rejectDeviceModelMutation(resource);
         Map<String, Object> values = filterWritable(resource, payload);
         if (values.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "No writable fields supplied");
@@ -92,6 +98,7 @@ public class GenericCrudService {
     public Map<String, Object> update(String resourceKey, Long id, Map<String, Object> payload) {
         CrudResource resource = registry.require(resourceKey);
         rejectLegacyMqttMutation(resource);
+        rejectDeviceModelMutation(resource);
         Map<String, Object> values = filterWritable(resource, payload);
         if (values.isEmpty()) {
             return findById(resourceKey, id);
@@ -122,6 +129,7 @@ public class GenericCrudService {
     public Map<String, Object> delete(String resourceKey, Long id) {
         CrudResource resource = registry.require(resourceKey);
         rejectLegacyMqttMutation(resource);
+        rejectDeviceModelMutation(resource);
         assertDeletable(resource, id);
         int deleted = jdbcTemplate.update("delete from " + resource.tableName() + " where id = ?", id);
         if (deleted == 0) {
@@ -220,6 +228,12 @@ public class GenericCrudService {
     private void rejectLegacyMqttMutation(CrudResource resource) {
         if ("mqtt_client_configs".equals(resource.tableName())) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请通过系统配置页面维护 MQTT 客户端配置");
+        }
+    }
+
+    private void rejectDeviceModelMutation(CrudResource resource) {
+        if ("device_models".equals(resource.tableName()) || "device_model_ports".equals(resource.tableName())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请通过设备型号管理完成型号与端口配置");
         }
     }
 

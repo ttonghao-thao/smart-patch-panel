@@ -6,6 +6,7 @@
 
 ## 索引
 
+- [2026-08-12 设备型号与端口管理合并](2026-08-12-device-model-port-management-integration.md)
 - [2026-08-12 端口管理设备导航与实时更新](2026-08-12-port-overview-navigation-realtime.md)
 - [2026-08-12 端口管理初始化 SQL 修复](2026-08-12-port-overview-options-sql-fix.md)
 - [2026-08-12 机柜链路交互与信息点静态实际拓扑](2026-08-12-rack-link-interaction-and-info-topology.md)

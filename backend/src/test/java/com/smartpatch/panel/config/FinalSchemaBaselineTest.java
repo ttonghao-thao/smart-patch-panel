@@ -14,6 +14,7 @@ class FinalSchemaBaselineTest {
         String commandTracking = readResource("/db/final-schema/V3__mqtt_status_command_tracking.sql").toLowerCase();
         String manualPlanning = readResource("/db/final-schema/V4__manual_planned_link_optional_info_point.sql").toLowerCase();
         String combinedVerification = readResource("/db/final-schema/V5__planned_link_combined_verification.sql").toLowerCase();
+        String modelLifecycle = readResource("/db/final-schema/V6__device_model_configuration_lifecycle.sql").toLowerCase();
         String application = readResource("/application.yml");
 
         assertThat(application).contains(
@@ -67,6 +68,13 @@ class FinalSchemaBaselineTest {
             .noneMatch(line -> line.trim().startsWith("insert into")
                 || line.trim().startsWith("update ")
                 || line.trim().startsWith("delete "));
+        assertThat(modelLifecycle).contains(
+            "configuration_status",
+            "check (configuration_status in ('draft', 'ready'))",
+            "version integer not null default 0",
+            "idx_device_models_configuration_status"
+        );
+        assertThat(modelLifecycle).doesNotContain("delete from device_models");
     }
 
     private String readResource(String path) throws Exception {

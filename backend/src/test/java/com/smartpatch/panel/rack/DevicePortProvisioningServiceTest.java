@@ -73,7 +73,8 @@ class DevicePortProvisioningServiceTest {
         service.provisionMissingPorts(device);
 
         verify(jdbcTemplate).update(
-            contains("update ports set model_port_id"),
+            contains("update ports set device_id"),
+            eq(11L),
             eq(102L),
             eq(1),
             eq("GE2"),
@@ -102,7 +103,42 @@ class DevicePortProvisioningServiceTest {
         service.provisionMissingPorts(device);
 
         verify(jdbcTemplate).update(contains("insert into ports"), eq(11L), eq(100L), eq(1), eq("NEW"), eq("RJ45"));
-        verify(jdbcTemplate).update(contains("update ports set model_port_id"), eq(101L), eq(2), eq("GE1"), eq("RJ45"), eq(501L));
+        verify(jdbcTemplate).update(contains("update ports set device_id"), eq(11L), eq(101L), eq(2), eq("GE1"), eq("RJ45"), eq(501L));
+    }
+
+    @Test
+    void detachesChangingRowsBeforeSwappingBusinessPortOrder() throws Exception {
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+        DevicePortProvisioningService service = new DevicePortProvisioningService(jdbcTemplate);
+        Device device = new Device();
+        device.setId(11L);
+        device.setModelId(3L);
+        mockPorts(
+            jdbcTemplate,
+            3L,
+            List.<Object[]>of(
+                templateRow(101L, "GE1", "RJ45", 2),
+                templateRow(102L, "GE2", "RJ45", 1)
+            ),
+            List.<Object[]>of(
+                existingRow(501L, 1, "GE1", 101L),
+                existingRow(502L, 2, "GE2", 102L)
+            )
+        );
+
+        service.provisionMissingPorts(device);
+
+        var inOrder = org.mockito.Mockito.inOrder(jdbcTemplate);
+        inOrder.verify(jdbcTemplate).update("update ports set device_id = null where id = ?", 501L);
+        inOrder.verify(jdbcTemplate).update("update ports set device_id = null where id = ?", 502L);
+        inOrder.verify(jdbcTemplate).update(
+            contains("update ports set device_id"),
+            eq(11L), eq(101L), eq(2), eq("GE1"), eq("RJ45"), eq(501L)
+        );
+        inOrder.verify(jdbcTemplate).update(
+            contains("update ports set device_id"),
+            eq(11L), eq(102L), eq(1), eq("GE2"), eq("RJ45"), eq(502L)
+        );
     }
 
     @SuppressWarnings({"unchecked", "rawtypes"})

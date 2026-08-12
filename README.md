@@ -36,7 +36,7 @@
 - CORS 白名单、上传文件类型与大小限制、健康检查接口。
 - 系统配置页维护 Broker URI、MQTT 客户端 ID、用户、密码、根 Topic、选填的租户 ID 和启用状态，展示真实联通状态并提供“测试”；客户端 ID 唯一且不可编辑，密码不回传明文，编辑已有密码时显示固定掩码 `********` 且不修改会保留原值，空租户表示连接不绑定单一租户。
 - 后端启动时将 `APP_MQTT_*` 同步到默认数据库配置，门户编辑后重载运行连接；租户类型由数据库内部自动维护，不在门户展示。
-- 【系统】菜单固定展示系统配置、设备品牌、设备型号管理、设备端口管理、控制接口测试、固件升级、用户管理、邮件通知和帮助文档；帮助文档只读展示完整 MQTT 协议与接口定义。
+- 【系统】菜单固定展示系统配置、设备品牌、设备型号管理、控制接口测试、固件升级、用户管理、邮件通知和帮助文档；原设备端口管理路由统一跳转到设备型号管理，帮助文档只读展示完整 MQTT 协议与接口定义。
 - 【系统 > 控制接口测试】提供 7.10 下行控制指令的运维测试入口，支持除 `OTA_UPGRADE` 外的八种命令；DTU、配线架和端口全部读取真实数据库关系，后端再次校验归属并保留命令号与操作审计。
 
 ### 楼栋、楼层、房间与信息点
@@ -50,8 +50,8 @@
 
 ### 设备型号、端口识别与前面板
 
-- 【设备型号管理】维护型号主数据，包括唯一设备型号、设备类型、品牌、端口数量、样张和 U 高度；设备名称不属于型号属性。
-- 【设备端口管理】只选择既有设备型号，维护该型号的样张、端口数量、端口名称和端口坐标；识别后可双击图片端口或表格名称编辑并统一保存。
+- 【设备型号管理】在同一页面维护唯一设备型号、设备类型、品牌、端口数量、样张、U 高度和型号端口；设备名称不属于型号属性。新型号先进入待配置状态，识别只生成预览，确认的型号与端口一次保存后才可用于设备。
+- 端口识别继续支持上传目录样张和内置样张的 JSON 识别链路，避免代理环境重复提交 multipart；可双击图片端口或表格名称编辑、调整类型与坐标，再执行“保存并完成型号”。
 - 内置 DTU、电子配线架、交换机默认模板，默认模板不可删除。
 - 当前设备模板 `rackFrontImageUrl` 统一使用 `1000×120` 标准前面板画布；上传图片不强制原始尺寸，系统负责生成机柜使用的标准前面板。
 - 端口坐标使用 `xRatio`、`yRatio`、`widthRatio`、`heightRatio`，取值范围 `0~1`。
@@ -423,15 +423,11 @@ REST 接口：
 - `POST /api/racks/{rackId}/demo/events`
 - `GET /api/device-models/{id}/visual-editor`
 - `GET /api/device-models/supported-types`
-- `POST /api/device-models/templates`
-- `PUT /api/device-models/templates/{id}`
-- `DELETE /api/device-models/templates/{id}`
+- `GET/POST /api/device-model-management/models`
+- `PUT /api/device-model-management/models/{id}/configuration`
+- `DELETE /api/device-model-management/models/{id}`
 - `POST /api/device-models/panel-image`
 - `POST /api/device-models/{id}/ports/detect`
-- `POST /api/device-models/{id}/generate-ports`
-- `PUT /api/device-models/{id}/ports`
-- `POST /api/device-models/{id}/ports/detected`
-- `POST /api/device-models/{modelId}/apply-to-device/{deviceId}`
 - `GET/POST/PUT/DELETE /api/system/device-brands`
 - `GET/POST/PUT/DELETE /api/system/mqtt-configs`
 - `GET /api/system/mqtt-configs/defaults`
@@ -764,7 +760,7 @@ backend/src/main/resources/db/final-schema/V1__final_schema.sql
 
 1. 登录后台，按首次登录提示修改默认密码。
 2. 在楼栋工作台创建楼栋、楼层、普通房间和配线间，上传户型图并添加信息点/房间/配线间标记。
-3. 在【设备型号管理】新增设备型号，再到【设备端口管理】选择该型号、上传样张、填写端口数量，执行识别，双击端口名称（如将 AUX1 改为 24），修改/删除坐标并保存，切换型号确认名称和坐标均已持久化。
+3. 在【设备型号管理】选择品牌并新增设备型号，上传样张、填写端口数量并执行识别，双击端口名称（如将 AUX1 改为 24），调整端口类型/坐标后点击“保存并完成型号”；切换型号确认状态为已完成且名称、类型、坐标均已持久化。
 4. 先在设备管理新增交换机或为 MQTT 设备完善型号，再在机柜空 U 位选择已有设备上架；确认连续 U 位占用和端口 overlay 正确。
 5. 维护 MQTT 客户端配置和 `customer_id`，新增 DTU 并执行主动发现、查询状态、查询环境、查询跳线状态。
 6. 在【系统 > 固件升级】上传固件 ZIP，确认后端返回 HTTP/HTTPS `firmware_url`，核对 DTU ID 与 `customer_id` 和监控大屏一致，再对单台或多台 DTU 下发 `OTA_UPGRADE`，检查命令号、status 进度、response 错误码及重启后的 register 新版本。

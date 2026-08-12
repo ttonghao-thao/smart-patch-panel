@@ -83,7 +83,7 @@ public class DevicePlacementService {
         }
         try {
             Map<String, Object> model = jdbcTemplate.queryForMap(
-                "select model_code as \"modelCode\", device_category as \"deviceCategory\", u_height as \"uHeight\" from device_models where id = ?",
+                "select model_code as \"modelCode\", device_category as \"deviceCategory\", u_height as \"uHeight\" from device_models where id = ? and configuration_status = 'READY'",
                 device.getModelId()
             );
             String category = String.valueOf(model.get("deviceCategory")).toUpperCase();
@@ -96,7 +96,7 @@ public class DevicePlacementService {
             device.setProfileStatus("READY");
             normalizeManagementFields(device, category, excludedDeviceId);
         } catch (EmptyResultDataAccessException exception) {
-            throw badRequest("所选设备型号不存在，请刷新后重新选择");
+            throw badRequest("所选设备型号不存在或尚未完成端口配置，请刷新后重新选择");
         }
     }
 
