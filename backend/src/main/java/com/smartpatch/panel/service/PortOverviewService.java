@@ -76,11 +76,12 @@ public class PortOverviewService {
             order by room.floor_id, room.code, room.id
             """));
         result.put("racks", jdbcTemplate.queryForList("""
-            select distinct rack.id, rack.room_id as "roomId", rack.code, rack.name
+            select rack.id, rack.room_id as "roomId", rack.code, rack.name
             from racks rack
             join devices device on device.rack_id = rack.id
             join ports port on port.device_id = device.id
             where device.status = 'ACTIVE'
+            group by rack.id, rack.room_id, rack.code, rack.name, rack.display_order
             order by rack.room_id, rack.display_order, rack.id
             """));
         result.put("models", jdbcTemplate.queryForList("""
