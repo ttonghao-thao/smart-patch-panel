@@ -1,5 +1,6 @@
 package com.smartpatch.panel.rack;
 
+import com.smartpatch.panel.service.PortOverviewChanged;
 import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
@@ -62,6 +63,7 @@ public class PlannedLinkVerificationService {
             linkId
         );
         applicationEventPublisher.publishEvent(new PlannedLinkVerificationRequested(linkId));
+        applicationEventPublisher.publishEvent(PortOverviewChanged.link("LINK_VERIFICATION_PENDING", linkId));
     }
 
     @Transactional
@@ -140,6 +142,7 @@ public class PlannedLinkVerificationService {
         result.put("reasonCode", decision.reasonCode());
         result.put("verificationLevel", decision.level());
         rackEventPublisher.publish(rackId, "LINK_VERIFICATION_CHANGED", result);
+        applicationEventPublisher.publishEvent(PortOverviewChanged.link("LINK_VERIFICATION_CHANGED", linkId));
         return result;
     }
 
@@ -200,6 +203,7 @@ public class PlannedLinkVerificationService {
                 "reasonCode", "SNMP_POLL_FAILED",
                 "verificationLevel", "NONE"
             ));
+            applicationEventPublisher.publishEvent(PortOverviewChanged.link("LINK_VERIFICATION_CHANGED", linkId));
         }
     }
 

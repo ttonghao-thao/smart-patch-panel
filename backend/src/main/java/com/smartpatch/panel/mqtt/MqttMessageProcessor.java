@@ -6,13 +6,17 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.smartpatch.panel.phase2.AlertService;
 import com.smartpatch.panel.rack.PlannedLinkVerificationService;
 import com.smartpatch.panel.service.DeviceManagementService;
+import com.smartpatch.panel.service.PortOverviewChanged;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.dao.EmptyResultDataAccessException;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -31,6 +35,7 @@ public class MqttMessageProcessor {
     private final DeviceManagementService deviceManagementService;
     private final MqttStatusCommandTracker statusCommandTracker;
     private final PlannedLinkVerificationService plannedLinkVerificationService;
+    private final ApplicationEventPublisher applicationEventPublisher;
 
     @Transactional
     public Map<String, Object> process(String topicName, String jsonPayload) {
@@ -205,6 +210,7 @@ public class MqttMessageProcessor {
         if (discoveryRequestId != null) {
             discoveryTracker.recordResponse(discoveryRequestId, topic.customerId(), envelope.dtuId(), envelope.msgId());
         }
+        applicationEventPublisher.publishEvent(PortOverviewChanged.dtu("DTU_REGISTER", dtuId, envelope.timestamp()));
     }
 
     private void handleDtuStatus(MqttTopic topic, MqttEnvelope envelope, Long dtuId) {
@@ -274,6 +280,7 @@ public class MqttMessageProcessor {
             );
         }
         statusCommandTracker.complete(dtuId, MqttStatusCommandTracker.DTU_STATUS, null, envelope.msgId());
+        applicationEventPublisher.publishEvent(PortOverviewChanged.dtu("DTU_STATUS", dtuId, envelope.timestamp()));
     }
 
     private boolean hasDtuStatusMetric(JsonNode payload) {
@@ -301,7 +308,8 @@ public class MqttMessageProcessor {
             eventToPortStatus(requiredText(payload, "event_type")),
             nullableJumperUid(payload, "jumper_uid"),
             nullableJumperUid(payload, "previous_jumper_uid"),
-            nullableText(payload, "event_id")
+            nullableText(payload, "event_id"),
+            envelope.timestamp()
         );
         upsertNmsPortState(
             topic.customerId(),
@@ -323,13 +331,25 @@ public class MqttMessageProcessor {
             intValue(payload, "port_id"),
             "MQTT_EVENT"
         );
+        applicationEventPublisher.publishEvent(PortOverviewChanged.panel(
+            "PORT_EVENT", dtuId, panelId, List.of(intValue(payload, "port_id")), envelope.timestamp()
+        ));
     }
 
     private void handlePanelAlarm(MqttTopic topic, MqttEnvelope envelope, Long dtuId) {
         JsonNode payload = envelope.payload();
         String panelId = panelId(topic, payload);
         Integer portId = intValue(payload, "port_id");
-        upsertPortState(dtuId, panelId, portId, "ILLEGAL", nullableJumperUid(payload, "actual_jumper_uid"), null, envelope.msgId());
+        upsertPortState(
+            dtuId,
+            panelId,
+            portId,
+            "ILLEGAL",
+            nullableJumperUid(payload, "actual_jumper_uid"),
+            null,
+            envelope.msgId(),
+            envelope.timestamp()
+        );
         upsertNmsPortState(
             topic.customerId(),
             dtuId,
@@ -354,6 +374,9 @@ public class MqttMessageProcessor {
             nullableText(payload, "description")
         );
         plannedLinkVerificationService.verifyForPanelPort(dtuId, panelId, portId, "MQTT_ALARM");
+        applicationEventPublisher.publishEvent(PortOverviewChanged.panel(
+            "PORT_ALARM", dtuId, panelId, List.of(portId), envelope.timestamp()
+        ));
     }
 
     private void handlePanelStatus(MqttTopic topic, MqttEnvelope envelope, Long dtuId) {
@@ -369,13 +392,15 @@ public class MqttMessageProcessor {
         Long nmsPanelId = upsertNmsPanel(topic.customerId(), dtuId, panelDeviceId, panelId, panelUid, address, position, online, lastPollTime);
         deviceManagementService.inheritPanelModel(dtuId, panelDeviceId);
         upsertRs485Node(topic.customerId(), dtuId, nmsPanelId, panelId, panelUid, address, position, online, lastPollTime);
+        List<Integer> changedPortIds = new ArrayList<>();
         JsonNode ports = payload.get("ports");
         if (ports != null && ports.isArray()) {
             for (JsonNode port : ports) {
                 Integer portId = intValue(port, "port_id");
+                changedPortIds.add(portId);
                 String status = requiredText(port, "status");
                 String jumperUid = nullableJumperUid(port, "jumper_uid");
-                upsertPortState(dtuId, panelId, portId, status, jumperUid, null, null);
+                upsertPortState(dtuId, panelId, portId, status, jumperUid, null, null, envelope.timestamp());
                 upsertNmsPortState(
                     topic.customerId(),
                     dtuId,
@@ -394,6 +419,9 @@ public class MqttMessageProcessor {
             }
         }
         statusCommandTracker.complete(dtuId, MqttStatusCommandTracker.PANEL_STATUS, panelId, envelope.msgId());
+        applicationEventPublisher.publishEvent(PortOverviewChanged.panel(
+            "PANEL_STATUS", dtuId, panelId, changedPortIds, envelope.timestamp()
+        ));
     }
 
     private void handleJumperStatus(MqttTopic topic, MqttEnvelope envelope, Long dtuId) {
@@ -409,17 +437,22 @@ public class MqttMessageProcessor {
             Long nmsPanelId = upsertNmsPanel(topic.customerId(), dtuId, panelDeviceId, panelId, panelUid, null, intValue(panel, "position"), true, null);
             deviceManagementService.inheritPanelModel(dtuId, panelDeviceId);
             upsertRs485Node(topic.customerId(), dtuId, nmsPanelId, panelId, panelUid, null, intValue(panel, "position"), true, null);
+            List<Integer> changedPortIds = new ArrayList<>();
             JsonNode ports = panel.get("ports");
             if (ports != null && ports.isArray()) {
                 for (JsonNode port : ports) {
                     Integer portId = intValue(port, "port_id");
+                    changedPortIds.add(portId);
                     String status = requiredText(port, "status");
                     String jumperUid = nullableJumperUid(port, "jumper_uid");
-                    upsertPortState(dtuId, panelId, portId, status, jumperUid, null, null);
+                    upsertPortState(dtuId, panelId, portId, status, jumperUid, null, null, envelope.timestamp());
                     upsertNmsPortState(topic.customerId(), dtuId, panelId, portId, jumperUid, status, "NORMAL", null, false, "JUMPER_STATUS", null, envelope.timestamp());
                     plannedLinkVerificationService.verifyForPanelPort(dtuId, panelId, portId, "JUMPER_STATUS");
                 }
             }
+            applicationEventPublisher.publishEvent(PortOverviewChanged.panel(
+                "JUMPER_STATUS", dtuId, panelId, changedPortIds, envelope.timestamp()
+            ));
         }
         statusCommandTracker.complete(dtuId, MqttStatusCommandTracker.JUMPER_STATUS, null, envelope.msgId());
     }
@@ -557,18 +590,31 @@ public class MqttMessageProcessor {
         );
     }
 
-    private void upsertPortState(Long dtuId, String panelId, Integer portId, String status, String jumperUid, String previousJumperUid, String eventId) {
+    private void upsertPortState(
+        Long dtuId,
+        String panelId,
+        Integer portId,
+        String status,
+        String jumperUid,
+        String previousJumperUid,
+        String eventId,
+        Long payloadTimestamp
+    ) {
         jdbcTemplate.update(
             """
-            insert into dtu_port_states(dtu_id, panel_id, port_id, status, jumper_uid, previous_jumper_uid, last_event_id, last_seen_at, updated_at)
-            values (?, ?, ?, ?, ?, ?, ?, now(), now())
+            insert into dtu_port_states(dtu_id, panel_id, port_id, status, jumper_uid, previous_jumper_uid, last_event_id, last_payload_timestamp, last_seen_at, updated_at)
+            values (?, ?, ?, ?, ?, ?, ?, ?, now(), now())
             on conflict (dtu_id, panel_id, port_id) do update set
                 status = excluded.status,
                 jumper_uid = excluded.jumper_uid,
                 previous_jumper_uid = excluded.previous_jumper_uid,
                 last_event_id = coalesce(excluded.last_event_id, dtu_port_states.last_event_id),
+                last_payload_timestamp = coalesce(excluded.last_payload_timestamp, dtu_port_states.last_payload_timestamp),
                 last_seen_at = now(),
                 updated_at = now()
+            where dtu_port_states.last_payload_timestamp is null
+               or excluded.last_payload_timestamp is null
+               or excluded.last_payload_timestamp >= dtu_port_states.last_payload_timestamp
             """,
             dtuId,
             panelId,
@@ -576,7 +622,8 @@ public class MqttMessageProcessor {
             status,
             jumperUid,
             previousJumperUid,
-            eventId
+            eventId,
+            payloadTimestamp
         );
     }
 

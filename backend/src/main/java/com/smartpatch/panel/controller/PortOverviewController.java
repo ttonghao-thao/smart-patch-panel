@@ -44,6 +44,28 @@ public class PortOverviewController {
         ));
     }
 
+    @GetMapping("/devices")
+    public Map<String, Object> devices(
+        @RequestParam(required = false) Long buildingId,
+        @RequestParam(required = false) Long floorId,
+        @RequestParam(required = false) Long roomId,
+        @RequestParam(required = false) Long rackId,
+        @RequestParam(required = false) String deviceType,
+        @RequestParam(required = false) Long modelId,
+        @RequestParam(required = false) String state,
+        @RequestParam(required = false) String keyword,
+        @RequestParam(defaultValue = "false") boolean abnormalOnly
+    ) {
+        return service.navigation(new OverviewFilter(
+            buildingId, floorId, roomId, rackId, deviceType, modelId, state, keyword, abnormalOnly, null
+        ));
+    }
+
+    @GetMapping("/devices/{deviceId}")
+    public Map<String, Object> device(@PathVariable Long deviceId) {
+        return service.device(deviceId);
+    }
+
     @GetMapping("/ports/{portId}")
     public Map<String, Object> detail(@PathVariable Long portId) {
         return service.detail(portId);

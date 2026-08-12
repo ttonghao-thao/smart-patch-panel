@@ -38,4 +38,14 @@ class PortOverviewControllerTest {
         assertThat(result.get("commandId")).isEqualTo(9L);
         verify(service).setLed(11L, "BLINK_BLUE", principal);
     }
+
+    @Test
+    void deviceSnapshotDelegatesConcreteDeviceIdentity() {
+        when(service.device(21L)).thenReturn(Map.of("device", Map.of("deviceDbId", 21L)));
+
+        Map<String, Object> result = controller.device(21L);
+
+        assertThat(result.get("device")).isEqualTo(Map.of("deviceDbId", 21L));
+        verify(service).device(21L);
+    }
 }

@@ -58,6 +58,39 @@ class PortOverviewServiceTest {
     }
 
     @Test
+    void navigationOmitsHeavyPortArraysAndDeviceSnapshotFiltersByConcreteDevice() {
+        Map<String, Object> row = new java.util.LinkedHashMap<>();
+        row.put("id", 101L);
+        row.put("businessPortId", 1);
+        row.put("portName", "P1");
+        row.put("deviceDbId", 9L);
+        row.put("deviceId", "PANEL_01");
+        row.put("deviceType", "ELECTRONIC_PATCH_PANEL");
+        row.put("panelOnline", true);
+        row.put("dtuOnlineStatus", "ONLINE");
+        row.put("mqttStatus", "DISCONNECTED");
+        row.put("rowNo", 1);
+        row.put("colNo", 1);
+        when(jdbcTemplate.queryForList(anyString(), any(Object[].class))).thenReturn(java.util.List.of(row));
+
+        Map<String, Object> navigation = service.navigation(new PortOverviewService.OverviewFilter());
+        Map<String, Object> snapshot = service.device(9L);
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> navigationDevice = ((java.util.List<Map<String, Object>>) navigation.get("devices")).get(0);
+        assertThat(navigationDevice).containsEntry("deviceDbId", 9L).doesNotContainKey("ports");
+        @SuppressWarnings("unchecked")
+        Map<String, Object> device = (Map<String, Object>) snapshot.get("device");
+        assertThat((java.util.List<?>) device.get("ports")).hasSize(1);
+
+        ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<Object[]> args = ArgumentCaptor.forClass(Object[].class);
+        verify(jdbcTemplate, times(2)).queryForList(sql.capture(), args.capture());
+        assertThat(sql.getAllValues().get(1)).contains("and device.id = ?");
+        assertThat(args.getAllValues().get(1)).containsExactly(9L);
+    }
+
+    @Test
     void ledUsesConcreteOnlinePanelAndAuthenticatedOperator() {
         when(jdbcTemplate.queryForMap(anyString(), eq(19L))).thenReturn(Map.of(
             "portId", 19L,
