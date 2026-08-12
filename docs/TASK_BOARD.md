@@ -2,6 +2,7 @@
 
 ## Done
 
+- 2026-08-12: 修复【端口管理】无操作进入即 500：机柜筛选 SQL 原使用 `SELECT DISTINCT`，却按未出现在选择列中的 `rack.display_order` 排序，被 PostgreSQL 拒绝；改为按机柜字段和显示顺序分组后排序，保持机柜去重及既有顺序，并新增 SQL 结构回归测试。
 - 2026-08-12: 【规划链路联合核验】修正“两条规划显示错误 4”和错误实际链路模型：确认系统只允许交换机端口到配线架端口跳线，删除由两个配线架 RFID 端口拼接 `actual_port_links` 的运行路径。新增 `planned_link_verifications`，规划创建/移动先进入 `PENDING` 并在提交后异步采集规划交换机端口 SNMP；7.5/7.6/7.7/7.8 MQTT 上行和周期 SNMP 刷新联合核验。`CORRECT` 仅由新鲜 RFID `CONNECTED+UID` 与新鲜 SNMP `operStatus=UP` 产生；明确断开/非法或 `adminStatus=DOWN` 判错，证据缺失、过期、未绑定及 `operStatus=DOWN` 判未知。机柜按链路统计核验状态，端口和信息点页面移除“实际链路”语义并披露交换机无 UID 导致的交叉跳线识别限制。新增最终结构 V5、ADR-016、功能/变更/回归记录；后端 316 项、前端 105 项测试及前端生产构建通过。
 
 - 2026-08-12: 【端口管理】按确认方案把 `/ports` 通用 CRUD 替换为具体设备实例前面板总览：按楼栋/楼层/配线间/机柜和设备类型/型号筛选，分别展示配线架端口的信息点与规划交换机端口、交换机端口的规划配线架端口。具体端口与关系只读，旧 `/api/ports` 写入口关闭；配线架 LED 作为唯一受控操作保留，校验真实 DTU/Panel/端口、在线状态、租户、角色和协议模式，记录真实操作人并通过 7.11 response 展示最终结果。原 ADR-015 的规划/实际四态聚合已由同日 ADR-016 的 `IDLE/PENDING/CORRECT/ERROR/UNKNOWN` 联合核验模型替代。
@@ -106,6 +107,7 @@
 
 ## Verified
 
+- 端口管理初始化 SQL 修复：`mvn -Dtest=PortOverviewServiceTest,PortOverviewControllerTest test`（7 项通过）；`mvn test`（315 项通过，0 失败）；`git diff --check` 通过。当前未连接附件报错所在部署数据库，修复后的 `/api/port-overview/options` 需重新构建部署 Backend 后进行一次真实 PostgreSQL 页面验收。
 - 端口实例前面板总览与 LED 闭环：`mvn test -q`（312 项通过，覆盖状态聚合、真实配线架端口/在线校验、协议 LED 模式、真实 Principal、接口角色及旧端口写入口关闭）；`npm test -- --run`（14 个测试文件、105 项通过，覆盖独立路由、筛选边界、无模板筛选、只读与 LED 入口）；`vue-tsc --noEmit` 和 `npm run build` 通过，保留既有 Rollup PURE 注释和大包体积警告；`git diff --check` 及协议源文件与前端帮助副本一致性检查通过。未运行真实 PostgreSQL 查询、Backend/Frontend 服务和浏览器视觉验收，也未连接真实 SNMP、MQTT Broker 或 DTU 验证 7.11 response；这些项目按 `docs/regression/port-management.md` 在部署环境验收。
 - 机柜链路交互与信息点静态实际拓扑：`mvn test`（303 项通过，覆盖 MANUAL 可空信息点与保留信息点的端点移动、STATIC 必填/只读、信息点静态实际匹配及既有 18 列导入）；`npm test -- --run`（13 个测试文件、101 项通过，其中机柜 25 项、楼栋 8 项）；`vue-tsc --noEmit`、`npm run build`、`git diff --check` 通过，保留现有 Rollup PURE 注释和大包体积警告。本地 Backend/Frontend 未运行，未执行真实 PostgreSQL Flyway、登录权限、浏览器拖动及 MQTT 实际链路现场验收；macOS 无 `pwsh`，仓库治理脚本待 GitHub CI 执行。
 - 设备管理 DTU/配线架关系与组级型号：`mvn test -q`（290 项通过，覆盖最终 Schema V2、DTU 活动配线架批量型号更新、MQTT 同步构造与既有设备回归）；`npm test -- --run`（13 个测试文件、99 项通过，覆盖关系读模型、双视图和组级型号入口）；`npm run build` 通过，保留现有 Rollup PURE 注释和大包体积警告；`git diff --check` 通过。当前未运行本地服务，真实 MQTT REGISTER 与浏览器联调待部署环境验收；macOS 未安装 `pwsh/powershell.exe`，仓库治理脚本待 CI 执行。

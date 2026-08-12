@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -29,6 +30,22 @@ class PortOverviewServiceTest {
     private final PortOverviewService service = new PortOverviewService(
         jdbcTemplate, objectMapper, commandDispatchService, controlInterfaceTestService, auditService
     );
+
+    @Test
+    void rackOptionsUsePostgresqlCompatibleGroupingForDisplayOrder() {
+        service.options();
+
+        ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
+        verify(jdbcTemplate, times(5)).queryForList(sql.capture());
+        String rackOptionsSql = sql.getAllValues().stream()
+            .filter(value -> value.contains("from racks rack") && value.contains("rack.display_order"))
+            .findFirst()
+            .orElseThrow();
+        assertThat(rackOptionsSql)
+            .contains("group by rack.id, rack.room_id, rack.code, rack.name, rack.display_order")
+            .contains("order by rack.room_id, rack.display_order, rack.id")
+            .doesNotContain("select distinct rack.id");
+    }
 
     @Test
     void aggregateUsesPlannedLinkVerificationWithoutInventingActualPeers() {

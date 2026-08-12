@@ -6,6 +6,7 @@
 
 ## 索引
 
+- [2026-08-12 端口管理初始化 SQL 修复](2026-08-12-port-overview-options-sql-fix.md)
 - [2026-08-12 机柜链路交互与信息点静态实际拓扑](2026-08-12-rack-link-interaction-and-info-topology.md)
 - [2026-08-11 创建规划弹窗按确认样张重构](2026-08-11-rack-planning-dialog-design.md)
 - [2026-08-11 机柜上架设备三级筛选](2026-08-11-rack-device-selection-cascade.md)
