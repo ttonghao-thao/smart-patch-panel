@@ -25,9 +25,15 @@ describe('port overview', () => {
     expect(pageSource).toContain('数据只读 · LED 定位受控');
     expect(pageSource).toContain("http.get('/port-overview/devices'");
     expect(pageSource).toContain('设备导航');
-    expect(pageSource).toContain('实时连接正常');
+    expect(pageSource).not.toContain('实时连接正常');
+    expect(pageSource).not.toContain('最近变化：');
+    expect(pageSource).not.toContain('刚刚更新');
+    expect(pageSource).not.toContain('实时事件仅触发重新读取');
+    expect(pageSource).toContain('.port-card>span,.port-card__title>span');
+    expect(pageSource).toContain('.detail-title>div>span');
+    expect(pageSource).not.toContain('.port-card span{');
+    expect(pageSource).not.toContain('.detail-title span{');
     expect(pageSource).toContain('portOverviewEventUrl()');
-    expect(pageSource).toContain('状态来自当前数据库快照，实时事件仅触发重新读取');
     expect(pageSource).toContain('/port-overview/ports/${selectedPort.value.id}/led');
     expect(pageSource).not.toContain('新增端口');
     expect(pageSource).not.toContain('删除端口');
