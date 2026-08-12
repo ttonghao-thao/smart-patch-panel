@@ -14,7 +14,7 @@ import routerSource from '../router/index.ts?raw';
 import apiErrorSource from './apiError.ts?raw';
 
 describe('current system management requirements', () => {
-  it('places the model, port and MQTT pages under 系统', () => {
+  it('merges model and port configuration under the single system model entry', () => {
     const automationMenu = adminLayoutSource.slice(
       adminLayoutSource.indexOf("title: '自动化'"),
       adminLayoutSource.indexOf("title: '服务闭环'")
@@ -22,7 +22,7 @@ describe('current system management requirements', () => {
     const systemMenu = adminLayoutSource.slice(adminLayoutSource.indexOf("title: '系统'"));
     expect(systemMenu).toContain("path: '/system/device-brands', label: '设备品牌'");
     expect(systemMenu).toContain("path: '/system/device-info', label: '设备型号管理'");
-    expect(systemMenu).toContain("path: '/system/device-ports', label: '设备端口管理'");
+    expect(systemMenu).not.toContain("label: '设备端口管理'");
     expect(systemMenu).toContain("path: '/system/config', label: '系统配置'");
     expect(systemMenu).toContain("path: '/system/control-interface-test'");
     expect(systemMenu).toContain("label: '控制接口测试'");
@@ -33,11 +33,13 @@ describe('current system management requirements', () => {
     expect(systemMenu).not.toContain("label: 'DTU 管理'");
     expect(systemMenu).not.toContain("label: '通知事件'");
     expect(automationMenu).not.toContain('device-templates');
-    expect(routerSource).toContain("path: 'system/device-ports', component: DeviceTemplatePage");
+    expect(routerSource).toContain("path: 'system/device-info', component: DeviceTemplatePage");
+    expect(routerSource).toContain("path: 'system/device-ports', redirect: '/system/device-info'");
     expect(routerSource).toContain("path: 'system/control-interface-test'");
     expect(routerSource).toContain("meta: { title: '控制接口测试', roles: ['SUPER_ADMIN', 'ADMIN', 'OPERATOR'] }");
     expect(routerSource).toContain('allowedRoles.includes(currentRole)');
-    expect(routerSource).toContain("path: 'phase2/device-templates', redirect: '/system/device-ports'");
+    expect(routerSource).toContain("path: 'phase2/device-templates', redirect: '/system/device-info'");
+    expect(routerSource).toContain("path: 'phase2/device-models', redirect: '/system/device-info'");
   });
 
   it('tests all 7.10 commands except OTA with real DTU topology and protected dispatch', () => {
@@ -66,10 +68,14 @@ describe('current system management requirements', () => {
     expect(modelConfigSource).toContain("prop: 'u_height', label: '设备高度（U）'");
   });
 
-  it('supports upper device selection and lower editable port recognition', () => {
-    expect(devicePortSource).toContain('<h2>设备列表</h2>');
+  it('supports one model workbench with protected port recognition and atomic completion', () => {
+    expect(devicePortSource).toContain('<h2>设备型号列表</h2>');
     expect(devicePortSource).toContain('<h2>端口识别</h2>');
-    expect(devicePortSource).toContain('placeholder="请选择设备型号"');
+    expect(devicePortSource).toContain("http.get('/device-model-management/models')");
+    expect(devicePortSource).toContain("http.post('/device-model-management/models', createForm)");
+    expect(devicePortSource).toContain('/device-model-management/models/${form.id}/configuration');
+    expect(devicePortSource).toContain('expectedVersion: Number(form.version || 0)');
+    expect(devicePortSource).toContain('保存并完成型号');
     expect(devicePortSource).not.toContain('设备名称');
     expect(devicePortSource).toContain('上传样张');
     expect(devicePortSource).toContain('params: { save: false }');
@@ -82,6 +88,8 @@ describe('current system management requirements', () => {
     expect(devicePortSource).toContain('@image-click="moveSelectedPort"');
     expect(devicePortSource).toContain('@click.stop="removeTemplatePort(row)"');
     expect(devicePortSource).toContain('@click="savePorts"');
+    expect(devicePortSource).toContain('@click="addTemplatePort"');
+    expect(devicePortSource).toContain('v-model="row.port_type"');
     expect(devicePortImageSource).toContain("portDblclick:");
     expect(devicePortSource).toContain('@port-dblclick=');
     expect(devicePortSource).toContain('@dblclick.stop="beginPortNameEdit(row)"');

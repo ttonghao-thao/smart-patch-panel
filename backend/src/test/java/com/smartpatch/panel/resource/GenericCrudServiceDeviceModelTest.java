@@ -24,63 +24,39 @@ import org.springframework.web.server.ResponseStatusException;
 class GenericCrudServiceDeviceModelTest {
 
     @Test
-    void createRequestsOnlyTheIdGeneratedColumn() throws Exception {
-        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
-        Connection connection = mock(Connection.class);
-        PreparedStatement statement = mock(PreparedStatement.class);
-        when(connection.prepareStatement(anyString(), aryEq(new String[] {"id"}))).thenReturn(statement);
-        when(jdbcTemplate.update(any(PreparedStatementCreator.class), any(KeyHolder.class))).thenAnswer(invocation -> {
-            PreparedStatementCreator creator = invocation.getArgument(0);
-            creator.createPreparedStatement(connection);
-            KeyHolder keyHolder = invocation.getArgument(1);
-            keyHolder.getKeyList().add(Map.of("id", 4L));
-            return 1;
-        });
-        when(jdbcTemplate.queryForMap("select * from device_models where id = ?", 4L)).thenReturn(Map.of(
-            "id", 4L,
-            "model_code", "WL-12233"
-        ));
-        GenericCrudService service = new GenericCrudService(jdbcTemplate, new ResourceRegistry());
-
-        Map<String, Object> created = service.create("device-models", Map.of(
-            "brand_id", 2L,
-            "model_code", "wl-12233",
-            "device_category", "SWITCH"
-        ));
-
-        assertEquals(4L, created.get("id"));
-        verify(connection).prepareStatement(contains("insert into device_models"), aryEq(new String[] {"id"}));
-    }
-
-    @Test
-    void deleteRejectsSystemDefaultDeviceModel() {
+    void createRejectsDeviceModelGenericMutation() {
         JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
         GenericCrudService service = new GenericCrudService(jdbcTemplate, new ResourceRegistry());
-        when(jdbcTemplate.queryForObject(
-            "select count(*) from device_models where id = ? and system_default = true",
-            Long.class,
-            9L
-        )).thenReturn(1L);
 
-        ResponseStatusException exception = assertThrows(ResponseStatusException.class, () -> service.delete("device-models", 9L));
+        ResponseStatusException exception = assertThrows(ResponseStatusException.class, () -> service.create(
+            "device-models", Map.of("brand_id", 2L, "model_code", "wl-12233", "device_category", "SWITCH")));
 
         assertEquals(HttpStatus.BAD_REQUEST, exception.getStatusCode());
+        assertEquals("请通过设备型号管理完成型号与端口配置", exception.getReason());
     }
 
     @Test
-    void deleteAllowsCustomDeviceModel() {
+    void updateRejectsDeviceModelGenericMutation() {
         JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
         GenericCrudService service = new GenericCrudService(jdbcTemplate, new ResourceRegistry());
-        when(jdbcTemplate.queryForObject(
-            "select count(*) from device_models where id = ? and system_default = true",
-            Long.class,
-            9L
-        )).thenReturn(0L);
-        when(jdbcTemplate.update("delete from device_models where id = ?", 9L)).thenReturn(1);
 
-        service.delete("device-models", 9L);
+        ResponseStatusException exception = assertThrows(ResponseStatusException.class,
+            () -> service.update("device-models", 9L, Map.of("model_code", "SW-2")));
 
-        verify(jdbcTemplate).update("delete from device_models where id = ?", 9L);
+        assertEquals(HttpStatus.BAD_REQUEST, exception.getStatusCode());
+        assertEquals("请通过设备型号管理完成型号与端口配置", exception.getReason());
+    }
+
+    @Test
+    void deleteRejectsDeviceModelGenericMutation() {
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+        GenericCrudService service = new GenericCrudService(jdbcTemplate, new ResourceRegistry());
+
+        ResponseStatusException exception = assertThrows(ResponseStatusException.class,
+            () -> service.delete("device-models", 9L));
+
+        assertEquals(HttpStatus.BAD_REQUEST, exception.getStatusCode());
+        assertEquals("请通过设备型号管理完成型号与端口配置", exception.getReason());
     }
 
     @Test

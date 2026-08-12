@@ -83,7 +83,10 @@ public class DeviceTemplateActionController {
     public Map<String, Object> visualEditor(@PathVariable Long id) {
         Map<String, Object> model = withImageAliases(jdbcTemplate.queryForMap(
             """
-                select dm.*, db.name as vendor
+                select dm.*, db.code as brand_code, db.name as brand_name, db.name as vendor,
+                       (select count(*) from device_model_ports model_port
+                        where model_port.model_id = dm.id and model_port.visual_role = 'PORT') as actual_port_count,
+                       (select count(*) from devices device where device.model_id = dm.id) as device_count
                 from device_models dm
                 left join device_brands db on db.id = dm.brand_id
                 where dm.id = ?

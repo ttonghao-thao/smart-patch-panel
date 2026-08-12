@@ -232,10 +232,10 @@ public class DeviceManagementService {
         List<Map<String, Object>> rows = jdbcTemplate.queryForList("""
             select id as \"id\", model_code as \"modelCode\", device_category as \"deviceCategory\",
                    u_height as \"uHeight\", port_count as \"portCount\"
-            from device_models where id = ?
+            from device_models where id = ? and configuration_status = 'READY'
             """, modelId);
         if (rows.isEmpty()) {
-            throw badRequest("所选设备型号不存在，请刷新后重试");
+            throw badRequest("所选设备型号不存在或尚未完成端口配置，请刷新后重试");
         }
         return rows.get(0);
     }

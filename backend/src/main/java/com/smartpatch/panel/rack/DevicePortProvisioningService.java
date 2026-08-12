@@ -7,6 +7,7 @@ import java.util.Locale;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 @Service
 @RequiredArgsConstructor
@@ -31,6 +32,7 @@ public class DevicePortProvisioningService {
         }
     }
 
+    @Transactional
     public void provisionMissingPorts(Device device) {
         if (device.getId() == null || device.getModelId() == null) {
             return;
@@ -73,11 +75,26 @@ public class DevicePortProvisioningService {
             ),
             device.getId()
         ));
+        List<PortAssignment> assignments = new ArrayList<>();
         for (TemplatePort template : templates) {
             ExistingPort matched = removeMatch(existing, template);
             if (matched == null) {
                 matched = removeFirstUnlinked(existing);
             }
+            assignments.add(new PortAssignment(template, matched));
+        }
+
+        // Temporarily remove changing rows from the per-device business-port unique key.
+        // This keeps the physical port row ID stable even when two model ports exchange order.
+        for (PortAssignment assignment : assignments) {
+            ExistingPort matched = assignment.existing();
+            if (matched != null && matched.portId() != assignment.template().order()) {
+                jdbcTemplate.update("update ports set device_id = null where id = ?", matched.id());
+            }
+        }
+        for (PortAssignment assignment : assignments) {
+            TemplatePort template = assignment.template();
+            ExistingPort matched = assignment.existing();
             if (matched == null) {
                 jdbcTemplate.update(
                     "insert into ports(device_id, model_port_id, port_id, port_name, port_type, status) values (?, ?, ?, ?, ?, 'FREE')",
@@ -89,7 +106,8 @@ public class DevicePortProvisioningService {
                 );
             } else {
                 jdbcTemplate.update(
-                    "update ports set model_port_id = ?, port_id = ?, port_name = ?, port_type = ?, updated_at = now() where id = ?",
+                    "update ports set device_id = ?, model_port_id = ?, port_id = ?, port_name = ?, port_type = ?, updated_at = now() where id = ?",
+                    device.getId(),
                     template.id(),
                     template.order(),
                     template.name(),
@@ -127,5 +145,8 @@ public class DevicePortProvisioningService {
     }
 
     private record ExistingPort(Long id, int portId, String name, Long modelPortId) {
+    }
+
+    private record PortAssignment(TemplatePort template, ExistingPort existing) {
     }
 }

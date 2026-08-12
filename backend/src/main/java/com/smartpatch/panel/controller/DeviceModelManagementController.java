@@ -1,0 +1,53 @@
+package com.smartpatch.panel.controller;
+
+import com.smartpatch.panel.service.DeviceModelManagementService;
+import java.util.Map;
+import lombok.RequiredArgsConstructor;
+import org.springframework.cache.annotation.CacheEvict;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+@RestController
+@RequestMapping("/api/device-model-management")
+@RequiredArgsConstructor
+@PreAuthorize("isAuthenticated()")
+public class DeviceModelManagementController {
+
+    private final DeviceModelManagementService service;
+
+    @GetMapping("/models")
+    public Map<String, Object> catalog() {
+        return service.catalog();
+    }
+
+    @PostMapping("/models")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
+    @CacheEvict(value = "dashboard", allEntries = true)
+    public Map<String, Object> createDraft(@RequestBody Map<String, Object> payload) {
+        return service.createDraft(payload);
+    }
+
+    @PutMapping("/models/{id}/configuration")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
+    @CacheEvict(value = "dashboard", allEntries = true)
+    public Map<String, Object> saveConfiguration(
+        @PathVariable Long id,
+        @RequestBody Map<String, Object> payload
+    ) {
+        return service.saveConfiguration(id, payload);
+    }
+
+    @DeleteMapping("/models/{id}")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
+    @CacheEvict(value = "dashboard", allEntries = true)
+    public Map<String, Object> delete(@PathVariable Long id) {
+        return service.delete(id);
+    }
+}

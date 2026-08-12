@@ -1,0 +1,162 @@
+package com.smartpatch.panel.service;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.contains;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.smartpatch.panel.rack.DevicePortProvisioningService;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.web.server.ResponseStatusException;
+
+class DeviceModelManagementServiceTest {
+
+    @Test
+    void createsDraftModelBeforePortRecognition() {
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+        DevicePortProvisioningService provisioningService = mock(DevicePortProvisioningService.class);
+        DeviceModelManagementService service = new DeviceModelManagementService(jdbcTemplate, provisioningService);
+        when(jdbcTemplate.queryForObject("select count(*) from device_brands where id = ?", Long.class, 3L)).thenReturn(1L);
+        when(jdbcTemplate.queryForObject(
+            "select count(*) from device_models where lower(model_code) = lower(?)", Long.class, "SW-48"))
+            .thenReturn(0L);
+        when(jdbcTemplate.queryForObject(contains("insert into device_models"), eq(Long.class),
+            eq(3L), eq("SW-48"), eq("SWITCH"), eq(48), eq(1), eq("SWITCH_24_4"), eq("")))
+            .thenReturn(7L);
+        when(jdbcTemplate.queryForList(contains("where model.id = ?"), eq(7L)))
+            .thenReturn(List.of(Map.of("id", 7L, "configuration_status", "DRAFT", "version", 0)));
+
+        Map<String, Object> created = service.createDraft(Map.of(
+            "brand_id", 3L,
+            "model_code", "sw-48",
+            "device_category", "SWITCH",
+            "port_count", 48,
+            "u_height", 1
+        ));
+
+        assertThat(created).containsEntry("id", 7L).containsEntry("configuration_status", "DRAFT");
+        verify(provisioningService, never()).provisionPortsForModel(7L);
+    }
+
+    @Test
+    void completionRejectsRecognitionCountMismatchWithoutWritingPorts() {
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+        DevicePortProvisioningService provisioningService = mock(DevicePortProvisioningService.class);
+        DeviceModelManagementService service = new DeviceModelManagementService(jdbcTemplate, provisioningService);
+        when(jdbcTemplate.queryForList("select * from device_models where id = ? for update", 7L))
+            .thenReturn(List.of(Map.of("id", 7L, "version", 2, "device_category", "SWITCH", "u_height", 1)));
+        when(jdbcTemplate.queryForObject("select count(*) from device_brands where id = ?", Long.class, 3L)).thenReturn(1L);
+        when(jdbcTemplate.queryForObject(
+            "select count(*) from device_models where lower(model_code) = lower(?) and id <> ?",
+            Long.class, "SW-48", 7L)).thenReturn(0L);
+        when(jdbcTemplate.queryForObject("select count(*) from devices where model_id = ?", Long.class, 7L)).thenReturn(0L);
+
+        Map<String, Object> payload = Map.of(
+            "expectedVersion", 2,
+            "brand_id", 3L,
+            "model_code", "SW-48",
+            "device_category", "SWITCH",
+            "panel_image_url", "/uploads/device-panels/sw-48.png",
+            "port_count", 2,
+            "u_height", 1,
+            "ports", List.of(port(11L, "GE1", 1))
+        );
+
+        assertThatThrownBy(() -> service.saveConfiguration(7L, payload))
+            .isInstanceOfSatisfying(ResponseStatusException.class, exception -> {
+                assertThat(exception.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+                assertThat(exception.getReason()).contains("端口数量");
+            });
+        verify(provisioningService, never()).provisionPortsForModel(7L);
+    }
+
+    @Test
+    void completionPreservesModelPortIdentityAndProvisionsInstances() {
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+        DevicePortProvisioningService provisioningService = mock(DevicePortProvisioningService.class);
+        DeviceModelManagementService service = new DeviceModelManagementService(jdbcTemplate, provisioningService);
+        when(jdbcTemplate.queryForList("select * from device_models where id = ? for update", 7L))
+            .thenReturn(List.of(Map.of("id", 7L, "version", 2, "device_category", "SWITCH", "u_height", 1)));
+        when(jdbcTemplate.queryForObject("select count(*) from device_brands where id = ?", Long.class, 3L)).thenReturn(1L);
+        when(jdbcTemplate.queryForObject(
+            "select count(*) from device_models where lower(model_code) = lower(?) and id <> ?",
+            Long.class, "SW-48", 7L)).thenReturn(0L);
+        when(jdbcTemplate.queryForObject("select count(*) from devices where model_id = ?", Long.class, 7L)).thenReturn(0L);
+        when(jdbcTemplate.queryForList(
+            "select id from device_model_ports where model_id = ? and visual_role = 'PORT'", Long.class, 7L))
+            .thenReturn(List.of(11L));
+        when(jdbcTemplate.update(contains("update device_models"),
+            eq(3L), eq("SW-48"), eq("SWITCH"), eq("/uploads/device-panels/sw-48.png"),
+            eq(1), eq(1), eq("SWITCH_24_4"), eq(1000), eq(120), eq(""), eq(7L), eq(2)))
+            .thenReturn(1);
+        when(jdbcTemplate.queryForList(contains("where model.id = ?"), eq(7L)))
+            .thenReturn(List.of(Map.of("id", 7L, "configuration_status", "READY", "version", 3)));
+
+        Map<String, Object> saved = service.saveConfiguration(7L, Map.of(
+            "expectedVersion", 2,
+            "brand_id", 3L,
+            "model_code", "SW-48",
+            "device_category", "SWITCH",
+            "panel_image_url", "/uploads/device-panels/sw-48.png",
+            "port_count", 1,
+            "u_height", 1,
+            "standard_width", 1000,
+            "standard_height", 120,
+            "ports", List.of(port(11L, "GE1", 1))
+        ));
+
+        assertThat(saved).containsEntry("configuration_status", "READY").containsEntry("version", 3);
+        verify(jdbcTemplate).update(contains("where id = ? and model_id = ?"),
+            eq("GE1"), eq("RJ45"), eq(1), eq(1), eq(1),
+            org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+            org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+            eq(1000), eq(120),
+            org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+            org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+            org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+            org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+            eq(null), eq(null), eq(null), eq(11L), eq(7L));
+        verify(provisioningService).provisionPortsForModel(7L);
+    }
+
+    @Test
+    void deleteRejectsModelUsedByDeviceInstances() {
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+        DevicePortProvisioningService provisioningService = mock(DevicePortProvisioningService.class);
+        DeviceModelManagementService service = new DeviceModelManagementService(jdbcTemplate, provisioningService);
+        when(jdbcTemplate.queryForList("select * from device_models where id = ? for update", 7L))
+            .thenReturn(List.of(Map.of("id", 7L, "system_default", false)));
+        when(jdbcTemplate.queryForObject("select count(*) from devices where model_id = ?", Long.class, 7L)).thenReturn(2L);
+
+        assertThatThrownBy(() -> service.delete(7L))
+            .isInstanceOfSatisfying(ResponseStatusException.class, exception -> {
+                assertThat(exception.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+                assertThat(exception.getReason()).contains("设备实例使用");
+            });
+    }
+
+    private Map<String, Object> port(Long id, String name, int order) {
+        return Map.ofEntries(
+            Map.entry("id", id),
+            Map.entry("port_name", name),
+            Map.entry("port_type", "RJ45"),
+            Map.entry("port_order", order),
+            Map.entry("row_no", 1),
+            Map.entry("col_no", order),
+            Map.entry("xRatio", 0.1),
+            Map.entry("yRatio", 0.2),
+            Map.entry("widthRatio", 0.03),
+            Map.entry("heightRatio", 0.2),
+            Map.entry("originalWidth", 1000),
+            Map.entry("originalHeight", 120)
+        );
+    }
+}

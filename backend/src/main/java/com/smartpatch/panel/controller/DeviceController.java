@@ -136,6 +136,7 @@ public class DeviceController extends BaseCrudController<Device> {
             left join device_brands brand on brand.id = dm.brand_id
             where d.rack_id is null
               and d.profile_status = 'READY'
+              and dm.configuration_status = 'READY'
             order by d.device_type, d.device_id
             """
         ));

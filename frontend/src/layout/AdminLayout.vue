@@ -114,7 +114,6 @@ const menuGroups = [
       { path: '/system/config', label: '系统配置', icon: Connection },
       { path: '/system/device-brands', label: '设备品牌', icon: Box },
       { path: '/system/device-info', label: '设备型号管理', icon: Cpu },
-      { path: '/system/device-ports', label: '设备端口管理', icon: Cpu },
       {
         path: '/system/control-interface-test',
         label: '控制接口测试',
