@@ -23,7 +23,11 @@ describe('port overview', () => {
     expect(routerSource).toContain("{ path: 'ports', component: PortOverviewPage, meta: { title: '端口管理' } }");
     expect(resourceConfigSource).not.toContain("apiPath: '/ports'");
     expect(pageSource).toContain('数据只读 · LED 定位受控');
-    expect(pageSource).toContain("http.get('/port-overview'");
+    expect(pageSource).toContain("http.get('/port-overview/devices'");
+    expect(pageSource).toContain('设备导航');
+    expect(pageSource).toContain('实时连接正常');
+    expect(pageSource).toContain('portOverviewEventUrl()');
+    expect(pageSource).toContain('状态来自当前数据库快照，实时事件仅触发重新读取');
     expect(pageSource).toContain('/port-overview/ports/${selectedPort.value.id}/led');
     expect(pageSource).not.toContain('新增端口');
     expect(pageSource).not.toContain('删除端口');

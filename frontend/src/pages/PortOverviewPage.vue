@@ -2,12 +2,18 @@
 import { Aim, Refresh, Search } from '@element-plus/icons-vue';
 import { ElMessage } from 'element-plus';
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import http from '../api/http';
 import { useAuthStore } from '../stores/auth';
 import { readApiErrorMessage } from '../utils/apiError';
 import { commandStatusBadge } from '../utils/controlInterface';
 import { formatDateTime } from '../utils/opsMonitor';
 import { deviceTypeLabel, peerLabel, portStateMeta, verificationReasonText } from '../utils/portOverview';
+import {
+  extractSseFrames,
+  portOverviewEventUrl,
+  type PortOverviewRealtimeEvent
+} from '../utils/portOverviewRealtime';
 
 type DataRow = Record<string, any>;
 type CommandResult = {
@@ -15,9 +21,14 @@ type CommandResult = {
   commandNo: string;
   publish: { mqttTopic: string; mqttMsgId: string; status: string };
 };
+type RealtimeState = 'connecting' | 'connected' | 'disconnected';
 
 const auth = useAuthStore();
+const route = useRoute();
+const router = useRouter();
 const loading = ref(false);
+const navigationLoading = ref(false);
+const deviceLoading = ref(false);
 const detailLoading = ref(false);
 const ledSubmitting = ref(false);
 const drawerVisible = ref(false);
@@ -34,18 +45,37 @@ const filters = reactive({
   abnormalOnly: false
 });
 const devices = ref<DataRow[]>([]);
+const selectedDeviceId = ref<number>();
+const selectedDevice = ref<DataRow>();
 const summary = ref<DataRow>({});
 const refreshedAt = ref('');
+const navigationKeyword = ref('');
+const navigationType = ref<'ALL' | 'ELECTRONIC_PATCH_PANEL' | 'SWITCH'>('ALL');
 const selectedPort = ref<DataRow>();
 const ledMode = ref('BLINK_BLUE');
 const dispatchResult = ref<CommandResult>();
 const commandStatus = ref<DataRow>();
 const polling = ref(false);
 const pollTimedOut = ref(false);
+const realtimeState = ref<RealtimeState>('connecting');
+const lastRealtimeAt = ref('');
+const latestChange = ref('等待实时状态变化');
+const changedPortIds = ref(new Set<number>());
 let pollTimer: ReturnType<typeof setInterval> | undefined;
 let pollStartedAt = 0;
+let realtimeAbort: AbortController | undefined;
+let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
+let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+let highlightTimer: ReturnType<typeof setTimeout> | undefined;
+let reconnectAttempt = 0;
+let connectedBefore = false;
+let pageActive = true;
+let pendingAffectsSelection = false;
+let pendingFullRefresh = false;
+const pendingPortIds = new Set<number>();
 const POLL_INTERVAL = 2000;
 const POLL_TIMEOUT = 60000;
+const RECONNECT_DELAYS = [1000, 2000, 5000, 10000, 30000];
 
 const canControlLed = computed(() =>
   ['SUPER_ADMIN', 'ADMIN', 'OPERATOR'].includes(String(auth.user?.role || '').toUpperCase())
@@ -57,6 +87,28 @@ const availableModels = computed(() => options.models.filter((item) => !filters.
 const currentCommandBadge = computed(() => commandStatusBadge(
   pollTimedOut.value ? 'timeout' : commandStatus.value?.status || (polling.value ? 'running' : 'pending')
 ));
+const deviceCounts = computed(() => ({
+  all: devices.value.length,
+  panels: devices.value.filter((item) => item.deviceType === 'ELECTRONIC_PATCH_PANEL').length,
+  switches: devices.value.filter((item) => item.deviceType === 'SWITCH').length
+}));
+const visibleNavigation = computed(() => {
+  const keyword = navigationKeyword.value.trim().toLowerCase();
+  return devices.value.filter((item) => {
+    if (navigationType.value !== 'ALL' && item.deviceType !== navigationType.value) return false;
+    if (!keyword) return true;
+    return [item.deviceId, item.dtuCode, item.rackCode, item.modelCode, item.roomName]
+      .filter(Boolean)
+      .join(' ')
+      .toLowerCase()
+      .includes(keyword);
+  });
+});
+const realtimeLabel = computed(() => {
+  if (realtimeState.value === 'connected') return '实时连接正常';
+  if (realtimeState.value === 'connecting') return '实时连接中';
+  return '实时连接已断开';
+});
 
 function onBuildingChange() {
   filters.floorId = undefined;
@@ -77,6 +129,15 @@ function onDeviceTypeChange() {
   filters.modelId = undefined;
 }
 
+function requestParams() {
+  return {
+    ...filters,
+    keyword: filters.keyword.trim() || undefined,
+    deviceType: filters.deviceType || undefined,
+    state: filters.state || undefined
+  };
+}
+
 async function loadOptions() {
   const { data } = await http.get('/port-overview/options');
   options.buildings = data.buildings || [];
@@ -86,35 +147,88 @@ async function loadOptions() {
   options.models = data.models || [];
 }
 
-async function loadOverview() {
-  loading.value = true;
+async function loadNavigation({ ensureSelection = true, silent = false } = {}) {
+  navigationLoading.value = true;
   try {
-    const { data } = await http.get('/port-overview', { params: {
-      ...filters,
-      keyword: filters.keyword.trim() || undefined,
-      deviceType: filters.deviceType || undefined,
-      state: filters.state || undefined
-    } });
+    const { data } = await http.get('/port-overview/devices', { params: requestParams() });
     devices.value = data.devices || [];
     summary.value = data.summary || {};
     refreshedAt.value = data.refreshedAt || '';
+    if (ensureSelection) {
+      const routeDeviceId = Number(route.query.deviceId);
+      const preferred = selectedDeviceId.value || (Number.isFinite(routeDeviceId) ? routeDeviceId : undefined);
+      const next = devices.value.find((item) => Number(item.deviceDbId) === preferred)?.deviceDbId
+        ?? devices.value[0]?.deviceDbId;
+      selectedDeviceId.value = next == null ? undefined : Number(next);
+      if (!selectedDeviceId.value) selectedDevice.value = undefined;
+    } else if (selectedDeviceId.value && !devices.value.some((item) => Number(item.deviceDbId) === selectedDeviceId.value)) {
+      selectedDeviceId.value = devices.value[0]?.deviceDbId == null ? undefined : Number(devices.value[0].deviceDbId);
+      selectedDevice.value = undefined;
+    }
   } catch (error) {
-    ElMessage.error(readApiErrorMessage(error, '端口状态加载失败'));
+    if (!silent) ElMessage.error(readApiErrorMessage(error, '设备导航加载失败'));
   } finally {
-    loading.value = false;
+    navigationLoading.value = false;
   }
+}
+
+async function loadSelectedDevice({ silent = false } = {}) {
+  if (!selectedDeviceId.value) {
+    selectedDevice.value = undefined;
+    return;
+  }
+  deviceLoading.value = true;
+  try {
+    const { data } = await http.get(`/port-overview/devices/${selectedDeviceId.value}`);
+    selectedDevice.value = data.device;
+    refreshedAt.value = data.refreshedAt || refreshedAt.value;
+  } catch (error) {
+    if (!silent) ElMessage.error(readApiErrorMessage(error, '设备端口状态加载失败'));
+  } finally {
+    deviceLoading.value = false;
+  }
+}
+
+async function queryOverview() {
+  await loadNavigation();
+  await loadSelectedDevice();
+  await syncDeviceQuery();
+}
+
+async function refreshAll({ silent = false } = {}) {
+  await loadNavigation({ silent });
+  await loadSelectedDevice({ silent });
 }
 
 async function initialize() {
   loading.value = true;
   try {
     await loadOptions();
-    await loadOverview();
+    await loadNavigation();
+    await loadSelectedDevice();
+    await syncDeviceQuery();
   } catch (error) {
     ElMessage.error(readApiErrorMessage(error, '端口管理初始化失败'));
   } finally {
     loading.value = false;
   }
+  void connectRealtime();
+}
+
+async function selectDevice(device: DataRow) {
+  const nextId = Number(device.deviceDbId);
+  if (!nextId || nextId === selectedDeviceId.value) return;
+  selectedDeviceId.value = nextId;
+  changedPortIds.value = new Set();
+  await syncDeviceQuery();
+  await loadSelectedDevice();
+}
+
+async function syncDeviceQuery() {
+  const query = { ...route.query };
+  if (selectedDeviceId.value) query.deviceId = String(selectedDeviceId.value);
+  else delete query.deviceId;
+  await router.replace({ query });
 }
 
 async function openPort(port: DataRow) {
@@ -127,14 +241,14 @@ async function openPort(port: DataRow) {
   await loadDetail(Number(port.id));
 }
 
-async function loadDetail(portId = Number(selectedPort.value?.id)) {
+async function loadDetail(portId = Number(selectedPort.value?.id), { silent = false } = {}) {
   if (!portId) return;
   detailLoading.value = true;
   try {
     const { data } = await http.get(`/port-overview/ports/${portId}`);
     selectedPort.value = data;
   } catch (error) {
-    ElMessage.error(readApiErrorMessage(error, '端口详情加载失败'));
+    if (!silent) ElMessage.error(readApiErrorMessage(error, '端口详情加载失败'));
   } finally {
     detailLoading.value = false;
   }
@@ -194,14 +308,23 @@ function stopPolling() {
 }
 
 function portGridStyle(device: DataRow) {
-  return { gridTemplateColumns: `repeat(${Math.max(1, Number(device.columnCount || 12))}, minmax(112px, 1fr))` };
+  const sourceColumns = Math.max(1, Number(device.columnCount || 12));
+  return { gridTemplateColumns: `repeat(${Math.min(12, sourceColumns)}, minmax(76px, 1fr))` };
 }
 
-function portPosition(port: DataRow, index: number) {
+function portPosition(port: DataRow, index: number, device: DataRow) {
   const style: Record<string, string> = {};
-  if (port.colNo) style.gridColumn = String(port.colNo);
-  if (port.rowNo) style.gridRow = String(port.rowNo);
-  if (!port.colNo && !port.rowNo) style.order = String(index);
+  const sourceColumns = Math.max(1, Number(device.columnCount || 12));
+  const displayColumns = Math.min(12, sourceColumns);
+  if (port.colNo) {
+    const column = Math.max(1, Number(port.colNo));
+    const sourceRow = Math.max(1, Number(port.rowNo || 1));
+    const wrappedRows = Math.ceil(sourceColumns / displayColumns);
+    style.gridColumn = String(((column - 1) % displayColumns) + 1);
+    style.gridRow = String((sourceRow - 1) * wrappedRows + Math.floor((column - 1) / displayColumns) + 1);
+  } else {
+    style.order = String(index);
+  }
   return style;
 }
 
@@ -214,17 +337,158 @@ function deviceRuntime(device: DataRow) {
   return device.snmpOnlineStatus === 'ONLINE' ? 'SNMP 在线' : `SNMP ${device.snmpOnlineStatus || '未知'}`;
 }
 
+function deviceOnline(device: DataRow) {
+  return device.deviceType === 'ELECTRONIC_PATCH_PANEL'
+    ? Boolean(device.panelOnline)
+    : device.snmpOnlineStatus === 'ONLINE';
+}
+
 function locationLabel(item: DataRow) {
   return [item.buildingName, item.floorName, item.roomName, item.rackCode, item.startU ? `U${item.startU}` : ''].filter(Boolean).join(' / ') || '未上架';
 }
 
-function resetFilters() {
-  Object.assign(filters, { buildingId: undefined, floorId: undefined, roomId: undefined, rackId: undefined, deviceType: '', modelId: undefined, state: '', keyword: '', abnormalOnly: false });
-  void loadOverview();
+function abnormalCount(device: DataRow) {
+  return Number(device.errorCount || 0) + Number(device.unknownCount || 0);
 }
 
-onMounted(initialize);
-onUnmounted(stopPolling);
+function resetFilters() {
+  Object.assign(filters, { buildingId: undefined, floorId: undefined, roomId: undefined, rackId: undefined, deviceType: '', modelId: undefined, state: '', keyword: '', abnormalOnly: false });
+  navigationKeyword.value = '';
+  navigationType.value = 'ALL';
+  void queryOverview();
+}
+
+async function connectRealtime() {
+  if (!pageActive) return;
+  realtimeAbort?.abort();
+  const controller = new AbortController();
+  realtimeAbort = controller;
+  realtimeState.value = 'connecting';
+  try {
+    const token = localStorage.getItem('smart_patch_token');
+    const response = await fetch(portOverviewEventUrl(), {
+      headers: {
+        Accept: 'text/event-stream',
+        ...(token ? { Authorization: `Bearer ${token}` } : {})
+      },
+      cache: 'no-store',
+      signal: controller.signal
+    });
+    if (response.status === 401) {
+      localStorage.removeItem('smart_patch_token');
+      localStorage.removeItem('smart_patch_user');
+      if (window.location.pathname !== '/login') window.location.href = '/login';
+      return;
+    }
+    if (!response.ok || !response.body) throw new Error(`SSE HTTP ${response.status}`);
+    const shouldResync = connectedBefore;
+    connectedBefore = true;
+    reconnectAttempt = 0;
+    realtimeState.value = 'connected';
+    if (shouldResync) void refreshAll({ silent: true });
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    while (pageActive && !controller.signal.aborted) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const parsed = extractSseFrames(buffer);
+      buffer = parsed.remainder;
+      for (const frame of parsed.frames) handleSseFrame(frame.event, frame.data);
+    }
+  } catch (error) {
+    if (!controller.signal.aborted) realtimeState.value = 'disconnected';
+  } finally {
+    if (realtimeAbort === controller && pageActive && !controller.signal.aborted) scheduleReconnect();
+  }
+}
+
+function handleSseFrame(eventName: string, data: string) {
+  if (eventName === 'heartbeat' || eventName === 'connected') {
+    realtimeState.value = 'connected';
+    return;
+  }
+  if (eventName !== 'port-overview') return;
+  try {
+    const event = JSON.parse(data) as PortOverviewRealtimeEvent;
+    queueRealtimeRefresh(event);
+  } catch {
+    realtimeState.value = 'disconnected';
+  }
+}
+
+function queueRealtimeRefresh(event: PortOverviewRealtimeEvent) {
+  lastRealtimeAt.value = event.occurredAt;
+  const portIds = Array.isArray(event.portIds) ? event.portIds.map(Number).filter(Number.isFinite) : [];
+  const deviceIds = Array.isArray(event.deviceIds) ? event.deviceIds.map(Number).filter(Number.isFinite) : [];
+  pendingFullRefresh ||= deviceIds.length === 0;
+  pendingAffectsSelection ||= pendingFullRefresh || Boolean(selectedDeviceId.value && deviceIds.includes(selectedDeviceId.value));
+  portIds.forEach((id) => pendingPortIds.add(id));
+  latestChange.value = portIds.length === 1
+    ? `端口 ${portIds[0]} 状态已更新`
+    : portIds.length > 1
+      ? `设备端口状态已批量更新（${portIds.length} 口）`
+      : event.type.includes('LINK') ? '规划链路核验状态已更新' : '设备运行状态已更新';
+  if (refreshTimer) clearTimeout(refreshTimer);
+  refreshTimer = setTimeout(() => void flushRealtimeRefresh(), 350);
+}
+
+async function flushRealtimeRefresh() {
+  const affectsSelection = pendingAffectsSelection;
+  const fullRefresh = pendingFullRefresh;
+  const portIds = new Set(pendingPortIds);
+  pendingAffectsSelection = false;
+  pendingFullRefresh = false;
+  pendingPortIds.clear();
+  await loadNavigation({ ensureSelection: false, silent: true });
+  if (affectsSelection || fullRefresh) {
+    await loadSelectedDevice({ silent: true });
+    changedPortIds.value = portIds;
+    if (highlightTimer) clearTimeout(highlightTimer);
+    highlightTimer = setTimeout(() => { changedPortIds.value = new Set(); }, 5000);
+    if (drawerVisible.value && selectedPort.value) {
+      const selectedBusinessPortId = Number(selectedPort.value.businessPortId);
+      if (!portIds.size || portIds.has(selectedBusinessPortId)) await loadDetail(Number(selectedPort.value.id), { silent: true });
+    }
+  }
+}
+
+function scheduleReconnect() {
+  if (reconnectTimer) clearTimeout(reconnectTimer);
+  realtimeState.value = 'disconnected';
+  const delay = RECONNECT_DELAYS[Math.min(reconnectAttempt, RECONNECT_DELAYS.length - 1)];
+  reconnectAttempt += 1;
+  reconnectTimer = setTimeout(() => void connectRealtime(), delay);
+}
+
+function onVisibilityChange() {
+  if (document.visibilityState !== 'visible') return;
+  void refreshAll({ silent: true });
+  if (realtimeState.value === 'disconnected') void connectRealtime();
+}
+
+function stopRealtime() {
+  realtimeAbort?.abort();
+  realtimeAbort = undefined;
+  if (reconnectTimer) clearTimeout(reconnectTimer);
+  if (refreshTimer) clearTimeout(refreshTimer);
+  if (highlightTimer) clearTimeout(highlightTimer);
+  reconnectTimer = undefined;
+  refreshTimer = undefined;
+  highlightTimer = undefined;
+}
+
+onMounted(() => {
+  document.addEventListener('visibilitychange', onVisibilityChange);
+  void initialize();
+});
+onUnmounted(() => {
+  pageActive = false;
+  document.removeEventListener('visibilitychange', onVisibilityChange);
+  stopPolling();
+  stopRealtime();
+});
 </script>
 
 <template>
@@ -234,7 +498,7 @@ onUnmounted(stopPolling);
         <div class="heading-line"><strong>具体设备实例端口状态与定位</strong><el-tag type="info" effect="plain">数据只读 · LED 定位受控</el-tag></div>
         <span>端口布局来源于设备型号模板；规划链路通过配线架 RFID 与交换机 SNMP 两路证据联合核验。</span>
       </div>
-      <div class="refresh-box"><span>上次读取：{{ formatDateTime(refreshedAt) }}</span><el-button :icon="Refresh" :loading="loading" @click="loadOverview">刷新数据</el-button></div>
+      <div class="refresh-box"><span>上次读取：{{ formatDateTime(refreshedAt) }}</span><el-button :icon="Refresh" :loading="navigationLoading || deviceLoading" @click="refreshAll()">刷新数据</el-button></div>
     </div>
 
     <div class="summary-grid">
@@ -254,48 +518,75 @@ onUnmounted(stopPolling);
         <el-select v-model="filters.floorId" clearable filterable placeholder="楼层" :disabled="!filters.buildingId" @change="onFloorChange"><el-option v-for="item in availableFloors" :key="item.id" :label="item.name" :value="Number(item.id)" /></el-select>
         <el-select v-model="filters.roomId" clearable filterable placeholder="配线间" :disabled="!filters.floorId" @change="onRoomChange"><el-option v-for="item in availableRooms" :key="item.id" :label="`${item.code} / ${item.name}`" :value="Number(item.id)" /></el-select>
         <el-select v-model="filters.rackId" clearable filterable placeholder="机柜" :disabled="!filters.roomId"><el-option v-for="item in availableRacks" :key="item.id" :label="`${item.code} / ${item.name}`" :value="Number(item.id)" /></el-select>
-      </div>
-      <div class="filter-row">
         <el-select v-model="filters.deviceType" clearable placeholder="设备类型" @change="onDeviceTypeChange"><el-option label="配线架" value="ELECTRONIC_PATCH_PANEL" /><el-option label="交换机" value="SWITCH" /></el-select>
         <el-select v-model="filters.modelId" clearable filterable placeholder="设备型号" :disabled="!filters.deviceType"><el-option v-for="item in availableModels" :key="item.id" :label="item.modelCode" :value="Number(item.id)" /></el-select>
         <el-select v-model="filters.state" clearable placeholder="综合状态"><el-option label="核验通过" value="CORRECT" /><el-option label="错误" value="ERROR" /><el-option label="未知" value="UNKNOWN" /><el-option label="核验中" value="PENDING" /><el-option label="空闲" value="IDLE" /></el-select>
-        <el-input v-model="filters.keyword" clearable :prefix-icon="Search" placeholder="设备ID / 端口 / 信息点" @keyup.enter="loadOverview" />
+        <el-input v-model="filters.keyword" clearable :prefix-icon="Search" placeholder="设备ID / 端口 / 信息点" @keyup.enter="queryOverview" />
         <el-checkbox v-model="filters.abnormalOnly">只看异常</el-checkbox>
-        <el-button type="primary" @click="loadOverview">查询</el-button>
+        <el-button type="primary" @click="queryOverview">查询</el-button>
         <el-button @click="resetFilters">重置</el-button>
       </div>
     </section>
 
     <el-empty v-if="!devices.length && !loading" description="当前筛选范围内没有具体设备端口" />
-    <section v-for="device in devices" :key="device.deviceDbId" class="device-panel">
-      <header class="device-header">
-        <div class="device-identity">
-          <strong>{{ deviceTypeLabel(device.deviceType) }} · {{ device.deviceId }}</strong>
-          <el-tag size="small" :type="deviceRuntime(device).includes('在线') ? 'success' : 'warning'">{{ deviceRuntime(device) }}</el-tag>
-          <span>{{ device.modelCode || '未配置型号' }} · {{ device.portCount }} 口</span>
+    <section v-else class="overview-workspace">
+      <aside class="device-navigation" v-loading="navigationLoading">
+        <header><strong>设备导航</strong><span>{{ devices.length }} 台设备 · 滚动浏览</span></header>
+        <el-input v-model="navigationKeyword" clearable :prefix-icon="Search" placeholder="搜索设备ID / DTU / 机柜" />
+        <div class="navigation-tabs">
+          <button type="button" :class="{ active: navigationType === 'ALL' }" @click="navigationType = 'ALL'">全部 {{ deviceCounts.all }}</button>
+          <button type="button" :class="{ active: navigationType === 'ELECTRONIC_PATCH_PANEL' }" @click="navigationType = 'ELECTRONIC_PATCH_PANEL'">配线架 {{ deviceCounts.panels }}</button>
+          <button type="button" :class="{ active: navigationType === 'SWITCH' }" @click="navigationType = 'SWITCH'">交换机 {{ deviceCounts.switches }}</button>
         </div>
-        <div class="device-runtime">
-          <span>{{ locationLabel(device) }}</span>
-          <template v-if="device.deviceType === 'ELECTRONIC_PATCH_PANEL'">
-            <span>DTU {{ device.dtuCode || '—' }} · address={{ device.panelAddress ?? '—' }} · position={{ device.panelPosition ?? '—' }}</span>
-            <span>最后 MQTT：{{ formatDateTime(device.panelLastSeenAt) }}</span>
-          </template>
-          <template v-else><span>最后 SNMP：{{ formatDateTime(device.switchLastPollTime) }}</span></template>
-        </div>
-      </header>
-      <div class="port-grid-scroll">
-        <div class="port-grid" :style="portGridStyle(device)">
-          <button v-for="(port, index) in device.ports" :key="port.id" type="button" class="port-card" :class="stateClass(port.state)" :style="portPosition(port, index)" @click="openPort(port)">
-            <div class="port-card__title"><strong>{{ port.businessPortId }}</strong><span>{{ port.portName }}</span><i /></div>
-            <template v-if="device.deviceType === 'ELECTRONIC_PATCH_PANEL'">
-              <span>信息点：{{ port.infoPointCode || '—' }}</span>
-              <span>交换机：{{ peerLabel(port) }}</span>
-            </template>
-            <template v-else><span>配线架：{{ peerLabel(port) }}</span><span>SNMP：{{ port.adminStatus || 'UNKNOWN' }} / {{ port.operStatus || 'UNKNOWN' }}</span></template>
-            <el-tag size="small" :type="portStateMeta(port.state).type" effect="dark">{{ portStateMeta(port.state).label }}</el-tag>
+        <div class="device-navigation__list">
+          <button v-for="device in visibleNavigation" :key="device.deviceDbId" type="button" class="device-navigation__item" :class="{ selected: Number(device.deviceDbId) === selectedDeviceId }" @click="selectDevice(device)">
+            <div><strong>{{ device.deviceId }}</strong><el-tag size="small" effect="plain">{{ deviceTypeLabel(device.deviceType) }}</el-tag><el-tag size="small" :type="deviceOnline(device) ? 'success' : 'warning'">{{ deviceRuntime(device) }}</el-tag></div>
+            <span>{{ device.modelCode || '未配置型号' }} · {{ device.portCount }} 口</span>
+            <span>{{ device.deviceType === 'ELECTRONIC_PATCH_PANEL' ? `DTU ${device.dtuCode || '—'} · address=${device.panelAddress ?? '—'} · position=${device.panelPosition ?? '—'}` : locationLabel(device) }}</span>
+            <em :class="{ danger: abnormalCount(device) > 0 }">异常 {{ abnormalCount(device) }}</em>
           </button>
+          <el-empty v-if="!visibleNavigation.length" :image-size="60" description="没有匹配设备" />
         </div>
-      </div>
+      </aside>
+
+      <section class="device-workspace" v-loading="deviceLoading">
+        <template v-if="selectedDevice">
+          <header class="device-header">
+            <div class="device-identity">
+              <strong>{{ deviceTypeLabel(selectedDevice.deviceType) }} · {{ selectedDevice.deviceId }}</strong>
+              <el-tag size="small" :type="deviceOnline(selectedDevice) ? 'success' : 'warning'">{{ deviceRuntime(selectedDevice) }}</el-tag>
+              <span>{{ selectedDevice.modelCode || '未配置型号' }} · {{ selectedDevice.portCount }} 口</span>
+            </div>
+            <div class="device-runtime">
+              <span>{{ locationLabel(selectedDevice) }}</span>
+              <template v-if="selectedDevice.deviceType === 'ELECTRONIC_PATCH_PANEL'">
+                <span>DTU {{ selectedDevice.dtuCode || '—' }} · address={{ selectedDevice.panelAddress ?? '—' }} · position={{ selectedDevice.panelPosition ?? '—' }}</span>
+              </template>
+              <template v-else><span>最后 SNMP：{{ formatDateTime(selectedDevice.switchLastPollTime) }}</span></template>
+            </div>
+          </header>
+          <div class="realtime-strip">
+            <span class="realtime-status" :class="realtimeState"><i />{{ realtimeLabel }}<template v-if="lastRealtimeAt"> · {{ formatDateTime(lastRealtimeAt) }}</template></span>
+            <span><strong>最近变化：</strong>{{ latestChange }}</span>
+          </div>
+          <div class="port-grid-scroll">
+            <div class="port-grid" :style="portGridStyle(selectedDevice)">
+              <button v-for="(port, index) in selectedDevice.ports" :key="port.id" type="button" class="port-card" :class="[stateClass(port.state), { 'is-recently-changed': changedPortIds.has(Number(port.businessPortId)) }]" :style="portPosition(port, index, selectedDevice)" @click="openPort(port)">
+                <div class="port-card__title"><strong>{{ port.businessPortId }}</strong><span>{{ port.portName }}</span><i /></div>
+                <template v-if="selectedDevice.deviceType === 'ELECTRONIC_PATCH_PANEL'">
+                  <span>信息点：{{ port.infoPointCode || '—' }}</span>
+                  <span>交换机：{{ peerLabel(port) }}</span>
+                </template>
+                <template v-else><span>配线架：{{ peerLabel(port) }}</span><span>SNMP：{{ port.adminStatus || 'UNKNOWN' }} / {{ port.operStatus || 'UNKNOWN' }}</span></template>
+                <el-tag size="small" :type="portStateMeta(port.state).type" effect="dark">{{ portStateMeta(port.state).label }}</el-tag>
+                <small v-if="changedPortIds.has(Number(port.businessPortId))">刚刚更新</small>
+              </button>
+            </div>
+          </div>
+          <footer class="state-legend"><span class="correct">● 核验通过</span><span class="error">● 错误</span><span class="unknown">● 未知</span><span class="pending">● 核验中</span><span class="idle">● 空闲</span><em>状态来自当前数据库快照，实时事件仅触发重新读取</em></footer>
+        </template>
+        <el-empty v-else description="请从左侧选择设备" />
+      </section>
     </section>
 
     <el-drawer v-model="drawerVisible" size="620px" destroy-on-close title="端口详情" @closed="stopPolling">
@@ -321,6 +612,5 @@ onUnmounted(stopPolling);
 </template>
 
 <style scoped>
-.port-overview-page{display:flex;flex-direction:column;gap:16px;min-width:0}.overview-heading,.heading-line,.refresh-box,.filter-row,.device-header,.device-identity,.device-runtime,.port-card__title,.detail-title,.led-actions,.command-result>div{display:flex;align-items:center;gap:10px}.overview-heading,.device-header,.detail-title{justify-content:space-between}.overview-heading>div:first-child{display:grid;gap:5px}.heading-line strong{font-size:18px}.overview-heading span,.refresh-box span,.device-runtime span,.section-note{color:var(--el-text-color-secondary);font-size:12px}.summary-grid{display:grid;grid-template-columns:repeat(7,minmax(100px,1fr));gap:10px}.summary-card{padding:12px 14px;border:1px solid var(--el-border-color-light);border-radius:8px;background:var(--el-bg-color);display:flex;justify-content:space-between;align-items:center}.summary-card strong{font-size:22px}.summary-card.correct strong{color:var(--el-color-success)}.summary-card.error strong{color:var(--el-color-danger)}.summary-card.unknown strong{color:var(--el-color-warning)}.summary-card.idle strong{color:var(--el-text-color-secondary)}.filters-panel{padding:14px;border:1px solid var(--el-border-color-light);border-radius:8px;background:var(--el-fill-color-blank);display:grid;gap:10px}.filter-row{flex-wrap:wrap}.filter-row .el-select{width:150px}.filter-row .el-input{width:250px}.device-panel{border:1px solid var(--el-border-color);border-radius:10px;background:var(--el-bg-color);overflow:hidden}.device-header{padding:13px 16px;background:var(--el-fill-color-lighter)}.device-identity strong{font-size:16px}.device-runtime{justify-content:flex-end;flex-wrap:wrap}.port-grid-scroll{overflow-x:auto;padding:14px}.port-grid{display:grid;gap:8px;min-width:max-content}.port-card{appearance:none;text-align:left;border:1px solid var(--el-border-color);border-left-width:4px;border-radius:7px;background:#fff;padding:9px;display:grid;gap:5px;min-height:112px;color:var(--el-text-color-primary);cursor:pointer}.port-card:hover{box-shadow:0 3px 12px rgba(31,45,61,.13);transform:translateY(-1px)}.port-card span{font-size:11px;color:var(--el-text-color-secondary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.port-card__title strong{font-size:17px}.port-card__title span{flex:1}.port-card__title i{width:8px;height:8px;border-radius:50%;background:currentColor}.state-correct{border-left-color:var(--el-color-success);color:var(--el-color-success)}.state-error{border-left-color:var(--el-color-danger);color:var(--el-color-danger);background:var(--el-color-danger-light-9)}.state-unknown{border-left-color:var(--el-color-warning);color:var(--el-color-warning)}.state-idle{border-left-color:var(--el-text-color-placeholder);color:var(--el-text-color-placeholder)}.detail-drawer{display:grid;gap:14px}.detail-title>div{display:grid;gap:3px}.detail-title strong{font-size:18px}.detail-title span{font-size:12px;color:var(--el-text-color-secondary)}.detail-section{padding:14px;border:1px solid var(--el-border-color-light);border-radius:8px}.detail-section h3{margin:0 0 12px;font-size:15px}.detail-list{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:0}.detail-list div{display:grid;gap:3px}.detail-list dt{font-size:12px;color:var(--el-text-color-secondary)}.detail-list dd{margin:0;font-size:13px}.section-note{margin:10px 0 0;line-height:1.6}.relation-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}.relation-grid>div,.command-result{padding:11px;border-radius:7px;background:var(--el-fill-color-lighter);display:grid;gap:6px}.relation-grid span,.command-result span{font-size:12px;color:var(--el-text-color-secondary);word-break:break-all}.led-section{display:grid;gap:10px}.led-actions{align-items:stretch}.led-actions .el-select{flex:1}.command-result>div{justify-content:space-between}.command-result .el-button{justify-self:start}.command-logs{display:grid;gap:6px;margin:2px 0;padding:0;list-style:none}.command-logs li{display:flex;align-items:center;gap:8px}@media(max-width:1100px){.summary-grid{grid-template-columns:repeat(4,minmax(100px,1fr))}.overview-heading,.device-header{align-items:flex-start;flex-direction:column}.device-runtime{justify-content:flex-start}}@media(max-width:700px){.summary-grid{grid-template-columns:repeat(2,minmax(100px,1fr))}.filter-row .el-select,.filter-row .el-input{width:100%}.detail-list,.relation-grid{grid-template-columns:1fr}}
-.state-pending{border-left-color:var(--el-color-primary);color:var(--el-color-primary)}
+.port-overview-page{display:flex;flex-direction:column;gap:12px;min-width:0}.overview-heading,.heading-line,.refresh-box,.filter-row,.device-header,.device-identity,.device-runtime,.port-card__title,.detail-title,.led-actions,.command-result>div{display:flex;align-items:center;gap:10px}.overview-heading,.device-header,.detail-title{justify-content:space-between}.overview-heading>div:first-child{display:grid;gap:5px}.heading-line strong{font-size:18px}.overview-heading span,.refresh-box span,.device-runtime span,.section-note{color:var(--el-text-color-secondary);font-size:12px}.summary-grid{display:grid;grid-template-columns:repeat(8,minmax(92px,1fr));gap:8px}.summary-card{padding:9px 12px;border:1px solid var(--el-border-color-light);border-radius:8px;background:var(--el-bg-color);display:flex;justify-content:space-between;align-items:center}.summary-card span{font-size:12px}.summary-card strong{font-size:20px}.summary-card.correct strong{color:var(--el-color-success)}.summary-card.error strong{color:var(--el-color-danger)}.summary-card.unknown strong{color:var(--el-color-warning)}.summary-card.pending strong{color:var(--el-color-primary)}.summary-card.idle strong{color:var(--el-text-color-secondary)}.filters-panel{padding:12px 14px;border:1px solid var(--el-border-color-light);border-radius:8px;background:var(--el-fill-color-blank)}.filter-row{flex-wrap:wrap}.filter-row .el-select{width:145px}.filter-row .el-input{width:250px}.overview-workspace{height:calc(100vh - 390px);min-height:520px;max-height:720px;display:grid;grid-template-columns:320px minmax(0,1fr);gap:12px}.device-navigation,.device-workspace{min-height:0;border:1px solid var(--el-border-color);border-radius:10px;background:var(--el-bg-color);overflow:hidden}.device-navigation{display:grid;grid-template-rows:auto auto auto minmax(0,1fr);gap:10px;padding:12px}.device-navigation>header{display:flex;align-items:center;justify-content:space-between}.device-navigation>header span{font-size:11px;color:var(--el-text-color-secondary)}.navigation-tabs{display:grid;grid-template-columns:repeat(3,1fr);border-bottom:1px solid var(--el-border-color-light)}.navigation-tabs button{appearance:none;border:0;border-bottom:2px solid transparent;background:transparent;padding:8px 4px;color:var(--el-text-color-secondary);cursor:pointer}.navigation-tabs button.active{border-bottom-color:var(--el-color-primary);color:var(--el-color-primary);font-weight:600}.device-navigation__list{min-height:0;overflow-y:auto;display:grid;align-content:start;padding-right:3px}.device-navigation__item{position:relative;appearance:none;text-align:left;border:0;border-bottom:1px solid var(--el-border-color-lighter);background:transparent;padding:11px 8px;display:grid;gap:5px;color:var(--el-text-color-primary);cursor:pointer}.device-navigation__item:hover{background:var(--el-fill-color-light)}.device-navigation__item.selected{background:var(--el-color-primary-light-9);box-shadow:inset 3px 0 var(--el-color-primary)}.device-navigation__item>div{display:flex;align-items:center;gap:6px;min-width:0}.device-navigation__item>div strong{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.device-navigation__item>span{font-size:11px;color:var(--el-text-color-secondary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.device-navigation__item em{position:absolute;right:8px;bottom:8px;font-size:10px;font-style:normal;color:var(--el-text-color-placeholder)}.device-navigation__item em.danger{color:var(--el-color-danger)}.device-workspace{display:grid;grid-template-rows:auto auto minmax(0,1fr) auto}.device-header{padding:13px 16px;background:var(--el-fill-color-lighter)}.device-identity strong{font-size:16px}.device-runtime{justify-content:flex-end;flex-wrap:wrap}.realtime-strip{display:flex;align-items:center;gap:22px;padding:10px 14px;border-bottom:1px solid var(--el-border-color-lighter);font-size:12px;color:var(--el-text-color-secondary)}.realtime-status{padding:5px 9px;border-radius:6px;background:var(--el-fill-color-light)}.realtime-status i{display:inline-block;width:8px;height:8px;margin-right:6px;border-radius:50%;background:var(--el-text-color-placeholder)}.realtime-status.connected{color:var(--el-color-success);background:var(--el-color-success-light-9)}.realtime-status.connected i{background:var(--el-color-success)}.realtime-status.connecting{color:var(--el-color-warning)}.realtime-status.connecting i{background:var(--el-color-warning)}.realtime-status.disconnected{color:var(--el-color-danger);background:var(--el-color-danger-light-9)}.realtime-status.disconnected i{background:var(--el-color-danger)}.port-grid-scroll{min-height:0;overflow:auto;padding:12px}.port-grid{display:grid;gap:8px;width:100%}.port-card{position:relative;min-width:0;appearance:none;text-align:left;border:1px solid var(--el-border-color);border-left-width:4px;border-radius:7px;background:#fff;padding:8px;display:grid;gap:5px;min-height:108px;color:var(--el-text-color-primary);cursor:pointer;transition:box-shadow .2s,transform .2s}.port-card:hover{box-shadow:0 3px 12px rgba(31,45,61,.13);transform:translateY(-1px)}.port-card span{font-size:11px;color:var(--el-text-color-secondary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.port-card small{position:absolute;right:5px;top:4px;font-size:9px;color:var(--el-color-danger)}.port-card__title strong{font-size:17px}.port-card__title span{flex:1}.port-card__title i{width:8px;height:8px;border-radius:50%;background:currentColor}.port-card.is-recently-changed{animation:recent-change 1s ease-in-out 3;box-shadow:0 0 0 2px var(--el-color-primary-light-5)}@keyframes recent-change{50%{box-shadow:0 0 0 5px var(--el-color-primary-light-7)}}.state-correct{border-left-color:var(--el-color-success);color:var(--el-color-success)}.state-error{border-left-color:var(--el-color-danger);color:var(--el-color-danger);background:var(--el-color-danger-light-9)}.state-unknown{border-left-color:var(--el-color-warning);color:var(--el-color-warning)}.state-pending{border-left-color:var(--el-color-primary);color:var(--el-color-primary)}.state-idle{border-left-color:var(--el-text-color-placeholder);color:var(--el-text-color-placeholder)}.state-legend{display:flex;align-items:center;gap:18px;padding:10px 14px;border-top:1px solid var(--el-border-color-lighter);font-size:11px}.state-legend .correct{color:var(--el-color-success)}.state-legend .error{color:var(--el-color-danger)}.state-legend .unknown{color:var(--el-color-warning)}.state-legend .pending{color:var(--el-color-primary)}.state-legend .idle{color:var(--el-text-color-placeholder)}.state-legend em{margin-left:auto;color:var(--el-text-color-secondary);font-style:normal}.detail-drawer{display:grid;gap:14px}.detail-title>div{display:grid;gap:3px}.detail-title strong{font-size:18px}.detail-title span{font-size:12px;color:var(--el-text-color-secondary)}.detail-section{padding:14px;border:1px solid var(--el-border-color-light);border-radius:8px}.detail-section h3{margin:0 0 12px;font-size:15px}.detail-list{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:0}.detail-list div{display:grid;gap:3px}.detail-list dt{font-size:12px;color:var(--el-text-color-secondary)}.detail-list dd{margin:0;font-size:13px}.section-note{margin:10px 0 0;line-height:1.6}.relation-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}.relation-grid>div,.command-result{padding:11px;border-radius:7px;background:var(--el-fill-color-lighter);display:grid;gap:6px}.relation-grid span,.command-result span{font-size:12px;color:var(--el-text-color-secondary);word-break:break-all}.led-section{display:grid;gap:10px}.led-actions{align-items:stretch}.led-actions .el-select{flex:1}.command-result>div{justify-content:space-between}.command-result .el-button{justify-self:start}.command-logs{display:grid;gap:6px;margin:2px 0;padding:0;list-style:none}.command-logs li{display:flex;align-items:center;gap:8px}@media(max-width:1350px){.summary-grid{grid-template-columns:repeat(4,minmax(92px,1fr))}.overview-workspace{height:calc(100vh - 440px);grid-template-columns:280px minmax(0,1fr)}.port-grid{grid-template-columns:repeat(8,minmax(76px,1fr))!important}}@media(max-width:900px){.overview-heading,.device-header{align-items:flex-start;flex-direction:column}.device-runtime{justify-content:flex-start}.overview-workspace{height:auto;max-height:none;grid-template-columns:1fr}.device-navigation{height:360px}.device-workspace{min-height:600px}.realtime-strip,.state-legend{align-items:flex-start;flex-wrap:wrap}.state-legend em{margin-left:0;width:100%}}@media(max-width:700px){.summary-grid{grid-template-columns:repeat(2,minmax(100px,1fr))}.filter-row .el-select,.filter-row .el-input{width:100%}.detail-list,.relation-grid{grid-template-columns:1fr}}
 </style>

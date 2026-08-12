@@ -14,11 +14,13 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.smartpatch.panel.phase2.AlertService;
 import com.smartpatch.panel.rack.PlannedLinkVerificationService;
 import com.smartpatch.panel.service.DeviceManagementService;
+import com.smartpatch.panel.service.PortOverviewChanged;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 class MqttMessageProcessorTest {
@@ -30,6 +32,7 @@ class MqttMessageProcessorTest {
     private final DeviceManagementService deviceManagementService = org.mockito.Mockito.mock(DeviceManagementService.class);
     private final MqttStatusCommandTracker statusCommandTracker = org.mockito.Mockito.mock(MqttStatusCommandTracker.class);
     private final PlannedLinkVerificationService plannedLinkVerificationService = org.mockito.Mockito.mock(PlannedLinkVerificationService.class);
+    private final ApplicationEventPublisher applicationEventPublisher = org.mockito.Mockito.mock(ApplicationEventPublisher.class);
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final MqttMessageProcessor processor = new MqttMessageProcessor(
         jdbcTemplate,
@@ -40,7 +43,8 @@ class MqttMessageProcessorTest {
         discoveryTracker,
         deviceManagementService,
         statusCommandTracker,
-        plannedLinkVerificationService
+        plannedLinkVerificationService,
+        applicationEventPublisher
     );
 
     MqttMessageProcessorTest() {
@@ -51,6 +55,44 @@ class MqttMessageProcessorTest {
             anyString(),
             anyString()
         )).thenReturn(7L);
+    }
+
+    @Test
+    void panelEventUsesPayloadTimestampForOutOfOrderProtectionAndPublishesInvalidation() {
+        String json = """
+            {
+              "msg_id":"evt_001",
+              "timestamp":1718092800000,
+              "dtu_id":"DTU_001",
+              "type":"EVENT",
+              "payload":{
+                "panel_id":"PANEL_001",
+                "port_id":5,
+                "event_type":"CONNECT",
+                "event_id":"evt_a1b2c3d4",
+                "jumper_uid":"32E59506090104E0",
+                "previous_jumper_uid":null
+              }
+            }
+            """;
+
+        processor.process("线架系统/CUST_001/patchpanel/DTU_001/PANEL_001/event", json);
+
+        verify(jdbcTemplate).update(
+            contains("excluded.last_payload_timestamp >= dtu_port_states.last_payload_timestamp"),
+            eq(7L),
+            eq("PANEL_001"),
+            eq(5),
+            eq("CONNECTED"),
+            eq("32E59506090104E0"),
+            eq(null),
+            eq("evt_a1b2c3d4"),
+            eq(1718092800000L)
+        );
+        ArgumentCaptor<PortOverviewChanged> event = ArgumentCaptor.forClass(PortOverviewChanged.class);
+        verify(applicationEventPublisher).publishEvent(event.capture());
+        assertThat(event.getValue().type()).isEqualTo("PORT_EVENT");
+        assertThat(event.getValue().portIds()).containsExactly(5);
     }
 
     @Test

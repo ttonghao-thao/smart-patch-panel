@@ -107,7 +107,47 @@ public class PortOverviewService {
     }
 
     public Map<String, Object> overview(OverviewFilter filter) {
-        List<Map<String, Object>> ports = queryPorts(filter == null ? new OverviewFilter() : filter);
+        OverviewFilter effectiveFilter = filter == null ? new OverviewFilter() : filter;
+        List<Map<String, Object>> ports = queryPorts(effectiveFilter, null);
+        return overviewFromPorts(ports, effectiveFilter);
+    }
+
+    public Map<String, Object> navigation(OverviewFilter filter) {
+        Map<String, Object> overview = overview(filter);
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> devices = (List<Map<String, Object>>) overview.get("devices");
+        List<Map<String, Object>> navigation = devices.stream().map(device -> {
+            Map<String, Object> item = new LinkedHashMap<>(device);
+            item.remove("ports");
+            return item;
+        }).toList();
+        Map<String, Object> result = new LinkedHashMap<>(overview);
+        result.put("devices", navigation);
+        return result;
+    }
+
+    public Map<String, Object> device(Long deviceId) {
+        if (deviceId == null) {
+            throw badRequest("设备 ID 不能为空");
+        }
+        List<Map<String, Object>> rows = queryPorts(new OverviewFilter(), deviceId).stream()
+            .map(this::enrichState)
+            .toList();
+        if (rows.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "具体设备或设备端口不存在");
+        }
+        Map<String, Object> device = deviceView(rows.get(0));
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> ports = (List<Map<String, Object>>) device.get("ports");
+        ports.addAll(rows);
+        finishDeviceView(device);
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("device", device);
+        result.put("refreshedAt", Timestamp.from(Instant.now()));
+        return result;
+    }
+
+    private Map<String, Object> overviewFromPorts(List<Map<String, Object>> ports, OverviewFilter filter) {
         String keyword = filter == null ? null : normalizeKeyword(filter.keyword());
         String stateFilter = filter == null ? null : normalizeUpper(filter.state());
         boolean abnormalOnly = filter != null && Boolean.TRUE.equals(filter.abnormalOnly());
@@ -150,7 +190,7 @@ public class PortOverviewService {
         if (portId == null) {
             throw badRequest("端口 ID 不能为空");
         }
-        List<Map<String, Object>> rows = queryPorts(new OverviewFilter(null, null, null, null, null, null, null, null, false, portId));
+        List<Map<String, Object>> rows = queryPorts(new OverviewFilter(null, null, null, null, null, null, null, null, false, portId), null);
         if (rows.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "具体设备端口不存在");
         }
@@ -213,7 +253,7 @@ public class PortOverviewService {
         return controlInterfaceTestService.commandStatus(commandId);
     }
 
-    private List<Map<String, Object>> queryPorts(OverviewFilter filter) {
+    private List<Map<String, Object>> queryPorts(OverviewFilter filter, Long deviceId) {
         StringBuilder sql = new StringBuilder("""
             select port.id as "id", port.port_id as "businessPortId", port.port_name as "portName",
                    port.port_type as "portType", port.speed, port.status as "assetPortStatus",
@@ -294,6 +334,7 @@ public class PortOverviewService {
         appendEquals(sql, args, "rack.id", filter.rackId());
         appendEquals(sql, args, "model.id", filter.modelId());
         appendEquals(sql, args, "port.id", filter.portId());
+        appendEquals(sql, args, "device.id", deviceId);
         if (StringUtils.hasText(filter.deviceType())) {
             sql.append(" and device.device_type = ?");
             args.add(normalizeUpper(filter.deviceType()));

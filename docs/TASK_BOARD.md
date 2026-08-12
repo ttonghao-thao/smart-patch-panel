@@ -2,6 +2,7 @@
 
 ## Done
 
+- 2026-08-12: 【端口管理】完成大设备量导航与实时更新：页面改为固定高度主从工作区，左侧支持设备搜索、配线架/交换机分类和独立滚动，右侧只加载当前设备端口，20 个配线架加 20 个交换机不再纵向展开成长页面。新增登录态 SSE 失效通知，DTU 注册/状态、7.5～7.8 Panel/端口上报及规划核验在事务提交后通知浏览器合并重读 REST 权威快照，支持退避重连、页面恢复完整同步和端口变化高亮；启用 `last_payload_timestamp` 防止旧上报覆盖新端口状态。SSE 只传失效 ID，不虚构现有账号模型尚不具备的用户租户映射，也不把 MQTT 原始状态直接当作聚合业务状态。
 - 2026-08-12: 修复【端口管理】无操作进入即 500：机柜筛选 SQL 原使用 `SELECT DISTINCT`，却按未出现在选择列中的 `rack.display_order` 排序，被 PostgreSQL 拒绝；改为按机柜字段和显示顺序分组后排序，保持机柜去重及既有顺序，并新增 SQL 结构回归测试。
 - 2026-08-12: 【规划链路联合核验】修正“两条规划显示错误 4”和错误实际链路模型：确认系统只允许交换机端口到配线架端口跳线，删除由两个配线架 RFID 端口拼接 `actual_port_links` 的运行路径。新增 `planned_link_verifications`，规划创建/移动先进入 `PENDING` 并在提交后异步采集规划交换机端口 SNMP；7.5/7.6/7.7/7.8 MQTT 上行和周期 SNMP 刷新联合核验。`CORRECT` 仅由新鲜 RFID `CONNECTED+UID` 与新鲜 SNMP `operStatus=UP` 产生；明确断开/非法或 `adminStatus=DOWN` 判错，证据缺失、过期、未绑定及 `operStatus=DOWN` 判未知。机柜按链路统计核验状态，端口和信息点页面移除“实际链路”语义并披露交换机无 UID 导致的交叉跳线识别限制。新增最终结构 V5、ADR-016、功能/变更/回归记录；后端 316 项、前端 105 项测试及前端生产构建通过。
 
@@ -107,6 +108,7 @@
 
 ## Verified
 
+- 端口管理设备导航与实时更新：`mvn -q test`（81 个测试类、322 项通过，0 失败/错误/跳过，覆盖导航/单设备快照、SSE 认证与事务后广播、MQTT 事件及乱序保护）；`npm test -- --run`（15 个测试文件、107 项通过，覆盖主从页面契约和 SSE 分帧）；`npm run build` 通过，保留既有 VueUse PURE 注释和大包体积警告；`git diff --check` 及 MQTT 协议源文件与前端帮助副本一致性检查通过，无 Flyway migration。当前未启动 Backend/Frontend，也未连接真实 PostgreSQL、反向代理、MQTT Broker、DTU 或 20+20 台现场设备；浏览器布局、SSE 长连接/重连和 7.5～7.8 端到端时延需按 `docs/regression/port-management.md` 在部署环境验收。
 - 端口管理初始化 SQL 修复：`mvn -Dtest=PortOverviewServiceTest,PortOverviewControllerTest test`（7 项通过）；`mvn test`（315 项通过，0 失败）；`git diff --check` 通过。当前未连接附件报错所在部署数据库，修复后的 `/api/port-overview/options` 需重新构建部署 Backend 后进行一次真实 PostgreSQL 页面验收。
 - 端口实例前面板总览与 LED 闭环：`mvn test -q`（312 项通过，覆盖状态聚合、真实配线架端口/在线校验、协议 LED 模式、真实 Principal、接口角色及旧端口写入口关闭）；`npm test -- --run`（14 个测试文件、105 项通过，覆盖独立路由、筛选边界、无模板筛选、只读与 LED 入口）；`vue-tsc --noEmit` 和 `npm run build` 通过，保留既有 Rollup PURE 注释和大包体积警告；`git diff --check` 及协议源文件与前端帮助副本一致性检查通过。未运行真实 PostgreSQL 查询、Backend/Frontend 服务和浏览器视觉验收，也未连接真实 SNMP、MQTT Broker 或 DTU 验证 7.11 response；这些项目按 `docs/regression/port-management.md` 在部署环境验收。
 - 机柜链路交互与信息点静态实际拓扑：`mvn test`（303 项通过，覆盖 MANUAL 可空信息点与保留信息点的端点移动、STATIC 必填/只读、信息点静态实际匹配及既有 18 列导入）；`npm test -- --run`（13 个测试文件、101 项通过，其中机柜 25 项、楼栋 8 项）；`vue-tsc --noEmit`、`npm run build`、`git diff --check` 通过，保留现有 Rollup PURE 注释和大包体积警告。本地 Backend/Frontend 未运行，未执行真实 PostgreSQL Flyway、登录权限、浏览器拖动及 MQTT 实际链路现场验收；macOS 无 `pwsh`，仓库治理脚本待 GitHub CI 执行。
