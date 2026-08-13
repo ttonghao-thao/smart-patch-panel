@@ -26,7 +26,7 @@ LED 定位沿用控制接口权限，只有 `SUPER_ADMIN/ADMIN/OPERATOR` 可见�
 - 关键词匹配设备ID、端口号/名称、信息点及规划对端。
 - 页面使用固定高度的主从布局：左侧设备导航支持设备搜索、配线架/交换机分类和独立滚动，右侧只渲染当前设备的完整端口矩阵。即使同一筛选范围内有 20 个配线架和 20 个交换机，页面主体也不会按设备数量持续变长。
 - 当前设备写入 URL 的 `deviceId` 查询参数；筛选后设备仍存在时保留选择，不存在时选择结果中的第一台设备。
-- `CORRECT/核验通过` 表示规划配线架端口的 RFID 为新鲜 `CONNECTED+UID`，且规划交换机端口的新鲜 SNMP `operStatus=UP`；`PENDING` 表示新建/移动后正在核验；`IDLE` 表示端口无规划；`ERROR` 表示配线架明确断开/非法或交换机管理关闭；`UNKNOWN` 表示设备离线、证据缺失/过期/未绑定或 `operStatus=DOWN`。
+- `CORRECT/核验通过` 表示规划配线架端口的 RFID 为新鲜 `CONNECTED+UID`，且规划交换机端口的新鲜 SNMP `operStatus=UP`；`PENDING` 表示新建/移动后正在核验；`IDLE` 表示端口无规划；`ERROR` 表示配线架物理断开或交换机管理关闭；`UNKNOWN` 表示设备离线、证据缺失/过期/未绑定或 `operStatus=DOWN`。告警合规状态独立展示，不作为联合核验的物理证据。
 - 端口卡和详情抽屉的深色状态标签保留 Element Plus 对应状态的高对比文字颜色，页面业务文本样式不得覆盖标签内部文字；`IDLE/空闲`、`ERROR/错误` 等状态必须清晰可读。
 - 页面“刷新数据”只重新读取数据库，不下发 MQTT 查询或 SNMP 轮询。
 - SNMP 与统一设备只按严格业务标识合并；默认 5 分钟未刷新为过期，部署可用 `APP_PORT_OVERVIEW_SNMP_STALE_AFTER` 调整。
@@ -56,6 +56,9 @@ LED 定位沿用控制接口权限，只有 `SUPER_ADMIN/ADMIN/OPERATOR` 可见�
 - 本页不维护型号端口，也不改变规划关系或 SNMP 配置。
 - MQTT 的 `CONNECTED` 只能证明配线架端口观察到跳线；SNMP `UP` 只能证明规划交换机端口在使用。二者同时成立仍不能证明跳线身份，交叉跳线可能无法识别。
 - 当前告警列表只返回能精确关联统一端口或 NMS 配线架端口的告警，不把整台 DTU 的告警错误复制给每个端口。
+- 配线架端口的 `physical_status`、`compliance_status`、`active_alarm_type` 与联合 `verification_status` 是独立事实：EVENT/STATUS 更新物理观察，ALARM 更新合规与活动告警，不会互相清除。端口详情同时展示 MQTT 原始状态、物理状态和合规状态。
+- 期望映射的规划值、待下发值和 DTU 已确认值分开保存。修改后为 `PENDING`，MQTT 发布后为 `PUBLISHED`，只有匹配的 7.11 response 才成为 `APPLIED`；失败为 `FAILED` 并保留错误码和原因。
+- 7.11 只处理 `SET_PORT_LED`、`SYNC_PORT_MAPPING`、`SYNC_ALL_MAPPING`、`OTA_UPGRADE`、`REBOOT`；响应必须同时匹配租户、DTU、命令类型和 `original_msg_id`。
 - 无型号、未生成实例端口或未上架设备不会凭空生成页面数据，应先在设备型号和设备管理流程中完成资料。
 
 ## 验收与回归
@@ -66,5 +69,6 @@ LED 定位沿用控制接口权限，只有 `SUPER_ADMIN/ADMIN/OPERATOR` 可见�
 
 - [端口管理设备导航与实时更新](../changes/2026-08-12-port-overview-navigation-realtime.md)
 - [端口实例前面板总览与 LED 闭环](../changes/2026-08-12-port-instance-overview-and-led.md)
+- [MQTT P0 数据正确性与映射确认闭环](../changes/2026-08-13-mqtt-p0-data-correctness-and-mapping-delivery.md)
 - [ADR-015](../decisions/ADR-015-port-instance-overview-and-controlled-led.md)
 - [ADR-016](../decisions/ADR-016-rfid-snmp-planned-link-verification.md)

@@ -79,7 +79,7 @@ class MqttMessageProcessorTest {
         processor.process("线架系统/CUST_001/patchpanel/DTU_001/PANEL_001/event", json);
 
         verify(jdbcTemplate).update(
-            contains("excluded.last_payload_timestamp >= dtu_port_states.last_payload_timestamp"),
+            contains("excluded.physical_payload_timestamp > dtu_port_states.physical_payload_timestamp"),
             eq(7L),
             eq("PANEL_001"),
             eq(5),
@@ -87,6 +87,9 @@ class MqttMessageProcessorTest {
             eq("32E59506090104E0"),
             eq(null),
             eq("evt_a1b2c3d4"),
+            eq("CONNECTED"),
+            eq("CONNECTED"),
+            eq(1718092800000L),
             eq(1718092800000L)
         );
         ArgumentCaptor<PortOverviewChanged> event = ArgumentCaptor.forClass(PortOverviewChanged.class);
@@ -293,7 +296,7 @@ class MqttMessageProcessorTest {
     }
 
     @Test
-    void acceptsBroadcastConfigResponseCommand() {
+    void rejectsResponseCommandThatIsNotOneOfTheFiveResponseCommands() {
         String json = """
             {
               "msg_id":"rsp_cfg_001",
@@ -311,21 +314,124 @@ class MqttMessageProcessorTest {
             }
             """;
 
-        Map<String, Object> result = processor.process("线架系统/CUST_001/dtu/DTU_001/response", json);
+        assertThatThrownBy(() -> processor.process("线架系统/CUST_001/dtu/DTU_001/response", json))
+            .isInstanceOf(MqttProtocolException.class)
+            .hasMessageContaining("Unsupported MQTT response command");
+    }
 
-        assertThat(result.get("duplicate")).isEqualTo(false);
-        verify(jdbcTemplate).update(eq("""
-            update commands
-            set status = ?,
-                responded_at = now(),
-                finished_at = case when ? then now() else finished_at end,
-                error_code = ?,
-                error_message = ?,
-                result_message = ?,
-                updated_at = now()
-            where mqtt_msg_id = ?
-            """), eq("success"), eq(true), eq(0), eq(null), eq("MQTT command success"), eq("cfg_001"));
-        verify(jdbcTemplate).update("insert into command_logs(command_id, status, message) select id, ?, ? from commands where mqtt_msg_id = ?", "success", "MQTT command success", "cfg_001");
+    @Test
+    void responseWithForgedOriginalMessageIdOrWrongOwnershipCannotUpdateCommand() {
+        String json = """
+            {
+              "msg_id":"rsp_forged_001",
+              "timestamp":1718092800000,
+              "dtu_id":"DTU_001",
+              "type":"RESPONSE",
+              "payload":{
+                "original_msg_id":"forged_control_001",
+                "command":"SET_PORT_LED",
+                "success":true,
+                "result":{"panel_id":"PANEL_001","port_id":5,"led_mode":"BLINK_RED"},
+                "error_code":0,
+                "error_message":null
+              }
+            }
+            """;
+        when(jdbcTemplate.queryForList(
+            contains("from commands"), eq("forged_control_001"), eq("CUST_001"), eq("DTU_001"), eq("SET_PORT_LED")
+        )).thenReturn(List.of());
+
+        processor.process("线架系统/CUST_001/dtu/DTU_001/response", json);
+
+        verify(jdbcTemplate, never()).update(contains("update commands"), any(Object[].class));
+    }
+
+    @Test
+    void duplicateResponseOnlyWritesAuditLogAndDoesNotRewriteResult() {
+        String json = """
+            {
+              "msg_id":"rsp_duplicate_001",
+              "timestamp":1718092800000,
+              "dtu_id":"DTU_001",
+              "type":"RESPONSE",
+              "payload":{
+                "original_msg_id":"led_001",
+                "command":"SET_PORT_LED",
+                "success":true,
+                "result":{"panel_id":"PANEL_001","port_id":5,"led_mode":"BLINK_RED"},
+                "error_code":0,
+                "error_message":null
+              }
+            }
+            """;
+        Map<String, Object> command = new java.util.HashMap<>();
+        command.put("id", 88L);
+        command.put("status", "success");
+        command.put("responded_at", java.time.Instant.now());
+        when(jdbcTemplate.queryForList(
+            contains("from commands"), eq("led_001"), eq("CUST_001"), eq("DTU_001"), eq("SET_PORT_LED")
+        )).thenReturn(List.of(command));
+
+        processor.process("线架系统/CUST_001/dtu/DTU_001/response", json);
+
+        verify(jdbcTemplate).update(
+            "insert into command_logs(command_id, status, message) values (?, 'duplicate_response', ?)",
+            88L,
+            "Ignored duplicate MQTT response msg_id=rsp_duplicate_001"
+        );
+        verify(jdbcTemplate, never()).update(contains("set status = ?"), any(Object[].class));
+    }
+
+    @Test
+    void rejectsInvalidPortAndAlarmFieldCombinationsBeforeBusinessStateMutation() {
+        assertThatThrownBy(() -> processor.process(
+            "线架系统/CUST_001/patchpanel/DTU_001/PANEL_001/status",
+            """
+                {"msg_id":"status_bad_combo","timestamp":1718092800000,"dtu_id":"DTU_001","type":"STATUS","payload":{"panel_id":"PANEL_001","address":1,"position":1,"online":true,"last_poll_time":1718092800000,"ports":[{"port_id":1,"status":"DISCONNECTED","jumper_uid":"32E59506090104E0"}]}}
+                """
+        )).isInstanceOf(MqttProtocolException.class).hasMessageContaining("DISCONNECTED");
+
+        assertThatThrownBy(() -> processor.process(
+            "线架系统/CUST_001/patchpanel/DTU_001/PANEL_001/alarm",
+            """
+                {"msg_id":"alarm_bad_combo","timestamp":1718092800000,"dtu_id":"DTU_001","type":"ALARM","payload":{"panel_id":"PANEL_001","port_id":1,"alarm_type":"ILLEGAL_CONNECT","severity":"WARNING","expected_jumper_uid":"32E59506090104E0","actual_jumper_uid":"32E59506090104E0"}}
+                """
+        )).isInstanceOf(MqttProtocolException.class).hasMessageContaining("different");
+    }
+
+    @Test
+    void alarmUsesOnlyMatchingAppliedMappingAndBindsTheConcretePanelPort() {
+        String json = """
+            {
+              "msg_id":"alm_applied_001","timestamp":1718092800000,"dtu_id":"DTU_001","type":"ALARM",
+              "payload":{"panel_id":"PANEL_001","port_id":8,"alarm_type":"ILLEGAL_DISCONNECT","severity":"CRITICAL",
+                "expected_jumper_uid":"32E59506090104E0","actual_jumper_uid":null}
+            }
+            """;
+        when(jdbcTemplate.queryForList(contains("applied_mapping_version"), any(Object[].class)))
+            .thenReturn(List.of(Map.of("matches", true)));
+        when(jdbcTemplate.queryForObject(
+            eq("select id from nms_patch_panel_ports where dtu_id = ? and panel_id = ? and port_no = ?"),
+            eq(Long.class), eq(7L), eq("PANEL_001"), eq(8)
+        )).thenReturn(48L);
+
+        processor.process("线架系统/CUST_001/patchpanel/DTU_001/PANEL_001/alarm", json);
+
+        verify(alertService).createAlert(
+            eq("ILLEGAL_DISCONNECT"), eq("critical"), eq("PATCH_PANEL_PORT"), eq(48L),
+            eq("配线架端口非法跳线告警"), eq(null),
+            eq("CUST_001:DTU_001:PANEL_001:8:ILLEGAL_DISCONNECT"), any(Map.class)
+        );
+    }
+
+    @Test
+    void rejectsCpuOrMemoryUsageOutsideProtocolRange() {
+        assertThatThrownBy(() -> processor.process(
+            "线架系统/CUST_001/dtu/DTU_001/status",
+            """
+                {"msg_id":"status_invalid_cpu","timestamp":1718092800000,"dtu_id":"DTU_001","type":"STATUS","payload":{"cpu_usage":101,"memory_usage":42,"network_status":"online","panel_online":0,"panel_offline":0,"mqtt_connected":true,"rs485_status":"normal"}}
+                """
+        )).isInstanceOf(MqttProtocolException.class).hasMessageContaining("cpu_usage");
     }
 
     @Test
@@ -394,6 +500,11 @@ class MqttMessageProcessorTest {
             }
             """;
 
+        when(jdbcTemplate.queryForList(
+            contains("from commands"), eq("ota_001"), eq("CUST_001"), eq("DTU_001"), eq("OTA_UPGRADE")
+        )).thenReturn(List.of(Map.of("id", 71L, "status", "running")));
+        when(jdbcTemplate.update(contains("where id = ?"), any(Object[].class))).thenReturn(1);
+
         processor.process("线架系统/CUST_001/dtu/DTU_001/response", json);
 
         verify(jdbcTemplate).update(eq("""
@@ -405,9 +516,11 @@ class MqttMessageProcessorTest {
                 error_message = ?,
                 result_message = ?,
                 updated_at = now()
-            where mqtt_msg_id = ?
+            where id = ?
+              and status in ('pending', 'running')
+              and responded_at is null
             """), eq("running"), eq(false), eq(0), eq(null),
-            eq("OTA response received; awaiting REGISTER firmware confirmation"), eq("ota_001"));
+            eq("OTA response received; awaiting REGISTER firmware confirmation"), eq(71L));
     }
 
     @Test

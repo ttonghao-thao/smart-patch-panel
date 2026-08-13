@@ -15,6 +15,7 @@ class FinalSchemaBaselineTest {
         String manualPlanning = readResource("/db/final-schema/V4__manual_planned_link_optional_info_point.sql").toLowerCase();
         String combinedVerification = readResource("/db/final-schema/V5__planned_link_combined_verification.sql").toLowerCase();
         String modelLifecycle = readResource("/db/final-schema/V6__device_model_configuration_lifecycle.sql").toLowerCase();
+        String mqttPortStateAndMappingDelivery = readResource("/db/final-schema/V7__mqtt_port_state_and_mapping_delivery.sql").toLowerCase();
         String application = readResource("/application.yml");
 
         assertThat(application).contains(
@@ -75,6 +76,12 @@ class FinalSchemaBaselineTest {
             "idx_device_models_configuration_status"
         );
         assertThat(modelLifecycle).doesNotContain("delete from device_models");
+        assertThat(mqttPortStateAndMappingDelivery).contains(
+            "physical_payload_timestamp",
+            "nms_mapping_sync_targets",
+            "mapping_sync_status",
+            "trg_sync_nms_relation_expected_mapping"
+        );
     }
 
     private String readResource(String path) throws Exception {

@@ -211,7 +211,7 @@ public class PlannedLinkVerificationService {
         return jdbcTemplate.queryForList(
             """
                 select link.id, link.rack_id,
-                       panel_state.status as panel_status,
+                       panel_state.physical_status as panel_status,
                        panel_state.jumper_uid as panel_jumper_uid,
                        panel.online as panel_online,
                        panel_state.last_seen_at as panel_observed_at,

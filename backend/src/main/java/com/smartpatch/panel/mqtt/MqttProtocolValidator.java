@@ -23,15 +23,10 @@ final class MqttProtocolValidator {
     );
     private static final Set<String> RESPONSE_COMMANDS = Set.of(
         "SET_PORT_LED",
-        "READ_PANEL_STATUS",
-        "QUERY_JUMPER_STATUS",
-        "QUERY_ENV_SENSOR",
         "SYNC_PORT_MAPPING",
         "SYNC_ALL_MAPPING",
-        "QUERY_DTU_STATUS",
         "OTA_UPGRADE",
-        "REBOOT",
-        "BROADCAST_CONFIG"
+        "REBOOT"
     );
     private static final Set<String> LED_MODES = Set.of("OFF", "BLINK_RED", "BLINK_GREEN", "BLINK_BLUE");
     private static final Set<String> EVENT_TYPES = Set.of("CONNECT", "DISCONNECT", "MOVE");
@@ -41,6 +36,10 @@ final class MqttProtocolValidator {
     private static final Set<String> OTA_STATUSES = Set.of("IDLE", "DOWNLOADING", "VERIFYING", "FLASHING", "SUCCESS", "FAILED");
     private static final Set<String> CHECKSUM_TYPES = Set.of("MD5", "SHA256");
     private static final Set<Integer> OTA_ERROR_CODES = Set.of(0, 1021, 1022, 1023, 1024, 1025);
+    private static final Set<Integer> RESPONSE_ERROR_CODES = Set.of(
+        0, 1001, 1002, 1003, 1004, 1005, 1006, 1007,
+        1011, 1012, 1013, 1014, 1021, 1022, 1023, 1024, 1025, 9999
+    );
     private static final Set<String> NETWORK_TYPES = Set.of("ethernet", "wifi", "4g", "5g");
     private static final Set<String> NETWORK_STATUSES = Set.of("online", "offline", "weak");
     private static final Set<String> RS485_STATUSES = Set.of("normal", "error", "busy");
@@ -135,6 +134,8 @@ final class MqttProtocolValidator {
         if (!RS485_STATUSES.contains(rs485Status)) {
             throw new MqttProtocolException("Invalid MQTT rs485_status: " + rs485Status);
         }
+        validateOptionalPercentage(payload, "cpu_usage");
+        validateOptionalPercentage(payload, "memory_usage");
     }
 
     static void validatePanelEventPayload(JsonNode payload) {
@@ -174,8 +175,15 @@ final class MqttProtocolValidator {
         if (!ALARM_SEVERITIES.contains(severity)) {
             throw new MqttProtocolException("Invalid MQTT severity: " + severity);
         }
-        requiredJumperUid(payload, "expected_jumper_uid");
-        requiredNullableJumperUid(payload, "actual_jumper_uid");
+        String expected = requiredJumperUid(payload, "expected_jumper_uid");
+        String actual = requiredNullableJumperUid(payload, "actual_jumper_uid");
+        String alarmType = requireText(payload, "alarm_type");
+        if ("ILLEGAL_DISCONNECT".equals(alarmType) && actual != null) {
+            throw new MqttProtocolException("MQTT ILLEGAL_DISCONNECT alarm requires null actual_jumper_uid");
+        }
+        if ("ILLEGAL_CONNECT".equals(alarmType) && (actual == null || actual.equals(expected))) {
+            throw new MqttProtocolException("MQTT ILLEGAL_CONNECT alarm requires actual_jumper_uid different from expected_jumper_uid");
+        }
     }
 
     static void validatePanelStatusPayload(JsonNode payload) {
@@ -230,6 +238,21 @@ final class MqttProtocolValidator {
         requireField(payload, "result");
         requireInt(payload, "error_code");
         requireField(payload, "error_message");
+        boolean success = payload.get("success").asBoolean();
+        int errorCode = payload.get("error_code").asInt();
+        if (!RESPONSE_ERROR_CODES.contains(errorCode)) {
+            throw new MqttProtocolException("Undefined MQTT 7.11 error_code: " + errorCode);
+        }
+        JsonNode result = payload.get("result");
+        JsonNode errorMessage = payload.get("error_message");
+        if (success) {
+            if (errorCode != 0 || result == null || !result.isObject() || !errorMessage.isNull()) {
+                throw new MqttProtocolException("Successful MQTT response requires error_code=0, object result and null error_message");
+            }
+        } else if (errorCode == 0 || result == null || !result.isNull() || errorMessage.isNull()
+            || !errorMessage.isTextual() || errorMessage.asText().isBlank()) {
+            throw new MqttProtocolException("Failed MQTT response requires non-zero error_code, null result and error_message");
+        }
         if ("OTA_UPGRADE".equals(command)) {
             validateOtaResponsePayload(payload);
         }
@@ -315,6 +338,9 @@ final class MqttProtocolValidator {
         if ((success && errorCode != 0) || (!success && errorCode == 0)) {
             throw new MqttProtocolException("OTA success and error_code are inconsistent");
         }
+        if (!success) {
+            return;
+        }
         JsonNode result = payload.get("result");
         if (result == null || !result.isObject()) {
             throw new MqttProtocolException("Invalid OTA result");
@@ -390,8 +416,11 @@ final class MqttProtocolValidator {
         String status = requireText(port, "status");
         validatePortStatus(status);
         String jumperUid = requiredNullableJumperUid(port, "jumper_uid");
-        if ("UNKNOWN".equals(status) && jumperUid != null) {
-            throw new MqttProtocolException("MQTT UNKNOWN port status must use null jumper_uid");
+        if (("UNKNOWN".equals(status) || "DISCONNECTED".equals(status)) && jumperUid != null) {
+            throw new MqttProtocolException("MQTT " + status + " port status must use null jumper_uid");
+        }
+        if (("CONNECTED".equals(status) || "ILLEGAL".equals(status)) && jumperUid == null) {
+            throw new MqttProtocolException("MQTT " + status + " port status requires jumper_uid");
         }
     }
 
@@ -493,6 +522,16 @@ final class MqttProtocolValidator {
     private static void validateOptionalNumber(JsonNode node, String field) {
         if (node.hasNonNull(field) && !node.get(field).isNumber()) {
             throw new MqttProtocolException("Invalid MQTT " + field);
+        }
+    }
+
+    private static void validateOptionalPercentage(JsonNode node, String field) {
+        if (node.hasNonNull(field)) {
+            validateOptionalNumber(node, field);
+            double value = node.get(field).asDouble();
+            if (value < 0 || value > 100) {
+                throw new MqttProtocolException("Invalid MQTT " + field + ": " + value);
+            }
         }
     }
 

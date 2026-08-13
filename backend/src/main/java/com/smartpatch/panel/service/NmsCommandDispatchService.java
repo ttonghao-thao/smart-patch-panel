@@ -2,6 +2,7 @@ package com.smartpatch.panel.service;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.smartpatch.panel.mqtt.CommandMqttService;
 import com.smartpatch.panel.mqtt.MqttClientConfigService;
@@ -49,8 +50,10 @@ public class NmsCommandDispatchService {
         payload.put("target", target);
         payload.set("params", params == null ? objectMapper.createObjectNode() : params);
         Long commandId = insertCommand(commandNo, commandType, "DTU", dtuId, payload, operator);
+        stageMappingSync(commandId, dtuId, commandType, target, params);
         statusCommandTracker.register(commandId, dtuId, commandType, target);
         Map<String, Object> publishResult = commandMqttService.publishCommand(commandId);
+        markMappingPublished(commandId);
         return Map.of(
             "commandId", commandId,
             "commandNo", commandNo,
@@ -146,6 +149,84 @@ public class NmsCommandDispatchService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Command payload serialization failed", e);
         }
         return jdbcTemplate.queryForObject("select id from commands where command_no = ?", Long.class, commandNo);
+    }
+
+    private void stageMappingSync(Long commandId, Long dtuId, String commandType, String target, ObjectNode params) {
+        if ("SYNC_PORT_MAPPING".equals(commandType)) {
+            stageMappingTarget(commandId, dtuId, target, params.path("port_id").asInt(), nullableText(params, "jumper_uid"));
+        } else if ("SYNC_ALL_MAPPING".equals(commandType) && params != null && params.path("mappings").isArray()) {
+            for (JsonNode mapping : params.path("mappings")) {
+                stageMappingTarget(
+                    commandId,
+                    dtuId,
+                    mapping.path("panel_id").asText(),
+                    mapping.path("port_id").asInt(),
+                    nullableText(mapping, "jumper_uid")
+                );
+            }
+        }
+    }
+
+    private void stageMappingTarget(Long commandId, Long dtuId, String panelId, int portNo, String expectedJumperUid) {
+        Long portId = jdbcTemplate.queryForObject(
+            "select id from nms_patch_panel_ports where dtu_id = ? and panel_id = ? and port_no = ?",
+            Long.class,
+            dtuId,
+            panelId,
+            portNo
+        );
+        Long mappingVersion = jdbcTemplate.queryForObject(
+            """
+            update nms_patch_panel_ports
+            set expected_jumper_uid = ?,
+                pending_expected_jumper_uid = ?,
+                mapping_version = mapping_version + 1,
+                pending_mapping_version = mapping_version + 1,
+                mapping_sync_status = 'PENDING',
+                mapping_last_error_code = null,
+                mapping_last_error_message = null,
+                updated_at = now()
+            where id = ?
+            returning mapping_version
+            """,
+            Long.class,
+            expectedJumperUid,
+            expectedJumperUid,
+            portId
+        );
+        jdbcTemplate.update(
+            """
+            insert into nms_mapping_sync_targets(command_id, patch_panel_port_id, expected_jumper_uid, mapping_version)
+            values (?, ?, ?, ?)
+            on conflict (command_id, patch_panel_port_id) do update
+            set expected_jumper_uid = excluded.expected_jumper_uid,
+                mapping_version = excluded.mapping_version,
+                updated_at = now()
+            """,
+            commandId,
+            portId,
+            expectedJumperUid,
+            mappingVersion
+        );
+    }
+
+    private void markMappingPublished(Long commandId) {
+        jdbcTemplate.update(
+            """
+            update nms_patch_panel_ports port
+            set mapping_sync_status = case when port.pending_mapping_version = target.mapping_version then 'PUBLISHED' else port.mapping_sync_status end,
+                mapping_last_published_at = now(),
+                updated_at = now()
+            from nms_mapping_sync_targets target
+            where target.command_id = ?
+              and target.patch_panel_port_id = port.id
+            """,
+            commandId
+        );
+    }
+
+    private String nullableText(JsonNode node, String field) {
+        return node != null && node.hasNonNull(field) ? node.get(field).asText() : null;
     }
 
     private Long number(Object value) {

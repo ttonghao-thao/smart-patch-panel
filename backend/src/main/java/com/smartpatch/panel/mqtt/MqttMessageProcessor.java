@@ -311,16 +311,13 @@ public class MqttMessageProcessor {
             nullableText(payload, "event_id"),
             envelope.timestamp()
         );
-        upsertNmsPortState(
+        upsertNmsPhysicalPortState(
             topic.customerId(),
             dtuId,
             panelId,
             intValue(payload, "port_id"),
             nullableJumperUid(payload, "jumper_uid"),
             eventToPortStatus(requiredText(payload, "event_type")),
-            "UNKNOWN",
-            null,
-            false,
             requiredText(payload, "event_type"),
             nullableText(payload, "event_id"),
             envelope.timestamp()
@@ -340,39 +337,52 @@ public class MqttMessageProcessor {
         JsonNode payload = envelope.payload();
         String panelId = panelId(topic, payload);
         Integer portId = intValue(payload, "port_id");
-        upsertPortState(
+        String expectedJumperUid = nullableJumperUid(payload, "expected_jumper_uid");
+        String actualJumperUid = nullableJumperUid(payload, "actual_jumper_uid");
+        String alarmType = requiredText(payload, "alarm_type");
+        boolean matchesAppliedMapping = hasAppliedMapping(dtuId, panelId, portId, expectedJumperUid);
+        if (matchesAppliedMapping) {
+            upsertAlarmPortState(dtuId, panelId, portId, actualJumperUid, alarmType, envelope.timestamp());
+            upsertNmsAlarmPortState(topic.customerId(), dtuId, panelId, portId, actualJumperUid, alarmType, envelope.timestamp());
+        } else {
+            String physicalStatus = actualJumperUid == null ? "DISCONNECTED" : "CONNECTED";
+            upsertPortState(dtuId, panelId, portId, physicalStatus, actualJumperUid, null, null, envelope.timestamp());
+            upsertNmsPhysicalPortState(topic.customerId(), dtuId, panelId, portId, actualJumperUid, physicalStatus, "ALARM_UNAPPLIED", envelope.msgId(), envelope.timestamp());
+            log.warn(
+                "Ignored MQTT alarm compliance transition without matching applied mapping dtuId={} panelId={} portId={} expectedUid={}",
+                dtuId, panelId, portId, expectedJumperUid
+            );
+        }
+        Long patchPanelPortId = jdbcTemplate.queryForObject(
+            "select id from nms_patch_panel_ports where dtu_id = ? and panel_id = ? and port_no = ?",
+            Long.class,
             dtuId,
             panelId,
-            portId,
-            "ILLEGAL",
-            nullableJumperUid(payload, "actual_jumper_uid"),
-            null,
-            envelope.msgId(),
-            envelope.timestamp()
-        );
-        upsertNmsPortState(
-            topic.customerId(),
-            dtuId,
-            panelId,
-            portId,
-            nullableJumperUid(payload, "actual_jumper_uid"),
-            "UNKNOWN",
-            requiredText(payload, "alarm_type"),
-            requiredText(payload, "alarm_type"),
-            true,
-            "ALARM",
-            envelope.msgId(),
-            envelope.timestamp()
+            portId
         );
         String severity = nullableText(payload, "severity");
-        alertService.createAlert(
-            requiredText(payload, "alarm_type"),
-            severity == null ? "warning" : severity.toLowerCase(),
-            "DTU",
-            dtuId,
-            "DTU 非法跳线告警",
-            nullableText(payload, "description")
-        );
+        Map<String, Object> evidence = new LinkedHashMap<>();
+        evidence.put("msg_id", envelope.msgId());
+        evidence.put("customer_id", topic.customerId());
+        evidence.put("dtu_id", envelope.dtuId());
+        evidence.put("panel_id", panelId);
+        evidence.put("port_id", portId);
+        evidence.put("expected_jumper_uid", nullableJumperUid(payload, "expected_jumper_uid"));
+        evidence.put("actual_jumper_uid", nullableJumperUid(payload, "actual_jumper_uid"));
+        evidence.put("severity", severity);
+        evidence.put("payload_timestamp", envelope.timestamp());
+        if (matchesAppliedMapping) {
+            alertService.createAlert(
+                alarmType,
+                severity == null ? "warning" : severity.toLowerCase(),
+                "PATCH_PANEL_PORT",
+                patchPanelPortId,
+                "配线架端口非法跳线告警",
+                nullableText(payload, "description"),
+                topic.customerId() + ":" + envelope.dtuId() + ":" + panelId + ":" + portId + ":" + alarmType,
+                evidence
+            );
+        }
         plannedLinkVerificationService.verifyForPanelPort(dtuId, panelId, portId, "MQTT_ALARM");
         applicationEventPublisher.publishEvent(PortOverviewChanged.panel(
             "PORT_ALARM", dtuId, panelId, List.of(portId), envelope.timestamp()
@@ -401,16 +411,13 @@ public class MqttMessageProcessor {
                 String status = requiredText(port, "status");
                 String jumperUid = nullableJumperUid(port, "jumper_uid");
                 upsertPortState(dtuId, panelId, portId, status, jumperUid, null, null, envelope.timestamp());
-                upsertNmsPortState(
+                upsertNmsPhysicalPortState(
                     topic.customerId(),
                     dtuId,
                     panelId,
                     portId,
                     jumperUid,
                     status,
-                    "NORMAL",
-                    null,
-                    false,
                     "STATUS",
                     null,
                     envelope.timestamp()
@@ -446,7 +453,7 @@ public class MqttMessageProcessor {
                     String status = requiredText(port, "status");
                     String jumperUid = nullableJumperUid(port, "jumper_uid");
                     upsertPortState(dtuId, panelId, portId, status, jumperUid, null, null, envelope.timestamp());
-                    upsertNmsPortState(topic.customerId(), dtuId, panelId, portId, jumperUid, status, "NORMAL", null, false, "JUMPER_STATUS", null, envelope.timestamp());
+                    upsertNmsPhysicalPortState(topic.customerId(), dtuId, panelId, portId, jumperUid, status, "JUMPER_STATUS", null, envelope.timestamp());
                     plannedLinkVerificationService.verifyForPanelPort(dtuId, panelId, portId, "JUMPER_STATUS");
                 }
             }
@@ -482,13 +489,45 @@ public class MqttMessageProcessor {
     private void handleResponse(MqttTopic topic, MqttEnvelope envelope) {
         JsonNode payload = envelope.payload();
         boolean success = boolValue(payload, "success", false);
-        boolean otaUpgrade = "OTA_UPGRADE".equals(requiredText(payload, "command"));
+        String commandType = requiredText(payload, "command");
+        List<Map<String, Object>> commands = jdbcTemplate.queryForList(
+            """
+            select id, status, responded_at
+            from commands
+            where mqtt_msg_id = ?
+              and customer_id = ?
+              and dtu_code = ?
+              and command_type = ?
+            """,
+            requiredText(payload, "original_msg_id"),
+            topic.customerId(),
+            envelope.dtuId(),
+            commandType
+        );
+        if (commands.isEmpty()) {
+            log.warn(
+                "Ignored MQTT response with mismatched ownership/correlation customerId={} dtuId={} command={} originalMsgId={}",
+                topic.customerId(), envelope.dtuId(), commandType, requiredText(payload, "original_msg_id")
+            );
+            return;
+        }
+        Map<String, Object> command = commands.get(0);
+        Long commandId = ((Number) command.get("id")).longValue();
+        if (command.get("responded_at") != null || isTerminalCommandStatus(String.valueOf(command.get("status")))) {
+            jdbcTemplate.update(
+                "insert into command_logs(command_id, status, message) values (?, 'duplicate_response', ?)",
+                commandId,
+                "Ignored duplicate MQTT response msg_id=" + envelope.msgId()
+            );
+            return;
+        }
+        boolean otaUpgrade = "OTA_UPGRADE".equals(commandType);
         boolean terminal = !success || !otaUpgrade;
         String commandStatus = success ? (otaUpgrade ? "running" : "success") : "failed";
         String resultMessage = success
             ? (otaUpgrade ? "OTA response received; awaiting REGISTER firmware confirmation" : "MQTT command success")
             : nullableText(payload, "error_message");
-        jdbcTemplate.update(
+        int changed = jdbcTemplate.update(
             """
             update commands
             set status = ?,
@@ -498,21 +537,71 @@ public class MqttMessageProcessor {
                 error_message = ?,
                 result_message = ?,
                 updated_at = now()
-            where mqtt_msg_id = ?
+            where id = ?
+              and status in ('pending', 'running')
+              and responded_at is null
             """,
             commandStatus,
             terminal,
             intValue(payload, "error_code"),
             nullableText(payload, "error_message"),
             resultMessage,
-            requiredText(payload, "original_msg_id")
+            commandId
         );
-        jdbcTemplate.update(
-            "insert into command_logs(command_id, status, message) select id, ?, ? from commands where mqtt_msg_id = ?",
-            commandStatus,
-            resultMessage,
-            requiredText(payload, "original_msg_id")
-        );
+        if (changed == 0) {
+            jdbcTemplate.update("insert into command_logs(command_id, status, message) values (?, 'duplicate_response', ?)", commandId,
+                "Ignored duplicate MQTT response msg_id=" + envelope.msgId());
+            return;
+        }
+        jdbcTemplate.update("insert into command_logs(command_id, status, message) values (?, ?, ?)", commandId, commandStatus, resultMessage);
+        if ("SYNC_PORT_MAPPING".equals(commandType) || "SYNC_ALL_MAPPING".equals(commandType)) {
+            applyMappingResponse(commandId, success, intValue(payload, "error_code"), nullableText(payload, "error_message"));
+        }
+    }
+
+    private boolean isTerminalCommandStatus(String status) {
+        return "success".equalsIgnoreCase(status)
+            || "failed".equalsIgnoreCase(status)
+            || "timeout".equalsIgnoreCase(status)
+            || "cancelled".equalsIgnoreCase(status);
+    }
+
+    private void applyMappingResponse(Long commandId, boolean success, Integer errorCode, String errorMessage) {
+        if (success) {
+            jdbcTemplate.update(
+                """
+                update nms_patch_panel_ports port
+                set applied_expected_jumper_uid = target.expected_jumper_uid,
+                    applied_mapping_version = target.mapping_version,
+                    mapping_applied_at = now(),
+                    mapping_sync_status = case when port.pending_mapping_version = target.mapping_version then 'APPLIED' else port.mapping_sync_status end,
+                    mapping_last_error_code = null,
+                    mapping_last_error_message = null,
+                    updated_at = now()
+                from nms_mapping_sync_targets target
+                where target.command_id = ?
+                  and target.patch_panel_port_id = port.id
+                """,
+                commandId
+            );
+        } else {
+            jdbcTemplate.update(
+                """
+                update nms_patch_panel_ports port
+                set mapping_sync_status = 'FAILED',
+                    mapping_last_error_code = ?,
+                    mapping_last_error_message = ?,
+                    updated_at = now()
+                from nms_mapping_sync_targets target
+                where target.command_id = ?
+                  and target.patch_panel_port_id = port.id
+                  and port.pending_mapping_version = target.mapping_version
+                """,
+                errorCode,
+                errorMessage,
+                commandId
+            );
+        }
     }
 
     private void confirmOtaByRegister(Long dtuId, String firmwareVersion) {
@@ -600,30 +689,97 @@ public class MqttMessageProcessor {
         String eventId,
         Long payloadTimestamp
     ) {
+        String physicalStatus = normalizePhysicalStatus(status);
         jdbcTemplate.update(
             """
-            insert into dtu_port_states(dtu_id, panel_id, port_id, status, jumper_uid, previous_jumper_uid, last_event_id, last_payload_timestamp, last_seen_at, updated_at)
-            values (?, ?, ?, ?, ?, ?, ?, ?, now(), now())
+            insert into dtu_port_states(
+                dtu_id, panel_id, port_id, status, jumper_uid, previous_jumper_uid, last_event_id,
+                raw_dtu_status, physical_status, physical_payload_timestamp, last_payload_timestamp, last_seen_at, updated_at
+            ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, now(), now())
             on conflict (dtu_id, panel_id, port_id) do update set
                 status = excluded.status,
                 jumper_uid = excluded.jumper_uid,
                 previous_jumper_uid = excluded.previous_jumper_uid,
                 last_event_id = coalesce(excluded.last_event_id, dtu_port_states.last_event_id),
-                last_payload_timestamp = coalesce(excluded.last_payload_timestamp, dtu_port_states.last_payload_timestamp),
+                raw_dtu_status = excluded.raw_dtu_status,
+                physical_status = excluded.physical_status,
+                physical_payload_timestamp = excluded.physical_payload_timestamp,
+                last_payload_timestamp = greatest(dtu_port_states.last_payload_timestamp, excluded.last_payload_timestamp),
                 last_seen_at = now(),
                 updated_at = now()
-            where dtu_port_states.last_payload_timestamp is null
-               or excluded.last_payload_timestamp is null
-               or excluded.last_payload_timestamp >= dtu_port_states.last_payload_timestamp
+            where dtu_port_states.physical_payload_timestamp is null
+               or excluded.physical_payload_timestamp is null
+               or excluded.physical_payload_timestamp > dtu_port_states.physical_payload_timestamp
             """,
+            dtuId, panelId, portId, status, jumperUid, previousJumperUid, eventId,
+            status, physicalStatus, payloadTimestamp, payloadTimestamp
+        );
+    }
+
+    private boolean hasAppliedMapping(Long dtuId, String panelId, Integer portId, String expectedJumperUid) {
+        return jdbcTemplate.queryForList(
+            """
+            select applied_mapping_version is not null
+                   and applied_expected_jumper_uid is not distinct from ? as matches
+            from nms_patch_panel_ports
+            where dtu_id = ? and panel_id = ? and port_no = ?
+            """,
+            expectedJumperUid,
             dtuId,
             panelId,
-            portId,
-            status,
-            jumperUid,
-            previousJumperUid,
-            eventId,
-            payloadTimestamp
+            portId
+        ).stream().anyMatch(row -> Boolean.TRUE.equals(row.get("matches")));
+    }
+
+    private void upsertAlarmPortState(Long dtuId, String panelId, Integer portId, String actualJumperUid, String alarmType, Long payloadTimestamp) {
+        String physicalStatus = actualJumperUid == null ? "DISCONNECTED" : "CONNECTED";
+        jdbcTemplate.update(
+            """
+            insert into dtu_port_states(
+                dtu_id, panel_id, port_id, status, jumper_uid, raw_dtu_status, physical_status,
+                compliance_status, active_alarm_type, alarm_active, physical_payload_timestamp,
+                compliance_payload_timestamp, alarm_payload_timestamp, last_payload_timestamp, last_seen_at, updated_at
+            ) values (?, ?, ?, ?, ?, 'ILLEGAL', ?, ?, ?, true, ?, ?, ?, ?, now(), now())
+            on conflict (dtu_id, panel_id, port_id) do update set
+                status = case when dtu_port_states.physical_payload_timestamp is null
+                                  or excluded.physical_payload_timestamp is null
+                                  or excluded.physical_payload_timestamp > dtu_port_states.physical_payload_timestamp
+                              then excluded.status else dtu_port_states.status end,
+                jumper_uid = case when dtu_port_states.physical_payload_timestamp is null
+                                      or excluded.physical_payload_timestamp is null
+                                      or excluded.physical_payload_timestamp > dtu_port_states.physical_payload_timestamp
+                                  then excluded.jumper_uid else dtu_port_states.jumper_uid end,
+                raw_dtu_status = case when dtu_port_states.physical_payload_timestamp is null
+                                          or excluded.physical_payload_timestamp is null
+                                          or excluded.physical_payload_timestamp > dtu_port_states.physical_payload_timestamp
+                                      then excluded.raw_dtu_status else dtu_port_states.raw_dtu_status end,
+                physical_status = case when dtu_port_states.physical_payload_timestamp is null
+                                           or excluded.physical_payload_timestamp is null
+                                           or excluded.physical_payload_timestamp > dtu_port_states.physical_payload_timestamp
+                                       then excluded.physical_status else dtu_port_states.physical_status end,
+                physical_payload_timestamp = case when dtu_port_states.physical_payload_timestamp is null
+                                                       or excluded.physical_payload_timestamp is null
+                                                       or excluded.physical_payload_timestamp > dtu_port_states.physical_payload_timestamp
+                                                   then excluded.physical_payload_timestamp else dtu_port_states.physical_payload_timestamp end,
+                compliance_status = case when dtu_port_states.compliance_payload_timestamp is null
+                                             or excluded.compliance_payload_timestamp is null
+                                             or excluded.compliance_payload_timestamp > dtu_port_states.compliance_payload_timestamp
+                                         then excluded.compliance_status else dtu_port_states.compliance_status end,
+                active_alarm_type = case when dtu_port_states.alarm_payload_timestamp is null
+                                             or excluded.alarm_payload_timestamp is null
+                                             or excluded.alarm_payload_timestamp > dtu_port_states.alarm_payload_timestamp
+                                         then excluded.active_alarm_type else dtu_port_states.active_alarm_type end,
+                alarm_active = case when dtu_port_states.alarm_payload_timestamp is null
+                                        or excluded.alarm_payload_timestamp is null
+                                        or excluded.alarm_payload_timestamp > dtu_port_states.alarm_payload_timestamp
+                                    then excluded.alarm_active else dtu_port_states.alarm_active end,
+                compliance_payload_timestamp = greatest(dtu_port_states.compliance_payload_timestamp, excluded.compliance_payload_timestamp),
+                alarm_payload_timestamp = greatest(dtu_port_states.alarm_payload_timestamp, excluded.alarm_payload_timestamp),
+                last_payload_timestamp = greatest(dtu_port_states.last_payload_timestamp, excluded.last_payload_timestamp),
+                last_seen_at = now(), updated_at = now()
+            """,
+            dtuId, panelId, portId, "ILLEGAL", actualJumperUid, physicalStatus, alarmType, alarmType,
+            payloadTimestamp, payloadTimestamp, payloadTimestamp, payloadTimestamp
         );
     }
 
@@ -706,24 +862,21 @@ public class MqttMessageProcessor {
         );
     }
 
-    private void upsertNmsPortState(
+    private void upsertNmsPhysicalPortState(
         String customerCode,
         Long dtuId,
         String panelId,
         Integer portNo,
         String jumperUid,
         String physicalStatus,
-        String complianceStatus,
-        String activeAlarmType,
-        boolean alarmActive,
         String eventType,
         String eventId,
         Long payloadTimestamp
     ) {
         jdbcTemplate.update(
             """
-            insert into nms_patch_panel_ports(customer_id, patch_panel_id, dtu_id, panel_id, port_no, port_label, actual_jumper_uid, raw_dtu_status, physical_status, compliance_status, active_alarm_type, alarm_active, last_event_type, last_event_id, last_payload_timestamp, last_seen_at, status, updated_at)
-            values (?, (select id from nms_patch_panels where panel_code = ?), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, now(), ?, now())
+            insert into nms_patch_panel_ports(customer_id, patch_panel_id, dtu_id, panel_id, port_no, port_label, actual_jumper_uid, raw_dtu_status, physical_status, last_event_type, last_event_id, physical_payload_timestamp, last_payload_timestamp, last_seen_at, status, updated_at)
+            values (?, (select id from nms_patch_panels where panel_code = ?), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, now(), ?, now())
             on conflict (panel_id, port_no) do update set
                 customer_id = coalesce(excluded.customer_id, nms_patch_panel_ports.customer_id),
                 patch_panel_id = coalesce(excluded.patch_panel_id, nms_patch_panel_ports.patch_panel_id),
@@ -731,18 +884,16 @@ public class MqttMessageProcessor {
                 actual_jumper_uid = excluded.actual_jumper_uid,
                 raw_dtu_status = excluded.raw_dtu_status,
                 physical_status = excluded.physical_status,
-                compliance_status = excluded.compliance_status,
-                active_alarm_type = excluded.active_alarm_type,
-                alarm_active = excluded.alarm_active,
                 last_event_type = excluded.last_event_type,
                 last_event_id = coalesce(excluded.last_event_id, nms_patch_panel_ports.last_event_id),
-                last_payload_timestamp = coalesce(excluded.last_payload_timestamp, nms_patch_panel_ports.last_payload_timestamp),
+                physical_payload_timestamp = excluded.physical_payload_timestamp,
+                last_payload_timestamp = greatest(nms_patch_panel_ports.last_payload_timestamp, excluded.last_payload_timestamp),
                 last_seen_at = now(),
                 status = excluded.status,
                 updated_at = now()
-            where nms_patch_panel_ports.last_payload_timestamp is null
-                or excluded.last_payload_timestamp is null
-                or excluded.last_payload_timestamp >= nms_patch_panel_ports.last_payload_timestamp
+            where nms_patch_panel_ports.physical_payload_timestamp is null
+                or excluded.physical_payload_timestamp is null
+                or excluded.physical_payload_timestamp > nms_patch_panel_ports.physical_payload_timestamp
             """,
             customerDbId(customerCode),
             panelId,
@@ -753,13 +904,68 @@ public class MqttMessageProcessor {
             jumperUid,
             physicalStatus,
             normalizePhysicalStatus(physicalStatus),
-            complianceStatus,
-            activeAlarmType,
-            alarmActive,
             eventType,
             eventId,
             payloadTimestamp,
-            "NORMAL".equals(complianceStatus) ? normalizePhysicalStatus(physicalStatus) : complianceStatus
+            payloadTimestamp,
+            normalizePhysicalStatus(physicalStatus)
+        );
+    }
+
+    private void upsertNmsAlarmPortState(
+        String customerCode, Long dtuId, String panelId, Integer portNo, String actualJumperUid, String alarmType, Long payloadTimestamp
+    ) {
+        String physicalStatus = actualJumperUid == null ? "DISCONNECTED" : "CONNECTED";
+        jdbcTemplate.update(
+            """
+            insert into nms_patch_panel_ports(
+                customer_id, patch_panel_id, dtu_id, panel_id, port_no, port_label, actual_jumper_uid,
+                raw_dtu_status, physical_status, compliance_status, active_alarm_type, alarm_active,
+                physical_payload_timestamp, compliance_payload_timestamp, alarm_payload_timestamp,
+                last_payload_timestamp, last_seen_at, status, updated_at
+            ) values (?, (select id from nms_patch_panels where panel_code = ?), ?, ?, ?, ?, ?, 'ILLEGAL', ?, ?, ?, true, ?, ?, ?, ?, now(), ?, now())
+            on conflict (panel_id, port_no) do update set
+                actual_jumper_uid = case when nms_patch_panel_ports.physical_payload_timestamp is null
+                                             or excluded.physical_payload_timestamp is null
+                                             or excluded.physical_payload_timestamp > nms_patch_panel_ports.physical_payload_timestamp
+                                         then excluded.actual_jumper_uid else nms_patch_panel_ports.actual_jumper_uid end,
+                raw_dtu_status = case when nms_patch_panel_ports.physical_payload_timestamp is null
+                                          or excluded.physical_payload_timestamp is null
+                                          or excluded.physical_payload_timestamp > nms_patch_panel_ports.physical_payload_timestamp
+                                      then excluded.raw_dtu_status else nms_patch_panel_ports.raw_dtu_status end,
+                physical_status = case when nms_patch_panel_ports.physical_payload_timestamp is null
+                                           or excluded.physical_payload_timestamp is null
+                                           or excluded.physical_payload_timestamp > nms_patch_panel_ports.physical_payload_timestamp
+                                       then excluded.physical_status else nms_patch_panel_ports.physical_status end,
+                physical_payload_timestamp = case when nms_patch_panel_ports.physical_payload_timestamp is null
+                                                       or excluded.physical_payload_timestamp is null
+                                                       or excluded.physical_payload_timestamp > nms_patch_panel_ports.physical_payload_timestamp
+                                                   then excluded.physical_payload_timestamp else nms_patch_panel_ports.physical_payload_timestamp end,
+                compliance_status = case when nms_patch_panel_ports.compliance_payload_timestamp is null
+                                             or excluded.compliance_payload_timestamp is null
+                                             or excluded.compliance_payload_timestamp > nms_patch_panel_ports.compliance_payload_timestamp
+                                         then excluded.compliance_status else nms_patch_panel_ports.compliance_status end,
+                active_alarm_type = case when nms_patch_panel_ports.alarm_payload_timestamp is null
+                                             or excluded.alarm_payload_timestamp is null
+                                             or excluded.alarm_payload_timestamp > nms_patch_panel_ports.alarm_payload_timestamp
+                                         then excluded.active_alarm_type else nms_patch_panel_ports.active_alarm_type end,
+                alarm_active = case when nms_patch_panel_ports.alarm_payload_timestamp is null
+                                        or excluded.alarm_payload_timestamp is null
+                                        or excluded.alarm_payload_timestamp > nms_patch_panel_ports.alarm_payload_timestamp
+                                    then excluded.alarm_active else nms_patch_panel_ports.alarm_active end,
+                compliance_payload_timestamp = greatest(nms_patch_panel_ports.compliance_payload_timestamp, excluded.compliance_payload_timestamp),
+                alarm_payload_timestamp = greatest(nms_patch_panel_ports.alarm_payload_timestamp, excluded.alarm_payload_timestamp),
+                last_payload_timestamp = greatest(nms_patch_panel_ports.last_payload_timestamp, excluded.last_payload_timestamp),
+                last_seen_at = now(),
+                status = case when nms_patch_panel_ports.compliance_payload_timestamp is null
+                                   or excluded.compliance_payload_timestamp is null
+                                   or excluded.compliance_payload_timestamp > nms_patch_panel_ports.compliance_payload_timestamp
+                               then excluded.compliance_status else nms_patch_panel_ports.status end,
+                updated_at = now()
+            """,
+            customerDbId(customerCode), panelId, dtuId, panelId, portNo, "P" + portNo, actualJumperUid,
+            physicalStatus, alarmType, alarmType, payloadTimestamp, payloadTimestamp, payloadTimestamp,
+            payloadTimestamp, alarmType
         );
     }
 
@@ -788,9 +994,9 @@ public class MqttMessageProcessor {
             return "UNKNOWN";
         }
         return switch (status.toUpperCase()) {
-            case "CONNECT", "CONNECTED", "ONLINE", "NORMAL", "OCCUPIED" -> "CONNECTED";
+            case "CONNECT", "CONNECTED", "ONLINE", "NORMAL", "OCCUPIED", "ILLEGAL" -> "CONNECTED";
             case "DISCONNECT", "DISCONNECTED", "OFFLINE", "FREE" -> "DISCONNECTED";
-            default -> status.toUpperCase();
+            default -> "UNKNOWN";
         };
     }
 

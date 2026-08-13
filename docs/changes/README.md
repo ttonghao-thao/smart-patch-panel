@@ -6,6 +6,8 @@
 
 ## 索引
 
+- [2026-08-13 MQTT P0 数据正确性与映射确认闭环](2026-08-13-mqtt-p0-data-correctness-and-mapping-delivery.md)
+- [2026-08-13 功能完成与优化清单](2026-08-13-feature-completion-and-optimization-checklist.md)
 - [2026-08-13 后台菜单清理与业务入口整合](2026-08-13-sidebar-menu-consolidation.md)
 - [2026-08-12 设备型号与端口管理合并](2026-08-12-device-model-port-management-integration.md)
 - [2026-08-12 端口管理设备导航与实时更新](2026-08-12-port-overview-navigation-realtime.md)

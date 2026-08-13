@@ -15,6 +15,19 @@ public class AlertService {
         return lifecycleService.raise(type, severity, sourceType, sourceId, title, content, type + ":" + sourceType + ":" + sourceId, Map.of());
     }
 
+    public Map<String, Object> createAlert(
+        String type,
+        String severity,
+        String sourceType,
+        Long sourceId,
+        String title,
+        String content,
+        String mergeKey,
+        Map<String, Object> evidence
+    ) {
+        return lifecycleService.raise(type, severity, sourceType, sourceId, title, content, mergeKey, evidence);
+    }
+
     public Map<String, Object> transition(Long id, String status, String eventType, String operator, String message) {
         return lifecycleService.transition(id, eventType, operator, message);
     }

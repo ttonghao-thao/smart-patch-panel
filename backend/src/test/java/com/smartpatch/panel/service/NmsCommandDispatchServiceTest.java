@@ -3,6 +3,7 @@ package com.smartpatch.panel.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -89,5 +90,28 @@ class NmsCommandDispatchServiceTest {
             .isEqualTo(HttpStatus.BAD_REQUEST);
 
         verify(commandMqttService, never()).publishCommand(any());
+    }
+
+    @Test
+    void mappingSyncIsPendingUntilTheMatchingDtuResponseConfirmsIt() {
+        when(jdbcTemplate.queryForMap("select id, code, customer_id from dtu_controllers where id = ?", 8L))
+            .thenReturn(Map.of("id", 8L, "code", "DTU_200", "customer_id", "TENANT_A"));
+        when(mqttClientConfigService.isCustomerAllowed("TENANT_A")).thenReturn(true);
+        when(jdbcTemplate.queryForObject(eq("select id from commands where command_no = ?"), eq(Long.class), any(String.class))).thenReturn(19L);
+        when(jdbcTemplate.queryForObject(
+            eq("select id from nms_patch_panel_ports where dtu_id = ? and panel_id = ? and port_no = ?"),
+            eq(Long.class), eq(8L), eq("PANEL_01"), eq(6)
+        )).thenReturn(41L);
+        when(jdbcTemplate.queryForObject(contains("returning mapping_version"), eq(Long.class),
+            eq("32E59506090104E0"), eq("32E59506090104E0"), eq(41L))).thenReturn(3L);
+        when(commandMqttService.publishCommand(19L)).thenReturn(Map.of("mqttTopic", "线架系统/TENANT_A/dtu/DTU_200/control"));
+        ObjectNode params = objectMapper.createObjectNode();
+        params.put("port_id", 6);
+        params.put("jumper_uid", "32E59506090104E0");
+
+        service.dispatchDtuCommand(8L, "SYNC_PORT_MAPPING", "PANEL_01", params, "operator");
+
+        verify(jdbcTemplate).update(contains("insert into nms_mapping_sync_targets"), eq(19L), eq(41L), eq("32E59506090104E0"), eq(3L));
+        verify(jdbcTemplate).update(contains("mapping_sync_status = case when"), eq(19L));
     }
 }
