@@ -29,7 +29,6 @@ interface DeviceModel {
   version?: number;
   brand_code?: string;
   brand_name?: string;
-  actual_port_count?: number;
   device_count?: number;
 }
 
@@ -163,7 +162,6 @@ function syncForm(model: DeviceModel) {
     version: Number(model.version || 0),
     brand_code: model.brand_code,
     brand_name: model.brand_name,
-    actual_port_count: Number(model.actual_port_count || 0),
     device_count: Number(model.device_count || 0)
   });
 }
@@ -272,8 +270,8 @@ function validateTemplate() {
     ElMessage.warning('请上传设备样张');
     return false;
   }
-  if (Number(form.port_count || 0) !== templatePorts.value.length) {
-    ElMessage.warning(`型号端口数量为 ${form.port_count || 0}，当前已确认 ${templatePorts.value.length} 个端口，请核对后再保存`);
+  if (templatePorts.value.length < 1 || templatePorts.value.length > 256) {
+    ElMessage.warning('请确认1到256个有效端口后再保存');
     return false;
   }
   return true;
@@ -633,7 +631,9 @@ async function savePorts() {
       model_code: form.model_code,
       device_category: form.device_category,
       panel_image_url: form.panel_image_url,
-      port_count: form.port_count,
+      // The value entered when creating a draft is only a preset. The confirmed
+      // port list is authoritative when the model is completed.
+      port_count: templatePorts.value.length,
       u_height: form.u_height,
       panel_layout: form.panel_layout,
       standard_width: frontImageWidth.value,
@@ -741,7 +741,7 @@ onMounted(async () => {
           </el-table-column>
           <el-table-column label="端口" width="86">
             <template #default="{ row }">
-              {{ row.actual_port_count || 0 }}/{{ row.port_count || 0 }}
+              {{ row.port_count || 0 }}
             </template>
           </el-table-column>
           <el-table-column label="状态" width="88">

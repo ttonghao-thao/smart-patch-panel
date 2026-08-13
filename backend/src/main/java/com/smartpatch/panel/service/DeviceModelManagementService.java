@@ -72,10 +72,10 @@ public class DeviceModelManagementService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "设备型号已被其他操作更新，请刷新后重试");
         }
 
-        ModelValues values = modelValues(payload, true);
+        List<PortValues> ports = portValues(payload);
+        ModelValues values = modelValues(payload, true, ports.size());
         assertModelCodeUnique(values.modelCode(), id);
         validateInUseModelChanges(id, existing, values);
-        List<PortValues> ports = portValues(payload, values.portCount());
         validateRemovedPorts(id, ports);
 
         replacePorts(id, ports);
@@ -148,6 +148,10 @@ public class DeviceModelManagementService {
     }
 
     private ModelValues modelValues(Map<String, Object> payload, boolean requireImage) {
+        return modelValues(payload, requireImage, null);
+    }
+
+    private ModelValues modelValues(Map<String, Object> payload, boolean requireImage, Integer confirmedPortCount) {
         Long brandId = nullableLong(payload.get("brand_id"));
         if (brandId == null) {
             throw badRequest("请选择设备品牌");
@@ -161,7 +165,9 @@ public class DeviceModelManagementService {
         if (!SUPPORTED_DEVICE_TYPES.contains(deviceCategory)) {
             throw badRequest("设备类型只能是交换机、配线架或DTU设备");
         }
-        int portCount = requiredInt(payload.get("port_count"), "端口数量不能为空");
+        int portCount = confirmedPortCount == null
+            ? requiredInt(payload.get("port_count"), "端口数量不能为空")
+            : confirmedPortCount;
         if (portCount < 1 || portCount > MAX_PORT_COUNT) {
             throw badRequest("端口数量必须在1到256之间");
         }
@@ -216,13 +222,13 @@ public class DeviceModelManagementService {
     }
 
     @SuppressWarnings("unchecked")
-    private List<PortValues> portValues(Map<String, Object> payload, int expectedCount) {
+    private List<PortValues> portValues(Map<String, Object> payload) {
         Object rawPorts = payload.get("ports");
         if (!(rawPorts instanceof List<?> list)) {
             throw badRequest("端口识别结果不能为空");
         }
-        if (list.size() != expectedCount) {
-            throw badRequest("识别确认后的端口数量必须与型号端口数量一致");
+        if (list.isEmpty() || list.size() > MAX_PORT_COUNT) {
+            throw badRequest("确认端口数量必须在1到256之间");
         }
         List<PortValues> ports = new ArrayList<>();
         Set<Integer> orders = new HashSet<>();

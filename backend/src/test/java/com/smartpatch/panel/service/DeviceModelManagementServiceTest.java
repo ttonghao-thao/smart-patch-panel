@@ -47,7 +47,7 @@ class DeviceModelManagementServiceTest {
     }
 
     @Test
-    void completionRejectsRecognitionCountMismatchWithoutWritingPorts() {
+    void completionUpdatesPresetPortCountFromConfirmedPorts() {
         JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
         DevicePortProvisioningService provisioningService = mock(DevicePortProvisioningService.class);
         DeviceModelManagementService service = new DeviceModelManagementService(jdbcTemplate, provisioningService);
@@ -58,6 +58,20 @@ class DeviceModelManagementServiceTest {
             "select count(*) from device_models where lower(model_code) = lower(?) and id <> ?",
             Long.class, "SW-48", 7L)).thenReturn(0L);
         when(jdbcTemplate.queryForObject("select count(*) from devices where model_id = ?", Long.class, 7L)).thenReturn(0L);
+        when(jdbcTemplate.queryForList(
+            "select id from device_model_ports where model_id = ? and visual_role = 'PORT'", Long.class, 7L))
+            .thenReturn(List.of(11L, 12L));
+        when(jdbcTemplate.update(contains("update device_models"),
+            eq(3L), eq("SW-48"), eq("SWITCH"), eq("/uploads/device-panels/sw-48.png"),
+            eq(2), eq(1), eq("SWITCH_24_4"), eq(1000), eq(120), eq(""), eq(7L), eq(2)))
+            .thenReturn(1);
+        when(jdbcTemplate.queryForList(contains("where model.id = ?"), eq(7L)))
+            .thenReturn(List.of(Map.of(
+                "id", 7L,
+                "port_count", 2,
+                "configuration_status", "READY",
+                "version", 3
+            )));
 
         Map<String, Object> payload = Map.of(
             "expectedVersion", 2,
@@ -65,17 +79,17 @@ class DeviceModelManagementServiceTest {
             "model_code", "SW-48",
             "device_category", "SWITCH",
             "panel_image_url", "/uploads/device-panels/sw-48.png",
-            "port_count", 2,
+            "port_count", 1,
             "u_height", 1,
-            "ports", List.of(port(11L, "GE1", 1))
+            "ports", List.of(port(11L, "GE1", 1), port(12L, "GE2", 2))
         );
 
-        assertThatThrownBy(() -> service.saveConfiguration(7L, payload))
-            .isInstanceOfSatisfying(ResponseStatusException.class, exception -> {
-                assertThat(exception.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
-                assertThat(exception.getReason()).contains("端口数量");
-            });
-        verify(provisioningService, never()).provisionPortsForModel(7L);
+        Map<String, Object> saved = service.saveConfiguration(7L, payload);
+
+        assertThat(saved)
+            .containsEntry("port_count", 2)
+            .containsEntry("configuration_status", "READY");
+        verify(provisioningService).provisionPortsForModel(7L);
     }
 
     @Test

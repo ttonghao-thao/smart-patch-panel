@@ -79,6 +79,10 @@ describe('current system management requirements', () => {
     expect(devicePortSource).toContain("http.post('/device-model-management/models', createForm)");
     expect(devicePortSource).toContain('/device-model-management/models/${form.id}/configuration');
     expect(devicePortSource).toContain('expectedVersion: Number(form.version || 0)');
+    expect(devicePortSource).toContain('port_count: templatePorts.value.length');
+    expect(devicePortSource).toContain('{{ row.port_count || 0 }}');
+    expect(devicePortSource).not.toContain('{{ row.actual_port_count || 0 }}/{{ row.port_count || 0 }}');
+    expect(devicePortSource).not.toContain('Number(form.port_count || 0) !== templatePorts.value.length');
     expect(devicePortSource).toContain('保存并完成型号');
     expect(devicePortSource).not.toContain('设备名称');
     expect(devicePortSource).toContain('上传样张');
