@@ -15,11 +15,11 @@ import apiErrorSource from './apiError.ts?raw';
 
 describe('current system management requirements', () => {
   it('merges model and port configuration under the single system model entry', () => {
-    const automationMenu = adminLayoutSource.slice(
-      adminLayoutSource.indexOf("title: '自动化'"),
-      adminLayoutSource.indexOf("title: '服务闭环'")
+    const primaryMenu = adminLayoutSource.slice(
+      adminLayoutSource.indexOf('const menuGroups'),
+      adminLayoutSource.indexOf('const moduleNavigations')
     );
-    const systemMenu = adminLayoutSource.slice(adminLayoutSource.indexOf("title: '系统'"));
+    const systemMenu = primaryMenu.slice(primaryMenu.indexOf("title: '系统'"));
     expect(systemMenu).toContain("path: '/system/device-brands', label: '设备品牌'");
     expect(systemMenu).toContain("path: '/system/device-info', label: '设备型号管理'");
     expect(systemMenu).not.toContain("label: '设备端口管理'");
@@ -28,15 +28,19 @@ describe('current system management requirements', () => {
     expect(systemMenu).toContain("label: '控制接口测试'");
     expect(systemMenu).toContain("path: '/system/firmware-upgrade', label: '固件升级'");
     expect(systemMenu).toContain("path: '/users', label: '用户管理'");
-    expect(systemMenu).toContain("path: '/phase2/notification-configs', label: '邮件通知'");
+    expect(systemMenu).toContain("path: '/phase2/notification-configs'");
+    expect(systemMenu).toContain("label: '邮件通知'");
     expect(systemMenu).toContain("path: '/system/help', label: '帮助文档'");
     expect(systemMenu).not.toContain("label: 'DTU 管理'");
     expect(systemMenu).not.toContain("label: '通知事件'");
-    expect(automationMenu).not.toContain('device-templates');
+    expect(primaryMenu).not.toContain('device-templates');
     expect(routerSource).toContain("path: 'system/device-info', component: DeviceTemplatePage");
     expect(routerSource).toContain("path: 'system/device-ports', redirect: '/system/device-info'");
     expect(routerSource).toContain("path: 'system/control-interface-test'");
     expect(routerSource).toContain("meta: { title: '控制接口测试', roles: ['SUPER_ADMIN', 'ADMIN', 'OPERATOR'] }");
+    expect(routerSource).toContain("path: 'phase2/commands'");
+    expect(routerSource).toContain("meta: { title: '指令管理', roles: ['SUPER_ADMIN', 'ADMIN', 'OPERATOR'] }");
+    expect(adminLayoutSource).toContain("{ path: '/phase2/commands', label: '指令记录', roles: ['SUPER_ADMIN', 'ADMIN', 'OPERATOR'] }");
     expect(routerSource).toContain('allowedRoles.includes(currentRole)');
     expect(routerSource).toContain("path: 'phase2/device-templates', redirect: '/system/device-info'");
     expect(routerSource).toContain("path: 'phase2/device-models', redirect: '/system/device-info'");

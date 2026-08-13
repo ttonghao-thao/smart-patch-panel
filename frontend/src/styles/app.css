@@ -146,6 +146,29 @@ body {
   overflow-y: auto;
 }
 
+.module-navigation {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+  padding: 12px 14px;
+  background: #ffffff;
+  border: 1px solid #e3e8f0;
+  border-radius: 8px;
+}
+
+.module-navigation__items {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.module-navigation__items .el-button + .el-button {
+  margin-left: 0;
+}
+
 .admin-shell > .el-container {
   min-width: 0;
   min-height: 0;
@@ -1639,6 +1662,16 @@ body {
 
   .workspace {
     overflow: visible;
+  }
+
+  .module-navigation {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .module-navigation .el-dropdown,
+  .module-navigation .el-dropdown .el-button {
+    width: 100%;
   }
 
   .topbar,

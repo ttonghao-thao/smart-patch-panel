@@ -17,6 +17,7 @@
 - 设备型号管理：在一个工作台维护唯一型号编码、设备类型、品牌、端口数量、样张、U 高度和型号端口，不表示机柜设备实例，也不保存设备名称。类型仅允许交换机、配线架、DTU设备。新型号先保存为 `DRAFT`；上传 JPG/JPEG/PNG 样张后执行端口识别，识别结果只在页面预览，可编辑名称、类型、坐标或手工增删端口；声明数量与确认端口一致时一次提交型号和端口并转为 `READY`。下游只可选择 `READY` 型号。
 - 端口识别：上传目录样张由后端按受限路径读取；内置样张由浏览器转为受限 JSON Data URL，均使用 `save=false` 和 120 秒超时，避免代理环境重复提交 multipart。重复识别按端口顺序继承原型号端口 ID，最终事务保存后再同步设备实例端口。
 - 控制接口测试：选择未归档真实 DTU、MQTT 注册配线架和已配置或已上报的真实端口，测试 `SET_PORT_LED`、`READ_PANEL_STATUS`、`QUERY_JUMPER_STATUS`、`QUERY_ENV_SENSOR`、`SYNC_PORT_MAPPING`、`SYNC_ALL_MAPPING`、`QUERY_DTU_STATUS`、`REBOOT`。页面预览 Topic/Payload，发布后展示真实命令号和 Topic；`OTA_UPGRADE` 不在此页出现，继续由固件升级处理。`SET_PORT_LED`、`SYNC_*`、`REBOOT` 通过7.11 `response` 结束命令；四种查询命令严格按7.10规定的状态主题结束命令，60秒未匹配状态主题则记录 `timeout`；结果区展示状态主题/response的命令日志时间线，提供「查询结果」按钮手动刷新。
+- 指令记录：不再作为独立侧栏菜单，从控制接口测试上方的模块导航进入；保留既有运行、取消、命令和日志页面，路由与控制接口测试共同限制为 `SUPER_ADMIN/ADMIN/OPERATOR`。
 - 固件升级：见 [DTU 监控与固件升级](dtu-monitoring-and-ota.md)。
 - 用户管理：固定超级管理员 `admin` 维护普通管理员；新建或重置密码后首次登录强制改密。
 - 帮助文档：只读展示完整协议，发布副本为 `frontend/public/docs/mqtt-protocol.md`；页面工具栏固定，左侧目录和右侧正文独立滚动，目录跳转不移动后台主工作区。

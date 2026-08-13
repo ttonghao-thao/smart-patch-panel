@@ -6,6 +6,7 @@
 
 ## 索引
 
+- [2026-08-13 后台菜单清理与业务入口整合](2026-08-13-sidebar-menu-consolidation.md)
 - [2026-08-12 设备型号与端口管理合并](2026-08-12-device-model-port-management-integration.md)
 - [2026-08-12 端口管理设备导航与实时更新](2026-08-12-port-overview-navigation-realtime.md)
 - [2026-08-12 端口管理初始化 SQL 修复](2026-08-12-port-overview-options-sql-fix.md)

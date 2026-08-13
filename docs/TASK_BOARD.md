@@ -2,6 +2,7 @@
 
 ## Done
 
+- 2026-08-13: 后台菜单完成第一阶段清理与业务整合：侧栏由 8 组 47 项收敛为 7 组 22 项，NMS、链路、空间、服务、分析使用业务主入口和页面内导航，NMS 底层资源收纳到“高级台账”；批量运维保留在资源台账，指令记录与通知事件分别归入控制接口测试和邮件通知。原页面、真实 API 及历史路由保持兼容，`/alarms`、`/search` 归一到正式入口，指令记录路由与控制测试使用相同角色范围。新增 ADR-018、功能/变更/回归记录和菜单规模契约测试。
 - 2026-08-13: 【端口管理】移除 SSE“实时连接/通知时间/最近变化”技术状态栏、底部实时刷新说明和端口刷新高亮；后台 SSE 认证、断线重连、事件合并及 REST 快照重读保持不变。收窄端口卡和详情标题的业务文本选择器，避免覆盖 Element Plus 深色状态标签文字，修复“空闲/错误”等状态底色与文字难以识别。
 - 2026-08-12: 【设备型号管理】合并原【设备端口管理】：在同一页面完成品牌、类型、型号、样张、端口识别/编辑和最终保存，历史型号/端口路由统一重定向；新增 `DRAFT/READY` 与乐观版本，只有样张及声明数量一致的端口原子保存后才允许下游选择。识别保持上传目录与内置样张两条 JSON、`save=false`、120 秒超时，不改检测算法；重复识别保留型号端口 ID，实例端口换序采用事务内两阶段同步以保持端口/链路身份。新增最终 Schema V6、ADR-017、权限与后端事务回归；后端 326 项、前端 107 项测试及前端生产构建通过。
 - 2026-08-12: 【端口管理】完成大设备量导航与实时更新：页面改为固定高度主从工作区，左侧支持设备搜索、配线架/交换机分类和独立滚动，右侧只加载当前设备端口，20 个配线架加 20 个交换机不再纵向展开成长页面。新增登录态 SSE 失效通知，DTU 注册/状态、7.5～7.8 Panel/端口上报及规划核验在事务提交后通知浏览器合并重读 REST 权威快照，支持退避重连、页面恢复完整同步和端口变化高亮；启用 `last_payload_timestamp` 防止旧上报覆盖新端口状态。SSE 只传失效 ID，不虚构现有账号模型尚不具备的用户租户映射，也不把 MQTT 原始状态直接当作聚合业务状态。
@@ -110,6 +111,7 @@
 
 ## Verified
 
+- 菜单清理与业务入口整合：`npm test -- --run`（15 个测试文件、108 项通过，覆盖 7 组 22 项、模块导航、历史重定向、系统菜单和页面操作契约）；`npm run build` 通过并包含 `vue-tsc --noEmit`，保留既有 VueUse PURE 注释和大包体积警告；`git diff --check` 通过。启动 Vite 后浏览器可正常进入登录页并被未登录守卫拦截；未启动 Backend，无法取得真实登录态，因此侧栏/模块导航视觉、窄屏换行、角色切换及各整合页面的 HTTP/MQTT/SNMP 操作结果仍需按 `docs/regression/page-shell-and-help-scroll.md` 在部署环境验收。
 - 端口管理设备导航与实时更新：`mvn -q test`（81 个测试类、322 项通过，0 失败/错误/跳过，覆盖导航/单设备快照、SSE 认证与事务后广播、MQTT 事件及乱序保护）；`npm test -- --run`（15 个测试文件、107 项通过，覆盖主从页面契约和 SSE 分帧）；`npm run build` 通过，保留既有 VueUse PURE 注释和大包体积警告；`git diff --check` 及 MQTT 协议源文件与前端帮助副本一致性检查通过，无 Flyway migration。当前未启动 Backend/Frontend，也未连接真实 PostgreSQL、反向代理、MQTT Broker、DTU 或 20+20 台现场设备；浏览器布局、SSE 长连接/重连和 7.5～7.8 端到端时延需按 `docs/regression/port-management.md` 在部署环境验收。
 - 端口管理初始化 SQL 修复：`mvn -Dtest=PortOverviewServiceTest,PortOverviewControllerTest test`（7 项通过）；`mvn test`（315 项通过，0 失败）；`git diff --check` 通过。当前未连接附件报错所在部署数据库，修复后的 `/api/port-overview/options` 需重新构建部署 Backend 后进行一次真实 PostgreSQL 页面验收。
 - 端口实例前面板总览与 LED 闭环：`mvn test -q`（312 项通过，覆盖状态聚合、真实配线架端口/在线校验、协议 LED 模式、真实 Principal、接口角色及旧端口写入口关闭）；`npm test -- --run`（14 个测试文件、105 项通过，覆盖独立路由、筛选边界、无模板筛选、只读与 LED 入口）；`vue-tsc --noEmit` 和 `npm run build` 通过，保留既有 Rollup PURE 注释和大包体积警告；`git diff --check` 及协议源文件与前端帮助副本一致性检查通过。未运行真实 PostgreSQL 查询、Backend/Frontend 服务和浏览器视觉验收，也未连接真实 SNMP、MQTT Broker 或 DTU 验证 7.11 response；这些项目按 `docs/regression/port-management.md` 在部署环境验收。

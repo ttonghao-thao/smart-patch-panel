@@ -23,3 +23,4 @@ ADR（Architecture Decision Record）记录长期有效、会影响后续实现�
 - [ADR-015：端口实例总览与受控 LED 操作](ADR-015-port-instance-overview-and-controlled-led.md)
 - [ADR-016：RFID + SNMP 规划链路联合核验](ADR-016-rfid-snmp-planned-link-verification.md)
 - [ADR-017：设备型号与型号端口原子配置](ADR-017-device-model-port-atomic-configuration.md)
+- [ADR-018：侧栏使用业务主入口并在页面内承接模块操作](ADR-018-sidebar-business-navigation-consolidation.md)

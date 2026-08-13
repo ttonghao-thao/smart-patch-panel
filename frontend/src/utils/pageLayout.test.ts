@@ -86,6 +86,31 @@ describe('second-level page layout', () => {
     expect(adminLayoutSource).toContain('data-scroll-region="workspace"');
   });
 
+  it('consolidates the sidebar into business entries while preserving operation pages in module navigation', () => {
+    const primaryMenu = adminLayoutSource.slice(
+      adminLayoutSource.indexOf('const menuGroups'),
+      adminLayoutSource.indexOf('const moduleNavigations')
+    );
+    expect(primaryMenu.match(/title: '/g)).toHaveLength(7);
+    expect(primaryMenu.match(/icon: /g)).toHaveLength(22);
+    expect(primaryMenu).toContain("title: 'NMS 运维'");
+    expect(primaryMenu).toContain("label: '链路工作台'");
+    expect(primaryMenu).toContain("label: '空间可视化'");
+    expect(primaryMenu).toContain("label: '服务中心'");
+    expect(primaryMenu).toContain("label: '分析中心'");
+    expect(primaryMenu).not.toContain("title: '自动化'");
+    expect(adminLayoutSource).toContain('const activeMenuPath = computed');
+    expect(adminLayoutSource).toContain(':default-active="activeMenuPath"');
+    expect(adminLayoutSource).toContain('aria-label="当前业务模块导航"');
+    expect(adminLayoutSource).toContain("{ path: '/nms/switch-ops', label: '交换机运维' }");
+    expect(adminLayoutSource).toContain("{ path: '/phase2/static-links', label: '静态链路' }");
+    expect(adminLayoutSource).toContain("{ path: '/phase3/work-orders', label: '工单管理' }");
+    expect(adminLayoutSource).toContain("{ path: '/phase3/integrations', label: '系统集成' }");
+    expect(adminLayoutSource).toContain('高级台账');
+    expect(routerSource).toContain("{ path: 'alarms', redirect: '/phase2/alerts' }");
+    expect(routerSource).toContain("{ path: 'search', redirect: '/phase2/search' }");
+  });
+
   it('keeps the help table of contents and document body independently scrollable', () => {
     const helpSource = pageSources['../pages/HelpDocumentPage.vue'];
     expect(helpSource).toContain('ref="contentRef" class="help-document-content"');

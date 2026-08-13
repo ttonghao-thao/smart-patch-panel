@@ -66,8 +66,8 @@ const router = createRouter({
         { path: 'info-points', component: InfoPointManagePage, meta: { title: '信息点管理' } },
         { path: 'links', component: LinkPage, meta: { title: '链路管理' } },
         { path: 'maps', component: MapEditorPage, meta: { title: '地图标注' } },
-        { path: 'alarms', component: AlertCenterPage, meta: { title: '告警中心' } },
-        { path: 'search', component: GlobalSearchPage, meta: { title: '快速查询' } },
+        { path: 'alarms', redirect: '/phase2/alerts' },
+        { path: 'search', redirect: '/phase2/search' },
         { path: 'nms/health', component: NmsHealthPage, meta: { title: '运维健康' } },
         { path: 'nms/core', component: NmsCorePage, meta: { title: 'NMS 核心闭环' } },
         { path: 'nms/customers', component: ResourcePage, meta: { title: 'NMS 客户', resourceKey: 'nmsCustomers' } },
@@ -102,7 +102,11 @@ const router = createRouter({
         { path: 'system/firmware-upgrade', component: FirmwareUpgradePage, meta: { title: '固件升级' } },
         { path: 'system/help', component: HelpDocumentPage, meta: { title: '帮助文档' } },
         { path: 'phase2/dtus', component: DtuManagePage, meta: { title: 'DTU 管理' } },
-        { path: 'phase2/commands', component: CommandManagePage, meta: { title: '指令管理' } },
+        {
+          path: 'phase2/commands',
+          component: CommandManagePage,
+          meta: { title: '指令管理', roles: ['SUPER_ADMIN', 'ADMIN', 'OPERATOR'] }
+        },
         { path: 'phase2/alerts', component: AlertCenterPage, meta: { title: '告警中心' } },
         { path: 'phase2/search', component: GlobalSearchPage, meta: { title: '快速查询' } },
         { path: 'phase2/reports', component: ReportCenterPage, meta: { title: '报表中心' } },
