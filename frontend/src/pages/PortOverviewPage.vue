@@ -31,6 +31,7 @@ const navigationLoading = ref(false);
 const deviceLoading = ref(false);
 const detailLoading = ref(false);
 const ledSubmitting = ref(false);
+const mappingSyncing = ref(false);
 const drawerVisible = ref(false);
 const options = reactive({ buildings: [] as DataRow[], floors: [] as DataRow[], rooms: [] as DataRow[], racks: [] as DataRow[], models: [] as DataRow[] });
 const filters = reactive({
@@ -260,6 +261,24 @@ async function submitLed() {
   } finally {
     ledSubmitting.value = false;
   }
+}
+
+async function syncMapping() {
+  const relationId = Number(selectedPort.value?.nmsRelationId);
+  if (!relationId) return;
+  mappingSyncing.value = true;
+  dispatchResult.value = undefined;
+  commandStatus.value = undefined;
+  pollTimedOut.value = false;
+  stopPolling();
+  try {
+    const { data } = await http.post<CommandResult>(`/nms/port-relations/${relationId}/sync-to-dtu`);
+    dispatchResult.value = data;
+    ElMessage.success(`映射同步命令 ${data.commandNo} 已发布，等待 DTU 7.11 response`);
+    startPolling(data.commandId);
+  } catch (error) {
+    ElMessage.error(readApiErrorMessage(error, { fallback: '映射同步下发失败', forbidden: '当前账号没有映射同步权限' }));
+  } finally { mappingSyncing.value = false; }
 }
 
 async function loadCommandStatus() {
@@ -572,7 +591,7 @@ onUnmounted(() => {
 
         <section class="detail-section"><h3>原始状态</h3><dl class="detail-list"><div><dt>MQTT 原始状态</dt><dd>{{ selectedPort.mqttStatus || '—' }}</dd></div><div><dt>物理状态</dt><dd>{{ selectedPort.physicalStatus || '—' }}</dd></div><div><dt>合规状态</dt><dd>{{ selectedPort.complianceStatus || '—' }}</dd></div><div><dt>活动端口告警</dt><dd>{{ selectedPort.activeAlarmType || '—' }}</dd></div><div><dt>SNMP admin / oper</dt><dd>{{ selectedPort.adminStatus || '—' }} / {{ selectedPort.operStatus || '—' }}</dd></div><div><dt>最后 MQTT</dt><dd>{{ formatDateTime(selectedPort.mqttLastSeenAt) }}</dd></div><div><dt>最后 SNMP</dt><dd>{{ formatDateTime(selectedPort.portLastPollTime || selectedPort.switchLastPollTime) }}</dd></div></dl></section>
 
-        <section v-if="selectedPort.deviceType === 'ELECTRONIC_PATCH_PANEL'" class="detail-section"><h3>期望映射下发状态</h3><dl class="detail-list"><div><dt>规划期望 UID</dt><dd>{{ selectedPort.expectedJumperUid ?? 'null' }}</dd></div><div><dt>同步状态 / 版本</dt><dd>{{ selectedPort.mappingSyncStatus || 'PENDING' }} / {{ selectedPort.pendingMappingVersion ?? selectedPort.mappingVersion ?? '—' }}</dd></div><div><dt>待下发 UID</dt><dd>{{ selectedPort.pendingExpectedJumperUid ?? 'null' }}</dd></div><div><dt>DTU 已确认 UID</dt><dd>{{ selectedPort.appliedExpectedJumperUid ?? '未确认' }}</dd></div><div><dt>DTU 已确认版本</dt><dd>{{ selectedPort.appliedMappingVersion ?? '未确认' }}</dd></div><div><dt>最近下发</dt><dd>{{ formatDateTime(selectedPort.mappingLastPublishedAt) }}</dd></div><div><dt>确认时间</dt><dd>{{ formatDateTime(selectedPort.mappingAppliedAt) }}</dd></div><div><dt>最近失败</dt><dd>{{ selectedPort.mappingLastErrorCode != null ? `${selectedPort.mappingLastErrorCode} · ${selectedPort.mappingLastErrorMessage || '—'}` : '—' }}</dd></div></dl><p class="section-note">发布成功只表示 MQTT 已发送；仅匹配 DTU、租户、命令和 original_msg_id 的 7.11 response 才能将映射标记为已确认。</p></section>
+        <section v-if="selectedPort.deviceType === 'ELECTRONIC_PATCH_PANEL'" class="detail-section"><h3>期望映射下发状态</h3><dl class="detail-list"><div><dt>规划关系</dt><dd>{{ selectedPort.nmsRelationCode || '未建立可同步端口关联' }}</dd></div><div><dt>规划期望 UID</dt><dd>{{ selectedPort.expectedJumperUid ?? 'null' }}</dd></div><div><dt>同步状态 / 版本</dt><dd>{{ selectedPort.mappingSyncStatus || 'PENDING' }} / {{ selectedPort.pendingMappingVersion ?? selectedPort.mappingVersion ?? '—' }}</dd></div><div><dt>待下发 UID</dt><dd>{{ selectedPort.pendingExpectedJumperUid ?? 'null' }}</dd></div><div><dt>DTU 已确认 UID</dt><dd>{{ selectedPort.appliedExpectedJumperUid ?? '未确认' }}</dd></div><div><dt>DTU 已确认版本</dt><dd>{{ selectedPort.appliedMappingVersion ?? '未确认' }}</dd></div><div><dt>最近下发</dt><dd>{{ formatDateTime(selectedPort.mappingLastPublishedAt) }}</dd></div><div><dt>确认时间</dt><dd>{{ formatDateTime(selectedPort.mappingAppliedAt) }}</dd></div><div><dt>最近失败</dt><dd>{{ selectedPort.mappingLastErrorCode != null ? `${selectedPort.mappingLastErrorCode} · ${selectedPort.mappingLastErrorMessage || '—'}` : '—' }}</dd></div></dl><div v-if="canControlLed && selectedPort.nmsRelationId" class="led-actions"><el-button type="primary" :loading="mappingSyncing" @click="syncMapping">同步此关系到 DTU</el-button></div><el-alert v-else-if="!canControlLed" type="warning" :closable="false" title="当前账号只可查看，没有映射同步权限" /><p class="section-note">该入口同步当前端口关联的期望 UID。发布成功只表示 MQTT 已发送；仅匹配 DTU、租户、命令和 original_msg_id 的 7.11 response 才能将映射标记为已确认。</p></section>
 
         <section v-if="selectedPort.deviceType === 'ELECTRONIC_PATCH_PANEL'" class="detail-section led-section"><h3>LED 定位</h3><p class="section-note">只控制当前真实配线架端口。发布成功不等于设备执行成功，最终以 7.11 response 为准。</p><div v-if="canControlLed" class="led-actions"><el-select v-model="ledMode"><el-option label="蓝灯闪烁" value="BLINK_BLUE" /><el-option label="红灯闪烁" value="BLINK_RED" /><el-option label="绿灯闪烁" value="BLINK_GREEN" /><el-option label="关闭" value="OFF" /></el-select><el-button type="primary" :icon="Aim" :loading="ledSubmitting" :disabled="!selectedPort.ledAvailable" @click="submitLed">下发 LED 定位</el-button></div><el-alert v-if="canControlLed && !selectedPort.ledAvailable" type="warning" :closable="false" title="DTU 或配线架离线，当前不能下发 LED 指令" /><el-alert v-else-if="!canControlLed" type="warning" :closable="false" title="当前账号只可查看，没有 LED 定位权限" />
           <div v-if="dispatchResult" class="command-result"><div><strong>{{ dispatchResult.commandNo }}</strong><el-tag :type="currentCommandBadge.type">{{ currentCommandBadge.label }}</el-tag></div><span>MQTT Msg ID：{{ dispatchResult.publish.mqttMsgId }}</span><span>Topic：{{ dispatchResult.publish.mqttTopic }}</span><span v-if="commandStatus">结果：{{ commandStatus.resultMessage || commandStatus.errorMessage || '等待响应' }}</span><span v-if="commandStatus?.errorCode != null">错误码：{{ commandStatus.errorCode }}</span><span v-if="commandStatus?.publishedAt">发布时间：{{ formatDateTime(commandStatus.publishedAt) }}</span><span v-if="commandStatus?.respondedAt">响应时间：{{ formatDateTime(commandStatus.respondedAt) }}</span><span v-if="commandStatus?.finishedAt">完成时间：{{ formatDateTime(commandStatus.finishedAt) }}</span><span v-if="pollTimedOut">前端等待已满 60 秒，可继续手动查询后端命令记录。</span><ol v-if="commandStatus?.logs?.length" class="command-logs"><li v-for="(log, index) in commandStatus.logs" :key="index"><el-tag size="small" :type="commandStatusBadge(log.status).type">{{ commandStatusBadge(log.status).label }}</el-tag><span>{{ log.message || '—' }} · {{ formatDateTime(log.created_at) }}</span></li></ol><el-button size="small" @click="loadCommandStatus">查询结果</el-button></div>

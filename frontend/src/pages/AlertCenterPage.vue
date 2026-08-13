@@ -2,6 +2,7 @@
 import { Bell, Download } from '@element-plus/icons-vue';
 import { ElMessage } from 'element-plus';
 import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { useRouter } from 'vue-router';
 import http, { downloadBlob, listResource } from '../api/http';
 
 const alerts = ref<Record<string, any>[]>([]);
@@ -9,6 +10,8 @@ const selectedAlert = ref<Record<string, any>>();
 const alertActions = ref<Record<string, any>[]>([]);
 const detailVisible = ref(false);
 const loading = ref(false);
+const converting = ref(false);
+const router = useRouter();
 let socket: WebSocket | undefined;
 
 const alertStats = computed(() => {
@@ -53,6 +56,30 @@ async function openDetail(id: number) {
   selectedAlert.value = detailResponse.data;
   alertActions.value = actionsResponse.data.records;
   detailVisible.value = true;
+}
+
+async function convertToWorkOrder() {
+  if (!selectedAlert.value?.id || converting.value) return;
+  converting.value = true;
+  try {
+    const { data } = await http.post(`/alerts/${selectedAlert.value.id}/to-work-order`);
+    ElMessage.success(`工单 ${data.order_no} 已关联告警`);
+    await openDetail(selectedAlert.value.id);
+    await loadAlerts();
+  } finally { converting.value = false; }
+}
+
+async function locatePort() {
+  const portId = Number(selectedAlert.value?.location?.portId);
+  const deviceId = Number(selectedAlert.value?.location?.deviceId);
+  if (!portId || !deviceId) return;
+  detailVisible.value = false;
+  await router.push({ path: '/ports', query: { deviceId: String(deviceId), portId: String(portId) } });
+}
+
+async function locateWithLed() {
+  await locatePort();
+  ElMessage.info('已打开对应端口；请在端口详情的“LED 定位”中下发，系统会校验当前 DTU 与配线架在线状态。');
 }
 
 function lifecycleTag(row: Record<string, any>) {
@@ -135,7 +162,12 @@ onUnmounted(() => socket?.close());
           <el-descriptions-item label="定位">{{ selectedAlert.location_summary || '-' }}</el-descriptions-item>
           <el-descriptions-item label="标题">{{ selectedAlert.title }}</el-descriptions-item>
           <el-descriptions-item label="内容">{{ selectedAlert.content }}</el-descriptions-item>
+          <el-descriptions-item label="期望 / 实际 UID">{{ selectedAlert.last_payload?.expected_jumper_uid || '—' }} / {{ selectedAlert.last_payload?.actual_jumper_uid || '—' }}</el-descriptions-item>
         </el-descriptions>
+        <div v-if="selectedAlert.location" class="drawer-actions"><el-button @click="locatePort">定位到端口</el-button><el-button type="primary" @click="locateWithLed">前往 LED 定位</el-button><el-button type="success" :loading="converting" @click="convertToWorkOrder">一键转工单</el-button></div>
+        <section v-if="selectedAlert.workOrders?.length" class="detail-section"><h3>关联工单</h3><el-table :data="selectedAlert.workOrders" size="small"><el-table-column prop="order_no" label="工单编号" /><el-table-column prop="status" label="进度" /><el-table-column prop="assignee" label="处理人" /><el-table-column prop="close_result" label="恢复/关闭结果" /></el-table></section>
+        <section v-if="selectedAlert.relatedEvents?.length" class="detail-section"><h3>关联 EVENT 时间线</h3><el-table :data="selectedAlert.relatedEvents" size="small"><el-table-column prop="event_type" label="事件" /><el-table-column prop="event_id" label="event_id" /><el-table-column prop="jumper_uid" label="jumper_uid" /><el-table-column prop="payload_timestamp" label="源时间" /></el-table></section>
+        <section v-if="selectedAlert.ruleHits?.length" class="detail-section"><h3>平台规则证据</h3><el-timeline><el-timeline-item v-for="hit in selectedAlert.ruleHits" :key="`${hit.rule_code}-${hit.created_at}`" :timestamp="hit.created_at"><strong>{{ hit.rule_code }}</strong><p>窗口：{{ hit.window_started_at || '—' }} ～ {{ hit.window_ended_at || '—' }}</p><p>原因：{{ JSON.stringify(hit.evidence || {}) }}</p></el-timeline-item></el-timeline></section>
         <h3 class="drawer-subtitle">处理记录</h3>
         <el-timeline>
           <el-timeline-item v-for="item in alertActions" :key="`${item.action}-${item.created_at}`" :timestamp="item.created_at">
@@ -154,4 +186,5 @@ onUnmounted(() => socket?.close());
   margin: 18px 0 12px;
   font-size: 15px;
 }
+.drawer-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}.detail-section{margin-top:18px}.detail-section h3{font-size:15px}
 </style>

@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.smartpatch.panel.phase2.AlertService;
+import com.smartpatch.panel.nms.PatchPanelAlertRuleService;
 import com.smartpatch.panel.rack.PlannedLinkVerificationService;
 import com.smartpatch.panel.service.DeviceManagementService;
 import com.smartpatch.panel.service.PortOverviewChanged;
@@ -36,6 +37,8 @@ public class MqttMessageProcessor {
     private final MqttStatusCommandTracker statusCommandTracker;
     private final PlannedLinkVerificationService plannedLinkVerificationService;
     private final ApplicationEventPublisher applicationEventPublisher;
+    private final PatchPanelAlertRuleService patchPanelAlertRuleService;
+    private final MqttBroadcastConfigTaskService broadcastConfigTaskService;
 
     @Transactional
     public Map<String, Object> process(String topicName, String jsonPayload) {
@@ -322,6 +325,10 @@ public class MqttMessageProcessor {
             nullableText(payload, "event_id"),
             envelope.timestamp()
         );
+        patchPanelAlertRuleService.captureEvent(
+            topic.customerId(), dtuId, panelId, intValue(payload, "port_id"), nullableText(payload, "event_id"), envelope.msgId(),
+            requiredText(payload, "event_type"), nullableJumperUid(payload, "jumper_uid"), nullableJumperUid(payload, "previous_jumper_uid"), envelope.timestamp()
+        );
         plannedLinkVerificationService.verifyForPanelPort(
             dtuId,
             panelId,
@@ -372,7 +379,7 @@ public class MqttMessageProcessor {
         evidence.put("severity", severity);
         evidence.put("payload_timestamp", envelope.timestamp());
         if (matchesAppliedMapping) {
-            alertService.createAlert(
+            Map<String, Object> alert = alertService.createAlert(
                 alarmType,
                 severity == null ? "warning" : severity.toLowerCase(),
                 "PATCH_PANEL_PORT",
@@ -381,6 +388,9 @@ public class MqttMessageProcessor {
                 nullableText(payload, "description"),
                 topic.customerId() + ":" + envelope.dtuId() + ":" + panelId + ":" + portId + ":" + alarmType,
                 evidence
+            );
+            patchPanelAlertRuleService.enrichAlarmAndEvaluateMove(
+                evidence, number(alert.get("id")), topic.customerId(), dtuId, panelId, portId, envelope.timestamp()
             );
         }
         plannedLinkVerificationService.verifyForPanelPort(dtuId, panelId, portId, "MQTT_ALARM");
@@ -422,6 +432,7 @@ public class MqttMessageProcessor {
                     null,
                     envelope.timestamp()
                 );
+                patchPanelAlertRuleService.recoverWhenAppliedMappingMatches(dtuId, panelId, portId, jumperUid, envelope.timestamp());
                 plannedLinkVerificationService.verifyForPanelPort(dtuId, panelId, portId, "PANEL_STATUS");
             }
         }
@@ -454,6 +465,7 @@ public class MqttMessageProcessor {
                     String jumperUid = nullableJumperUid(port, "jumper_uid");
                     upsertPortState(dtuId, panelId, portId, status, jumperUid, null, null, envelope.timestamp());
                     upsertNmsPhysicalPortState(topic.customerId(), dtuId, panelId, portId, jumperUid, status, "JUMPER_STATUS", null, envelope.timestamp());
+                    patchPanelAlertRuleService.recoverWhenAppliedMappingMatches(dtuId, panelId, portId, jumperUid, envelope.timestamp());
                     plannedLinkVerificationService.verifyForPanelPort(dtuId, panelId, portId, "JUMPER_STATUS");
                 }
             }
@@ -490,6 +502,13 @@ public class MqttMessageProcessor {
         JsonNode payload = envelope.payload();
         boolean success = boolValue(payload, "success", false);
         String commandType = requiredText(payload, "command");
+        if ("BROADCAST_CONFIG".equals(commandType)) {
+            if (!broadcastConfigTaskService.handleResponse(topic.customerId(), envelope.dtuId(), envelope.msgId(), payload)) {
+                log.warn("Ignored unmatched BROADCAST_CONFIG response customerId={} dtuId={} originalMsgId={}",
+                    topic.customerId(), envelope.dtuId(), requiredText(payload, "original_msg_id"));
+            }
+            return;
+        }
         List<Map<String, Object>> commands = jdbcTemplate.queryForList(
             """
             select id, status, responded_at
@@ -1046,6 +1065,10 @@ public class MqttMessageProcessor {
 
     private Integer nullableInt(JsonNode node, String field) {
         return node != null && node.hasNonNull(field) ? node.get(field).asInt() : null;
+    }
+
+    private Long number(Object value) {
+        return value instanceof Number number ? number.longValue() : null;
     }
 
     private Integer intValue(JsonNode node, String field) {

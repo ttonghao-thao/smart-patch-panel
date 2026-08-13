@@ -6,6 +6,7 @@
 
 ## 索引
 
+- [2026-08-13 P1 告警与运维闭环](2026-08-13-p1-alert-operations-closure.md)
 - [2026-08-13 MQTT P0 数据正确性与映射确认闭环](2026-08-13-mqtt-p0-data-correctness-and-mapping-delivery.md)
 - [2026-08-13 功能完成与优化清单](2026-08-13-feature-completion-and-optimization-checklist.md)
 - [2026-08-13 后台菜单清理与业务入口整合](2026-08-13-sidebar-menu-consolidation.md)

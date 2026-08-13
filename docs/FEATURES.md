@@ -13,6 +13,7 @@
 | 信息点 | [信息点管理](features/information-point-management.md) | [楼栋与信息点](regression/building-information-point.md) |
 | 机柜 | [机柜管理](features/rack-management.md) | [机柜与端口链路](regression/rack-and-port-link.md) |
 | DTU/监控/OTA | [DTU 监控与固件升级](features/dtu-monitoring-and-ota.md) | [系统设备与 OTA](regression/system-device-and-ota.md) |
+| 告警与运维闭环 | [告警、映射同步与批量配置广播](features/alert-operations.md) | [告警与运维闭环](regression/alert-operations.md) |
 | 工作台与大屏 | [工作台与综合运营大屏](features/operations-workbench.md) | 对应功能文档中的验收清单 |
 
 ## 维护原则

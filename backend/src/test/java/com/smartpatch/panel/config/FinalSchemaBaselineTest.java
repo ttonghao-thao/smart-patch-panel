@@ -16,6 +16,7 @@ class FinalSchemaBaselineTest {
         String combinedVerification = readResource("/db/final-schema/V5__planned_link_combined_verification.sql").toLowerCase();
         String modelLifecycle = readResource("/db/final-schema/V6__device_model_configuration_lifecycle.sql").toLowerCase();
         String mqttPortStateAndMappingDelivery = readResource("/db/final-schema/V7__mqtt_port_state_and_mapping_delivery.sql").toLowerCase();
+        String p1Operations = readResource("/db/final-schema/V8__p1_alert_operations_and_broadcast.sql").toLowerCase();
         String application = readResource("/application.yml");
 
         assertThat(application).contains(
@@ -81,6 +82,13 @@ class FinalSchemaBaselineTest {
             "nms_mapping_sync_targets",
             "mapping_sync_status",
             "trg_sync_nms_relation_expected_mapping"
+        );
+        assertThat(p1Operations).contains(
+            "nms_patch_panel_event_facts",
+            "nms_alert_rule_hits",
+            "mqtt_broadcast_config_tasks",
+            "mqtt_broadcast_config_targets",
+            "uk_work_orders_alert_source"
         );
     }
 

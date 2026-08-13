@@ -51,6 +51,14 @@ public class NmsAlertLifecycleService {
             notificationService.notifyActiveUsers("ALERT_CREATED", title, content);
         } else {
             alert = merge(active.get(0).get("id"), severity, title, content, payload);
+            if (Boolean.TRUE.equals(alert.remove("severityEscalated"))) {
+                Long alertId = ((Number) alert.get("id")).longValue();
+                String message = "连续异常达到平台升级阈值，WARNING 已升级为 CRITICAL";
+                jdbcTemplate.update("insert into nms_alarm_actions(alert_id, action, operator_name, message) values (?, 'ESCALATE', 'system', ?)", alertId, message);
+                jdbcTemplate.update("insert into alert_events(alert_id, event_type, operator_name, message) values (?, 'ESCALATE', 'system', ?)", alertId, message);
+                notificationService.notifyActiveUsers("ALERT_ESCALATED", title, message);
+                auditService.log("system", "ALERT_ESCALATE", "ALERT", alertId, payload, "SUCCESS", message);
+            }
         }
         broadcast(Map.of("type", "alert", "title", title, "alert", alert));
         return alert;
@@ -137,7 +145,11 @@ public class NmsAlertLifecycleService {
     }
 
     private Map<String, Object> merge(Object id, String severity, String title, String content, Object payload) {
-        return jdbcTemplate.queryForMap(
+        Map<String, Object> before = jdbcTemplate.queryForMap("select severity, occurrence_count, first_seen_at from alerts where id = ?", id);
+        boolean escalate = "warning".equalsIgnoreCase(String.valueOf(before.get("severity")))
+            && "warning".equalsIgnoreCase(severity)
+            && ((Number) before.getOrDefault("occurrence_count", 1)).intValue() >= 2;
+        Map<String, Object> updated = new java.util.LinkedHashMap<>(jdbcTemplate.queryForMap(
             """
             update alerts
             set severity = ?,
@@ -150,12 +162,14 @@ public class NmsAlertLifecycleService {
             where id = ?
             returning *
             """,
-            severity,
+            escalate ? "critical" : severity,
             title,
             content,
             toJson(payload),
             id
-        );
+        ));
+        updated.put("severityEscalated", escalate);
+        return updated;
     }
 
     private AlertTransition transitionOf(String action) {

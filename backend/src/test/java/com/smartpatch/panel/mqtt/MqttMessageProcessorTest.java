@@ -12,6 +12,7 @@ import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.smartpatch.panel.phase2.AlertService;
+import com.smartpatch.panel.nms.PatchPanelAlertRuleService;
 import com.smartpatch.panel.rack.PlannedLinkVerificationService;
 import com.smartpatch.panel.service.DeviceManagementService;
 import com.smartpatch.panel.service.PortOverviewChanged;
@@ -33,6 +34,8 @@ class MqttMessageProcessorTest {
     private final MqttStatusCommandTracker statusCommandTracker = org.mockito.Mockito.mock(MqttStatusCommandTracker.class);
     private final PlannedLinkVerificationService plannedLinkVerificationService = org.mockito.Mockito.mock(PlannedLinkVerificationService.class);
     private final ApplicationEventPublisher applicationEventPublisher = org.mockito.Mockito.mock(ApplicationEventPublisher.class);
+    private final PatchPanelAlertRuleService patchPanelAlertRuleService = org.mockito.Mockito.mock(PatchPanelAlertRuleService.class);
+    private final MqttBroadcastConfigTaskService broadcastConfigTaskService = org.mockito.Mockito.mock(MqttBroadcastConfigTaskService.class);
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final MqttMessageProcessor processor = new MqttMessageProcessor(
         jdbcTemplate,
@@ -44,7 +47,9 @@ class MqttMessageProcessorTest {
         deviceManagementService,
         statusCommandTracker,
         plannedLinkVerificationService,
-        applicationEventPublisher
+        applicationEventPublisher,
+        patchPanelAlertRuleService,
+        broadcastConfigTaskService
     );
 
     MqttMessageProcessorTest() {
@@ -296,7 +301,7 @@ class MqttMessageProcessorTest {
     }
 
     @Test
-    void rejectsResponseCommandThatIsNotOneOfTheFiveResponseCommands() {
+    void acceptsBroadcastConfigResponseForPersistedBroadcastTaskCorrelation() {
         String json = """
             {
               "msg_id":"rsp_cfg_001",
@@ -314,9 +319,8 @@ class MqttMessageProcessorTest {
             }
             """;
 
-        assertThatThrownBy(() -> processor.process("线架系统/CUST_001/dtu/DTU_001/response", json))
-            .isInstanceOf(MqttProtocolException.class)
-            .hasMessageContaining("Unsupported MQTT response command");
+        processor.process("线架系统/CUST_001/dtu/DTU_001/response", json);
+        verify(broadcastConfigTaskService).handleResponse(eq("CUST_001"), eq("DTU_001"), eq("rsp_cfg_001"), any());
     }
 
     @Test

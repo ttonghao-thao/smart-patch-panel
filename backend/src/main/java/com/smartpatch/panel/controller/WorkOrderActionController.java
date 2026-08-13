@@ -1,9 +1,11 @@
 package com.smartpatch.panel.controller;
 
+import com.smartpatch.panel.nms.NmsAlertLifecycleService;
 import java.time.LocalDateTime;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -17,10 +19,14 @@ import org.springframework.web.bind.annotation.RestController;
 public class WorkOrderActionController {
 
     private final JdbcTemplate jdbcTemplate;
+    private final NmsAlertLifecycleService lifecycleService;
 
     @PostMapping("/api/alerts/{id}/to-work-order")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')")
     public Map<String, Object> alertToWorkOrder(@PathVariable Long id, @RequestParam(defaultValue = "admin") String operator) {
         Map<String, Object> alert = jdbcTemplate.queryForMap("select * from alerts where id = ?", id);
+        var existing = jdbcTemplate.queryForList("select * from work_orders where alert_id = ? and source_type = 'ALERT' order by id desc limit 1", id);
+        if (!existing.isEmpty()) return existing.get(0);
         Map<String, Object> order = createWorkOrder(
             String.valueOf(alert.get("title")),
             "ALERT",
@@ -31,6 +37,7 @@ public class WorkOrderActionController {
             "由告警转工单"
         );
         jdbcTemplate.update("insert into alert_events(alert_id, event_type, operator_name, message) values (?, 'TO_WORK_ORDER', ?, ?)", id, operator, "已转工单 " + order.get("order_no"));
+        lifecycleService.transition(id, "process", operator, "已转工单 " + order.get("order_no") + "，告警进入处理中");
         return order;
     }
 

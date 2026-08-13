@@ -1,6 +1,8 @@
 package com.smartpatch.panel.controller;
 
 import com.smartpatch.panel.mqtt.MqttBroadcastService;
+import com.smartpatch.panel.mqtt.MqttBroadcastConfigTaskService;
+import java.security.Principal;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -17,6 +19,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class MqttBroadcastController {
 
     private final MqttBroadcastService broadcastService;
+    private final MqttBroadcastConfigTaskService broadcastConfigTaskService;
 
     @PostMapping("/discover")
     @PreAuthorize("hasAnyRole('ADMIN','OPERATOR')")
@@ -36,7 +39,13 @@ public class MqttBroadcastController {
 
     @PostMapping("/config")
     @PreAuthorize("hasAnyRole('ADMIN','OPERATOR')")
-    public Map<String, Object> config(@RequestBody(required = false) Map<String, Object> payload) {
-        return broadcastService.config(payload);
+    public Map<String, Object> config(@RequestBody(required = false) Map<String, Object> payload, Principal principal) {
+        return broadcastService.config(payload, principal == null ? "system" : principal.getName());
+    }
+
+    @GetMapping("/config/{requestId}")
+    @PreAuthorize("hasAnyRole('ADMIN','OPERATOR')")
+    public Map<String, Object> configStatus(@PathVariable String requestId) {
+        return broadcastConfigTaskService.detail(requestId);
     }
 }

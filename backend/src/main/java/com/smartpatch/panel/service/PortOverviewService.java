@@ -287,6 +287,7 @@ public class PortOverviewService {
                    nms_port.mapping_applied_at as "mappingAppliedAt",
                    nms_port.mapping_last_error_code as "mappingLastErrorCode",
                    nms_port.mapping_last_error_message as "mappingLastErrorMessage",
+                   relation.id as "nmsRelationId", relation.relation_code as "nmsRelationCode",
                    greatest(observed.last_seen_at, nms_port.last_seen_at, panel.last_seen_at) as "mqttLastSeenAt",
                    nms_switch.id as "nmsSwitchId", nms_switch.switch_code as "nmsSwitchCode",
                    nms_switch.online_status as "snmpOnlineStatus", nms_switch.last_poll_time as "switchLastPollTime",
@@ -322,6 +323,12 @@ public class PortOverviewService {
             left join nms_patch_panels nms_panel on nms_panel.device_id = device.id
             left join nms_patch_panel_ports nms_port
               on nms_port.patch_panel_id = nms_panel.id and nms_port.port_no = port.port_id
+            left join lateral (
+                select relation_item.id, relation_item.relation_code
+                from nms_port_relations relation_item
+                where relation_item.patch_panel_port_id = nms_port.id
+                order by relation_item.updated_at desc, relation_item.id desc limit 1
+            ) relation on true
             left join nms_switches nms_switch
               on device.device_type = 'SWITCH' and nms_switch.device_id = device.id
             left join nms_switch_ports switch_port

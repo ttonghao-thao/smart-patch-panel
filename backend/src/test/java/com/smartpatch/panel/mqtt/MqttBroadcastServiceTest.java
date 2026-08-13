@@ -17,11 +17,14 @@ class MqttBroadcastServiceTest {
     private final MqttProperties properties = new MqttProperties();
     private final MqttClientConfigService configService = org.mockito.Mockito.mock(MqttClientConfigService.class);
     private final MqttDiscoveryTracker discoveryTracker = org.mockito.Mockito.mock(MqttDiscoveryTracker.class);
+    private final MqttBroadcastConfigTaskService broadcastConfigTaskService = org.mockito.Mockito.mock(MqttBroadcastConfigTaskService.class);
     private final ObjectMapper objectMapper = new ObjectMapper();
-    private final MqttBroadcastService service = new MqttBroadcastService(gateway, configService, objectMapper, discoveryTracker);
+    private final MqttBroadcastService service = new MqttBroadcastService(gateway, configService, objectMapper, discoveryTracker, broadcastConfigTaskService);
 
     MqttBroadcastServiceTest() {
         when(configService.current()).thenAnswer(invocation -> MqttClientConfigService.fromProperties(properties));
+        when(broadcastConfigTaskService.begin(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyString()))
+            .thenReturn(Map.of("request_id", "BCAST-TEST", "target_count", 1));
     }
 
     @Test
@@ -104,7 +107,7 @@ class MqttBroadcastServiceTest {
             "customer_id", "CUST_001",
             "config_version", "2026061701",
             "items", Map.of("heartbeat_interval", 60)
-        ));
+        ), "admin");
 
         JsonNode envelope = objectMapper.readTree(gateway.payload);
         assertThat(gateway.topic).isEqualTo("线架系统/broadcast/dtu/config");
@@ -124,7 +127,7 @@ class MqttBroadcastServiceTest {
             "customer_id", "",
             "config_version", "2026061702",
             "items", Map.of("alarm_enabled", true)
-        ));
+        ), "admin");
 
         JsonNode envelope = objectMapper.readTree(gateway.payload);
         assertThat(envelope.at("/payload/customer_id").asText()).isEmpty();
@@ -137,7 +140,7 @@ class MqttBroadcastServiceTest {
             "customer_id", "CUST_001",
             "config_version", "2026061703",
             "items", Map.of("heartbeat_interval", 5)
-        )))
+        ), "admin"))
             .isInstanceOf(MqttProtocolException.class)
             .hasMessageContaining("heartbeat_interval");
     }

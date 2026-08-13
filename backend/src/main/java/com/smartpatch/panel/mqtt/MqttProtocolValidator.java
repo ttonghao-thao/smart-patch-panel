@@ -26,7 +26,8 @@ final class MqttProtocolValidator {
         "SYNC_PORT_MAPPING",
         "SYNC_ALL_MAPPING",
         "OTA_UPGRADE",
-        "REBOOT"
+        "REBOOT",
+        "BROADCAST_CONFIG"
     );
     private static final Set<String> LED_MODES = Set.of("OFF", "BLINK_RED", "BLINK_GREEN", "BLINK_BLUE");
     private static final Set<String> EVENT_TYPES = Set.of("CONNECT", "DISCONNECT", "MOVE");

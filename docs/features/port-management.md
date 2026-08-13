@@ -8,9 +8,11 @@
 
 ## 用户与权限
 
-所有已登录用户可读取实例端口、规划关系、联合核验证据、原始遥测、事件和端口级告警。页面不提供端口或关系写操作，`/api/ports` 的新增、编辑和删除均由后端拒绝。
+所有已登录用户可读取实例端口、规划关系、联合核验证据、原始遥测、事件和端口级告警。页面不提供端口 CRUD、规划关系编辑或 SNMP 配置；`/api/ports` 的新增、编辑和删除均由后端拒绝。
 
 LED 定位沿用控制接口权限，只有 `SUPER_ADMIN/ADMIN/OPERATOR` 可见并可调用，当前正式账号模型实际只创建 `SUPER_ADMIN/ADMIN`。前端按钮控制与后端 `@PreAuthorize`、真实端口归属和在线校验同时生效。
+
+对于已有 `nms_port_relations` 的配线架端口，同一角色还可在详情中执行“同步此关系到 DTU”。此操作只下发当前关系的期望 UID，展示 `PENDING/PUBLISHED/APPLIED/FAILED` 和版本；不允许在端口页编辑关系或期望值。
 
 ## 业务对象和字段
 
@@ -40,13 +42,13 @@ LED 定位沿用控制接口权限，只有 `SUPER_ADMIN/ADMIN/OPERATOR` 可见�
 
 ## 操作与结果
 
-点击端口卡打开只读抽屉，展示基本信息、完整位置、规划关系、联合核验状态/原因/证据级别、MQTT/SNMP 原始状态、事件、告警和历史 LED 命令。
+点击端口卡打开详情抽屉，展示基本信息、完整位置、规划关系、联合核验状态/原因/证据级别、MQTT/SNMP 原始状态、事件、告警和历史 LED 命令。对已有端口关联的配线架端口，抽屉提供关系级映射同步；控制接口测试仍只用于协议联调。
 
 配线架端口可选择四种协议 LED 模式并下发。页面先显示真实命令号和发布结果，随后每 2 秒查询命令状态，最长等待 60 秒；最终结果来自 7.11 `response`。DTU/配线架离线、端口归属不符、MQTT 租户未启用、模式非法或无权限时不发布命令并显示后端错误。
 
 ## API、数据表和代码入口
 
-- API：`GET /api/port-overview/options`、`GET /api/port-overview/devices`、`GET /api/port-overview/devices/{deviceId}`、`GET /api/port-overview/events`、`GET /api/port-overview/ports/{id}`、`POST /api/port-overview/ports/{id}/led`、`GET /api/port-overview/commands/{id}`；原 `GET /api/port-overview` 保留兼容。
+- API：`GET /api/port-overview/options`、`GET /api/port-overview/devices`、`GET /api/port-overview/devices/{deviceId}`、`GET /api/port-overview/events`、`GET /api/port-overview/ports/{id}`、`POST /api/port-overview/ports/{id}/led`、`POST /api/nms/port-relations/{relationId}/sync-to-dtu`、`GET /api/port-overview/commands/{id}`；原 `GET /api/port-overview` 保留兼容。
 - 数据：`devices`、`ports`、`device_model_ports`、位置资源、`planned_port_links`、`planned_link_verifications`、`dtu_*`、`nms_*`、`mqtt_messages`、`alerts`、`commands` 和 `command_logs`。
 - Backend：`PortOverviewController`、`PortOverviewService`、`PortOverviewRealtimeController`、`PortOverviewRealtimeService`、`PortOverviewEventBroadcaster`、`NmsCommandDispatchService`。
 - Frontend：`PortOverviewPage.vue`、`portOverview.ts`、`portOverviewRealtime.ts`。
@@ -58,7 +60,7 @@ LED 定位沿用控制接口权限，只有 `SUPER_ADMIN/ADMIN/OPERATOR` 可见�
 - 当前告警列表只返回能精确关联统一端口或 NMS 配线架端口的告警，不把整台 DTU 的告警错误复制给每个端口。
 - 配线架端口的 `physical_status`、`compliance_status`、`active_alarm_type` 与联合 `verification_status` 是独立事实：EVENT/STATUS 更新物理观察，ALARM 更新合规与活动告警，不会互相清除。端口详情同时展示 MQTT 原始状态、物理状态和合规状态。
 - 期望映射的规划值、待下发值和 DTU 已确认值分开保存。修改后为 `PENDING`，MQTT 发布后为 `PUBLISHED`，只有匹配的 7.11 response 才成为 `APPLIED`；失败为 `FAILED` 并保留错误码和原因。
-- 7.11 只处理 `SET_PORT_LED`、`SYNC_PORT_MAPPING`、`SYNC_ALL_MAPPING`、`OTA_UPGRADE`、`REBOOT`；响应必须同时匹配租户、DTU、命令类型和 `original_msg_id`。
+- 单 DTU 7.11 命令响应处理 `SET_PORT_LED`、`SYNC_PORT_MAPPING`、`SYNC_ALL_MAPPING`、`OTA_UPGRADE`、`REBOOT`；广播任务的 `BROADCAST_CONFIG` 响应按任务、客户、DTU 和 `original_msg_id` 独立关联。两者均不得由错误 DTU 或命令更新业务状态。
 - 无型号、未生成实例端口或未上架设备不会凭空生成页面数据，应先在设备型号和设备管理流程中完成资料。
 
 ## 验收与回归
