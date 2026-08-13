@@ -16,6 +16,7 @@ public class SnmpMacScanWorker {
     private final JdbcTemplate jdbcTemplate;
     private final SwitchSnmpBindingService bindingService;
     private final NmsSnmpPollingService pollingService;
+    private final NmsMacMonitoringService macMonitoringService;
 
     @Async("snmpScanExecutor")
     public void execute(Long jobId, List<Long> deviceIds) {
@@ -60,6 +61,13 @@ public class SnmpMacScanWorker {
             lastError,
             jobId
         );
+        if (success > 0) {
+            try {
+                macMonitoringService.analyzeRecentSnapshots("system");
+            } catch (RuntimeException error) {
+                log.warn("MAC analysis failed after SNMP scan jobId={}", jobId, error);
+            }
+        }
     }
 
     private String safeMessage(RuntimeException error) {

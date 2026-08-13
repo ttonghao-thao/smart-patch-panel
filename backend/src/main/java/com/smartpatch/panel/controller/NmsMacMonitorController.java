@@ -6,8 +6,10 @@ import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -35,9 +37,17 @@ public class NmsMacMonitorController {
     @GetMapping("/timeline")
     public Map<String, Object> timeline(
         @RequestParam(required = false) String mac,
+        @RequestParam(required = false) String eventType,
+        @RequestParam(required = false) String status,
         @RequestParam(defaultValue = "100") int limit
     ) {
-        return macMonitoringService.timeline(mac, limit);
+        return macMonitoringService.timeline(mac, eventType, status, limit);
+    }
+
+    @PostMapping("/events/{eventId}/close")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')")
+    public Map<String, Object> closeEvent(@PathVariable Long eventId, Principal principal) {
+        return macMonitoringService.closeEvent(eventId, principal == null ? "system" : principal.getName());
     }
 
     @GetMapping("/policies")
@@ -58,5 +68,11 @@ public class NmsMacMonitorController {
                 safeLimit
             )
         );
+    }
+
+    @PostMapping("/policies")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')")
+    public Map<String, Object> upsertPolicy(@RequestBody Map<String, Object> request, Principal principal) {
+        return macMonitoringService.upsertPolicy(request, principal == null ? "system" : principal.getName());
     }
 }

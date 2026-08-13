@@ -51,4 +51,15 @@ describe('SPP SNMP MAC scan', () => {
     expect(macMonitorSource).toContain('v-if="canOperate" type="primary"');
     expect(vctSource).toContain('v-if="canOperate" type="primary"');
   });
+
+  it('exposes MAC freshness, event filters and close action', () => {
+    expect(macMonitorSource).toContain("/nms-mac/timeline");
+    expect(macMonitorSource).toContain('eventType: query.eventType || undefined');
+    expect(macMonitorSource).toContain('status: query.status || undefined');
+    expect(macMonitorSource).toContain("/nms-mac/events/${row.id}/close");
+    expect(macMonitorSource).toContain('最近快照');
+    expect(macMonitorSource).toContain('基线来自已生效的规划链路和信息点登记 MAC');
+    expect(macMonitorSource).toContain("http.post('/nms-mac/policies'");
+    expect(macMonitorSource).toContain('保存策略');
+  });
 });

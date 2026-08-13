@@ -45,6 +45,10 @@ class NmsMacMonitoringServiceTest {
         assertTrue(analysisInsert.contains("snapshots_scanned"));
         assertTrue(analysisInsert.contains("events_created"));
         assertTrue(analysisInsert.contains("alerts_created"));
+        assertTrue(updateSql.stream().anyMatch(sql -> sql.contains("planned_port_links") && sql.contains("info_point_profiles")));
+        assertTrue(updateSql.stream().anyMatch(sql -> sql.contains("MAC_MOVED")));
+        assertTrue(updateSql.stream().anyMatch(sql -> sql.contains("MAC_FLAPPING")));
+        assertTrue(updateSql.stream().anyMatch(sql -> sql.contains("status = 'RECOVERED'")));
         assertFalse(analysisInsert.contains("duration_ms"));
         assertFalse(analysisInsert.contains("snapshot_count"));
         assertFalse(analysisInsert.contains("event_count"));

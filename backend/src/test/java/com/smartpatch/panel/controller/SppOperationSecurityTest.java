@@ -16,6 +16,8 @@ class SppOperationSecurityTest {
         assertWriteRole(NmsSwitchPortalController.class.getMethod("vctTest", Long.class, Principal.class));
         assertWriteRole(NmsVctController.class.getMethod("manualTest", Long.class, Principal.class));
         assertWriteRole(NmsMacMonitorController.class.getMethod("analyze", Principal.class));
+        assertWriteRole(NmsMacMonitorController.class.getMethod("closeEvent", Long.class, Principal.class));
+        assertWriteRole(NmsMacMonitorController.class.getMethod("upsertPolicy", java.util.Map.class, Principal.class));
     }
 
     private void assertWriteRole(java.lang.reflect.Method method) {
