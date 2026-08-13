@@ -18,6 +18,7 @@ final class MqttProtocolValidator {
         "SYNC_PORT_MAPPING",
         "SYNC_ALL_MAPPING",
         "QUERY_DTU_STATUS",
+        "APPLY_DTU_CONFIG",
         "OTA_UPGRADE",
         "REBOOT"
     );
@@ -25,8 +26,10 @@ final class MqttProtocolValidator {
         "SET_PORT_LED",
         "SYNC_PORT_MAPPING",
         "SYNC_ALL_MAPPING",
+        "APPLY_DTU_CONFIG",
         "OTA_UPGRADE",
-        "REBOOT"
+        "REBOOT",
+        "BROADCAST_CONFIG"
     );
     private static final Set<String> LED_MODES = Set.of("OFF", "BLINK_RED", "BLINK_GREEN", "BLINK_BLUE");
     private static final Set<String> EVENT_TYPES = Set.of("CONNECT", "DISCONNECT", "MOVE");
@@ -276,6 +279,10 @@ final class MqttProtocolValidator {
             }
             case "QUERY_JUMPER_STATUS", "QUERY_ENV_SENSOR", "SYNC_ALL_MAPPING" -> requireExactTarget(target, "all", command);
             case "QUERY_DTU_STATUS", "REBOOT" -> requireExactTarget(target, "dtu", command);
+            case "APPLY_DTU_CONFIG" -> {
+                requireExactTarget(target, "dtu", command);
+                validateConfigPayload(params);
+            }
             case "OTA_UPGRADE" -> {
                 requireExactTarget(target, "dtu", command);
                 validateOtaUpgradeParams(params);
@@ -435,6 +442,37 @@ final class MqttProtocolValidator {
             if (progress < 0 || progress > 100) {
                 throw new MqttProtocolException("Invalid MQTT ota_progress: " + progress);
             }
+        }
+    }
+
+    static void validateConfigPayload(JsonNode payload) {
+        requireText(payload, "config_version");
+        if (payload.hasNonNull("force_apply") && !payload.get("force_apply").isBoolean()) {
+            throw new MqttProtocolException("Invalid MQTT config field: force_apply");
+        }
+        requireField(payload, "items");
+        JsonNode items = payload.get("items");
+        if (!items.isObject()) {
+            throw new MqttProtocolException("Missing MQTT config field: items");
+        }
+        var fields = items.fields();
+        while (fields.hasNext()) {
+            var field = fields.next();
+            switch (field.getKey()) {
+                case "heartbeat_interval" -> requireIntRange("heartbeat_interval", field.getValue(), 10, 3600);
+                case "poll_interval_ms" -> requireIntRange("poll_interval_ms", field.getValue(), 100, 10000);
+                case "modbus_timeout_ms" -> requireIntRange("modbus_timeout_ms", field.getValue(), 200, 5000);
+                case "mqtt_keepalive" -> requireIntRange("mqtt_keepalive", field.getValue(), 10, 300);
+                case "event_debounce_ms" -> requireIntRange("event_debounce_ms", field.getValue(), 0, 5000);
+                case "alarm_enabled" -> requireBoolean(items, field.getKey());
+                default -> throw new MqttProtocolException("Unsupported MQTT config item: " + field.getKey());
+            }
+        }
+    }
+
+    private static void requireIntRange(String key, JsonNode value, int min, int max) {
+        if (value == null || !value.canConvertToInt() || value.asInt() < min || value.asInt() > max) {
+            throw new MqttProtocolException("Invalid MQTT config item " + key + ", expected range [" + min + ", " + max + "]");
         }
     }
 

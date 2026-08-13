@@ -127,15 +127,26 @@ public class MqttStatusCommandTracker {
         int changed = jdbcTemplate.update(
             """
                 update commands
-                set status = 'timeout', finished_at = now(), result_message = '等待状态主题响应超时', updated_at = now()
-                where id = ? and status = 'running'
-                  and command_type in ('READ_PANEL_STATUS', 'QUERY_JUMPER_STATUS', 'QUERY_ENV_SENSOR', 'QUERY_DTU_STATUS')
-                  and published_at < now() - interval '60 seconds'
+                set status = 'timeout', finished_at = now(), responded_at = coalesce(responded_at, now()),
+                    response_stage = 'TIMEOUT', result_message = '等待 DTU 响应超时', updated_at = now()
+                where id = ? and status in ('pending', 'running', 'awaiting_restart_confirmation')
+                  and (deadline_at < now() or (deadline_at is null and published_at < now() - interval '60 seconds'))
                 """,
             commandId
         );
         if (changed > 0) {
-            jdbcTemplate.update("insert into command_logs(command_id, status, message) values (?, 'timeout', ?)", commandId, "等待状态主题响应超时");
+            jdbcTemplate.update("insert into command_logs(command_id, status, message) values (?, 'timeout', ?)", commandId, "等待 DTU 响应超时");
+            jdbcTemplate.update(
+                """
+                update nms_patch_panel_ports port
+                set mapping_sync_status = 'FAILED', mapping_last_error_message = '等待 DTU 7.11 response 超时', updated_at = now()
+                from nms_mapping_sync_targets target
+                where target.command_id = ?
+                  and target.patch_panel_port_id = port.id
+                  and port.pending_mapping_version = target.mapping_version
+                """,
+                commandId
+            );
         }
     }
 

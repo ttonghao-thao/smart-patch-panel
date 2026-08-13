@@ -63,6 +63,8 @@ public class CommandMqttService {
                 dtu_code = ?,
                 target_panel_id = ?,
                 published_at = now(),
+                response_stage = 'PUBLISHED',
+                deadline_at = now() + (? * interval '1 second'),
                 result_message = 'MQTT command published',
                 updated_at = now()
             where id = ?
@@ -71,6 +73,7 @@ public class CommandMqttService {
             customerId,
             dtuCode,
             "all".equals(target) || "dtu".equals(target) ? null : target,
+            commandType.equals("OTA_UPGRADE") ? 3600 : 60,
             commandId
         );
         jdbcTemplate.update("insert into command_logs(command_id, status, message) values (?, 'running', ?)", commandId, "MQTT command published to " + topic);

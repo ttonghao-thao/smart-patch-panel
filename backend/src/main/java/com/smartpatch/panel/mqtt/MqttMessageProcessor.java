@@ -328,6 +328,14 @@ public class MqttMessageProcessor {
             intValue(payload, "port_id"),
             "MQTT_EVENT"
         );
+        recoverAlarmIfCompliant(
+            topic.customerId(),
+            dtuId,
+            panelId,
+            intValue(payload, "port_id"),
+            nullableJumperUid(payload, "jumper_uid"),
+            envelope.timestamp()
+        );
         applicationEventPublisher.publishEvent(PortOverviewChanged.panel(
             "PORT_EVENT", dtuId, panelId, List.of(intValue(payload, "port_id")), envelope.timestamp()
         ));
@@ -422,6 +430,7 @@ public class MqttMessageProcessor {
                     null,
                     envelope.timestamp()
                 );
+                recoverAlarmIfCompliant(topic.customerId(), dtuId, panelId, portId, jumperUid, envelope.timestamp());
                 plannedLinkVerificationService.verifyForPanelPort(dtuId, panelId, portId, "PANEL_STATUS");
             }
         }
@@ -454,6 +463,7 @@ public class MqttMessageProcessor {
                     String jumperUid = nullableJumperUid(port, "jumper_uid");
                     upsertPortState(dtuId, panelId, portId, status, jumperUid, null, null, envelope.timestamp());
                     upsertNmsPhysicalPortState(topic.customerId(), dtuId, panelId, portId, jumperUid, status, "JUMPER_STATUS", null, envelope.timestamp());
+                    recoverAlarmIfCompliant(topic.customerId(), dtuId, panelId, portId, jumperUid, envelope.timestamp());
                     plannedLinkVerificationService.verifyForPanelPort(dtuId, panelId, portId, "JUMPER_STATUS");
                 }
             }
@@ -472,6 +482,7 @@ public class MqttMessageProcessor {
                 envelope.dtuId(),
                 envelope.msgId()
             );
+            statusCommandTracker.complete(dtuId, MqttStatusCommandTracker.ENV_SENSOR, null, envelope.msgId());
             return;
         }
         Double temperature = nullableDouble(envelope.payload(), "temperature");
@@ -490,9 +501,13 @@ public class MqttMessageProcessor {
         JsonNode payload = envelope.payload();
         boolean success = boolValue(payload, "success", false);
         String commandType = requiredText(payload, "command");
+        if ("BROADCAST_CONFIG".equals(commandType)) {
+            handleBroadcastConfigResponse(topic, envelope, payload, success);
+            return;
+        }
         List<Map<String, Object>> commands = jdbcTemplate.queryForList(
             """
-            select id, status, responded_at
+            select id, status, responded_at, response_stage
             from commands
             where mqtt_msg_id = ?
               and customer_id = ?
@@ -513,7 +528,9 @@ public class MqttMessageProcessor {
         }
         Map<String, Object> command = commands.get(0);
         Long commandId = ((Number) command.get("id")).longValue();
-        if (command.get("responded_at") != null || isTerminalCommandStatus(String.valueOf(command.get("status")))) {
+        boolean otaUpgrade = "OTA_UPGRADE".equals(commandType);
+        if ((!otaUpgrade && command.get("responded_at") != null)
+            || isTerminalCommandStatus(String.valueOf(command.get("status")))) {
             jdbcTemplate.update(
                 "insert into command_logs(command_id, status, message) values (?, 'duplicate_response', ?)",
                 commandId,
@@ -521,17 +538,23 @@ public class MqttMessageProcessor {
             );
             return;
         }
-        boolean otaUpgrade = "OTA_UPGRADE".equals(commandType);
-        boolean terminal = !success || !otaUpgrade;
-        String commandStatus = success ? (otaUpgrade ? "running" : "success") : "failed";
+        boolean otaAccepted = otaUpgrade && success;
+        boolean otaCompleted = otaUpgrade && success && payload.path("result").path("restart_required").asBoolean(false);
+        boolean terminal = !otaUpgrade || !success || otaCompleted;
+        String commandStatus = success
+            ? (otaCompleted ? "awaiting_restart_confirmation" : (otaUpgrade ? "running" : "success"))
+            : "failed";
         String resultMessage = success
-            ? (otaUpgrade ? "OTA response received; awaiting REGISTER firmware confirmation" : "MQTT command success")
+            ? (otaCompleted ? "OTA 写入完成，等待 REGISTER 确认新固件" : (otaUpgrade ? "OTA 已接受，正在处理" : "MQTT command success"))
             : nullableText(payload, "error_message");
         int changed = jdbcTemplate.update(
             """
             update commands
             set status = ?,
-                responded_at = now(),
+                responded_at = case when ? then now() else responded_at end,
+                accepted_at = case when ? then coalesce(accepted_at, now()) else accepted_at end,
+                response_stage = ?,
+                last_response_at = now(),
                 finished_at = case when ? then now() else finished_at end,
                 error_code = ?,
                 error_message = ?,
@@ -542,6 +565,10 @@ public class MqttMessageProcessor {
               and responded_at is null
             """,
             commandStatus,
+            terminal,
+            otaAccepted,
+            otaAccepted,
+            otaCompleted ? "COMPLETED" : (otaUpgrade && success ? "ACCEPTED" : "COMPLETED"),
             terminal,
             intValue(payload, "error_code"),
             nullableText(payload, "error_message"),
@@ -557,6 +584,64 @@ public class MqttMessageProcessor {
         if ("SYNC_PORT_MAPPING".equals(commandType) || "SYNC_ALL_MAPPING".equals(commandType)) {
             applyMappingResponse(commandId, success, intValue(payload, "error_code"), nullableText(payload, "error_message"));
         }
+    }
+
+    private void handleBroadcastConfigResponse(MqttTopic topic, MqttEnvelope envelope, JsonNode payload, boolean success) {
+        String originalMsgId = requiredText(payload, "original_msg_id");
+        List<Map<String, Object>> operations = jdbcTemplate.queryForList(
+            "select id, status, customer_id, expected_count, response_count from mqtt_broadcast_operations where message_id = ?",
+            originalMsgId
+        );
+        if (operations.isEmpty()) {
+            log.warn(
+                "Ignored MQTT BROADCAST_CONFIG response with unknown originalMsgId={} customerId={} dtuId={}",
+                originalMsgId,
+                topic.customerId(),
+                envelope.dtuId()
+            );
+            return;
+        }
+        Map<String, Object> operation = operations.get(0);
+        String operationCustomer = String.valueOf(operation.get("customer_id"));
+        if (!operationCustomer.isBlank() && !operationCustomer.equals(topic.customerId())) {
+            log.warn(
+                "Ignored MQTT BROADCAST_CONFIG response with mismatched customerId originalMsgId={} expectedCustomerId={} actualCustomerId={}",
+                originalMsgId,
+                operationCustomer,
+                topic.customerId()
+            );
+            return;
+        }
+        Long operationId = ((Number) operation.get("id")).longValue();
+        int inserted = jdbcTemplate.update(
+            """
+            insert into mqtt_broadcast_responses(operation_id, customer_id, dtu_code, response_msg_id, success, error_code, error_message, result)
+            values (?, ?, ?, ?, ?, ?, ?, ?::jsonb)
+            on conflict (operation_id, customer_id, dtu_code) do nothing
+            """,
+            operationId,
+            topic.customerId(),
+            envelope.dtuId(),
+            envelope.msgId(),
+            success,
+            intValue(payload, "error_code"),
+            nullableText(payload, "error_message"),
+            payload.path("result").toString()
+        );
+        if (inserted == 0) {
+            return;
+        }
+        jdbcTemplate.update(
+            """
+            update mqtt_broadcast_operations
+            set response_count = response_count + 1,
+                status = case when expected_count > 0 and response_count + 1 >= expected_count then 'COMPLETED' else status end,
+                completed_at = case when expected_count > 0 and response_count + 1 >= expected_count then now() else completed_at end,
+                updated_at = now()
+            where id = ? and status in ('PUBLISHED', 'PARTIAL_TIMEOUT')
+            """,
+            operationId
+        );
     }
 
     private boolean isTerminalCommandStatus(String status) {
@@ -620,8 +705,8 @@ public class MqttMessageProcessor {
                 order by coalesce(published_at, created_at) desc, id desc
                 limit 1
             ) latest
-            where latest.published_at is not null
-              and latest.status <> 'failed'
+                where latest.published_at is not null
+              and latest.status in ('running', 'awaiting_restart_confirmation')
               and latest.target_firmware_version = ?
             """,
             dtuId,
@@ -729,6 +814,40 @@ public class MqttMessageProcessor {
             panelId,
             portId
         ).stream().anyMatch(row -> Boolean.TRUE.equals(row.get("matches")));
+    }
+
+    private void recoverAlarmIfCompliant(String customerCode, Long dtuId, String panelId, Integer portId, String actualJumperUid, Long payloadTimestamp) {
+        List<Map<String, Object>> rows = jdbcTemplate.queryForList(
+            """
+            select id, applied_expected_jumper_uid
+            from nms_patch_panel_ports
+            where dtu_id = ? and panel_id = ? and port_no = ? and applied_mapping_version is not null
+              and applied_expected_jumper_uid is not distinct from ?
+              and alarm_active = true
+            """,
+            dtuId, panelId, portId, actualJumperUid
+        );
+        for (Map<String, Object> row : rows) {
+            Long portPk = ((Number) row.get("id")).longValue();
+            int changed = jdbcTemplate.update(
+                """
+                update nms_patch_panel_ports
+                set compliance_status = 'CORRECT', active_alarm_type = null, alarm_active = false,
+                    compliance_payload_timestamp = greatest(compliance_payload_timestamp, ?),
+                    alarm_payload_timestamp = greatest(alarm_payload_timestamp, ?), updated_at = now()
+                where id = ? and alarm_active = true
+                """,
+                payloadTimestamp, payloadTimestamp, portPk
+            );
+            if (changed == 0) continue;
+            List<Map<String, Object>> alerts = jdbcTemplate.queryForList(
+                "select id from alerts where source_type = 'PATCH_PANEL_PORT' and source_id = ? and lifecycle_status in ('ACTIVE', 'ACKED', 'PROCESSING')",
+                portPk
+            );
+            for (Map<String, Object> alert : alerts) {
+                alertService.transition(((Number) alert.get("id")).longValue(), "resolve", "recover", "system", "DTU 状态恢复为符合期望映射");
+            }
+        }
     }
 
     private void upsertAlarmPortState(Long dtuId, String panelId, Integer portId, String actualJumperUid, String alarmType, Long payloadTimestamp) {

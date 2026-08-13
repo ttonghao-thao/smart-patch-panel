@@ -10,6 +10,7 @@ import java.util.Iterator;
 import java.util.Map;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
@@ -22,6 +23,7 @@ public class MqttBroadcastService {
     private final MqttClientConfigService configService;
     private final ObjectMapper objectMapper;
     private final MqttDiscoveryTracker discoveryTracker;
+    private final JdbcTemplate jdbcTemplate;
 
     public Map<String, Object> discover(String customerId) {
         MqttRuntimeConfig mqttConfig = configService.current();
@@ -75,8 +77,77 @@ public class MqttBroadcastService {
         validateConfigPayload(body);
         envelope.set("payload", body);
         String topic = mqttConfig.rootTopic() + "/broadcast/dtu/config";
-        publish(topic, envelope, mqttConfig.qos(), false);
-        return Map.of("topic", topic, "msgId", envelope.get("msg_id").asText(), "type", "CONFIG");
+        String messageId = envelope.get("msg_id").asText();
+        String customerId = body.path("customer_id").asText("").trim();
+        int expectedCount = expectedDtuCount(customerId);
+        jdbcTemplate.update(
+            """
+            insert into mqtt_broadcast_operations(message_id, operation_type, customer_id, config_version, payload, status, expected_count, expires_at)
+            values (?, 'BROADCAST_CONFIG', ?, ?, ?::jsonb, 'PUBLISHING', ?, now() + interval '30 seconds')
+            """,
+            messageId,
+            customerId,
+            body.path("config_version").asText(),
+            body.toString(),
+            expectedCount
+        );
+        try {
+            publish(topic, envelope, mqttConfig.qos(), false);
+            jdbcTemplate.update(
+                "update mqtt_broadcast_operations set status = case when expected_count = 0 then 'COMPLETED' else 'PUBLISHED' end, published_at = now(), completed_at = case when expected_count = 0 then now() else completed_at end, updated_at = now() where message_id = ?",
+                messageId
+            );
+        } catch (RuntimeException error) {
+            jdbcTemplate.update(
+                "update mqtt_broadcast_operations set status = 'FAILED', error_message = ?, updated_at = now() where message_id = ?",
+                safeMessage(error),
+                messageId
+            );
+            throw error;
+        }
+        return Map.of(
+            "topic", topic,
+            "msgId", messageId,
+            "type", "CONFIG",
+            "status", "PUBLISHED",
+            "expectedCount", expectedCount,
+            "expiresInSeconds", 30
+        );
+    }
+
+    public Map<String, Object> configStatus(String messageId) {
+        Map<String, Object> operation = jdbcTemplate.queryForMap(
+            "select id, message_id, operation_type, customer_id, config_version, status, expected_count, response_count, published_at, expires_at, completed_at, error_message from mqtt_broadcast_operations where message_id = ?",
+            messageId
+        );
+        if ("PUBLISHED".equals(operation.get("status")) && operation.get("expires_at") instanceof java.sql.Timestamp expires
+            && expires.before(java.sql.Timestamp.from(Instant.now()))) {
+            jdbcTemplate.update(
+                "update mqtt_broadcast_operations set status = case when response_count > 0 then 'PARTIAL_TIMEOUT' else 'TIMED_OUT' end, completed_at = now(), updated_at = now() where message_id = ? and status = 'PUBLISHED'",
+                messageId
+            );
+            operation = jdbcTemplate.queryForMap(
+                "select id, message_id, operation_type, customer_id, config_version, status, expected_count, response_count, published_at, expires_at, completed_at, error_message from mqtt_broadcast_operations where message_id = ?",
+                messageId
+            );
+        }
+        Number operationId = (Number) operation.get("id");
+        operation = new LinkedHashMap<>(operation);
+        operation.put("responses", jdbcTemplate.queryForList(
+            "select customer_id, dtu_code, response_msg_id, success, error_code, error_message, result, received_at from mqtt_broadcast_responses where operation_id = ? order by received_at asc, id asc",
+            operationId.longValue()
+        ));
+        return operation;
+    }
+
+    private int expectedDtuCount(String customerId) {
+        Integer count = jdbcTemplate.queryForObject(
+            "select count(*) from dtu_controllers where archived = false and (? = '' or customer_id = ?)",
+            Integer.class,
+            customerId,
+            customerId
+        );
+        return count == null ? 0 : count;
     }
 
     private ObjectNode baseEnvelope(String type) {
@@ -145,5 +216,11 @@ public class MqttBroadcastService {
         } catch (JsonProcessingException e) {
             throw new MqttProtocolException("Failed to serialize MQTT broadcast message", e);
         }
+    }
+
+    private String safeMessage(RuntimeException error) {
+        return error.getMessage() == null || error.getMessage().isBlank()
+            ? error.getClass().getSimpleName()
+            : error.getMessage();
     }
 }

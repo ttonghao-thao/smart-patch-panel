@@ -222,3 +222,4 @@
 - `mvn -Dtest=DtuFirmwarePackageServiceTest,NmsDtuPortalControllerTest test`
 - `npm test -- dtuFirmware.test.ts`
 - `mvn -Dtest=OpsMonitorControllerTest test`
+- 2026-08-13: 完成 MQTT 协议闭环修正：7.15 `BROADCAST_CONFIG` 响应入库与状态查询、OTA 多阶段 response/REGISTER 生命周期、后台统一命令超时与映射超时失败、7.5/7.7/7.8 合规状态自动恢复、无 `sensor_update_time` 的环境响应完成命令，并在系统配置增加批量配置状态展示；真实 Broker/DTU 验收待部署环境执行。

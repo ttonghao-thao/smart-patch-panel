@@ -64,11 +64,13 @@ class CommandMqttServiceTest {
                 dtu_code = ?,
                 target_panel_id = ?,
                 published_at = now(),
+                response_stage = 'PUBLISHED',
+                deadline_at = now() + (? * interval '1 second'),
                 result_message = 'MQTT command published',
                 updated_at = now()
             where id = ?
             """), args.capture());
-        assertThat(args.getValue()).containsExactly("CMD-001", "CUST_001", "DTU_001", "PANEL_001", 9L);
+        assertThat(args.getValue()).containsExactly("CMD-001", "CUST_001", "DTU_001", "PANEL_001", 60, 9L);
         verify(jdbcTemplate).update("insert into command_logs(command_id, status, message) values (?, 'running', ?)", 9L, "MQTT command published to 线架系统/CUST_001/dtu/DTU_001/control");
     }
 

@@ -296,7 +296,7 @@ class MqttMessageProcessorTest {
     }
 
     @Test
-    void rejectsResponseCommandThatIsNotOneOfTheFiveResponseCommands() {
+    void acceptsBroadcastConfigResponseAndIgnoresUnknownOperation() {
         String json = """
             {
               "msg_id":"rsp_cfg_001",
@@ -314,9 +314,9 @@ class MqttMessageProcessorTest {
             }
             """;
 
-        assertThatThrownBy(() -> processor.process("线架系统/CUST_001/dtu/DTU_001/response", json))
-            .isInstanceOf(MqttProtocolException.class)
-            .hasMessageContaining("Unsupported MQTT response command");
+        Map<String, Object> result = processor.process("线架系统/CUST_001/dtu/DTU_001/response", json);
+
+        assertThat(result.get("kind")).isEqualTo("DTU_RESPONSE");
     }
 
     @Test
@@ -502,25 +502,12 @@ class MqttMessageProcessorTest {
 
         when(jdbcTemplate.queryForList(
             contains("from commands"), eq("ota_001"), eq("CUST_001"), eq("DTU_001"), eq("OTA_UPGRADE")
-        )).thenReturn(List.of(Map.of("id", 71L, "status", "running")));
+        )).thenReturn(List.of(Map.of("id", 71L, "status", "running", "response_stage", "PUBLISHED")));
         when(jdbcTemplate.update(contains("where id = ?"), any(Object[].class))).thenReturn(1);
 
         processor.process("线架系统/CUST_001/dtu/DTU_001/response", json);
 
-        verify(jdbcTemplate).update(eq("""
-            update commands
-            set status = ?,
-                responded_at = now(),
-                finished_at = case when ? then now() else finished_at end,
-                error_code = ?,
-                error_message = ?,
-                result_message = ?,
-                updated_at = now()
-            where id = ?
-              and status in ('pending', 'running')
-              and responded_at is null
-            """), eq("running"), eq(false), eq(0), eq(null),
-            eq("OTA response received; awaiting REGISTER firmware confirmation"), eq(71L));
+        verify(jdbcTemplate).update(contains("response_stage = ?"), eq("running"), eq(false), eq(true), eq(true), eq("ACCEPTED"), eq(false), eq(0), eq(null), eq("OTA 已接受，正在处理"), eq(71L));
     }
 
     @Test

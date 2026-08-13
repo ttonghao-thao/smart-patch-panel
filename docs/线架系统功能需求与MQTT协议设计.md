@@ -937,6 +937,7 @@ add 43 00 CRC_L CRC_H
 | `SYNC_PORT_MAPPING` | 同步单端口期望映射 | `panel_id` | 目标配线架 `panel_id` | `port_id`, `jumper_uid` | `response` 主题 |
 | `SYNC_ALL_MAPPING` | 批量同步期望映射 | `all` | 固定为 `all` | `mappings` 数组 | `response` 主题 |
 | `QUERY_DTU_STATUS` | 查询 DTU 状态 | `dtu` | 固定为 `dtu` | 无 | `dtu/{dtu_id}/status` |
+| `APPLY_DTU_CONFIG` | 单台验证运行参数配置 | `dtu` | 固定为 `dtu` | `config_version`, `force_apply`, `items` | `response` 主题 |
 | `OTA_UPGRADE` | 远程固件升级 | `dtu` | 固定为 `dtu` | 见 7.16 节 | `response` 主题 |
 | `REBOOT` | 重启 DTU | `dtu` | 固定为 `dtu`，表示重启本 DTU | 无 | `response` 主题 |
 

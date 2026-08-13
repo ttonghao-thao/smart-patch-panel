@@ -6,6 +6,8 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.smartpatch.panel.mqtt.MqttBroadcastService;
+import com.smartpatch.panel.service.NmsCommandDispatchService;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import java.lang.reflect.Method;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -14,7 +16,11 @@ import org.springframework.security.access.prepost.PreAuthorize;
 class MqttBroadcastControllerTest {
 
     private final MqttBroadcastService broadcastService = mock(MqttBroadcastService.class);
-    private final MqttBroadcastController controller = new MqttBroadcastController(broadcastService);
+    private final MqttBroadcastController controller = new MqttBroadcastController(
+        broadcastService,
+        mock(NmsCommandDispatchService.class),
+        new ObjectMapper()
+    );
 
     @Test
     void returnsPersistedDiscoveryOutcome() {

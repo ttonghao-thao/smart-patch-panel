@@ -10,6 +10,7 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
+import org.springframework.jdbc.core.JdbcTemplate;
 
 class MqttBroadcastServiceTest {
 
@@ -17,8 +18,9 @@ class MqttBroadcastServiceTest {
     private final MqttProperties properties = new MqttProperties();
     private final MqttClientConfigService configService = org.mockito.Mockito.mock(MqttClientConfigService.class);
     private final MqttDiscoveryTracker discoveryTracker = org.mockito.Mockito.mock(MqttDiscoveryTracker.class);
+    private final JdbcTemplate jdbcTemplate = org.mockito.Mockito.mock(JdbcTemplate.class);
     private final ObjectMapper objectMapper = new ObjectMapper();
-    private final MqttBroadcastService service = new MqttBroadcastService(gateway, configService, objectMapper, discoveryTracker);
+    private final MqttBroadcastService service = new MqttBroadcastService(gateway, configService, objectMapper, discoveryTracker, jdbcTemplate);
 
     MqttBroadcastServiceTest() {
         when(configService.current()).thenAnswer(invocation -> MqttClientConfigService.fromProperties(properties));
