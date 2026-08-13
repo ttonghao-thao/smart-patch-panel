@@ -6,6 +6,8 @@
 
 ## 索引
 
+- [2026-08-13 生产映射同步入口](2026-08-13-formal-mapping-sync-entry.md)
+- [2026-08-13 端口管理 SSE 断线错误收尾修复](2026-08-13-port-overview-sse-disconnect-error.md)
 - [2026-08-13 MQTT P0 数据正确性与映射确认闭环](2026-08-13-mqtt-p0-data-correctness-and-mapping-delivery.md)
 - [2026-08-13 功能完成与优化清单](2026-08-13-feature-completion-and-optimization-checklist.md)
 - [2026-08-13 后台菜单清理与业务入口整合](2026-08-13-sidebar-menu-consolidation.md)

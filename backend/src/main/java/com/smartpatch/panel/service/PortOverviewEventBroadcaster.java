@@ -63,11 +63,10 @@ public class PortOverviewEventBroadcaster {
                 .data(data));
         } catch (IOException | IllegalStateException error) {
             emitters.remove(connectionId);
-            try {
-                emitter.completeWithError(error);
-            } catch (IllegalStateException ignored) {
-                log.debug("Port overview SSE connection already completed: {}", connectionId);
-            }
+            // The servlet container owns async error completion after a client disconnects.
+            // Calling completeWithError here causes a second dispatch after the response is
+            // already committed and can be rejected by Spring Security.
+            log.debug("Port overview SSE connection closed while sending: {}", connectionId);
         }
     }
 }

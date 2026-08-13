@@ -3,6 +3,7 @@ package com.smartpatch.panel.controller;
 import com.smartpatch.panel.rack.PortLinkStatusService;
 import com.smartpatch.panel.rack.PortTopologyService;
 import com.smartpatch.panel.rack.PlannedLinkVerificationService;
+import com.smartpatch.panel.service.NmsMappingSyncService;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -29,6 +30,7 @@ public class RackTopologyController {
     private final PortTopologyService topologyService;
     private final PortLinkStatusService statusService;
     private final PlannedLinkVerificationService verificationService;
+    private final NmsMappingSyncService mappingSyncService;
 
     @GetMapping("/planned-links")
     public List<Map<String, Object>> plannedLinks(@PathVariable Long rackId) {
@@ -127,6 +129,39 @@ public class RackTopologyController {
     public Map<String, Object> verifyPlannedLink(@PathVariable Long rackId, @PathVariable Long linkId) {
         verificationService.requestForRack(rackId, linkId, "MANUAL_REVERIFY");
         return Map.of("rackId", rackId, "plannedLinkId", linkId, "state", "PENDING");
+    }
+
+    @PostMapping("/planned-links/{linkId}/mapping-sync")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
+    public Map<String, Object> syncPlannedLinkMapping(
+        @PathVariable Long rackId,
+        @PathVariable Long linkId,
+        @RequestBody(required = false) Map<String, Object> payload,
+        Principal principal
+    ) {
+        Map<String, Object> request = payload == null ? Map.of() : payload;
+        return mappingSyncService.syncPlannedLink(
+            rackId,
+            linkId,
+            String.valueOf(request.getOrDefault("mode", "CURRENT")),
+            request.get("jumperUid") == null ? null : String.valueOf(request.get("jumperUid")),
+            principal == null ? "system" : principal.getName()
+        );
+    }
+
+    @PostMapping("/mapping-sync/dtus/{dtuId}/all")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
+    public Map<String, Object> syncAllMapping(
+        @PathVariable Long rackId,
+        @PathVariable Long dtuId,
+        Principal principal
+    ) {
+        return mappingSyncService.syncAllForRackDtu(rackId, dtuId, principal == null ? "system" : principal.getName());
+    }
+
+    @GetMapping("/mapping-sync/commands/{commandId}")
+    public Map<String, Object> mappingCommandStatus(@PathVariable Long rackId, @PathVariable Long commandId) {
+        return mappingSyncService.commandStatus(rackId, commandId);
     }
 
     private Long number(Map<String, Object> payload, String camel, String snake) {

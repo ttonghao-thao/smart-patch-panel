@@ -38,6 +38,21 @@ public class PortTopologyService {
                        panel_device.u_height as panel_u_height,
                        panel_port.port_id as panel_port_id,
                        panel_port.port_name as panel_port_name,
+                       dtu.id as dtu_id,
+                       dtu.code as dtu_code,
+                       dtu_panels.panel_id as dtu_panel_id,
+                       coalesce(nms_port.actual_jumper_uid, panel_state.jumper_uid) as mapping_actual_jumper_uid,
+                       nms_port.expected_jumper_uid as mapping_expected_jumper_uid,
+                       nms_port.pending_expected_jumper_uid as mapping_pending_jumper_uid,
+                       nms_port.applied_expected_jumper_uid as mapping_applied_jumper_uid,
+                       nms_port.mapping_sync_status,
+                       nms_port.mapping_version,
+                       nms_port.pending_mapping_version,
+                       nms_port.applied_mapping_version,
+                       nms_port.mapping_last_published_at,
+                       nms_port.mapping_applied_at,
+                       nms_port.mapping_last_error_code,
+                       nms_port.mapping_last_error_message,
                        info_point.code as info_point_code,
                        building.name as info_point_building_name,
                        floor.name as info_point_floor_name,
@@ -57,6 +72,16 @@ public class PortTopologyService {
                 join ports panel_port on panel_port.id = link.port_b_id
                 join devices switch_device on switch_device.id = switch_port.device_id
                 join devices panel_device on panel_device.id = panel_port.device_id
+                left join dtu_panels on dtu_panels.device_id = panel_port.device_id and dtu_panels.active = true
+                left join dtu_controllers dtu on dtu.id = dtu_panels.dtu_id and dtu.archived = false
+                left join dtu_port_states panel_state
+                  on panel_state.dtu_id = dtu_panels.dtu_id
+                 and panel_state.panel_id = dtu_panels.panel_id
+                 and panel_state.port_id = panel_port.port_id
+                left join nms_patch_panel_ports nms_port
+                  on nms_port.dtu_id = dtu_panels.dtu_id
+                 and nms_port.panel_id = dtu_panels.panel_id
+                 and nms_port.port_no = panel_port.port_id
                 left join info_points info_point on info_point.id = link.info_point_id
                 left join floors floor on floor.id = info_point.floor_id
                 left join buildings building on building.id = floor.building_id

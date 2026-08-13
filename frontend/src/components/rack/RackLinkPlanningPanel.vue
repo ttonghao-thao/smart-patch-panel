@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ArrowRightBold, Connection, Delete, EditPen } from '@element-plus/icons-vue';
-import { computed, ref, watch } from 'vue';
+import { computed, onUnmounted, ref, watch } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import http from '../../api/http';
 import { readApiErrorMessage } from '../../utils/apiError';
@@ -47,6 +47,16 @@ const props = defineProps<{
 
 const emit = defineEmits<{ refresh: [] }>();
 
+interface MappingCommandStatus {
+  commandId: number;
+  commandNo?: string;
+  status: 'pending' | 'running' | 'success' | 'failed' | 'timeout' | string;
+  resultMessage?: string;
+  errorCode?: number;
+  errorMessage?: string;
+  terminal?: boolean;
+}
+
 const switchDevicePk = ref<number>();
 const switchPortPk = ref<number>();
 const panelDevicePk = ref<number>();
@@ -60,6 +70,10 @@ const selectedInfoPointPk = ref<number>();
 const infoPoints = ref<InfoPointOption[]>([]);
 const loadingInfoPoints = ref(false);
 const saving = ref(false);
+const mappingSyncingLinkId = ref<number>();
+const mappingSyncingDtuId = ref<number>();
+const mappingCommand = ref<MappingCommandStatus>();
+let mappingPollTimer: ReturnType<typeof window.setInterval> | undefined;
 
 const switchDevices = computed(() => props.snapshot.deviceDetails.filter((detail) => isSwitch(detail)));
 const panelDevices = computed(() => props.snapshot.deviceDetails.filter((detail) => isPanel(detail)));
@@ -248,6 +262,118 @@ async function reverifyLink(link: PortLink) {
   }
 }
 
+function stopMappingPolling() {
+  if (mappingPollTimer) {
+    window.clearInterval(mappingPollTimer);
+    mappingPollTimer = undefined;
+  }
+}
+
+async function pollMappingCommand(commandId: number) {
+  try {
+    const { data } = await http.get<MappingCommandStatus>(`/racks/${props.rackId}/mapping-sync/commands/${commandId}`);
+    mappingCommand.value = data;
+    if (!data.terminal) return;
+    stopMappingPolling();
+    mappingSyncingLinkId.value = undefined;
+    mappingSyncingDtuId.value = undefined;
+    if (data.status === 'success') {
+      ElMessage.success(`映射同步已确认：${data.resultMessage || data.commandNo || commandId}`);
+    } else {
+      ElMessage.error(data.errorMessage || data.resultMessage || `映射同步${data.status}`);
+    }
+    emit('refresh');
+  } catch (error) {
+    stopMappingPolling();
+    mappingSyncingLinkId.value = undefined;
+    mappingSyncingDtuId.value = undefined;
+    ElMessage.error(readApiErrorMessage(error, '映射同步结果查询失败'));
+  }
+}
+
+function startMappingPolling(commandId: number) {
+  stopMappingPolling();
+  mappingCommand.value = undefined;
+  void pollMappingCommand(commandId);
+  mappingPollTimer = window.setInterval(() => void pollMappingCommand(commandId), 2000);
+}
+
+async function syncPlannedLinkMapping(link: PortLink, mode: 'CURRENT' | 'CLEAR') {
+  if (!link.dtu_id) {
+    ElMessage.warning('该规划链路尚未绑定真实 DTU，不能同步期望映射');
+    return;
+  }
+  if (mode === 'CURRENT' && !link.mapping_actual_jumper_uid) {
+    ElMessage.warning('当前端口没有新鲜 RFID UID，不能把空值设为期望映射；如需解除约束请使用“清除期望映射”');
+    return;
+  }
+  try {
+    await ElMessageBox.confirm(
+      mode === 'CURRENT'
+        ? `确认将端口 ${link.panel_device_id} / ${link.panel_port_id} 当前 RFID UID ${link.mapping_actual_jumper_uid} 设为期望值并下发？`
+        : `确认清除端口 ${link.panel_device_id} / ${link.panel_port_id} 的期望映射？`,
+      '同步期望映射',
+      { type: 'warning', confirmButtonText: '确认下发', cancelButtonText: '取消' }
+    );
+  } catch {
+    return;
+  }
+  mappingSyncingLinkId.value = Number(link.id);
+  try {
+    const { data } = await http.post<{ commandId: number }>(
+      `/racks/${props.rackId}/planned-links/${link.id}/mapping-sync`,
+      { mode }
+    );
+    ElMessage.info(`映射命令已发布，正在等待 7.11 response（命令 ${data.commandId}）`);
+    startMappingPolling(data.commandId);
+  } catch (error) {
+    mappingSyncingLinkId.value = undefined;
+    ElMessage.error(readApiErrorMessage(error, '映射同步失败'));
+  }
+}
+
+async function syncAllMappings(link: PortLink) {
+  if (!link.dtu_id) {
+    ElMessage.warning('该规划链路尚未绑定真实 DTU，不能执行全量同步');
+    return;
+  }
+  try {
+    await ElMessageBox.confirm(
+      `确认同步 DTU ${link.dtu_code || link.dtu_id} 当前保存的全部配线架期望映射？空 UID 将清除对应约束。`,
+      '全量同步 DTU 映射',
+      { type: 'warning', confirmButtonText: '确认全量下发', cancelButtonText: '取消' }
+    );
+  } catch {
+    return;
+  }
+  mappingSyncingDtuId.value = Number(link.dtu_id);
+  try {
+    const { data } = await http.post<{ commandId: number; mappingCount: number }>(
+      `/racks/${props.rackId}/mapping-sync/dtus/${link.dtu_id}/all`
+    );
+    ElMessage.info(`已发布 ${data.mappingCount} 条映射，正在等待 7.11 response（命令 ${data.commandId}）`);
+    startMappingPolling(data.commandId);
+  } catch (error) {
+    mappingSyncingDtuId.value = undefined;
+    ElMessage.error(readApiErrorMessage(error, '全量映射同步失败'));
+  }
+}
+
+function mappingStatusLabel(status?: string) {
+  return ({ PENDING: '待发布', PUBLISHED: '已发布待确认', APPLIED: 'DTU 已确认', FAILED: '下发失败' } as Record<string, string>)[String(status || '').toUpperCase()] || '未配置';
+}
+
+function mappingStatusType(status?: string) {
+  return ({ PENDING: 'warning', PUBLISHED: 'info', APPLIED: 'success', FAILED: 'danger' } as Record<string, string>)[String(status || '').toUpperCase()] || 'info';
+}
+
+function isFirstDtuLink(link: PortLink) {
+  if (!link.dtu_id) return false;
+  return props.snapshot.plannedLinks.find((item) => Number(item.dtu_id) === Number(link.dtu_id))?.id === link.id;
+}
+
+onUnmounted(stopMappingPolling);
+
 defineExpose({ openForPorts });
 
 
@@ -334,6 +460,27 @@ async function removeLink(link: PortLink) {
             <div v-if="canOperate" class="planned-link-actions">
               <el-button text type="primary" :loading="verifyingLinkId === Number(link.id)" @click="reverifyLink(link)">重新核验</el-button>
               <el-button
+                v-if="link.dtu_id"
+                text
+                type="primary"
+                :loading="mappingSyncingLinkId === Number(link.id)"
+                @click="syncPlannedLinkMapping(link, 'CURRENT')"
+              >采用当前 UID 并同步</el-button>
+              <el-button
+                v-if="link.dtu_id"
+                text
+                type="warning"
+                :loading="mappingSyncingLinkId === Number(link.id)"
+                @click="syncPlannedLinkMapping(link, 'CLEAR')"
+              >清除期望映射</el-button>
+              <el-button
+                v-if="isFirstDtuLink(link)"
+                text
+                type="primary"
+                :loading="mappingSyncingDtuId === Number(link.dtu_id)"
+                @click="syncAllMappings(link)"
+              >全量同步 DTU</el-button>
+              <el-button
                 v-if="link.source === 'MANUAL'"
                 text
                 type="primary"
@@ -352,6 +499,17 @@ async function removeLink(link: PortLink) {
             <dd>{{ link.info_point_code || '-' }} · {{ [link.info_point_building_name, link.info_point_floor_name, link.info_point_room_name].filter(Boolean).join(' / ') || '-' }}</dd>
             <dt>核验原因</dt>
             <dd>{{ verificationReasonText(link.verification_reason_code) }}（{{ link.verification_reason_code || 'AWAITING_EVIDENCE' }}）</dd>
+            <dt>映射状态</dt>
+            <dd class="mapping-status-cell">
+              <span>当前 UID：{{ link.mapping_actual_jumper_uid || '—' }}</span>
+              <span>期望 UID：{{ link.mapping_expected_jumper_uid || 'null' }}</span>
+              <el-tag size="small" :type="mappingStatusType(link.mapping_sync_status)">
+                {{ mappingStatusLabel(link.mapping_sync_status) }} / v{{ link.pending_mapping_version ?? link.mapping_version ?? 0 }}
+              </el-tag>
+              <span v-if="mappingCommand && mappingCommand.commandId" class="mapping-command-hint">
+                最近命令 {{ mappingCommand.commandNo || mappingCommand.commandId }}：{{ mappingCommand.status }}
+              </span>
+            </dd>
           </dl>
         </article>
       </div>
@@ -515,6 +673,18 @@ async function removeLink(link: PortLink) {
 
 .planned-link-card dt { color: #64748b; }
 .planned-link-card dd { margin: 0; color: #334155; overflow-wrap: anywhere; }
+
+.mapping-status-cell {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.mapping-command-hint {
+  color: #64748b;
+  font-size: 11px;
+}
 
 .planning-building-context {
   margin-bottom: 14px;

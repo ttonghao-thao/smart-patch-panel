@@ -29,6 +29,7 @@
 - DTU 状态指标和环境传感器历史数据只保留最近 7 天，由定时老化任务清理。
 - 综合运维大屏的刷新动作通过后端发布 `QUERY_DTU_STATUS` 和 `QUERY_ENV_SENSOR`，下发 Topic 为 `线架系统/{customer_id}/dtu/{dtu_id}/control`。
 - 【系统 > 控制接口测试】用于人工验证 7.10 下行控制指令，支持除 `OTA_UPGRADE` 外的八种命令；DTU、配线架和端口选择只来自真实 MQTT/设备数据，后端复核归属并写入命令记录与操作审计。`OTA_UPGRADE` 仍由独立固件升级菜单闭环处理。
+- 【映射同步入口】保留【系统 > 控制接口测试】作为协议联调工具；生产日常配置从【资源台账 > 机柜管理 > 规划链路】执行单端口 `SYNC_PORT_MAPPING` 或按 DTU 执行 `SYNC_ALL_MAPPING`，仅管理员可操作，必须以 7.11 response 确认 `APPLIED`，不自动把 7.5/7.6/7.7/7.8 观测 UID 变成期望映射。详见 ADR-021。
 - DTU 固件升级包由后端解析 ZIP 并校验 checksum，固件 `.bin` 存储为 `/uploads/firmware/*.bin` 形式的 HTTP/HTTPS 可下载地址；前端不能把浏览器临时 `blob:` 地址作为 `OTA_UPGRADE.firmware_url` 下发给 DTU。
 - 【系统 > 固件升级】是 DTU OTA 的独立运维入口；设备列表必须复用【DTU监控大屏】的 `/api/ops-monitor/dtus`，以同一 `customer_id + dtu_id` 聚合 status/response，指令下发成功不等于最终升级成功。
 - 【系统】一级菜单固定只展示【系统配置、设备品牌、设备型号管理、控制接口测试、固件升级、用户管理、邮件通知、帮助文档】；原【设备端口管理】重定向到【设备型号管理】，原【DTU 管理】与【通知事件】入口从菜单移除但历史路由暂时保留。

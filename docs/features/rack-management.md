@@ -25,6 +25,8 @@
 - “创建规划”按确认样张使用宽屏弹窗：显示固定楼栋和可选楼层/房间筛选，以三段卡片展示“交换机端口 → 配线架端口 → 信息点”。信息点表格第一列为单选控件，类型显示“数据/语音”；`MANUAL` 可不选信息点直接创建端口链路，之后可补充、变更或移除信息点。
 - “快速创建规划”可先点交换机端口再点配线架端口，也支持相反顺序；两个端口必须未占用，完成端点选择后复用同一个创建规划弹窗。选中一条 `MANUAL` 蓝线后可拖动任一端到同类型空闲端口，另一端与已选信息点保持不变；`STATIC` 规划只读，不提供拖动或信息点编辑。
 - 创建或移动规划后立即写入 `PENDING`，数据库事务提交后由有界异步线程池采集规划交换机 SNMP；采集失败不回滚规划。管理员可通过规划卡片“重新核验”调用 `POST /api/racks/{rackId}/planned-links/{linkId}/verify`，接口返回 `PENDING`，最终结果由 WebSocket 事件刷新。
+- 规划链路卡片同时展示真实 DTU、当前 RFID UID、规划期望 UID、映射版本和 `PENDING/PUBLISHED/APPLIED/FAILED` 状态。管理员可“采用当前 UID 并同步”下发单端口 `SYNC_PORT_MAPPING`，也可“清除期望映射”发送 `jumper_uid=null`；当前 UID 缺失时前后端拒绝设为期望值。每个 DTU 还可执行一次 `SYNC_ALL_MAPPING` 全量同步当前数据库基线，操作结果以 7.11 response 确认，发布不等于执行成功。
+- 7.5/7.6/7.7/7.8 只保存现场观测和联合核验，不自动采用现场 UID；正式映射同步位于机柜规划业务入口，控制接口测试菜单继续保留用于协议联调。
 - “静态链路模板”是系统唯一的静态链路导入模板，固定为交换机 7 列、配线架 6 列、信息点 5 列共 18 列；表头名称、顺序和列数必须严格一致，每个字段都不能为空。【批量运维】不再提供旧 4 列静态链路入口。
 - 静态导入与手工创建共用规划链路业务服务。机柜、交换机、配线架必须处于 `ACTIVE`，设备资料必须为 `READY`，端口必须真实存在、属于对应设备且可用于 RJ45 链路。选了信息点时还必须处于 `ACTIVE`、属于配线架所在楼栋且未被占用；静态导入始终要求完整位置和信息点。任一端口被活动规划占用时拒绝。
 - 每条导入数据在独立事务中同时创建静态链路、三个节点、两个分段和 `source=STATIC` 的规划链路；任一步失败整行回滚。导入不覆盖或停用既有手工/静态规划，并发布与手工创建一致的机柜链路变更事件。
@@ -45,6 +47,7 @@
 - [机柜链路状态与7.10状态响应闭环](../changes/2026-08-10-rack-link-status-command-reconciliation.md)
 - [机柜链路交互与信息点静态实际拓扑](../changes/2026-08-12-rack-link-interaction-and-info-topology.md)
 - [RFID + SNMP 规划链路联合核验](../changes/2026-08-12-rfid-snmp-planned-link-verification.md)
+- [生产映射同步入口](../changes/2026-08-13-formal-mapping-sync-entry.md)
 - [机柜 U 位、规划弹窗与默认业务数据优化](../changes/2026-08-03-rack-planning-and-default-data-optimization.md)
 - [系统资源管理集中交付](../changes/2026-07-23-system-resource-management.md)
 - [机柜与端口链路回归](../regression/rack-and-port-link.md)

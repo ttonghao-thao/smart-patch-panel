@@ -138,6 +138,21 @@ export interface PortLink {
   verified_at?: string;
   status?: string;
   version?: number;
+  dtu_id?: number;
+  dtu_code?: string;
+  dtu_panel_id?: string;
+  mapping_actual_jumper_uid?: string | null;
+  mapping_expected_jumper_uid?: string | null;
+  mapping_pending_jumper_uid?: string | null;
+  mapping_applied_jumper_uid?: string | null;
+  mapping_sync_status?: 'PENDING' | 'PUBLISHED' | 'APPLIED' | 'FAILED' | string;
+  mapping_version?: number | null;
+  pending_mapping_version?: number | null;
+  applied_mapping_version?: number | null;
+  mapping_last_published_at?: string | null;
+  mapping_applied_at?: string | null;
+  mapping_last_error_code?: number | null;
+  mapping_last_error_message?: string | null;
 }
 
 export interface PortStatus {

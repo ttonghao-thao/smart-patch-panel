@@ -410,4 +410,14 @@ describe('rack workbench model', () => {
     expect(rackPageSource).toContain("['SWITCH', 'ELECTRONIC_PATCH_PANEL', 'DTU']");
     expect(rackPageSource).toContain('v-if="canOperate" type="primary" :icon="Plus" @click="openCreateRackDialog"');
   });
+
+  it('keeps production mapping sync in the rack workflow with 7.11 result polling', () => {
+    expect(rackLinkPlanningPanelSource).toContain('采用当前 UID 并同步');
+    expect(rackLinkPlanningPanelSource).toContain('清除期望映射');
+    expect(rackLinkPlanningPanelSource).toContain('全量同步 DTU');
+    expect(rackLinkPlanningPanelSource).toContain('/mapping-sync');
+    expect(rackLinkPlanningPanelSource).toContain('mapping-sync/commands/${commandId}');
+    expect(rackLinkPlanningPanelSource).toContain("data.status === 'success'");
+    expect(rackLinkPlanningPanelSource).toContain('PUBLISHED:');
+  });
 });
