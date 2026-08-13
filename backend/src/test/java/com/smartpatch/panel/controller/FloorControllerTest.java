@@ -186,7 +186,6 @@ class FloorControllerTest {
 
         controller.delete(5L);
 
-        verify(jdbcTemplate).update(contains("delete from links"), eq(5L), eq(5L), eq(5L), eq(5L));
         verify(jdbcTemplate).update(contains("delete from ports"), eq(5L));
         verify(jdbcTemplate).update(contains("delete from devices"), eq(5L));
         verify(jdbcTemplate).update(contains("delete from racks"), eq(5L));

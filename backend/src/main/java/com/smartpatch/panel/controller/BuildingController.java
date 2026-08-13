@@ -208,45 +208,6 @@ public class BuildingController extends BaseCrudController<Building> {
     private void cleanBuildingResources(Long buildingId) {
         jdbcTemplate.update(
             """
-                delete from links
-                where (source_type = 'INFO_POINT' and source_id in (
-                    select ip.id
-                    from info_points ip
-                    join floors f on f.id = ip.floor_id
-                    where f.building_id = ?
-                ))
-                   or (target_type = 'INFO_POINT' and target_id in (
-                    select ip.id
-                    from info_points ip
-                    join floors f on f.id = ip.floor_id
-                    where f.building_id = ?
-                ))
-                   or (source_type = 'PORT' and source_id in (
-                    select p.id
-                    from ports p
-                    join devices d on d.id = p.device_id
-                    join racks r on r.id = d.rack_id
-                    join rooms rm on rm.id = r.room_id
-                    join floors f on f.id = rm.floor_id
-                    where f.building_id = ?
-                ))
-                   or (target_type = 'PORT' and target_id in (
-                    select p.id
-                    from ports p
-                    join devices d on d.id = p.device_id
-                    join racks r on r.id = d.rack_id
-                    join rooms rm on rm.id = r.room_id
-                    join floors f on f.id = rm.floor_id
-                    where f.building_id = ?
-                ))
-                """,
-            buildingId,
-            buildingId,
-            buildingId,
-            buildingId
-        );
-        jdbcTemplate.update(
-            """
                 delete from ports
                 where device_id in (
                     select d.id

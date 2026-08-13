@@ -202,13 +202,17 @@ public class ScreenController {
             """
             select *
             from (
-                select 'LINK-' || id as event_key,
-                       'LINK' as category,
-                       event_type,
-                       coalesce(nullif(source_label, ''), nullif(target_label, ''), event_type) as title,
-                       process_status as status,
-                       event_time
-                from dynamic_link_events
+                select 'PORT-' || id as event_key,
+                       'PORT' as category,
+                       coalesce(payload -> 'payload' ->> 'event_type', message_type) as event_type,
+                       coalesce(
+                           dtu_code || ' / ' || (payload -> 'payload' ->> 'panel_id') || ' / Port ' || (payload -> 'payload' ->> 'port_id'),
+                           topic
+                       ) as title,
+                       processed_status as status,
+                       received_at as event_time
+                from mqtt_messages
+                where message_type = 'EVENT' and direction = 'UPLINK'
                 union all
                 select 'MAC-' || id as event_key,
                        'MAC' as category,
@@ -235,7 +239,7 @@ public class ScreenController {
     private long todayChanges() {
         return scalar(
             """
-            select (select count(*) from dynamic_link_events where event_time >= current_date)
+            select (select count(*) from mqtt_messages where message_type = 'EVENT' and direction = 'UPLINK' and received_at >= current_date)
                  + (select count(*) from nms_mac_events where event_time >= current_date)
                  + (select count(*) from commands where created_at >= current_date)
             """
@@ -270,13 +274,13 @@ public class ScreenController {
                    r.status,
                    rm.id as room_id,
                    rm.name as room_name,
-                   rl.x,
-                   rl.y,
-                   rl.z,
-                   rl.rotation_y,
-                   coalesce(rl.width, r.width_mm / 1000.0, 0.8) as width,
-                   coalesce(rl.depth, r.depth_mm / 1000.0, 1.1) as depth,
-                   coalesce(rl.height, r.height_mm / 1000.0, 2.1) as height,
+                   null::numeric as x,
+                   null::numeric as y,
+                   null::numeric as z,
+                   null::numeric as rotation_y,
+                   coalesce(r.width_mm / 1000.0, 0.8) as width,
+                   coalesce(r.depth_mm / 1000.0, 1.1) as depth,
+                   coalesce(r.height_mm / 1000.0, 2.1) as height,
                    count(distinct d.id) as device_count,
                    count(distinct dc.id) as dtu_total,
                    count(distinct dc.id) filter (where upper(dc.online_status) = 'ONLINE') as dtu_online,
@@ -286,14 +290,12 @@ public class ScreenController {
                    ) as alert_count
             from racks r
             join rooms rm on rm.id = r.room_id
-            left join room_layouts room_layout on room_layout.room_id = rm.id
-            left join rack_layouts rl on rl.room_layout_id = room_layout.id and rl.rack_id = r.id
             left join devices d on d.rack_id = r.id
             left join dtu_controllers dc on dc.rack_id = r.id
             left join alerts a on upper(a.source_type) = 'RACK' and a.source_id = r.id
             where rm.floor_id = ?
             group by r.id, r.code, r.name, r.status, r.width_mm, r.depth_mm, r.height_mm,
-                     rm.id, rm.name, rl.x, rl.y, rl.z, rl.rotation_y, rl.width, rl.depth, rl.height
+                     rm.id, rm.name
             order by rm.id, r.display_order, r.id
             """,
             floorId

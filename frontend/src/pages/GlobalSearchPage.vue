@@ -25,7 +25,7 @@ async function search() {
 
 function locate(row: Record<string, any>) {
   if (row.type === 'INFO_POINT') {
-    router.push({ path: '/maps', query: { pointId: row.id, floorId: row.floor_id } });
+    router.push({ path: '/building-workbench', query: { pointId: row.id, floorId: row.floor_id } });
   }
 }
 

@@ -33,6 +33,18 @@ public class NmsSnmpPollingService {
 
     @Transactional
     public Map<String, Object> pollSwitch(Long switchId) {
+        return pollSwitch(switchId, null, true);
+    }
+
+    @Transactional
+    public Map<String, Object> pollSwitchForMacScan(Long switchId, Long scanJobId) {
+        if (scanJobId == null) {
+            throw new IllegalArgumentException("scanJobId is required");
+        }
+        return pollSwitch(switchId, scanJobId, false);
+    }
+
+    private Map<String, Object> pollSwitch(Long switchId, Long scanJobId, boolean evaluateRelations) {
         Map<String, Object> switchRow = jdbcTemplate.queryForMap("select * from nms_switches where id = ?", switchId);
         NmsSnmpSnapshot snapshot = collector.collect(target(switchRow));
         jdbcTemplate.update(
@@ -60,11 +72,13 @@ public class NmsSnmpPollingService {
         }
         int macs = 0;
         for (SnmpMacEntry mac : snapshot.macEntries()) {
-            insertMacSnapshot(customerId, switchId, mac);
+            insertMacSnapshot(customerId, switchId, mac, scanJobId, switchRow);
             macs++;
         }
-        correlationService.evaluateAll();
-        verificationService.verifyForNmsSwitch(switchId, "SNMP_POLL");
+        if (evaluateRelations) {
+            correlationService.evaluateAll();
+            verificationService.verifyForNmsSwitch(switchId, "SNMP_POLL");
+        }
         return Map.of("switchId", switchId, "ports", ports, "macs", macs, "status", "ONLINE");
     }
 
@@ -115,11 +129,17 @@ public class NmsSnmpPollingService {
     }
 
     private NmsSnmpTarget target(Map<String, Object> switchRow) {
+        String version = string(switchRow.get("snmp_version"));
+        String community = string(switchRow.get("snmp_community"));
+        String host = string(switchRow.get("mgmt_ip"));
+        if (host == null || community == null || !("v1".equalsIgnoreCase(version) || "v2c".equalsIgnoreCase(version))) {
+            throw new IllegalStateException("Switch SNMP configuration is incomplete or unsupported");
+        }
         return new NmsSnmpTarget(
             number(switchRow.get("id")),
-            String.valueOf(switchRow.get("mgmt_ip")),
-            string(switchRow.get("snmp_version"), "v2c"),
-            string(switchRow.get("snmp_community"), "public")
+            host,
+            version.toLowerCase(),
+            community
         );
     }
 
@@ -172,19 +192,53 @@ public class NmsSnmpPollingService {
         );
     }
 
-    private void insertMacSnapshot(Long customerId, Long switchId, SnmpMacEntry mac) {
+    private void insertMacSnapshot(
+        Long customerId,
+        Long switchId,
+        SnmpMacEntry mac,
+        Long scanJobId,
+        Map<String, Object> switchRow
+    ) {
         jdbcTemplate.update(
             """
-            insert into nms_mac_snapshots(customer_id, switch_id, switch_port_id, mac_address, vlan_id, source)
-            values (?, ?, (select id from nms_switch_ports where switch_id = ? and if_index = ?), ?, ?, 'SNMP')
+            insert into nms_mac_snapshots(customer_id, switch_id, switch_port_id, mac_address, vlan_id, source, scan_job_id)
+            values (?, ?, (select id from nms_switch_ports where switch_id = ? and if_index = ?), ?, ?, 'SNMP', ?)
             """,
             customerId,
             switchId,
             switchId,
             mac.ifIndex(),
             mac.macAddress(),
-            mac.vlanId()
+            mac.vlanId(),
+            scanJobId
         );
+        if (scanJobId != null) {
+            jdbcTemplate.update(
+                """
+                    insert into scan_results(
+                        job_id, switch_id, switch_port_id, if_index, ip_address, mac_address,
+                        device_name, port_name, vlan, snmp_version, snapshot_time, source
+                    ) values (
+                        ?, ?, (select id from nms_switch_ports where switch_id = ? and if_index = ?), ?, ?, ?,
+                        ?, (select coalesce(if_name, if_descr) from nms_switch_ports where switch_id = ? and if_index = ?),
+                        ?, ?, now(), 'SNMP'
+                    )
+                    on conflict do nothing
+                    """,
+                scanJobId,
+                switchId,
+                switchId,
+                mac.ifIndex(),
+                mac.ifIndex(),
+                switchRow.get("mgmt_ip"),
+                mac.macAddress(),
+                switchRow.get("switch_name"),
+                switchId,
+                mac.ifIndex(),
+                mac.vlanId() == null ? null : String.valueOf(mac.vlanId()),
+                switchRow.get("snmp_version")
+            );
+        }
         jdbcTemplate.update(
             """
             update nms_switch_ports
@@ -223,10 +277,7 @@ public class NmsSnmpPollingService {
         return value instanceof Number number ? number.longValue() : null;
     }
 
-    private String string(Object value, String defaultValue) {
-        if (value == null || String.valueOf(value).isBlank()) {
-            return defaultValue;
-        }
-        return String.valueOf(value);
+    private String string(Object value) {
+        return value == null || String.valueOf(value).isBlank() ? null : String.valueOf(value).trim();
     }
 }

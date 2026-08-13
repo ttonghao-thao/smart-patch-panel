@@ -420,37 +420,6 @@ public class FloorController extends BaseCrudController<Floor> {
     private void cleanFloorResources(Long floorId) {
         jdbcTemplate.update(
             """
-                delete from links
-                where (source_type = 'INFO_POINT' and source_id in (
-                    select id from info_points where floor_id = ?
-                ))
-                   or (target_type = 'INFO_POINT' and target_id in (
-                    select id from info_points where floor_id = ?
-                ))
-                   or (source_type = 'PORT' and source_id in (
-                    select p.id
-                    from ports p
-                    join devices d on d.id = p.device_id
-                    join racks r on r.id = d.rack_id
-                    join rooms rm on rm.id = r.room_id
-                    where rm.floor_id = ?
-                ))
-                   or (target_type = 'PORT' and target_id in (
-                    select p.id
-                    from ports p
-                    join devices d on d.id = p.device_id
-                    join racks r on r.id = d.rack_id
-                    join rooms rm on rm.id = r.room_id
-                    where rm.floor_id = ?
-                ))
-                """,
-            floorId,
-            floorId,
-            floorId,
-            floorId
-        );
-        jdbcTemplate.update(
-            """
                 delete from ports
                 where device_id in (
                     select d.id

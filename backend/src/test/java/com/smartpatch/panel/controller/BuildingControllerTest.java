@@ -90,13 +90,6 @@ class BuildingControllerTest {
 
         controller.delete(8L);
 
-        verify(jdbcTemplate).update(
-            org.mockito.ArgumentMatchers.contains("delete from links"),
-            org.mockito.ArgumentMatchers.eq(8L),
-            org.mockito.ArgumentMatchers.eq(8L),
-            org.mockito.ArgumentMatchers.eq(8L),
-            org.mockito.ArgumentMatchers.eq(8L)
-        );
         verify(jdbcTemplate).update(org.mockito.ArgumentMatchers.contains("delete from ports"), org.mockito.ArgumentMatchers.eq(8L));
         verify(jdbcTemplate).update(org.mockito.ArgumentMatchers.contains("delete from devices"), org.mockito.ArgumentMatchers.eq(8L));
         verify(jdbcTemplate).update(org.mockito.ArgumentMatchers.contains("delete from racks"), org.mockito.ArgumentMatchers.eq(8L));

@@ -7,7 +7,6 @@ import deviceTemplatePanelSource from '../components/rack/DeviceTemplatePanel.vu
 import linkOverlaySource from '../components/rack/LinkOverlay.vue?raw';
 import devicePortImageSource from '../components/DevicePortImage.vue?raw';
 import deviceTemplatePageSource from '../pages/DeviceTemplatePage.vue?raw';
-import inspectionPageSource from '../pages/InspectionPage.vue?raw';
 import rackPageSource from '../pages/RackPage.vue?raw';
 import phase2OperationPageSource from '../pages/Phase2OperationPage.vue?raw';
 import rackLinkPlanningPanelSource from '../components/rack/RackLinkPlanningPanel.vue?raw';
@@ -53,11 +52,6 @@ const snapshot: RackVisualizationSnapshot = {
 };
 
 describe('rack workbench model', () => {
-  it('does not prefill a built-in rack code in inspection operations', () => {
-    expect(inspectionPageSource).toContain("reactive({ qrCode: '', exceptionId: 1 })");
-    expect(inspectionPageSource).not.toContain("qrCode: 'RACK-001'");
-  });
-
   it('places devices from bottom-based U coordinates', () => {
     expect(rackDeviceStyle({ uStart: 38, uHeight: 2 }, 42, 30)).toEqual({
       top: 90,

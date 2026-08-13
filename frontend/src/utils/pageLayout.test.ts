@@ -15,32 +15,21 @@ const pageSources = import.meta.glob('../pages/*.vue', {
 
 const pagesWithoutPageHeading = [
   'AlertCenterPage.vue',
-  'AnalysisPage.vue',
   'BuildingWorkbenchPage.vue',
-  'CadImportPage.vue',
   'CommandManagePage.vue',
-  'DynamicPatchPage.vue',
   'FirmwareUpgradePage.vue',
-  'GisCampusPage.vue',
   'GlobalSearchPage.vue',
   'InfoPointManagePage.vue',
-  'InspectionPage.vue',
-  'IntegrationPage.vue',
-  'LinkPage.vue',
-  'NmsCorePage.vue',
   'NmsHealthPage.vue',
   'NmsMacMonitorPage.vue',
   'NmsSwitchOpsPage.vue',
   'NmsVctPage.vue',
   'OpsMonitorPage.vue',
-  'OpticalFiberPage.vue',
   'Phase2OperationPage.vue',
   'RackPage.vue',
   'ReportCenterPage.vue',
   'SnmpScanPage.vue',
-  'StaticLinkTracePage.vue',
   'SystemConfigPage.vue',
-  'ThreeRoomPage.vue',
   'WorkOrderPage.vue'
 ];
 
@@ -91,22 +80,22 @@ describe('second-level page layout', () => {
       adminLayoutSource.indexOf('const menuGroups'),
       adminLayoutSource.indexOf('const moduleNavigations')
     );
-    expect(primaryMenu.match(/title: '/g)).toHaveLength(7);
-    expect(primaryMenu.match(/icon: /g)).toHaveLength(22);
-    expect(primaryMenu).toContain("title: 'NMS 运维'");
-    expect(primaryMenu).toContain("label: '链路工作台'");
-    expect(primaryMenu).toContain("label: '空间可视化'");
+    expect(primaryMenu.match(/title: '/g)).toHaveLength(6);
+    expect(primaryMenu.match(/icon: /g)).toHaveLength(20);
+    expect(primaryMenu).toContain("title: 'SPP 运维'");
+    expect(primaryMenu).not.toContain("label: '链路工作台'");
+    expect(primaryMenu).not.toContain("label: '空间可视化'");
     expect(primaryMenu).toContain("label: '服务中心'");
-    expect(primaryMenu).toContain("label: '分析中心'");
+    expect(primaryMenu).toContain("label: '报表中心'");
     expect(primaryMenu).not.toContain("title: '自动化'");
     expect(adminLayoutSource).toContain('const activeMenuPath = computed');
     expect(adminLayoutSource).toContain(':default-active="activeMenuPath"');
     expect(adminLayoutSource).toContain('aria-label="当前业务模块导航"');
     expect(adminLayoutSource).toContain("{ path: '/nms/switch-ops', label: '交换机运维' }");
-    expect(adminLayoutSource).toContain("{ path: '/phase2/static-links', label: '静态链路' }");
+    expect(adminLayoutSource).toContain("{ path: '/phase2/snmp-scan', label: 'SNMP MAC 扫描' }");
     expect(adminLayoutSource).toContain("{ path: '/phase3/work-orders', label: '工单管理' }");
-    expect(adminLayoutSource).toContain("{ path: '/phase3/integrations', label: '系统集成' }");
-    expect(adminLayoutSource).toContain('高级台账');
+    expect(adminLayoutSource).not.toContain("{ path: '/phase3/integrations', label: '系统集成' }");
+    expect(adminLayoutSource).not.toContain('高级台账');
     expect(routerSource).toContain("{ path: 'alarms', redirect: '/phase2/alerts' }");
     expect(routerSource).toContain("{ path: 'search', redirect: '/phase2/search' }");
   });

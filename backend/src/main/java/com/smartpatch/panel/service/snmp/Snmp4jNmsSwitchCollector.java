@@ -42,6 +42,9 @@ public class Snmp4jNmsSwitchCollector implements NmsSnmpSwitchCollector {
             transport.listen();
             CommunityTarget<UdpAddress> communityTarget = target(target);
             String sysName = get(snmp, communityTarget, SYS_NAME);
+            if (sysName == null || sysName.isBlank()) {
+                throw new IllegalStateException("SNMP target did not respond: " + target.host());
+            }
             String sysDescr = get(snmp, communityTarget, SYS_DESCR);
             String sysObjectId = get(snmp, communityTarget, SYS_OBJECT_ID);
             Map<Integer, String> ifNames = walkIndexed(snmp, communityTarget, IF_NAME);
@@ -68,10 +71,16 @@ public class Snmp4jNmsSwitchCollector implements NmsSnmpSwitchCollector {
     }
 
     private CommunityTarget<UdpAddress> target(NmsSnmpTarget target) {
+        if (target.community() == null || target.community().isBlank()) {
+            throw new IllegalStateException("SNMP community is required for " + target.host());
+        }
+        if (!("v1".equalsIgnoreCase(target.version()) || "v2c".equalsIgnoreCase(target.version()))) {
+            throw new IllegalStateException("Unsupported SNMP version for " + target.host());
+        }
         @SuppressWarnings("unchecked")
         UdpAddress address = (UdpAddress) GenericAddress.parse("udp:" + target.host() + "/161");
         CommunityTarget<UdpAddress> communityTarget = new CommunityTarget<>();
-        communityTarget.setCommunity(new OctetString(target.community() == null || target.community().isBlank() ? "public" : target.community()));
+        communityTarget.setCommunity(new OctetString(target.community()));
         communityTarget.setAddress(address);
         communityTarget.setRetries(1);
         communityTarget.setTimeout(3000);

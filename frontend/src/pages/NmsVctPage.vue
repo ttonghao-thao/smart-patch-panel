@@ -1,9 +1,12 @@
 <script setup lang="ts">
 import { Refresh, Search, Tools } from '@element-plus/icons-vue';
 import { ElMessage } from 'element-plus';
-import { onMounted, reactive, ref } from 'vue';
+import { computed, onMounted, reactive, ref } from 'vue';
 import http from '../api/http';
+import { useAuthStore } from '../stores/auth';
 
+const auth = useAuthStore();
+const canOperate = computed(() => ['SUPER_ADMIN', 'ADMIN', 'OPERATOR'].includes(String(auth.user?.role || '').toUpperCase()));
 const loading = ref(false);
 const records = ref<Record<string, any>[]>([]);
 const total = ref(0);
@@ -64,7 +67,7 @@ onMounted(loadHistory);
       <div class="toolbar-actions">
         <el-input-number v-model="query.switchPortId" :min="1" placeholder="交换机端口 ID" />
         <el-button :icon="Search" @click="loadHistory">查询历史</el-button>
-        <el-button type="primary" :icon="Tools" @click="runManualTest">手动检测</el-button>
+        <el-button v-if="canOperate" type="primary" :icon="Tools" @click="runManualTest">手动检测</el-button>
         <el-button :icon="Refresh" @click="loadHistory">刷新</el-button>
       </div>
     </div>

@@ -2,7 +2,6 @@
 import {
   Bell,
   Box,
-  Compass,
   Connection,
   Cpu,
   Location,
@@ -44,7 +43,6 @@ interface MenuItem extends NavigationItem {
 interface ModuleNavigation {
   paths: string[];
   items: NavigationItem[];
-  advancedItems?: NavigationItem[];
 }
 
 const menuGroups: Array<{ title: string; items: MenuItem[] }> = [
@@ -68,47 +66,19 @@ const menuGroups: Array<{ title: string; items: MenuItem[] }> = [
     ]
   },
   {
-    title: 'NMS 运维',
+    title: 'SPP 运维',
     items: [
       {
-        path: '/nms/core',
-        label: 'NMS 运维',
+        path: '/nms/switch-ops',
+        label: 'SPP 运维',
         icon: Monitor,
         activePaths: [
           '/nms/health',
-          '/nms/customers',
           '/nms/switch-ops',
-          '/nms/switches',
-          '/nms/switch-ports',
-          '/nms/patch-panels',
-          '/nms/patch-panel-ports',
-          '/nms/rs485-nodes',
-          '/nms/port-relations',
-          '/nms/mib-profiles',
           '/nms/mac-monitor',
-          '/nms/terminal-macs',
-          '/nms/mac-events',
           '/nms/vct',
-          '/nms/vct-tests',
           '/phase2/snmp-scan'
         ]
-      }
-    ]
-  },
-  {
-    title: '链路与空间',
-    items: [
-      {
-        path: '/links',
-        label: '链路工作台',
-        icon: Connection,
-        activePaths: ['/phase2/static-links', '/phase2/dynamic-patch', '/phase3/fibers']
-      },
-      {
-        path: '/phase3/gis',
-        label: '空间可视化',
-        icon: Compass,
-        activePaths: ['/maps', '/phase3/cad-imports', '/phase3/three-room']
       }
     ]
   },
@@ -119,18 +89,17 @@ const menuGroups: Array<{ title: string; items: MenuItem[] }> = [
         path: '/phase2/alerts',
         label: '服务中心',
         icon: Bell,
-        activePaths: ['/alarms', '/phase3/work-orders', '/phase3/inspections']
+        activePaths: ['/alarms', '/phase3/work-orders']
       }
     ]
   },
   {
-    title: '分析集成',
+    title: '报表',
     items: [
       {
         path: '/phase2/reports',
-        label: '分析中心',
-        icon: TrendCharts,
-        activePaths: ['/phase3/analysis', '/phase3/integrations']
+        label: '报表中心',
+        icon: TrendCharts
       }
     ]
   },
@@ -163,78 +132,25 @@ const menuGroups: Array<{ title: string; items: MenuItem[] }> = [
 const moduleNavigations: ModuleNavigation[] = [
   {
     paths: [
-      '/nms/core',
       '/nms/health',
-      '/nms/customers',
       '/nms/switch-ops',
-      '/nms/switches',
-      '/nms/switch-ports',
-      '/nms/patch-panels',
-      '/nms/patch-panel-ports',
-      '/nms/rs485-nodes',
-      '/nms/port-relations',
-      '/nms/mib-profiles',
       '/nms/mac-monitor',
-      '/nms/terminal-macs',
-      '/nms/mac-events',
       '/nms/vct',
-      '/nms/vct-tests',
       '/phase2/snmp-scan'
     ],
     items: [
-      { path: '/nms/core', label: '核心闭环' },
       { path: '/nms/switch-ops', label: '交换机运维' },
+      { path: '/phase2/snmp-scan', label: 'SNMP MAC 扫描' },
       { path: '/nms/mac-monitor', label: 'MAC 监控' },
       { path: '/nms/vct', label: 'VCT 检测' },
-      { path: '/nms/health', label: '运维健康' },
-      { path: '/phase2/snmp-scan', label: 'SNMP 扫描' }
-    ],
-    advancedItems: [
-      { path: '/nms/customers', label: '客户台账' },
-      { path: '/nms/switches', label: '交换机台账' },
-      { path: '/nms/switch-ports', label: '交换机端口台账' },
-      { path: '/nms/patch-panels', label: '配线架台账' },
-      { path: '/nms/patch-panel-ports', label: '配线架端口台账' },
-      { path: '/nms/rs485-nodes', label: 'RS-485 节点台账' },
-      { path: '/nms/port-relations', label: '端口关联台账' },
-      { path: '/nms/mib-profiles', label: 'MIB 模板' },
-      { path: '/nms/terminal-macs', label: '终端 MAC 台账' },
-      { path: '/nms/mac-events', label: 'MAC 事件台账' },
-      { path: '/nms/vct-tests', label: 'VCT 记录台账' }
+      { path: '/nms/health', label: '运维健康' }
     ]
   },
   {
-    paths: ['/links', '/phase2/static-links', '/phase2/dynamic-patch', '/phase3/fibers'],
-    items: [
-      { path: '/links', label: '链路管理' },
-      { path: '/phase2/static-links', label: '静态链路' },
-      { path: '/phase2/dynamic-patch', label: '智能跳线' },
-      { path: '/phase3/fibers', label: '光缆纤芯' }
-    ]
-  },
-  {
-    paths: ['/maps', '/phase3/gis', '/phase3/cad-imports', '/phase3/three-room'],
-    items: [
-      { path: '/phase3/gis', label: 'GIS 园区' },
-      { path: '/phase3/cad-imports', label: 'CAD/DXF 导入' },
-      { path: '/phase3/three-room', label: '3D 机房' },
-      { path: '/maps', label: '楼层地图定位' }
-    ]
-  },
-  {
-    paths: ['/alarms', '/phase2/alerts', '/phase3/work-orders', '/phase3/inspections'],
+    paths: ['/alarms', '/phase2/alerts', '/phase3/work-orders'],
     items: [
       { path: '/phase2/alerts', label: '告警处理' },
-      { path: '/phase3/work-orders', label: '工单管理' },
-      { path: '/phase3/inspections', label: '巡检管理' }
-    ]
-  },
-  {
-    paths: ['/phase2/reports', '/phase3/analysis', '/phase3/integrations'],
-    items: [
-      { path: '/phase2/reports', label: '报表中心' },
-      { path: '/phase3/analysis', label: '智能分析' },
-      { path: '/phase3/integrations', label: '系统集成' }
+      { path: '/phase3/work-orders', label: '工单管理' }
     ]
   },
   {
@@ -292,10 +208,6 @@ const visibleModuleItems = computed(
   () => currentModuleNavigation.value?.items.filter(canSeeNavigationItem) || []
 );
 
-const visibleAdvancedItems = computed(
-  () => currentModuleNavigation.value?.advancedItems?.filter(canSeeNavigationItem) || []
-);
-
 async function loadAlertSummary() {
   if (!auth.isLoggedIn) {
     return;
@@ -307,10 +219,6 @@ async function loadAlertSummary() {
 function logout() {
   auth.logout();
   router.push('/login');
-}
-
-function navigateTo(path: string) {
-  router.push(path);
 }
 
 onMounted(() => {
@@ -368,16 +276,6 @@ onUnmounted(() => alertSocket?.close());
               {{ item.label }}
             </el-button>
           </div>
-          <el-dropdown v-if="visibleAdvancedItems.length" trigger="click" @command="navigateTo">
-            <el-button size="small">高级台账</el-button>
-            <template #dropdown>
-              <el-dropdown-menu>
-                <el-dropdown-item v-for="item in visibleAdvancedItems" :key="item.path" :command="item.path">
-                  {{ item.label }}
-                </el-dropdown-item>
-              </el-dropdown-menu>
-            </template>
-          </el-dropdown>
         </nav>
         <router-view />
       </el-main>

@@ -1,6 +1,7 @@
 package com.smartpatch.panel.controller;
 
 import com.smartpatch.panel.service.NmsMacMonitoringService;
+import java.security.Principal;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -9,10 +10,12 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.security.access.prepost.PreAuthorize;
 
 @RestController
 @RequestMapping("/api/nms-mac")
 @RequiredArgsConstructor
+@PreAuthorize("isAuthenticated()")
 public class NmsMacMonitorController {
 
     private final NmsMacMonitoringService macMonitoringService;
@@ -24,8 +27,9 @@ public class NmsMacMonitorController {
     }
 
     @PostMapping("/analyze")
-    public Map<String, Object> analyze() {
-        return macMonitoringService.analyzeRecentSnapshots();
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')")
+    public Map<String, Object> analyze(Principal principal) {
+        return macMonitoringService.analyzeRecentSnapshots(principal == null ? "system" : principal.getName());
     }
 
     @GetMapping("/timeline")

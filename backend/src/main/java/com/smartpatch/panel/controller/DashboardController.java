@@ -4,13 +4,13 @@ import com.smartpatch.panel.mapper.BuildingMapper;
 import com.smartpatch.panel.mapper.DeviceMapper;
 import com.smartpatch.panel.mapper.FloorMapper;
 import com.smartpatch.panel.mapper.InfoPointMapper;
-import com.smartpatch.panel.mapper.LinkMapper;
 import com.smartpatch.panel.mapper.PortMapper;
 import com.smartpatch.panel.mapper.RackMapper;
 import com.smartpatch.panel.mapper.RoomMapper;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.springframework.cache.annotation.Cacheable;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -27,7 +27,7 @@ public class DashboardController {
     private final DeviceMapper deviceMapper;
     private final PortMapper portMapper;
     private final InfoPointMapper infoPointMapper;
-    private final LinkMapper linkMapper;
+    private final JdbcTemplate jdbcTemplate;
 
     @GetMapping("/summary")
     @Cacheable(value = "dashboard", key = "'summary'")
@@ -40,7 +40,12 @@ public class DashboardController {
             "devices", deviceMapper.selectCount(null),
             "ports", portMapper.selectCount(null),
             "infoPoints", infoPointMapper.selectCount(null),
-            "links", linkMapper.selectCount(null)
+            "links", plannedLinkCount()
         );
+    }
+
+    private long plannedLinkCount() {
+        Long count = jdbcTemplate.queryForObject("select count(*) from planned_port_links where status = 'ACTIVE'", Long.class);
+        return count == null ? 0 : count;
     }
 }

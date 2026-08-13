@@ -30,7 +30,9 @@ public class SwitchSnmpBindingService {
         }
         Map<String, Object> device = rows.get(0);
         String ipAddress = text(device.get("ip_address"));
-        if (ipAddress == null) {
+        String snmpVersion = text(device.get("snmp_version"));
+        String snmpCommunity = text(device.get("snmp_community"));
+        if (ipAddress == null || snmpCommunity == null || !isSupportedVersion(snmpVersion)) {
             return null;
         }
         String deviceCode = String.valueOf(device.get("device_id"));
@@ -60,19 +62,18 @@ public class SwitchSnmpBindingService {
             ipAddress,
             device.get("vendor"),
             device.get("model"),
-            defaultText(device.get("snmp_version"), "v2c"),
-            defaultText(device.get("snmp_community"), "public"),
+            snmpVersion.toLowerCase(),
+            snmpCommunity,
             device.get("rack_id"),
             device.get("start_u")
         );
     }
 
-    private String defaultText(Object value, String fallback) {
-        String result = text(value);
-        return result == null ? fallback : result;
+    private boolean isSupportedVersion(String value) {
+        return "v1".equalsIgnoreCase(value) || "v2c".equalsIgnoreCase(value);
     }
 
     private String text(Object value) {
-        return value == null || String.valueOf(value).isBlank() ? null : String.valueOf(value);
+        return value == null || String.valueOf(value).isBlank() ? null : String.valueOf(value).trim();
     }
 }

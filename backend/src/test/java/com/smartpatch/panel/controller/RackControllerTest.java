@@ -32,7 +32,6 @@ class RackControllerTest {
         controller.delete(3L);
 
         verify(jdbcTemplate).update(contains("delete from planned_port_links"), eq(3L));
-        verify(jdbcTemplate).update(contains("delete from links"), eq(3L), eq(3L));
         verify(jdbcTemplate).update(contains("delete from ports"), eq(3L));
         verify(jdbcTemplate).update(contains("delete from devices"), eq(3L));
         verify(rackMapper).deleteById(3L);

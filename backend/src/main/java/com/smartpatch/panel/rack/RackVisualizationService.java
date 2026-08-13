@@ -72,12 +72,6 @@ public class RackVisualizationService {
                                and n.ref_id = p.id
                                and static_link.status = 'ACTIVE'
                            ) as in_static_link,
-                           exists (
-                             select 1 from dynamic_links dl
-                             where dl.status = 'CONNECTED'
-                               and ((dl.source_type = 'PORT' and dl.source_id = p.id)
-                                 or (dl.target_type = 'PORT' and dl.target_id = p.id))
-                           ) as in_dynamic_link,
                            (select count(*) from alerts a
                              where a.source_type = 'PORT' and a.source_id = p.id and a.status = 'unhandled') as alert_count
                     from ports p

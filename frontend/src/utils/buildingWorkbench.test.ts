@@ -3,7 +3,6 @@ import adminLayoutSource from '../layout/AdminLayout.vue?raw';
 import routerSource from '../router/index.ts?raw';
 import buildingWorkbenchSource from '../pages/BuildingWorkbenchPage.vue?raw';
 import infoPointManageSource from '../pages/InfoPointManagePage.vue?raw';
-import mapEditorSource from '../pages/MapEditorPage.vue?raw';
 
 describe('building management workbench', () => {
   it('keeps one building management menu and redirects legacy list routes', () => {
@@ -22,8 +21,7 @@ describe('building management workbench', () => {
     expect(buildingWorkbenchSource).not.toContain('.dxf');
     expect(buildingWorkbenchSource).not.toContain('.dwg');
     expect(buildingWorkbenchSource).toContain('业务数据和图标坐标已保留');
-    expect(mapEditorSource).toContain('accept=".png,.jpg,.jpeg"');
-    expect(mapEditorSource).toContain('replace: true');
+    expect(buildingWorkbenchSource).toContain('sendFloorPlanUpload(options, true)');
   });
 
   it('drags room and real information-point icons and persists percent coordinates', () => {
@@ -40,8 +38,7 @@ describe('building management workbench', () => {
     expect(buildingWorkbenchSource).not.toContain("['legend-dot', item.type.toLowerCase().replace('_', '-')]");
     expect(buildingWorkbenchSource).toContain('xPercent');
     expect(buildingWorkbenchSource).toContain('yPercent');
-    expect(mapEditorSource).toContain('/info-points/${point.id}/position');
-    expect(mapEditorSource).toContain('v-if="canOperate"');
+    expect(buildingWorkbenchSource).toContain('v-if="canOperate"');
   });
 
   it('renders the static-link switch patch-panel and information-point topology', () => {

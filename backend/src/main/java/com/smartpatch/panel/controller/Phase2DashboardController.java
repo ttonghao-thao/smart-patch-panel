@@ -28,7 +28,7 @@ public class Phase2DashboardController {
             "unhandledAlerts", count("alerts", "status = 'unhandled'"),
             "dtuOnlineRate", onlineRate,
             "abnormalPorts", count("ports", "status not in ('FREE', 'USED')"),
-            "patchExceptions", count("link_comparisons", "result_type <> 'MATCHED'"),
+            "patchExceptions", count("planned_link_verifications", "state in ('ERROR', 'UNKNOWN')"),
             "pendingCommands", count("commands", "status in ('pending', 'running')"),
             "importFailures", count("import_failures", "1 = 1")
         );

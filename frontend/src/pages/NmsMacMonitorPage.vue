@@ -1,9 +1,12 @@
 <script setup lang="ts">
 import { Refresh, Search, TrendCharts, WarningFilled } from '@element-plus/icons-vue';
 import { ElMessage } from 'element-plus';
-import { onMounted, reactive, ref } from 'vue';
+import { computed, onMounted, reactive, ref } from 'vue';
 import http from '../api/http';
+import { useAuthStore } from '../stores/auth';
 
+const auth = useAuthStore();
+const canOperate = computed(() => ['SUPER_ADMIN', 'ADMIN', 'OPERATOR'].includes(String(auth.user?.role || '').toUpperCase()));
 const loading = ref(false);
 const dashboard = ref<Record<string, any>>({});
 const timelineRows = ref<Record<string, any>[]>([]);
@@ -56,7 +59,7 @@ onMounted(loadDashboard);
           </template>
         </el-input>
         <el-button :icon="Search" @click="loadTimeline">查询</el-button>
-        <el-button type="primary" :icon="TrendCharts" @click="analyze">立即分析</el-button>
+        <el-button v-if="canOperate" type="primary" :icon="TrendCharts" @click="analyze">立即分析</el-button>
         <el-button :icon="Refresh" @click="loadDashboard">刷新</el-button>
       </div>
     </div>

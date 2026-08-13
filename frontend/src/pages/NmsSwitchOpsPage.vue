@@ -1,9 +1,12 @@
 <script setup lang="ts">
 import { Connection, Cpu, Refresh, Search, Tools } from '@element-plus/icons-vue';
 import { ElMessage } from 'element-plus';
-import { onMounted, reactive, ref } from 'vue';
+import { computed, onMounted, reactive, ref } from 'vue';
 import http from '../api/http';
+import { useAuthStore } from '../stores/auth';
 
+const auth = useAuthStore();
+const canOperate = computed(() => ['SUPER_ADMIN', 'ADMIN', 'OPERATOR'].includes(String(auth.user?.role || '').toUpperCase()));
 const loading = ref(false);
 const switches = ref<Record<string, any>[]>([]);
 const ports = ref<Record<string, any>[]>([]);
@@ -102,7 +105,7 @@ onMounted(loadSwitches);
               <el-tag :type="statusTag(row.online_status)">{{ row.online_status }}</el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="操作" width="190" fixed="right">
+          <el-table-column v-if="canOperate" label="操作" width="190" fixed="right">
             <template #default="{ row }">
               <el-button size="small" :icon="Search" @click="discoverSwitch(row)">发现</el-button>
               <el-button size="small" :icon="Cpu" @click="pollSwitch(row)">采集</el-button>
@@ -130,7 +133,7 @@ onMounted(loadSwitches);
               </el-table-column>
               <el-table-column prop="mac_count" label="MAC 数" width="90" />
               <el-table-column prop="last_mac" label="最近 MAC" min-width="150" />
-              <el-table-column label="检测" width="110" fixed="right">
+              <el-table-column v-if="canOperate" label="检测" width="110" fixed="right">
                 <template #default="{ row }">
                   <el-button size="small" :icon="Tools" @click="runVct(row)">VCT</el-button>
                 </template>

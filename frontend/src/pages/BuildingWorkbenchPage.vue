@@ -15,7 +15,7 @@ import {
 import type { UploadRequestOptions } from 'element-plus';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
-import { useRouter } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 import http, { listResource } from '../api/http';
 import { useAuthStore } from '../stores/auth';
 
@@ -160,6 +160,7 @@ interface InfoPointOperationDetail {
 }
 
 const router = useRouter();
+const route = useRoute();
 const auth = useAuthStore();
 const canOperate = computed(() => ['SUPER_ADMIN', 'ADMIN'].includes(String(auth.user?.role || '').toUpperCase()));
 const buildings = ref<Building[]>([]);
@@ -630,6 +631,24 @@ async function reloadAll() {
     await loadResourceTree();
   } finally {
     loading.value = false;
+  }
+}
+
+async function initializeWorkbench() {
+  const requestedFloorId = Number(route.query.floorId || 0);
+  if (requestedFloorId > 0) {
+    const { data } = await http.get<{ records: Record<string, unknown>[] }>('/floors/options');
+    const floor = (data.records || []).find((item) => Number(item.id) === requestedFloorId);
+    if (floor) {
+      selectedBuildingId.value = Number(floor.buildingId);
+      selectedFloorId.value = requestedFloorId;
+    }
+  }
+  await reloadAll();
+  const requestedPointId = Number(route.query.pointId || 0);
+  const point = infoPoints.value.find((item) => item.id === requestedPointId);
+  if (point) {
+    openInfoPointTarget(point);
   }
 }
 
@@ -1808,7 +1827,7 @@ onMounted(() => {
   window.addEventListener('pointermove', moveIconDrag);
   window.addEventListener('pointerup', endIconDrag);
   window.addEventListener('pointercancel', endIconDrag);
-  void reloadAll();
+  void initializeWorkbench();
 });
 
 onBeforeUnmount(() => {

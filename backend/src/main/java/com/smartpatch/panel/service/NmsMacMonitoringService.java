@@ -19,6 +19,11 @@ public class NmsMacMonitoringService {
 
     @Transactional
     public Map<String, Object> analyzeRecentSnapshots() {
+        return analyzeRecentSnapshots("system");
+    }
+
+    @Transactional
+    public Map<String, Object> analyzeRecentSnapshots(String operator) {
         long started = System.currentTimeMillis();
         int overLimit = insertOverLimitEvents();
         int newMacs = insertNewMacEvents();
@@ -46,7 +51,15 @@ public class NmsMacMonitoringService {
             "events", total
         );
         healthService.markSuccess("MAC_ANALYZER", "MAC 监控", result);
-        auditService.log("system", "MAC_ANALYZE", "NMS", null, result, "SUCCESS", "MAC 监控分析完成");
+        auditService.log(
+            operator == null || operator.isBlank() ? "system" : operator,
+            "MAC_ANALYZE",
+            "NMS",
+            null,
+            result,
+            "SUCCESS",
+            "MAC 监控分析完成"
+        );
         return result;
     }
 

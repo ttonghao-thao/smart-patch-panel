@@ -36,7 +36,6 @@ class DeviceControllerTest {
         controller.delete(7L);
 
         verify(jdbcTemplate).update(contains("delete from planned_port_links"), eq(7L), eq(7L));
-        verify(jdbcTemplate).update(contains("delete from links"), eq(7L), eq(7L));
         verify(jdbcTemplate).update(contains("delete from ports"), eq(7L));
         verify(deviceMapper).deleteById(7L);
     }

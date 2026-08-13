@@ -1,0 +1,47 @@
+import { describe, expect, it } from 'vitest';
+import adminLayoutSource from '../layout/AdminLayout.vue?raw';
+import scanPageSource from '../pages/SnmpScanPage.vue?raw';
+import routerSource from '../router/index.ts?raw';
+import switchOpsSource from '../pages/NmsSwitchOpsPage.vue?raw';
+import macMonitorSource from '../pages/NmsMacMonitorPage.vue?raw';
+import vctSource from '../pages/NmsVctPage.vue?raw';
+
+describe('SPP SNMP MAC scan', () => {
+  it('uses real asynchronous scan APIs without mock discovery modes', () => {
+    expect(scanPageSource).toContain("http.post('/scan-jobs'");
+    expect(scanPageSource).toContain('`/scan-jobs/${selectedJob.value.id}`');
+    expect(scanPageSource).toContain('`/scan-jobs/${selectedJob.value.id}/results`');
+    expect(scanPageSource).toContain("['PENDING', 'RUNNING']");
+    expect(scanPageSource).not.toContain('/scan-jobs/mock');
+    expect(scanPageSource).not.toContain('Ping 扫描');
+    expect(scanPageSource).not.toContain('ARP 扫描');
+  });
+
+  it('shows configured-switch scope, result evidence and write-role guard', () => {
+    expect(scanPageSource).toContain('设备管理中处于启用状态');
+    expect(scanPageSource).toContain('未配置设备和范围内不存在的 IP 不会探测或落库');
+    expect(scanPageSource).toContain("['SUPER_ADMIN', 'ADMIN', 'OPERATOR']");
+    expect(scanPageSource).toContain('prop="if_index"');
+    expect(scanPageSource).toContain('prop="snmp_version"');
+    expect(scanPageSource).toContain('scope.row.snapshot_time');
+  });
+
+  it('keeps only current SPP operations and redirects removed module URLs', () => {
+    expect(adminLayoutSource).toContain("title: 'SPP 运维'");
+    expect(adminLayoutSource).not.toContain('核心闭环');
+    expect(adminLayoutSource).not.toContain('高级台账');
+    expect(routerSource).toContain("{ path: 'nms/core', redirect: '/nms/switch-ops' }");
+    expect(routerSource).toContain("{ path: 'phase3/inspections', redirect: '/phase3/work-orders' }");
+    expect(routerSource).toContain("{ path: 'phase3/analysis', redirect: '/phase2/reports' }");
+    expect(routerSource).toContain("{ path: 'phase3/gis', redirect: '/building-workbench' }");
+  });
+
+  it('guards all retained SPP write buttons with the shared operation roles', () => {
+    [scanPageSource, switchOpsSource, macMonitorSource, vctSource].forEach((source) => {
+      expect(source).toContain("['SUPER_ADMIN', 'ADMIN', 'OPERATOR']");
+    });
+    expect(switchOpsSource).toContain('v-if="canOperate" label="操作"');
+    expect(macMonitorSource).toContain('v-if="canOperate" type="primary"');
+    expect(vctSource).toContain('v-if="canOperate" type="primary"');
+  });
+});

@@ -208,19 +208,6 @@ public class RackController extends BaseCrudController<Rack> {
         jdbcTemplate.update("delete from planned_port_links where rack_id = ?", rackId);
         jdbcTemplate.update(
             """
-                delete from links
-                where (source_type = 'PORT' and source_id in (
-                    select p.id from ports p join devices d on d.id = p.device_id where d.rack_id = ?
-                ))
-                   or (target_type = 'PORT' and target_id in (
-                    select p.id from ports p join devices d on d.id = p.device_id where d.rack_id = ?
-                ))
-                """,
-            rackId,
-            rackId
-        );
-        jdbcTemplate.update(
-            """
                 delete from ports
                 where device_id in (select id from devices where rack_id = ?)
                 """,

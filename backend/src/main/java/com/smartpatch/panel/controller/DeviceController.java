@@ -190,15 +190,6 @@ public class DeviceController extends BaseCrudController<Device> {
             deviceId,
             deviceId
         );
-        jdbcTemplate.update(
-            """
-                delete from links
-                where (source_type = 'PORT' and source_id in (select id from ports where device_id = ?))
-                   or (target_type = 'PORT' and target_id in (select id from ports where device_id = ?))
-                """,
-            deviceId,
-            deviceId
-        );
         jdbcTemplate.update("delete from ports where device_id = ?", deviceId);
     }
 

@@ -9,13 +9,10 @@ import org.junit.jupiter.api.Test;
 class ResourceRegistryTest {
 
     @Test
-    void resolvesBaseResourceToWhitelistedTable() {
+    void removedLegacyStaticLinkCrudIsNotRegistered() {
         ResourceRegistry registry = new ResourceRegistry();
 
-        CrudResource resource = registry.require("static-links");
-
-        assertEquals("operations", resource.domain());
-        assertEquals("static_links", resource.tableName());
+        assertThrows(IllegalArgumentException.class, () -> registry.require("static-links"));
     }
 
     @Test
@@ -38,6 +35,13 @@ class ResourceRegistryTest {
 
         assertEquals("operations", resource.domain());
         assertEquals("work_orders", resource.tableName());
+    }
+
+    @Test
+    void removedNmsAdvancedCrudIsNotRegistered() {
+        ResourceRegistry registry = new ResourceRegistry();
+
+        assertThrows(IllegalArgumentException.class, () -> registry.require("switches"));
     }
 
     @Test

@@ -35,11 +35,7 @@ public class MobileInfoPointController {
                 code
             );
             var staticLinks = jdbcTemplate.queryForList("select * from static_links where info_point_id = ? order by id desc", point.get("id"));
-            var inspections = jdbcTemplate.queryForList(
-                "select * from inspection_records where qr_code = ? order by checked_at desc limit 10",
-                code
-            );
-            return Map.of("point", point, "staticLinks", staticLinks, "recentInspections", inspections);
+            return Map.of("point", point, "staticLinks", staticLinks);
         } catch (EmptyResultDataAccessException ex) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Info point not found");
         }

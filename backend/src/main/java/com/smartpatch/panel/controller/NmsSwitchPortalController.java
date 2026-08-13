@@ -2,9 +2,11 @@ package com.smartpatch.panel.controller;
 
 import com.smartpatch.panel.service.NmsSnmpPollingService;
 import com.smartpatch.panel.service.NmsVctService;
+import java.security.Principal;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -14,6 +16,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 @RestController
 @RequiredArgsConstructor
+@PreAuthorize("isAuthenticated()")
 public class NmsSwitchPortalController {
 
     private final JdbcTemplate jdbcTemplate;
@@ -55,11 +58,13 @@ public class NmsSwitchPortalController {
     }
 
     @PostMapping("/api/switches/{id}/discover")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')")
     public Map<String, Object> discover(@PathVariable Long id) {
         return snmpPollingService.pollSwitch(id);
     }
 
     @PostMapping("/api/switches/{id}/poll")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')")
     public Map<String, Object> poll(@PathVariable Long id) {
         return snmpPollingService.pollSwitch(id);
     }
@@ -109,8 +114,9 @@ public class NmsSwitchPortalController {
     }
 
     @PostMapping("/api/switch-ports/{id}/vct-test")
-    public Map<String, Object> vctTest(@PathVariable Long id) {
-        return vctService.requestManualTest(id, "MANUAL", "operator");
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')")
+    public Map<String, Object> vctTest(@PathVariable Long id, Principal principal) {
+        return vctService.requestManualTest(id, "MANUAL", principal == null ? "system" : principal.getName());
     }
 
     private Object[] likeArgs(String keyword, int count) {

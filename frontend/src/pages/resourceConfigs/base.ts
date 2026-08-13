@@ -273,48 +273,5 @@ export const baseResourceConfigs: ResourceConfigMap = {
         { prop: 'remark', label: '备注', type: 'textarea' }
       ],
       defaults: { status: 'ACTIVE' }
-    },
-  links: {
-      title: '链路管理',
-      apiPath: '/links',
-      columns: [
-        { prop: 'id', label: 'ID', width: 80 },
-        { prop: 'cableCode', label: '线缆编号' },
-        { prop: 'sourceType', label: '起点类型' },
-        { prop: 'sourceId', label: '起点 ID' },
-        { prop: 'targetType', label: '终点类型' },
-        { prop: 'targetId', label: '终点 ID' },
-        { prop: 'status', label: '状态' }
-      ],
-      fields: [
-        { prop: 'cableCode', label: '线缆编号', required: true },
-        {
-          prop: 'sourceType',
-          label: '起点类型',
-          type: 'select',
-          required: true,
-          options: [
-            { label: '信息点', value: 'INFO_POINT' },
-            { label: '端口', value: 'PORT' }
-          ]
-        },
-        { prop: 'sourceId', label: '起点 ID', type: 'number', required: true, min: 1 },
-        { prop: 'sourceLabel', label: '起点名称' },
-        {
-          prop: 'targetType',
-          label: '终点类型',
-          type: 'select',
-          required: true,
-          options: [
-            { label: '信息点', value: 'INFO_POINT' },
-            { label: '端口', value: 'PORT' }
-          ]
-        },
-        { prop: 'targetId', label: '终点 ID', type: 'number', required: true, min: 1 },
-        { prop: 'targetLabel', label: '终点名称' },
-        { prop: 'status', label: '状态', type: 'select', options: statusOptions },
-        { prop: 'remark', label: '备注', type: 'textarea' }
-      ],
-      defaults: { sourceType: 'INFO_POINT', targetType: 'PORT', status: 'ACTIVE' }
     }
 };
