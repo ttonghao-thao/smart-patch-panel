@@ -27,7 +27,10 @@ describe('SPP SNMP MAC scan', () => {
   });
 
   it('keeps only current SPP operations and redirects removed module URLs', () => {
-    expect(adminLayoutSource).toContain("title: 'SPP 运维'");
+    expect(adminLayoutSource).toContain("title: '运维闭环'");
+    expect(adminLayoutSource).not.toContain("label: '运维健康'");
+    expect(routerSource).not.toContain('NmsHealthPage');
+    expect(routerSource).toContain("{ path: 'nms/health', redirect: '/nms/switch-ops' }");
     expect(adminLayoutSource).not.toContain('核心闭环');
     expect(adminLayoutSource).not.toContain('高级台账');
     expect(routerSource).toContain("{ path: 'nms/core', redirect: '/nms/switch-ops' }");
@@ -40,7 +43,11 @@ describe('SPP SNMP MAC scan', () => {
     [scanPageSource, switchOpsSource, macMonitorSource, vctSource].forEach((source) => {
       expect(source).toContain("['SUPER_ADMIN', 'ADMIN', 'OPERATOR']");
     });
-    expect(switchOpsSource).toContain('v-if="canOperate" label="操作"');
+    expect(switchOpsSource).toContain('v-if="canOperate" class="switch-list__actions"');
+    expect(switchOpsSource).toContain('同时查看该设备的端口状态和 MAC 地址表');
+    expect(switchOpsSource).toContain('端口状态');
+    expect(switchOpsSource).toContain('MAC 地址表');
+    expect(switchOpsSource).not.toContain('<el-tabs>');
     expect(macMonitorSource).toContain('v-if="canOperate" type="primary"');
     expect(vctSource).toContain('v-if="canOperate" type="primary"');
   });
