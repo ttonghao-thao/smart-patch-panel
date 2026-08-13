@@ -15,6 +15,7 @@ import InfoPointManagePage from '../pages/InfoPointManagePage.vue';
 import IntegrationPage from '../pages/IntegrationPage.vue';
 import AlertCenterPage from '../pages/AlertCenterPage.vue';
 import BuildingWorkbenchPage from '../pages/BuildingWorkbenchPage.vue';
+import BroadcastConfigPage from '../pages/BroadcastConfigPage.vue';
 import DynamicPatchPage from '../pages/DynamicPatchPage.vue';
 import GlobalSearchPage from '../pages/GlobalSearchPage.vue';
 import HelpDocumentPage from '../pages/HelpDocumentPage.vue';
@@ -88,6 +89,7 @@ const router = createRouter({
         { path: 'phase2/static-links', component: StaticLinkTracePage, meta: { title: '静态链接管理' } },
         { path: 'phase2/dynamic-patch', component: DynamicPatchPage, meta: { title: '动态链接 / 智能跳线' } },
         { path: 'system/config', component: SystemConfigPage, meta: { title: '系统配置' } },
+        { path: 'system/broadcast-config', component: BroadcastConfigPage, meta: { title: 'DTU 批量配置广播', roles: ['SUPER_ADMIN', 'ADMIN', 'OPERATOR'] } },
         { path: 'system/device-brands', component: ResourcePage, meta: { title: '设备品牌', resourceKey: 'systemDeviceBrands' } },
         { path: 'system/device-info', component: DeviceTemplatePage, meta: { title: '设备型号管理' } },
         { path: 'system/device-ports', redirect: '/system/device-info' },

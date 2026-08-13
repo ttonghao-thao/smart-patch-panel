@@ -28,7 +28,7 @@
 
 ## 权限与异常
 
-- [ ] 所有账号均看不到端口新增、编辑、删除、关系修改、映射同步和 SNMP 配置按钮；直接 POST/PUT/DELETE `/api/ports` 返回 403。
+- [ ] 所有账号均看不到端口新增、编辑、删除、关系修改和 SNMP 配置按钮；直接 POST/PUT/DELETE `/api/ports` 返回 403。仅已有 `nms_port_relations` 的配线架端口可向运维角色展示关系级“同步此关系到 DTU”。
 - [ ] 无 LED 权限账号看不到可执行按钮，直接调用 LED 与命令状态接口返回 403。
 - [ ] 管理员只能对配线架端口使用 `OFF/BLINK_RED/BLINK_GREEN/BLINK_BLUE`；交换机端口、非法模式、非真实端口、错误 DTU 归属、DTU/Panel 离线和未启用 MQTT 租户均拒绝且不发布。
 - [ ] LED 命令记录中的 `issued_by` 和操作审计为真实登录名，不再写固定 `operator`。
@@ -44,6 +44,7 @@
 - [ ] LED 发布后展示命令号、MQTT Msg ID、实际 Topic 和发布状态，同时明确“发布不等于执行成功”。
 - [ ] 7.11 成功 response 后显示 `success`、结果和响应/完成时间；失败 response 显示 `failed`、`error_code` 和 `error_message`。
 - [ ] 60 秒未收到匹配 response 时显示超时，可继续手动查询；不得用 7.7/7.8 状态主题替代 LED 的 7.11 response。
+- [ ] 关系级映射同步显示 `PENDING/PUBLISHED/APPLIED/FAILED`、待下发/已确认 UID 与版本；错误租户、DTU、命令或 `original_msg_id` 的 response 不得改变状态。
 
 ## 数据一致性与回滚
 

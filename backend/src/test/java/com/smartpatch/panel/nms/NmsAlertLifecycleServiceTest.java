@@ -5,6 +5,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -70,5 +71,24 @@ class NmsAlertLifecycleServiceTest {
         verify(jdbcTemplate).update(contains("insert into nms_alarm_actions"), args.capture());
         assertThat(args.getValue()).containsExactly(5L, "ACK", "operator", "已确认");
         verify(auditService).log(eq("operator"), eq("ALERT_ACK"), eq("ALERT"), eq(5L), any(), eq("SUCCESS"), eq("已确认"));
+    }
+
+    @Test
+    void thirdContinuousWarningEscalatesOnceAndNotifies() {
+        when(jdbcTemplate.queryForList(contains("where merge_key = ?"), eq("ILLEGAL_CONNECT:PATCH_PANEL_PORT:7")))
+            .thenReturn(List.of(Map.of("id", 7L)));
+        when(jdbcTemplate.queryForMap(contains("select severity, occurrence_count"), eq(7L)))
+            .thenReturn(Map.of("severity", "warning", "occurrence_count", 2));
+        when(jdbcTemplate.queryForMap(contains("update alerts"), any(Object[].class)))
+            .thenReturn(Map.of("id", 7L, "severity", "critical", "lifecycle_status", "ACTIVE"));
+
+        Map<String, Object> alert = service.raise(
+            "ILLEGAL_CONNECT", "warning", "PATCH_PANEL_PORT", 7L, "端口异常", "连续异常",
+            "ILLEGAL_CONNECT:PATCH_PANEL_PORT:7", Map.of("port", 7)
+        );
+
+        assertThat(alert).containsEntry("severity", "critical");
+        verify(notificationService).notifyActiveUsers(eq("ALERT_ESCALATED"), eq("端口异常"), contains("CRITICAL"));
+        verify(jdbcTemplate, times(2)).update(contains("'ESCALATE'"), eq(7L), eq("连续异常达到平台升级阈值，WARNING 已升级为 CRITICAL"));
     }
 }

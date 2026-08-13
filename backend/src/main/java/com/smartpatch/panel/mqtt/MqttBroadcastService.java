@@ -22,6 +22,7 @@ public class MqttBroadcastService {
     private final MqttClientConfigService configService;
     private final ObjectMapper objectMapper;
     private final MqttDiscoveryTracker discoveryTracker;
+    private final MqttBroadcastConfigTaskService broadcastConfigTaskService;
 
     public Map<String, Object> discover(String customerId) {
         MqttRuntimeConfig mqttConfig = configService.current();
@@ -68,15 +69,29 @@ public class MqttBroadcastService {
         return effectiveCustomerId;
     }
 
-    public Map<String, Object> config(Map<String, Object> payload) {
+    public Map<String, Object> config(Map<String, Object> payload, String operator) {
         MqttRuntimeConfig mqttConfig = configService.current();
         ObjectNode envelope = baseEnvelope("CONFIG");
         ObjectNode body = objectMapper.valueToTree(payload == null ? Map.of() : payload);
         validateConfigPayload(body);
         envelope.set("payload", body);
         String topic = mqttConfig.rootTopic() + "/broadcast/dtu/config";
-        publish(topic, envelope, mqttConfig.qos(), false);
-        return Map.of("topic", topic, "msgId", envelope.get("msg_id").asText(), "type", "CONFIG");
+        String requestId = envelope.get("msg_id").asText();
+        Map<String, Object> task = broadcastConfigTaskService.begin(requestId, body, operator);
+        try {
+            publish(topic, envelope, mqttConfig.qos(), false);
+            broadcastConfigTaskService.markPublished(requestId);
+        } catch (RuntimeException error) {
+            broadcastConfigTaskService.markFailed(requestId, error);
+            throw error;
+        }
+        Map<String, Object> result = new LinkedHashMap<>(task);
+        result.put("topic", topic);
+        result.put("msgId", requestId);
+        result.put("requestId", requestId);
+        result.put("type", "CONFIG");
+        result.put("status", "PUBLISHED");
+        return result;
     }
 
     private ObjectNode baseEnvelope(String type) {

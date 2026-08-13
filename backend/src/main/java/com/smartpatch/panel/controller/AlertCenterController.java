@@ -3,10 +3,13 @@ package com.smartpatch.panel.controller;
 import com.smartpatch.panel.phase2.AlertService;
 import com.smartpatch.panel.phase2.CsvResponse;
 import com.smartpatch.panel.nms.NmsAlertLifecycleService;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -54,38 +57,79 @@ public class AlertCenterController {
     }
 
     @PostMapping("/{id}/ack")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')")
     public Map<String, Object> ack(@PathVariable Long id, @RequestParam(defaultValue = "system") String operator) {
         return alertService.transition(id, "acknowledged", "ACK", operator, "告警已确认");
     }
 
     @PostMapping("/{id}/ignore")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')")
     public Map<String, Object> ignore(@PathVariable Long id, @RequestParam(defaultValue = "system") String operator) {
         return alertService.transition(id, "ignored", "IGNORE", operator, "告警已忽略");
     }
 
     @PostMapping("/{id}/resolve")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')")
     public Map<String, Object> resolve(@PathVariable Long id, @RequestParam(defaultValue = "system") String operator) {
         return alertService.transition(id, "resolved", "RESOLVE", operator, "告警已处理");
     }
 
     @PostMapping("/{id}/process")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')")
     public Map<String, Object> process(@PathVariable Long id, @RequestParam(defaultValue = "system") String operator) {
         return lifecycleService.transition(id, "process", operator, "告警处理中");
     }
 
     @PostMapping("/{id}/recover")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')")
     public Map<String, Object> recover(@PathVariable Long id, @RequestParam(defaultValue = "system") String operator) {
         return lifecycleService.transition(id, "recover", operator, "告警已恢复");
     }
 
     @PostMapping("/{id}/close")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')")
     public Map<String, Object> close(@PathVariable Long id, @RequestParam(defaultValue = "system") String operator) {
         return lifecycleService.transition(id, "close", operator, "告警已关闭");
     }
 
     @GetMapping("/{id}/detail")
     public Map<String, Object> detail(@PathVariable Long id) {
-        return lifecycleService.detail(id);
+        Map<String, Object> result = new LinkedHashMap<>(lifecycleService.detail(id));
+        String sourceType = String.valueOf(result.get("source_type"));
+        Object sourceId = result.get("source_id");
+        if ("PATCH_PANEL_PORT".equals(sourceType) && sourceId instanceof Number number) {
+            List<Map<String, Object>> location = jdbcTemplate.queryForList(
+                """
+                select port.id as "portId", port.port_id as "businessPortId", port.port_name as "portName",
+                       device.id as "deviceId", device.device_id as "deviceCode", panel.panel_id as "panelId",
+                       controller.code as "dtuCode", building.name as "buildingName", floor.name as "floorName",
+                       room.name as "roomName", rack.name as "rackName"
+                from nms_patch_panel_ports nms
+                left join nms_patch_panels nms_panel on nms_panel.id = nms.patch_panel_id
+                left join devices device on device.id = nms_panel.device_id
+                left join ports port on port.device_id = device.id and port.port_id = nms.port_no
+                left join dtu_panels panel on panel.device_id = device.id and panel.active = true
+                left join dtu_controllers controller on controller.id = nms.dtu_id
+                left join racks rack on rack.id = device.rack_id
+                left join rooms room on room.id = rack.room_id
+                left join floors floor on floor.id = room.floor_id
+                left join buildings building on building.id = floor.building_id
+                where nms.id = ?
+                """, number.longValue());
+            if (!location.isEmpty()) result.put("location", location.get(0));
+        }
+        result.put("ruleHits", jdbcTemplate.queryForList(
+            "select rule_code, participant_port_ids, window_started_at, window_ended_at, evidence, created_at from nms_alert_rule_hits where alert_id = ? order by created_at desc", id));
+        result.put("relatedEvents", jdbcTemplate.queryForList(
+            """
+            select fact.event_id, fact.event_type, fact.jumper_uid, fact.previous_jumper_uid, fact.payload_timestamp, fact.received_at
+            from nms_patch_panel_event_facts fact
+            join nms_alert_rule_hits hit on hit.source_event_fact_id = fact.id
+            where hit.alert_id = ? order by fact.payload_timestamp desc nulls last, fact.id desc
+            """, id));
+        result.put("workOrders", jdbcTemplate.queryForList(
+            "select id, order_no, status, assignee, priority, close_result, updated_at from work_orders where alert_id = ? order by id desc", id));
+        return result;
     }
 
     @GetMapping("/{id}/actions")

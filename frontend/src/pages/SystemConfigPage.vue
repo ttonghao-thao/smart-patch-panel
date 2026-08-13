@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { Connection } from '@element-plus/icons-vue';
+import { Connection, Setting } from '@element-plus/icons-vue';
 import { ElMessage } from 'element-plus';
 import { ref } from 'vue';
+import { useRouter } from 'vue-router';
 import http from '../api/http';
 import CrudPage from '../components/CrudPage.vue';
 import { readApiErrorMessage } from '../utils/apiError';
@@ -13,6 +14,7 @@ type MqttTestResult = {
 };
 
 const testingId = ref<number>();
+const router = useRouter();
 
 async function testConnection(row: Record<string, unknown>, reload: () => Promise<void>) {
   const id = Number(row.id);
@@ -41,6 +43,7 @@ async function testConnection(row: Record<string, unknown>, reload: () => Promis
     <div class="step-heading">
       <span>配置</span>
       <strong>MQTT 客户端配置</strong>
+      <el-button :icon="Setting" @click="router.push('/system/broadcast-config')">DTU 批量配置广播</el-button>
     </div>
     <CrudPage :config="resourceConfigs.mqttConfigs">
       <template #row-actions="{ row, reload }">
