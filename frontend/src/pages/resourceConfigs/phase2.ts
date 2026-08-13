@@ -2,43 +2,6 @@ import type { ResourceConfigMap } from './shared';
 import { statusOptions } from './shared';
 
 export const phase2ResourceConfigs: ResourceConfigMap = {
-  importJobs: {
-      title: '导入任务',
-      apiPath: '/phase2/import-jobs',
-      description: '查看批量导入状态和失败数量',
-      columns: [
-        { prop: 'id', label: 'ID', width: 80 },
-        { prop: 'module', label: '模块' },
-        { prop: 'file_name', label: '文件名' },
-        { prop: 'status', label: '状态' },
-        { prop: 'total_count', label: '总数' },
-        { prop: 'failure_count', label: '失败' }
-      ],
-      fields: [
-        { prop: 'module', label: '模块', required: true },
-        { prop: 'file_name', label: '文件名' },
-        { prop: 'status', label: '状态' },
-        { prop: 'remark', label: '备注', type: 'textarea' }
-      ]
-    },
-  importFailures: {
-      title: '导入失败明细',
-      apiPath: '/phase2/import-failures',
-      description: '查看每次导入失败的行号、原始数据和错误原因',
-      columns: [
-        { prop: 'id', label: 'ID', width: 80 },
-        { prop: 'job_id', label: '任务 ID' },
-        { prop: 'row_no', label: '行号' },
-        { prop: 'source_payload', label: '原始数据' },
-        { prop: 'error_message', label: '失败原因' }
-      ],
-      fields: [
-        { prop: 'job_id', label: '任务 ID', type: 'number', required: true },
-        { prop: 'row_no', label: '行号', type: 'number', required: true },
-        { prop: 'source_payload', label: '原始数据', type: 'textarea' },
-        { prop: 'error_message', label: '失败原因', type: 'textarea', required: true }
-      ]
-    },
   dtus: {
       title: 'DTU 控制器',
       apiPath: '/phase2/dtus',
@@ -96,7 +59,7 @@ export const phase2ResourceConfigs: ResourceConfigMap = {
       defaults: {
         enabled: false
       },
-      operationWidth: 230,
+      operationWidth: 300,
       writeRoles: ['SUPER_ADMIN', 'ADMIN']
     },
   dtuBindings: {

@@ -8,7 +8,6 @@ import linkOverlaySource from '../components/rack/LinkOverlay.vue?raw';
 import devicePortImageSource from '../components/DevicePortImage.vue?raw';
 import deviceTemplatePageSource from '../pages/DeviceTemplatePage.vue?raw';
 import rackPageSource from '../pages/RackPage.vue?raw';
-import phase2OperationPageSource from '../pages/Phase2OperationPage.vue?raw';
 import rackLinkPlanningPanelSource from '../components/rack/RackLinkPlanningPanel.vue?raw';
 import appCssSource from '../styles/app.css?raw';
 import {
@@ -325,7 +324,6 @@ describe('rack workbench model', () => {
     expect(rackPageSource).toContain('>静态链路导入</el-button>');
     expect(rackPageSource).not.toContain('重复时覆盖');
     expect(rackPageSource).not.toContain('duplicateStrategy');
-    expect(phase2OperationPageSource).not.toContain("value: 'static-links'");
   });
 
   it('keeps rack links anchored to current port DOM centers', () => {

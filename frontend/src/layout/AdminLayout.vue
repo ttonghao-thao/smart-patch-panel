@@ -61,8 +61,7 @@ const menuGroups: Array<{ title: string; items: MenuItem[] }> = [
       { path: '/devices', label: '设备管理', icon: Cpu },
       { path: '/ports', label: '端口管理', icon: Tickets },
       { path: '/info-points', label: '信息点管理', icon: Location },
-      { path: '/phase2/search', label: '快速查询', icon: Search, activePaths: ['/search'] },
-      { path: '/phase2/imports', label: '批量运维', icon: Upload }
+      { path: '/phase2/search', label: '快速查询', icon: Search, activePaths: ['/search'] }
     ]
   },
   {
@@ -80,10 +79,10 @@ const menuGroups: Array<{ title: string; items: MenuItem[] }> = [
         ]
       },
       {
-        path: '/phase2/alerts',
+        path: '/service/commands',
         label: '服务中心',
         icon: Bell,
-        activePaths: ['/alarms', '/phase3/work-orders']
+        activePaths: ['/service/commands', '/alarms', '/phase3/work-orders']
       },
       {
         path: '/phase2/reports',
@@ -134,8 +133,9 @@ const moduleNavigations: ModuleNavigation[] = [
     ]
   },
   {
-    paths: ['/alarms', '/phase2/alerts', '/phase3/work-orders'],
+    paths: ['/service/commands', '/alarms', '/phase2/alerts', '/phase3/work-orders'],
     items: [
+      { path: '/service/commands', label: '指令管理', roles: ['SUPER_ADMIN', 'ADMIN', 'OPERATOR'] },
       { path: '/phase2/alerts', label: '告警处理' },
       { path: '/phase3/work-orders', label: '工单管理' }
     ]
@@ -148,7 +148,7 @@ const moduleNavigations: ModuleNavigation[] = [
         label: '控制接口测试',
         roles: ['SUPER_ADMIN', 'ADMIN', 'OPERATOR']
       },
-      { path: '/phase2/commands', label: '指令记录', roles: ['SUPER_ADMIN', 'ADMIN', 'OPERATOR'] }
+      { path: '/phase2/commands', label: '测试指令记录', roles: ['SUPER_ADMIN', 'ADMIN', 'OPERATOR'] }
     ]
   },
   {
@@ -179,7 +179,13 @@ const activeMenuPath = computed(() => {
   return route.path;
 });
 
+const currentModuleNavigation = computed(() => moduleNavigations.find((navigation) => navigation.paths.includes(route.path)));
+
 const currentMenuTitle = computed(() => {
+  const moduleNavigationItem = currentModuleNavigation.value?.items.find((item) => item.path === route.path);
+  if (moduleNavigationItem) {
+    return moduleNavigationItem.label;
+  }
   for (const group of menuGroups) {
     const item = group.items.find((menuItem) => menuItem.path === route.path);
     if (item) {
@@ -188,8 +194,6 @@ const currentMenuTitle = computed(() => {
   }
   return String(route.meta.title || '管理后台');
 });
-
-const currentModuleNavigation = computed(() => moduleNavigations.find((navigation) => navigation.paths.includes(route.path)));
 
 const visibleModuleItems = computed(
   () => currentModuleNavigation.value?.items.filter(canSeeNavigationItem) || []

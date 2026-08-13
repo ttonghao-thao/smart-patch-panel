@@ -24,9 +24,9 @@ const pagesWithoutPageHeading = [
   'NmsSwitchOpsPage.vue',
   'NmsVctPage.vue',
   'OpsMonitorPage.vue',
-  'Phase2OperationPage.vue',
   'RackPage.vue',
   'ReportCenterPage.vue',
+  'ServiceCommandPage.vue',
   'SnmpScanPage.vue',
   'SystemConfigPage.vue',
   'WorkOrderPage.vue'
@@ -34,6 +34,8 @@ const pagesWithoutPageHeading = [
 
 describe('second-level page layout', () => {
   it('renders only the second-level menu name as the top title', () => {
+    expect(adminLayoutSource).toContain('const moduleNavigationItem = currentModuleNavigation.value?.items.find((item) => item.path === route.path);');
+    expect(adminLayoutSource).toContain('return moduleNavigationItem.label;');
     expect(adminLayoutSource).toContain('return item.label;');
     expect(adminLayoutSource).not.toContain('`${group.title} / ${item.label}`');
     expect(adminLayoutSource).toContain("{ path: '/building-workbench', label: '楼栋管理'");
@@ -49,6 +51,13 @@ describe('second-level page layout', () => {
     expect(routerSource).not.toContain('DashboardPage');
     expect(routerSource).not.toContain("path: 'dashboard'");
     expect(routerSource).toContain("redirect: '/workbench/dtu-monitor'");
+  });
+
+  it('removes the legacy batch operations menu and route', () => {
+    expect(adminLayoutSource).not.toContain('批量运维');
+    expect(routerSource).not.toContain('Phase2OperationPage');
+    expect(routerSource).not.toContain("phase2/imports");
+    expect(pageSources['../pages/Phase2OperationPage.vue']).toBeUndefined();
   });
 
   it('removes page-level headings and descriptions from custom second-level pages', () => {
@@ -80,7 +89,7 @@ describe('second-level page layout', () => {
       adminLayoutSource.indexOf('const moduleNavigations')
     );
     expect(primaryMenu.match(/title: '/g)).toHaveLength(4);
-    expect(primaryMenu.match(/icon: /g)).toHaveLength(20);
+    expect(primaryMenu.match(/icon: /g)).toHaveLength(19);
     expect(primaryMenu).toContain("title: '运维闭环'");
     expect(primaryMenu).not.toContain("label: '链路工作台'");
     expect(primaryMenu).not.toContain("label: '空间可视化'");
@@ -95,10 +104,14 @@ describe('second-level page layout', () => {
     expect(adminLayoutSource).toContain("{ path: '/nms/switch-ops', label: '交换机运维' }");
     expect(adminLayoutSource).toContain("{ path: '/phase2/snmp-scan', label: 'SNMP MAC 扫描' }");
     expect(adminLayoutSource).toContain("{ path: '/phase3/work-orders', label: '工单管理' }");
+    expect(adminLayoutSource).toContain("{ path: '/service/commands', label: '指令管理', roles: ['SUPER_ADMIN', 'ADMIN', 'OPERATOR'] }");
+    expect(adminLayoutSource.indexOf("label: '指令管理'")).toBeLessThan(adminLayoutSource.indexOf("label: '告警处理'"));
+    expect(adminLayoutSource.indexOf("label: '告警处理'")).toBeLessThan(adminLayoutSource.indexOf("label: '工单管理'"));
     expect(adminLayoutSource).not.toContain("{ path: '/phase3/integrations', label: '系统集成' }");
     expect(adminLayoutSource).not.toContain('高级台账');
     expect(routerSource).toContain("{ path: 'alarms', redirect: '/phase2/alerts' }");
     expect(routerSource).toContain("{ path: 'search', redirect: '/phase2/search' }");
+    expect(routerSource).toContain("path: 'service/commands',");
   });
 
   it('keeps the help table of contents and document body independently scrollable', () => {

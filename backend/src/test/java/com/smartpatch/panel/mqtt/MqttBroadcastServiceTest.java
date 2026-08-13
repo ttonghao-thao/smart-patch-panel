@@ -101,6 +101,12 @@ class MqttBroadcastServiceTest {
     @Test
     void configBroadcastUsesItemsEnvelopeAndIsNotRetained() throws Exception {
         properties.setRootTopic("线架系统");
+        when(jdbcTemplate.queryForObject(
+            "select count(*) from dtu_controllers where archived = false and record_source = 'MQTT' and (? = '' or btrim(customer_id) = ?)",
+            Integer.class,
+            "CUST_001",
+            "CUST_001"
+        )).thenReturn(1);
 
         service.config(Map.of(
             "customer_id", "CUST_001",
@@ -119,18 +125,42 @@ class MqttBroadcastServiceTest {
     }
 
     @Test
-    void configBroadcastAllowsBlankCustomerIdForAllCustomers() throws Exception {
-        properties.setRootTopic("线架系统");
-
-        service.config(Map.of(
+    void configBroadcastRejectsBlankCustomerId() {
+        assertThatThrownBy(() -> service.config(Map.of(
             "customer_id", "",
             "config_version", "2026061702",
             "items", Map.of("alarm_enabled", true)
-        ));
+        )))
+            .isInstanceOf(MqttProtocolException.class)
+            .hasMessageContaining("customer_id");
+    }
 
-        JsonNode envelope = objectMapper.readTree(gateway.payload);
-        assertThat(envelope.at("/payload/customer_id").asText()).isEmpty();
-        assertThat(gateway.retained).isFalse();
+    @Test
+    void configBroadcastRejectsUnregisteredCustomerId() {
+        when(jdbcTemplate.queryForObject(
+            "select count(*) from dtu_controllers where archived = false and record_source = 'MQTT' and (? = '' or btrim(customer_id) = ?)",
+            Integer.class,
+            "UNKNOWN",
+            "UNKNOWN"
+        )).thenReturn(0);
+
+        assertThatThrownBy(() -> service.config(Map.of(
+            "customer_id", "UNKNOWN",
+            "config_version", "2026061702",
+            "items", Map.of("alarm_enabled", true)
+        )))
+            .isInstanceOf(ResponseStatusException.class)
+            .extracting(error -> ((ResponseStatusException) error).getStatusCode())
+            .isEqualTo(HttpStatus.BAD_REQUEST);
+    }
+
+    @Test
+    void configOptionsReturnsRegisteredCustomerIds() {
+        when(jdbcTemplate.queryForList(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.eq(String.class)))
+            .thenReturn(java.util.List.of("TENANT_A", "TENANT_B"));
+
+        assertThat(service.configOptions().get("customerIds"))
+            .isEqualTo(java.util.List.of("TENANT_A", "TENANT_B"));
     }
 
     @Test

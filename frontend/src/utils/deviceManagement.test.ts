@@ -8,6 +8,7 @@ describe('device management relationship views', () => {
     expect(source).toContain("viewMode = ref<'RELATION' | 'RACK'>('RELATION')");
     expect(source).toContain('设备关系');
     expect(source).toContain('机柜位置');
+    expect(source).toContain("snmpCommunity: asset.snmpCommunity || ''");
   });
 
   it('keeps patch-panel models at DTU-group scope and shows MQTT position', () => {

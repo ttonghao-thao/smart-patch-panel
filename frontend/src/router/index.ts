@@ -19,11 +19,11 @@ import NmsSwitchOpsPage from '../pages/NmsSwitchOpsPage.vue';
 import NmsVctPage from '../pages/NmsVctPage.vue';
 import OperationsScreenPage from '../pages/OperationsScreenPage.vue';
 import OpsMonitorPage from '../pages/OpsMonitorPage.vue';
-import Phase2OperationPage from '../pages/Phase2OperationPage.vue';
 import PortOverviewPage from '../pages/PortOverviewPage.vue';
 import RackPage from '../pages/RackPage.vue';
 import ReportCenterPage from '../pages/ReportCenterPage.vue';
 import ResourcePage from '../pages/ResourcePage.vue';
+import ServiceCommandPage from '../pages/ServiceCommandPage.vue';
 import SnmpScanPage from '../pages/SnmpScanPage.vue';
 import SystemConfigPage from '../pages/SystemConfigPage.vue';
 import WorkOrderPage from '../pages/WorkOrderPage.vue';
@@ -54,6 +54,11 @@ const router = createRouter({
         { path: 'links', redirect: '/racks' },
         { path: 'maps', redirect: '/building-workbench' },
         { path: 'alarms', redirect: '/phase2/alerts' },
+        {
+          path: 'service/commands',
+          component: ServiceCommandPage,
+          meta: { title: '指令管理', roles: ['SUPER_ADMIN', 'ADMIN', 'OPERATOR'] }
+        },
         { path: 'search', redirect: '/phase2/search' },
         { path: 'nms/health', redirect: '/nms/switch-ops' },
         { path: 'nms/core', redirect: '/nms/switch-ops' },
@@ -71,7 +76,6 @@ const router = createRouter({
         { path: 'nms/mac-events', redirect: '/nms/mac-monitor' },
         { path: 'nms/vct', component: NmsVctPage, meta: { title: 'VCT 线缆检测' } },
         { path: 'nms/vct-tests', redirect: '/nms/vct' },
-        { path: 'phase2/imports', component: Phase2OperationPage, meta: { title: '批量导入导出' } },
         { path: 'phase2/static-links', redirect: '/racks' },
         { path: 'phase2/dynamic-patch', redirect: '/racks' },
         { path: 'system/config', component: SystemConfigPage, meta: { title: '系统配置' } },
@@ -92,7 +96,7 @@ const router = createRouter({
         {
           path: 'phase2/commands',
           component: CommandManagePage,
-          meta: { title: '指令管理', roles: ['SUPER_ADMIN', 'ADMIN', 'OPERATOR'] }
+          meta: { title: '测试指令记录', roles: ['SUPER_ADMIN', 'ADMIN', 'OPERATOR'] }
         },
         { path: 'phase2/alerts', component: AlertCenterPage, meta: { title: '告警中心' } },
         { path: 'phase2/search', component: GlobalSearchPage, meta: { title: '快速查询' } },

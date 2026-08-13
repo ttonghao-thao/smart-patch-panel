@@ -14,6 +14,7 @@
 | 机柜 | [机柜管理](features/rack-management.md) | [机柜与端口链路](regression/rack-and-port-link.md) |
 | DTU/监控/OTA | [DTU 监控与固件升级](features/dtu-monitoring-and-ota.md) | [系统设备与 OTA](regression/system-device-and-ota.md) |
 | SPP 运维 | [SPP 运维与 SNMP MAC 扫描](features/spp-operations.md) | [SPP 运维与 SNMP 扫描](regression/spp-operations-snmp-scan.md) |
+| 服务中心 | [服务中心](features/service-center.md) | [服务中心指令查询](regression/service-center-command-query.md) |
 | 工作台与大屏 | [工作台与综合运营大屏](features/operations-workbench.md) | 对应功能文档中的验收清单 |
 
 ## 维护原则

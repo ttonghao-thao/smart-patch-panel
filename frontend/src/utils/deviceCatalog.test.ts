@@ -39,8 +39,8 @@ describe('current system management requirements', () => {
     expect(routerSource).toContain("path: 'system/control-interface-test'");
     expect(routerSource).toContain("meta: { title: '控制接口测试', roles: ['SUPER_ADMIN', 'ADMIN', 'OPERATOR'] }");
     expect(routerSource).toContain("path: 'phase2/commands'");
-    expect(routerSource).toContain("meta: { title: '指令管理', roles: ['SUPER_ADMIN', 'ADMIN', 'OPERATOR'] }");
-    expect(adminLayoutSource).toContain("{ path: '/phase2/commands', label: '指令记录', roles: ['SUPER_ADMIN', 'ADMIN', 'OPERATOR'] }");
+    expect(routerSource).toContain("meta: { title: '测试指令记录', roles: ['SUPER_ADMIN', 'ADMIN', 'OPERATOR'] }");
+    expect(adminLayoutSource).toContain("{ path: '/phase2/commands', label: '测试指令记录', roles: ['SUPER_ADMIN', 'ADMIN', 'OPERATOR'] }");
     expect(routerSource).toContain('allowedRoles.includes(currentRole)');
     expect(routerSource).toContain("path: 'phase2/device-templates', redirect: '/system/device-info'");
     expect(routerSource).toContain("path: 'phase2/device-models', redirect: '/system/device-info'");

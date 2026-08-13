@@ -36,6 +36,7 @@ public class DeviceManagementService {
                    d.source_type as \"sourceType\", d.customer_id as \"customerId\",
                    d.profile_status as \"profileStatus\", d.model_id as \"modelId\", d.model as \"model\",
                    d.ip_address as \"ipAddress\", d.snmp_version as \"snmpVersion\",
+                   d.snmp_community as \"snmpCommunity\",
                    d.start_u as \"startU\", coalesce(dm.u_height, d.u_height) as \"uHeight\",
                    d.rack_id as \"rackId\", d.status as \"assetStatus\",
                    dm.model_code as \"modelCode\", dm.port_count as \"portCount\", dm.u_height as \"modelUHeight\",

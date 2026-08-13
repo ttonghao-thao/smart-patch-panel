@@ -9,7 +9,7 @@
 - 登录页展示“智能布线管理系统”，不展示初始密码来源或首次改密提示；账号被标记为 `passwordChangeRequired` 时，登录后仍必须进入修改密码页面，完成改密前不能访问其他后台页面。
 - JWT 认证使用默认 15 秒的进程内用户详情缓存，同一用户名在 TTL 内不重复查询数据库；并发首次加载合并为一次查询。用户新增、编辑/启停、重置密码、删除和本人改密成功后立即清除旧用户名及当前用户名缓存，缓存过期后也会自动重新查询；`APP_SECURITY_USER_CACHE_TTL=0s` 可关闭复用。
 - 系统配置：页面直接展示 MQTT 客户端配置，不再重复展示环境同步与单运行配置说明；可维护 Broker URI、客户端 ID、用户、密码、根 Topic、选填的租户 ID 和启用状态，并展示 MQTT 联通状态。客户端 ID 全局唯一取自环境变量 `APP_MQTT_CLIENT_ID`（本系统只有一个），新增与编辑均只读；同一客户端 ID 可配置多个 Broker URI，唯一性由 `(lower(client_id), broker_uri)` 联合保证——同一 Broker 在同一客户端 ID 下不可重复，不同 Broker 可并存。密码不返回明文，已配置密码在编辑时显示固定掩码 `********`，不修改直接保存会保留原密码，输入新值才执行替换。租户 ID 留空时数据库保存为 `NULL`，表示该 Broker 连接不绑定单一租户；多个 Broker 配置可同时留空租户 ID。
-- 系统配置同时提供管理员批量下发 DTU 运行参数入口。页面要求先选择单台 DTU 发布 `APPLY_DTU_CONFIG` 验证，再发布广播；广播写入 `mqtt_broadcast_operations`，每个 DTU 的 7.11 `BROADCAST_CONFIG` response 写入明细并在页面显示响应数、失败原因和超时状态；发布成功不代表 DTU 已应用。
+- 系统配置同时提供管理员 7.15 DTU 批量配置广播入口。页面按 DTU REGISTER 写入的未归档 DTU `customer_id` 提供必选“租户ID”下拉，直接发布目标租户配置，不存在单台验证 DTU 场景；广播写入 `mqtt_broadcast_operations`，每个 DTU 的 7.11 `BROADCAST_CONFIG` response 写入明细并在页面显示响应数、失败原因和超时状态。后端拒绝空租户或未注册租户，配置项仍按协议范围校验。
 - MQTT 配置编辑的空密码参数使用 PostgreSQL 显式 `varchar` 类型，留空保存不得触发参数类型推断错误，也不得清除数据库中的原密码。
 - 后端启动时将 `APP_MQTT_*` 环境变量同步到默认数据库配置并设为唯一启用配置；门户启用其他配置时自动停用原配置并触发 MQTT Gateway 重载。`mqtt://`、`mqtts://` 会分别规范化为 Paho 支持的 `tcp://`、`ssl://`。新增 MQTT 配置时「是否启用」默认关闭——新增的是备用/待启用配置，不应自动顶掉当前活动配置；同时只能启用一条运行配置由数据库部分唯一索引（`uk_mqtt_client_configs_single_active`）与应用层停用逻辑双重保障。手动新增的配置写入 `customer_type=1`（用户配置），`customer_type=0` 仅由环境同步保留给唯一的环境默认配置（`uk_mqtt_client_configs_single_default` 部分唯一索引）。
 - MQTT Gateway 始终随 Backend 加载；没有启用配置或 Broker 不可达时保持未连接并记录异常，不影响门户其他功能。Docker Compose 仍通过 `COMPOSE_PROFILES=mqtt-broker` 控制是否启动内置 Mosquitto，留空则使用外部 Broker。
@@ -18,7 +18,7 @@
 - 设备型号管理：在一个工作台维护唯一型号编码、设备类型、品牌、端口数量、样张、U 高度和型号端口，不表示机柜设备实例，也不保存设备名称。类型仅允许交换机、配线架、DTU设备。新型号先保存为 `DRAFT`，此时填写的端口数量只是识别前预设；上传 JPG/JPEG/PNG 样张后执行端口识别，识别结果只在页面预览，可编辑名称、类型、坐标或手工增删端口；最终保存以已确认端口列表为权威更新型号端口数量，一次提交型号和端口并转为 `READY`。型号列表只显示该端口数量，不显示配置数与预设数的比值；下游只可选择 `READY` 型号。
 - 端口识别：上传目录样张由后端按受限路径读取；内置样张由浏览器转为受限 JSON Data URL，均使用 `save=false` 和 120 秒超时，避免代理环境重复提交 multipart。重复识别按端口顺序继承原型号端口 ID，最终事务保存后再同步设备实例端口。
 - 控制接口测试：选择未归档真实 DTU、MQTT 注册配线架和已配置或已上报的真实端口，测试 `SET_PORT_LED`、`READ_PANEL_STATUS`、`QUERY_JUMPER_STATUS`、`QUERY_ENV_SENSOR`、`SYNC_PORT_MAPPING`、`SYNC_ALL_MAPPING`、`QUERY_DTU_STATUS`、`REBOOT`。页面预览 Topic/Payload，发布后展示真实命令号和 Topic；`OTA_UPGRADE` 不在此页出现，继续由固件升级处理。`SET_PORT_LED`、`SYNC_*`、`REBOOT` 通过7.11 `response` 结束命令；四种查询命令严格按7.10规定的状态主题结束命令，60秒未匹配状态主题则记录 `timeout`；结果区展示状态主题/response的命令日志时间线，提供「查询结果」按钮手动刷新。该页面保留为协议联调工具；生产日常映射配置从机柜规划链路执行。
-- 指令记录：不再作为独立侧栏菜单，从控制接口测试上方的模块导航进入；保留既有运行、取消、命令和日志页面，路由与控制接口测试共同限制为 `SUPER_ADMIN/ADMIN/OPERATOR`。
+- 测试指令记录：从控制接口测试上方的模块导航进入，保留既有运行、取消、命令和日志页面，且明确只用于测试/协议联调；路由与控制接口测试共同限制为 `SUPER_ADMIN/ADMIN/OPERATOR`。生产环境的 DTU/交换机指令查询位于【服务中心 > 指令管理】。
 - 固件升级：见 [DTU 监控与固件升级](dtu-monitoring-and-ota.md)。
 - 用户管理：固定超级管理员 `admin` 维护普通管理员；新建或重置密码后首次登录强制改密。
 - 帮助文档：只读展示完整协议，发布副本为 `frontend/public/docs/mqtt-protocol.md`；页面工具栏固定，左侧目录和右侧正文独立滚动，目录跳转不移动后台主工作区。
@@ -52,4 +52,5 @@
 - [MQTT 配置编辑密码掩码](../changes/2026-07-31-mqtt-password-edit-mask.md)
 - [MQTT 配置租户 ID 改为选填](../changes/2026-07-31-mqtt-config-optional-customer-id.md)
 - [系统资源管理集中交付](../changes/2026-07-23-system-resource-management.md)
+- [服务中心指令查询与测试指令边界](../changes/2026-08-14-service-command-query-center.md)
 - [系统设备与 OTA 回归](../regression/system-device-and-ota.md)

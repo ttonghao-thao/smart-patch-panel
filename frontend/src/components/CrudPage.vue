@@ -334,18 +334,20 @@ async function loadLookupOptions() {
       </el-table-column>
       <el-table-column v-if="canWrite" label="操作" :width="config.operationWidth || 170" fixed="right">
         <template #default="{ row }">
-          <slot name="row-actions" :row="row" :reload="loadData"></slot>
-          <el-button size="small" :icon="Edit" :disabled="saving || deletingId !== null" @click="openEdit(row)">编辑</el-button>
-          <el-button
-            size="small"
-            type="danger"
-            :icon="Delete"
-            :loading="deletingId === row.id"
-            :disabled="saving || deletingId === row.id"
-            @click="remove(row)"
-          >
-            删除
-          </el-button>
+          <div class="crud-operation-actions">
+            <slot name="row-actions" :row="row" :reload="loadData"></slot>
+            <el-button size="small" :icon="Edit" :disabled="saving || deletingId !== null" @click="openEdit(row)">编辑</el-button>
+            <el-button
+              size="small"
+              type="danger"
+              :icon="Delete"
+              :loading="deletingId === row.id"
+              :disabled="saving || deletingId === row.id"
+              @click="remove(row)"
+            >
+              删除
+            </el-button>
+          </div>
         </template>
       </el-table-column>
       <template #empty>

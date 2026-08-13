@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
@@ -57,6 +58,14 @@ public class MqttBroadcastService {
         return discoveryTracker.status(requestId);
     }
 
+    public Map<String, Object> configOptions() {
+        List<String> customerIds = jdbcTemplate.queryForList(
+            "select distinct btrim(customer_id) from dtu_controllers where archived = false and record_source = 'MQTT' and customer_id is not null and btrim(customer_id) <> '' order by btrim(customer_id)",
+            String.class
+        );
+        return Map.of("customerIds", customerIds);
+    }
+
     private String resolveDiscoverCustomer(String customerId, MqttRuntimeConfig mqttConfig) {
         String effectiveCustomerId = customerId == null ? "" : customerId.trim();
         if (effectiveCustomerId.isBlank()) {
@@ -80,6 +89,9 @@ public class MqttBroadcastService {
         String messageId = envelope.get("msg_id").asText();
         String customerId = body.path("customer_id").asText("").trim();
         int expectedCount = expectedDtuCount(customerId);
+        if (expectedCount == 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "租户ID必须来自已注册 DTU");
+        }
         jdbcTemplate.update(
             """
             insert into mqtt_broadcast_operations(message_id, operation_type, customer_id, config_version, payload, status, expected_count, expires_at)
@@ -142,7 +154,7 @@ public class MqttBroadcastService {
 
     private int expectedDtuCount(String customerId) {
         Integer count = jdbcTemplate.queryForObject(
-            "select count(*) from dtu_controllers where archived = false and (? = '' or customer_id = ?)",
+            "select count(*) from dtu_controllers where archived = false and record_source = 'MQTT' and (? = '' or btrim(customer_id) = ?)",
             Integer.class,
             customerId,
             customerId
@@ -160,7 +172,7 @@ public class MqttBroadcastService {
     }
 
     private void validateConfigPayload(ObjectNode payload) {
-        requireStringField(payload, "customer_id", true);
+        requireStringField(payload, "customer_id", false);
         MqttProtocolValidator.requireText(payload, "config_version");
         if (payload.hasNonNull("force_apply") && !payload.get("force_apply").isBoolean()) {
             throw new MqttProtocolException("Invalid MQTT config field: force_apply");

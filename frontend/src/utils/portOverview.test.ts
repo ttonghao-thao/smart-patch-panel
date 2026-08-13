@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import pageSource from '../pages/PortOverviewPage.vue?raw';
 import routerSource from '../router/index.ts?raw';
 import resourceConfigSource from '../pages/resourceConfigs/base.ts?raw';
-import { deviceTypeLabel, peerLabel, portStateMeta, verificationReasonText } from './portOverview';
+import { deviceTypeLabel, mappingSyncMeta, mappingVersionSuffix, peerLabel, portStateMeta, verificationReasonText } from './portOverview';
 
 describe('port overview', () => {
   it('maps device and aggregate states for the front-panel view', () => {
@@ -17,6 +17,39 @@ describe('port overview', () => {
     expect(peerLabel({})).toBe('—');
     expect(peerLabel({ plannedPeerDeviceId: 'SW-01', plannedPeerBusinessPortId: 8, plannedPeerPortName: 'GE8' }))
       .toBe('SW-01 / GE8（8）');
+  });
+
+  describe('mapping sync status display', () => {
+    it('shows 未配置 for never-configured ports instead of PENDING / 0', () => {
+      // 后端出厂默认：mappingSyncStatus='PENDING', mappingVersion=0, 其余全 null
+      const unconfigured = {
+        mappingSyncStatus: 'PENDING',
+        mappingVersion: 0,
+        pendingMappingVersion: null,
+        pendingExpectedJumperUid: null,
+        appliedMappingVersion: null,
+        expectedJumperUid: null
+      };
+      expect(mappingSyncMeta(unconfigured)).toMatchObject({ label: '未配置', type: 'info' });
+      expect(mappingVersionSuffix(unconfigured)).toBe('');
+      // 全 null/缺字段也应判为未配置
+      expect(mappingSyncMeta({})).toMatchObject({ label: '未配置', type: 'info' });
+      expect(mappingSyncMeta(null)).toMatchObject({ label: '未配置', type: 'info' });
+    });
+
+    it('maps real sync lifecycle states to business labels and versions', () => {
+      // 真实 PENDING：已有 pending 版本（区别于出厂默认的 0）
+      expect(mappingSyncMeta({ mappingSyncStatus: 'PENDING', pendingMappingVersion: 3 }))
+        .toMatchObject({ label: '待下发', type: 'warning' });
+      expect(mappingVersionSuffix({ mappingSyncStatus: 'PENDING', pendingMappingVersion: 3 })).toBe(' · v3');
+
+      expect(mappingSyncMeta({ mappingSyncStatus: 'PUBLISHED', mappingVersion: 2 }))
+        .toMatchObject({ label: '已发布待确认', type: 'primary' });
+      expect(mappingSyncMeta({ mappingSyncStatus: 'APPLIED', appliedMappingVersion: 5, mappingVersion: 5 }))
+        .toMatchObject({ label: '已确认', type: 'success' });
+      expect(mappingSyncMeta({ mappingSyncStatus: 'FAILED', mappingVersion: 4 }))
+        .toMatchObject({ label: '失败', type: 'danger' });
+    });
   });
 
   it('replaces generic CRUD with the read-only overview and controlled LED action', () => {

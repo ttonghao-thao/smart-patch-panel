@@ -67,9 +67,6 @@
 - `DELETE /api/cabinets/{id}`
 - `GET /api/cabinets/{id}/rack-view`
 - `PUT /api/devices/{id}/rack-position`
-- `GET /api/import-templates/{module}`
-- `GET /api/imports/{taskId}`
-- `GET /api/imports/{taskId}/failed-rows`
 - `POST /api/relations/{id}/sync-to-dtu`
 - `GET /api/relations/{id}/topology`
 - `GET /api/alarms?status=ACTIVE&limit=10`

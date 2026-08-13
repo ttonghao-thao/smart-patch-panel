@@ -14,6 +14,48 @@ export function portStateMeta(state: unknown) {
   return STATE_META[String(state || 'UNKNOWN').toUpperCase() as PortState] || STATE_META.UNKNOWN;
 }
 
+// 期望映射下发状态的展示语义。
+// 后端 DB 默认值 mapping_sync_status='PENDING'、mapping_version=0，且各 expected/applied 字段为 null；
+// 这些"出厂默认"在端口从未配置过期望映射时也如此，直接展示 "PENDING / 0" 会误导成"已有映射待下发"。
+// 此处优先识别"未配置"（全空/0），再按 mapping_sync_status 给出业务文案。
+export type MappingSyncStatus = 'PENDING' | 'PUBLISHED' | 'APPLIED' | 'FAILED';
+
+const MAPPING_SYNC_META: Record<MappingSyncStatus, { label: string; type: TagProps['type'] }> = {
+  PENDING: { label: '待下发', type: 'warning' },
+  PUBLISHED: { label: '已发布待确认', type: 'primary' },
+  APPLIED: { label: '已确认', type: 'success' },
+  FAILED: { label: '失败', type: 'danger' }
+};
+
+// 判断端口是否从未配置过期望映射（所有版本/期望字段都为空或 0）。
+function isMappingUnconfigured(port: Record<string, any>): boolean {
+  const hasVersion = (v: unknown) => v != null && v !== 0 && v !== '';
+  return (
+    !hasVersion(port.appliedMappingVersion) &&
+    !hasVersion(port.mappingVersion) &&
+    !hasVersion(port.pendingMappingVersion) &&
+    !port.pendingExpectedJumperUid &&
+    !port.expectedJumperUid
+  );
+}
+
+export function mappingSyncMeta(port: Record<string, any> | null | undefined) {
+  const p = port || {};
+  if (isMappingUnconfigured(p)) {
+    return { label: '未配置', type: 'info' as TagProps['type'] };
+  }
+  const status = String(p.mappingSyncStatus || '').toUpperCase() as MappingSyncStatus;
+  return MAPPING_SYNC_META[status] || { label: status || '未知', type: 'info' as TagProps['type'] };
+}
+
+// 版本后缀文案：未配置时不拼版本号；否则展示 " · v<pending|applied|mapping>"（取首个非零版本）。
+export function mappingVersionSuffix(port: Record<string, any> | null | undefined) {
+  const p = port || {};
+  if (isMappingUnconfigured(p)) return '';
+  const v = p.pendingMappingVersion ?? p.appliedMappingVersion ?? p.mappingVersion;
+  return v != null && v !== 0 && v !== '' ? ` · v${v}` : '';
+}
+
 const VERIFICATION_REASON: Record<string, string> = {
   AWAITING_EVIDENCE: '等待 RFID 与 SNMP 证据',
   DUAL_SIGNAL_ACTIVE: 'RFID 已连接且交换机端口 UP',

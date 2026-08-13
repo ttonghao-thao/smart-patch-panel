@@ -37,7 +37,7 @@
 - 系统配置页维护 Broker URI、MQTT 客户端 ID、用户、密码、根 Topic、选填的租户 ID 和启用状态，展示真实联通状态并提供“测试”；客户端 ID 唯一且不可编辑，密码不回传明文，编辑已有密码时显示固定掩码 `********` 且不修改会保留原值，空租户表示连接不绑定单一租户。
 - 后端启动时将 `APP_MQTT_*` 同步到默认数据库配置，门户编辑后重载运行连接；租户类型由数据库内部自动维护，不在门户展示。
 - 【系统】菜单固定展示系统配置、设备品牌、设备型号管理、控制接口测试、固件升级、用户管理、邮件通知和帮助文档；原设备端口管理路由统一跳转到设备型号管理，帮助文档只读展示完整 MQTT 协议与接口定义。
-- 后台侧栏固定为 4 个业务分组、20 个主入口；【运维闭环】下包含【SPP 运维】【服务中心】【报表中心】。SPP 运维保留交换机运维、真实 SNMP MAC 扫描、MAC 监控和 VCT；运维健康不再作为产品页面。链路工作台、独立空间可视化、巡检、智能分析、系统集成、核心闭环和高级台账已下线；机柜规划链路、18 列静态导入、楼栋底图定位、告警工单和报表继续保留，历史 URL 重定向正式入口。
+- 后台侧栏固定为 4 个业务分组、19 个主入口；【运维闭环】下包含【SPP 运维】【服务中心】【报表中心】。服务中心依次提供【指令管理】【告警管理】【工单管理】；指令管理只读查询真实 DTU/交换机操作，控制接口测试中的“测试指令记录”仍只用于协议联调。SPP 运维保留交换机运维、真实 SNMP MAC 扫描、MAC 监控和 VCT；运维健康不再作为产品页面。链路工作台、独立空间可视化、巡检、智能分析、系统集成、核心闭环、高级台账和遗留批量运维已下线；机柜规划链路、18 列静态导入、楼栋底图定位、告警工单和报表继续保留，历史 URL 重定向正式入口。
 - 【系统 > 控制接口测试】提供 7.10 下行控制指令的运维测试入口，支持除 `OTA_UPGRADE` 外的八种命令；DTU、配线架和端口全部读取真实数据库关系，后端再次校验归属并保留命令号与操作审计。
 - 【资源台账 > 机柜管理 > 规划链路】提供生产期望映射入口：管理员可把当前 RFID UID 同步为单端口期望值、清除期望映射，或按 DTU 全量同步；页面以 7.11 response 闭环显示 `PENDING/PUBLISHED/APPLIED/FAILED`。控制接口测试菜单继续保留，仅承担协议联调。
 
@@ -112,7 +112,7 @@
 
 ### 报表、工单、巡检与集成
 
-- 机柜管理提供唯一的静态链路模板、预校验和提交入口；批量运维继续提供其他模块的通用导入任务与失败明细。
+- 机柜管理提供唯一的静态链路模板、预校验和提交入口；信息点导入/导出由信息点管理承接，指令导出由控制接口测试承接。服务中心指令管理只提供查询与详情。遗留批量运维页面和通用导入入口已下线。
 - 报表中心支持筛选、表格、ECharts 图表、钻取明细和 XLSX 导出。
 - 告警中心支持确认、忽略、处理、恢复、关闭、导出和详情定位。
 - 告警转工单、手动工单、派发、处理、关闭和日志。
@@ -313,7 +313,9 @@ REST 接口：
 
 - `POST /api/mqtt/broadcast/discover`
 - `GET /api/mqtt/broadcast/discover/{requestId}`
+- `GET /api/mqtt/broadcast/config/options`
 - `POST /api/mqtt/broadcast/config`
+- `GET /api/mqtt/broadcast/config/{messageId}`
 
 主动发现请求体可携带已启用的 `customerId` 或 `customer_id`；MQTT 配置未绑定租户时可省略或传空字符串，平台会按 7.14 发送 `customer_id: ""` 以发现所有租户：
 
@@ -338,6 +340,8 @@ REST 接口：
 ```
 
 配置广播 payload 必须包含：
+
+系统配置页面的“租户ID”选项来自 DTU REGISTER 上报身份写入的未归档 MQTT DTU `customer_id`，必须选择已注册租户；空值或未注册租户会被拒绝。
 
 ```json
 {
@@ -493,10 +497,8 @@ mac-events, vct-tests
 - `GET /api/rack/static-links/import/template`
 - `POST /api/rack/static-links/import/validate`
 - `POST /api/rack/static-links/import/commit`
-- `GET /api/imports/templates/{module}`
-- `POST /api/imports/{module}`
-- `GET /api/imports/jobs/{id}/failures`
-- `GET /api/exports/{module}`
+- `GET /api/exports/info-points`
+- `GET /api/exports/commands`
 - `GET /api/reports/{type}`
 - `GET /api/reports/{type}/export`
 - `GET /api/reports/{type}/drilldown`

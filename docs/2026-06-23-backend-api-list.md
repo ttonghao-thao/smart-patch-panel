@@ -64,7 +64,8 @@
 - `POST /api/dtus/{id}/query-status`：下发 `QUERY_DTU_STATUS`。
 - `POST /api/dtus/{id}/query-jumpers`：下发 `QUERY_JUMPER_STATUS`。
 - `POST /api/mqtt/broadcast/discover`：广播发现 DTU。
-- `POST /api/mqtt/broadcast/config`：广播配置 DTU。
+- `GET /api/mqtt/broadcast/config/options`：读取已注册 DTU 的非空租户 ID选项。
+- `POST /api/mqtt/broadcast/config`、`GET /api/mqtt/broadcast/config/{messageId}`：按租户广播 DTU 配置并查询 7.11 response 汇总。
 - `POST /api/commands/{id}/run`、`POST /api/commands/{id}/cancel`：指令运行/取消。
 
 ## 交换机、配线架、MAC、VCT
@@ -97,10 +98,8 @@
 
 ## 导入导出、二维码、报表
 
-- `GET /api/imports/templates/{module}`：导入模板。
-- `POST /api/imports/{module}`：导入。
-- `GET /api/imports/jobs/{id}/failures`：导入失败明细。
-- `GET /api/exports/{module}`：导出。
+- `GET /api/exports/info-points`：信息点管理使用的 15 列 XLSX 导出。
+- `GET /api/exports/commands`：控制接口测试使用的指令 CSV 导出。
 - `GET /api/qrcodes/info-points/{id}.png`：信息点二维码。
 - `POST /api/qrcodes/batches/download`：二维码批量下载。
 - `GET /api/reports/{type}`、`GET /api/reports/{type}/export`、`GET /api/reports/{type}/drilldown`：报表查询、导出、钻取。

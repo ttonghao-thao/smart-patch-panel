@@ -6,11 +6,15 @@
 
 ## 索引
 
+- [2026-08-14 修复交换机 SNMP 团体字回显与 SPP 标题](2026-08-14-device-snmp-community-and-spp-title.md)
+- [2026-08-14 服务中心指令查询与测试指令边界](2026-08-14-service-command-query-center.md)
+- [2026-08-13 7.15 DTU 批量配置广播页面对齐](2026-08-13-dtu-broadcast-config-tenant-scope.md)
 - [2026-08-13 生产映射同步入口](2026-08-13-formal-mapping-sync-entry.md)
 - [2026-08-13 端口管理 SSE 断线错误收尾修复](2026-08-13-port-overview-sse-disconnect-error.md)
 - [2026-08-13 MQTT P0 数据正确性与映射确认闭环](2026-08-13-mqtt-p0-data-correctness-and-mapping-delivery.md)
 - [2026-08-13 功能完成与优化清单](2026-08-13-feature-completion-and-optimization-checklist.md)
 - [2026-08-13 后台菜单清理与业务入口整合](2026-08-13-sidebar-menu-consolidation.md)
+- [2026-08-13 移除遗留批量运维入口](2026-08-13-remove-legacy-batch-operations.md)
 - [2026-08-12 设备型号与端口管理合并](2026-08-12-device-model-port-management-integration.md)
 - [2026-08-12 端口管理设备导航与实时更新](2026-08-12-port-overview-navigation-realtime.md)
 - [2026-08-12 端口管理初始化 SQL 修复](2026-08-12-port-overview-options-sql-fix.md)

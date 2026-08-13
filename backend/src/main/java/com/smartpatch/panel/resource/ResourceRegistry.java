@@ -11,12 +11,6 @@ public class ResourceRegistry {
     private final Map<String, CrudResource> resources = new LinkedHashMap<>();
 
     public ResourceRegistry() {
-        registerOperations("import-jobs", "import_jobs",
-            List.of("module", "file_name", "status", "total_count", "success_count", "failure_count", "operator_name", "remark"),
-            List.of("module", "file_name", "status"));
-        registerOperations("import-failures", "import_failures",
-            List.of("job_id", "row_no", "source_payload", "error_message"),
-            List.of("source_payload", "error_message"));
         registerOperations("export-jobs", "export_jobs",
             List.of("module", "status", "file_name", "file_url", "parameters", "operator_name"),
             List.of("module", "status", "file_name"));

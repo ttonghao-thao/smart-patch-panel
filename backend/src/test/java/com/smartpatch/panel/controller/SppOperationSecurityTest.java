@@ -11,8 +11,8 @@ class SppOperationSecurityTest {
     @Test
     void scanSwitchMacAndVctWritesShareTheOperationRoleBoundary() throws Exception {
         assertWriteRole(ScanController.class.getMethod("create", ScanController.ScanRequest.class, Principal.class));
-        assertWriteRole(NmsSwitchPortalController.class.getMethod("discover", Long.class));
-        assertWriteRole(NmsSwitchPortalController.class.getMethod("poll", Long.class));
+        assertWriteRole(NmsSwitchPortalController.class.getMethod("discover", Long.class, Principal.class));
+        assertWriteRole(NmsSwitchPortalController.class.getMethod("poll", Long.class, Principal.class));
         assertWriteRole(NmsSwitchPortalController.class.getMethod("vctTest", Long.class, Principal.class));
         assertWriteRole(NmsVctController.class.getMethod("manualTest", Long.class, Principal.class));
         assertWriteRole(NmsMacMonitorController.class.getMethod("analyze", Principal.class));

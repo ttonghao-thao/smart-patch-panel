@@ -1,9 +1,6 @@
 package com.smartpatch.panel.controller;
 
 import com.smartpatch.panel.mqtt.MqttBroadcastService;
-import com.smartpatch.panel.service.NmsCommandDispatchService;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -20,8 +17,6 @@ import org.springframework.web.bind.annotation.RestController;
 public class MqttBroadcastController {
 
     private final MqttBroadcastService broadcastService;
-    private final NmsCommandDispatchService commandDispatchService;
-    private final ObjectMapper objectMapper;
 
     @PostMapping("/discover")
     @PreAuthorize("hasAnyRole('ADMIN','OPERATOR')")
@@ -51,10 +46,9 @@ public class MqttBroadcastController {
         return broadcastService.configStatus(messageId);
     }
 
-    @PostMapping("/config/dtus/{dtuId}")
+    @GetMapping("/config/options")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
-    public Map<String, Object> validateConfigOnDtu(@PathVariable Long dtuId, @RequestBody Map<String, Object> payload) {
-        ObjectNode params = objectMapper.valueToTree(payload == null ? Map.of() : payload);
-        return commandDispatchService.dispatchDtuCommand(dtuId, "APPLY_DTU_CONFIG", "dtu", params, "operator");
+    public Map<String, Object> configOptions() {
+        return broadcastService.configOptions();
     }
 }

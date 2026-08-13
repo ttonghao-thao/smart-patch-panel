@@ -2,6 +2,7 @@ package com.smartpatch.panel.controller;
 
 import com.smartpatch.panel.service.NmsSnmpPollingService;
 import com.smartpatch.panel.service.NmsVctService;
+import com.smartpatch.panel.nms.NmsOperationAuditService;
 import java.security.Principal;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
@@ -22,6 +23,7 @@ public class NmsSwitchPortalController {
     private final JdbcTemplate jdbcTemplate;
     private final NmsSnmpPollingService snmpPollingService;
     private final NmsVctService vctService;
+    private final NmsOperationAuditService operationAuditService;
 
     @GetMapping("/api/switches")
     public Map<String, Object> switches(
@@ -59,14 +61,14 @@ public class NmsSwitchPortalController {
 
     @PostMapping("/api/switches/{id}/discover")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')")
-    public Map<String, Object> discover(@PathVariable Long id) {
-        return snmpPollingService.pollSwitch(id);
+    public Map<String, Object> discover(@PathVariable Long id, Principal principal) {
+        return pollAndAudit(id, "SWITCH_SNMP_DISCOVER", "交换机发现", principal);
     }
 
     @PostMapping("/api/switches/{id}/poll")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')")
-    public Map<String, Object> poll(@PathVariable Long id) {
-        return snmpPollingService.pollSwitch(id);
+    public Map<String, Object> poll(@PathVariable Long id, Principal principal) {
+        return pollAndAudit(id, "SWITCH_SNMP_POLL", "交换机 SNMP 采集", principal);
     }
 
     @GetMapping("/api/switches/{id}/ports")
@@ -126,6 +128,19 @@ public class NmsSwitchPortalController {
             args[i] = like;
         }
         return args;
+    }
+
+    private Map<String, Object> pollAndAudit(Long id, String action, String actionName, Principal principal) {
+        String operator = principal == null ? "system" : principal.getName();
+        try {
+            Map<String, Object> result = snmpPollingService.pollSwitch(id);
+            operationAuditService.log(operator, action, "SWITCH", id, result, "SUCCESS", actionName + "完成");
+            return result;
+        } catch (RuntimeException error) {
+            String message = error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage();
+            operationAuditService.log(operator, action, "SWITCH", id, Map.of("switchId", id), "FAILED", message);
+            throw error;
+        }
     }
 
     private Object[] appendLimit(Object[] args, int size, int offset) {

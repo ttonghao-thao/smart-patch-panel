@@ -65,6 +65,10 @@
 - [ ] 广播发布成功展示真实 `msgId`，等待覆盖 DTU 最多 3 秒随机延迟的 5 秒平台窗口后自动刷新 DTU 列表和当前监控数据。
 - [ ] 发现请求状态接口按 requestId 返回响应数量、设备列表和 5 秒超时状态；页面不得把“已发布”提示为“DTU 已响应”。
 - [ ] 未启用 MQTT 配置时不发布广播并给出明确提示；已启用但未配置 `customer_id` 时允许发布全租户发现广播。
+- [ ] 【系统配置】7.15 区块标题为“7.15 DTU 批量配置广播（下行/上行）”，不显示单台验证 DTU、`APPLY_DTU_CONFIG` 按钮或广播结果说明文案；广播表单直接提交 `CONFIG`，保留 `config_version`、`force_apply` 和六项 `items`。
+- [ ] “租户ID”是必选下拉，选项来自 DTU REGISTER 写入的未归档 `dtu_controllers`（`record_source = MQTT`）中的非空去重 `customer_id`；无选项时不能提交，手工篡改为空或未注册租户由后端拒绝。
+- [ ] 发布成功后写入 `mqtt_broadcast_operations`，页面按消息 ID 查询每台 DTU 的 7.11 `BROADCAST_CONFIG` response、成功/失败、错误信息和超时状态；不把发布结果冒充设备已应用。
+- [ ] MQTT 客户端配置表的“测试”“编辑”“删除”在同一操作行显示，操作列宽度足够，不发生换行。
 - [ ] DTU监控大屏不出现新增、编辑、删除、DTU名称和数据来源；选择框只显示 `dtu_id`，刷新与发现保持可用。
 - [ ] `POST/PUT/DELETE /api/dtus` 均拒绝台账写入；从未 REGISTER 的历史自定义 DTU 归档且不出现在监控列表。
 - [ ] REGISTER 为 DTU及其 panels 创建 `PENDING_MODEL` 设备资产，缺少型号不阻断上报；设备管理只能分配同类型型号。
@@ -81,6 +85,7 @@
 - [ ] 【设备管理】默认“设备关系”视图按真实 `dtu_controllers → dtu_panels → devices` 展示 DTU 与配线架，配线架按 MQTT `position` 排序，显示 `address`、活动/非活动、在线状态和所属 DTU；交换机不混入 DTU 树。
 - [ ] 切换“机柜位置”视图后，设备按楼栋、楼层、配线间、机柜分组并按 U 位排序；未上架设备单独显示，机柜跳转进入既有机柜工作台。
 - [ ] MQTT DTU/配线架仍不能手工新增或删除，设备ID、类型和租户只读；仅交换机可新增/删除，所有写按钮只对 `SUPER_ADMIN/ADMIN` 可见且后端拒绝越权请求。
+- [ ] 新增或编辑交换机填写 SNMP 版本和团体字（如 `public`）后保存并刷新设备管理；再次打开编辑弹窗仍显示原团体字，`devices.snmp_community` 与 `nms_switches.snmp_community` 保持一致。
 - [ ] 在 DTU 行设置配线架型号时，只能选择 `ELECTRONIC_PATCH_PANEL` 型号，所有活动子配线架的型号、U 高度、端口和 NMS 镜像在一个事务中更新；任一失败不保留部分更新。
 - [ ] 设置后下一次 REGISTER、配线架状态或跳线汇总新增的该 DTU 配线架自动继承组级型号；无组级策略的设备保持 `PENDING_MODEL`，不阻断 MQTT 上报。
 - [ ] 配线架单台编辑不能修改型号；已有不一致历史数据显式显示“型号不一致”，不能静默选择其中一个型号。

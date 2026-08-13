@@ -6,8 +6,6 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.smartpatch.panel.mqtt.MqttBroadcastService;
-import com.smartpatch.panel.service.NmsCommandDispatchService;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import java.lang.reflect.Method;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -16,11 +14,7 @@ import org.springframework.security.access.prepost.PreAuthorize;
 class MqttBroadcastControllerTest {
 
     private final MqttBroadcastService broadcastService = mock(MqttBroadcastService.class);
-    private final MqttBroadcastController controller = new MqttBroadcastController(
-        broadcastService,
-        mock(NmsCommandDispatchService.class),
-        new ObjectMapper()
-    );
+    private final MqttBroadcastController controller = new MqttBroadcastController(broadcastService);
 
     @Test
     void returnsPersistedDiscoveryOutcome() {
@@ -44,5 +38,13 @@ class MqttBroadcastControllerTest {
 
         assertThat(permission).isNotNull();
         assertThat(permission.value()).contains("ADMIN", "OPERATOR");
+    }
+
+    @Test
+    void configOptionsDelegatesToBroadcastService() {
+        when(broadcastService.configOptions()).thenReturn(Map.of("customerIds", java.util.List.of("TENANT_A")));
+
+        assertThat(controller.configOptions()).containsEntry("customerIds", java.util.List.of("TENANT_A"));
+        verify(broadcastService).configOptions();
     }
 }

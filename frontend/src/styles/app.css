@@ -350,6 +350,18 @@ body {
   justify-content: flex-end;
 }
 
+.crud-operation-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 8px;
+  white-space: nowrap;
+}
+
+.crud-operation-actions .el-button + .el-button {
+  margin-left: 0;
+}
+
 .cell-text {
   display: block;
   overflow: hidden;

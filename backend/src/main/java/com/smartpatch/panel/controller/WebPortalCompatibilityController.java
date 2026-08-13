@@ -1,7 +1,6 @@
 package com.smartpatch.panel.controller;
 
 import com.smartpatch.panel.model.dto.StoredFile;
-import com.smartpatch.panel.phase2.CsvResponse;
 import com.smartpatch.panel.rack.RackVisualizationService;
 import com.smartpatch.panel.service.StorageService;
 import java.io.IOException;
@@ -257,21 +256,6 @@ public class WebPortalCompatibilityController {
             id
         );
         return jdbcTemplate.queryForMap("select * from devices where id = ?", id);
-    }
-
-    @GetMapping("/api/import-templates/{module}")
-    public ResponseEntity<byte[]> importTemplate(@PathVariable String module) {
-        return CsvResponse.download(module + "-template.csv", "code,name,remark\n");
-    }
-
-    @GetMapping("/api/imports/{taskId}")
-    public Map<String, Object> importTask(@PathVariable Long taskId) {
-        return jdbcTemplate.queryForMap("select * from import_jobs where id = ?", taskId);
-    }
-
-    @GetMapping("/api/imports/{taskId}/failed-rows")
-    public Map<String, Object> importFailedRows(@PathVariable Long taskId) {
-        return page(jdbcTemplate.queryForList("select * from import_failures where job_id = ? order by row_no", taskId));
     }
 
     private Map<String, Object> page(List<Map<String, Object>> records) {
