@@ -105,12 +105,11 @@
 - `POST /api/qrcodes/batches/download`：二维码批量下载。
 - `GET /api/reports/{type}`、`GET /api/reports/{type}/export`、`GET /api/reports/{type}/drilldown`：报表查询、导出、钻取。
 
-## 分析、集成、运维健康
+## 分析与集成
 
 - `GET /api/analysis/overview`、`GET /api/analysis/info-point-trend`、`GET /api/analysis/port-usage-trend`、`GET /api/analysis/rack-u-usage-trend`、`GET /api/analysis/dtu-offline`、`GET /api/analysis/alert-top`、`GET /api/analysis/department-resources`、`GET /api/analysis/capacity-suggestions`：智能分析。
 - `POST /api/analysis/rebuild-snapshots`：重建分析快照。
 - `POST /api/webhooks/{id}/test`：Webhook 测试。
-- `GET /api/nms-health/overview`、`GET /api/nms-health/components`、`GET /api/nms-health/scheduler-runs`：运维健康。
 - `GET /api/nms-audit/logs`：操作审计。
 - `GET /api/search`、`GET /api/search/global`：全局搜索。
 

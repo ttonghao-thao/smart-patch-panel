@@ -15,7 +15,6 @@ import HelpDocumentPage from '../pages/HelpDocumentPage.vue';
 import LoginPage from '../pages/LoginPage.vue';
 import MobileInfoPointPage from '../pages/MobileInfoPointPage.vue';
 import NmsMacMonitorPage from '../pages/NmsMacMonitorPage.vue';
-import NmsHealthPage from '../pages/NmsHealthPage.vue';
 import NmsSwitchOpsPage from '../pages/NmsSwitchOpsPage.vue';
 import NmsVctPage from '../pages/NmsVctPage.vue';
 import OperationsScreenPage from '../pages/OperationsScreenPage.vue';
@@ -56,7 +55,7 @@ const router = createRouter({
         { path: 'maps', redirect: '/building-workbench' },
         { path: 'alarms', redirect: '/phase2/alerts' },
         { path: 'search', redirect: '/phase2/search' },
-        { path: 'nms/health', component: NmsHealthPage, meta: { title: '运维健康' } },
+        { path: 'nms/health', redirect: '/nms/switch-ops' },
         { path: 'nms/core', redirect: '/nms/switch-ops' },
         { path: 'nms/customers', redirect: '/nms/switch-ops' },
         { path: 'nms/switch-ops', component: NmsSwitchOpsPage, meta: { title: '交换机运维' } },

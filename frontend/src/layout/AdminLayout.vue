@@ -66,36 +66,25 @@ const menuGroups: Array<{ title: string; items: MenuItem[] }> = [
     ]
   },
   {
-    title: 'SPP 运维',
+    title: '运维闭环',
     items: [
       {
         path: '/nms/switch-ops',
         label: 'SPP 运维',
         icon: Monitor,
         activePaths: [
-          '/nms/health',
           '/nms/switch-ops',
           '/nms/mac-monitor',
           '/nms/vct',
           '/phase2/snmp-scan'
         ]
-      }
-    ]
-  },
-  {
-    title: '服务闭环',
-    items: [
+      },
       {
         path: '/phase2/alerts',
         label: '服务中心',
         icon: Bell,
         activePaths: ['/alarms', '/phase3/work-orders']
-      }
-    ]
-  },
-  {
-    title: '报表',
-    items: [
+      },
       {
         path: '/phase2/reports',
         label: '报表中心',
@@ -132,7 +121,6 @@ const menuGroups: Array<{ title: string; items: MenuItem[] }> = [
 const moduleNavigations: ModuleNavigation[] = [
   {
     paths: [
-      '/nms/health',
       '/nms/switch-ops',
       '/nms/mac-monitor',
       '/nms/vct',
@@ -142,8 +130,7 @@ const moduleNavigations: ModuleNavigation[] = [
       { path: '/nms/switch-ops', label: '交换机运维' },
       { path: '/phase2/snmp-scan', label: 'SNMP MAC 扫描' },
       { path: '/nms/mac-monitor', label: 'MAC 监控' },
-      { path: '/nms/vct', label: 'VCT 检测' },
-      { path: '/nms/health', label: '运维健康' }
+      { path: '/nms/vct', label: 'VCT 检测' }
     ]
   },
   {

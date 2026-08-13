@@ -20,7 +20,6 @@ const pagesWithoutPageHeading = [
   'FirmwareUpgradePage.vue',
   'GlobalSearchPage.vue',
   'InfoPointManagePage.vue',
-  'NmsHealthPage.vue',
   'NmsMacMonitorPage.vue',
   'NmsSwitchOpsPage.vue',
   'NmsVctPage.vue',
@@ -80,13 +79,15 @@ describe('second-level page layout', () => {
       adminLayoutSource.indexOf('const menuGroups'),
       adminLayoutSource.indexOf('const moduleNavigations')
     );
-    expect(primaryMenu.match(/title: '/g)).toHaveLength(6);
+    expect(primaryMenu.match(/title: '/g)).toHaveLength(4);
     expect(primaryMenu.match(/icon: /g)).toHaveLength(20);
-    expect(primaryMenu).toContain("title: 'SPP 运维'");
+    expect(primaryMenu).toContain("title: '运维闭环'");
     expect(primaryMenu).not.toContain("label: '链路工作台'");
     expect(primaryMenu).not.toContain("label: '空间可视化'");
     expect(primaryMenu).toContain("label: '服务中心'");
     expect(primaryMenu).toContain("label: '报表中心'");
+    expect(primaryMenu.indexOf("label: 'SPP 运维'")).toBeGreaterThan(primaryMenu.indexOf("title: '运维闭环'"));
+    expect(primaryMenu).not.toContain("label: '运维健康'");
     expect(primaryMenu).not.toContain("title: '自动化'");
     expect(adminLayoutSource).toContain('const activeMenuPath = computed');
     expect(adminLayoutSource).toContain(':default-active="activeMenuPath"');
