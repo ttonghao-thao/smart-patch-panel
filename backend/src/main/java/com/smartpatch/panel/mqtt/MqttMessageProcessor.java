@@ -304,6 +304,7 @@ public class MqttMessageProcessor {
         recordPanelFact(topic, envelope, dtuId, panelId, intValue(payload, "port_id"), "EVENT",
             requiredText(payload, "event_type"), null, null, nullableJumperUid(payload, "jumper_uid"),
             nullableJumperUid(payload, "previous_jumper_uid"), nullableText(payload, "event_id"), null, payload);
+        detectSuspectedMove(topic, envelope, dtuId, panelId, payload);
         upsertPortState(
             dtuId,
             panelId,
@@ -845,6 +846,40 @@ public class MqttMessageProcessor {
         for (Map<String, Object> fact : facts) {
             jdbcTemplate.update("insert into nms_alert_rule_hit_facts(rule_hit_id, fact_id) values (?, ?) on conflict do nothing",
                 hitId, ((Number) fact.get("id")).longValue());
+        }
+    }
+
+    private void detectSuspectedMove(MqttTopic topic, MqttEnvelope envelope, Long dtuId, String panelId, JsonNode payload) {
+        String eventType = requiredText(payload, "event_type");
+        String uid = nullableJumperUid(payload, "jumper_uid");
+        Integer portNo = intValue(payload, "port_id");
+        if (!("CONNECT".equals(eventType) || "MOVE".equals(eventType)) || uid == null || envelope.timestamp() == null) return;
+        List<Map<String, Object>> peers = jdbcTemplate.queryForList(
+            """
+            select port_no, event_type, previous_jumper_uid, actual_jumper_uid
+            from nms_patch_panel_event_facts
+            where customer_id = ? and dtu_id = ? and panel_id = ? and abs(port_no - ?) = 1
+              and fact_type = 'EVENT' and event_type in ('DISCONNECT', 'MOVE')
+              and payload_timestamp between ? and ?
+              and (? = actual_jumper_uid or ? = previous_jumper_uid)
+            order by payload_timestamp desc, id desc limit 1
+            """,
+            topic.customerId(), dtuId, panelId, portNo, envelope.timestamp() - 120_000L, envelope.timestamp(), uid, uid
+        );
+        if (peers.isEmpty()) return;
+        List<Map<String, Object>> source = jdbcTemplate.queryForList(
+            "select id from nms_patch_panel_ports where dtu_id = ? and panel_id = ? and port_no = ?", dtuId, panelId, portNo);
+        if (source.isEmpty()) return;
+        int peerPortNo = ((Number) peers.get(0).get("port_no")).intValue();
+        Long sourceId = ((Number) source.get(0).get("id")).longValue();
+        Map<String, Object> evidence = Map.of("uid", uid, "from_port", peerPortNo, "to_port", portNo,
+            "window_ms", 120_000L, "mqtt_msg_id", envelope.msgId());
+        Map<String, Object> alert = alertService.createAlert("SUSPECTED_MOVE", "warning", "PATCH_PANEL_PORT", sourceId,
+            "疑似跳线移动", "同一跳线 UID 在相邻端口短时间内发生移动", topic.customerId() + ":" + envelope.dtuId()
+                + ":" + panelId + ":" + uid + ":" + Math.min(peerPortNo, portNo), evidence);
+        if (alert != null && alert.get("id") instanceof Number alertId) {
+            jdbcTemplate.update("insert into nms_alert_rule_hits(alert_id, rule_code, reason, evidence_json) values (?, 'SUSPECTED_MOVE', ?, ?::jsonb)",
+                alertId.longValue(), "同一 UID 在相邻端口的真实 EVENT 中出现", objectMapper.valueToTree(evidence).toString());
         }
     }
 

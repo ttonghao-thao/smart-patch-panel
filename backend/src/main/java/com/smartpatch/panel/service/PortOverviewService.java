@@ -198,6 +198,7 @@ public class PortOverviewService {
         Map<String, Object> result = new LinkedHashMap<>(port);
         result.put("events", events(port));
         result.put("alarms", alarms(port));
+        result.put("timeline", timeline(port));
         result.put("ledCommands", ledCommands(port));
         return result;
     }
@@ -251,6 +252,25 @@ public class PortOverviewService {
 
     public Map<String, Object> commandStatus(Long commandId) {
         return controlInterfaceTestService.commandStatus(commandId);
+    }
+
+    private List<Map<String, Object>> timeline(Map<String, Object> port) {
+        Object dtuId = port.get("dtuId");
+        Object panelId = port.get("panelId");
+        Object businessPortId = port.get("businessPortId");
+        if (!(dtuId instanceof Number) || panelId == null || !(businessPortId instanceof Number)) return List.of();
+        return jdbcTemplate.queryForList(
+            """
+            select fact_type as "source", coalesce(event_type, alarm_type, 'STATUS') as "eventType",
+                   severity, expected_jumper_uid as "expectedJumperUid", actual_jumper_uid as "actualJumperUid",
+                   previous_jumper_uid as "previousJumperUid", to_timestamp(payload_timestamp / 1000.0) as "eventAt"
+            from nms_patch_panel_event_facts
+            where dtu_id = ? and panel_id = ? and port_no = ?
+            order by payload_timestamp desc nulls last, id desc
+            limit 100
+            """,
+            ((Number) dtuId).longValue(), String.valueOf(panelId), ((Number) businessPortId).intValue()
+        );
     }
 
     private List<Map<String, Object>> queryPorts(OverviewFilter filter, Long deviceId) {
