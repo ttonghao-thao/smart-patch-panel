@@ -2,6 +2,8 @@
 
 ## Done
 
+- 2026-08-14: 新增配线架 MQTT 不可变事件事实、EVENT/ALARM 关联证据、告警时间线与告警转工单幂等约束；告警中心可展示真实平台时间线并从详情转工单。未新增任何 Mock Controller、页面或固定成功结果。自动化构建结果和真实 PostgreSQL/MQTT/DTU/邮件验收以本次交付说明为准。
+
 - 2026-08-14: 完成【SPP 运维 > VCT 检测】CLI/SSH 真实执行：删除固定 `28.5m`/四线对正常模拟值，新增 Huawei VRP、H3C Comware、Cisco IOS 受控适配器、SSHJ 交互执行、AES-256-GCM 密码加密、SHA-256 主机指纹固定校验、连接测试、同交换机串行异步任务和中断恢复；页面改为真实交换机/电口选择、影响确认、任务轮询、四线对/长度/故障距离/原始回显。新增最终 Schema V10 和 ADR-025。后端全量 347 项、前端全量 117 项、`vue-tsc --noEmit`、生产构建及 `git diff --check` 通过；本机无 Docker，未执行 Compose 配置，真实 PostgreSQL/Flyway、目标交换机 SSH/固件/权限、浏览器视觉和现场维护窗口验收待执行。
 
 - 2026-08-14: 完成【SPP 运维 > MAC 监控】真实基线与事件闭环：分析改用当前规划链路 `planned_port_links` 和信息点登记 MAC，记录 `MAC_NEW/MAC_CHANGE/MAC_MOVED/MAC_DRIFT/MAC_FLAPPING/MAC_OVER_LIMIT/MAC_LOST`，按交换机在线及采集新鲜度抑制丢失误报，增加自动恢复和操作员关闭；看板补充采集/分析时间、交换机覆盖和基线端口指标，时间线支持 MAC/类型/状态筛选。SNMP 扫描成功后自动触发分析；本次不修改 VCT 方案。后端定向测试、前端测试和类型检查通过；真实数据库、交换机 FDB 老化/聚合口和浏览器部署验收待执行。

@@ -11,6 +11,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.transaction.annotation.Transactional;
 
 @RestController
 @RequiredArgsConstructor
@@ -19,7 +20,12 @@ public class WorkOrderActionController {
     private final JdbcTemplate jdbcTemplate;
 
     @PostMapping("/api/alerts/{id}/to-work-order")
+    @Transactional
     public Map<String, Object> alertToWorkOrder(@PathVariable Long id, @RequestParam(defaultValue = "admin") String operator) {
+        var existing = jdbcTemplate.queryForList("select * from work_orders where alert_id = ? order by id desc limit 1", id);
+        if (!existing.isEmpty()) {
+            return existing.get(0);
+        }
         Map<String, Object> alert = jdbcTemplate.queryForMap("select * from alerts where id = ?", id);
         Map<String, Object> order = createWorkOrder(
             String.valueOf(alert.get("title")),

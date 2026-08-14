@@ -37,7 +37,7 @@ public class NmsAlertLifecycleService {
             : mergeKey;
         List<Map<String, Object>> active = jdbcTemplate.queryForList(
             """
-            select id from alerts
+            select id, severity, occurrence_count from alerts
             where merge_key = ?
               and lifecycle_status in ('ACTIVE', 'ACKED', 'PROCESSING')
             order by id desc
@@ -51,7 +51,17 @@ public class NmsAlertLifecycleService {
             notificationService.notifyActiveUsers("ALERT_CREATED", title, content);
         } else {
             alert = merge(active.get(0).get("id"), severity, title, content, payload);
+            if ("warning".equalsIgnoreCase(String.valueOf(active.get(0).get("severity")))
+                && "critical".equalsIgnoreCase(severity)) {
+                Long alertId = ((Number) active.get(0).get("id")).longValue();
+                jdbcTemplate.update("insert into alert_events(alert_id, event_type, operator_name, message) values (?, 'ESCALATED', 'system', ?)",
+                    alertId, "平台规则将告警从 WARNING 升级为 CRITICAL");
+                jdbcTemplate.update("insert into nms_alert_rule_hits(alert_id, rule_code, severity_before, severity_after, reason) values (?, 'REPEATED_EXCEPTION_ESCALATION', 'warning', 'critical', ?)",
+                    alertId, "同一活跃告警满足连续异常升级条件");
+                notificationService.notifyActiveUsers("ALERT_ESCALATED", title, content);
+            }
         }
+        timeline(((Number) alert.get("id")).longValue(), "ALERT_" + (active.isEmpty() ? "CREATED" : "MERGED"), title, payload);
         broadcast(Map.of("type", "alert", "title", title, "alert", alert));
         return alert;
     }
@@ -87,6 +97,10 @@ public class NmsAlertLifecycleService {
             operator,
             message
         );
+        timeline(id, "ALERT_" + transition.actionCode(), message, Map.of("operator", operator));
+        if ("RECOVER".equals(transition.actionCode()) && "system".equals(operator)) {
+            notificationService.notifyActiveUsers("ALERT_RECOVERED", "告警已自动恢复", message);
+        }
         jdbcTemplate.update(
             "insert into alert_events(alert_id, event_type, operator_name, message) values (?, ?, ?, ?)",
             id,
@@ -110,6 +124,18 @@ public class NmsAlertLifecycleService {
             from nms_alarm_actions
             where alert_id = ?
             order by created_at desc
+            """,
+            id
+        );
+    }
+
+    public List<Map<String, Object>> timeline(Long id) {
+        return jdbcTemplate.queryForList(
+            """
+            select event_type, event_at, summary, payload_json
+            from nms_timeline_entries
+            where entity_type = 'ALERT' and entity_id = ?
+            order by event_at asc, id asc
             """,
             id
         );
@@ -183,6 +209,16 @@ public class NmsAlertLifecycleService {
         } catch (JsonProcessingException e) {
             return "{}";
         }
+    }
+
+    private void timeline(Long alertId, String eventType, String summary, Object payload) {
+        jdbcTemplate.update(
+            """
+            insert into nms_timeline_entries(entity_type, entity_id, source_type, source_id, event_type, summary, payload_json)
+            values ('ALERT', ?, 'ALERT_EVENT', null, ?, ?, ?::jsonb)
+            """,
+            alertId, eventType, summary, toJson(payload)
+        );
     }
 
     private record AlertTransition(

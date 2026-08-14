@@ -7,6 +7,7 @@ import http, { downloadBlob, listResource } from '../api/http';
 const alerts = ref<Record<string, any>[]>([]);
 const selectedAlert = ref<Record<string, any>>();
 const alertActions = ref<Record<string, any>[]>([]);
+const alertTimeline = ref<Record<string, any>[]>([]);
 const detailVisible = ref(false);
 const loading = ref(false);
 let socket: WebSocket | undefined;
@@ -46,13 +47,21 @@ async function lifecycle(id: number, action: 'ack' | 'process' | 'recover' | 'ig
 }
 
 async function openDetail(id: number) {
-  const [detailResponse, actionsResponse] = await Promise.all([
+  const [detailResponse, actionsResponse, timelineResponse] = await Promise.all([
     http.get(`/alerts/${id}/detail`),
-    http.get(`/alerts/${id}/actions`)
+    http.get(`/alerts/${id}/actions`),
+    http.get(`/alerts/${id}/timeline`)
   ]);
   selectedAlert.value = detailResponse.data;
   alertActions.value = actionsResponse.data.records;
+  alertTimeline.value = timelineResponse.data.records;
   detailVisible.value = true;
+}
+
+async function createWorkOrder(id: number) {
+  const { data } = await http.post(`/alerts/${id}/to-work-order`);
+  ElMessage.success(`工单已关联：${data.order_no}`);
+  await openDetail(id);
 }
 
 function lifecycleTag(row: Record<string, any>) {
@@ -113,6 +122,7 @@ onUnmounted(() => socket?.close());
       <el-table-column label="操作" width="360">
         <template #default="{ row }">
           <el-button size="small" @click="openDetail(row.id)">详情</el-button>
+          <el-button size="small" type="primary" @click="createWorkOrder(row.id)">转工单</el-button>
           <el-button size="small" @click="lifecycle(row.id, 'ack')">确认</el-button>
           <el-button size="small" type="warning" @click="lifecycle(row.id, 'process')">处理</el-button>
           <el-button size="small" type="success" @click="lifecycle(row.id, 'recover')">恢复</el-button>
@@ -144,6 +154,14 @@ onUnmounted(() => socket?.close());
           </el-timeline-item>
         </el-timeline>
         <el-empty v-if="!alertActions.length" description="暂无处理记录" />
+        <h3 class="drawer-subtitle">事件与证据时间线</h3>
+        <el-timeline>
+          <el-timeline-item v-for="item in alertTimeline" :key="`${item.event_type}-${item.event_at}-${item.id}`" :timestamp="item.event_at">
+            <strong>{{ item.event_type }}</strong>
+            <p>{{ item.summary }}</p>
+          </el-timeline-item>
+        </el-timeline>
+        <el-empty v-if="!alertTimeline.length" description="暂无平台时间线记录" />
       </template>
     </el-drawer>
   </section>

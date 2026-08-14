@@ -301,6 +301,9 @@ public class MqttMessageProcessor {
     private void handlePanelEvent(MqttTopic topic, MqttEnvelope envelope, Long dtuId) {
         JsonNode payload = envelope.payload();
         String panelId = panelId(topic, payload);
+        recordPanelFact(topic, envelope, dtuId, panelId, intValue(payload, "port_id"), "EVENT",
+            requiredText(payload, "event_type"), null, null, nullableJumperUid(payload, "jumper_uid"),
+            nullableJumperUid(payload, "previous_jumper_uid"), nullableText(payload, "event_id"), null, payload);
         upsertPortState(
             dtuId,
             panelId,
@@ -348,6 +351,8 @@ public class MqttMessageProcessor {
         String expectedJumperUid = nullableJumperUid(payload, "expected_jumper_uid");
         String actualJumperUid = nullableJumperUid(payload, "actual_jumper_uid");
         String alarmType = requiredText(payload, "alarm_type");
+        recordPanelFact(topic, envelope, dtuId, panelId, portId, "ALARM", null, alarmType,
+            expectedJumperUid, actualJumperUid, null, null, nullableText(payload, "severity"), payload);
         boolean matchesAppliedMapping = hasAppliedMapping(dtuId, panelId, portId, expectedJumperUid);
         if (matchesAppliedMapping) {
             upsertAlarmPortState(dtuId, panelId, portId, actualJumperUid, alarmType, envelope.timestamp());
@@ -380,7 +385,7 @@ public class MqttMessageProcessor {
         evidence.put("severity", severity);
         evidence.put("payload_timestamp", envelope.timestamp());
         if (matchesAppliedMapping) {
-            alertService.createAlert(
+            Map<String, Object> alert = alertService.createAlert(
                 alarmType,
                 severity == null ? "warning" : severity.toLowerCase(),
                 "PATCH_PANEL_PORT",
@@ -390,6 +395,7 @@ public class MqttMessageProcessor {
                 topic.customerId() + ":" + envelope.dtuId() + ":" + panelId + ":" + portId + ":" + alarmType,
                 evidence
             );
+            recordEventAlarmCorrelation(alert, topic, dtuId, panelId, portId, envelope.timestamp());
         }
         plannedLinkVerificationService.verifyForPanelPort(dtuId, panelId, portId, "MQTT_ALARM");
         applicationEventPublisher.publishEvent(PortOverviewChanged.panel(
@@ -418,6 +424,8 @@ public class MqttMessageProcessor {
                 changedPortIds.add(portId);
                 String status = requiredText(port, "status");
                 String jumperUid = nullableJumperUid(port, "jumper_uid");
+                recordPanelFact(topic, envelope, dtuId, panelId, portId, "STATUS", status, null,
+                    null, jumperUid, null, null, null, port);
                 upsertPortState(dtuId, panelId, portId, status, jumperUid, null, null, envelope.timestamp());
                 upsertNmsPhysicalPortState(
                     topic.customerId(),
@@ -461,6 +469,8 @@ public class MqttMessageProcessor {
                     changedPortIds.add(portId);
                     String status = requiredText(port, "status");
                     String jumperUid = nullableJumperUid(port, "jumper_uid");
+                    recordPanelFact(topic, envelope, dtuId, panelId, portId, "STATUS", status, null,
+                        null, jumperUid, null, null, null, port);
                     upsertPortState(dtuId, panelId, portId, status, jumperUid, null, null, envelope.timestamp());
                     upsertNmsPhysicalPortState(topic.customerId(), dtuId, panelId, portId, jumperUid, status, "JUMPER_STATUS", null, envelope.timestamp());
                     recoverAlarmIfCompliant(topic.customerId(), dtuId, panelId, portId, jumperUid, envelope.timestamp());
@@ -762,6 +772,80 @@ public class MqttMessageProcessor {
             lastPollTime,
             lastPollTime
         );
+    }
+
+    /** Keeps raw protocol evidence queryable without using it to overwrite port state. */
+    private void recordPanelFact(
+        MqttTopic topic,
+        MqttEnvelope envelope,
+        Long dtuId,
+        String panelId,
+        Integer portNo,
+        String factType,
+        String eventType,
+        String alarmType,
+        String expectedUid,
+        String actualUid,
+        String previousUid,
+        String eventId,
+        String severity,
+        JsonNode evidence
+    ) {
+        jdbcTemplate.update(
+            """
+            insert into nms_patch_panel_event_facts(
+                customer_id, dtu_id, dtu_code, panel_id, port_no, mqtt_msg_id, event_id, fact_type,
+                event_type, alarm_type, severity, expected_jumper_uid, actual_jumper_uid,
+                previous_jumper_uid, payload_timestamp, evidence_json
+            ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb)
+            on conflict (mqtt_msg_id, panel_id, port_no, fact_type) do nothing
+            """,
+            topic.customerId(), dtuId, envelope.dtuId(), panelId, portNo, envelope.msgId(), eventId, factType,
+            eventType, alarmType, severity, expectedUid, actualUid, previousUid, envelope.timestamp(), evidence.toString()
+        );
+    }
+
+    /**
+     * Correlation is deliberately evidence-only: DTU facts remain immutable and
+     * a missing paired EVENT never changes the ALARM's business meaning.
+     */
+    private void recordEventAlarmCorrelation(
+        Map<String, Object> alert,
+        MqttTopic topic,
+        Long dtuId,
+        String panelId,
+        Integer portNo,
+        Long payloadTimestamp
+    ) {
+        if (alert == null || !(alert.get("id") instanceof Number alertId) || payloadTimestamp == null) return;
+        List<Map<String, Object>> facts = jdbcTemplate.queryForList(
+            """
+            select id, fact_type, mqtt_msg_id, payload_timestamp
+            from nms_patch_panel_event_facts
+            where customer_id = ? and dtu_id = ? and panel_id = ? and port_no = ?
+              and fact_type in ('EVENT', 'ALARM')
+              and payload_timestamp between ? and ?
+            order by payload_timestamp asc, id asc
+            """,
+            topic.customerId(), dtuId, panelId, portNo, payloadTimestamp - 120_000L, payloadTimestamp + 120_000L
+        );
+        boolean hasEvent = facts.stream().anyMatch(row -> "EVENT".equals(row.get("fact_type")));
+        boolean hasAlarm = facts.stream().anyMatch(row -> "ALARM".equals(row.get("fact_type")));
+        if (!hasEvent || !hasAlarm) return;
+        Long hitId = jdbcTemplate.queryForObject(
+            """
+            insert into nms_alert_rule_hits(alert_id, rule_code, window_started_at, window_ended_at, reason, evidence_json)
+            values (?, 'EVENT_ALARM_CORRELATION', to_timestamp(? / 1000.0), to_timestamp(? / 1000.0), ?, ?::jsonb)
+            returning id
+            """,
+            Long.class,
+            alertId.longValue(), payloadTimestamp - 120_000L, payloadTimestamp + 120_000L,
+            "同一端口的真实 EVENT 与 ALARM 在 120 秒窗口内关联", "{\"port_no\":" + portNo + "}"
+        );
+        for (Map<String, Object> fact : facts) {
+            jdbcTemplate.update("insert into nms_alert_rule_hit_facts(rule_hit_id, fact_id) values (?, ?) on conflict do nothing",
+                hitId, ((Number) fact.get("id")).longValue());
+        }
     }
 
     private void upsertPortState(

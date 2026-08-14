@@ -6,6 +6,7 @@ import com.smartpatch.panel.nms.NmsAlertLifecycleService;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -54,31 +55,37 @@ public class AlertCenterController {
     }
 
     @PostMapping("/{id}/ack")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')")
     public Map<String, Object> ack(@PathVariable Long id, @RequestParam(defaultValue = "system") String operator) {
         return alertService.transition(id, "acknowledged", "ACK", operator, "告警已确认");
     }
 
     @PostMapping("/{id}/ignore")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')")
     public Map<String, Object> ignore(@PathVariable Long id, @RequestParam(defaultValue = "system") String operator) {
         return alertService.transition(id, "ignored", "IGNORE", operator, "告警已忽略");
     }
 
     @PostMapping("/{id}/resolve")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')")
     public Map<String, Object> resolve(@PathVariable Long id, @RequestParam(defaultValue = "system") String operator) {
         return alertService.transition(id, "resolved", "RESOLVE", operator, "告警已处理");
     }
 
     @PostMapping("/{id}/process")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')")
     public Map<String, Object> process(@PathVariable Long id, @RequestParam(defaultValue = "system") String operator) {
         return lifecycleService.transition(id, "process", operator, "告警处理中");
     }
 
     @PostMapping("/{id}/recover")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')")
     public Map<String, Object> recover(@PathVariable Long id, @RequestParam(defaultValue = "system") String operator) {
         return lifecycleService.transition(id, "recover", operator, "告警已恢复");
     }
 
     @PostMapping("/{id}/close")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')")
     public Map<String, Object> close(@PathVariable Long id, @RequestParam(defaultValue = "system") String operator) {
         return lifecycleService.transition(id, "close", operator, "告警已关闭");
     }
@@ -91,6 +98,11 @@ public class AlertCenterController {
     @GetMapping("/{id}/actions")
     public Map<String, Object> actions(@PathVariable Long id) {
         return Map.of("records", lifecycleService.actions(id));
+    }
+
+    @GetMapping("/{id}/timeline")
+    public Map<String, Object> timeline(@PathVariable Long id) {
+        return Map.of("records", lifecycleService.timeline(id));
     }
 
     @GetMapping("/summary")
