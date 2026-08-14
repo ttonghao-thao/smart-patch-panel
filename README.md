@@ -99,7 +99,7 @@
 
 - SNMP 配置管理和真实 SNMP 采集，支持交换机系统信息、端口状态、速率和 MAC 表快照。
 - MAC 监控支持新增、丢失、漂移、变化、超限和震荡分析。
-- VCT 支持手动检测、告警触发检测、历史记录和结果展示。
+- VCT 通过受控 SSH CLI 适配器执行真实检测，首批支持 Huawei VRP、H3C Comware 和 Cisco IOS；交换机密码 AES-256-GCM 加密、主机 SHA-256 指纹固定校验，任务异步串行并展示四线对、长度、故障距离和原始回显。检测可能造成目标电口短暂掉线，执行前必须确认维护窗口。
 - NMS 审计记录运维动作。
 
 ### GIS、CAD、光缆与大屏
@@ -446,6 +446,13 @@ REST 接口：
 - `POST /api/nms-operations/snmp/switches/{id}/poll`
 - `POST /api/nms-operations/snmp/poll-all`
 - `POST /api/nms-operations/correlation/evaluate-all`
+- `GET /api/nms-vct/options`：VCT 交换机、端口、厂商适配器和 CLI 配置状态。
+- `GET/PUT /api/nms-vct/switches/{switchId}/cli-config`：读取脱敏状态或由管理员保存加密 SSH 配置。
+- `POST /api/nms-vct/switches/{switchId}/probe-host-key`：探测候选 SSH 主机指纹，仍需从控制台独立核对。
+- `POST /api/nms-vct/switches/{switchId}/test-connection`：使用只读版本命令验证 SSH 登录、指纹和权限。
+- `POST /api/nms-vct/manual?switchPortId=...&impactConfirmed=true`：创建真实异步 VCT 任务。
+- `POST /api/nms-vct/from-alert/{alertId}?switchPortId=...&impactConfirmed=true`：创建关联指定告警的 VCT 任务。
+- `GET /api/nms-vct/history`、`GET /api/nms-vct/jobs/{jobId}`：查询任务历史和最终检测证据。
 - `GET /api/dtus/{id}/rs485-chain`
 - `GET /api/dtus/{id}/registers`
 - `GET /api/dtus/{id}/status-records`
@@ -566,6 +573,9 @@ APP_MQTT_PASSWORD=
 APP_MQTT_ROOT_TOPIC=线架系统
 APP_MQTT_DEFAULT_CUSTOMER_ID=CUST_001
 APP_MQTT_QOS=1
+# Base64 编码的 32 字节 VCT SSH 密码加密密钥；部署后必须稳定保管。
+APP_NMS_VCT_CREDENTIAL_KEY=replace-with-output-of-openssl-rand-base64-32
+APP_NMS_VCT_MAX_OUTPUT_CHARS=50000
 NGINX_HTTP_PORT=8088
 BACKEND_HTTP_PORT=8080
 ```
@@ -768,6 +778,6 @@ backend/src/main/resources/db/final-schema/V1__final_schema.sql
 6. 在【系统 > 固件升级】上传固件 ZIP，确认后端返回 HTTP/HTTPS `firmware_url`，核对 DTU ID 与 `customer_id` 和监控大屏一致，再对单台或多台 DTU 下发 `OTA_UPGRADE`，检查命令号、status 进度、response 错误码及重启后的 register 新版本。
 7. 使用 Mosquitto 或真实 DTU 发布 register/status/event/alarm/status 快照消息，确认 NMS 表、机柜端口状态、告警中心和命令日志同步更新。
 8. 导入 NMS 端口关联模板，执行关联分析，检查信息点 → 配线架端口 → 交换机端口拓扑。
-9. 执行 SNMP 采集、MAC 分析和 VCT 检测，检查交换机运维的端口状态/MAC 双表、MAC 监控和 VCT 历史。
+9. 设置 `APP_NMS_VCT_CREDENTIAL_KEY` 并部署最终 Schema V10；执行 SNMP 采集后，在 VCT 页选择真实交换机/电口，探测并从控制台核对 SSH SHA-256 指纹，保存厂商适配器和加密凭据、测试连接，再于维护窗口执行 VCT。检查 `PENDING/RUNNING` 轮询、四线对/长度/故障距离、原始回显、历史和操作审计；分别验证错误指纹、错误密码、不支持端口和同交换机并发拒绝。
 10. 测试链路追踪、静态/动态链路对比、告警转工单、扫码巡检和报表导出。
 11. 访问 `/screen` 验证运营大屏统计和图表展示。

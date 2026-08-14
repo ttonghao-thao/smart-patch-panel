@@ -1,0 +1,95 @@
+package com.smartpatch.panel.service;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.ArgumentMatchers.startsWith;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.smartpatch.panel.nms.NmsOperationAuditService;
+import com.smartpatch.panel.service.vct.SwitchCliClient;
+import com.smartpatch.panel.service.vct.VctCredentialCipher;
+import com.smartpatch.panel.service.vct.VctJobRequested;
+import java.util.Map;
+import org.junit.jupiter.api.Test;
+import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.web.server.ResponseStatusException;
+
+class NmsVctServiceTest {
+
+    private final JdbcTemplate jdbcTemplate = org.mockito.Mockito.mock(JdbcTemplate.class);
+    private final VctCredentialCipher credentialCipher = org.mockito.Mockito.mock(VctCredentialCipher.class);
+    private final SwitchCliClient cliClient = org.mockito.Mockito.mock(SwitchCliClient.class);
+    private final ApplicationEventPublisher publisher = org.mockito.Mockito.mock(ApplicationEventPublisher.class);
+    private final NmsOperationAuditService auditService = org.mockito.Mockito.mock(NmsOperationAuditService.class);
+    private final NmsVctService service = new NmsVctService(jdbcTemplate, credentialCipher, cliClient, publisher, auditService);
+
+    @Test
+    void createsPendingSshCliJobAndDispatchesAfterRequest() {
+        when(jdbcTemplate.queryForMap(startsWith("select sp.*"), eq(31L))).thenReturn(port("RJ45"));
+        when(credentialCipher.isConfigured()).thenReturn(true);
+        when(jdbcTemplate.queryForMap(startsWith("select cfg.*"), eq(5L))).thenReturn(enabledConfig());
+        when(jdbcTemplate.queryForObject(
+            startsWith("insert into nms_vct_jobs"), eq(Long.class), anyString(), eq(5L), eq(31L),
+            eq("MANUAL"), isNull(), eq("operator"), eq("CISCO_IOS")
+        )).thenReturn(77L);
+        when(jdbcTemplate.queryForMap(startsWith("select j.*"), eq(77L))).thenReturn(Map.of(
+            "id", 77L, "job_no", "VCT-1-31", "status", "PENDING"
+        ));
+
+        Map<String, Object> result = service.requestManualTest(31L, "MANUAL", "operator", true);
+
+        assertThat(result).containsEntry("status", "PENDING");
+        verify(publisher).publishEvent(eq(new VctJobRequested(77L)));
+        verify(cliClient, never()).execute(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyList());
+    }
+
+    @Test
+    void rejectsKnownFiberPortWithoutCreatingJob() {
+        when(jdbcTemplate.queryForMap(startsWith("select sp.*"), eq(31L))).thenReturn(port("SFP_FIBER"));
+        when(credentialCipher.isConfigured()).thenReturn(true);
+        when(jdbcTemplate.queryForMap(startsWith("select cfg.*"), eq(5L))).thenReturn(enabledConfig());
+
+        assertThatThrownBy(() -> service.requestManualTest(31L, "MANUAL", "operator", true))
+            .isInstanceOf(ResponseStatusException.class)
+            .hasMessageContaining("仅支持交换机电口");
+        verify(publisher, never()).publishEvent(org.mockito.ArgumentMatchers.any());
+    }
+
+    @Test
+    void requiresExplicitServiceImpactConfirmationBeforeDatabaseLookup() {
+        assertThatThrownBy(() -> service.requestManualTest(31L, "MANUAL", "operator", false))
+            .isInstanceOf(ResponseStatusException.class)
+            .hasMessageContaining("可能短暂中断");
+        verify(jdbcTemplate, never()).queryForMap(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any());
+    }
+
+    private Map<String, Object> port(String portType) {
+        return Map.of(
+            "id", 31L,
+            "switch_id", 5L,
+            "if_name", "Gi1/0/1",
+            "port_type", portType,
+            "vendor_profile", "CISCO_IOS"
+        );
+    }
+
+    private Map<String, Object> enabledConfig() {
+        return Map.of(
+            "switch_id", 5L,
+            "vendor_profile", "CISCO_IOS",
+            "mgmt_ip", "192.0.2.10",
+            "ssh_port", 22,
+            "username", "vct-user",
+            "encrypted_password", "v1:cipher",
+            "host_key_fingerprint", "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+            "connect_timeout_seconds", 10,
+            "command_timeout_seconds", 45
+        );
+    }
+}

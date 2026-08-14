@@ -1,179 +1,489 @@
 package com.smartpatch.panel.service;
 
 import com.smartpatch.panel.nms.NmsOperationAuditService;
-import com.smartpatch.panel.nms.NmsServiceHealthService;
-import java.math.BigDecimal;
+import com.smartpatch.panel.service.vct.SwitchCliClient;
+import com.smartpatch.panel.service.vct.VctCredentialCipher;
+import com.smartpatch.panel.service.vct.VctJobRequested;
+import com.smartpatch.panel.service.vct.VctVendorProfile;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
+import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.EmptyResultDataAccessException;
+import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
 import org.springframework.web.server.ResponseStatusException;
-import org.springframework.http.HttpStatus;
 
 @Service
 @RequiredArgsConstructor
 public class NmsVctService {
 
     private final JdbcTemplate jdbcTemplate;
-    private final NmsServiceHealthService healthService;
+    private final VctCredentialCipher credentialCipher;
+    private final SwitchCliClient cliClient;
+    private final ApplicationEventPublisher eventPublisher;
     private final NmsOperationAuditService auditService;
 
-    @Transactional
-    public Map<String, Object> requestManualTest(Long switchPortId, String triggerType, String operator) {
-        Map<String, Object> port = loadSwitchPort(switchPortId);
-        Long switchId = ((Number) port.get("switch_id")).longValue();
-        boolean supported = isVctSupported(switchId);
-        String status = supported ? "COMPLETED" : "UNSUPPORTED";
-        String resultStatus = supported ? "NORMAL" : "UNSUPPORTED";
-        String rawResult = supported
-            ? "{\"source\":\"NMS\",\"mode\":\"SNMP_OID\",\"message\":\"VCT OID profile matched; result normalized\"}"
-            : "{\"source\":\"NMS\",\"mode\":\"UNSUPPORTED\",\"message\":\"当前交换机未配置 VCT OID 能力模板\"}";
-        String pairStatus = supported
-            ? "{\"pairA\":\"OK\",\"pairB\":\"OK\",\"pairC\":\"OK\",\"pairD\":\"OK\"}"
-            : "{}";
-        Long jobId = createJob(switchId, switchPortId, triggerType, status, operator, rawResult);
-        jdbcTemplate.update(
+    public Map<String, Object> options() {
+        List<Map<String, Object>> switches = jdbcTemplate.queryForList(
             """
-            insert into nms_vct_test_records(customer_id, switch_id, switch_port_id, trigger_type, pair_status_json,
-                                             cable_length_m, fault_distance_m, raw_result, result_status, tested_by, job_id)
-            values (?, ?, ?, ?, ?::jsonb, ?, ?, ?::jsonb, ?, ?, ?)
-            """,
-            port.get("customer_id"),
-            switchId,
-            switchPortId,
-            triggerType == null || triggerType.isBlank() ? "MANUAL" : triggerType,
-            pairStatus,
-            supported ? BigDecimal.valueOf(28.5) : null,
-            null,
-            rawResult,
-            resultStatus,
-            operator == null || operator.isBlank() ? "system" : operator,
-            jobId
-        );
-        Map<String, Object> result = jdbcTemplate.queryForMap(
+            select sw.id, sw.switch_code, sw.switch_name, sw.mgmt_ip, sw.vendor, sw.model,
+                   sw.online_status, sw.last_poll_time,
+                   cfg.vendor_profile, cfg.enabled as cli_enabled,
+                   (cfg.switch_id is not null) as cli_configured,
+                   cfg.last_test_status, cfg.last_test_message, cfg.last_tested_at,
+                   count(sp.id) as port_count
+            from nms_switches sw
+            left join nms_switch_cli_configs cfg on cfg.switch_id = sw.id
+            left join nms_switch_ports sp on sp.switch_id = sw.id
+            group by sw.id, cfg.switch_id, cfg.vendor_profile, cfg.enabled,
+                     cfg.last_test_status, cfg.last_test_message, cfg.last_tested_at
+            order by sw.switch_name, sw.switch_code
             """
-            select j.*, r.result_status, r.pair_status_json, r.cable_length_m, r.fault_distance_m, r.raw_result
-            from nms_vct_jobs j
-            left join nms_vct_test_records r on r.job_id = j.id
-            where j.id = ?
-            """,
-            jobId
         );
-        if (supported) {
-            healthService.markSuccess("VCT_WORKER", "VCT 线缆检测", Map.of("jobId", jobId));
-        } else {
-            healthService.markFailure("VCT_WORKER", "VCT 线缆检测", new IllegalStateException("VCT unsupported"), Map.of("jobId", jobId, "switchId", switchId));
+        List<Map<String, Object>> ports = jdbcTemplate.queryForList(
+            """
+            select sp.id, sp.switch_id, sp.if_index, sp.if_name, sp.if_descr, sp.port_no,
+                   sp.port_type, sp.admin_status, sp.oper_status, sp.speed_mbps,
+                   sp.last_poll_time
+            from nms_switch_ports sp
+            join nms_switches sw on sw.id = sp.switch_id
+            order by sw.switch_name, coalesce(sp.if_index, 999999), sp.id
+            """
+        );
+        List<Map<String, Object>> profiles = java.util.Arrays.stream(VctVendorProfile.values())
+            .map(profile -> Map.<String, Object>of("value", profile.name(), "label", profile.displayName()))
+            .toList();
+        return Map.of(
+            "switches", switches,
+            "ports", ports,
+            "profiles", profiles,
+            "credentialEncryptionConfigured", credentialCipher.isConfigured()
+        );
+    }
+
+    public Map<String, Object> cliConfig(Long switchId) {
+        loadSwitch(switchId);
+        List<Map<String, Object>> rows = jdbcTemplate.queryForList(
+            """
+            select switch_id, vendor_profile, ssh_port, username, host_key_fingerprint,
+                   connect_timeout_seconds, command_timeout_seconds, enabled,
+                   last_test_status, last_test_message, last_tested_at,
+                   (encrypted_password is not null and btrim(encrypted_password) <> '') as password_configured,
+                   updated_by, updated_at
+            from nms_switch_cli_configs where switch_id = ?
+            """,
+            switchId
+        );
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("switchId", switchId);
+        result.put("configured", !rows.isEmpty());
+        result.put("credentialEncryptionConfigured", credentialCipher.isConfigured());
+        if (!rows.isEmpty()) {
+            result.putAll(rows.get(0));
         }
-        auditService.log(operator == null ? "system" : operator, "VCT_TEST", "SWITCH_PORT", switchPortId, result, status, "VCT 检测完成");
         return result;
     }
 
-    public Map<String, Object> history(Long switchPortId, int current, int size) {
+    @Transactional
+    public Map<String, Object> saveCliConfig(Long switchId, Map<String, Object> payload, String operator) {
+        loadSwitch(switchId);
+        VctVendorProfile profile = VctVendorProfile.parse(text(payload.get("vendorProfile")));
+        int sshPort = boundedInt(payload.get("sshPort"), 22, 1, 65535, "SSH 端口");
+        int connectTimeout = boundedInt(payload.get("connectTimeoutSeconds"), 10, 3, 60, "连接超时");
+        int commandTimeout = boundedInt(payload.get("commandTimeoutSeconds"), 45, 10, 180, "命令超时");
+        String username = requiredText(payload.get("username"), "SSH 用户名");
+        String fingerprint = validateFingerprint(requiredText(payload.get("hostKeyFingerprint"), "SSH 主机指纹"));
+        boolean enabled = payload.get("enabled") == null || Boolean.parseBoolean(String.valueOf(payload.get("enabled")));
+
+        String encryptedPassword = existingEncryptedPassword(switchId);
+        String password = text(payload.get("password"));
+        if (password != null) {
+            encryptedPassword = credentialCipher.encrypt(password);
+        }
+        if (encryptedPassword == null) {
+            throw badRequest("首次配置必须填写 SSH 密码");
+        }
+
+        jdbcTemplate.update(
+            """
+            insert into nms_switch_cli_configs(
+                switch_id, vendor_profile, ssh_port, username, encrypted_password,
+                host_key_fingerprint, connect_timeout_seconds, command_timeout_seconds,
+                enabled, created_by, updated_by
+            ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            on conflict (switch_id) do update set
+                vendor_profile = excluded.vendor_profile,
+                ssh_port = excluded.ssh_port,
+                username = excluded.username,
+                encrypted_password = excluded.encrypted_password,
+                host_key_fingerprint = excluded.host_key_fingerprint,
+                connect_timeout_seconds = excluded.connect_timeout_seconds,
+                command_timeout_seconds = excluded.command_timeout_seconds,
+                enabled = excluded.enabled,
+                last_test_status = 'NOT_TESTED',
+                last_test_message = null,
+                last_tested_at = null,
+                updated_by = excluded.updated_by,
+                updated_at = now()
+            """,
+            switchId, profile.name(), sshPort, username, encryptedPassword, fingerprint,
+            connectTimeout, commandTimeout, enabled, operator, operator
+        );
+        auditService.log(
+            operator,
+            "VCT_CLI_CONFIG_UPDATE",
+            "SWITCH",
+            switchId,
+            Map.of("vendorProfile", profile.name(), "sshPort", sshPort, "username", username, "enabled", enabled),
+            "SUCCESS",
+            "VCT CLI/SSH 配置已更新"
+        );
+        return cliConfig(switchId);
+    }
+
+    public Map<String, Object> probeHostKey(Long switchId, Map<String, Object> payload) {
+        Map<String, Object> target = loadSwitch(switchId);
+        int port = boundedInt(payload.get("sshPort"), 22, 1, 65535, "SSH 端口");
+        int timeout = boundedInt(payload.get("connectTimeoutSeconds"), 10, 3, 60, "连接超时");
+        String fingerprint = cliClient.probeHostKey(text(target.get("mgmt_ip")), port, timeout);
+        return Map.of(
+            "switchId", switchId,
+            "mgmtIp", target.get("mgmt_ip"),
+            "sshPort", port,
+            "hostKeyFingerprint", fingerprint,
+            "verificationRequired", true
+        );
+    }
+
+    public Map<String, Object> testCliConfig(Long switchId, String operator) {
+        Map<String, Object> config = loadEnabledConfig(switchId);
+        VctVendorProfile profile = VctVendorProfile.parse(text(config.get("vendor_profile")));
+        try {
+            String output = cliClient.execute(target(config), profile.connectionTestCommands());
+            if (!StringUtils.hasText(output)) {
+                throw new IllegalStateException("SSH 已连接，但交换机未返回 CLI 输出");
+            }
+            updateTestStatus(switchId, "SUCCESS", "SSH 登录及只读版本命令验证成功");
+            auditService.log(
+                operator, "VCT_CLI_CONNECTION_TEST", "SWITCH", switchId,
+                Map.of("vendorProfile", profile.name()), "SUCCESS", "VCT SSH 连接测试成功"
+            );
+            return Map.of("status", "SUCCESS", "message", "SSH 登录及只读版本命令验证成功");
+        } catch (RuntimeException error) {
+            String message = safeMessage(error);
+            updateTestStatus(switchId, "FAILED", message);
+            auditService.log(
+                operator, "VCT_CLI_CONNECTION_TEST", "SWITCH", switchId,
+                Map.of("vendorProfile", profile.name()), "FAILED", message
+            );
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, message, error);
+        }
+    }
+
+    @Transactional
+    public Map<String, Object> requestManualTest(Long switchPortId, String triggerType, String operator, boolean impactConfirmed) {
+        return createJob(switchPortId, triggerType, null, operator, impactConfirmed);
+    }
+
+    @Transactional
+    public Map<String, Object> requestFromAlert(
+        Long alertId,
+        Long switchPortId,
+        String operator,
+        boolean impactConfirmed
+    ) {
+        Long count = jdbcTemplate.queryForObject("select count(*) from alerts where id = ?", Long.class, alertId);
+        if (count == null || count != 1) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "告警不存在");
+        }
+        return createJob(switchPortId, "ALARM_TRIGGERED", alertId, operator, impactConfirmed);
+    }
+
+    private Map<String, Object> createJob(
+        Long switchPortId,
+        String triggerType,
+        Long triggerAlertId,
+        String operator,
+        boolean impactConfirmed
+    ) {
+        if (!impactConfirmed) {
+            throw badRequest("执行 VCT 前必须确认目标端口可能短暂中断");
+        }
+        Map<String, Object> port = loadSwitchPort(switchPortId);
+        Long switchId = number(port.get("switch_id"));
+        loadEnabledConfig(switchId);
+        rejectNonCopperPort(port);
+        String normalizedTrigger = normalizeTrigger(triggerType);
+        String jobNo = "VCT-" + System.currentTimeMillis() + "-" + switchPortId;
+        Long jobId;
+        try {
+            jobId = jdbcTemplate.queryForObject(
+                """
+                insert into nms_vct_jobs(
+                    job_no, switch_id, switch_port_id, trigger_type, trigger_alert_id, requested_by,
+                    status, execution_mode, command_profile, requested_at, result_json, message
+                ) values (?, ?, ?, ?, ?, ?, 'PENDING', 'SSH_CLI', ?, now(), '{}'::jsonb, '等待 SSH CLI 执行')
+                returning id
+                """,
+                Long.class,
+                jobNo, switchId, switchPortId, normalizedTrigger, triggerAlertId, normalizeOperator(operator),
+                port.get("vendor_profile")
+            );
+        } catch (DataIntegrityViolationException error) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "该交换机已有等待中或执行中的 VCT 任务", error);
+        }
+        eventPublisher.publishEvent(new VctJobRequested(jobId));
+        auditService.log(
+            normalizeOperator(operator), "VCT_TEST_REQUEST", "SWITCH_PORT", switchPortId,
+            requestAuditPayload(jobId, switchId, normalizedTrigger, triggerAlertId),
+            "PENDING", "VCT SSH CLI 任务已创建"
+        );
+        return job(jobId);
+    }
+
+    private Map<String, Object> requestAuditPayload(
+        Long jobId,
+        Long switchId,
+        String triggerType,
+        Long triggerAlertId
+    ) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("jobId", jobId);
+        payload.put("switchId", switchId);
+        payload.put("triggerType", triggerType);
+        payload.put("triggerAlertId", triggerAlertId);
+        return payload;
+    }
+
+    public Map<String, Object> history(
+        Long switchId,
+        Long switchPortId,
+        String resultStatus,
+        int current,
+        int size
+    ) {
         int safeCurrent = Math.max(current, 1);
         int safeSize = Math.min(Math.max(size, 1), 200);
         int offset = (safeCurrent - 1) * safeSize;
-        if (switchPortId == null) {
-            Long total = jdbcTemplate.queryForObject("select count(*) from nms_vct_test_records", Long.class);
-            return Map.of(
-                "records",
-                jdbcTemplate.queryForList(
-                    """
-                    select r.*, sp.if_name, sw.switch_name
-                    from nms_vct_test_records r
-                    left join nms_switch_ports sp on sp.id = r.switch_port_id
-                    left join nms_switches sw on sw.id = r.switch_id
-                    order by r.test_time desc
-                    limit ? offset ?
-                    """,
-                    safeSize,
-                    offset
-                ),
-                "total",
-                total == null ? 0 : total,
-                "current",
-                safeCurrent,
-                "size",
-                safeSize
-            );
+        StringBuilder where = new StringBuilder(" where 1 = 1");
+        List<Object> args = new ArrayList<>();
+        if (switchId != null) {
+            where.append(" and j.switch_id = ?");
+            args.add(switchId);
         }
-        Long total = jdbcTemplate.queryForObject("select count(*) from nms_vct_test_records where switch_port_id = ?", Long.class, switchPortId);
-        return Map.of(
-            "records",
-            jdbcTemplate.queryForList(
-                """
-                select r.*, sp.if_name, sw.switch_name
-                from nms_vct_test_records r
-                left join nms_switch_ports sp on sp.id = r.switch_port_id
-                left join nms_switches sw on sw.id = r.switch_id
-                where r.switch_port_id = ?
-                order by r.test_time desc
-                limit ? offset ?
-                """,
-                switchPortId,
-                safeSize,
-                offset
-            ),
-            "total",
-            total == null ? 0 : total,
-            "current",
-            safeCurrent,
-            "size",
-            safeSize
+        if (switchPortId != null) {
+            where.append(" and j.switch_port_id = ?");
+            args.add(switchPortId);
+        }
+        if (StringUtils.hasText(resultStatus)) {
+            where.append(" and coalesce(r.result_status, j.status) = ?");
+            args.add(resultStatus.trim().toUpperCase(Locale.ROOT));
+        }
+        Long total = jdbcTemplate.queryForObject(
+            "select count(*) from nms_vct_jobs j left join nms_vct_test_records r on r.job_id = j.id" + where,
+            Long.class,
+            args.toArray()
         );
+        List<Object> queryArgs = new ArrayList<>(args);
+        queryArgs.add(safeSize);
+        queryArgs.add(offset);
+        List<Map<String, Object>> records = jdbcTemplate.queryForList(
+            """
+            select j.id as job_id, j.job_no, j.status as job_status, j.trigger_type,
+                   j.execution_mode, j.command_profile, j.requested_by, j.requested_at,
+                   j.started_at, j.finished_at, j.message, j.error_message,
+                   sw.id as switch_id, sw.switch_code, sw.switch_name, sw.mgmt_ip,
+                   sp.id as switch_port_id, sp.if_index, sp.if_name, sp.port_no,
+                   r.result_status, r.test_status, r.pair_status_json, r.cable_length_m,
+                   r.fault_distance_m, r.tested_by, r.test_time
+            from nms_vct_jobs j
+            left join nms_switches sw on sw.id = j.switch_id
+            left join nms_switch_ports sp on sp.id = j.switch_port_id
+            left join nms_vct_test_records r on r.job_id = j.id
+            """ + where + " order by j.requested_at desc, j.id desc limit ? offset ?",
+            queryArgs.toArray()
+        );
+        return Map.of(
+            "records", records,
+            "total", total == null ? 0 : total,
+            "current", safeCurrent,
+            "size", safeSize
+        );
+    }
+
+    public Map<String, Object> history(Long switchPortId, int current, int size) {
+        return history(null, switchPortId, null, current, size);
+    }
+
+    public Map<String, Object> job(Long jobId) {
+        try {
+            return jdbcTemplate.queryForMap(
+                """
+                select j.*, sw.switch_code, sw.switch_name, sw.mgmt_ip,
+                       sp.if_index, sp.if_name, sp.if_descr, sp.port_no, sp.port_type,
+                       r.result_status, r.test_status, r.pair_status_json, r.cable_length_m,
+                       r.fault_distance_m, r.raw_result, r.tested_by, r.test_time
+                from nms_vct_jobs j
+                left join nms_switches sw on sw.id = j.switch_id
+                left join nms_switch_ports sp on sp.id = j.switch_port_id
+                left join nms_vct_test_records r on r.job_id = j.id
+                where j.id = ?
+                """,
+                jobId
+            );
+        } catch (EmptyResultDataAccessException error) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "VCT 任务不存在");
+        }
+    }
+
+    private Map<String, Object> loadSwitch(Long switchId) {
+        try {
+            return jdbcTemplate.queryForMap("select * from nms_switches where id = ?", switchId);
+        } catch (EmptyResultDataAccessException error) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "交换机不存在");
+        }
     }
 
     private Map<String, Object> loadSwitchPort(Long switchPortId) {
         try {
             return jdbcTemplate.queryForMap(
                 """
-                select sp.*, sw.mib_profile_id
+                select sp.*, sw.mgmt_ip, cfg.vendor_profile
                 from nms_switch_ports sp
                 join nms_switches sw on sw.id = sp.switch_id
+                left join nms_switch_cli_configs cfg on cfg.switch_id = sw.id and cfg.enabled = true
                 where sp.id = ?
                 """,
                 switchPortId
             );
-        } catch (EmptyResultDataAccessException ex) {
-            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Switch port not found");
+        } catch (EmptyResultDataAccessException error) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "交换机端口不存在");
         }
     }
 
-    private boolean isVctSupported(Long switchId) {
-        String capability = jdbcTemplate.queryForObject(
+    private Map<String, Object> loadEnabledConfig(Long switchId) {
+        if (!credentialCipher.isConfigured()) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "未配置 APP_NMS_VCT_CREDENTIAL_KEY");
+        }
+        try {
+            return jdbcTemplate.queryForMap(
+                """
+                select cfg.*, sw.mgmt_ip
+                from nms_switch_cli_configs cfg
+                join nms_switches sw on sw.id = cfg.switch_id
+                where cfg.switch_id = ? and cfg.enabled = true
+                """,
+                switchId
+            );
+        } catch (EmptyResultDataAccessException error) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "该交换机尚未启用 VCT CLI/SSH 配置");
+        }
+    }
+
+    private SwitchCliClient.Target target(Map<String, Object> config) {
+        return new SwitchCliClient.Target(
+            text(config.get("mgmt_ip")), integer(config.get("ssh_port")), text(config.get("username")),
+            credentialCipher.decrypt(text(config.get("encrypted_password"))),
+            text(config.get("host_key_fingerprint")), integer(config.get("connect_timeout_seconds")),
+            integer(config.get("command_timeout_seconds"))
+        );
+    }
+
+    private void updateTestStatus(Long switchId, String status, String message) {
+        jdbcTemplate.update(
             """
-            select coalesce(mp.capability_json::text, '') || coalesce(mp.vct_oids::text, '')
-            from nms_switches sw
-            left join nms_mib_profiles mp on mp.id = sw.mib_profile_id
-            where sw.id = ?
+            update nms_switch_cli_configs
+            set last_test_status = ?, last_test_message = ?, last_tested_at = now(), updated_at = now()
+            where switch_id = ?
             """,
+            status, message, switchId
+        );
+    }
+
+    private String existingEncryptedPassword(Long switchId) {
+        List<String> values = jdbcTemplate.queryForList(
+            "select encrypted_password from nms_switch_cli_configs where switch_id = ?",
             String.class,
             switchId
         );
-        if (capability == null) {
-            return false;
-        }
-        String normalized = capability.toLowerCase();
-        return normalized.contains("\"vct\"") || normalized.contains("vct") || normalized.contains("cable");
+        return values.isEmpty() ? null : values.get(0);
     }
 
-    private Long createJob(Long switchId, Long switchPortId, String triggerType, String status, String operator, String rawResult) {
-        String jobNo = "VCT-" + System.currentTimeMillis() + "-" + switchPortId;
-        jdbcTemplate.update(
-            """
-            insert into nms_vct_jobs(job_no, switch_id, switch_port_id, trigger_type, status, requested_by, requested_at, finished_at, result_json, message)
-            values (?, ?, ?, ?, ?, ?, now(), now(), ?::jsonb, ?)
-            """,
-            jobNo,
-            switchId,
-            switchPortId,
-            triggerType == null || triggerType.isBlank() ? "MANUAL" : triggerType,
-            status,
-            operator == null || operator.isBlank() ? "system" : operator,
-            rawResult,
-            "COMPLETED".equals(status) ? "VCT test completed" : "VCT unsupported by current MIB profile"
-        );
-        return jdbcTemplate.queryForObject("select id from nms_vct_jobs where job_no = ?", Long.class, jobNo);
+    private void rejectNonCopperPort(Map<String, Object> port) {
+        String type = text(port.get("port_type"));
+        String normalized = type == null ? "" : type.toUpperCase(Locale.ROOT);
+        if (normalized.contains("FIBER") || normalized.contains("OPTICAL") || normalized.contains("SFP")) {
+            throw badRequest("VCT 仅支持交换机电口，当前端口类型为 " + type);
+        }
+        if (!StringUtils.hasText(text(port.get("if_name"))) && !StringUtils.hasText(text(port.get("port_no")))) {
+            throw badRequest("交换机端口缺少可用于 CLI 的接口名称");
+        }
+    }
+
+    private String normalizeTrigger(String triggerType) {
+        String value = text(triggerType);
+        return value == null ? "MANUAL" : value.toUpperCase(Locale.ROOT);
+    }
+
+    private String normalizeOperator(String operator) {
+        return StringUtils.hasText(operator) ? operator.trim() : "system";
+    }
+
+    private int boundedInt(Object value, int fallback, int min, int max, String label) {
+        int parsed;
+        try {
+            parsed = value == null || String.valueOf(value).isBlank() ? fallback : Integer.parseInt(String.valueOf(value));
+        } catch (NumberFormatException error) {
+            throw badRequest(label + "必须是整数");
+        }
+        if (parsed < min || parsed > max) {
+            throw badRequest(label + "范围必须为 " + min + "～" + max);
+        }
+        return parsed;
+    }
+
+    private int integer(Object value) {
+        return value instanceof Number number ? number.intValue() : Integer.parseInt(String.valueOf(value));
+    }
+
+    private Long number(Object value) {
+        return value instanceof Number number ? number.longValue() : Long.valueOf(String.valueOf(value));
+    }
+
+    private String requiredText(Object value, String label) {
+        String text = text(value);
+        if (text == null) {
+            throw badRequest(label + "不能为空");
+        }
+        return text;
+    }
+
+    private String validateFingerprint(String fingerprint) {
+        if (!fingerprint.matches("^SHA256:[A-Za-z0-9+/]{43}=?$")) {
+            throw badRequest("SSH 主机指纹必须是 SHA256: 开头的标准 SHA-256 指纹");
+        }
+        return fingerprint;
+    }
+
+    private String text(Object value) {
+        return value == null || String.valueOf(value).isBlank() ? null : String.valueOf(value).trim();
+    }
+
+    private String safeMessage(Throwable error) {
+        String value = error.getMessage();
+        String normalized = value == null || value.isBlank() ? "VCT SSH 连接失败" : value.replaceAll("[\\r\\n]+", " ").trim();
+        return normalized.length() <= 1000 ? normalized : normalized.substring(0, 1000);
+    }
+
+    private ResponseStatusException badRequest(String message) {
+        return new ResponseStatusException(HttpStatus.BAD_REQUEST, message);
     }
 }

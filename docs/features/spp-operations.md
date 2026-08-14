@@ -23,10 +23,22 @@
 - 仅在交换机在线且最近轮询新鲜时生成 `MAC_LOST`，避免交换机离线或采集失败造成批量误报。条件消失后事件自动标记 `RECOVERED`，运维人员也可将未关闭事件手工关闭。
 - 看板的“漂移类事件”汇总未关闭的 `MAC_DRIFT`、`MAC_MOVED`、`MAC_FLAPPING`；同时显示监控交换机在线数/配置数、基线端口数、最近快照时间和最近分析时间。`活跃 MAC=0` 只说明近 30 分钟没有观测到 MAC，不能单独证明现场没有终端或网络正常。
 
+## VCT CLI/SSH 检测
+
+- VCT 页面从真实 `nms_switches + nms_switch_ports` 选择交换机和已采集端口，不输入数据库端口 ID，也不生成固定模拟结果。
+- 首批支持 Huawei VRP、H3C Comware、Cisco IOS 三种固定适配器。Backend 只把经过严格字符校验的接口名填入内置命令，不接受页面自定义命令。
+- 每台交换机独立保存 CLI 适配器、SSH 端口、用户、加密密码、SHA-256 主机指纹和超时。密码使用部署环境密钥 AES-256-GCM 加密；查询接口只返回“已配置”状态。
+- SSH 账号必须直接具备厂商 VCT/TDR 命令所需的管理权限；系统不自动进入 `enable` 或使用第二套特权密码。
+- 主机指纹探测只帮助管理员取得候选值，必须通过交换机控制台或现场资料独立核对后保存。每次 SSH 连接都固定校验该指纹，变更时拒绝连接。
+- 检测任务持久化为 `PENDING/RUNNING/COMPLETED/FAILED/UNSUPPORTED`；同一交换机只允许一个等待中或执行中的任务。应用重启或执行线程异常中断后，超时任务由恢复调度重新派发。
+- 解析结果区分 `NORMAL`、`FAULT`、`FAILED`、`UNSUPPORTED` 和 `UNKNOWN`，并保存四线对状态、正常线缆平均长度、最近故障距离及截断后的 CLI 原始回显。任务受理不等于执行完成。
+- VCT/TDR 可能使目标电口短暂掉线，前端和后端都要求显式影响确认。检测结果仅供故障定位参考，不替代专业线缆认证。
+
 ## 权限
 
 - 已登录账号可查看任务和结果。
 - `SUPER_ADMIN/ADMIN/OPERATOR` 可启动扫描；前端按钮和 `POST /api/scan-jobs` 后端权限同时校验。
+- `SUPER_ADMIN/ADMIN` 可维护和测试 VCT CLI/SSH 配置；`SUPER_ADMIN/ADMIN/OPERATOR` 可在确认端口影响后创建 VCT 任务。
 - 扫描是否成功以任务最终状态和持久化结果为准，不以按钮点击或任务创建成功代替。
 
 ## 保留的数据闭环
@@ -40,3 +52,5 @@
 
 - [P2 菜单清理与真实 SNMP MAC 扫描](../changes/2026-08-13-p2-cleanup-real-snmp-mac-scan.md)
 - [ADR-019](../decisions/ADR-019-p2-scope-cleanup-and-real-snmp-mac-scan.md)
+- [VCT CLI/SSH 真实检测](../changes/2026-08-14-vct-cli-ssh-execution.md)
+- [ADR-025](../decisions/ADR-025-vct-cli-ssh-execution.md)

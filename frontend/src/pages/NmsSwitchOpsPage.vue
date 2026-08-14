@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Cpu, Refresh, Search, Tools } from '@element-plus/icons-vue';
-import { ElMessage } from 'element-plus';
+import { ElMessage, ElMessageBox } from 'element-plus';
 import { computed, onMounted, reactive, ref } from 'vue';
 import http from '../api/http';
 import { useAuthStore } from '../stores/auth';
@@ -88,8 +88,13 @@ async function discoverSwitch(row: Row) {
 }
 
 async function runVct(row: Row) {
-  const { data } = await http.post(`/switch-ports/${row.id}/vct-test`);
-  ElMessage.success(`VCT 检测已记录：${data.status || data.result_status || '完成'}`);
+  await ElMessageBox.confirm(
+    `即将对 ${portLabel(row)} 执行真实 VCT，检测可能使该端口短暂掉线。是否继续？`,
+    '确认执行 VCT',
+    { type: 'warning', confirmButtonText: '创建检测任务', cancelButtonText: '取消' }
+  );
+  const { data } = await http.post(`/switch-ports/${row.id}/vct-test`, null, { params: { impactConfirmed: true } });
+  ElMessage.success(`VCT 任务已创建：${data.job_no || data.id}，请前往 VCT 检测页查看结果`);
 }
 
 onMounted(loadSwitches);

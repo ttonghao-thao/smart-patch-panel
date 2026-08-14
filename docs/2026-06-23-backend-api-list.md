@@ -82,7 +82,7 @@
 - `GET /api/patch-panel-ports/{id}/events`：配线架端口事件。
 - `GET /api/patch-panel-ports/{id}/alarms`：配线架端口告警。
 - `GET /api/nms-mac/dashboard`、`POST /api/nms-mac/analyze`、`GET /api/nms-mac/timeline`、`GET /api/nms-mac/policies`：MAC 监控。
-- `POST /api/nms-vct/manual`、`POST /api/nms-vct/from-alert`、`GET /api/nms-vct/history`：VCT 检测。
+- `POST /api/nms-vct/manual`、`POST /api/nms-vct/from-alert/{alertId}`、`GET /api/nms-vct/history`：VCT CLI/SSH 异步检测；写接口必须携带 `impactConfirmed=true`。
 - `POST /api/nms-operations/snmp/switches/{id}/poll`、`POST /api/nms-operations/snmp/poll-all`：SNMP 运维任务。
 - `POST /api/nms-operations/correlation/evaluate-all`：关联分析任务。
 - `GET /api/nms-topology/overview`、`GET /api/nms-topology/relation-status`、`GET /api/nms-topology/rs485-topology`：NMS 拓扑聚合。

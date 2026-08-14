@@ -17,6 +17,7 @@ class FinalSchemaBaselineTest {
         String modelLifecycle = readResource("/db/final-schema/V6__device_model_configuration_lifecycle.sql").toLowerCase();
         String mqttPortStateAndMappingDelivery = readResource("/db/final-schema/V7__mqtt_port_state_and_mapping_delivery.sql").toLowerCase();
         String mqttCommandAndBroadcastLifecycle = readResource("/db/final-schema/V9__mqtt_command_and_broadcast_lifecycle.sql").toLowerCase();
+        String vctCliSshExecution = readResource("/db/final-schema/V10__vct_cli_ssh_execution.sql").toLowerCase();
         String application = readResource("/application.yml");
 
         assertThat(application).contains(
@@ -87,6 +88,11 @@ class FinalSchemaBaselineTest {
             "deadline_at",
             "mqtt_broadcast_operations",
             "mqtt_broadcast_responses"
+        );
+        assertThat(vctCliSshExecution).contains(
+            "nms_switch_cli_configs",
+            "encrypted_password",
+            "uk_nms_vct_jobs_active_switch"
         );
     }
 

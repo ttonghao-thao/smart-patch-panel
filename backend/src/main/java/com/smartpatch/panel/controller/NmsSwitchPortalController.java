@@ -117,8 +117,17 @@ public class NmsSwitchPortalController {
 
     @PostMapping("/api/switch-ports/{id}/vct-test")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')")
-    public Map<String, Object> vctTest(@PathVariable Long id, Principal principal) {
-        return vctService.requestManualTest(id, "MANUAL", principal == null ? "system" : principal.getName());
+    public Map<String, Object> vctTest(
+        @PathVariable Long id,
+        @RequestParam(defaultValue = "false") boolean impactConfirmed,
+        Principal principal
+    ) {
+        return vctService.requestManualTest(
+            id,
+            "MANUAL",
+            principal == null ? "system" : principal.getName(),
+            impactConfirmed
+        );
     }
 
     private Object[] likeArgs(String keyword, int count) {

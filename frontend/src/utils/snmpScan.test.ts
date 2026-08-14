@@ -52,6 +52,19 @@ describe('SPP SNMP MAC scan', () => {
     expect(vctSource).toContain('v-if="canOperate" type="primary"');
   });
 
+  it('runs VCT through encrypted SSH CLI jobs without simulated results or numeric-id input', () => {
+    expect(vctSource).toContain("http.get('/nms-vct/options')");
+    expect(vctSource).toContain("http.post('/nms-vct/manual'");
+    expect(vctSource).toContain('`/nms-vct/jobs/${jobId}`');
+    expect(vctSource).toContain('probe-host-key');
+    expect(vctSource).toContain('test-connection');
+    expect(vctSource).toContain('CLI / SSH');
+    expect(vctSource).toContain('可能短暂中断');
+    expect(vctSource).not.toContain('交换机端口 ID');
+    expect(vctSource).not.toContain('28.5');
+    expect(vctSource).not.toContain('SNMP_OID');
+  });
+
   it('exposes MAC freshness, event filters and close action', () => {
     expect(macMonitorSource).toContain("/nms-mac/timeline");
     expect(macMonitorSource).toContain('eventType: query.eventType || undefined');
