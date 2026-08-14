@@ -52,6 +52,10 @@ class MapControllerTest {
         MockMultipartFile file = new MockMultipartFile("file", "floor.png", "image/png", "x".getBytes());
         when(jdbcTemplate.queryForObject("select count(*) from floors where id = ?", Integer.class, 3L)).thenReturn(1);
         when(storageService.store(file, "maps")).thenReturn(new StoredFile("floor.png", "/uploads/maps/floor.png", "image/png", 1));
+        when(mapAssetMapper.insert(any(MapAsset.class))).thenAnswer(invocation -> {
+            invocation.<MapAsset>getArgument(0).setId(17L);
+            return 1;
+        });
 
         controller.upload(3L, file, true);
 
@@ -59,6 +63,7 @@ class MapControllerTest {
         verify(jdbcTemplate, never()).update("delete from rooms where floor_id = ?", 3L);
         verify(jdbcTemplate, never()).update("delete from floor_plan_markers where floor_id = ?", 3L);
         verify(jdbcTemplate).update(contains("delete from map_assets"), eq(3L));
+        verify(jdbcTemplate).update(contains("x_percent = coalesce"), eq(17L), eq(3L));
         verify(mapAssetMapper).insert(any(MapAsset.class));
     }
 }

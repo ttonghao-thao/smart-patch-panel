@@ -1077,7 +1077,7 @@ async function sendFloorPlanUpload(options: UploadRequestOptions, replace: boole
     await nextTick();
     options.onSuccess?.(data);
     await Promise.all([loadMarkers(), loadInfoPoints()]);
-    ElMessage.success(`户型图已上传：${asset.fileName}`);
+    ElMessage.success(`楼层图已上传：${asset.fileName}`);
   } catch (error) {
     options.onError?.(uploadError(readError(error)));
     ElMessage.error(readError(error));
@@ -1099,11 +1099,11 @@ async function addMarker(event: MouseEvent) {
     return;
   }
   if (!selectedMap.value) {
-    ElMessage.warning('请先选择或上传户型图');
+    ElMessage.warning('请先选择或上传楼层图');
     return;
   }
   if (!canUsePlanImage.value) {
-    ElMessage.warning('当前户型图不可直接标记，请上传图片格式底图');
+    ElMessage.warning('当前楼层图不可直接标记，请上传图片格式底图');
     return;
   }
   const markerType = activeMarkerType.value;
@@ -1942,7 +1942,7 @@ onBeforeUnmount(() => {
             <div class="plan-actions">
               <el-select
                 v-model="selectedMapId"
-                placeholder="选择户型图"
+                placeholder="选择楼层图"
                 clearable
                 style="width: 240px"
                 :disabled="!selectedFloorId || !maps.length"
@@ -1962,7 +1962,7 @@ onBeforeUnmount(() => {
                   :loading="uploading"
                   :disabled="!selectedFloorId || uploading || replacingPlan || deletingPlan"
                 >
-                  上传户型图
+                  上传楼层图
                 </el-button>
               </el-upload>
               <el-button
@@ -1974,7 +1974,7 @@ onBeforeUnmount(() => {
                 :disabled="!selectedMap || uploading || replacingPlan || deletingPlan"
                 @click="deleteSelectedFloorPlan"
               >
-                删除户型图
+                删除楼层图
               </el-button>
             </div>
           </section>
@@ -2010,7 +2010,7 @@ onBeforeUnmount(() => {
                 <img v-if="selectedMap && canUsePlanImage" class="plan-image" :src="selectedMap.fileUrl" :alt="selectedMap.fileName" />
                 <div v-else class="plan-placeholder">
                   <el-icon><Picture /></el-icon>
-                  <strong>{{ selectedMap ? '当前文件不是可直接预览的图片' : '请选择或上传楼层户型图' }}</strong>
+                  <strong>{{ selectedMap ? '当前文件不是可直接预览的图片' : '请选择或上传楼层图' }}</strong>
                    <span>{{ selectedMap ? '请重新上传 JPG、JPEG 或 PNG 格式底图' : '上传失败或未选择底图时不能标记，仅支持 JPG、JPEG、PNG' }}</span>
                 </div>
                 <el-tooltip

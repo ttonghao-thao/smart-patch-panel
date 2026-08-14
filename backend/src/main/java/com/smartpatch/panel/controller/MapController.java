@@ -83,6 +83,20 @@ public class MapController {
         asset.setContentType(storedFile.contentType());
         asset.setFileSize(storedFile.size());
         mapAssetMapper.insert(asset);
+        if (asset.getId() != null) {
+            jdbcTemplate.update(
+                """
+                update info_points
+                set map_asset_id = ?,
+                    x_percent = coalesce(x_percent, 8 + mod(id * 37, 84)),
+                    y_percent = coalesce(y_percent, 8 + mod(id * 53, 84)),
+                    updated_at = now()
+                where floor_id = ?
+                  and (map_asset_id is null or x_percent is null or y_percent is null)
+                """,
+                asset.getId(), floorId
+            );
+        }
         return asset;
     }
 

@@ -95,6 +95,7 @@ public class InfoPointController extends BaseCrudController<InfoPoint> {
         validateCreate(entity);
         infoPointMapper.insert(entity);
         upsertProfile(entity);
+        assignInitialFloorMapPosition(entity);
         return hydrate(entity);
     }
 
@@ -899,6 +900,31 @@ public class InfoPointController extends BaseCrudController<InfoPoint> {
         );
         if (updated != 1) {
             throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "信息点地图坐标保存失败");
+        }
+    }
+
+    private void assignInitialFloorMapPosition(InfoPoint point) {
+        if (point.getId() == null || point.getFloorId() == null || point.getMapAssetId() != null
+            || point.getXPercent() != null || point.getYPercent() != null) {
+            return;
+        }
+        int updated = jdbcTemplate.update(
+            """
+            update info_points ip
+            set map_asset_id = latest.id,
+                x_percent = 8 + mod(ip.id * 37, 84),
+                y_percent = 8 + mod(ip.id * 53, 84),
+                updated_at = now()
+            from (
+                select id from map_assets where floor_id = ? order by id desc limit 1
+            ) latest
+            where ip.id = ? and ip.map_asset_id is null and ip.x_percent is null and ip.y_percent is null
+            """,
+            point.getFloorId(), point.getId()
+        );
+        if (updated > 0) {
+            point.setXPercent(BigDecimal.valueOf(8 + Math.floorMod(point.getId() * 37, 84)));
+            point.setYPercent(BigDecimal.valueOf(8 + Math.floorMod(point.getId() * 53, 84)));
         }
     }
 }
