@@ -2,7 +2,6 @@ package com.smartpatch.panel.controller;
 
 import com.smartpatch.panel.config.StorageProperties;
 import java.awt.Graphics2D;
-import java.awt.Rectangle;
 import java.awt.RenderingHints;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
@@ -106,9 +105,15 @@ public class DeviceTemplateActionController {
     public Map<String, Object> supportedTypes() {
         return Map.of(
             "types", java.util.List.of(
-                Map.of("label", "DTU", "value", "DTU", "defaultModelCode", "ws-0", "defaultImage", "/device-panels/dtu.png"),
-                Map.of("label", "配线架", "value", "ELECTRONIC_PATCH_PANEL", "defaultModelCode", "panel-x", "defaultImage", "/device-panels/panel.png"),
-                Map.of("label", "交换机", "value", "SWITCH", "defaultModelCode", "switch-s", "defaultImage", "/device-panels/switch.png")
+                Map.of("label", "DTU", "value", "DTU", "defaultModelCode", "ws-0", "defaultImage", "/device-panels/DTU-1U.png"),
+                Map.of("label", "配线架", "value", "ELECTRONIC_PATCH_PANEL", "defaultModelCode", "panel-x", "defaultImage", "/device-panels/PANEL-1U-24.png"),
+                Map.of("label", "交换机", "value", "SWITCH", "defaultModelCode", "switch-s", "defaultImage", "/device-panels/SWITCH-1U-24.png")
+            ),
+            "samples", java.util.List.of(
+                Map.of("label", "DTU 1U", "deviceType", "DTU", "uHeight", 1, "imageUrl", "/device-panels/DTU-1U.png", "width", 1000, "height", 120),
+                Map.of("label", "配线架 1U 24口", "deviceType", "ELECTRONIC_PATCH_PANEL", "uHeight", 1, "imageUrl", "/device-panels/PANEL-1U-24.png", "width", 1000, "height", 120),
+                Map.of("label", "交换机 1U 24口", "deviceType", "SWITCH", "uHeight", 1, "imageUrl", "/device-panels/SWITCH-1U-24.png", "width", 1000, "height", 120),
+                Map.of("label", "交换机 2U 48口", "deviceType", "SWITCH", "uHeight", 2, "imageUrl", "/device-panels/SWITCH-2U-48.png", "width", 1000, "height", 240)
             )
         );
     }
@@ -119,7 +124,7 @@ public class DeviceTemplateActionController {
         result.put("originalImageUrl", imageUrl);
         result.put("rackFrontImageUrl", rackFrontImageUrl(string(imageUrl)));
         result.put("standard_width", RACK_FRONT_WIDTH);
-        result.put("standard_height", RACK_FRONT_HEIGHT);
+        result.put("standard_height", RACK_FRONT_HEIGHT * Math.max(1, toInt(model.get("u_height"), 1)));
         return result;
     }
 
@@ -212,12 +217,24 @@ public class DeviceTemplateActionController {
     }
 
     @PostMapping("/panel-image")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')")
     public Map<String, Object> uploadPanelImage(
-        @RequestParam String deviceType,
-        @RequestParam String modelCode,
+        @RequestParam Long modelId,
         @RequestParam("file") MultipartFile file
     ) throws IOException {
+        List<Map<String, Object>> models = jdbcTemplate.queryForList(
+            "select model_code, device_category, u_height from device_models where id = ?", modelId);
+        if (models.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "设备型号不存在");
+        }
+        Map<String, Object> model = models.get(0);
+        String deviceType = string(model.get("device_category"));
+        String modelCode = string(model.get("model_code"));
+        int targetHeight = rackFrontHeight(toInt(model.get("u_height"), 1));
+        String contentType = string(file.getContentType()).toLowerCase(Locale.ROOT);
+        if (!Set.of("image/png", "image/jpeg", "image/jpg").contains(contentType)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "设备样张仅支持PNG、JPG或JPEG");
+        }
         String normalizedType = normalizeType(deviceType).toLowerCase(Locale.ROOT).replace("electronic_patch_panel", "panel");
         String normalizedModelCode = required(modelCode, "型号ID不能为空").toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9_-]", "-");
         BufferedImage source = ImageIO.read(file.getInputStream());
@@ -227,55 +244,42 @@ public class DeviceTemplateActionController {
         Path directory = Path.of(storageProperties.getLocalPath(), "device-panels").toAbsolutePath().normalize();
         Files.createDirectories(directory);
         String fileName = normalizedType + "-" + normalizedModelCode + ".png";
-        Path target = directory.resolve(fileName).normalize();
-        if (!target.startsWith(directory)) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid upload path");
-        }
-        ImageIO.write(source, "png", target.toFile());
         String rackFrontFileName = rackFrontFileName(fileName);
         Path rackFrontTarget = directory.resolve(rackFrontFileName).normalize();
         if (!rackFrontTarget.startsWith(directory)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid rack front upload path");
         }
-        writeStandardRackFrontImage(source, rackFrontTarget);
+        writeStandardRackFrontImage(source, rackFrontTarget, targetHeight);
+        String normalizedUrl = "/uploads/device-panels/" + rackFrontFileName;
         return Map.of(
-            "url", "/uploads/device-panels/" + fileName,
-            "originalImageUrl", "/uploads/device-panels/" + fileName,
-            "rackFrontImageUrl", "/uploads/device-panels/" + rackFrontFileName,
-            "fileName", fileName,
+            "url", normalizedUrl,
+            "originalImageUrl", normalizedUrl,
+            "rackFrontImageUrl", normalizedUrl,
+            "fileName", rackFrontFileName,
             "width", RACK_FRONT_WIDTH,
-            "height", RACK_FRONT_HEIGHT,
+            "height", targetHeight,
             "originalWidth", source.getWidth(),
             "originalHeight", source.getHeight()
         );
     }
 
-    private void writeStandardRackFrontImage(BufferedImage source, Path target) throws IOException {
-        Rectangle effective = effectiveBounds(source);
-        BufferedImage canvas = new BufferedImage(RACK_FRONT_WIDTH, RACK_FRONT_HEIGHT, BufferedImage.TYPE_INT_ARGB);
+    private void writeStandardRackFrontImage(BufferedImage source, Path target, int targetHeight) throws IOException {
+        BufferedImage canvas = new BufferedImage(RACK_FRONT_WIDTH, targetHeight, BufferedImage.TYPE_INT_ARGB);
         Graphics2D graphics = canvas.createGraphics();
         try {
             graphics.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
             graphics.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);
             graphics.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-            double scale = Math.min(
-                RACK_FRONT_WIDTH / Math.max(1.0, effective.getWidth()),
-                RACK_FRONT_HEIGHT / Math.max(1.0, effective.getHeight())
-            );
-            int drawWidth = Math.max(1, (int) Math.round(effective.getWidth() * scale));
-            int drawHeight = Math.max(1, (int) Math.round(effective.getHeight() * scale));
-            int x = (RACK_FRONT_WIDTH - drawWidth) / 2;
-            int y = (RACK_FRONT_HEIGHT - drawHeight) / 2;
             graphics.drawImage(
                 source,
-                x,
-                y,
-                x + drawWidth,
-                y + drawHeight,
-                effective.x,
-                effective.y,
-                effective.x + effective.width,
-                effective.y + effective.height,
+                0,
+                0,
+                RACK_FRONT_WIDTH,
+                targetHeight,
+                0,
+                0,
+                source.getWidth(),
+                source.getHeight(),
                 null
             );
         } finally {
@@ -284,80 +288,11 @@ public class DeviceTemplateActionController {
         ImageIO.write(canvas, "png", target.toFile());
     }
 
-    private Rectangle effectiveBounds(BufferedImage image) {
-        boolean hasTransparency = hasTransparentPixels(image);
-        int background = averageCornerColor(image);
-        int minX = image.getWidth();
-        int minY = image.getHeight();
-        int maxX = -1;
-        int maxY = -1;
-        for (int y = 0; y < image.getHeight(); y++) {
-            for (int x = 0; x < image.getWidth(); x++) {
-                int argb = image.getRGB(x, y);
-                boolean meaningful = hasTransparency
-                    ? ((argb >>> 24) & 0xff) > 16
-                    : colorDistance(argb, background) > 24;
-                if (!meaningful) {
-                    continue;
-                }
-                minX = Math.min(minX, x);
-                minY = Math.min(minY, y);
-                maxX = Math.max(maxX, x);
-                maxY = Math.max(maxY, y);
-            }
+    private int rackFrontHeight(int uHeight) {
+        if (uHeight < 1 || uHeight > 2) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "当前系统只支持1U或2U设备样张");
         }
-        if (maxX < minX || maxY < minY) {
-            return new Rectangle(0, 0, image.getWidth(), image.getHeight());
-        }
-        Rectangle bounds = new Rectangle(minX, minY, maxX - minX + 1, maxY - minY + 1);
-        double sourceArea = Math.max(1.0, image.getWidth() * image.getHeight());
-        double boundsArea = bounds.getWidth() * bounds.getHeight();
-        if (boundsArea / sourceArea < 0.40) {
-            return new Rectangle(0, 0, image.getWidth(), image.getHeight());
-        }
-        return bounds;
-    }
-
-    private boolean hasTransparentPixels(BufferedImage image) {
-        if (!image.getColorModel().hasAlpha()) {
-            return false;
-        }
-        int stepX = Math.max(1, image.getWidth() / 80);
-        int stepY = Math.max(1, image.getHeight() / 80);
-        for (int y = 0; y < image.getHeight(); y += stepY) {
-            for (int x = 0; x < image.getWidth(); x += stepX) {
-                if (((image.getRGB(x, y) >>> 24) & 0xff) < 250) {
-                    return true;
-                }
-            }
-        }
-        return false;
-    }
-
-    private int averageCornerColor(BufferedImage image) {
-        int[][] points = {
-            {0, 0},
-            {Math.max(0, image.getWidth() - 1), 0},
-            {0, Math.max(0, image.getHeight() - 1)},
-            {Math.max(0, image.getWidth() - 1), Math.max(0, image.getHeight() - 1)}
-        };
-        int r = 0;
-        int g = 0;
-        int b = 0;
-        for (int[] point : points) {
-            int argb = image.getRGB(point[0], point[1]);
-            r += (argb >> 16) & 0xff;
-            g += (argb >> 8) & 0xff;
-            b += argb & 0xff;
-        }
-        return (0xff << 24) | ((r / 4) << 16) | ((g / 4) << 8) | (b / 4);
-    }
-
-    private int colorDistance(int left, int right) {
-        int red = ((left >> 16) & 0xff) - ((right >> 16) & 0xff);
-        int green = ((left >> 8) & 0xff) - ((right >> 8) & 0xff);
-        int blue = (left & 0xff) - (right & 0xff);
-        return Math.abs(red) + Math.abs(green) + Math.abs(blue);
+        return RACK_FRONT_HEIGHT * uHeight;
     }
 
     private String rackFrontImageUrl(String imageUrl) {
@@ -383,7 +318,7 @@ public class DeviceTemplateActionController {
     }
 
     @PostMapping(value = "/{id}/ports/detect", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')")
     @Transactional
     public Map<String, Object> detectPanelPorts(
         @PathVariable Long id,
@@ -398,7 +333,7 @@ public class DeviceTemplateActionController {
     }
 
     @PostMapping(value = "/{id}/ports/detect", consumes = MediaType.APPLICATION_JSON_VALUE)
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')")
     @Transactional
     public Map<String, Object> detectStoredPanelPorts(
         @PathVariable Long id,
@@ -1024,10 +959,14 @@ public class DeviceTemplateActionController {
         values.put("device_category", deviceCategory);
         values.put("panel_image_url", panelImageUrl);
         values.put("port_count", toInt(payload.get("port_count"), defaultPortCount(deviceCategory)));
-        values.put("u_height", toInt(payload.get("u_height"), 1));
+        int uHeight = toInt(payload.get("u_height"), 1);
+        if (uHeight < 1 || uHeight > 2) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "当前系统只支持1U或2U设备");
+        }
+        values.put("u_height", uHeight);
         values.put("panel_layout", StringUtils.hasText(string(payload.get("panel_layout"))) ? string(payload.get("panel_layout")).trim() : defaultLayout(deviceCategory));
-        values.put("standard_width", Math.max(1, toInt(payload.get("standard_width"), RACK_FRONT_WIDTH)));
-        values.put("standard_height", Math.max(1, toInt(payload.get("standard_height"), RACK_FRONT_HEIGHT)));
+        values.put("standard_width", RACK_FRONT_WIDTH);
+        values.put("standard_height", rackFrontHeight(uHeight));
         values.put("remark", string(payload.get("remark")));
         return values;
     }

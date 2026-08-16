@@ -15,7 +15,8 @@
 - MQTT Gateway 始终随 Backend 加载；没有启用配置或 Broker 不可达时保持未连接并记录异常，不影响门户其他功能。Docker Compose 仍通过 `COMPOSE_PROFILES=mqtt-broker` 控制是否启动内置 Mosquitto，留空则使用外部 Broker。
 - “测试”操作使用当前记录中的 Broker、客户端 ID、用户和密码执行真实 MQTT 登录，结果记录为正常或异常。租户类型不再展示或由用户编辑，数据库内部值自动维护。
 - 设备品牌：维护唯一品牌编号和唯一品牌名称，支持新增、编辑、删除。
-- 设备型号管理：在一个工作台维护唯一型号编码、设备类型、品牌、端口数量、样张、U 高度和型号端口，不表示机柜设备实例，也不保存设备名称。类型仅允许交换机、配线架、DTU设备。新型号先保存为 `DRAFT`，此时填写的端口数量只是识别前预设；上传 JPG/JPEG/PNG 样张后执行端口识别，识别结果只在页面预览，可编辑名称、类型、坐标或手工增删端口；最终保存以已确认端口列表为权威更新型号端口数量，一次提交型号和端口并转为 `READY`。型号列表只显示该端口数量，不显示配置数与预设数的比值；下游只可选择 `READY` 型号。
+- 设备型号管理：列表按设备型号、品牌、类型、端口数量、设备高度、状态展示；在同一工作台维护唯一型号编码、设备类型、品牌、端口数量、样张、U高度和型号端口，不表示机柜设备实例，也不保存设备名称。类型仅允许交换机、配线架、DTU，当前产品只允许1U/2U。新型号先保存为 `DRAFT`，此时填写的端口数量只是识别前预设；最终保存以已确认端口列表为权威更新型号端口数量并转为 `READY`。
+- 设备样张：默认样张按类型和U高度精确过滤；运维人员可选择默认样张或上传JPG/JPEG/PNG。后端从型号读取高度并把上传图片强制拉伸为1U `1000×120`或2U `1000×240` PNG，标准化图片用于识别、编辑和机柜展示。`OPERATOR`可配置样张和型号端口，但不能修改型号、品牌、类型、U高度或删除型号。
 - 端口识别：上传目录样张由后端按受限路径读取；内置样张由浏览器转为受限 JSON Data URL，均使用 `save=false` 和 120 秒超时，避免代理环境重复提交 multipart。重复识别按端口顺序继承原型号端口 ID，最终事务保存后再同步设备实例端口。
 - 控制接口测试：选择未归档真实 DTU、MQTT 注册配线架和已配置或已上报的真实端口，测试 `SET_PORT_LED`、`READ_PANEL_STATUS`、`QUERY_JUMPER_STATUS`、`QUERY_ENV_SENSOR`、`SYNC_PORT_MAPPING`、`SYNC_ALL_MAPPING`、`QUERY_DTU_STATUS`、`REBOOT`。页面预览 Topic/Payload，发布后展示真实命令号和 Topic；`OTA_UPGRADE` 不在此页出现，继续由固件升级处理。`SET_PORT_LED`、`SYNC_*`、`REBOOT` 通过7.11 `response` 结束命令；四种查询命令严格按7.10规定的状态主题结束命令，60秒未匹配状态主题则记录 `timeout`；结果区展示状态主题/response的命令日志时间线，提供「查询结果」按钮手动刷新。该页面保留为协议联调工具；生产日常映射配置从机柜规划链路执行。
 - 测试指令记录：从控制接口测试上方的模块导航进入，保留既有运行、取消、命令和日志页面，且明确只用于测试/协议联调；路由与控制接口测试共同限制为 `SUPER_ADMIN/ADMIN/OPERATOR`。生产环境的 DTU/交换机指令查询位于【服务中心 > 指令管理】。
@@ -25,7 +26,7 @@
 
 ## 权限与结果
 
-- 常规系统配置写操作仅对 `SUPER_ADMIN/ADMIN` 开放；控制接口测试对 `SUPER_ADMIN/ADMIN/OPERATOR` 开放，用户维护仅超级管理员可执行。
+- 常规系统配置写操作仅对 `SUPER_ADMIN/ADMIN` 开放；设备型号样张和端口配置、控制接口测试对 `SUPER_ADMIN/ADMIN/OPERATOR` 开放，型号主数据仍仅管理员可写，用户维护仅超级管理员可执行。
 - 前端按钮可见性和后端 `@PreAuthorize` 必须同时校验。
 - 唯一性冲突返回明确冲突信息；失败写操作必须回滚，不能出现数据库已写入但页面提示登录失效。
 - 前端只有真实 HTTP 401 才提示登录失效，403、409、428 和 5xx 分别展示对应错误。
@@ -44,6 +45,7 @@
 - [设备型号与机柜设备实例边界](../changes/2026-08-02-device-model-rack-instance-port-alignment.md)
 - [设备型号与端口管理合并](../changes/2026-08-12-device-model-port-management-integration.md)
 - [型号端口数量以最终确认结果为准](../changes/2026-08-13-device-model-confirmed-port-count.md)
+- [设备样张标准化与2U默认型号](../changes/2026-08-16-device-panel-samples-and-2u-model.md)
 - [系统配置与固件升级页面精简](../changes/2026-08-02-system-config-firmware-page-cleanup.md)
 - [登录页系统名称与提示精简](../changes/2026-08-01-login-page-copy.md)
 - [认证用户短缓存与 DTU 监控分频刷新](../changes/2026-08-01-auth-cache-monitor-refresh.md)

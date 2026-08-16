@@ -29,7 +29,7 @@ class DeviceModelManagementServiceTest {
             "select count(*) from device_models where lower(model_code) = lower(?)", Long.class, "SW-48"))
             .thenReturn(0L);
         when(jdbcTemplate.queryForObject(contains("insert into device_models"), eq(Long.class),
-            eq(3L), eq("SW-48"), eq("SWITCH"), eq(48), eq(1), eq("SWITCH_24_4"), eq("")))
+            eq(3L), eq("SW-48"), eq("SWITCH"), eq(48), eq(2), eq("SWITCH_24_4"), eq(240), eq("")))
             .thenReturn(7L);
         when(jdbcTemplate.queryForList(contains("where model.id = ?"), eq(7L)))
             .thenReturn(List.of(Map.of("id", 7L, "configuration_status", "DRAFT", "version", 0)));
@@ -39,7 +39,7 @@ class DeviceModelManagementServiceTest {
             "model_code", "sw-48",
             "device_category", "SWITCH",
             "port_count", 48,
-            "u_height", 1
+            "u_height", 2
         ));
 
         assertThat(created).containsEntry("id", 7L).containsEntry("configuration_status", "DRAFT");
@@ -62,7 +62,7 @@ class DeviceModelManagementServiceTest {
             "select id from device_model_ports where model_id = ? and visual_role = 'PORT'", Long.class, 7L))
             .thenReturn(List.of(11L, 12L));
         when(jdbcTemplate.update(contains("update device_models"),
-            eq(3L), eq("SW-48"), eq("SWITCH"), eq("/uploads/device-panels/sw-48.png"),
+            eq(3L), eq("SW-48"), eq("SWITCH"), eq("/uploads/device-panels/sw-48-rack-front.png"),
             eq(2), eq(1), eq("SWITCH_24_4"), eq(1000), eq(120), eq(""), eq(7L), eq(2)))
             .thenReturn(1);
         when(jdbcTemplate.queryForList(contains("where model.id = ?"), eq(7L)))
@@ -78,7 +78,7 @@ class DeviceModelManagementServiceTest {
             "brand_id", 3L,
             "model_code", "SW-48",
             "device_category", "SWITCH",
-            "panel_image_url", "/uploads/device-panels/sw-48.png",
+            "panel_image_url", "/uploads/device-panels/sw-48-rack-front.png",
             "port_count", 1,
             "u_height", 1,
             "ports", List.of(port(11L, "GE1", 1), port(12L, "GE2", 2))
@@ -108,7 +108,7 @@ class DeviceModelManagementServiceTest {
             "select id from device_model_ports where model_id = ? and visual_role = 'PORT'", Long.class, 7L))
             .thenReturn(List.of(11L));
         when(jdbcTemplate.update(contains("update device_models"),
-            eq(3L), eq("SW-48"), eq("SWITCH"), eq("/uploads/device-panels/sw-48.png"),
+            eq(3L), eq("SW-48"), eq("SWITCH"), eq("/uploads/device-panels/sw-48-rack-front.png"),
             eq(1), eq(1), eq("SWITCH_24_4"), eq(1000), eq(120), eq(""), eq(7L), eq(2)))
             .thenReturn(1);
         when(jdbcTemplate.queryForList(contains("where model.id = ?"), eq(7L)))
@@ -119,7 +119,7 @@ class DeviceModelManagementServiceTest {
             "brand_id", 3L,
             "model_code", "SW-48",
             "device_category", "SWITCH",
-            "panel_image_url", "/uploads/device-panels/sw-48.png",
+            "panel_image_url", "/uploads/device-panels/sw-48-rack-front.png",
             "port_count", 1,
             "u_height", 1,
             "standard_width", 1000,
@@ -155,6 +155,46 @@ class DeviceModelManagementServiceTest {
                 assertThat(exception.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
                 assertThat(exception.getReason()).contains("设备实例使用");
             });
+    }
+
+    @Test
+    void operatorPanelConfigurationKeepsMasterDataAndDeletesOnlyTheExplicitlyRequestedPort() {
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+        DevicePortProvisioningService provisioningService = mock(DevicePortProvisioningService.class);
+        DeviceModelManagementService service = new DeviceModelManagementService(jdbcTemplate, provisioningService);
+        when(jdbcTemplate.queryForList("select * from device_models where id = ? for update", 7L))
+            .thenReturn(List.of(Map.of(
+                "id", 7L, "version", 2, "brand_id", 3L, "model_code", "SW-48",
+                "device_category", "SWITCH", "u_height", 1, "panel_layout", "SWITCH_24_4", "remark", "")));
+        when(jdbcTemplate.queryForObject("select count(*) from device_brands where id = ?", Long.class, 3L)).thenReturn(1L);
+        when(jdbcTemplate.queryForObject(
+            "select count(*) from device_models where lower(model_code) = lower(?) and id <> ?",
+            Long.class, "SW-48", 7L)).thenReturn(0L);
+        when(jdbcTemplate.queryForObject("select count(*) from devices where model_id = ?", Long.class, 7L)).thenReturn(0L);
+        when(jdbcTemplate.queryForList(
+            "select id from device_model_ports where model_id = ? and visual_role = 'PORT'", Long.class, 7L))
+            .thenReturn(List.of(11L, 12L));
+        when(jdbcTemplate.queryForObject(contains("from ports port"), eq(Long.class), eq(11L))).thenReturn(0L);
+        when(jdbcTemplate.update(contains("update device_models"),
+            eq(3L), eq("SW-48"), eq("SWITCH"), eq("/uploads/device-panels/sw-48-rack-front.png"),
+            eq(1), eq(1), eq("SWITCH_24_4"), eq(1000), eq(120), eq(""), eq(7L), eq(2)))
+            .thenReturn(1);
+        when(jdbcTemplate.queryForList(contains("where model.id = ?"), eq(7L)))
+            .thenReturn(List.of(Map.of("id", 7L, "configuration_status", "READY", "version", 3)));
+
+        service.savePanelConfiguration(7L, Map.ofEntries(
+            Map.entry("expectedVersion", 2),
+            Map.entry("brand_id", 99L),
+            Map.entry("model_code", "HACKED"),
+            Map.entry("device_category", "DTU"),
+            Map.entry("panel_image_url", "/uploads/device-panels/sw-48-rack-front.png"),
+            Map.entry("u_height", 2),
+            Map.entry("removed_port_ids", List.of(11L)),
+            Map.entry("ports", List.of(port(12L, "GE2", 2)))
+        ));
+
+        verify(jdbcTemplate).update("delete from device_model_ports where id = ? and model_id = ?", 11L, 7L);
+        verify(jdbcTemplate, never()).update("delete from device_model_ports where id = ? and model_id = ?", 12L, 7L);
     }
 
     private Map<String, Object> port(Long id, String name, int order) {

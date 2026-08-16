@@ -44,6 +44,16 @@ public class DeviceModelManagementController {
         return service.saveConfiguration(id, payload);
     }
 
+    @PutMapping("/models/{id}/panel-configuration")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')")
+    @CacheEvict(value = "dashboard", allEntries = true)
+    public Map<String, Object> savePanelConfiguration(
+        @PathVariable Long id,
+        @RequestBody Map<String, Object> payload
+    ) {
+        return service.savePanelConfiguration(id, payload);
+    }
+
     @DeleteMapping("/models/{id}")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     @CacheEvict(value = "dashboard", allEntries = true)

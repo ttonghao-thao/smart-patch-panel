@@ -3,6 +3,7 @@ package com.smartpatch.panel.service;
 import com.smartpatch.panel.rack.DevicePortProvisioningService;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -24,6 +25,8 @@ public class DeviceModelManagementService {
 
     private static final Set<String> SUPPORTED_DEVICE_TYPES = Set.of("SWITCH", "ELECTRONIC_PATCH_PANEL", "DTU");
     private static final int MAX_PORT_COUNT = 256;
+    private static final int RACK_FRONT_WIDTH = 1000;
+    private static final int RACK_UNIT_PIXEL_HEIGHT = 120;
     private static final double EPSILON = 0.0000001;
 
     private final JdbcTemplate jdbcTemplate;
@@ -52,11 +55,11 @@ public class DeviceModelManagementService {
                     brand_id, model_code, device_category, panel_image_url, port_count,
                     u_height, panel_layout, system_default, standard_width, standard_height,
                     configuration_status, version, configured_at, remark
-                ) values (?, ?, ?, null, ?, ?, ?, false, 1000, 120, 'DRAFT', 0, null, ?)
+                ) values (?, ?, ?, null, ?, ?, ?, false, 1000, ?, 'DRAFT', 0, null, ?)
                 returning id
                 """, Long.class,
                 values.brandId(), values.modelCode(), values.deviceCategory(), values.portCount(),
-                values.uHeight(), values.panelLayout(), values.remark());
+                values.uHeight(), values.panelLayout(), values.standardHeight(), values.remark());
             return requireModel(id);
         } catch (DataIntegrityViolationException exception) {
             throw integrityFailure(exception);
@@ -65,6 +68,15 @@ public class DeviceModelManagementService {
 
     @Transactional
     public Map<String, Object> saveConfiguration(Long id, Map<String, Object> payload) {
+        return saveConfiguration(id, payload, true);
+    }
+
+    @Transactional
+    public Map<String, Object> savePanelConfiguration(Long id, Map<String, Object> payload) {
+        return saveConfiguration(id, payload, false);
+    }
+
+    private Map<String, Object> saveConfiguration(Long id, Map<String, Object> payload, boolean allowMasterChanges) {
         Map<String, Object> existing = lockModel(id);
         int expectedVersion = requiredInt(payload.get("expectedVersion"), "缺少型号版本，请刷新后重试");
         int currentVersion = integer(existing.get("version"), 0);
@@ -72,13 +84,23 @@ public class DeviceModelManagementService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "设备型号已被其他操作更新，请刷新后重试");
         }
 
-        List<PortValues> ports = portValues(payload);
-        ModelValues values = modelValues(payload, true, ports.size());
+        Map<String, Object> effectivePayload = new LinkedHashMap<>(payload);
+        if (!allowMasterChanges) {
+            effectivePayload.put("brand_id", existing.get("brand_id"));
+            effectivePayload.put("model_code", existing.get("model_code"));
+            effectivePayload.put("device_category", existing.get("device_category"));
+            effectivePayload.put("u_height", existing.get("u_height"));
+            effectivePayload.put("panel_layout", existing.get("panel_layout"));
+            effectivePayload.put("remark", existing.get("remark"));
+        }
+        List<PortValues> ports = portValues(effectivePayload);
+        ModelValues values = modelValues(effectivePayload, true, ports.size());
+        validatePanelImage(values);
         assertModelCodeUnique(values.modelCode(), id);
         validateInUseModelChanges(id, existing, values);
-        validateRemovedPorts(id, ports);
+        Set<Long> removedPortIds = validateRemovedPorts(id, ports, effectivePayload);
 
-        replacePorts(id, ports);
+        replacePorts(id, ports, removedPortIds);
         int updated;
         try {
             updated = jdbcTemplate.update("""
@@ -172,8 +194,8 @@ public class DeviceModelManagementService {
             throw badRequest("端口数量必须在1到256之间");
         }
         int uHeight = requiredInt(payload.get("u_height"), "设备高度不能为空");
-        if (uHeight < 1 || uHeight > 60) {
-            throw badRequest("设备高度必须在1U到60U之间");
+        if (uHeight < 1 || uHeight > 2) {
+            throw badRequest("当前系统只支持1U或2U设备");
         }
         String panelImageUrl = text(payload.get("panel_image_url"));
         if (requireImage && !StringUtils.hasText(panelImageUrl)) {
@@ -187,8 +209,8 @@ public class DeviceModelManagementService {
         if (remark.length() > 500) {
             throw badRequest("备注不能超过500个字符");
         }
-        int standardWidth = positiveInt(payload.get("standard_width"), 1000);
-        int standardHeight = positiveInt(payload.get("standard_height"), 120);
+        int standardWidth = RACK_FRONT_WIDTH;
+        int standardHeight = RACK_UNIT_PIXEL_HEIGHT * uHeight;
         return new ModelValues(
             brandId, modelCode, deviceCategory, panelImageUrl, portCount, uHeight,
             panelLayout, standardWidth, standardHeight, remark);
@@ -200,6 +222,27 @@ public class DeviceModelManagementService {
             : jdbcTemplate.queryForObject("select count(*) from device_models where lower(model_code) = lower(?) and id <> ?", Long.class, modelCode, excludedId);
         if (count != null && count > 0) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "设备型号已存在");
+        }
+    }
+
+    private void validatePanelImage(ModelValues values) {
+        String imageUrl = values.panelImageUrl();
+        if (imageUrl.startsWith("/uploads/device-panels/")) {
+            String fileName = imageUrl.substring("/uploads/device-panels/".length());
+            if (!fileName.matches("[a-z0-9_-]+(?:-rack-front)?\\.png")) {
+                throw badRequest("上传样张路径无效，请重新上传");
+            }
+            return;
+        }
+        boolean compatibleDefault = switch (values.deviceCategory()) {
+            case "DTU" -> values.uHeight() == 1 && imageUrl.equals("/device-panels/DTU-1U.png");
+            case "ELECTRONIC_PATCH_PANEL" -> values.uHeight() == 1 && imageUrl.equals("/device-panels/PANEL-1U-24.png");
+            case "SWITCH" -> (values.uHeight() == 1 && imageUrl.equals("/device-panels/SWITCH-1U-24.png"))
+                || (values.uHeight() == 2 && imageUrl.equals("/device-panels/SWITCH-2U-48.png"));
+            default -> false;
+        };
+        if (!compatibleDefault) {
+            throw badRequest("默认样张与设备类型或高度不匹配");
         }
     }
 
@@ -276,7 +319,7 @@ public class DeviceModelManagementService {
         return ports;
     }
 
-    private void validateRemovedPorts(Long modelId, List<PortValues> ports) {
+    private Set<Long> validateRemovedPorts(Long modelId, List<PortValues> ports, Map<String, Object> payload) {
         Set<Long> existingIds = new LinkedHashSet<>(jdbcTemplate.queryForList(
             "select id from device_model_ports where model_id = ? and visual_role = 'PORT'", Long.class, modelId));
         Set<Long> incomingIds = ports.stream().map(PortValues::id).filter(Objects::nonNull)
@@ -284,29 +327,29 @@ public class DeviceModelManagementService {
         if (!existingIds.containsAll(incomingIds)) {
             throw badRequest("端口数据不属于当前设备型号，请刷新后重试");
         }
-        existingIds.removeAll(incomingIds);
-        if (existingIds.isEmpty()) {
-            return;
+        Set<Long> removedIds = new LinkedHashSet<>(existingIds);
+        removedIds.removeAll(incomingIds);
+        Set<Long> requestedRemovedIds = longSet(payload.get("removed_port_ids"));
+        if (!existingIds.containsAll(requestedRemovedIds) || !removedIds.equals(requestedRemovedIds)) {
+            throw badRequest("端口删除范围与当前型号不一致，请刷新后只删除指定端口");
+        }
+        if (removedIds.isEmpty()) {
+            return removedIds;
         }
         Long affectedDevices = jdbcTemplate.queryForObject("""
             select count(distinct port.device_id)
             from ports port
             where port.model_port_id in (%s)
-            """.formatted(placeholders(existingIds.size())), Long.class, existingIds.toArray());
+            """.formatted(placeholders(removedIds.size())), Long.class, removedIds.toArray());
         if (affectedDevices != null && affectedDevices > 0) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "该型号已有设备实例使用被删除的端口，不能直接移除端口");
         }
+        return removedIds;
     }
 
-    private void replacePorts(Long modelId, List<PortValues> ports) {
-        Set<Long> retainedIds = ports.stream().map(PortValues::id).filter(Objects::nonNull)
-            .collect(java.util.stream.Collectors.toSet());
-        List<Long> existingIds = jdbcTemplate.queryForList(
-            "select id from device_model_ports where model_id = ? and visual_role = 'PORT'", Long.class, modelId);
-        for (Long existingId : existingIds) {
-            if (!retainedIds.contains(existingId)) {
-                jdbcTemplate.update("delete from device_model_ports where id = ? and model_id = ?", existingId, modelId);
-            }
+    private void replacePorts(Long modelId, List<PortValues> ports, Set<Long> removedPortIds) {
+        for (Long removedPortId : removedPortIds) {
+            jdbcTemplate.update("delete from device_model_ports where id = ? and model_id = ?", removedPortId, modelId);
         }
         for (PortValues port : ports) {
             double x = port.xRatio() * port.originalWidth();
@@ -442,6 +485,20 @@ public class DeviceModelManagementService {
         } catch (NumberFormatException exception) {
             return null;
         }
+    }
+
+    private Set<Long> longSet(Object value) {
+        if (!(value instanceof List<?> values)) {
+            return Set.of();
+        }
+        Set<Long> result = new LinkedHashSet<>();
+        for (Object item : values) {
+            Long id = nullableLong(item);
+            if (id == null || !result.add(id)) {
+                throw badRequest("待删除端口ID无效或重复");
+            }
+        }
+        return result;
     }
 
     private Double nullableDouble(Object value) {

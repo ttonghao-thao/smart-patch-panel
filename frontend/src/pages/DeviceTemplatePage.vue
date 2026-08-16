@@ -38,6 +38,15 @@ interface DeviceBrand {
   name: string;
 }
 
+interface DefaultPanelSample {
+  label: string;
+  deviceType: DeviceType;
+  uHeight: number;
+  imageUrl: string;
+  width: number;
+  height: number;
+}
+
 interface TemplatePort {
   id?: number;
   port_name?: string;
@@ -75,10 +84,12 @@ const RACK_FRONT_HEIGHT = 120;
 
 const models = ref<DeviceModel[]>([]);
 const brands = ref<DeviceBrand[]>([]);
+const defaultPanelSamples = ref<DefaultPanelSample[]>([]);
 const auth = useAuthStore();
 const selectedModelId = ref<number>();
 const selectedModel = ref<DeviceModel>();
 const templatePorts = ref<TemplatePort[]>([]);
+const removedPortIds = ref<number[]>([]);
 const selectedTemplatePortKey = ref<string | number>();
 const editingPortKey = ref<string | number>();
 const editingPortName = ref('');
@@ -110,12 +121,18 @@ const createForm = reactive({
   remark: ''
 });
 
-const canOperate = computed(() => ['SUPER_ADMIN', 'ADMIN'].includes(String(auth.user?.role || '').toUpperCase()));
+const currentRole = computed(() => String(auth.user?.role || '').toUpperCase());
+const canManageModel = computed(() => ['SUPER_ADMIN', 'ADMIN'].includes(currentRole.value));
+const canConfigurePanel = computed(() => ['SUPER_ADMIN', 'ADMIN', 'OPERATOR'].includes(currentRole.value));
+const canOperate = canConfigurePanel;
 const selectedType = computed(() => deviceTypes.find((type) => type.value === form.device_category));
-const uploadDisabled = computed(() => !canOperate.value || !form.id || !form.device_category || !form.model_code || uploading.value);
+const uploadDisabled = computed(() => !canConfigurePanel.value || !form.id || uploading.value);
 const editablePanelImageUrl = computed(() => form.originalImageUrl || form.panel_image_url || '');
 const frontImageWidth = computed(() => Math.max(1, Number(form.standard_width || selectedModel.value?.standard_width || templatePorts.value[0]?.originalWidth || templatePorts.value[0]?.image_width || RACK_FRONT_WIDTH)));
-const frontImageHeight = computed(() => Math.max(1, Number(form.standard_height || selectedModel.value?.standard_height || templatePorts.value[0]?.originalHeight || templatePorts.value[0]?.image_height || RACK_FRONT_HEIGHT)));
+const frontImageHeight = computed(() => Math.max(1, Number(form.standard_height || selectedModel.value?.standard_height || templatePorts.value[0]?.originalHeight || templatePorts.value[0]?.image_height || RACK_FRONT_HEIGHT * Number(form.u_height || 1))));
+const matchingDefaultSamples = computed(() => defaultPanelSamples.value.filter((sample) => (
+  sample.deviceType === form.device_category && sample.uHeight === Number(form.u_height || 1)
+)));
 
 function resetForm(type: DeviceType = 'SWITCH') {
   const meta = deviceTypes.find((item) => item.value === type) || deviceTypes[2];
@@ -139,6 +156,7 @@ function resetForm(type: DeviceType = 'SWITCH') {
   selectedModel.value = undefined;
   selectedModelId.value = undefined;
   templatePorts.value = [];
+  removedPortIds.value = [];
 }
 
 function syncForm(model: DeviceModel) {
@@ -186,6 +204,11 @@ async function loadBrands() {
   brands.value = data.records;
 }
 
+async function loadDefaultPanelSamples() {
+  const { data } = await http.get('/device-models/supported-types');
+  defaultPanelSamples.value = data.samples || [];
+}
+
 async function loadEditor() {
   if (!selectedModelId.value) {
     return;
@@ -193,6 +216,7 @@ async function loadEditor() {
   const { data } = await http.get(`/device-models/${selectedModelId.value}/visual-editor`);
   selectedModel.value = data.model;
   templatePorts.value = data.ports || [];
+  removedPortIds.value = [];
   selectedTemplatePortKey.value = templatePorts.value[0]?.id || templatePorts.value[0]?.port_order;
   syncForm(data.model);
 }
@@ -204,6 +228,37 @@ function onTypeChange(value: DeviceType) {
   }
   form.port_count = meta.portCount;
   form.panel_layout = meta.layout;
+  onHeightChange();
+}
+
+function onHeightChange() {
+  form.standard_width = RACK_FRONT_WIDTH;
+  form.standard_height = RACK_FRONT_HEIGHT * Number(form.u_height || 1);
+  if (form.panel_image_url?.startsWith('/device-panels/') && !matchingDefaultSamples.value.some((sample) => sample.imageUrl === form.panel_image_url)) {
+    clearPanelPreview();
+  }
+}
+
+function clearPanelPreview() {
+  removedPortIds.value = Array.from(new Set([
+    ...removedPortIds.value,
+    ...templatePorts.value.map((port) => Number(port.id)).filter((id) => Number.isFinite(id) && id > 0)
+  ]));
+  form.panel_image_url = '';
+  form.originalImageUrl = '';
+  form.rackFrontImageUrl = '';
+  templatePorts.value = [];
+}
+
+function selectDefaultSample(imageUrl: string) {
+  const sample = matchingDefaultSamples.value.find((item) => item.imageUrl === imageUrl);
+  if (!sample) return;
+  form.panel_image_url = sample.imageUrl;
+  form.originalImageUrl = sample.imageUrl;
+  form.rackFrontImageUrl = sample.imageUrl;
+  form.standard_width = sample.width;
+  form.standard_height = sample.height;
+  ElMessage.success(`已选择默认样张：${sample.label}`);
 }
 
 function openCreateDialog() {
@@ -327,7 +382,7 @@ async function uploadPanelImage(options: any) {
     const formData = new FormData();
     formData.append('file', options.file);
     const { data } = await http.post('/device-models/panel-image', formData, {
-      params: { deviceType: form.device_category, modelCode: form.model_code },
+      params: { modelId: form.id },
       headers: { 'Content-Type': 'multipart/form-data' }
     });
     form.panel_image_url = data.url;
@@ -388,7 +443,7 @@ async function detectCurrentPanelImage() {
     const existingPorts = [...templatePorts.value].sort(
       (left, right) => Number(left.port_order || 0) - Number(right.port_order || 0)
     );
-    templatePorts.value = (data.ports || []).map((port: Record<string, any>, index: number) => ({
+    const detectedPorts = (data.ports || []).map((port: Record<string, any>, index: number) => ({
       // Recognition is a preview. Reuse the stable template-port identity by order;
       // the final atomic save updates coordinates without breaking instance-port links.
       id: existingPorts[index]?.id,
@@ -406,6 +461,13 @@ async function detectCurrentPanelImage() {
       originalWidth: frontImageWidth.value,
       originalHeight: frontImageHeight.value
     }));
+    const retainedIds = new Set(detectedPorts.map((port: TemplatePort) => port.id).filter(Boolean).map(Number));
+    existingPorts.forEach((port) => {
+      if (port.id && !retainedIds.has(Number(port.id)) && !removedPortIds.value.includes(Number(port.id))) {
+        removedPortIds.value.push(Number(port.id));
+      }
+    });
+    templatePorts.value = detectedPorts;
     selectedTemplatePortKey.value = templatePorts.value[0]?.port_order;
     ElMessage.success(`已识别 ${data.detected || 0} 个端口，请调整坐标后点击保存`);
   } catch (error) {
@@ -561,12 +623,16 @@ function selectedTemplatePort() {
   return templatePorts.value.find((port) => (port.id || port.port_order) === selectedTemplatePortKey.value);
 }
 
-function removeTemplatePort(port: TemplatePort) {
+function removeTemplatePort(port: TemplatePort, rowIndex: number) {
   if (!canOperate.value) {
     return;
   }
+  if (rowIndex < 0 || rowIndex >= templatePorts.value.length || templatePorts.value[rowIndex] !== port) return;
   const key = port.id || port.port_order;
-  templatePorts.value = templatePorts.value.filter((item) => (item.id || item.port_order) !== key);
+  templatePorts.value.splice(rowIndex, 1);
+  if (port.id && !removedPortIds.value.includes(Number(port.id))) {
+    removedPortIds.value.push(Number(port.id));
+  }
   if (selectedTemplatePortKey.value === key) {
     selectedTemplatePortKey.value = templatePorts.value[0]?.id || templatePorts.value[0]?.port_order;
   }
@@ -625,7 +691,10 @@ async function savePorts() {
   }
   portsSaving.value = true;
   try {
-    await http.put(`/device-model-management/models/${form.id}/configuration`, {
+    const endpoint = canManageModel.value
+      ? `/device-model-management/models/${form.id}/configuration`
+      : `/device-model-management/models/${form.id}/panel-configuration`;
+    await http.put(endpoint, {
       expectedVersion: Number(form.version || 0),
       brand_id: form.brand_id,
       model_code: form.model_code,
@@ -639,6 +708,7 @@ async function savePorts() {
       standard_width: frontImageWidth.value,
       standard_height: frontImageHeight.value,
       remark: form.remark,
+      removed_port_ids: removedPortIds.value.filter((id) => !templatePorts.value.some((port) => Number(port.id) === id)),
       ports: templatePorts.value.map(portForSave)
     });
     cancelPortNameEdit();
@@ -711,7 +781,7 @@ function ratio(value: number, fullSize: number) {
 }
 
 onMounted(async () => {
-  await loadBrands();
+  await Promise.all([loadBrands(), loadDefaultPanelSamples()]);
   await loadModels(false);
 });
 </script>
@@ -725,7 +795,7 @@ onMounted(async () => {
       </div>
       <div class="toolbar-actions">
         <el-button :icon="Refresh" @click="loadModels()">刷新</el-button>
-        <el-button v-if="canOperate" type="primary" :icon="Plus" @click="openCreateDialog">新增型号</el-button>
+        <el-button v-if="canManageModel" type="primary" :icon="Plus" @click="openCreateDialog">新增型号</el-button>
       </div>
     </div>
 
@@ -739,10 +809,13 @@ onMounted(async () => {
               {{ deviceTypes.find((type) => type.value === row.device_category)?.label || row.device_category }}
             </template>
           </el-table-column>
-          <el-table-column label="端口" width="86">
+          <el-table-column label="端口数量" width="96">
             <template #default="{ row }">
               {{ row.port_count || 0 }}
             </template>
+          </el-table-column>
+          <el-table-column label="设备高度" width="96">
+            <template #default="{ row }">{{ Number(row.u_height || 1) }}U</template>
           </el-table-column>
           <el-table-column label="状态" width="88">
             <template #default="{ row }">
@@ -758,31 +831,31 @@ onMounted(async () => {
           <el-row :gutter="16">
             <el-col :span="8">
               <el-form-item label="设备型号" required>
-                <el-input v-model="form.model_code" maxlength="128" :disabled="!canOperate" />
+                <el-input v-model="form.model_code" maxlength="128" :disabled="!canManageModel" />
               </el-form-item>
             </el-col>
             <el-col :span="8">
               <el-form-item label="设备类型" required>
-                <el-select v-model="form.device_category" :disabled="!canOperate" @change="onTypeChange">
+                <el-select v-model="form.device_category" :disabled="!canManageModel" @change="onTypeChange">
                   <el-option v-for="type in deviceTypes" :key="type.value" :label="type.label" :value="type.value" />
                 </el-select>
               </el-form-item>
             </el-col>
             <el-col :span="8">
               <el-form-item label="设备品牌" required>
-                <el-select v-model="form.brand_id" filterable :disabled="!canOperate" placeholder="请选择品牌">
+                <el-select v-model="form.brand_id" filterable :disabled="!canManageModel" placeholder="请选择品牌">
                   <el-option v-for="brand in brands" :key="brand.id" :label="`${brand.code} / ${brand.name}`" :value="brand.id" />
                 </el-select>
               </el-form-item>
             </el-col>
             <el-col :span="8">
               <el-form-item label="端口数量">
-                <el-input-number v-model="form.port_count" :min="1" :max="256" :disabled="!canOperate" />
+                <el-input-number v-model="form.port_count" :min="1" :max="256" disabled />
               </el-form-item>
             </el-col>
             <el-col :span="8">
               <el-form-item label="设备高度">
-                <el-input-number v-model="form.u_height" :min="1" :max="60" :disabled="!canOperate" />
+                <el-input-number v-model="form.u_height" :min="1" :max="2" :disabled="!canManageModel" @change="onHeightChange" />
               </el-form-item>
             </el-col>
             <el-col :span="8">
@@ -796,6 +869,14 @@ onMounted(async () => {
               <el-form-item label="设备样张" required>
                 <div class="template-upload-line">
                   <el-input v-model="form.panel_image_url" placeholder="上传后自动生成路径" readonly />
+                  <el-select
+                    :model-value="matchingDefaultSamples.some((sample) => sample.imageUrl === form.panel_image_url) ? form.panel_image_url : ''"
+                    placeholder="选择默认样张"
+                    :disabled="!canConfigurePanel || !form.id || matchingDefaultSamples.length === 0"
+                    @change="selectDefaultSample"
+                  >
+                    <el-option v-for="sample in matchingDefaultSamples" :key="sample.imageUrl" :label="sample.label" :value="sample.imageUrl" />
+                  </el-select>
                   <el-upload :show-file-list="false" :http-request="uploadPanelImage" accept="image/*" :disabled="uploadDisabled">
                     <el-button :icon="UploadFilled" :loading="uploading" :disabled="uploadDisabled">上传样张</el-button>
                   </el-upload>
@@ -809,7 +890,7 @@ onMounted(async () => {
           <span v-if="selectedType" class="muted-text">
             当前类型：{{ selectedType.label }}；只有完成端口确认的型号才可分配给设备
           </span>
-          <el-button v-if="canOperate && !form.system_default" type="danger" plain :icon="Delete" :disabled="!form.id" @click="deleteCurrentModel">删除型号</el-button>
+          <el-button v-if="canManageModel && !form.system_default" type="danger" plain :icon="Delete" :disabled="!form.id" @click="deleteCurrentModel">删除型号</el-button>
         </div>
       </main>
     </div>
@@ -909,8 +990,8 @@ onMounted(async () => {
               <template #default="{ row }"><el-input-number v-model="row.indicator_center_y" :min="0" :max="frontImageHeight" :precision="2" :disabled="!canOperate" /></template>
             </el-table-column>
             <el-table-column label="操作" width="96" fixed="right">
-              <template #default="{ row }">
-                <el-button v-if="canOperate" size="small" type="danger" plain :icon="Delete" @click.stop="removeTemplatePort(row)">删除</el-button>
+              <template #default="{ row, $index }">
+                <el-button v-if="canOperate" size="small" type="danger" plain :icon="Delete" @click.stop="removeTemplatePort(row, $index)">删除</el-button>
               </template>
             </el-table-column>
           </el-table>
@@ -938,7 +1019,7 @@ onMounted(async () => {
         <el-input-number v-model="createForm.port_count" :min="1" :max="256" />
       </el-form-item>
       <el-form-item label="设备高度" required>
-        <el-input-number v-model="createForm.u_height" :min="1" :max="60" />
+        <el-input-number v-model="createForm.u_height" :min="1" :max="2" />
       </el-form-item>
       <el-form-item label="备注">
         <el-input v-model="createForm.remark" type="textarea" maxlength="500" show-word-limit />

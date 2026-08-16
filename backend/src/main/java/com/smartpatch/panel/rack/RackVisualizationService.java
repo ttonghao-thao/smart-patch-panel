@@ -220,7 +220,9 @@ public class RackVisualizationService {
         result.put("originalImageUrl", imageUrl);
         result.put("rackFrontImageUrl", rackFrontImageUrl(imageUrl == null ? "" : String.valueOf(imageUrl)));
         result.put("standard_width", RACK_FRONT_WIDTH);
-        result.put("standard_height", RACK_FRONT_HEIGHT);
+        Long configuredUHeight = number(model.get("u_height"));
+        int uHeight = configuredUHeight == null ? 1 : configuredUHeight.intValue();
+        result.put("standard_height", RACK_FRONT_HEIGHT * Math.max(1, uHeight));
         return result;
     }
 

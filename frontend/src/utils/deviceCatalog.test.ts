@@ -84,6 +84,15 @@ describe('current system management requirements', () => {
     expect(devicePortSource).not.toContain('{{ row.actual_port_count || 0 }}/{{ row.port_count || 0 }}');
     expect(devicePortSource).not.toContain('Number(form.port_count || 0) !== templatePorts.value.length');
     expect(devicePortSource).toContain('保存并完成型号');
+    expect(devicePortSource).toContain("['SUPER_ADMIN', 'ADMIN', 'OPERATOR']");
+    expect(devicePortSource).toContain('/panel-configuration`');
+    expect(devicePortSource).toContain("http.get('/device-models/supported-types')");
+    expect(devicePortSource).toContain('sample.deviceType === form.device_category');
+    expect(devicePortSource).toContain('sample.uHeight === Number(form.u_height || 1)');
+    expect(devicePortSource).toContain('removed_port_ids:');
+    expect(devicePortSource).toContain('templatePorts.value.splice(rowIndex, 1)');
+    expect(devicePortSource).toContain('label="设备高度"');
+    expect(devicePortSource).toContain(':max="2"');
     expect(devicePortSource).not.toContain('设备名称');
     expect(devicePortSource).toContain('上传样张');
     expect(devicePortSource).toContain('params: { save: false }');
@@ -94,7 +103,7 @@ describe('current system management requirements', () => {
     expect(devicePortSource).not.toContain("formData.append('file', new File([blob]");
     expect(devicePortSource).toContain('timeout: 120000');
     expect(devicePortSource).toContain('@image-click="moveSelectedPort"');
-    expect(devicePortSource).toContain('@click.stop="removeTemplatePort(row)"');
+    expect(devicePortSource).toContain('@click.stop="removeTemplatePort(row, $index)"');
     expect(devicePortSource).toContain('@click="savePorts"');
     expect(devicePortSource).toContain('@click="addTemplatePort"');
     expect(devicePortSource).toContain('v-model="row.port_type"');

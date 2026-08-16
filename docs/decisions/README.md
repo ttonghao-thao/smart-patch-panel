@@ -27,3 +27,5 @@ ADR（Architecture Decision Record）记录长期有效、会影响后续实现�
 - [ADR-022：移除遗留批量运维入口并保留正式导出能力](ADR-022-remove-legacy-batch-operations.md)
 - [ADR-023：7.15 广播配置按已注册租户直接发布](ADR-023-dtu-broadcast-config-tenant-scope.md)
 - [ADR-024：服务中心生产指令查询与控制接口测试边界](ADR-024-service-command-query-and-test-command-boundary.md)
+- [ADR-025：VCT 采用受控 CLI/SSH 厂商适配器执行](ADR-025-vct-cli-ssh-execution.md)
+- [ADR-026：设备样张高度、标准化和运维配置边界](ADR-026-device-panel-sample-height-and-operator-boundary.md)

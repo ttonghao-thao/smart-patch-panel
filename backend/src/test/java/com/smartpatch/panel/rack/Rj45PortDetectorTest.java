@@ -170,18 +170,20 @@ class Rj45PortDetectorTest {
     void detectsPortsFromBundledDevicePanelImages() throws Exception {
         Rj45PortDetector detector = new Rj45PortDetector();
 
-        var dtuPorts = detector.detect(ImageIO.read(Path.of("../frontend/public/device-panels/dtu.png").toFile()));
-        var switchPorts = detector.detect(ImageIO.read(Path.of("../frontend/public/device-panels/switch.png").toFile()));
-        var patchPorts = detector.detect(ImageIO.read(Path.of("../frontend/public/device-panels/panel.png").toFile()));
+        var dtuPorts = detector.detect(ImageIO.read(Path.of("../frontend/public/device-panels/DTU-1U.png").toFile()));
+        var switchOneUnitPorts = detector.detect(ImageIO.read(Path.of("../frontend/public/device-panels/SWITCH-1U-24.png").toFile()));
+        var switchTwoUnitPorts = detector.detect(ImageIO.read(Path.of("../frontend/public/device-panels/SWITCH-2U-48.png").toFile()));
+        var patchPorts = detector.detect(ImageIO.read(Path.of("../frontend/public/device-panels/PANEL-1U-24.png").toFile()));
 
-        assertTrue(dtuPorts.size() >= 3, "DTU should detect at least ETH0, ETH1 and CONSOLE");
-        assertTrue(switchPorts.size() >= 24, "switch should detect 24 RJ45 business ports");
+        assertTrue(dtuPorts.size() >= 16, "DTU should detect its 16 numbered RJ45 ports");
+        assertTrue(switchOneUnitPorts.size() >= 24, "1U switch should detect 24 RJ45 business ports");
+        assertTrue(switchTwoUnitPorts.size() >= 48, "2U switch should detect 48 RJ45 business ports");
         assertTrue(patchPorts.size() >= 24, "patch panel should detect 24 RJ45 business ports");
     }
 
     @Test
     void bundledDevicePanelImagesAreReadableByNginxWorker() throws Exception {
-        for (String name : List.of("dtu.png", "switch.png", "panel.png")) {
+        for (String name : List.of("DTU-1U.png", "SWITCH-1U-24.png", "SWITCH-2U-48.png", "PANEL-1U-24.png")) {
             Path image = Path.of("../frontend/public/device-panels", name);
             assertTrue(Files.isReadable(image), name + " must be readable");
             if (!image.getFileSystem().supportedFileAttributeViews().contains("posix")) {

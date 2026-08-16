@@ -6,6 +6,7 @@
 
 ## 索引
 
+- [2026-08-16 设备样张标准化与2U默认型号](2026-08-16-device-panel-samples-and-2u-model.md)
 - [2026-08-14 修复交换机 SNMP 团体字回显与 SPP 标题](2026-08-14-device-snmp-community-and-spp-title.md)
 - [2026-08-14 服务中心指令查询与测试指令边界](2026-08-14-service-command-query-center.md)
 - [2026-08-13 7.15 DTU 批量配置广播页面对齐](2026-08-13-dtu-broadcast-config-tenant-scope.md)

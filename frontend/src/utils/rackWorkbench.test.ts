@@ -147,7 +147,7 @@ describe('rack workbench model', () => {
       ...snapshot,
       deviceDetails: [{
         ...snapshot.deviceDetails[0],
-        model: { panel_image_url: '/device-panels/panel.png', standard_width: 1000, standard_height: 120 },
+        model: { panel_image_url: '/device-panels/PANEL-1U-24.png', standard_width: 1000, standard_height: 120 },
         ports: [{
           ...snapshot.deviceDetails[0].ports[0],
           originalWidth: 2172,
@@ -164,7 +164,7 @@ describe('rack workbench model', () => {
 
     const rack = toRackWorkbenchModel(withLegacyPortGeometry);
 
-    expect(rack.devices[0].frontImageUrl).toBe('/device-panels/panel.png');
+    expect(rack.devices[0].frontImageUrl).toBe('/device-panels/PANEL-1U-24.png');
     expect(rack.devices[0].originalWidth).toBe(1000);
     expect(rack.devices[0].originalHeight).toBe(120);
     expect(rack.devices[0].ports[0].xRatio).toBeCloseTo(0.43);
@@ -210,8 +210,9 @@ describe('rack workbench model', () => {
     expect(devicePortImageSource).toContain('class="port-image-wrapper"');
     expect(devicePortImageSource).toContain('class="port-editor-image"');
     expect(devicePortImageSource).toContain('class="port-overlay"');
-    expect(devicePortImageSource).toContain('width: 1000px');
-    expect(devicePortImageSource).toContain('height: 120px');
+    expect(devicePortImageSource).toContain(':style="{ width: `${imageWidth}px`, height: `${imageHeight}px` }"');
+    expect(devicePortImageSource).toContain('width: 100%');
+    expect(devicePortImageSource).toContain('height: 100%');
     expect(devicePortImageSource).toContain('padding: 8px');
     expect(devicePortImageSource).toContain('overflow-x: auto');
     expect(devicePortImageSource).toContain('overflow-y: hidden');

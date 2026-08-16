@@ -174,7 +174,7 @@ function handleImageLoad(event: Event) {
   <div class="device-port-image">
     <div v-if="imageUrl" class="port-editor-preview-card">
       <div class="port-editor-scroll">
-        <div class="port-image-wrapper">
+        <div class="port-image-wrapper" :style="{ width: `${imageWidth}px`, height: `${imageHeight}px` }">
           <img :key="imageUrl" :src="imageUrl" alt="" class="port-editor-image" draggable="false" @load="handleImageLoad" />
           <svg
             v-if="imageReady"
@@ -255,15 +255,13 @@ function handleImageLoad(event: Event) {
 .port-image-wrapper {
   position: relative;
   display: inline-block;
-  width: 1000px;
-  height: 120px;
   line-height: 0;
   vertical-align: top;
 }
 
 .port-editor-image {
-  width: 1000px;
-  height: 120px;
+  width: 100%;
+  height: 100%;
   display: block;
   object-fit: contain;
   user-select: none;

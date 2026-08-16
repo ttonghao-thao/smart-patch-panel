@@ -21,6 +21,10 @@ class DeviceModelManagementControllerTest {
             .getAnnotation(PreAuthorize.class).value())
             .isEqualTo("hasAnyRole('SUPER_ADMIN','ADMIN')");
         assertThat(DeviceModelManagementController.class
+            .getMethod("savePanelConfiguration", Long.class, Map.class)
+            .getAnnotation(PreAuthorize.class).value())
+            .isEqualTo("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')");
+        assertThat(DeviceModelManagementController.class
             .getMethod("delete", Long.class)
             .getAnnotation(PreAuthorize.class).value())
             .isEqualTo("hasAnyRole('SUPER_ADMIN','ADMIN')");

@@ -126,10 +126,10 @@ class RackVisualizationServiceTest {
         @SuppressWarnings("unchecked")
         Map<String, Object> model = (Map<String, Object>) method.invoke(service, Map.of(
             "id", 1L,
-            "panel_image_url", "/device-panels/panel.png"
+            "panel_image_url", "/device-panels/PANEL-1U-24.png"
         ));
 
-        assertEquals("/device-panels/panel.png", model.get("originalImageUrl"));
-        assertEquals("/device-panels/panel.png", model.get("rackFrontImageUrl"));
+        assertEquals("/device-panels/PANEL-1U-24.png", model.get("originalImageUrl"));
+        assertEquals("/device-panels/PANEL-1U-24.png", model.get("rackFrontImageUrl"));
     }
 }
