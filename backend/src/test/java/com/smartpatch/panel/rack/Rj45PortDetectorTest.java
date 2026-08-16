@@ -40,6 +40,28 @@ class Rj45PortDetectorTest {
     }
 
     @Test
+    void keepsCompleteCandidatesAtBothHorizontalImageEdges() {
+        BufferedImage image = new BufferedImage(2172, 724, BufferedImage.TYPE_INT_RGB);
+        Graphics2D graphics = image.createGraphics();
+        graphics.setColor(Color.WHITE);
+        graphics.fillRect(0, 0, 2172, 724);
+        graphics.setColor(Color.BLACK);
+        graphics.fillRect(48, 300, 58, 50);
+        graphics.fillRect(2040, 300, 94, 50);
+        graphics.dispose();
+
+        var ports = new Rj45PortDetector().detect(image);
+
+        assertEquals(2, ports.size());
+        assertEquals("1", ports.get(0).port());
+        assertEquals(48, ports.get(0).x());
+        assertEquals(58, ports.get(0).width());
+        assertEquals("AUX1", ports.get(1).port());
+        assertEquals(2040, ports.get(1).x());
+        assertEquals(94, ports.get(1).width());
+    }
+
+    @Test
     void mapsDetectionsBackToOriginalImageCoordinatesWithoutStretching() {
         BufferedImage image = new BufferedImage(1086, 362, BufferedImage.TYPE_INT_RGB);
         Graphics2D graphics = image.createGraphics();
@@ -175,10 +197,34 @@ class Rj45PortDetectorTest {
         var switchTwoUnitPorts = detector.detect(ImageIO.read(Path.of("../frontend/public/device-panels/SWITCH-2U-48.png").toFile()));
         var patchPorts = detector.detect(ImageIO.read(Path.of("../frontend/public/device-panels/PANEL-1U-24.png").toFile()));
 
-        assertTrue(dtuPorts.size() >= 16, "DTU should detect its 16 numbered RJ45 ports");
-        assertTrue(switchOneUnitPorts.size() >= 24, "1U switch should detect 24 RJ45 business ports");
-        assertTrue(switchTwoUnitPorts.size() >= 48, "2U switch should detect 48 RJ45 business ports");
-        assertTrue(patchPorts.size() >= 24, "patch panel should detect 24 RJ45 business ports");
+        assertEquals(18, dtuPorts.size(), "DTU should detect 16 numbered ports and two auxiliary ports");
+        assertEquals("1", dtuPorts.get(0).port());
+        assertEquals("16", dtuPorts.get(15).port());
+        assertEquals("AUX1", dtuPorts.get(16).port());
+        assertEquals("AUX2", dtuPorts.get(17).port());
+
+        assertEquals(26, switchOneUnitPorts.size(), () -> "1U switch detections: " + switchOneUnitPorts);
+        assertEquals("1", switchOneUnitPorts.get(0).port());
+        assertEquals("24", switchOneUnitPorts.get(23).port());
+        assertEquals("AUX1", switchOneUnitPorts.get(24).port());
+        assertEquals("AUX2", switchOneUnitPorts.get(25).port());
+        assertTrue(switchOneUnitPorts.get(24).width() >= 28, "Console hot zone should not be clipped");
+        assertTrue(switchOneUnitPorts.get(25).width() >= 28, "SFP hot zone should not be clipped");
+
+        assertEquals(50, switchTwoUnitPorts.size(), "2U switch should detect 48 numbered ports and two auxiliary ports");
+        assertEquals("1", switchTwoUnitPorts.get(0).port());
+        assertEquals("24", switchTwoUnitPorts.get(23).port());
+        assertEquals("AUX1", switchTwoUnitPorts.get(24).port());
+        assertEquals("25", switchTwoUnitPorts.get(25).port());
+        assertEquals("48", switchTwoUnitPorts.get(48).port());
+        assertEquals("AUX2", switchTwoUnitPorts.get(49).port());
+        assertTrue(switchTwoUnitPorts.get(24).width() >= 28, "Console hot zone should not be clipped");
+        assertTrue(switchTwoUnitPorts.get(49).width() >= 28, "SFP/SFP+ hot zone should not be clipped");
+
+        assertEquals(25, patchPorts.size(), () -> "patch panel detections: " + patchPorts);
+        assertEquals("1", patchPorts.get(0).port());
+        assertEquals("24", patchPorts.get(23).port());
+        assertEquals("AUX1", patchPorts.get(24).port());
     }
 
     @Test

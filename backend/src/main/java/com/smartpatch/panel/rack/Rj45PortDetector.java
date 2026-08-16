@@ -14,8 +14,8 @@ public class Rj45PortDetector {
 
     public static final int STANDARD_WIDTH = 2172;
     public static final int STANDARD_HEIGHT = 724;
-    private static final int ROI_X1 = 120;
-    private static final int ROI_X2 = 2050;
+    private static final int ROI_X1 = 40;
+    private static final int ROI_X2 = STANDARD_WIDTH;
     private static final int ROI_Y1 = 120;
     private static final int ROI_Y2 = 560;
     private static final int ROW_THRESHOLD = 45;
@@ -30,8 +30,18 @@ public class Rj45PortDetector {
         if (candidates.size() < 3) {
             candidates.addAll(thresholdDetect(image, (red, green, blue, gray) -> gray <= 55, 0.88, false));
         }
+        candidates.removeIf(candidate -> !isInsideSourceContent(candidate, frame));
         candidates = nms(candidates, NMS_IOU);
         return mapBackToSource(groupAndNumber(candidates), frame);
+    }
+
+    private boolean isInsideSourceContent(DetectedPort detection, DetectionFrame frame) {
+        double right = frame.offsetX() + frame.sourceWidth() * frame.scale();
+        double bottom = frame.offsetY() + frame.sourceHeight() * frame.scale();
+        return detection.x() > frame.offsetX() + 2
+            && detection.y() > frame.offsetY() + 2
+            && detection.x() + detection.width() < right - 2
+            && detection.y() + detection.height() < bottom - 2;
     }
 
     private DetectionFrame standardize(BufferedImage source) {
@@ -272,8 +282,10 @@ public class Rj45PortDetector {
             List<DetectedPort> row = rows.get(rowIndex).stream()
                 .sorted(Comparator.comparingDouble(DetectedPort::centerX))
                 .toList();
-            for (DetectedPort detection : row) {
-                boolean aux = detection.centerX() > 1900;
+            int auxStartIndex = findAuxStartIndex(row, rows, rowIndex);
+            for (int detectionIndex = 0; detectionIndex < row.size(); detectionIndex++) {
+                DetectedPort detection = row.get(detectionIndex);
+                boolean aux = detectionIndex >= auxStartIndex;
                 numbered.add(new DetectedPort(
                     aux ? "AUX" + auxIndex++ : String.valueOf(businessIndex++),
                     detection.x(),
@@ -290,6 +302,24 @@ public class Rj45PortDetector {
             }
         }
         return numbered;
+    }
+
+    private int findAuxStartIndex(List<DetectedPort> row, List<List<DetectedPort>> rows, int rowIndex) {
+        double auxBoundary = STANDARD_WIDTH * 0.90;
+        double peerBusinessEdge = rows.stream()
+            .filter(peer -> peer != rows.get(rowIndex) && peer.size() >= 4)
+            .mapToDouble(peer -> peer.stream().mapToDouble(DetectedPort::centerX).max().orElse(0.0))
+            .min()
+            .orElse(0.0);
+        if (peerBusinessEdge > 0.0) {
+            auxBoundary = Math.min(auxBoundary, peerBusinessEdge + 120.0);
+        }
+        for (int index = 0; index < row.size(); index++) {
+            if (row.get(index).centerX() > auxBoundary) {
+                return index;
+            }
+        }
+        return row.size();
     }
 
     private static final class BoundingBox {

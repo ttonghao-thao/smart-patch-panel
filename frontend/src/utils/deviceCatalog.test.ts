@@ -83,6 +83,9 @@ describe('current system management requirements', () => {
     expect(devicePortSource).toContain('{{ row.port_count || 0 }}');
     expect(devicePortSource).not.toContain('{{ row.actual_port_count || 0 }}/{{ row.port_count || 0 }}');
     expect(devicePortSource).not.toContain('Number(form.port_count || 0) !== templatePorts.value.length');
+    expect(devicePortSource).toContain('label="端口数量预设"');
+    expect(devicePortSource).toContain('不限制识别数量');
+    expect(devicePortSource).toContain('最终数量以“保存并完成型号”时确认的端口列表为准');
     expect(devicePortSource).toContain('保存并完成型号');
     expect(devicePortSource).toContain("['SUPER_ADMIN', 'ADMIN', 'OPERATOR']");
     expect(devicePortSource).toContain('/panel-configuration`');

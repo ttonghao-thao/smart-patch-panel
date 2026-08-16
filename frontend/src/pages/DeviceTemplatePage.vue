@@ -1015,8 +1015,11 @@ onMounted(async () => {
       <el-form-item label="设备型号" required>
         <el-input v-model="createForm.model_code" maxlength="128" placeholder="请输入型号编码" />
       </el-form-item>
-      <el-form-item label="端口数量" required>
-        <el-input-number v-model="createForm.port_count" :min="1" :max="256" />
+      <el-form-item label="端口数量预设" required>
+        <div>
+          <el-input-number v-model="createForm.port_count" :min="1" :max="256" />
+          <div class="field-tip">仅用于创建待配置草稿，不限制识别数量；最终数量以“保存并完成型号”时确认的端口列表为准。</div>
+        </div>
       </el-form-item>
       <el-form-item label="设备高度" required>
         <el-input-number v-model="createForm.u_height" :min="1" :max="2" />
@@ -1033,6 +1036,13 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+.field-tip {
+  margin-top: 5px;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
 .port-name-cell {
   width: 100%;
   padding: 6px 8px;
