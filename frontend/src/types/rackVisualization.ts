@@ -39,6 +39,8 @@ export interface RackDevice {
   uHeight: number;
   depthMm?: number;
   status?: string;
+  dtuControllerId?: number;
+  dtuCode?: string;
 }
 
 export interface RackPort {

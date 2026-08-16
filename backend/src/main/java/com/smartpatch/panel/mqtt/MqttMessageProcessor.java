@@ -750,6 +750,13 @@ public class MqttMessageProcessor {
     }
 
     private void upsertPanel(Long dtuId, Long deviceId, String panelId, Integer address, Integer position, boolean online, Long lastPollTime) {
+        // A real panel identity can move between DTUs. Keep one active owner so
+        // rack selection and port verification never read two concurrent parents.
+        jdbcTemplate.update(
+            "update dtu_panels set active = false, online = false, updated_at = now() where panel_id = ? and dtu_id <> ? and active = true",
+            panelId,
+            dtuId
+        );
         jdbcTemplate.update(
             """
             insert into dtu_panels(dtu_id, device_id, panel_id, address, position, online, active, last_seen_at, updated_at)

@@ -48,7 +48,14 @@ public class RackVisualizationService {
                        d.vendor, d.model, d.model_id as "modelId",
                        d.ip_address as "ipAddress",
                        d.snmp_version as "snmpVersion", d.snmp_community as "snmpCommunity",
-                       d.start_u as "startU", coalesce(dm.u_height, d.u_height) as "uHeight", d.depth_mm as "depthMm", d.status
+                       d.start_u as "startU", coalesce(dm.u_height, d.u_height) as "uHeight", d.depth_mm as "depthMm", d.status,
+                       (select panel.dtu_id from dtu_panels panel
+                        where panel.device_id = d.id and panel.active = true
+                        order by panel.last_seen_at desc nulls last, panel.id limit 1) as "dtuControllerId",
+                       (select controller.code from dtu_panels panel
+                        join dtu_controllers controller on controller.id = panel.dtu_id
+                        where panel.device_id = d.id and panel.active = true
+                        order by panel.last_seen_at desc nulls last, panel.id limit 1) as "dtuCode"
                 from devices d
                 left join device_models dm on dm.id = d.model_id
                 where d.rack_id = ?

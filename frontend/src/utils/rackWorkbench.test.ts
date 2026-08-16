@@ -271,9 +271,20 @@ describe('rack workbench model', () => {
     expect(rackPageSource).toContain('请选择与设备类型和设备型号一致的设备');
     expect(rackPageSource).toContain('label="设备ID" required');
     expect(rackPageSource).toContain('await http.put<SnapshotRackDevice>(`/devices/${targetId}`, payload)');
+    expect(rackPageSource).toContain('/devices/dtu-options-for-rack');
+    expect(rackPageSource).toContain('label="控制 DTU" required');
+    expect(rackPageSource).toContain('dtuControllerId: isPatchPanelDevice.value ? switchForm.value.dtuControllerId : null');
+    expect(rackPageSource).toContain('dtuOptions.value.find((option) => option.same_rack)?.id');
     expect(rackPageSource).not.toContain("await http.post<SnapshotRackDevice>('/devices'");
     expect(rackPageSource).not.toContain('label="设备名称"');
     expect(rackPageSource).not.toContain('label="设备编号"');
+  });
+
+  it('removes an installed device from the rack without deleting the device asset', () => {
+    expect(rackPageSource).toContain('从机柜移除');
+    expect(rackPageSource).toContain('await http.put(`/devices/${device.id}/rack-placement`, { rackId: null, startU: null })');
+    expect(rackPageSource).toContain('设备资产、端口和 DTU 关系会保留');
+    expect(rackPageSource).not.toContain('await http.delete(`/devices/${device.id}`)');
   });
 
   it('creates switch-to-panel manual plans with an optional information point', () => {

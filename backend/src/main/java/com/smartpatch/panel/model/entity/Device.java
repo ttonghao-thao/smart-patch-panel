@@ -29,6 +29,13 @@ public class Device extends BaseEntity {
 
     private Long modelId;
 
+    /**
+     * Rack placement form field. The DTU controller relationship is kept in
+     * dtu_panels and is not a column on devices.
+     */
+    @TableField(exist = false)
+    private Long dtuControllerId;
+
     private String serialNo;
 
     @NotBlank

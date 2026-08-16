@@ -6,6 +6,8 @@
 
 ## 索引
 
+- [2026-08-16 机柜设备移除与配线架控制 DTU 选择](2026-08-16-rack-device-unmount-and-dtu-selection.md)
+
 - [2026-08-16 设备样张边缘与辅助端口识别修复](2026-08-16-device-panel-edge-port-detection.md)
 - [2026-08-16 设备样张标准化与2U默认型号](2026-08-16-device-panel-samples-and-2u-model.md)
 - [2026-08-14 修复交换机 SNMP 团体字回显与 SPP 标题](2026-08-14-device-snmp-community-and-spp-title.md)

@@ -208,12 +208,14 @@ public class RackController extends BaseCrudController<Rack> {
         jdbcTemplate.update("delete from planned_port_links where rack_id = ?", rackId);
         jdbcTemplate.update(
             """
-                delete from ports
-                where device_id in (select id from devices where rack_id = ?)
+                update devices
+                set rack_id = null, start_u = null, updated_at = now()
+                where rack_id = ?
                 """,
             rackId
         );
-        jdbcTemplate.update("delete from devices where rack_id = ?", rackId);
+        jdbcTemplate.update("update dtu_controllers set rack_id = null, u_position = null, updated_at = now() where rack_id = ?", rackId);
+        jdbcTemplate.update("update nms_patch_panels set rack_id = null, u_position = null, updated_at = now() where rack_id = ?", rackId);
     }
 
     private void validateWiringRoom(Long roomId) {

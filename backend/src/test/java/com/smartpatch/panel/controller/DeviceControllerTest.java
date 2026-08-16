@@ -5,6 +5,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.smartpatch.panel.mapper.DeviceMapper;
@@ -60,5 +61,62 @@ class DeviceControllerTest {
         assertThatThrownBy(() -> controller.delete(8L))
             .isInstanceOf(ResponseStatusException.class)
             .hasMessageContaining("不允许删除");
+    }
+
+    @Test
+    void unmountsDeviceWithoutDeletingItsAssetOrPorts() {
+        DeviceMapper deviceMapper = mock(DeviceMapper.class);
+        DevicePlacementService placementService = mock(DevicePlacementService.class);
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+        Device existing = new Device();
+        existing.setId(9L);
+        existing.setSourceType("MQTT");
+        existing.setDeviceType("DTU");
+        existing.setRackId(3L);
+        existing.setStartU(41);
+        when(deviceMapper.selectById(9L)).thenReturn(existing);
+        DeviceController controller = new DeviceController(
+            deviceMapper,
+            placementService,
+            mock(DevicePortProvisioningService.class),
+            mock(DeviceManagementService.class),
+            mock(SwitchSnmpBindingService.class),
+            jdbcTemplate
+        );
+
+        controller.updateRackPlacement(9L, new DeviceController.RackPlacementRequest(null, null, null));
+
+        verify(placementService).validate(existing, 9L);
+        verify(jdbcTemplate).update(contains("delete from planned_port_links"), eq(3L), eq(9L), eq(9L));
+        verify(jdbcTemplate).update(contains("update devices set rack_id"), isNull(), isNull(), eq(9L));
+        verify(jdbcTemplate).update(contains("update dtu_controllers"), isNull(), isNull(), isNull(), eq(9L));
+        verify(deviceMapper, org.mockito.Mockito.never()).deleteById(9L);
+    }
+
+    @Test
+    void requiresControllerWhenMountingAnUnplacedPatchPanel() {
+        DeviceMapper deviceMapper = mock(DeviceMapper.class);
+        Device existing = new Device();
+        existing.setId(10L);
+        existing.setSourceType("MQTT");
+        existing.setDeviceType("ELECTRONIC_PATCH_PANEL");
+        existing.setModelId(2L);
+        when(deviceMapper.selectById(10L)).thenReturn(existing);
+        Device entity = new Device();
+        entity.setModelId(2L);
+        entity.setRackId(3L);
+        entity.setStartU(31);
+        DeviceController controller = new DeviceController(
+            deviceMapper,
+            mock(DevicePlacementService.class),
+            mock(DevicePortProvisioningService.class),
+            mock(DeviceManagementService.class),
+            mock(SwitchSnmpBindingService.class),
+            mock(JdbcTemplate.class)
+        );
+
+        assertThatThrownBy(() -> controller.update(10L, entity))
+            .isInstanceOf(ResponseStatusException.class)
+            .hasMessageContaining("必须选择控制 DTU");
     }
 }

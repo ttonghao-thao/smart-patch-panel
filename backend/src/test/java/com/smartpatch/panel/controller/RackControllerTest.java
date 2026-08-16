@@ -19,7 +19,7 @@ import org.springframework.web.server.ResponseStatusException;
 class RackControllerTest {
 
     @Test
-    void deleteRackCleansDevicesPortsAndLinksBeforeDeletingRack() {
+    void deleteRackUninstallsDevicesAndCleansRackLinksWithoutDeletingAssets() {
         RackMapper rackMapper = mock(RackMapper.class);
         RackVisualizationService visualizationService = mock(RackVisualizationService.class);
         JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
@@ -32,8 +32,9 @@ class RackControllerTest {
         controller.delete(3L);
 
         verify(jdbcTemplate).update(contains("delete from planned_port_links"), eq(3L));
-        verify(jdbcTemplate).update(contains("delete from ports"), eq(3L));
-        verify(jdbcTemplate).update(contains("delete from devices"), eq(3L));
+        verify(jdbcTemplate).update(contains("update devices"), eq(3L));
+        verify(jdbcTemplate).update(contains("update dtu_controllers"), eq(3L));
+        verify(jdbcTemplate).update(contains("update nms_patch_panels"), eq(3L));
         verify(rackMapper).deleteById(3L);
     }
 

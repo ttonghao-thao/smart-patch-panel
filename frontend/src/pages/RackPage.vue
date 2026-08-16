@@ -34,6 +34,15 @@ const filterKeyword = ref('');
 const selectedRackId = ref<number>();
 const deviceModels = ref<any[]>([]);
 const availableDevices = ref<any[]>([]);
+interface DtuOption {
+  id: number;
+  dtu_id: string;
+  device_id: number;
+  device_code: string;
+  rack_id?: number;
+  same_rack?: boolean;
+}
+const dtuOptions = ref<DtuOption[]>([]);
 const selectedAvailableDeviceId = ref<number>();
 const savingSwitch = ref(false);
 const savingRack = ref(false);
@@ -53,6 +62,7 @@ const switchForm = ref({
   ipAddress: '',
   snmpVersion: 'v2c',
   snmpCommunity: 'public',
+  dtuControllerId: undefined as number | undefined,
   startU: 1,
   uHeight: 1
 });
@@ -154,6 +164,7 @@ const filteredAvailableDevices = computed(() => switchForm.value.deviceType && s
   )
   : []);
 const isSwitchDevice = computed(() => switchForm.value.deviceType === 'SWITCH');
+const isPatchPanelDevice = computed(() => switchForm.value.deviceType === 'ELECTRONIC_PATCH_PANEL');
 const hasDeviceIp = computed(() => Boolean(switchForm.value.deviceType && switchForm.value.deviceType !== 'ELECTRONIC_PATCH_PANEL'));
 const selectedTemplateUHeight = computed(() => Math.max(1, Number(selectedDeviceModel.value?.u_height || switchForm.value.uHeight || 1)));
 const maxStartU = computed(() => Math.max(1, Number(selectedRack.value?.capacityU || 42) - selectedTemplateUHeight.value + 1));
@@ -217,6 +228,7 @@ async function loadVisualization() {
     return;
   }
   await rackStore.load(selectedRackId.value);
+  await loadDtuOptions();
   if (!rackStore.selectedDeviceId && !rackStore.selectedPortId && rackStore.snapshot?.devices.length) {
     rackStore.selectDevice(rackStore.snapshot.devices[0].id);
   }
@@ -231,6 +243,17 @@ async function loadDeviceModels() {
 async function loadAvailableDevices() {
   const { data } = await http.get('/devices/available-for-rack');
   availableDevices.value = data.records || [];
+}
+
+async function loadDtuOptions() {
+  if (!selectedRackId.value) {
+    dtuOptions.value = [];
+    return;
+  }
+  const { data } = await http.get<{ records: DtuOption[] }>('/devices/dtu-options-for-rack', {
+    params: { rackId: selectedRackId.value }
+  });
+  dtuOptions.value = data.records || [];
 }
 
 async function loadLocationOptions() {
@@ -578,6 +601,7 @@ function openSwitchDialog(unit: number) {
     ipAddress: '',
     snmpVersion: 'v2c',
     snmpCommunity: 'public',
+    dtuControllerId: undefined,
     startU: Math.min(unit, capacity),
     uHeight: 1
   };
@@ -594,6 +618,11 @@ function onAvailableDeviceChange() {
     ipAddress: device.ip_address || '',
     snmpVersion: device.snmp_version || 'v2c',
     snmpCommunity: device.snmp_community || '',
+    dtuControllerId: isPatchPanelDevice.value
+      ? dtuOptions.value.find((option) => option.same_rack)?.id
+        || Number(device.dtu_controller_id || 0)
+        || undefined
+      : undefined,
     startU: switchForm.value.startU,
     uHeight: Number(device.model_u_height || device.u_height || 1)
   };
@@ -607,6 +636,7 @@ function onDeviceTypeChange() {
   switchForm.value.uHeight = 1;
   switchForm.value.snmpVersion = 'v2c';
   switchForm.value.snmpCommunity = '';
+  switchForm.value.dtuControllerId = undefined;
 }
 
 function onModelChange() {
@@ -616,6 +646,9 @@ function onModelChange() {
   switchForm.value.ipAddress = '';
   switchForm.value.snmpVersion = 'v2c';
   switchForm.value.snmpCommunity = '';
+  switchForm.value.dtuControllerId = isPatchPanelDevice.value
+    ? dtuOptions.value.find((option) => option.same_rack)?.id
+    : undefined;
   switchForm.value.uHeight = Number(selectedDeviceModel.value?.u_height || switchForm.value.uHeight || 1);
   switchForm.value.startU = Math.min(switchForm.value.startU, maxStartU.value);
 }
@@ -638,6 +671,7 @@ function openEditDeviceDialog(deviceId?: number | string) {
     ipAddress: device.ipAddress || '',
     snmpVersion: device.snmpVersion || 'v2c',
     snmpCommunity: device.snmpCommunity || 'public',
+    dtuControllerId: Number(device.dtuControllerId || 0) || undefined,
     startU: Number(device.startU || 1),
     uHeight: Number(device.uHeight || 1)
   };
@@ -680,6 +714,10 @@ async function saveSwitch() {
     ElMessage.warning('交换机必须选择 SNMP 版本并填写 SNMP 团体字');
     return;
   }
+  if (isPatchPanelDevice.value && !switchForm.value.dtuControllerId) {
+    ElMessage.warning('配线架上架时必须选择控制 DTU');
+    return;
+  }
   if (!validateSwitchPlacement()) {
     return;
   }
@@ -696,6 +734,7 @@ async function saveSwitch() {
       ipAddress: hasDeviceIp.value ? switchForm.value.ipAddress.trim() || null : null,
       snmpVersion: isSwitchDevice.value ? switchForm.value.snmpVersion : null,
       snmpCommunity: isSwitchDevice.value ? switchForm.value.snmpCommunity.trim() : null,
+      dtuControllerId: isPatchPanelDevice.value ? switchForm.value.dtuControllerId : null,
       startU: switchForm.value.startU,
       uHeight: selectedTemplateUHeight.value,
       status: 'ACTIVE'
@@ -765,8 +804,8 @@ async function deleteSelectedDevice() {
   }
   try {
     await ElMessageBox.confirm(
-      `删除设备「${device.deviceId}」会同步删除该设备端口、规划链路和核验记录，确认继续？`,
-      '删除设备',
+      `确认将设备「${device.deviceId}」从当前机柜移除？设备资产、端口和 DTU 关系会保留，但该设备在本机柜的规划链路会被清理。`,
+      '从机柜移除设备',
       { type: 'warning', confirmButtonText: '确认删除', cancelButtonText: '取消' }
     );
   } catch {
@@ -774,10 +813,12 @@ async function deleteSelectedDevice() {
   }
   savingSwitch.value = true;
   try {
-    await http.delete(`/devices/${device.id}`);
+    await http.put(`/devices/${device.id}/rack-placement`, { rackId: null, startU: null });
     rackStore.selectDevice();
     rackStore.selectPort();
-    ElMessage.success('设备已删除');
+    ElMessage.success('设备已从机柜移除，设备资产仍保留');
+    await loadAvailableDevices();
+    await loadRacks();
     await loadVisualization();
   } catch (error) {
     ElMessage.error(readError(error));
@@ -990,7 +1031,7 @@ function readError(error: unknown) {
       <template v-if="canOperate" #device-actions>
         <div v-if="rackStore.selectedDevice" class="section-actions">
           <el-button size="small" :icon="Edit" @click="openEditDeviceDialog()">编辑</el-button>
-          <el-button v-if="rackStore.selectedDevice.sourceType === 'MANUAL' && rackStore.selectedDevice.deviceType === 'SWITCH'" size="small" type="danger" plain :icon="Delete" :loading="savingSwitch" @click="deleteSelectedDevice">删除</el-button>
+          <el-button size="small" type="danger" plain :icon="Delete" :loading="savingSwitch" @click="deleteSelectedDevice">从机柜移除</el-button>
         </div>
       </template>
 
@@ -1027,6 +1068,23 @@ function readError(error: unknown) {
           <el-option v-for="model in filteredDeviceModels" :key="model.id" :label="model.model_code" :value="Number(model.id)" />
         </el-select>
         <el-input v-else :model-value="selectedDeviceModel?.model_code || '-'" disabled />
+      </el-form-item>
+      <el-form-item v-if="isPatchPanelDevice" label="控制 DTU" required>
+        <el-select
+          v-model="switchForm.dtuControllerId"
+          class="full-input"
+          filterable
+          placeholder="请选择控制 DTU"
+          :disabled="!dtuOptions.length"
+        >
+          <el-option
+            v-for="dtu in dtuOptions"
+            :key="dtu.id"
+            :label="`${dtu.dtu_id}${dtu.same_rack ? ' · 当前机柜' : ''}`"
+            :value="Number(dtu.id)"
+          />
+        </el-select>
+        <span v-if="!dtuOptions.length" class="form-help">系统暂无可用的真实 DTU 设备</span>
       </el-form-item>
       <el-form-item v-if="switchDialogMode === 'create'" label="选择设备" required>
         <el-select v-model="selectedAvailableDeviceId" class="full-input" filterable placeholder="请先选择设备类型和设备型号" :disabled="!switchForm.modelId" @change="onAvailableDeviceChange">
