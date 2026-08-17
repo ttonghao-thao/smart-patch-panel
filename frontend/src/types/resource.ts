@@ -41,6 +41,7 @@ export interface CrudConfig {
   writeRoles?: string[];
   defaultsApiPath?: string;
   operationWidth?: number;
+  operationItemsEqual?: boolean;
 }
 
 export interface PageResponse<T> {

@@ -60,6 +60,7 @@ export const phase2ResourceConfigs: ResourceConfigMap = {
         enabled: false
       },
       operationWidth: 300,
+      operationItemsEqual: true,
       writeRoles: ['SUPER_ADMIN', 'ADMIN']
     },
   dtuBindings: {

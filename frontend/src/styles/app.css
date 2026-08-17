@@ -362,6 +362,16 @@ body {
   margin-left: 0;
 }
 
+.crud-operation-actions--equal {
+  width: 100%;
+  gap: 6px;
+}
+
+.crud-operation-actions--equal .el-button {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
 .cell-text {
   display: block;
   overflow: hidden;

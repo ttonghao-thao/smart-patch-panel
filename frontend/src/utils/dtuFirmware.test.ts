@@ -73,4 +73,15 @@ describe('dtu firmware helpers', () => {
     expect(firmwareUpgradeSource).not.toContain('<small>总设备</small>');
     expect(firmwareUpgradeSource).not.toContain('<small>升级失败</small>');
   });
+
+  it('keeps the firmware table focused on status and progress', () => {
+    const tableSource = firmwareUpgradeSource.slice(
+      firmwareUpgradeSource.indexOf('<section class="firmware-table-wrapper">'),
+      firmwareUpgradeSource.indexOf('<el-dialog v-model="packageVisible"')
+    );
+    expect(tableSource).not.toContain('label="算法"');
+    expect(tableSource).not.toContain('label="最近结果"');
+    expect(tableSource).not.toContain('otaPhaseLabel(row.ota_status)');
+    expect(tableSource).toContain(':percentage="row.uiProgress"');
+  });
 });

@@ -458,25 +458,15 @@ onUnmounted(() => {
         <el-table-column label="校验值" min-width="150">
           <template #default><span class="checksum" :title="firmwarePackage?.checksum">{{ shortChecksum(firmwarePackage?.checksum) }}</span></template>
         </el-table-column>
-        <el-table-column label="算法" width="90">
-          <template #default>{{ firmwarePackage?.checksumType || '-' }}</template>
-        </el-table-column>
         <el-table-column label="强制" width="75">
           <template #default>{{ forceUpgrade ? '是' : '否' }}</template>
         </el-table-column>
         <el-table-column label="状态" min-width="190">
           <template #default="{ row }">
             <div class="ota-state-cell">
-              <span><el-tag :type="otaTag(row.uiStatus)" size="small">{{ otaLabel(row.uiStatus) }}</el-tag><small>{{ otaPhaseLabel(row.ota_status) }}</small></span>
+              <span><el-tag :type="otaTag(row.uiStatus)" size="small">{{ otaLabel(row.uiStatus) }}</el-tag></span>
               <el-progress :percentage="row.uiProgress" :status="progressStatus(row.uiStatus)" :stroke-width="6" />
             </div>
-          </template>
-        </el-table-column>
-        <el-table-column label="最近结果" min-width="190">
-          <template #default="{ row }">
-            <span :class="['ota-result', { failed: row.uiStatus === 'failed' }]">
-              {{ otaErrorLabel(row.ota_error_code, row.ota_error_message, row.ota_status) }}
-            </span>
           </template>
         </el-table-column>
         <el-table-column label="操作" width="170" fixed="right">
@@ -641,15 +631,6 @@ code {
 
 .ota-state-cell small {
   color: #64748b;
-}
-
-.ota-result {
-  color: #64748b;
-  font-size: 12px;
-}
-
-.ota-result.failed {
-  color: #dc2626;
 }
 
 .break-code {

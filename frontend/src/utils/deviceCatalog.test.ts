@@ -150,7 +150,14 @@ describe('current system management requirements', () => {
     expect(phase2ConfigSource).not.toContain("prop: 'customer_id', label: '租户ID', required: true");
     expect(systemConfigSource).toContain("`/system/mqtt-configs/${id}/test`");
     expect(systemConfigSource).toContain('@click="testConnection(row, reload)"');
+    expect(systemConfigSource).not.toContain('<strong>MQTT 客户端配置</strong>');
+    expect(systemConfigSource).toContain('<strong>DTU批量配置广播</strong>');
+    expect(systemConfigSource).not.toContain('7.15 DTU 批量配置广播（下行/上行）');
+    expect(systemConfigSource).toContain(':reserve-keyword="false"');
+    expect(systemConfigSource).toContain('@blur="restoreBroadcastCustomerId"');
+    expect(phase2ConfigSource).toContain('operationItemsEqual: true');
     expect(crudPageSource).toContain('<slot name="row-actions"');
+    expect(crudPageSource).toContain('crud-operation-actions--equal');
   });
 
   it('limits user writes to super admin and enforces first-login password change', () => {
