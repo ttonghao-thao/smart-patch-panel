@@ -33,16 +33,14 @@ const broadcastForm = reactive({
   forceApply: false
 });
 
-function rememberBroadcastCustomerId(value: string | undefined) {
-  const normalized = String(value || '').trim();
+function setBroadcastCustomerId(value: unknown) {
+  const normalized = String(value ?? '').trim();
   if (normalized && broadcastCustomerIds.value.includes(normalized)) {
     broadcastForm.customerId = normalized;
     lastBroadcastCustomerId.value = normalized;
+    return;
   }
-}
-
-function restoreBroadcastCustomerId() {
-  if (!broadcastForm.customerId && broadcastCustomerIds.value.includes(lastBroadcastCustomerId.value)) {
+  if (lastBroadcastCustomerId.value && broadcastCustomerIds.value.includes(lastBroadcastCustomerId.value)) {
     broadcastForm.customerId = lastBroadcastCustomerId.value;
   }
 }
@@ -51,7 +49,9 @@ onMounted(async () => {
   if (!canBroadcast.value) return;
   try {
     const { data } = await http.get('/mqtt/broadcast/config/options');
-    broadcastCustomerIds.value = Array.isArray(data.customerIds) ? data.customerIds : [];
+    broadcastCustomerIds.value = Array.isArray(data.customerIds)
+      ? data.customerIds.map((value: unknown) => String(value).trim()).filter(Boolean)
+      : [];
   } catch {
     broadcastCustomerIds.value = [];
   }
@@ -141,9 +141,9 @@ onUnmounted(() => {
       </template>
     </CrudPage>
     <section v-if="canBroadcast" class="broadcast-config-panel">
-      <div class="step-heading"><span>控制</span><strong>DTU批量配置广播</strong></div>
+      <div class="step-heading"><strong>DTU批量配置广播</strong></div>
       <el-form inline label-position="top">
-        <el-form-item label="租户ID"><el-select v-model="broadcastForm.customerId" filterable :reserve-keyword="false" placeholder="请选择已注册 DTU 的租户ID" :disabled="!broadcastCustomerIds.length" @change="rememberBroadcastCustomerId" @blur="restoreBroadcastCustomerId"><el-option v-for="customerId in broadcastCustomerIds" :key="customerId" :label="customerId" :value="customerId" /></el-select></el-form-item>
+        <el-form-item label="租户ID"><el-select :model-value="broadcastForm.customerId" filterable :reserve-keyword="false" placeholder="请选择已注册 DTU 的租户ID" :disabled="!broadcastCustomerIds.length" @update:model-value="setBroadcastCustomerId"><el-option v-for="customerId in broadcastCustomerIds" :key="customerId" :label="customerId" :value="customerId" /></el-select></el-form-item>
         <el-form-item label="配置版本"><el-input v-model="broadcastForm.configVersion" placeholder="例如 202608132300" /></el-form-item>
         <el-form-item label="心跳间隔(s)"><el-input-number v-model="broadcastForm.heartbeatInterval" :min="10" :max="3600" /></el-form-item>
         <el-form-item label="轮询间隔(ms)"><el-input-number v-model="broadcastForm.pollIntervalMs" :min="100" :max="10000" /></el-form-item>
