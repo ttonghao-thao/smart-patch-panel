@@ -142,6 +142,11 @@ function infoPointTypeLabel(value?: string) {
   const normalized = String(value || '').trim().toUpperCase();
   if (['VOICE', 'PHONE', '语音'].includes(normalized)) return '语音';
   if (['DATA', 'NETWORK', '数据'].includes(normalized)) return '数据';
+  if (['ACCESS_CONTROL', 'ACCESSCONTROL', '门禁'].includes(normalized)) return '门禁';
+  if (['SURVEILLANCE', '监控'].includes(normalized)) return '监控';
+  if (normalized === 'AP') return 'AP';
+  if (['PRINTER', '打印机'].includes(normalized)) return '打印机';
+  if (['OTHER', '其他'].includes(normalized)) return '其他';
   return value || '-';
 }
 

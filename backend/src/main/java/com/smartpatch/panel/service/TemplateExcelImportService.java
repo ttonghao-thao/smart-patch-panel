@@ -240,7 +240,7 @@ public class TemplateExcelImportService {
             }
             String serviceType = data.get("N 类型");
             if (StringUtils.hasText(serviceType) && normalizeServiceType(serviceType) == null) {
-                errors.add("类型必须为 Data 或 Voice");
+                errors.add("类型必须为 Data、Voice、AccessControl、Surveillance、AP、Printer 或 Other");
             }
             String importance = data.get("O 重要程度");
             if (StringUtils.hasText(importance) && normalizeImportance(importance) == null) {
@@ -547,6 +547,11 @@ public class TemplateExcelImportService {
         return switch (text.toUpperCase(Locale.ROOT)) {
             case "DATA" -> "Data";
             case "VOICE" -> "Voice";
+            case "ACCESS_CONTROL" -> "AccessControl";
+            case "SURVEILLANCE" -> "Surveillance";
+            case "AP" -> "AP";
+            case "PRINTER" -> "Printer";
+            case "OTHER" -> "Other";
             default -> throw new IllegalStateException("不支持的信息点类型: " + text);
         };
     }
@@ -857,8 +862,13 @@ public class TemplateExcelImportService {
             return null;
         }
         return switch (value.trim().toUpperCase(Locale.ROOT)) {
-            case "DATA" -> "DATA";
-            case "VOICE" -> "VOICE";
+            case "DATA", "数据" -> "DATA";
+            case "VOICE", "语音" -> "VOICE";
+            case "ACCESS_CONTROL", "ACCESSCONTROL", "门禁" -> "ACCESS_CONTROL";
+            case "SURVEILLANCE", "监控" -> "SURVEILLANCE";
+            case "AP" -> "AP";
+            case "PRINTER", "打印机" -> "PRINTER";
+            case "OTHER", "其他" -> "OTHER";
             default -> null;
         };
     }

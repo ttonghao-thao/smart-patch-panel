@@ -81,6 +81,7 @@ class InfoPointControllerTest {
             "code", "IP-999",
             "hostName", "新主机",
             "macAddress", "CC-DD",
+            "serviceType", "AP",
             "department", "研发部"
         ));
 
@@ -88,8 +89,38 @@ class InfoPointControllerTest {
             Long.valueOf(9L).equals(point.getId())
                 && "IP-999".equals(point.getCode())
                 && "新主机".equals(point.getName())
+                && "AP".equals(point.getServiceType())
         ));
         verify(jdbcTemplate).update(contains("insert into info_point_profiles"), eq(9L), any(), any(), eq("研发部"), any(), eq("CC-DD"), any());
+    }
+
+    @Test
+    void updateRejectsUnsupportedInformationPointServiceType() {
+        InfoPointMapper mapper = mock(InfoPointMapper.class);
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+        InfoPointController controller = new InfoPointController(mapper, jdbcTemplate);
+        InfoPoint existing = new InfoPoint();
+        existing.setId(9L);
+        existing.setCode("IP-001");
+        existing.setFloorId(1L);
+        existing.setRoomId(2L);
+        when(mapper.selectById(9L)).thenReturn(existing);
+        when(jdbcTemplate.queryForList(contains("from rooms r"), eq(2L), eq(1L)))
+            .thenReturn(List.of(Map.of(
+                "buildingName", "一号楼", "floorName", "一层", "floorNo", 1,
+                "roomName", "101", "roomCode", "101", "roomType", "NORMAL"
+            )));
+
+        ResponseStatusException exception = assertThrows(ResponseStatusException.class, () -> controller.updatePoint(9L, Map.of(
+            "floorId", 1L,
+            "roomId", 2L,
+            "code", "IP-001",
+            "hostName", "主机",
+            "serviceType", "UNKNOWN"
+        )));
+
+        assertEquals(HttpStatus.BAD_REQUEST, exception.getStatusCode());
+        verify(mapper, never()).updateById(any(InfoPoint.class));
     }
 
     @Test

@@ -100,7 +100,7 @@ class TemplateExcelImportServiceTest {
         TemplateExcelImportService service = new TemplateExcelImportService(jdbcTemplate);
 
         Map<String, Object> result = service.validateInfoPoints(workbook("信息点", TemplateExcelImportService.INFO_POINT_HEADERS, List.of(
-            List.of("一号楼", "一层", "1F", "办公室", "102", "普通房间", "TD1", "172.19.21.19", "d0:11:e5:82:37:99", "Hostname1", "开发部", "聂文", "021-82738123,13234234123", "Data", "Common"),
+            List.of("一号楼", "一层", "1F", "办公室", "102", "普通房间", "TD1", "172.19.21.19", "d0:11:e5:82:37:99", "Hostname1", "开发部", "聂文", "021-82738123,13234234123", "门禁", "Common"),
             List.of("一号楼", "一层", "1F", "办公室", "102", "普通房间", "TD2", "999.1.1.1", "bad-mac", "Hostname2", "开发部", "肖海", "021-82738123", "Video", "VIP")
         )));
 

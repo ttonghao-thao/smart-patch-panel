@@ -78,6 +78,20 @@ describe('building management workbench', () => {
     expect(buildingWorkbenchSource).toContain("router.push({ path: '/racks', query: { roomId: String(marker.targetId) } })");
   });
 
+  it('deletes a selected information-point marker through the information-point ledger API', () => {
+    expect(buildingWorkbenchSource).toContain("http.delete(`/info-points/${infoPoint.id}`)");
+    expect(buildingWorkbenchSource).toContain('信息点标记及其台账数据已删除');
+    expect(buildingWorkbenchSource).toContain(':disabled="(!selectedMarker && !selectedInfoPoint) || actionSaving"');
+    expect(buildingWorkbenchSource).toContain("await Promise.all([loadInfoPoints(), loadResourceTree()])");
+  });
+
+  it('exposes all supported information-point service types in both map and ledger editing', () => {
+    ['DATA', 'VOICE', 'ACCESS_CONTROL', 'SURVEILLANCE', 'AP', 'PRINTER', 'OTHER'].forEach((type) => {
+      expect(buildingWorkbenchSource).toContain(`value: '${type}'`);
+      expect(infoPointManageSource).toContain(`value: '${type}'`);
+    });
+  });
+
   it('uses information-point ID and required location while keeping other attributes optional', () => {
     expect(infoPointManageSource).toContain('label="信息点ID" required');
     expect(infoPointManageSource).toContain('/^[A-Za-z0-9-]+$/');

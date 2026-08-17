@@ -124,6 +124,20 @@ const form = reactive({
   remark: ''
 });
 
+const infoPointServiceTypeOptions = [
+  { label: '数据', value: 'DATA' },
+  { label: '语音', value: 'VOICE' },
+  { label: '门禁', value: 'ACCESS_CONTROL' },
+  { label: '监控', value: 'SURVEILLANCE' },
+  { label: 'AP', value: 'AP' },
+  { label: '打印机', value: 'PRINTER' },
+  { label: '其他', value: 'OTHER' }
+];
+
+function serviceTypeText(value?: string) {
+  return infoPointServiceTypeOptions.find((item) => item.value === value)?.label || '-';
+}
+
 async function loadPoints() {
   if (loading.value) {
     return;
@@ -510,7 +524,7 @@ watch(roomId, () => {
       <el-table-column prop="personName" label="联系人" width="110" />
       <el-table-column prop="phone" label="电话" width="130" />
       <el-table-column prop="serviceType" label="类型" width="100">
-        <template #default="{ row }">{{ row.serviceType === 'VOICE' ? '语音' : row.serviceType === 'DATA' ? '数据' : '-' }}</template>
+        <template #default="{ row }">{{ serviceTypeText(row.serviceType) }}</template>
       </el-table-column>
       <el-table-column prop="importanceLevel" label="重要程度" width="110">
         <template #default="{ row }">
@@ -592,8 +606,7 @@ watch(roomId, () => {
         </el-form-item>
         <el-form-item label="类型">
           <el-select v-model="form.serviceType" clearable class="full-input" placeholder="可不选择">
-            <el-option label="数据" value="DATA" />
-            <el-option label="语音" value="VOICE" />
+            <el-option v-for="item in infoPointServiceTypeOptions" :key="item.value" :label="item.label" :value="item.value" />
           </el-select>
         </el-form-item>
         <el-form-item label="状态">

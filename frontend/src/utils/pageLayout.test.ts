@@ -40,6 +40,7 @@ describe('second-level page layout', () => {
     expect(adminLayoutSource).not.toContain('`${group.title} / ${item.label}`');
     expect(adminLayoutSource).toContain("{ path: '/building-workbench', label: '楼栋管理'");
     expect(adminLayoutSource).toContain("{ path: '/info-points', label: '信息点管理'");
+    expect(adminLayoutSource).not.toContain("label: '快速查询'");
     expect(adminLayoutSource).toContain('<h1>{{ currentMenuTitle }}</h1>');
     expect(adminLayoutSource).not.toContain('综合布线资源、端口和链路管理');
     expect(operationsScreenSource).toContain('<h1>综合运营大屏</h1>');
@@ -89,7 +90,7 @@ describe('second-level page layout', () => {
       adminLayoutSource.indexOf('const moduleNavigations')
     );
     expect(primaryMenu.match(/title: '/g)).toHaveLength(4);
-    expect(primaryMenu.match(/icon: /g)).toHaveLength(19);
+    expect(primaryMenu.match(/icon: /g)).toHaveLength(18);
     expect(primaryMenu).toContain("title: '运维闭环'");
     expect(primaryMenu).not.toContain("label: '链路工作台'");
     expect(primaryMenu).not.toContain("label: '空间可视化'");

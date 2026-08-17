@@ -12,7 +12,9 @@ import jakarta.servlet.http.HttpServletRequest;
 import java.math.BigDecimal;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Pattern;
 import lombok.RequiredArgsConstructor;
 import org.springframework.cache.annotation.CacheEvict;
@@ -41,6 +43,9 @@ import org.springframework.web.server.ResponseStatusException;
 public class InfoPointController extends BaseCrudController<InfoPoint> {
 
     private static final Pattern INFO_POINT_ID = Pattern.compile("^[A-Za-z0-9-]+$");
+    private static final Set<String> SERVICE_TYPES = Set.of(
+        "DATA", "VOICE", "ACCESS_CONTROL", "SURVEILLANCE", "AP", "PRINTER", "OTHER"
+    );
 
     private final InfoPointMapper infoPointMapper;
     private final JdbcTemplate jdbcTemplate;
@@ -298,7 +303,7 @@ public class InfoPointController extends BaseCrudController<InfoPoint> {
         validateAndFillLocation(point);
         point.setPointType(trim(point.getPointType()));
         point.setImportanceLevel(normalizeEnum(point.getImportanceLevel(), ""));
-        point.setServiceType(normalizeEnum(point.getServiceType(), ""));
+        point.setServiceType(normalizeServiceType(point.getServiceType()));
         point.setStatus(normalizeEnum(point.getStatus(), "ACTIVE"));
         point.setDepartment(trim(point.getDepartment()));
         point.setPersonName(trim(point.getPersonName()));
@@ -782,6 +787,14 @@ public class InfoPointController extends BaseCrudController<InfoPoint> {
 
     private String normalizeEnum(String value, String fallback) {
         return StringUtils.hasText(value) ? value.trim().toUpperCase() : fallback;
+    }
+
+    private String normalizeServiceType(String value) {
+        String normalized = StringUtils.hasText(value) ? value.trim().toUpperCase(Locale.ROOT) : "";
+        if (!normalized.isEmpty() && !SERVICE_TYPES.contains(normalized)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "不支持的信息点类型: " + value);
+        }
+        return normalized;
     }
 
     private String trim(String value) {

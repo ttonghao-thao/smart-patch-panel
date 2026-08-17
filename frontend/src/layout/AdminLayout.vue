@@ -10,7 +10,6 @@ import {
   OfficeBuilding,
   Operation,
   Promotion,
-  Search,
   SwitchButton,
   Tickets,
   Tools,
@@ -60,8 +59,7 @@ const menuGroups: Array<{ title: string; items: MenuItem[] }> = [
       { path: '/racks', label: '机柜管理', icon: Operation },
       { path: '/devices', label: '设备管理', icon: Cpu },
       { path: '/ports', label: '端口管理', icon: Tickets },
-      { path: '/info-points', label: '信息点管理', icon: Location },
-      { path: '/phase2/search', label: '快速查询', icon: Search, activePaths: ['/search'] }
+      { path: '/info-points', label: '信息点管理', icon: Location }
     ]
   },
   {

@@ -342,6 +342,16 @@ const markerTypes: Array<{ type: MarkerType; label: string; icon: string; hint: 
   { type: 'WIRING_ROOM', label: '配线间', icon: '配', hint: '配线间位置，双击进入机柜管理' }
 ];
 
+const infoPointServiceTypeOptions = [
+  { label: '数据', value: 'DATA' },
+  { label: '语音', value: 'VOICE' },
+  { label: '门禁', value: 'ACCESS_CONTROL' },
+  { label: '监控', value: 'SURVEILLANCE' },
+  { label: 'AP', value: 'AP' },
+  { label: '打印机', value: 'PRINTER' },
+  { label: '其他', value: 'OTHER' }
+];
+
 async function loadResourceTree() {
   const { data } = await http.get<{ records: Record<string, unknown>[] }>('/buildings/workbench-tree', {
     params: {
@@ -1280,21 +1290,35 @@ async function deleteSelectedMarker() {
   if (actionSaving.value) {
     return;
   }
-  if (!selectedFloorId.value || !selectedMarkerId.value) {
+  const infoPoint = selectedInfoPoint.value;
+  const marker = selectedMarker.value;
+  if (!infoPoint?.id && (!selectedFloorId.value || !marker?.id)) {
     ElMessage.warning('请先选择一个标记');
     return;
   }
   try {
-    await ElMessageBox.confirm('确认删除选中的户型图标记？', '删除标记', { type: 'warning' });
+    const message = infoPoint?.id
+      ? `确认删除信息点「${infoPoint.code || infoPoint.id}」？删除后信息点管理中的数据也会被删除。`
+      : '确认删除选中的户型图标记？';
+    await ElMessageBox.confirm(message, '删除标记', { type: 'warning' });
   } catch {
     return;
   }
   actionSaving.value = true;
   try {
-    await http.delete(`/floors/${selectedFloorId.value}/markers/${selectedMarkerId.value}`);
-    selectedMarkerId.value = undefined;
-    await loadMarkers();
-    ElMessage.success('标记已删除');
+    if (infoPoint?.id) {
+      await http.delete(`/info-points/${infoPoint.id}`);
+      selectedInfoPointId.value = undefined;
+      selectedDialogInfoPointId.value = undefined;
+      infoPointDialogVisible.value = false;
+      await Promise.all([loadInfoPoints(), loadResourceTree()]);
+      ElMessage.success('信息点标记及其台账数据已删除');
+    } else {
+      await http.delete(`/floors/${selectedFloorId.value}/markers/${marker?.id}`);
+      selectedMarkerId.value = undefined;
+      await Promise.all([loadMarkers(), loadResourceTree()]);
+      ElMessage.success('标记已删除');
+    }
   } catch (error) {
     ElMessage.error(readError(error));
   } finally {
@@ -1560,7 +1584,7 @@ function importanceText(value?: string) {
 }
 
 function serviceTypeText(value?: string) {
-  return value === 'VOICE' ? '语音' : value === 'DATA' ? '数据' : '-';
+  return infoPointServiceTypeOptions.find((item) => item.value === value)?.label || '-';
 }
 
 function topologyText(value?: string) {
@@ -1998,8 +2022,8 @@ onBeforeUnmount(() => {
                 <el-button
                   :icon="Delete"
                   :loading="actionSaving"
-                  v-if="canOperate && activeMarkerType !== 'INFO_POINT'"
-                  :disabled="!selectedMarker || actionSaving"
+                  v-if="canOperate"
+                  :disabled="(!selectedMarker && !selectedInfoPoint) || actionSaving"
                   @click="deleteSelectedMarker"
                 >
                   删除选中标记
@@ -2279,8 +2303,7 @@ onBeforeUnmount(() => {
             </el-select>
             <label>类型</label>
             <el-select v-model="infoPointDialogForm.serviceType" clearable placeholder="可不选择">
-              <el-option label="数据" value="DATA" />
-              <el-option label="语音" value="VOICE" />
+              <el-option v-for="item in infoPointServiceTypeOptions" :key="item.value" :label="item.label" :value="item.value" />
             </el-select>
           </section>
         </template>
