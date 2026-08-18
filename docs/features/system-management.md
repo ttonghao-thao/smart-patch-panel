@@ -9,7 +9,7 @@
 - 登录页展示“智能布线管理系统”，不展示初始密码来源或首次改密提示；账号被标记为 `passwordChangeRequired` 时，登录后仍必须进入修改密码页面，完成改密前不能访问其他后台页面。
 - JWT 认证使用默认 15 秒的进程内用户详情缓存，同一用户名在 TTL 内不重复查询数据库；并发首次加载合并为一次查询。用户新增、编辑/启停、重置密码、删除和本人改密成功后立即清除旧用户名及当前用户名缓存，缓存过期后也会自动重新查询；`APP_SECURITY_USER_CACHE_TTL=0s` 可关闭复用。
 - 系统配置：页面直接展示 MQTT 客户端配置，不再重复展示顶部“配置 MQTT 客户端配置”组合标题、环境同步与单运行配置说明；可维护 Broker URI、客户端 ID、用户、密码、根 Topic、选填的租户 ID 和启用状态，并展示 MQTT 联通状态。MQTT 配置表的测试、编辑、删除按钮在同一操作列中等宽分布。客户端 ID 全局唯一取自环境变量 `APP_MQTT_CLIENT_ID`（本系统只有一个），新增与编辑均只读；同一客户端 ID 可配置多个 Broker URI，唯一性由 `(lower(client_id), broker_uri)` 联合保证——同一 Broker 在同一客户端 ID 下不可重复，不同 Broker 可并存。密码不返回明文，已配置密码在编辑时显示固定掩码 `********`，不修改直接保存会保留原密码，输入新值才执行替换。租户 ID 留空时数据库保存为 `NULL`，表示该 Broker 连接不绑定单一租户；多个 Broker 配置可同时留空租户 ID。
-- 系统配置同时提供管理员 DTU批量配置广播入口。页面按 DTU REGISTER 写入的未归档 DTU `customer_id` 提供必选“租户ID”下拉；选择后点击页面空白处只关闭下拉菜单，不清空仍有效的已选租户，组件发出的空值更新也不会覆盖最后一次有效选择，直接发布目标租户配置，不存在单台验证 DTU 场景。广播写入 `mqtt_broadcast_operations`，每个 DTU 的 7.11 `BROADCAST_CONFIG` response 写入明细并在页面显示响应数、失败原因和超时状态。后端拒绝空租户或未注册租户，配置项仍按协议范围校验。
+- 系统配置同时提供管理员 DTU批量配置广播入口。页面按 DTU REGISTER 写入的未归档 DTU `customer_id` 提供必选“租户ID”下拉；选择框使用标准双向绑定和固定宽度，选择后点击页面空白处只关闭下拉菜单，已选租户值及其显示文字均保持可见，直接发布目标租户配置，不存在单台验证 DTU 场景。广播写入 `mqtt_broadcast_operations`，每个 DTU 的 7.11 `BROADCAST_CONFIG` response 写入明细并在页面显示响应数、失败原因和超时状态。后端拒绝空租户或未注册租户，配置项仍按协议范围校验。
 - MQTT 配置编辑的空密码参数使用 PostgreSQL 显式 `varchar` 类型，留空保存不得触发参数类型推断错误，也不得清除数据库中的原密码。
 - 后端启动时将 `APP_MQTT_*` 环境变量同步到默认数据库配置并设为唯一启用配置；门户启用其他配置时自动停用原配置并触发 MQTT Gateway 重载。`mqtt://`、`mqtts://` 会分别规范化为 Paho 支持的 `tcp://`、`ssl://`。新增 MQTT 配置时「是否启用」默认关闭——新增的是备用/待启用配置，不应自动顶掉当前活动配置；同时只能启用一条运行配置由数据库部分唯一索引（`uk_mqtt_client_configs_single_active`）与应用层停用逻辑双重保障。手动新增的配置写入 `customer_type=1`（用户配置），`customer_type=0` 仅由环境同步保留给唯一的环境默认配置（`uk_mqtt_client_configs_single_default` 部分唯一索引）。
 - MQTT Gateway 始终随 Backend 加载；没有启用配置或 Broker 不可达时保持未连接并记录异常，不影响门户其他功能。Docker Compose 仍通过 `COMPOSE_PROFILES=mqtt-broker` 控制是否启动内置 Mosquitto，留空则使用外部 Broker。
@@ -40,6 +40,7 @@
 
 ## 相关记录
 
+- [DTU批量配置广播租户显示修复](../changes/2026-08-18-dtu-broadcast-customer-label-visibility.md)
 - [7.10 控制接口测试入口](../changes/2026-08-05-control-interface-test.md)
 - [控制接口测试展示 DTU 响应结果](../changes/2026-08-07-control-interface-test-response.md)
 - [设备型号与机柜设备实例边界](../changes/2026-08-02-device-model-rack-instance-port-alignment.md)

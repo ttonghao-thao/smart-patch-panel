@@ -18,7 +18,6 @@ const auth = useAuthStore();
 const broadcastSubmitting = ref(false);
 const broadcastStatus = ref<Record<string, any>>();
 const broadcastCustomerIds = ref<string[]>([]);
-const lastBroadcastCustomerId = ref('');
 let broadcastTimer: number | undefined;
 const canBroadcast = computed(() => ['SUPER_ADMIN', 'ADMIN'].includes(String(auth.user?.role || '').toUpperCase()));
 const broadcastForm = reactive({
@@ -32,18 +31,6 @@ const broadcastForm = reactive({
   eventDebounceMs: 200,
   forceApply: false
 });
-
-function setBroadcastCustomerId(value: unknown) {
-  const normalized = String(value ?? '').trim();
-  if (normalized && broadcastCustomerIds.value.includes(normalized)) {
-    broadcastForm.customerId = normalized;
-    lastBroadcastCustomerId.value = normalized;
-    return;
-  }
-  if (lastBroadcastCustomerId.value && broadcastCustomerIds.value.includes(lastBroadcastCustomerId.value)) {
-    broadcastForm.customerId = lastBroadcastCustomerId.value;
-  }
-}
 
 onMounted(async () => {
   if (!canBroadcast.value) return;
@@ -143,7 +130,17 @@ onUnmounted(() => {
     <section v-if="canBroadcast" class="broadcast-config-panel">
       <div class="step-heading"><strong>DTU批量配置广播</strong></div>
       <el-form inline label-position="top">
-        <el-form-item label="租户ID"><el-select :model-value="broadcastForm.customerId" filterable :reserve-keyword="false" placeholder="请选择已注册 DTU 的租户ID" :disabled="!broadcastCustomerIds.length" @update:model-value="setBroadcastCustomerId"><el-option v-for="customerId in broadcastCustomerIds" :key="customerId" :label="customerId" :value="customerId" /></el-select></el-form-item>
+        <el-form-item label="租户ID" class="broadcast-customer-field">
+          <el-select
+            v-model="broadcastForm.customerId"
+            class="broadcast-customer-select"
+            filterable
+            placeholder="请选择已注册 DTU 的租户ID"
+            :disabled="!broadcastCustomerIds.length"
+          >
+            <el-option v-for="customerId in broadcastCustomerIds" :key="customerId" :label="customerId" :value="customerId" />
+          </el-select>
+        </el-form-item>
         <el-form-item label="配置版本"><el-input v-model="broadcastForm.configVersion" placeholder="例如 202608132300" /></el-form-item>
         <el-form-item label="心跳间隔(s)"><el-input-number v-model="broadcastForm.heartbeatInterval" :min="10" :max="3600" /></el-form-item>
         <el-form-item label="轮询间隔(ms)"><el-input-number v-model="broadcastForm.pollIntervalMs" :min="100" :max="10000" /></el-form-item>
@@ -203,6 +200,15 @@ onUnmounted(() => {
   padding: 16px;
   border: 1px solid var(--el-border-color-light);
   border-radius: 8px;
+}
+
+.broadcast-customer-field {
+  flex: 0 0 240px;
+  width: 240px;
+}
+
+.broadcast-customer-select {
+  width: 100%;
 }
 
 .broadcast-result {

@@ -154,10 +154,13 @@ describe('current system management requirements', () => {
     expect(systemConfigSource).toContain('<strong>DTU批量配置广播</strong>');
     expect(systemConfigSource).not.toContain('<span>控制</span>');
     expect(systemConfigSource).not.toContain('7.15 DTU 批量配置广播（下行/上行）');
-    expect(systemConfigSource).toContain(':reserve-keyword="false"');
-    expect(systemConfigSource).toContain(':model-value="broadcastForm.customerId"');
-    expect(systemConfigSource).toContain('@update:model-value="setBroadcastCustomerId"');
-    expect(systemConfigSource).not.toContain('@blur="restoreBroadcastCustomerId"');
+    expect(systemConfigSource).toContain('v-model="broadcastForm.customerId"');
+    expect(systemConfigSource).toContain('class="broadcast-customer-field"');
+    expect(systemConfigSource).toContain('class="broadcast-customer-select"');
+    expect(systemConfigSource).toContain('flex: 0 0 240px;');
+    expect(systemConfigSource).not.toContain('lastBroadcastCustomerId');
+    expect(systemConfigSource).not.toContain('setBroadcastCustomerId');
+    expect(systemConfigSource).not.toContain(':reserve-keyword="false"');
     expect(phase2ConfigSource).toContain('operationItemsEqual: true');
     expect(crudPageSource).toContain('<slot name="row-actions"');
     expect(crudPageSource).toContain('crud-operation-actions--equal');

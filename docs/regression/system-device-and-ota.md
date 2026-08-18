@@ -70,8 +70,9 @@
 - [ ] 广播发布成功展示真实 `msgId`，等待覆盖 DTU 最多 3 秒随机延迟的 5 秒平台窗口后自动刷新 DTU 列表和当前监控数据。
 - [ ] 发现请求状态接口按 requestId 返回响应数量、设备列表和 5 秒超时状态；页面不得把“已发布”提示为“DTU 已响应”。
 - [ ] 未启用 MQTT 配置时不发布广播并给出明确提示；已启用但未配置 `customer_id` 时允许发布全租户发现广播。
-- [ ] 【系统配置】7.15 区块标题为“7.15 DTU 批量配置广播（下行/上行）”，不显示单台验证 DTU、`APPLY_DTU_CONFIG` 按钮或广播结果说明文案；广播表单直接提交 `CONFIG`，保留 `config_version`、`force_apply` 和六项 `items`。
+- [ ] 【系统配置】7.15 区块标题为“DTU批量配置广播”，不显示“控制”标签、单台验证 DTU、`APPLY_DTU_CONFIG` 按钮或广播结果说明文案；广播表单直接提交 `CONFIG`，保留 `config_version`、`force_apply` 和六项 `items`。
 - [ ] “租户ID”是必选下拉，选项来自 DTU REGISTER 写入的未归档 `dtu_controllers`（`record_source = MQTT`）中的非空去重 `customer_id`；无选项时不能提交，手工篡改为空或未注册租户由后端拒绝。
+- [ ] 选择 DTU批量配置广播的租户ID后点击页面空白处，下拉菜单关闭但已选 `customer_id` 文字仍完整可见；发布按钮继续读取同一表单值，选择框不得被同行参数压缩到只剩箭头。
 - [ ] 发布成功后写入 `mqtt_broadcast_operations`，页面按消息 ID 查询每台 DTU 的 7.11 `BROADCAST_CONFIG` response、成功/失败、错误信息和超时状态；不把发布结果冒充设备已应用。
 - [ ] MQTT 客户端配置表的“测试”“编辑”“删除”在同一操作行显示，操作列宽度足够，不发生换行。
 - [ ] DTU监控大屏不出现新增、编辑、删除、DTU名称和数据来源；选择框只显示 `dtu_id`，刷新与发现保持可用。
