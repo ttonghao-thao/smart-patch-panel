@@ -19,4 +19,17 @@ describe('device management relationship views', () => {
     expect(source).toContain('后续 MQTT 同步配线架的默认型号');
     expect(source).toContain('请先在所属 DTU 行设置统一配线架型号');
   });
+
+  it('keeps management table cells and operation actions on one line', () => {
+    expect(source).toContain("row.rowKind === 'DTU' ? `${row.deviceId} · ${row.customerId || '-'}` : row.deviceId");
+    expect(source).toContain('label="配线架"');
+    expect(source).toContain('label="配置"');
+    expect(source).not.toContain('label="RS485 / 配线架"');
+    expect(source).not.toContain('型号已统一');
+    expect(source).not.toContain('row.locationLabel }}<small');
+    expect(source).toContain('table-layout="fixed"');
+    expect(source).toContain('show-overflow-tooltip');
+    expect(source).toContain('width="260" fixed="right"');
+    expect(source).toContain('.operation-cell{display:flex;align-items:center;flex-wrap:nowrap;white-space:nowrap}');
+  });
 });

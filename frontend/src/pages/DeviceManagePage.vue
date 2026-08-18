@@ -117,10 +117,6 @@ function typeLabel(type?: string) {
 function modelOf(asset?: DeviceAsset) { return models.value.find((item) => Number(item.id) === Number(asset?.modelId)); }
 function brandName(asset?: DeviceAsset) { return brands.value.find((item) => Number(item.id) === Number(modelOf(asset)?.brand_id))?.name || '-'; }
 function rackLabel(rack: any) { return [rack.buildingName, rack.floorName, rack.roomName, [rack.code, rack.name].filter(Boolean).join(' / ')].filter(Boolean).join('｜'); }
-function modelStatusLabel(status?: string) {
-  return ({ CONSISTENT: '型号已统一', UNCONFIGURED: '待设为组级型号', PENDING_MODEL: '待完善型号', INCONSISTENT: '型号不一致', NO_ACTIVE_PANEL: '无活动配线架' } as Record<string, string>)[status || ''] || '-';
-}
-function modelStatusType(status?: string) { return status === 'CONSISTENT' ? 'success' : status === 'INCONSISTENT' ? 'danger' : 'warning'; }
 function profileType(status?: string) { return status === 'READY' ? 'success' : 'warning'; }
 function runtimeType(status?: string) { return status === 'ONLINE' ? 'success' : status === 'OFFLINE' ? 'info' : 'warning'; }
 function uRange(asset: DeviceAsset) {
@@ -226,7 +222,7 @@ onMounted(loadData);
         <el-input v-model="keyword" clearable placeholder="搜索设备ID / 型号 / 机柜" @keyup.enter="loadData" />
         <el-select v-model="customerFilter" clearable filterable placeholder="全部租户" @change="loadData"><el-option v-for="customer in customers" :key="customer" :label="customer" :value="customer" /></el-select>
         <el-select v-model="rackFilter" clearable filterable placeholder="全部机柜" @change="loadData"><el-option v-for="rack in racks" :key="rack.id" :label="rackLabel(rack)" :value="rack.id" /></el-select>
-        <el-select v-model="profileFilter" clearable placeholder="资料状态" @change="loadData"><el-option label="已完善" value="READY" /><el-option label="待完善" value="PENDING_MODEL" /></el-select>
+        <el-select v-model="profileFilter" clearable placeholder="配置状态" @change="loadData"><el-option label="已完善" value="READY" /><el-option label="待完善" value="PENDING_MODEL" /></el-select>
         <el-select v-model="onlineFilter" clearable placeholder="运行状态" @change="loadData"><el-option label="在线" value="ONLINE" /><el-option label="离线" value="OFFLINE" /></el-select>
       </div>
       <div class="actions"><el-button v-if="canOperate" type="primary" :icon="Plus" @click="openCreate">新增交换机</el-button><el-button :icon="Refresh" @click="loadData">刷新</el-button></div>
@@ -237,26 +233,26 @@ onMounted(loadData);
     <template v-if="viewMode === 'RELATION'">
       <el-tabs v-model="relationTab">
         <el-tab-pane label="DTU 与配线架" name="DTU">
-          <el-table :data="dtuTreeRows" row-key="treeKey" border default-expand-all :tree-props="{ children: 'children' }">
-            <el-table-column label="设备 / 归属" min-width="230"><template #default="{ row }"><div class="device-cell"><strong>{{ row.deviceId }}</strong><span v-if="row.rowKind === 'DTU'">{{ row.customerId || '-' }}</span><span v-else>所属 {{ row.parentDtuDeviceId || row.group?.dtu?.deviceId || '-' }}</span></div></template></el-table-column>
-            <el-table-column label="型号" min-width="180"><template #default="{ row }"><template v-if="row.rowKind === 'DTU'"><div>{{ row.modelCode || '待完善' }}</div><el-tag size="small" :type="modelStatusType(row.group.panelModelStatus)">{{ row.group.effectivePanelModelCode || '未设置' }} · {{ modelStatusLabel(row.group.panelModelStatus) }}</el-tag></template><template v-else>{{ row.modelCode || '继承待设置' }}</template></template></el-table-column>
-            <el-table-column label="RS485 / 配线架" min-width="160"><template #default="{ row }"><template v-if="row.rowKind === 'DTU'">{{ row.group.activePanelCount }} 台活动配线架<span v-if="row.group.inactivePanelCount">，{{ row.group.inactivePanelCount }} 台非活动</span></template><template v-else>位置 {{ row.chainPosition ?? '-' }} · 地址 {{ row.modbusAddress ?? '-' }}</template></template></el-table-column>
-            <el-table-column label="安装位置" min-width="260"><template #default="{ row }"><div>{{ row.locationLabel }}</div><small v-if="row.rackId">{{ uRange(row) }}</small></template></el-table-column>
-            <el-table-column label="资料" width="105"><template #default="{ row }"><el-tag :type="profileType(row.profileStatus)">{{ row.profileStatus === 'READY' ? '已完善' : '待完善' }}</el-tag></template></el-table-column>
-            <el-table-column label="运行" width="90"><template #default="{ row }"><el-tag :type="runtimeType(row.runtimeStatus)">{{ row.runtimeStatus === 'ONLINE' ? '在线' : row.runtimeStatus === 'OFFLINE' ? '离线' : '-' }}</el-tag></template></el-table-column>
-            <el-table-column v-if="canOperate" label="操作" width="220" fixed="right"><template #default="{ row }"><el-button link type="primary" :icon="Edit" @click="openEdit(row)">编辑</el-button><el-button v-if="row.rowKind === 'DTU'" link type="primary" :icon="Setting" @click="openPanelModel(row.group)">统一配线架型号</el-button><el-button v-if="row.rackId" link @click="goRack(row)">查看机柜</el-button></template></el-table-column>
+          <el-table class="asset-table" :data="dtuTreeRows" row-key="treeKey" border table-layout="fixed" default-expand-all :tree-props="{ children: 'children' }">
+            <el-table-column label="设备 / 归属" min-width="230" show-overflow-tooltip><template #default="{ row }">{{ row.rowKind === 'DTU' ? `${row.deviceId} · ${row.customerId || '-'}` : row.deviceId }}</template></el-table-column>
+            <el-table-column label="型号" min-width="150" show-overflow-tooltip><template #default="{ row }">{{ row.modelCode || (row.rowKind === 'DTU' ? '待完善' : '继承待设置') }}</template></el-table-column>
+            <el-table-column label="配线架" min-width="180" show-overflow-tooltip><template #default="{ row }"><template v-if="row.rowKind === 'DTU'">{{ row.group.activePanelCount }} 台活动配线架<span v-if="row.group.inactivePanelCount">，{{ row.group.inactivePanelCount }} 台非活动</span></template><template v-else>位置 {{ row.chainPosition ?? '-' }} · 地址 {{ row.modbusAddress ?? '-' }}</template></template></el-table-column>
+            <el-table-column label="安装位置" min-width="300" show-overflow-tooltip><template #default="{ row }">{{ row.locationLabel }}</template></el-table-column>
+            <el-table-column label="配置" width="90" show-overflow-tooltip><template #default="{ row }"><el-tag :type="profileType(row.profileStatus)">{{ row.profileStatus === 'READY' ? '已完善' : '待完善' }}</el-tag></template></el-table-column>
+            <el-table-column label="运行" width="80" show-overflow-tooltip><template #default="{ row }"><el-tag :type="runtimeType(row.runtimeStatus)">{{ row.runtimeStatus === 'ONLINE' ? '在线' : row.runtimeStatus === 'OFFLINE' ? '离线' : '-' }}</el-tag></template></el-table-column>
+            <el-table-column v-if="canOperate" label="操作" width="260" fixed="right"><template #default="{ row }"><div class="operation-cell"><el-button link type="primary" :icon="Edit" @click="openEdit(row)">编辑</el-button><el-button v-if="row.rowKind === 'DTU'" link type="primary" :icon="Setting" @click="openPanelModel(row.group)">统一配线架型号</el-button><el-button v-if="row.rackId" link @click="goRack(row)">查看机柜</el-button></div></template></el-table-column>
           </el-table>
           <el-alert v-if="orphanPanels.length" class="orphan-alert" type="error" :closable="false" title="发现未关联 DTU 的配线架资产"><template #default>{{ orphanPanels.map((panel) => panel.deviceId).join('、') }}。请检查 MQTT REGISTER 与 dtu_panels 关系数据。</template></el-alert>
         </el-tab-pane>
         <el-tab-pane label="交换机" name="SWITCH">
-          <el-table :data="switches" border>
-            <el-table-column prop="deviceId" label="设备ID" min-width="160" />
-            <el-table-column label="厂商 / 型号" min-width="190"><template #default="{ row }">{{ brandName(row) }} / {{ row.modelCode || '待完善' }}</template></el-table-column>
-            <el-table-column label="端口数" width="90"><template #default="{ row }">{{ row.portCount ?? '-' }}</template></el-table-column>
-            <el-table-column prop="ipAddress" label="管理IP" min-width="140"><template #default="{ row }">{{ row.ipAddress || '-' }}</template></el-table-column>
-            <el-table-column label="安装位置" min-width="290"><template #default="{ row }">{{ row.locationLabel }}<small v-if="row.rackId"> · {{ uRange(row) }}</small></template></el-table-column>
-            <el-table-column label="资料" width="105"><template #default="{ row }"><el-tag :type="profileType(row.profileStatus)">{{ row.profileStatus === 'READY' ? '已完善' : '待完善' }}</el-tag></template></el-table-column>
-            <el-table-column v-if="canOperate" label="操作" width="170" fixed="right"><template #default="{ row }"><el-button link type="primary" :icon="Edit" @click="openEdit(row)">编辑</el-button><el-button v-if="row.rackId" link @click="goRack(row)">查看机柜</el-button><el-button link type="danger" :icon="Delete" @click="remove(row)">删除</el-button></template></el-table-column>
+          <el-table class="asset-table" :data="switches" border table-layout="fixed">
+            <el-table-column prop="deviceId" label="设备ID" min-width="160" show-overflow-tooltip />
+            <el-table-column label="厂商 / 型号" min-width="190" show-overflow-tooltip><template #default="{ row }">{{ brandName(row) }} / {{ row.modelCode || '待完善' }}</template></el-table-column>
+            <el-table-column label="端口数" width="90" show-overflow-tooltip><template #default="{ row }">{{ row.portCount ?? '-' }}</template></el-table-column>
+            <el-table-column prop="ipAddress" label="管理IP" min-width="140" show-overflow-tooltip><template #default="{ row }">{{ row.ipAddress || '-' }}</template></el-table-column>
+            <el-table-column label="安装位置" min-width="300" show-overflow-tooltip><template #default="{ row }">{{ row.locationLabel }}</template></el-table-column>
+            <el-table-column label="配置" width="90" show-overflow-tooltip><template #default="{ row }"><el-tag :type="profileType(row.profileStatus)">{{ row.profileStatus === 'READY' ? '已完善' : '待完善' }}</el-tag></template></el-table-column>
+            <el-table-column v-if="canOperate" label="操作" width="200" fixed="right"><template #default="{ row }"><div class="operation-cell"><el-button link type="primary" :icon="Edit" @click="openEdit(row)">编辑</el-button><el-button v-if="row.rackId" link @click="goRack(row)">查看机柜</el-button><el-button link type="danger" :icon="Delete" @click="remove(row)">删除</el-button></div></template></el-table-column>
           </el-table>
         </el-tab-pane>
       </el-tabs>
@@ -266,14 +262,14 @@ onMounted(loadData);
       <el-empty v-if="!rackGroups.length" description="暂无设备资产" />
       <div v-for="group in rackGroups" :key="group.key" class="rack-group">
         <div class="rack-group-title"><div><strong>{{ group.label }}</strong><span>{{ group.assets.length }} 台设备</span></div><el-button v-if="group.rackId" link type="primary" @click="goRack({ rackId: group.rackId })">进入机柜管理</el-button></div>
-        <el-table :data="group.assets" border size="small">
-          <el-table-column label="U位" width="110"><template #default="{ row }">{{ uRange(row) }}</template></el-table-column>
-          <el-table-column prop="deviceId" label="设备ID" min-width="170" />
-          <el-table-column label="设备类型" width="110"><template #default="{ row }">{{ typeLabel(row.deviceType) }}</template></el-table-column>
-          <el-table-column label="所属 DTU / RS485" min-width="190"><template #default="{ row }"><template v-if="row.deviceType === 'ELECTRONIC_PATCH_PANEL'">{{ row.parentDtuDeviceId || '-' }} · 位置 {{ row.chainPosition ?? '-' }}</template><template v-else>-</template></template></el-table-column>
-          <el-table-column label="型号" min-width="170"><template #default="{ row }">{{ row.modelCode || '待完善' }}</template></el-table-column>
-          <el-table-column label="运行" width="95"><template #default="{ row }"><el-tag v-if="row.runtimeStatus" :type="runtimeType(row.runtimeStatus)">{{ row.runtimeStatus === 'ONLINE' ? '在线' : '离线' }}</el-tag><span v-else>-</span></template></el-table-column>
-          <el-table-column v-if="canOperate" label="操作" width="90"><template #default="{ row }"><el-button link type="primary" :icon="Edit" @click="openEdit(row)">编辑</el-button></template></el-table-column>
+        <el-table class="asset-table" :data="group.assets" border size="small" table-layout="fixed">
+          <el-table-column label="U位" width="110" show-overflow-tooltip><template #default="{ row }">{{ uRange(row) }}</template></el-table-column>
+          <el-table-column prop="deviceId" label="设备ID" min-width="170" show-overflow-tooltip />
+          <el-table-column label="设备类型" width="110" show-overflow-tooltip><template #default="{ row }">{{ typeLabel(row.deviceType) }}</template></el-table-column>
+          <el-table-column label="所属 DTU / RS485" min-width="210" show-overflow-tooltip><template #default="{ row }"><template v-if="row.deviceType === 'ELECTRONIC_PATCH_PANEL'">{{ row.parentDtuDeviceId || '-' }} · 位置 {{ row.chainPosition ?? '-' }}</template><template v-else>-</template></template></el-table-column>
+          <el-table-column label="型号" min-width="170" show-overflow-tooltip><template #default="{ row }">{{ row.modelCode || '待完善' }}</template></el-table-column>
+          <el-table-column label="运行" width="95" show-overflow-tooltip><template #default="{ row }"><el-tag v-if="row.runtimeStatus" :type="runtimeType(row.runtimeStatus)">{{ row.runtimeStatus === 'ONLINE' ? '在线' : '离线' }}</el-tag><span v-else>-</span></template></el-table-column>
+          <el-table-column v-if="canOperate" label="操作" width="100" fixed="right"><template #default="{ row }"><div class="operation-cell"><el-button link type="primary" :icon="Edit" @click="openEdit(row)">编辑</el-button></div></template></el-table-column>
         </el-table>
       </div>
     </template>
@@ -307,5 +303,5 @@ onMounted(loadData);
 </template>
 
 <style scoped>
-.device-page{display:flex;flex-direction:column;gap:16px}.summary-grid{display:grid;grid-template-columns:repeat(5,minmax(110px,1fr));gap:12px}.summary-card{padding:14px 16px;border:1px solid var(--el-border-color-light);border-radius:8px;background:var(--el-bg-color);display:flex;justify-content:space-between;align-items:center}.summary-card span,.device-cell span,.rack-group-title span,small,.field-tip{color:var(--el-text-color-secondary);font-size:12px}.summary-card strong{font-size:24px}.summary-card.warning strong{color:var(--el-color-warning)}.toolbar,.filters,.actions{display:flex;align-items:center;gap:10px}.toolbar{justify-content:space-between}.filters{flex-wrap:wrap}.filters .el-input{width:260px}.filters .el-select{width:150px}.view-switch{align-self:flex-start}.device-cell{display:flex;flex-direction:column;gap:3px}.orphan-alert{margin-top:16px}.rack-group{border:1px solid var(--el-border-color-light);border-radius:8px;overflow:hidden;margin-bottom:14px}.rack-group-title{display:flex;justify-content:space-between;align-items:center;padding:12px 16px;background:var(--el-fill-color-lighter)}.rack-group-title div{display:flex;gap:10px;align-items:baseline}.full{width:100%}.field-tip{margin-top:5px;line-height:1.55}.model-form{margin:16px 0}@media (max-width:900px){.summary-grid{grid-template-columns:repeat(2,minmax(120px,1fr))}.toolbar{align-items:flex-start;flex-direction:column}.filters .el-input,.filters .el-select{width:min(100%,260px)}}
+.device-page{display:flex;flex-direction:column;gap:16px}.summary-grid{display:grid;grid-template-columns:repeat(5,minmax(110px,1fr));gap:12px}.summary-card{padding:14px 16px;border:1px solid var(--el-border-color-light);border-radius:8px;background:var(--el-bg-color);display:flex;justify-content:space-between;align-items:center}.summary-card span,.rack-group-title span,small,.field-tip{color:var(--el-text-color-secondary);font-size:12px}.summary-card strong{font-size:24px}.summary-card.warning strong{color:var(--el-color-warning)}.toolbar,.filters,.actions{display:flex;align-items:center;gap:10px}.toolbar{justify-content:space-between}.filters{flex-wrap:wrap}.filters .el-input{width:260px}.filters .el-select{width:150px}.view-switch{align-self:flex-start}.asset-table :deep(.el-table__body .cell){white-space:nowrap}.operation-cell{display:flex;align-items:center;flex-wrap:nowrap;white-space:nowrap}.operation-cell .el-button+.el-button{margin-left:10px}.orphan-alert{margin-top:16px}.rack-group{border:1px solid var(--el-border-color-light);border-radius:8px;overflow:hidden;margin-bottom:14px}.rack-group-title{display:flex;justify-content:space-between;align-items:center;padding:12px 16px;background:var(--el-fill-color-lighter)}.rack-group-title div{display:flex;gap:10px;align-items:baseline}.full{width:100%}.field-tip{margin-top:5px;line-height:1.55}.model-form{margin:16px 0}@media (max-width:900px){.summary-grid{grid-template-columns:repeat(2,minmax(120px,1fr))}.toolbar{align-items:flex-start;flex-direction:column}.filters .el-input,.filters .el-select{width:min(100%,260px)}}
 </style>

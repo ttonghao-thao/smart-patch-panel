@@ -6,6 +6,7 @@
 
 ## 索引
 
+- [2026-08-18 设备管理表格单行展示优化](2026-08-18-device-management-single-line-table.md)
 - [2026-08-16 机柜设备移除与配线架控制 DTU 选择](2026-08-16-rack-device-unmount-and-dtu-selection.md)
 
 - [2026-08-16 设备样张边缘与辅助端口识别修复](2026-08-16-device-panel-edge-port-detection.md)
