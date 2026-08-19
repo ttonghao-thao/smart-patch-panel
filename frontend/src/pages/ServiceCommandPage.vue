@@ -42,8 +42,9 @@ function statusType(status: string) {
   return 'info';
 }
 
-function targetKindLabel(kind: string) {
-  return ({ DTU: 'DTU 指令', DTU_BROADCAST: 'DTU 广播', SWITCH: '交换机指令', SWITCH_PORT: '交换机端口指令' } as Record<string, string>)[kind] || kind || '-';
+function commandStatusType(row: Row) {
+  if (row.result_kind === 'RESPONSE_PROGRESS' && Number(row.failure_count || 0) > 0) return 'danger';
+  return statusType(row.status);
 }
 
 function locationLabel(row: Row) {
@@ -63,6 +64,30 @@ function detailPayload(row: Row) {
   const value = row.detail_payload;
   if (!value) return '-';
   try { return JSON.stringify(typeof value === 'string' ? JSON.parse(value) : value, null, 2); } catch { return String(value); }
+}
+
+function timeEntries(row: Row) {
+  return [
+    { label: '创建', value: row.created_at },
+    { label: '发布', value: row.published_at },
+    { label: ['DTU_BROADCAST', 'DTU_DISCOVERY'].includes(String(row.record_source)) ? '最近响应' : '响应', value: row.responded_at },
+    { label: '完成', value: row.finished_at }
+  ].filter((item) => item.value).map((item) => ({ ...item, value: formatDateTime(item.value) }));
+}
+
+function resultLabel(row: Row) {
+  return row.result_kind === 'RESPONSE_PROGRESS' ? '响应进度' : '执行结果';
+}
+
+function resultText(row: Row) {
+  if (row.result_kind !== 'RESPONSE_PROGRESS' || row.target_count == null) return row.result_message || '-';
+  return `已响应 ${Number(row.response_count || 0)} / 目标 DTU ${Number(row.target_count || 0)}（成功 ${Number(row.success_count || 0)} / 失败 ${Number(row.failure_count || 0)}）`;
+}
+
+function resultNote(row: Row) {
+  if (row.record_source === 'DTU_BROADCAST') return '目标 DTU 是广播创建时该租户已注册且未归档的 MQTT DTU 数量；成功和失败响应都会计入已响应。';
+  if (row.record_source === 'DTU_DISCOVERY') return '发现请求未保存目标总数，仅展示实际返回 REGISTER 的 DTU 数量。';
+  return '';
 }
 
 async function loadOptions() {
@@ -122,10 +147,10 @@ onMounted(async () => { await loadOptions(); await load(); });
     <el-table :data="rows" v-loading="loading" class="command-table" empty-text="暂无符合条件的指令记录">
       <el-table-column label="指令号" min-width="190"><template #default="{ row }"><div class="command-no">{{ row.command_no }}</div></template></el-table-column>
       <el-table-column prop="command_type" label="指令类型" min-width="150" show-overflow-tooltip />
-      <el-table-column label="对象" min-width="180" show-overflow-tooltip><template #default="{ row }"><el-tag size="small" effect="plain">{{ targetKindLabel(row.target_kind) }}</el-tag><div class="target-name">{{ row.target_name }}</div></template></el-table-column>
+      <el-table-column label="对象" min-width="180" show-overflow-tooltip><template #default="{ row }"><div class="target-name">{{ row.target_name || '-' }}</div></template></el-table-column>
       <el-table-column label="位置" min-width="210" show-overflow-tooltip><template #default="{ row }">{{ locationLabel(row) }}</template></el-table-column>
       <el-table-column prop="execution_channel" label="通道" width="80" />
-      <el-table-column label="状态" width="116"><template #default="{ row }"><el-tag :type="statusType(row.status)">{{ row.status || '-' }}</el-tag></template></el-table-column>
+      <el-table-column label="状态" width="116"><template #default="{ row }"><el-tag :type="commandStatusType(row)">{{ row.status || '-' }}</el-tag></template></el-table-column>
       <el-table-column prop="issued_by" label="操作人" min-width="110" show-overflow-tooltip />
       <el-table-column label="创建时间" min-width="168"><template #default="{ row }">{{ formatDateTime(row.created_at) }}</template></el-table-column>
       <el-table-column label="操作" width="76" fixed="right"><template #default="{ row }"><el-button link type="primary" :icon="View" @click="showDetail(row)">详情</el-button></template></el-table-column>
@@ -136,11 +161,11 @@ onMounted(async () => { await loadOptions(); await load(); });
   <el-drawer v-model="detailVisible" title="指令详情" size="560px">
     <el-descriptions v-if="selected" :column="1" border>
       <el-descriptions-item label="指令号">{{ selected.command_no }}</el-descriptions-item><el-descriptions-item label="指令类型">{{ selected.command_type }}</el-descriptions-item>
-      <el-descriptions-item label="指令对象">{{ targetKindLabel(selected.target_kind) }} · {{ selected.target_name }}</el-descriptions-item><el-descriptions-item label="位置">{{ locationLabel(selected) }}</el-descriptions-item>
-      <el-descriptions-item label="租户 ID">{{ selected.customer_id || '-' }}</el-descriptions-item><el-descriptions-item label="执行状态"><el-tag :type="statusType(selected.status)">{{ selected.status || '-' }}</el-tag></el-descriptions-item>
-      <el-descriptions-item label="操作人">{{ selected.issued_by || '-' }}</el-descriptions-item><el-descriptions-item label="创建时间">{{ formatDateTime(selected.created_at) }}</el-descriptions-item>
-      <el-descriptions-item label="发布时间">{{ formatDateTime(selected.published_at) }}</el-descriptions-item><el-descriptions-item label="响应时间">{{ formatDateTime(selected.responded_at) }}</el-descriptions-item><el-descriptions-item label="完成时间">{{ formatDateTime(selected.finished_at) }}</el-descriptions-item>
-      <el-descriptions-item label="执行结果">{{ selected.result_message || '-' }}</el-descriptions-item><el-descriptions-item label="错误信息">{{ selected.error_code ? `${selected.error_code}：` : '' }}{{ selected.error_message || '-' }}</el-descriptions-item>
+      <el-descriptions-item label="指令对象">{{ selected.target_name || '-' }}</el-descriptions-item><el-descriptions-item label="位置">{{ locationLabel(selected) }}</el-descriptions-item>
+      <el-descriptions-item label="租户 ID">{{ selected.customer_id || '-' }}</el-descriptions-item><el-descriptions-item label="执行状态"><el-tag :type="commandStatusType(selected)">{{ selected.status || '-' }}</el-tag></el-descriptions-item>
+      <el-descriptions-item label="操作人">{{ selected.issued_by || '-' }}</el-descriptions-item>
+      <el-descriptions-item label="时间记录"><div class="command-times"><span v-for="item in timeEntries(selected)" :key="item.label"><b>{{ item.label }}</b>{{ item.value }}</span></div></el-descriptions-item>
+      <el-descriptions-item :label="resultLabel(selected)"><div>{{ resultText(selected) }}</div><small v-if="resultNote(selected)" class="result-note">{{ resultNote(selected) }}</small></el-descriptions-item><el-descriptions-item label="错误信息">{{ selected.error_code ? `${selected.error_code}：` : '' }}{{ selected.error_message || '-' }}</el-descriptions-item>
       <el-descriptions-item label="请求内容"><pre class="command-payload">{{ detailPayload(selected) }}</pre></el-descriptions-item>
     </el-descriptions>
   </el-drawer>
@@ -150,8 +175,9 @@ onMounted(async () => { await loadOptions(); await load(); });
 .service-command-page { display: flex; flex-direction: column; gap: 16px; min-height: 0; }
 .command-filter-grid { display: grid; grid-template-columns: repeat(4, minmax(150px, 1fr)); gap: 12px; align-items: center; }
 .time-field-select { min-width: 150px; }.time-range { grid-column: span 2; width: 100%; }.command-filter-actions { display: flex; justify-content: flex-end; gap: 8px; grid-column: span 2; }
-.command-table { width: 100%; }.command-no { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }.target-name { margin-top: 4px; color: var(--el-text-color-regular); }
+.command-table { width: 100%; }.command-table :deep(.cell),.command-table :deep(.el-tag) { font-size: 14px; }.command-no { font: inherit; }.target-name { color: var(--el-text-color-regular); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .command-pagination { display: flex; justify-content: flex-end; align-items: center; gap: 14px; color: var(--el-text-color-secondary); }.command-payload { margin: 0; max-height: 260px; overflow: auto; white-space: pre-wrap; word-break: break-word; }
+.command-times { display: flex; flex-wrap: wrap; gap: 8px 18px; }.command-times span { display: inline-flex; gap: 6px; white-space: nowrap; }.command-times b { color: var(--el-text-color-secondary); }.result-note { display: block; margin-top: 5px; color: var(--el-text-color-secondary); line-height: 1.5; }
 @media (max-width: 1280px) { .command-filter-grid { grid-template-columns: repeat(3, minmax(150px, 1fr)); } }
 @media (max-width: 900px) { .command-filter-grid { grid-template-columns: repeat(2, minmax(140px, 1fr)); } .time-range, .command-filter-actions { grid-column: span 2; } }
 </style>

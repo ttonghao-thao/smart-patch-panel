@@ -39,10 +39,17 @@ public class NmsVctService {
                    cfg.vendor_profile, cfg.enabled as cli_enabled,
                    (cfg.switch_id is not null) as cli_configured,
                    cfg.last_test_status, cfg.last_test_message, cfg.last_tested_at,
-                   count(sp.id) as port_count
+                   count(port.id) as port_count,
+                   count(sp.id) filter (
+                     where sp.physical_interface = true
+                       and sp.medium_type = 'COPPER'
+                       and nullif(trim(coalesce(sp.if_name, sp.port_no)), '') is not null
+                   ) as ready_port_count
             from nms_switches sw
             left join nms_switch_cli_configs cfg on cfg.switch_id = sw.id
-            left join nms_switch_ports sp on sp.switch_id = sw.id
+            left join ports port on port.device_id = sw.device_id
+            left join nms_switch_ports sp
+              on sp.switch_id = sw.id and sp.device_port_id = port.id and sp.status <> 'STALE'
             group by sw.id, cfg.switch_id, cfg.vendor_profile, cfg.enabled,
                      cfg.last_test_status, cfg.last_test_message, cfg.last_tested_at
             order by sw.switch_name, sw.switch_code
@@ -50,12 +57,24 @@ public class NmsVctService {
         );
         List<Map<String, Object>> ports = jdbcTemplate.queryForList(
             """
-            select sp.id, sp.switch_id, sp.if_index, sp.if_name, sp.if_descr, sp.port_no,
+            select port.id, port.id as device_port_id, sw.id as switch_id,
+                   port.port_id, port.port_name, port.port_type as asset_port_type,
+                   sp.id as switch_port_id, sp.if_index, sp.if_name, sp.if_descr, sp.port_no,
                    sp.port_type, sp.admin_status, sp.oper_status, sp.speed_mbps,
-                   sp.last_poll_time
-            from nms_switch_ports sp
-            join nms_switches sw on sw.id = sp.switch_id
-            order by sw.switch_name, coalesce(sp.if_index, 999999), sp.id
+                   sp.last_poll_time, sp.binding_method, sp.medium_type, sp.physical_interface,
+                   (sp.id is not null and sp.physical_interface = true
+                     and sp.medium_type = 'COPPER'
+                     and nullif(trim(coalesce(sp.if_name, sp.port_no)), '') is not null) as vct_ready,
+                   case when sp.id is null then '未采集或未唯一绑定'
+                        when sp.physical_interface is not true then '不是物理接口'
+                        when sp.medium_type <> 'COPPER' then '不是已确认电口'
+                        when nullif(trim(coalesce(sp.if_name, sp.port_no)), '') is null then '缺少接口名称'
+                        else null end as unavailable_reason
+            from nms_switches sw
+            join ports port on port.device_id = sw.device_id
+            left join nms_switch_ports sp
+              on sp.switch_id = sw.id and sp.device_port_id = port.id and sp.status <> 'STALE'
+            order by sw.switch_name, port.port_id, port.id
             """
         );
         List<Map<String, Object>> profiles = java.util.Arrays.stream(VctVendorProfile.values())
@@ -190,6 +209,20 @@ public class NmsVctService {
 
     @Transactional
     public Map<String, Object> requestManualTest(Long switchPortId, String triggerType, String operator, boolean impactConfirmed) {
+        return createJob(switchPortId, triggerType, null, operator, impactConfirmed);
+    }
+
+    @Transactional
+    public Map<String, Object> requestManualTestForDevicePort(
+        Long devicePortId,
+        String triggerType,
+        String operator,
+        boolean impactConfirmed
+    ) {
+        if (!impactConfirmed) {
+            throw badRequest("执行 VCT 前必须确认目标端口可能短暂中断");
+        }
+        Long switchPortId = resolveReadySwitchPort(devicePortId);
         return createJob(switchPortId, triggerType, null, operator, impactConfirmed);
     }
 
@@ -360,13 +393,34 @@ public class NmsVctService {
                 from nms_switch_ports sp
                 join nms_switches sw on sw.id = sp.switch_id
                 left join nms_switch_cli_configs cfg on cfg.switch_id = sw.id and cfg.enabled = true
-                where sp.id = ?
+                where sp.id = ? and sp.device_port_id is not null and sp.status <> 'STALE'
                 """,
                 switchPortId
             );
         } catch (EmptyResultDataAccessException error) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "交换机端口不存在");
         }
+    }
+
+    private Long resolveReadySwitchPort(Long devicePortId) {
+        List<Long> values = jdbcTemplate.queryForList(
+            """
+            select sp.id
+            from ports port
+            join devices device on device.id = port.device_id and device.device_type = 'SWITCH'
+            join nms_switches sw on sw.device_id = device.id
+            join nms_switch_ports sp
+              on sp.switch_id = sw.id and sp.device_port_id = port.id and sp.status <> 'STALE'
+            where port.id = ? and sp.physical_interface = true and sp.medium_type = 'COPPER'
+              and nullif(trim(coalesce(sp.if_name, sp.port_no)), '') is not null
+            """,
+            Long.class,
+            devicePortId
+        );
+        if (values.size() != 1) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "该端口尚未采集、未唯一绑定或未确认是电口，不能执行 VCT");
+        }
+        return values.get(0);
     }
 
     private Map<String, Object> loadEnabledConfig(Long switchId) {
@@ -418,10 +472,9 @@ public class NmsVctService {
     }
 
     private void rejectNonCopperPort(Map<String, Object> port) {
-        String type = text(port.get("port_type"));
-        String normalized = type == null ? "" : type.toUpperCase(Locale.ROOT);
-        if (normalized.contains("FIBER") || normalized.contains("OPTICAL") || normalized.contains("SFP")) {
-            throw badRequest("VCT 仅支持交换机电口，当前端口类型为 " + type);
+        String mediumType = text(port.get("medium_type"));
+        if (!"COPPER".equalsIgnoreCase(mediumType) || !Boolean.TRUE.equals(port.get("physical_interface"))) {
+            throw badRequest("VCT 仅支持已唯一绑定并确认的交换机电口");
         }
         if (!StringUtils.hasText(text(port.get("if_name"))) && !StringUtils.hasText(text(port.get("port_no")))) {
             throw badRequest("交换机端口缺少可用于 CLI 的接口名称");

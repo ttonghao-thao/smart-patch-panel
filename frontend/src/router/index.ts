@@ -91,7 +91,16 @@ const router = createRouter({
         { path: 'system/mqtt-configs', redirect: '/system/config' },
         { path: 'system/dtus', component: DtuManagePage, meta: { title: 'DTU 管理' } },
         { path: 'system/firmware-upgrade', component: FirmwareUpgradePage, meta: { title: '固件升级' } },
-        { path: 'system/help', component: HelpDocumentPage, meta: { title: '帮助文档' } },
+        {
+          path: 'system/help',
+          component: HelpDocumentPage,
+          meta: { title: '接口规范', documentKind: '接口规范', documentSource: '/docs/mqtt-protocol.md' }
+        },
+        {
+          path: 'system/manual',
+          component: HelpDocumentPage,
+          meta: { title: '系统操作手册', documentKind: '系统操作手册', documentSource: '/docs/system-operation-manual.md' }
+        },
         { path: 'phase2/dtus', component: DtuManagePage, meta: { title: 'DTU 管理' } },
         {
           path: 'phase2/commands',

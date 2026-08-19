@@ -27,6 +27,7 @@ public class NmsSnmpPollingService {
     private final NmsServiceHealthService healthService;
     private final NmsOperationAuditService auditService;
     private final PlannedLinkVerificationService verificationService;
+    private final NmsSwitchPortBindingService portBindingService;
 
     @Value("${app.nms.snmp.enabled:false}")
     private boolean enabled;
@@ -65,11 +66,16 @@ public class NmsSnmpPollingService {
             switchId
         );
         Long customerId = number(switchRow.get("customer_id"));
+        jdbcTemplate.update(
+            "update nms_switch_ports set status = 'STALE', admin_status = 'UNKNOWN', oper_status = 'UNKNOWN', device_port_id = null, binding_method = null where switch_id = ?",
+            switchId
+        );
         int ports = 0;
         for (SnmpPortSnapshot port : snapshot.ports()) {
             upsertPort(customerId, switchId, port);
             ports++;
         }
+        int boundPorts = portBindingService.rebuildBindings(switchId);
         int macs = 0;
         for (SnmpMacEntry mac : snapshot.macEntries()) {
             insertMacSnapshot(customerId, switchId, mac, scanJobId, switchRow);
@@ -79,7 +85,14 @@ public class NmsSnmpPollingService {
             correlationService.evaluateAll();
             verificationService.verifyForNmsSwitch(switchId, "SNMP_POLL");
         }
-        return Map.of("switchId", switchId, "ports", ports, "macs", macs, "status", "ONLINE");
+        return Map.of(
+            "switchId", switchId,
+            "interfaces", ports,
+            "ports", ports,
+            "boundPorts", boundPorts,
+            "macs", macs,
+            "status", "ONLINE"
+        );
     }
 
     @Transactional
@@ -148,20 +161,11 @@ public class NmsSnmpPollingService {
             """
             insert into nms_switch_ports(
                 customer_id, switch_id, if_index, if_name, if_descr, admin_status, oper_status,
-                speed_mbps, status, device_port_id, binding_method, last_poll_time, updated_at
+                speed_mbps, status, if_type, physical_interface, medium_type,
+                device_port_id, binding_method, last_poll_time, updated_at
             )
             values (
-                ?, ?, ?, ?, ?, ?, ?, ?, ?,
-                (select port.id
-                   from nms_switches target
-                   join ports port on port.device_id = target.device_id and port.port_id = ?
-                  where target.id = ?),
-                case when exists (
-                    select 1 from nms_switches target
-                    join ports port on port.device_id = target.device_id and port.port_id = ?
-                    where target.id = ?
-                ) then 'IF_INDEX_EXACT' else null end,
-                now(), now()
+                ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'UNKNOWN', null, null, now(), now()
             )
             on conflict (switch_id, if_index) do update set
                 customer_id = coalesce(excluded.customer_id, nms_switch_ports.customer_id),
@@ -171,8 +175,11 @@ public class NmsSnmpPollingService {
                 oper_status = excluded.oper_status,
                 speed_mbps = excluded.speed_mbps,
                 status = excluded.status,
-                device_port_id = excluded.device_port_id,
-                binding_method = excluded.binding_method,
+                if_type = excluded.if_type,
+                physical_interface = excluded.physical_interface,
+                medium_type = 'UNKNOWN',
+                device_port_id = null,
+                binding_method = null,
                 last_poll_time = now(),
                 updated_at = now()
             """,
@@ -185,10 +192,8 @@ public class NmsSnmpPollingService {
             port.operStatus(),
             port.speedMbps(),
             "UP".equals(port.operStatus()) ? "ACTIVE" : "DOWN",
-            port.ifIndex(),
-            switchId,
-            port.ifIndex(),
-            switchId
+            port.ifType(),
+            NmsSwitchPortBindingService.isPhysicalInterface(port.ifType(), port.ifName(), port.ifDescr())
         );
     }
 

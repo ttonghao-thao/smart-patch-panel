@@ -91,7 +91,7 @@ async function loadHistory() {
     const { data } = await http.get('/nms-vct/history', {
       params: {
         switchId: selectedSwitchId.value || undefined,
-        switchPortId: selectedPortId.value || undefined,
+        switchPortId: selectedPort.value?.switch_port_id || undefined,
         resultStatus: query.resultStatus || undefined,
         current: query.current,
         size: query.size
@@ -124,6 +124,10 @@ async function runManualTest() {
     ElMessage.warning('请先选择交换机和电口');
     return;
   }
+  if (!selectedPort.value?.vct_ready) {
+    ElMessage.warning(selectedPort.value?.unavailable_reason || '该端口尚未满足 VCT 执行条件');
+    return;
+  }
   if (!selectedSwitch.value?.cli_configured || !selectedSwitch.value?.cli_enabled) {
     ElMessage.warning('请先由管理员完成并启用 CLI/SSH 配置');
     return;
@@ -140,7 +144,7 @@ async function runManualTest() {
   operating.value = true;
   try {
     const { data } = await http.post('/nms-vct/manual', null, {
-      params: { switchPortId: selectedPortId.value, impactConfirmed: true }
+      params: { devicePortId: selectedPortId.value, impactConfirmed: true }
     });
     activeJob.value = data;
     ElMessage.success(`任务 ${data.job_no} 已创建，正在等待 SSH 执行`);
@@ -247,7 +251,7 @@ async function testConnection() {
 }
 
 function portLabel(row: Row) {
-  return row.if_name || row.port_no || (row.if_index ? `ifIndex ${row.if_index}` : '-');
+  return row.port_name || row.if_name || row.port_no || (row.if_index ? `ifIndex ${row.if_index}` : '-');
 }
 
 function statusType(status: string) {
@@ -318,12 +322,12 @@ onBeforeUnmount(clearJobTimer);
             </el-select>
           </el-form-item>
           <el-form-item label="交换机端口">
-            <el-select v-model="selectedPortId" class="full" filterable placeholder="选择已采集的电口">
+            <el-select v-model="selectedPortId" class="full" filterable placeholder="选择配置端口">
               <el-option
                 v-for="row in currentPorts"
                 :key="row.id"
                 :value="row.id"
-                :label="`${portLabel(row)} · ${row.oper_status || 'UNKNOWN'} · ${row.port_type || 'RJ45'}`"
+                :label="`${portLabel(row)} · ${row.vct_ready ? `${row.if_name || '已绑定'} · 可检测` : row.unavailable_reason}`"
               />
             </el-select>
           </el-form-item>
@@ -332,6 +336,9 @@ onBeforeUnmount(clearJobTimer);
           <span>ifIndex {{ selectedPort.if_index ?? '-' }}</span>
           <el-tag size="small" :type="statusType(selectedPort.oper_status)">{{ selectedPort.oper_status || 'UNKNOWN' }}</el-tag>
           <span>{{ selectedPort.speed_mbps ? `${selectedPort.speed_mbps} Mbps` : '速率未知' }}</span>
+          <el-tag size="small" :type="selectedPort.vct_ready ? 'success' : 'info'">
+            {{ selectedPort.vct_ready ? '可检测' : selectedPort.unavailable_reason }}
+          </el-tag>
         </div>
       </section>
 
@@ -356,7 +363,7 @@ onBeforeUnmount(clearJobTimer);
         <div class="execution-actions">
           <el-button v-if="canConfigure" :icon="Setting" @click="openConfig">CLI 配置</el-button>
           <el-button v-if="canConfigure && selectedSwitch?.cli_configured" :icon="Connection" :loading="configTesting" @click="testConnection">测试连接</el-button>
-          <el-button v-if="canOperate" type="primary" :icon="Tools" :loading="operating" @click="runManualTest">执行 VCT</el-button>
+          <el-button v-if="canOperate" type="primary" :icon="Tools" :loading="operating" :disabled="!selectedPort?.vct_ready" @click="runManualTest">执行 VCT</el-button>
         </div>
         <el-progress
           v-if="activeJob && ['PENDING', 'RUNNING'].includes(activeJob.status)"

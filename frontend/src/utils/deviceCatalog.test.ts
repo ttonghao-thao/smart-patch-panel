@@ -6,6 +6,7 @@ import controlInterfaceTestSource from '../pages/ControlInterfaceTestPage.vue?ra
 import devicePortSource from '../pages/DeviceTemplatePage.vue?raw';
 import devicePortImageSource from '../components/DevicePortImage.vue?raw';
 import helpDocumentSource from '../pages/HelpDocumentPage.vue?raw';
+import operationManualSource from '../../public/docs/system-operation-manual.md?raw';
 import loginSource from '../pages/LoginPage.vue?raw';
 import systemConfigSource from '../pages/SystemConfigPage.vue?raw';
 import baseConfigSource from '../pages/resourceConfigs/base.ts?raw';
@@ -31,6 +32,7 @@ describe('current system management requirements', () => {
     expect(systemMenu).toContain("path: '/phase2/notification-configs'");
     expect(systemMenu).toContain("label: '邮件通知'");
     expect(systemMenu).toContain("path: '/system/help', label: '帮助文档'");
+    expect(systemMenu).toContain("activePaths: ['/system/manual']");
     expect(systemMenu).not.toContain("label: 'DTU 管理'");
     expect(systemMenu).not.toContain("label: '通知事件'");
     expect(primaryMenu).not.toContain('device-templates');
@@ -119,10 +121,17 @@ describe('current system management requirements', () => {
   });
 
   it('shows the complete MQTT protocol document from the system help menu', () => {
-    expect(routerSource).toContain("path: 'system/help', component: HelpDocumentPage");
+    expect(routerSource).toContain("path: 'system/help'");
+    expect(routerSource).toContain("title: '接口规范', documentKind: '接口规范', documentSource: '/docs/mqtt-protocol.md'");
+    expect(routerSource).toContain("path: 'system/manual'");
+    expect(routerSource).toContain("title: '系统操作手册', documentKind: '系统操作手册', documentSource: '/docs/system-operation-manual.md'");
     expect(routerSource).toContain("path: 'phase2/help-documents', redirect: '/system/help'");
-    expect(helpDocumentSource).toContain("const sourceUrl = '/docs/mqtt-protocol.md'");
+    expect(helpDocumentSource).toContain("route.meta.documentSource || '/docs/mqtt-protocol.md'");
     expect(helpDocumentSource).not.toContain('MODBUS-RTU、MQTT Topic、Payload、字段和错误码定义');
+    expect(operationManualSource).toContain('# 智能配线架系统操作手册');
+    expect(operationManualSource).toContain('## 2. 推荐初始化顺序');
+    expect(operationManualSource).toContain('## 7. SPP运维');
+    expect(operationManualSource).toContain('## 12. 结果确认边界');
   });
 
   it('keeps the MQTT client ID readonly and bound to the environment value', () => {

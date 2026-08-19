@@ -14,7 +14,9 @@ class SppOperationSecurityTest {
         assertWriteRole(NmsSwitchPortalController.class.getMethod("discover", Long.class, Principal.class));
         assertWriteRole(NmsSwitchPortalController.class.getMethod("poll", Long.class, Principal.class));
         assertWriteRole(NmsSwitchPortalController.class.getMethod("vctTest", Long.class, boolean.class, Principal.class));
-        assertWriteRole(NmsVctController.class.getMethod("manualTest", Long.class, boolean.class, Principal.class));
+        assertWriteRole(NmsVctController.class.getMethod(
+            "manualTest", Long.class, Long.class, boolean.class, Principal.class
+        ));
         assertWriteRole(NmsVctController.class.getMethod("fromAlert", Long.class, Long.class, boolean.class, Principal.class));
         assertAdminRole(NmsVctController.class.getMethod("saveCliConfig", Long.class, java.util.Map.class, Principal.class));
         assertAdminRole(NmsVctController.class.getMethod("probeHostKey", Long.class, java.util.Map.class));

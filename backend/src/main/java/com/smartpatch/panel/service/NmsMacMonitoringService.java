@@ -123,10 +123,11 @@ public class NmsMacMonitoringService {
             from planned_port_links link
             join ports switch_port on switch_port.id = link.port_a_id
             join devices switch_device on switch_device.id = switch_port.device_id
-            join nms_switches sw on sw.device_id = switch_device.id
-            join nms_switch_ports nsp on nsp.switch_id = sw.id and nsp.device_port_id = switch_port.id
             join info_point_profiles profile on profile.info_point_id = link.info_point_id
-            where link.status = 'ACTIVE' and nullif(trim(profile.mac_address), '') is not null
+            where link.status = 'ACTIVE'
+              and switch_device.device_type = 'SWITCH'
+              and switch_device.status = 'ACTIVE'
+              and nullif(trim(profile.mac_address), '') is not null
             """,
             Long.class
         );
@@ -197,8 +198,17 @@ public class NmsMacMonitoringService {
     @Transactional
     public Map<String, Object> upsertPolicy(Map<String, Object> request, String operator) {
         request = request == null ? Map.of() : request;
-        Long switchPortId = number(request.get("switchPortId"));
-        if (switchPortId == null) {
+        Long devicePortId = number(request.get("devicePortId"));
+        Long legacySwitchPortId = number(request.get("switchPortId"));
+        if (devicePortId == null && legacySwitchPortId != null) {
+            List<Long> migratedIds = jdbcTemplate.queryForList(
+                "select device_port_id from nms_switch_ports where id = ? and device_port_id is not null",
+                Long.class,
+                legacySwitchPortId
+            );
+            devicePortId = migratedIds.isEmpty() ? null : migratedIds.get(0);
+        }
+        if (devicePortId == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "交换机端口不能为空");
         }
         Integer macLimit = integer(request.get("macLimit"), 1);
@@ -219,22 +229,30 @@ public class NmsMacMonitoringService {
         if (lostGraceSeconds < 30 || flappingWindowSeconds < 60 || flappingThreshold < 2) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "MAC 监控时间窗口或震荡阈值不合法");
         }
-        Long portExists = jdbcTemplate.queryForObject(
-            "select count(*) from nms_switch_ports where id = ?",
-            Long.class,
-            switchPortId
+        List<Map<String, Object>> portRows = jdbcTemplate.queryForList(
+            """
+            select port.id as device_port_id, observed.id as switch_port_id
+            from ports port
+            join devices device on device.id = port.device_id
+            left join nms_switches sw on sw.device_id = device.id
+            left join nms_switch_ports observed
+              on observed.switch_id = sw.id and observed.device_port_id = port.id and observed.status <> 'STALE'
+            where port.id = ? and device.status = 'ACTIVE' and device.device_type = 'SWITCH'
+            """,
+            devicePortId
         );
-        if (portExists == null || portExists != 1L) {
+        if (portRows.size() != 1) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "交换机端口不存在");
         }
+        Long switchPortId = number(portRows.get(0).get("switch_port_id"));
         String policyName = text(request.get("policyName"), "端口 MAC 监控策略");
         int updated = jdbcTemplate.update(
             """
             update nms_mac_policies
             set policy_name = ?, port_role = ?, mac_policy = ?, mac_limit = ?,
                 lost_grace_seconds = ?, flapping_window_seconds = ?, flapping_threshold = ?,
-                status = 'ACTIVE', updated_at = now()
-            where switch_port_id = ? and status = 'ACTIVE'
+                switch_port_id = ?, status = 'ACTIVE', updated_at = now()
+            where device_port_id = ? and status = 'ACTIVE'
             """,
             policyName,
             portRole,
@@ -243,16 +261,18 @@ public class NmsMacMonitoringService {
             lostGraceSeconds,
             flappingWindowSeconds,
             flappingThreshold,
-            switchPortId
+            switchPortId,
+            devicePortId
         );
         if (updated == 0) {
             jdbcTemplate.update(
                 """
                 insert into nms_mac_policies(
-                    switch_port_id, policy_name, port_role, mac_policy, mac_limit,
+                    device_port_id, switch_port_id, policy_name, port_role, mac_policy, mac_limit,
                     lost_grace_seconds, flapping_window_seconds, flapping_threshold, status
-                ) values (?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE')
+                ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE')
                 """,
+                devicePortId,
                 switchPortId,
                 policyName,
                 portRole,
@@ -265,21 +285,24 @@ public class NmsMacMonitoringService {
         }
         Map<String, Object> result = jdbcTemplate.queryForMap(
             """
-            select p.*, sp.if_name, sw.switch_name
+            select p.*, port.port_id, port.port_name,
+                   coalesce(sp.if_name, port.port_name) as if_name,
+                   device.device_id as switch_name
             from nms_mac_policies p
-            join nms_switch_ports sp on sp.id = p.switch_port_id
-            join nms_switches sw on sw.id = sp.switch_id
-            where p.switch_port_id = ? and p.status = 'ACTIVE'
+            join ports port on port.id = p.device_port_id
+            join devices device on device.id = port.device_id
+            left join nms_switch_ports sp on sp.id = p.switch_port_id
+            where p.device_port_id = ? and p.status = 'ACTIVE'
             order by p.updated_at desc, p.id desc
             limit 1
             """,
-            switchPortId
+            devicePortId
         );
         auditService.log(
             operator == null || operator.isBlank() ? "system" : operator,
             "MAC_POLICY_UPSERT",
-            "SWITCH_PORT",
-            switchPortId,
+            "DEVICE_PORT",
+            devicePortId,
             result,
             "SUCCESS",
             "MAC 监控策略已保存"
@@ -603,10 +626,11 @@ public class NmsMacMonitoringService {
                 or (e.event_type = 'MAC_OVER_LIMIT' and not exists (
                     select 1
                     from nms_mac_snapshots s
+                    join nms_switch_ports observed on observed.id = s.switch_port_id
                     left join lateral (
                         select policy_row.mac_limit, policy_row.port_role
                         from nms_mac_policies policy_row
-                        where policy_row.switch_port_id = s.switch_port_id
+                        where policy_row.device_port_id = observed.device_port_id
                           and policy_row.status = 'ACTIVE'
                         order by policy_row.updated_at desc, policy_row.id desc
                         limit 1
@@ -649,7 +673,7 @@ public class NmsMacMonitoringService {
                 left join lateral (
                     select policy_row.mac_limit, policy_row.port_role
                     from nms_mac_policies policy_row
-                    where policy_row.switch_port_id = nsp.id and policy_row.status = 'ACTIVE'
+                    where policy_row.device_port_id = switch_port.id and policy_row.status = 'ACTIVE'
                     order by policy_row.updated_at desc, policy_row.id desc
                     limit 1
                 ) policy on true

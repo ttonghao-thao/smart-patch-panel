@@ -14,6 +14,7 @@ const detailLoading = ref(false);
 const switches = ref<Row[]>([]);
 const ports = ref<Row[]>([]);
 const macRows = ref<Row[]>([]);
+const portSummary = ref({ configured: 0, collected: 0, bound: 0, unmatched: 0 });
 const selectedSwitch = ref<Row>();
 const query = reactive({ keyword: '' });
 
@@ -32,7 +33,7 @@ function statusTag(status: string) {
 }
 
 function portLabel(row: Row) {
-  return row.if_name || row.port_no || `ifIndex ${row.if_index ?? '-'}`;
+  return row.port_name || row.if_name || row.port_no || `端口 ${row.port_id ?? '-'}`;
 }
 
 async function loadSwitches() {
@@ -58,6 +59,7 @@ async function loadSwitchDetail() {
   if (!selectedSwitch.value?.id) {
     ports.value = [];
     macRows.value = [];
+    portSummary.value = { configured: 0, collected: 0, bound: 0, unmatched: 0 };
     return;
   }
   detailLoading.value = true;
@@ -68,6 +70,12 @@ async function loadSwitchDetail() {
     ]);
     ports.value = portResponse.data.records || [];
     macRows.value = macResponse.data.records || [];
+    portSummary.value = {
+      configured: Number(portResponse.data.configuredPortCount || ports.value.length),
+      collected: Number(portResponse.data.collectedInterfaceCount || 0),
+      bound: Number(portResponse.data.boundPortCount || 0),
+      unmatched: Number(portResponse.data.unmatchedInterfaceCount || 0)
+    };
   } finally {
     detailLoading.value = false;
   }
@@ -75,7 +83,7 @@ async function loadSwitchDetail() {
 
 async function pollSwitch(row: Row) {
   const { data } = await http.post(`/switches/${row.id}/poll`);
-  ElMessage.success(`SNMP 采集完成：端口 ${data.ports}，MAC ${data.macs}`);
+  ElMessage.success(`SNMP 采集完成：接口 ${data.interfaces ?? data.ports}，已绑定 ${data.boundPorts ?? 0}，MAC ${data.macs}`);
   selectedSwitch.value = row;
   await loadSwitchDetail();
 }
@@ -88,12 +96,16 @@ async function discoverSwitch(row: Row) {
 }
 
 async function runVct(row: Row) {
+  if (!row.vct_ready || !row.nms_switch_port_id) {
+    ElMessage.warning('该端口尚未采集、未唯一绑定或未确认是电口');
+    return;
+  }
   await ElMessageBox.confirm(
     `即将对 ${portLabel(row)} 执行真实 VCT，检测可能使该端口短暂掉线。是否继续？`,
     '确认执行 VCT',
     { type: 'warning', confirmButtonText: '创建检测任务', cancelButtonText: '取消' }
   );
-  const { data } = await http.post(`/switch-ports/${row.id}/vct-test`, null, { params: { impactConfirmed: true } });
+  const { data } = await http.post(`/switch-ports/${row.nms_switch_port_id}/vct-test`, null, { params: { impactConfirmed: true } });
   ElMessage.success(`VCT 任务已创建：${data.job_no || data.id}，请前往 VCT 检测页查看结果`);
 }
 
@@ -172,20 +184,20 @@ onMounted(loadSwitches);
 
           <div class="switch-summary-grid">
             <article class="switch-summary-card">
-              <span>端口总数</span>
-              <strong>{{ ports.length }}</strong>
+              <span>配置端口</span>
+              <strong>{{ portSummary.configured }}</strong>
             </article>
             <article class="switch-summary-card is-success">
               <span>运行中端口</span>
               <strong>{{ upPorts }}</strong>
             </article>
             <article class="switch-summary-card">
-              <span>MAC 记录</span>
-              <strong>{{ macRows.length }}</strong>
+              <span>已采集 / 已绑定</span>
+              <strong>{{ portSummary.collected }} / {{ portSummary.bound }}</strong>
             </article>
             <article class="switch-summary-card">
-              <span>活跃端口</span>
-              <strong>{{ macPortCount }}</strong>
+              <span>MAC 记录 / 活跃端口</span>
+              <strong>{{ macRows.length }} / {{ macPortCount }}</strong>
             </article>
           </div>
 
@@ -196,12 +208,15 @@ onMounted(loadSwitches);
                   <span class="panel-eyebrow">实时采集</span>
                   <div class="table-card-title">端口状态</div>
                 </div>
-                <span class="table-card-count">{{ ports.length }} 个端口</span>
+                <span class="table-card-count">配置 {{ portSummary.configured }} · 未匹配接口 {{ portSummary.unmatched }}</span>
               </div>
               <el-table :data="ports" border stripe table-layout="fixed" max-height="560">
                 <el-table-column prop="if_index" label="ifIndex" width="82" />
                 <el-table-column label="端口" min-width="120">
                   <template #default="{ row }">{{ portLabel(row) }}</template>
+                </el-table-column>
+                <el-table-column label="采集接口" min-width="130">
+                  <template #default="{ row }">{{ row.if_name || row.if_descr || '未采集' }}</template>
                 </el-table-column>
                 <el-table-column prop="if_descr" label="描述" min-width="150" show-overflow-tooltip />
                 <el-table-column prop="admin_status" label="管理" width="82">
@@ -220,7 +235,9 @@ onMounted(loadSwitches);
                 <el-table-column prop="mac_count" label="MAC" width="72" />
                 <el-table-column v-if="canOperate" label="检测" width="78" fixed="right">
                   <template #default="{ row }">
-                    <el-button text size="small" :icon="Tools" @click="runVct(row)">VCT</el-button>
+                    <el-tooltip :content="row.vct_ready ? '执行真实 VCT' : '未采集、未唯一绑定或不是已确认电口'">
+                      <span><el-button text size="small" :icon="Tools" :disabled="!row.vct_ready" @click="runVct(row)">VCT</el-button></span>
+                    </el-tooltip>
                   </template>
                 </el-table-column>
               </el-table>

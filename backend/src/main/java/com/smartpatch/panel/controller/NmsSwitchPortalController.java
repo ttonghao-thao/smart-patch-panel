@@ -73,13 +73,61 @@ public class NmsSwitchPortalController {
 
     @GetMapping("/api/switches/{id}/ports")
     public Map<String, Object> ports(@PathVariable Long id) {
+        Map<String, Object> summary = jdbcTemplate.queryForMap(
+            """
+            select count(port.id) as configured_port_count,
+                   count(observed.id) as bound_port_count,
+                   (select count(*) from nms_switch_ports item
+                    where item.switch_id = sw.id and item.status <> 'STALE') as collected_interface_count,
+                   (select count(*) from nms_switch_ports item
+                    where item.switch_id = sw.id and item.status <> 'STALE'
+                      and item.device_port_id is null) as unmatched_interface_count
+            from nms_switches sw
+            left join ports port on port.device_id = sw.device_id
+            left join nms_switch_ports observed
+              on observed.switch_id = sw.id and observed.device_port_id = port.id and observed.status <> 'STALE'
+            where sw.id = ?
+            group by sw.id
+            """,
+            id
+        );
         return Map.of(
             "records",
             jdbcTemplate.queryForList(
-                "select * from nms_switch_ports where switch_id = ? order by coalesce(if_index, 999999), id",
+                """
+                select port.id, port.id as device_port_id, port.port_id, port.port_name,
+                       port.port_type as asset_port_type, port.status as asset_port_status,
+                       observed.id as nms_switch_port_id, observed.if_index, observed.if_name,
+                       observed.if_descr, observed.if_type, observed.port_no,
+                       observed.admin_status, observed.oper_status, observed.speed_mbps,
+                       observed.mac_count, observed.last_mac, observed.last_poll_time,
+                       observed.binding_method, observed.medium_type, observed.physical_interface,
+                       case when observed.id is null then 'UNCOLLECTED' else 'BOUND' end as collection_status,
+                       (observed.id is not null and observed.physical_interface = true
+                         and observed.medium_type = 'COPPER'
+                         and nullif(trim(coalesce(observed.if_name, observed.port_no)), '') is not null) as vct_ready
+                from nms_switches sw
+                join ports port on port.device_id = sw.device_id
+                left join nms_switch_ports observed
+                  on observed.switch_id = sw.id and observed.device_port_id = port.id and observed.status <> 'STALE'
+                where sw.id = ?
+                order by port.port_id, port.id
+                """,
                 id
-            )
+            ),
+            "configuredPortCount", summary.get("configured_port_count"),
+            "boundPortCount", summary.get("bound_port_count"),
+            "collectedInterfaceCount", summary.get("collected_interface_count"),
+            "unmatchedInterfaceCount", summary.get("unmatched_interface_count")
         );
+    }
+
+    @GetMapping("/api/switches/{id}/observed-ports")
+    public Map<String, Object> observedPorts(@PathVariable Long id) {
+        return Map.of("records", jdbcTemplate.queryForList(
+            "select * from nms_switch_ports where switch_id = ? and status <> 'STALE' order by coalesce(if_index, 999999), id",
+            id
+        ));
     }
 
     @GetMapping("/api/switches/{id}/mac-table")

@@ -14,10 +14,40 @@ import com.smartpatch.panel.nms.NmsOperationAuditService;
 import com.smartpatch.panel.nms.NmsServiceHealthService;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 class NmsMacMonitoringServiceTest {
+
+    @Test
+    void savesPolicyAgainstConfiguredPortWhenSwitchIsOffline() {
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+        NmsServiceHealthService healthService = mock(NmsServiceHealthService.class);
+        NmsOperationAuditService auditService = mock(NmsOperationAuditService.class);
+        when(jdbcTemplate.queryForList(anyString(), eq(101L))).thenReturn(List.of(Map.of(
+            "device_port_id", 101L
+        )));
+        when(jdbcTemplate.update(anyString(), any(Object[].class))).thenReturn(0, 1);
+        Map<String, Object> saved = Map.of(
+            "id", 9L, "device_port_id", 101L, "port_name", "GE1", "status", "ACTIVE"
+        );
+        when(jdbcTemplate.queryForMap(anyString(), eq(101L))).thenReturn(saved);
+        NmsMacMonitoringService service = new NmsMacMonitoringService(jdbcTemplate, healthService, auditService);
+
+        Map<String, Object> result = service.upsertPolicy(Map.of("devicePortId", 101L), "operator-a");
+
+        assertTrue(result.equals(saved));
+        verify(jdbcTemplate).update(
+            org.mockito.ArgumentMatchers.contains("insert into nms_mac_policies"),
+            eq(101L), org.mockito.ArgumentMatchers.isNull(), eq("端口 MAC 监控策略"),
+            eq("NORMAL_TERMINAL"), eq("STRICT_SINGLE"), eq(1), eq(180), eq(300), eq(5)
+        );
+        verify(auditService).log(
+            "operator-a", "MAC_POLICY_UPSERT", "DEVICE_PORT", 101L,
+            saved, "SUCCESS", "MAC 监控策略已保存"
+        );
+    }
 
     @Test
     void analyzeRecentSnapshotsWritesColumnsThatExistInMigration() {

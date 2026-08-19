@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import { Refresh, Search } from '@element-plus/icons-vue';
+import { useRoute } from 'vue-router';
 
 interface DocumentSection {
   id: string;
@@ -9,7 +10,10 @@ interface DocumentSection {
   body: string;
 }
 
-const sourceUrl = '/docs/mqtt-protocol.md';
+const route = useRoute();
+const sourceUrl = computed(() => String(route.meta.documentSource || '/docs/mqtt-protocol.md'));
+const documentKind = computed(() => String(route.meta.documentKind || '接口规范'));
+const searchPlaceholder = computed(() => documentKind.value === '系统操作手册' ? '搜索菜单、流程或操作' : '搜索 Topic、命令或字段');
 const loading = ref(false);
 const errorMessage = ref('');
 const markdown = ref('');
@@ -23,7 +27,7 @@ const sections = computed<DocumentSection[]>(() => {
     const heading = /^(#{1,4})\s+(.+)$/.exec(line);
     if (heading) {
       current = {
-        id: `protocol-section-${result.length + 1}`,
+        id: `document-section-${result.length + 1}`,
         level: heading[1].length,
         title: heading[2].trim(),
         body: ''
@@ -32,7 +36,7 @@ const sections = computed<DocumentSection[]>(() => {
       continue;
     }
     if (!current) {
-      current = { id: 'protocol-section-0', level: 1, title: '文档说明', body: '' };
+      current = { id: 'document-section-0', level: 1, title: '文档说明', body: '' };
       result.push(current);
     }
     current.body += `${line}\n`;
@@ -52,11 +56,11 @@ async function loadDocument() {
   loading.value = true;
   errorMessage.value = '';
   try {
-    const response = await fetch(sourceUrl, { cache: 'no-store' });
+    const response = await fetch(sourceUrl.value, { cache: 'no-store' });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     markdown.value = await response.text();
   } catch (error) {
-    errorMessage.value = `接口文档加载失败：${error instanceof Error ? error.message : '未知错误'}`;
+    errorMessage.value = `${documentKind.value}加载失败：${error instanceof Error ? error.message : '未知错误'}`;
   } finally {
     loading.value = false;
   }
@@ -74,6 +78,7 @@ function scrollToSection(id: string) {
 }
 
 onMounted(loadDocument);
+watch(() => route.path, loadDocument);
 </script>
 
 <template>
@@ -81,7 +86,7 @@ onMounted(loadDocument);
     <div class="page-toolbar help-document-toolbar">
       <div aria-hidden="true"></div>
       <div class="toolbar-actions">
-        <el-input v-model="keyword" clearable class="help-document-search" placeholder="搜索 Topic、命令或字段">
+        <el-input v-model="keyword" clearable class="help-document-search" :placeholder="searchPlaceholder">
           <template #prefix><el-icon><Search /></el-icon></template>
         </el-input>
         <el-button :icon="Refresh" :loading="loading" @click="loadDocument">刷新</el-button>
@@ -94,7 +99,7 @@ onMounted(loadDocument);
       type="info"
       :closable="false"
       show-icon
-      title="没有找到匹配的接口定义"
+      :title="`没有找到匹配的${documentKind}内容`"
     />
 
     <div v-if="markdown" class="help-document-layout">

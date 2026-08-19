@@ -20,7 +20,7 @@ public class ServiceCommandQueryService {
                c.command_type,
                'MQTT' as execution_channel,
                'DTU' as target_kind,
-               coalesce(dtu.name, dtu.code, c.dtu_code, 'DTU #' || c.target_id::text, 'DTU 指令') as target_name,
+               coalesce(dtu.name, dtu.code, c.dtu_code, 'DTU #' || c.target_id::text, '未知 DTU') as target_name,
                coalesce(c.customer_id, dtu.customer_id) as customer_id,
                building.id as building_id, building.name as building_name,
                floor.id as floor_id, floor.name as floor_name, floor.floor_no,
@@ -28,7 +28,10 @@ public class ServiceCommandQueryService {
                rack.id as rack_id, rack.name as rack_name, rack.code as rack_code,
                upper(c.status) as status, c.issued_by,
                c.created_at, c.published_at, c.responded_at, c.finished_at,
-               c.result_message, c.error_code::text as error_code, c.error_message,
+               c.result_message, 'EXECUTION_RESULT' as result_kind,
+               null::bigint as response_count, null::bigint as target_count,
+               null::bigint as success_count, null::bigint as failure_count,
+               c.error_code::text as error_code, c.error_message,
                c.payload as detail_payload
         from commands c
         left join dtu_controllers dtu
@@ -54,10 +57,19 @@ public class ServiceCommandQueryService {
                null::bigint, null::varchar,
                null::bigint, null::varchar, null::varchar,
                upper(broadcast.status) as status, 'system',
-               broadcast.created_at, broadcast.published_at, null::timestamp, broadcast.completed_at,
-               '已响应 ' || broadcast.response_count || ' / 预期 ' || broadcast.expected_count,
+               broadcast.created_at, broadcast.published_at, response_summary.last_response_at, broadcast.completed_at,
+               '已响应 ' || broadcast.response_count || ' / 目标 DTU ' || broadcast.expected_count,
+               'RESPONSE_PROGRESS', broadcast.response_count::bigint, broadcast.expected_count::bigint,
+               response_summary.success_count, response_summary.failure_count,
                null::text, broadcast.error_message, broadcast.payload::text
         from mqtt_broadcast_operations broadcast
+        left join lateral (
+            select max(response.received_at) as last_response_at,
+                   count(*) filter (where response.success = true) as success_count,
+                   count(*) filter (where response.success = false) as failure_count
+            from mqtt_broadcast_responses response
+            where response.operation_id = broadcast.id
+        ) response_summary on true
 
         union all
 
@@ -80,6 +92,8 @@ public class ServiceCommandQueryService {
                'system',
                discovery.created_at, discovery.published_at, discovery.last_response_at, null::timestamp,
                '已响应 ' || discovery.response_count || ' 台 DTU',
+               'RESPONSE_PROGRESS', discovery.response_count::bigint, null::bigint,
+               null::bigint, null::bigint,
                null::text, discovery.error_message, json_build_object('topic', discovery.topic, 'expiresAt', discovery.expires_at)::text
         from mqtt_discovery_requests discovery
 
@@ -101,7 +115,8 @@ public class ServiceCommandQueryService {
                rack.id as rack_id, rack.name as rack_name, rack.code as rack_code,
                upper(log.result_status) as status, log.operator_name as issued_by,
                log.created_at, null::timestamp, null::timestamp, null::timestamp,
-               log.message as result_message,
+               log.message as result_message, 'EXECUTION_RESULT' as result_kind,
+               null::bigint, null::bigint, null::bigint, null::bigint,
                null::text, case when log.result_status = 'FAILED' then log.message end as error_message,
                log.request_payload::text as detail_payload
         from nms_operation_logs log

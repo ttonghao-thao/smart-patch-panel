@@ -27,7 +27,10 @@ class NmsSnmpPollingServiceTest {
     private final NmsServiceHealthService healthService = org.mockito.Mockito.mock(NmsServiceHealthService.class);
     private final NmsOperationAuditService auditService = org.mockito.Mockito.mock(NmsOperationAuditService.class);
     private final PlannedLinkVerificationService verificationService = org.mockito.Mockito.mock(PlannedLinkVerificationService.class);
-    private final NmsSnmpPollingService service = new NmsSnmpPollingService(jdbcTemplate, collector, correlationService, healthService, auditService, verificationService);
+    private final NmsSwitchPortBindingService portBindingService = org.mockito.Mockito.mock(NmsSwitchPortBindingService.class);
+    private final NmsSnmpPollingService service = new NmsSnmpPollingService(
+        jdbcTemplate, collector, correlationService, healthService, auditService, verificationService, portBindingService
+    );
 
     @Test
     void pollsSwitchAndUpsertsPortsAndMacSnapshots() {
@@ -43,14 +46,15 @@ class NmsSnmpPollingServiceTest {
             "core-sw",
             "Ruijie switch",
             "1.3.6.1.4.1.demo",
-            List.of(new SnmpPortSnapshot(8, "GE0/0/8", "GigabitEthernet0/0/8", "UP", "UP", 1000L)),
+            List.of(new SnmpPortSnapshot(8, "GE0/0/8", "GigabitEthernet0/0/8", 6, "UP", "UP", 1000L)),
             List.of(new SnmpMacEntry(8, "AA:BB:CC:DD:EE:FF", 10))
         ));
 
         service.pollSwitch(3L);
 
         verify(jdbcTemplate).update(startsWith("update nms_switches"), eq("core-sw"), eq("Ruijie switch"), eq("1.3.6.1.4.1.demo"), eq("ONLINE"), eq(3L));
-        verify(jdbcTemplate).update(startsWith("insert into nms_switch_ports"), eq(1L), eq(3L), eq(8), eq("GE0/0/8"), eq("GigabitEthernet0/0/8"), eq("UP"), eq("UP"), eq(1000L), eq("ACTIVE"), eq(8), eq(3L), eq(8), eq(3L));
+        verify(jdbcTemplate).update(startsWith("insert into nms_switch_ports"), eq(1L), eq(3L), eq(8), eq("GE0/0/8"), eq("GigabitEthernet0/0/8"), eq("UP"), eq("UP"), eq(1000L), eq("ACTIVE"), eq(6), eq(true));
+        verify(portBindingService).rebuildBindings(3L);
         verify(jdbcTemplate).update(startsWith("insert into nms_mac_snapshots"), eq(1L), eq(3L), eq(3L), eq(8), eq("AA:BB:CC:DD:EE:FF"), eq(10), eq(null));
         verify(correlationService).evaluateAll();
         verify(verificationService).verifyForNmsSwitch(3L, "SNMP_POLL");
@@ -69,7 +73,7 @@ class NmsSnmpPollingServiceTest {
             "core-sw",
             "switch",
             "1.3.6.1.4.1.demo",
-            List.of(new SnmpPortSnapshot(8, "GE0/0/8", "GE0/0/8", "UP", "UP", 1000L)),
+            List.of(new SnmpPortSnapshot(8, "GE0/0/8", "GE0/0/8", 6, "UP", "UP", 1000L)),
             List.of(new SnmpMacEntry(8, "AA:BB:CC:DD:EE:FF", 10))
         ));
 

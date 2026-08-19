@@ -4,6 +4,8 @@
 
 【运维闭环】下的【SPP 运维】包含交换机运维、SNMP MAC 扫描、MAC 监控和 VCT 检测。运维健康不再作为产品页面或菜单入口；交换机运维按当前交换机同时展示端口状态表和 MAC 地址表。原核心闭环和底层高级台账不再作为产品页面；统一设备、端口和关系分别由设备管理、端口管理及机柜规划承接。
 
+交换机运维以实例 `ports` 展示配置端口，并分别统计SNMP已采集接口、已唯一绑定端口和未匹配接口。交换机离线时配置端口仍可见，管理/运行状态为未知；采集接口数不得命名为面板端口总数。SNMP绑定读取 `ifType`，不再使用 `ifIndex=端口号`，逻辑接口、堆叠重复编号和未知命名保持未绑定。
+
 ## SNMP MAC 扫描
 
 - 运维人员输入起始和结束 IPv4，区间包含两个端点。
@@ -20,12 +22,13 @@
 - 分析记录 `MAC_NEW`、`MAC_CHANGE`、`MAC_MOVED`、`MAC_DRIFT`、`MAC_FLAPPING`、`MAC_OVER_LIMIT` 和 `MAC_LOST`，事件详情保存规划链路、信息点、期望 MAC、观测时间或端口集合等证据。
 - `MAC_MOVED` 表示登记 MAC 出现在其规划基线之外的交换机端口；`MAC_DRIFT` 表示同一 MAC 在观测窗口同时出现在多个端口；`MAC_FLAPPING` 需要 5 分钟内至少 5 次观测且涉及多个端口。
 - `MAC_OVER_LIMIT` 使用当前交换机端口的活动策略，未配置策略的规划接入口默认上限为 1；上联、未规划端口不凭默认值生成超限事件。
+- MAC策略关联稳定的实例 `ports.id`，交换机离线或尚未采集时仍可配置；只有唯一绑定后的SNMP观测才参与MAC分析。
 - 仅在交换机在线且最近轮询新鲜时生成 `MAC_LOST`，避免交换机离线或采集失败造成批量误报。条件消失后事件自动标记 `RECOVERED`，运维人员也可将未关闭事件手工关闭。
-- 看板的“漂移类事件”汇总未关闭的 `MAC_DRIFT`、`MAC_MOVED`、`MAC_FLAPPING`；同时显示监控交换机在线数/配置数、基线端口数、最近快照时间和最近分析时间。`活跃 MAC=0` 只说明近 30 分钟没有观测到 MAC，不能单独证明现场没有终端或网络正常。
+- 看板的“漂移类事件”汇总未关闭的 `MAC_DRIFT`、`MAC_MOVED`、`MAC_FLAPPING`；同时显示监控交换机在线数/配置数、基线端口数、最近快照时间和最近分析时间。基线端口按已生效规划链路及信息点登记 MAC 统计，交换机离线或尚未完成 SNMP 绑定时仍保留该配置事实；只有 MAC 观测和事件分析依赖有效接口绑定。六项汇总使用独立状态卡片展示：宽屏六列，中屏三列，小屏两列或单列；标题、数值和左侧状态色保持一致层级。`活跃 MAC=0` 只说明近 30 分钟没有观测到 MAC，不能单独证明现场没有终端或网络正常。
 
 ## VCT CLI/SSH 检测
 
-- VCT 页面从真实 `nms_switches + nms_switch_ports` 选择交换机和已采集端口，不输入数据库端口 ID，也不生成固定模拟结果。
+- VCT 页面按交换机展示全部实例配置端口；只有已采集、唯一绑定、确认为物理电口且有真实CLI接口名的端口可执行，其他端口显示不可用原因。检测不生成固定模拟结果。
 - 首批支持 Huawei VRP、H3C Comware、Cisco IOS 三种固定适配器。Backend 只把经过严格字符校验的接口名填入内置命令，不接受页面自定义命令。
 - 每台交换机独立保存 CLI 适配器、SSH 端口、用户、加密密码、SHA-256 主机指纹和超时。密码使用部署环境密钥 AES-256-GCM 加密；查询接口只返回“已配置”状态。
 - SSH 账号必须直接具备厂商 VCT/TDR 命令所需的管理权限；系统不自动进入 `enable` 或使用第二套特权密码。
@@ -53,4 +56,7 @@
 - [P2 菜单清理与真实 SNMP MAC 扫描](../changes/2026-08-13-p2-cleanup-real-snmp-mac-scan.md)
 - [ADR-019](../decisions/ADR-019-p2-scope-cleanup-and-real-snmp-mac-scan.md)
 - [VCT CLI/SSH 真实检测](../changes/2026-08-14-vct-cli-ssh-execution.md)
+- [MAC 监控汇总卡片布局](../changes/2026-08-19-mac-monitor-summary-cards.md)
 - [ADR-025](../decisions/ADR-025-vct-cli-ssh-execution.md)
+- [交换机配置端口与SNMP观测接口边界](../changes/2026-08-19-switch-port-boundary-and-system-manual.md)
+- [ADR-027](../decisions/ADR-027-switch-configured-observed-port-boundary.md)

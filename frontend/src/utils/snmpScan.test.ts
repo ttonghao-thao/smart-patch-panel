@@ -63,6 +63,19 @@ describe('SPP SNMP MAC scan', () => {
     expect(vctSource).not.toContain('交换机端口 ID');
     expect(vctSource).not.toContain('28.5');
     expect(vctSource).not.toContain('SNMP_OID');
+    expect(vctSource).toContain('devicePortId: selectedPortId.value');
+    expect(vctSource).toContain('selectedPort.value?.vct_ready');
+    expect(vctSource).toContain('row.unavailable_reason');
+  });
+
+  it('keeps configured switch ports visible while SNMP observations remain optional', () => {
+    expect(switchOpsSource).toContain('configuredPortCount');
+    expect(switchOpsSource).toContain('boundPortCount');
+    expect(switchOpsSource).toContain('nms_switch_port_id');
+    expect(switchOpsSource).toContain('row.vct_ready');
+    expect(macMonitorSource).toContain('devicePortId: policy.devicePortId');
+    expect(macMonitorSource).toContain('row.device_port_id');
+    expect(macMonitorSource).toContain("' · 未采集'");
   });
 
   it('exposes MAC freshness, event filters and close action', () => {
@@ -74,5 +87,18 @@ describe('SPP SNMP MAC scan', () => {
     expect(macMonitorSource).toContain('基线来自已生效的规划链路和信息点登记 MAC');
     expect(macMonitorSource).toContain("http.post('/nms-mac/policies'");
     expect(macMonitorSource).toContain('保存策略');
+  });
+
+  it('renders the six MAC summary metrics as responsive status cards', () => {
+    expect(macMonitorSource).toContain('grid-template-columns: repeat(6, minmax(0, 1fr))');
+    expect(macMonitorSource).toContain('class="metric-card tone-neutral"');
+    expect(macMonitorSource).toContain('class="metric-card tone-danger"');
+    expect(macMonitorSource).toContain('class="metric-card tone-warning"');
+    expect(macMonitorSource).toContain('class="metric-card tone-success"');
+    expect(macMonitorSource).toContain('class="metric-card tone-primary"');
+    expect(macMonitorSource).toContain('.metric-card strong');
+    expect(macMonitorSource).toContain('font-size: 30px');
+    expect(macMonitorSource).toContain('grid-template-columns: repeat(3, minmax(0, 1fr))');
+    expect(macMonitorSource).toContain('grid-template-columns: repeat(2, minmax(0, 1fr))');
   });
 });

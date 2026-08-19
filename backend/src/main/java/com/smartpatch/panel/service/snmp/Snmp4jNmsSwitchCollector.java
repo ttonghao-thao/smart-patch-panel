@@ -27,6 +27,7 @@ public class Snmp4jNmsSwitchCollector implements NmsSnmpSwitchCollector {
     private static final String SYS_OBJECT_ID = "1.3.6.1.2.1.1.2.0";
     private static final String SYS_NAME = "1.3.6.1.2.1.1.5.0";
     private static final String IF_DESCR = "1.3.6.1.2.1.2.2.1.2";
+    private static final String IF_TYPE = "1.3.6.1.2.1.2.2.1.3";
     private static final String IF_SPEED = "1.3.6.1.2.1.2.2.1.5";
     private static final String IF_ADMIN_STATUS = "1.3.6.1.2.1.2.2.1.7";
     private static final String IF_OPER_STATUS = "1.3.6.1.2.1.2.2.1.8";
@@ -49,6 +50,7 @@ public class Snmp4jNmsSwitchCollector implements NmsSnmpSwitchCollector {
             String sysObjectId = get(snmp, communityTarget, SYS_OBJECT_ID);
             Map<Integer, String> ifNames = walkIndexed(snmp, communityTarget, IF_NAME);
             Map<Integer, String> ifDescrs = walkIndexed(snmp, communityTarget, IF_DESCR);
+            Map<Integer, String> ifTypes = walkIndexed(snmp, communityTarget, IF_TYPE);
             Map<Integer, String> adminStatuses = walkIndexed(snmp, communityTarget, IF_ADMIN_STATUS);
             Map<Integer, String> operStatuses = walkIndexed(snmp, communityTarget, IF_OPER_STATUS);
             Map<Integer, String> speeds = walkIndexed(snmp, communityTarget, IF_SPEED);
@@ -58,6 +60,7 @@ public class Snmp4jNmsSwitchCollector implements NmsSnmpSwitchCollector {
                     ifIndex,
                     ifNames.getOrDefault(ifIndex, ifDescrs.get(ifIndex)),
                     ifDescrs.get(ifIndex),
+                    integer(ifTypes.get(ifIndex)),
                     status(adminStatuses.get(ifIndex)),
                     status(operStatuses.get(ifIndex)),
                     speedMbps(speeds.get(ifIndex))
@@ -193,6 +196,17 @@ public class Snmp4jNmsSwitchCollector implements NmsSnmpSwitchCollector {
         try {
             return Long.parseLong(value) / 1_000_000L;
         } catch (NumberFormatException ex) {
+            return null;
+        }
+    }
+
+    private Integer integer(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        try {
+            return Integer.valueOf(value);
+        } catch (NumberFormatException error) {
             return null;
         }
     }

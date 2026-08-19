@@ -110,7 +110,7 @@ const menuGroups: Array<{ title: string; items: MenuItem[] }> = [
         icon: Promotion,
         activePaths: ['/phase2/notification-events']
       },
-      { path: '/system/help', label: '帮助文档', icon: Memo }
+      { path: '/system/help', label: '帮助文档', icon: Memo, activePaths: ['/system/manual'] }
     ]
   }
 ];
@@ -154,6 +154,13 @@ const moduleNavigations: ModuleNavigation[] = [
     items: [
       { path: '/phase2/notification-configs', label: '邮件配置' },
       { path: '/phase2/notification-events', label: '通知事件' }
+    ]
+  },
+  {
+    paths: ['/system/help', '/system/manual'],
+    items: [
+      { path: '/system/help', label: '接口规范' },
+      { path: '/system/manual', label: '系统操作手册' }
     ]
   }
 ];

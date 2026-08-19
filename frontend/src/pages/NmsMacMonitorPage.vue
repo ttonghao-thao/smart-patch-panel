@@ -16,7 +16,7 @@ const policyPorts = ref<Record<string, any>[]>([]);
 const query = reactive({ mac: '', eventType: '', status: '' });
 const policy = reactive({
   switchId: undefined as number | undefined,
-  switchPortId: undefined as number | undefined,
+  devicePortId: undefined as number | undefined,
   portRole: 'NORMAL_TERMINAL',
   macPolicy: 'STRICT_SINGLE',
   macLimit: 1,
@@ -55,19 +55,19 @@ async function loadPolicySwitches() {
 
 async function loadPolicyPorts() {
   policyPorts.value = [];
-  policy.switchPortId = undefined;
+  policy.devicePortId = undefined;
   if (!policy.switchId) return;
   const { data } = await http.get(`/switches/${policy.switchId}/ports`);
   policyPorts.value = data.records || [];
 }
 
 async function savePolicy() {
-  if (!policy.switchPortId) {
+  if (!policy.devicePortId) {
     ElMessage.warning('请先选择交换机端口');
     return;
   }
   await http.post('/nms-mac/policies', {
-    switchPortId: policy.switchPortId,
+    devicePortId: policy.devicePortId,
     portRole: policy.portRole,
     macPolicy: policy.macPolicy,
     macLimit: policy.macLimit,
@@ -185,27 +185,27 @@ onMounted(async () => {
     </div>
 
     <div class="metric-grid">
-      <article class="metric-card">
+      <article class="metric-card tone-neutral">
         <span>活跃 MAC</span>
         <strong>{{ dashboard.activeMacs || 0 }}</strong>
       </article>
-      <article class="metric-card danger">
+      <article class="metric-card tone-danger">
         <span>未关闭事件</span>
         <strong>{{ dashboard.openEvents || 0 }}</strong>
       </article>
-      <article class="metric-card danger">
+      <article class="metric-card tone-danger">
         <span>漂移类事件</span>
         <strong>{{ dashboard.driftEvents || 0 }}</strong>
       </article>
-      <article class="metric-card warning">
+      <article class="metric-card tone-warning">
         <span>超限事件</span>
         <strong>{{ dashboard.overLimitEvents || 0 }}</strong>
       </article>
-      <article class="metric-card">
+      <article class="metric-card tone-success">
         <span>监控交换机</span>
         <strong>{{ dashboard.onlineSwitches || 0 }}<small>/{{ dashboard.monitoredSwitches || 0 }}</small></strong>
       </article>
-      <article class="metric-card">
+      <article class="metric-card tone-primary">
         <span>基线端口</span>
         <strong>{{ dashboard.baselinePorts || 0 }}</strong>
       </article>
@@ -229,8 +229,13 @@ onMounted(async () => {
         <el-select v-model="policy.switchId" placeholder="选择交换机" clearable>
           <el-option v-for="row in policySwitches" :key="row.id" :label="`${row.switch_name || row.switch_code} · ${row.mgmt_ip}`" :value="row.id" />
         </el-select>
-        <el-select v-model="policy.switchPortId" placeholder="选择端口" clearable :disabled="!policy.switchId">
-          <el-option v-for="row in policyPorts" :key="row.id" :label="row.if_name || row.port_no || `ifIndex ${row.if_index}`" :value="row.id" />
+        <el-select v-model="policy.devicePortId" placeholder="选择端口" clearable :disabled="!policy.switchId">
+          <el-option
+            v-for="row in policyPorts"
+            :key="row.device_port_id"
+            :label="`${row.port_name || `端口 ${row.port_id}`}${row.nms_switch_port_id ? ` · ${row.if_name || '已绑定'}` : ' · 未采集'}`"
+            :value="row.device_port_id"
+          />
         </el-select>
         <el-select v-model="policy.portRole" placeholder="端口角色">
           <el-option label="普通终端" value="NORMAL_TERMINAL" />
@@ -289,6 +294,43 @@ onMounted(async () => {
   display: grid;
   gap: 16px;
 }
+
+.metric-grid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.metric-card {
+  min-width: 0;
+  min-height: 96px;
+  padding: 16px 20px;
+  display: grid;
+  align-content: center;
+  gap: 8px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-left: 5px solid var(--el-text-color-placeholder);
+  border-radius: 10px;
+  background: var(--el-bg-color);
+}
+
+.metric-card span {
+  color: var(--el-text-color-secondary);
+  font-size: 14px;
+  line-height: 1.2;
+}
+
+.metric-card strong {
+  color: var(--el-text-color-primary);
+  font-size: 30px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.metric-card.tone-danger { border-left-color: var(--el-color-danger); }
+.metric-card.tone-warning { border-left-color: var(--el-color-warning); }
+.metric-card.tone-success { border-left-color: var(--el-color-success); }
+.metric-card.tone-primary { border-left-color: var(--el-color-primary); }
 
 .event-filter {
   width: 130px;
@@ -355,7 +397,17 @@ onMounted(async () => {
   font-weight: 500;
 }
 
+@media (max-width: 1280px) {
+  .metric-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
 @media (max-width: 900px) {
+  .metric-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
   .event-filter,
   .status-filter {
     width: 100%;
@@ -369,6 +421,12 @@ onMounted(async () => {
   .policy-form .el-select,
   .policy-form .el-input-number {
     width: 100%;
+  }
+}
+
+@media (max-width: 560px) {
+  .metric-grid {
+    grid-template-columns: 1fr;
   }
 }
 </style>

@@ -33,16 +33,19 @@ public class NmsVctController {
     @ResponseStatus(HttpStatus.ACCEPTED)
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')")
     public Map<String, Object> manualTest(
-        @RequestParam Long switchPortId,
+        @RequestParam(required = false) Long devicePortId,
+        @RequestParam(required = false) Long switchPortId,
         @RequestParam(defaultValue = "false") boolean impactConfirmed,
         Principal principal
     ) {
-        return vctService.requestManualTest(
-            switchPortId,
-            "MANUAL",
-            principal == null ? "system" : principal.getName(),
-            impactConfirmed
-        );
+        String operator = principal == null ? "system" : principal.getName();
+        if (devicePortId != null) {
+            return vctService.requestManualTestForDevicePort(devicePortId, "MANUAL", operator, impactConfirmed);
+        }
+        if (switchPortId == null) {
+            throw new org.springframework.web.server.ResponseStatusException(HttpStatus.BAD_REQUEST, "交换机端口不能为空");
+        }
+        return vctService.requestManualTest(switchPortId, "MANUAL", operator, impactConfirmed);
     }
 
     @PostMapping("/from-alert/{alertId}")

@@ -14,6 +14,7 @@ import com.smartpatch.panel.nms.NmsOperationAuditService;
 import com.smartpatch.panel.service.vct.SwitchCliClient;
 import com.smartpatch.panel.service.vct.VctCredentialCipher;
 import com.smartpatch.panel.service.vct.VctJobRequested;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.ApplicationEventPublisher;
@@ -57,7 +58,7 @@ class NmsVctServiceTest {
 
         assertThatThrownBy(() -> service.requestManualTest(31L, "MANUAL", "operator", true))
             .isInstanceOf(ResponseStatusException.class)
-            .hasMessageContaining("仅支持交换机电口");
+            .hasMessageContaining("已唯一绑定并确认的交换机电口");
         verify(publisher, never()).publishEvent(org.mockito.ArgumentMatchers.any());
     }
 
@@ -69,12 +70,47 @@ class NmsVctServiceTest {
         verify(jdbcTemplate, never()).queryForMap(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any());
     }
 
+    @Test
+    void resolvesAConfiguredDevicePortToItsUniqueReadyObservedInterface() {
+        when(jdbcTemplate.queryForList(startsWith("select sp.id"), eq(Long.class), eq(101L)))
+            .thenReturn(List.of(31L));
+        when(jdbcTemplate.queryForMap(startsWith("select sp.*"), eq(31L))).thenReturn(port("RJ45"));
+        when(credentialCipher.isConfigured()).thenReturn(true);
+        when(jdbcTemplate.queryForMap(startsWith("select cfg.*"), eq(5L))).thenReturn(enabledConfig());
+        when(jdbcTemplate.queryForObject(
+            startsWith("insert into nms_vct_jobs"), eq(Long.class), anyString(), eq(5L), eq(31L),
+            eq("MANUAL"), isNull(), eq("operator"), eq("CISCO_IOS")
+        )).thenReturn(78L);
+        when(jdbcTemplate.queryForMap(startsWith("select j.*"), eq(78L))).thenReturn(Map.of(
+            "id", 78L, "job_no", "VCT-1-31", "status", "PENDING"
+        ));
+
+        Map<String, Object> result = service.requestManualTestForDevicePort(101L, "MANUAL", "operator", true);
+
+        assertThat(result).containsEntry("status", "PENDING");
+        verify(publisher).publishEvent(eq(new VctJobRequested(78L)));
+    }
+
+    @Test
+    void rejectsUncollectedConfiguredDevicePortWithoutCreatingAJob() {
+        when(jdbcTemplate.queryForList(startsWith("select sp.id"), eq(Long.class), eq(101L)))
+            .thenReturn(List.of());
+
+        assertThatThrownBy(() -> service.requestManualTestForDevicePort(101L, "MANUAL", "operator", true))
+            .isInstanceOf(ResponseStatusException.class)
+            .hasMessageContaining("尚未采集、未唯一绑定");
+        verify(publisher, never()).publishEvent(org.mockito.ArgumentMatchers.any());
+    }
+
     private Map<String, Object> port(String portType) {
+        boolean copper = "RJ45".equals(portType);
         return Map.of(
             "id", 31L,
             "switch_id", 5L,
             "if_name", "Gi1/0/1",
             "port_type", portType,
+            "medium_type", copper ? "COPPER" : "FIBER",
+            "physical_interface", true,
             "vendor_profile", "CISCO_IOS"
         );
     }
