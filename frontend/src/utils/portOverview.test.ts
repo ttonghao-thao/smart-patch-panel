@@ -58,6 +58,10 @@ describe('port overview', () => {
     expect(pageSource).toContain('数据只读 · LED 定位受控');
     expect(pageSource).toContain("http.get('/port-overview/devices'");
     expect(pageSource).toContain('设备导航');
+    expect(pageSource).toContain('navigationSections');
+    expect(pageSource).toContain('plannedDtuSummary(device)');
+    expect(pageSource).toContain("navigationType === 'SWITCH' ? '按机柜'");
+    expect(pageSource).not.toContain('按规划关联 DTU');
     expect(pageSource).not.toContain('实时连接正常');
     expect(pageSource).not.toContain('最近变化：');
     expect(pageSource).not.toContain('刚刚更新');

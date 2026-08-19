@@ -24,7 +24,8 @@ LED 定位沿用控制接口权限，只有 `SUPER_ADMIN/ADMIN/OPERATOR` 可见�
 
 - 位置筛选为“楼栋 → 楼层 → 配线间 → 机柜”，设备筛选为“设备类型 → 设备型号”；没有模板筛选。
 - 关键词匹配设备ID、端口号/名称、信息点及规划对端。
-- 页面使用固定高度的主从布局：左侧设备导航支持设备搜索、配线架/交换机分类和独立滚动，右侧只渲染当前设备的完整端口矩阵。即使同一筛选范围内有 20 个配线架和 20 个交换机，页面主体也不会按设备数量持续变长。
+- 页面使用固定高度的主从布局：左侧设备导航支持设备搜索、配线架/交换机分类、层级折叠和独立滚动，右侧只渲染当前设备的完整端口矩阵。配线架按真实活动 `dtu_panels → dtu_controllers` 归属分组；交换机固定按机柜分组，不提供按 DTU 切换。未绑定配线架进入“未归属有效 DTU”，未上架交换机进入“未上架交换机”。“全部”先按设备类型分层，再使用各自分组。即使同一筛选范围内有 20 个配线架和 20 个交换机，页面主体也不会按设备数量持续变长。
+- 导航搜索覆盖设备ID、型号、位置、配线架 DTU 归属和交换机规划关联 DTU，并自动展开命中祖先；交换机叶子的“规划关联”只来源于有效规划链路、活动配线架绑定和未归档 DTU，是辅助定位摘要，不表示交换机归属，也不表示已确认实际链路。一台交换机可显示多个规划关联 DTU。
 - 当前设备写入 URL 的 `deviceId` 查询参数；筛选后设备仍存在时保留选择，不存在时选择结果中的第一台设备。
 - `CORRECT/核验通过` 表示规划配线架端口的 RFID 为新鲜 `CONNECTED+UID`，且规划交换机端口的新鲜 SNMP `operStatus=UP`；`PENDING` 表示新建/移动后正在核验；`IDLE` 表示端口无规划；`ERROR` 表示配线架物理断开或交换机管理关闭；`UNKNOWN` 表示设备离线、证据缺失/过期/未绑定或 `operStatus=DOWN`。告警合规状态独立展示，不作为联合核验的物理证据。
 - 端口卡和详情抽屉的深色状态标签保留 Element Plus 对应状态的高对比文字颜色，页面业务文本样式不得覆盖标签内部文字；`IDLE/空闲`、`ERROR/错误` 等状态必须清晰可读。
@@ -50,7 +51,7 @@ LED 定位沿用控制接口权限，只有 `SUPER_ADMIN/ADMIN/OPERATOR` 可见�
 - API：`GET /api/port-overview/options`、`GET /api/port-overview/devices`、`GET /api/port-overview/devices/{deviceId}`、`GET /api/port-overview/events`、`GET /api/port-overview/ports/{id}`、`POST /api/port-overview/ports/{id}/led`、`GET /api/port-overview/commands/{id}`；原 `GET /api/port-overview` 保留兼容。
 - 数据：`devices`、`ports`、`device_model_ports`、位置资源、`planned_port_links`、`planned_link_verifications`、`dtu_*`、`nms_*`、`mqtt_messages`、`alerts`、`commands` 和 `command_logs`。
 - Backend：`PortOverviewController`、`PortOverviewService`、`PortOverviewRealtimeController`、`PortOverviewRealtimeService`、`PortOverviewEventBroadcaster`、`NmsCommandDispatchService`。
-- Frontend：`PortOverviewPage.vue`、`portOverview.ts`、`portOverviewRealtime.ts`。
+- Frontend：`PortOverviewPage.vue`、`portNavigation.ts`、`portOverview.ts`、`portOverviewRealtime.ts`。
 
 ## 边界与异常
 
@@ -69,6 +70,7 @@ LED 定位沿用控制接口权限，只有 `SUPER_ADMIN/ADMIN/OPERATOR` 可见�
 ## 相关变更和 ADR
 
 - [端口管理设备导航与实时更新](../changes/2026-08-12-port-overview-navigation-realtime.md)
+- [端口管理层级设备导航](../changes/2026-08-19-port-overview-hierarchical-navigation.md)
 - [端口实例前面板总览与 LED 闭环](../changes/2026-08-12-port-instance-overview-and-led.md)
 - [MQTT P0 数据正确性与映射确认闭环](../changes/2026-08-13-mqtt-p0-data-correctness-and-mapping-delivery.md)
 - [ADR-015](../decisions/ADR-015-port-instance-overview-and-controlled-led.md)

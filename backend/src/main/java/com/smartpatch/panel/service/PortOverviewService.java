@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -116,14 +117,83 @@ public class PortOverviewService {
         Map<String, Object> overview = overview(filter);
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> devices = (List<Map<String, Object>>) overview.get("devices");
+        Map<Long, List<Map<String, Object>>> plannedDtuRelations = plannedDtuRelations(devices);
         List<Map<String, Object>> navigation = devices.stream().map(device -> {
             Map<String, Object> item = new LinkedHashMap<>(device);
             item.remove("ports");
+            if ("SWITCH".equals(item.get("deviceType"))) {
+                item.put("plannedDtuRelations", plannedDtuRelations.getOrDefault(number(item.get("deviceDbId")), List.of()));
+            }
             return item;
         }).toList();
         Map<String, Object> result = new LinkedHashMap<>(overview);
         result.put("devices", navigation);
         return result;
+    }
+
+    private Map<Long, List<Map<String, Object>>> plannedDtuRelations(List<Map<String, Object>> devices) {
+        List<Long> switchIds = devices.stream()
+            .filter(device -> "SWITCH".equals(device.get("deviceType")))
+            .map(device -> number(device.get("deviceDbId")))
+            .filter(java.util.Objects::nonNull)
+            .distinct()
+            .toList();
+        if (switchIds.isEmpty()) {
+            return Map.of();
+        }
+
+        String placeholders = switchIds.stream().map(ignored -> "?").collect(Collectors.joining(", "));
+        List<Map<String, Object>> rows = jdbcTemplate.queryForList("""
+            with active_endpoints as (
+                select link.id as link_id,
+                       case when device_a.device_type = 'SWITCH' then link.port_a_id else link.port_b_id end as switch_port_id,
+                       case when device_a.device_type = 'ELECTRONIC_PATCH_PANEL' then link.port_a_id else link.port_b_id end as panel_port_id
+                from planned_port_links link
+                join ports port_a on port_a.id = link.port_a_id
+                join devices device_a on device_a.id = port_a.device_id
+                join ports port_b on port_b.id = link.port_b_id
+                join devices device_b on device_b.id = port_b.device_id
+                where link.status = 'ACTIVE'
+                  and ((device_a.device_type = 'SWITCH' and device_b.device_type = 'ELECTRONIC_PATCH_PANEL')
+                    or (device_b.device_type = 'SWITCH' and device_a.device_type = 'ELECTRONIC_PATCH_PANEL'))
+            )
+            select switch_port.device_id as "switchDeviceId",
+                   controller.id as "dtuControllerId", controller.code as "dtuCode",
+                   controller.customer_id as "customerId",
+                   count(distinct panel_port.device_id) as "panelDeviceCount",
+                   count(distinct endpoint.link_id) as "activeLinkCount",
+                   count(distinct endpoint.link_id) filter (where verification.state = 'CORRECT') as "correctCount",
+                   count(distinct endpoint.link_id) filter (where verification.state = 'ERROR') as "errorCount",
+                   count(distinct endpoint.link_id) filter (where verification.state = 'UNKNOWN') as "unknownCount",
+                   count(distinct endpoint.link_id) filter (where coalesce(verification.state, 'PENDING') = 'PENDING') as "pendingCount"
+            from active_endpoints endpoint
+            join ports switch_port on switch_port.id = endpoint.switch_port_id
+            join ports panel_port on panel_port.id = endpoint.panel_port_id
+            join dtu_panels panel on panel.device_id = panel_port.device_id and panel.active = true
+            join dtu_controllers controller on controller.id = panel.dtu_id and controller.archived = false
+            left join planned_link_verifications verification on verification.planned_link_id = endpoint.link_id
+            where switch_port.device_id in (%s)
+            group by switch_port.device_id, controller.id, controller.code, controller.customer_id
+            order by switch_port.device_id, controller.customer_id, controller.code, controller.id
+            """.formatted(placeholders), switchIds.toArray());
+
+        Map<Long, List<Map<String, Object>>> relations = new LinkedHashMap<>();
+        for (Map<String, Object> row : rows) {
+            Map<String, Object> relation = new LinkedHashMap<>();
+            relation.put("dtuControllerId", row.get("dtuControllerId"));
+            relation.put("dtuCode", row.get("dtuCode"));
+            relation.put("customerId", row.get("customerId"));
+            relation.put("panelDeviceCount", row.get("panelDeviceCount"));
+            relation.put("activeLinkCount", row.get("activeLinkCount"));
+            relation.put("verificationSummary", Map.of(
+                "correct", row.get("correctCount"),
+                "error", row.get("errorCount"),
+                "unknown", row.get("unknownCount"),
+                "pending", row.get("pendingCount")
+            ));
+            relations.computeIfAbsent(number(row.get("switchDeviceId")), ignored -> new ArrayList<>()).add(relation);
+        }
+        return relations;
     }
 
     public Map<String, Object> device(Long deviceId) {

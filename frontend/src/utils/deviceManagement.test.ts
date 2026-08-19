@@ -29,7 +29,9 @@ describe('device management relationship views', () => {
     expect(source).not.toContain('row.locationLabel }}<small');
     expect(source).toContain('table-layout="fixed"');
     expect(source).toContain('show-overflow-tooltip');
-    expect(source).toContain('width="260" fixed="right"');
+    expect(source).toContain('width="320" fixed="right"');
+    expect(source).toContain('width="240" fixed="right"');
     expect(source).toContain('.operation-cell{display:flex;align-items:center;flex-wrap:nowrap;white-space:nowrap}');
+    expect(source).toContain('.operation-cell .el-button{flex:0 0 auto}');
   });
 });

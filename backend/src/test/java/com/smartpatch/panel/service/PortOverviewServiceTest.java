@@ -91,6 +91,62 @@ class PortOverviewServiceTest {
     }
 
     @Test
+    void switchNavigationAddsBatchedPlannedDtuRelationsWithoutClaimingOwnership() {
+        Map<String, Object> switchPort = new java.util.LinkedHashMap<>();
+        switchPort.put("id", 201L);
+        switchPort.put("businessPortId", 1);
+        switchPort.put("portName", "GE1");
+        switchPort.put("deviceDbId", 21L);
+        switchPort.put("deviceId", "SW-01");
+        switchPort.put("deviceType", "SWITCH");
+        switchPort.put("snmpOnlineStatus", "ONLINE");
+        switchPort.put("operStatus", "DOWN");
+        switchPort.put("rowNo", 1);
+        switchPort.put("colNo", 1);
+        Map<String, Object> relation = new java.util.LinkedHashMap<>();
+        relation.put("switchDeviceId", 21L);
+        relation.put("dtuControllerId", 8L);
+        relation.put("dtuCode", "dtu_000");
+        relation.put("customerId", "customer001");
+        relation.put("panelDeviceCount", 2L);
+        relation.put("activeLinkCount", 4L);
+        relation.put("correctCount", 2L);
+        relation.put("errorCount", 1L);
+        relation.put("unknownCount", 0L);
+        relation.put("pendingCount", 1L);
+        when(jdbcTemplate.queryForList(anyString(), any(Object[].class)))
+            .thenReturn(java.util.List.of(switchPort), java.util.List.of(relation));
+
+        Map<String, Object> navigation = service.navigation(new PortOverviewService.OverviewFilter());
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> navigationDevice = ((java.util.List<Map<String, Object>>) navigation.get("devices")).get(0);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> dtuRelation = ((java.util.List<Map<String, Object>>) navigationDevice.get("plannedDtuRelations")).get(0);
+        assertThat(dtuRelation)
+            .containsEntry("dtuCode", "dtu_000")
+            .containsEntry("customerId", "customer001")
+            .containsEntry("activeLinkCount", 4L);
+        assertThat(dtuRelation).doesNotContainKey("ownerDtuId");
+        assertThat(dtuRelation.get("verificationSummary")).isEqualTo(Map.of(
+            "correct", 2L,
+            "error", 1L,
+            "unknown", 0L,
+            "pending", 1L
+        ));
+
+        ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<Object[]> args = ArgumentCaptor.forClass(Object[].class);
+        verify(jdbcTemplate, times(2)).queryForList(sql.capture(), args.capture());
+        assertThat(sql.getAllValues().get(1))
+            .contains("link.status = 'ACTIVE'")
+            .contains("panel.active = true")
+            .contains("controller.archived = false")
+            .doesNotContain("actual_port_links");
+        assertThat(args.getAllValues().get(1)).containsExactly(21L);
+    }
+
+    @Test
     void ledUsesConcreteOnlinePanelAndAuthenticatedOperator() {
         when(jdbcTemplate.queryForMap(anyString(), eq(19L))).thenReturn(Map.of(
             "portId", 19L,
