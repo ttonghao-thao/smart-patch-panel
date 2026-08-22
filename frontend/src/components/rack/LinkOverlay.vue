@@ -17,14 +17,16 @@ const props = withDefaults(defineProps<{
   selectedPortId?: string;
   selectedDeviceId?: string;
   canOperate?: boolean;
+  selectedLinkId?: number;
 }>(), { canOperate: false });
 
 const emit = defineEmits<{
   endpointMove: [payload: { link: PortLink; movingEnd: 'SWITCH' | 'PANEL'; targetPortId: number }];
+  linkSelect: [link: PortLink];
 }>();
 
 const svgRef = ref<SVGSVGElement>();
-const selectedPlannedLinkId = ref<number>();
+const selectedPlannedLinkId = computed(() => props.selectedLinkId);
 const dragState = ref<{
   link: PortLink;
   movingEnd: 'SWITCH' | 'PANEL';
@@ -81,7 +83,7 @@ function linkLabel(link: PortLink, kind: 'planned' | 'actual') {
 
 function selectPath(path: NonNullable<typeof paths.value[number]>) {
   if (path.kind !== 'planned') return;
-  selectedPlannedLinkId.value = Number(path.raw.id);
+  emit('linkSelect', path.raw);
 }
 
 function beginDrag(event: PointerEvent, link: PortLink, movingEnd: 'SWITCH' | 'PANEL') {
@@ -174,7 +176,12 @@ onUnmounted(() => {
 
 <template>
   <svg ref="svgRef" class="link-overlay" :viewBox="`0 0 ${overlaySize.width} ${overlaySize.height}`" preserveAspectRatio="none">
-    <g v-for="path in paths" :key="path.id">
+    <g
+      v-for="path in paths"
+      :key="path.id"
+      class="link-group"
+      :class="{ 'is-muted': selectedLinkId && Number(path.raw.id) !== selectedLinkId }"
+    >
       <path
         v-if="path.kind === 'planned'"
         :d="path.d"
@@ -182,6 +189,7 @@ onUnmounted(() => {
         stroke="rgba(255,255,255,.9)"
         stroke-width="7"
         class="link-halo"
+        @click.stop="selectPath(path)"
       />
       <path
         :d="path.d"
@@ -191,6 +199,7 @@ onUnmounted(() => {
         :stroke-dasharray="path.status === 'unknown' || path.status === 'pending' ? '8 6' : undefined"
         class="link-path"
         :class="{
+          selectable: path.kind === 'planned',
           editable: canOperate && path.kind === 'planned' && path.raw.source === 'MANUAL',
           selected: path.kind === 'planned' && Number(path.raw.id) === selectedPlannedLinkId
         }"
@@ -257,16 +266,26 @@ onUnmounted(() => {
   pointer-events: none;
 }
 
-.link-path.editable {
+.link-path.selectable {
   cursor: pointer;
   pointer-events: stroke;
 }
+
+.link-path.editable { cursor: grab; }
 
 .link-path.selected {
   stroke-width: 4.5;
 }
 
-.link-halo,
+.link-group.is-muted {
+  opacity: 0.2;
+}
+
+.link-halo {
+  cursor: pointer;
+  pointer-events: stroke;
+}
+
 .link-endpoint {
   pointer-events: none;
 }

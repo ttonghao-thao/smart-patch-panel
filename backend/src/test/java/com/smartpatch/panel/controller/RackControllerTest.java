@@ -11,12 +11,40 @@ import static org.mockito.Mockito.when;
 import com.smartpatch.panel.mapper.RackMapper;
 import com.smartpatch.panel.model.entity.Rack;
 import com.smartpatch.panel.rack.RackVisualizationService;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.server.ResponseStatusException;
 
 class RackControllerTest {
+
+    @Test
+    void deleteImpactExplainsThatDevicesAreUnmountedAndAssetsRemain() {
+        RackMapper rackMapper = mock(RackMapper.class);
+        RackVisualizationService visualizationService = mock(RackVisualizationService.class);
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+        RackController controller = new RackController(rackMapper, visualizationService, jdbcTemplate);
+        Rack rack = new Rack();
+        rack.setId(3L);
+        when(rackMapper.selectById(3L)).thenReturn(rack);
+        when(jdbcTemplate.queryForMap(contains("from devices device"), eq(3L), eq(3L), eq(3L), eq(3L), eq(3L)))
+            .thenReturn(Map.of(
+                "deviceCount", 4L,
+                "portCount", 96L,
+                "plannedLinkCount", 12L,
+                "staticLinkCount", 3L,
+                "managedMappingCount", 2L
+            ));
+
+        Map<String, Object> impact = controller.deleteImpact(3L);
+
+        assertEquals("UNMOUNT", impact.get("deviceAction"));
+        assertEquals(true, impact.get("deviceAssetsPreserved"));
+        assertEquals(4L, impact.get("deviceCount"));
+        assertEquals(12L, impact.get("plannedLinkCount"));
+        assertEquals(2L, impact.get("managedMappingCount"));
+    }
 
     @Test
     void deleteRackUninstallsDevicesAndCleansRackLinksWithoutDeletingAssets() {

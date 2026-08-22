@@ -20,6 +20,10 @@ export interface RackRecord {
   remark?: string;
   deviceCount?: number;
   occupiedU?: number;
+  plannedLinkCount?: number;
+  errorLinkCount?: number;
+  unknownLinkCount?: number;
+  pendingLinkCount?: number;
 }
 
 export interface RackDevice {

@@ -107,9 +107,10 @@ public class RackTopologyController {
         @RequestParam Long panelPortId,
         @RequestParam(required = false) Long floorId,
         @RequestParam(required = false) Long roomId,
-        @RequestParam(required = false) Long excludeLinkId
+        @RequestParam(required = false) Long excludeLinkId,
+        @RequestParam(required = false) String keyword
     ) {
-        return topologyService.availableInfoPoints(rackId, panelPortId, floorId, roomId, excludeLinkId);
+        return topologyService.availableInfoPoints(rackId, panelPortId, floorId, roomId, excludeLinkId, keyword);
     }
 
     @DeleteMapping("/planned-links/{linkId}")

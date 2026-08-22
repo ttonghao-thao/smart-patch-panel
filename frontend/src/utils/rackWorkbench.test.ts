@@ -58,12 +58,12 @@ describe('rack workbench model', () => {
     });
   });
 
-  it('uses 60px as the default 1U height for 500px rack front scaling', () => {
-    expect(UNIT_HEIGHT_PRESETS).toEqual({ normal: 60, large: 72 });
+  it('supports fit-height overview while retaining 60px as the standard 1U height', () => {
+    expect(UNIT_HEIGHT_PRESETS).toEqual({ overview: 18, normal: 60, large: 72 });
     expect(DEFAULT_UNIT_HEIGHT).toBe(60);
     expect(rackDeviceStyle({ uStart: 38, uHeight: 1 }, 42, DEFAULT_UNIT_HEIGHT).height).toBe(60);
-    expect(rackWorkbenchSource).toContain("const unitHeightPreset = ref<UnitHeightPreset>('normal')");
-    expect(rackWorkbenchSource).not.toContain('value="compact"');
+    expect(rackWorkbenchSource).toContain("const unitHeightPreset = ref<UnitHeightPreset>('overview')");
+    expect(rackWorkbenchSource).toContain('value="overview"');
   });
 
   it('renders rack devices as installed front panels without right-side device labels', () => {
@@ -98,7 +98,7 @@ describe('rack workbench model', () => {
 
   it('uses a dynamic 2:1 rack workbench layout without stretching device images', () => {
     expect(rackWorkbenchSource).toContain('grid-template-columns: minmax(560px, 2fr) minmax(360px, 1fr)');
-    expect(rackWorkbenchSource).toContain('height: calc(100vh - 260px)');
+    expect(rackWorkbenchSource).toContain('height: calc(100vh - 214px)');
     expect(rackWorkbenchSource).toContain('class="rack-left-panel"');
     expect(rackWorkbenchSource).toContain('class="rack-right-panel"');
     expect(rackWorkbenchSource).toContain('min-width: 560px');
@@ -119,9 +119,10 @@ describe('rack workbench model', () => {
     expect(rackWorkbenchSource).not.toContain('zoomIn');
     expect(rackWorkbenchSource).not.toContain('zoomOut');
     expect(rackWorkbenchSource).not.toContain('resetZoom');
-    expect(rackWorkbenchSource).toContain('const actualUnitHeight = computed(() => UNIT_HEIGHT_PRESETS[unitHeightPreset.value])');
+    expect(rackWorkbenchSource).toContain("unitHeightPreset.value === 'overview'");
+    expect(rackWorkbenchSource).toContain('Math.floor((availableHeight - 12) / capacityU)');
     expect(rackWorkbenchSource).not.toContain('1U {{ Math.round(actualUnitHeight) }}px');
-    expect(rackCanvasSource).toContain('Math.max(UNIT_HEIGHT_PRESETS.normal, height)');
+    expect(rackCanvasSource).toContain('Math.max(UNIT_HEIGHT_PRESETS.overview, height)');
   });
 
   it('renders planned links with combined-verification state colors', () => {
@@ -132,6 +133,8 @@ describe('rack workbench model', () => {
     expect(linkOverlaySource).toContain('z-index: 6');
     expect(linkOverlaySource).toContain('path.raw.source === \'MANUAL\'');
     expect(linkOverlaySource).toContain('class="drag-handle"');
+    expect(linkOverlaySource).toContain("selectable: path.kind === 'planned'");
+    expect(linkOverlaySource).toContain("emit('linkSelect', path.raw)");
     expect(linkOverlaySource).not.toContain("path.kind === 'planned' ? '7 5'");
     expect(linkOverlaySource).toContain('条链路端点无法定位');
   });
@@ -179,10 +182,11 @@ describe('rack workbench model', () => {
     expect(rackCanvasSource).not.toContain('@click.stop="emit(\'unitClick\', unit)"\n      >\n        <span class="rack-u-label-badge"');
   });
 
-  it('selects installed rack devices on click and opens the edit dialog on double click', () => {
+  it('selects installed rack devices on click and limits double-click editing to placement mode', () => {
     expect(rackDeviceItemSource).toContain('@click.stop="emit(\'deviceClick\', device)"');
-    expect(rackDeviceItemSource).toContain('@dblclick.stop="emit(\'deviceEdit\', device)"');
-    expect(rackCanvasSource).toContain('@device-edit="emit(\'deviceEdit\', $event)"');
+    expect(rackDeviceItemSource).toContain("@dblclick.stop=\"allowEdit && emit('deviceEdit', device)\"");
+    expect(rackCanvasSource).toContain(':allow-edit="workspaceMode === \'placement\'"');
+    expect(rackCanvasSource).toContain('@device-edit="editDevice"');
     expect(rackWorkbenchSource).toContain('@device-edit="emit(\'deviceEdit\', $event)"');
     expect(rackPageSource).toContain('function onDeviceClick');
     expect(rackPageSource).toContain('function onDeviceEdit');
@@ -295,11 +299,12 @@ describe('rack workbench model', () => {
     expect(rackLinkPlanningPanelSource).toContain('/available-info-points');
     expect(rackPageSource).toContain('rooms.value = roomResponse.data.records || [];');
     expect(rackLinkPlanningPanelSource).toContain('infoPointId: selectedInfoPointPk.value');
-    expect(rackLinkPlanningPanelSource).toContain("link.source === 'STATIC' ? '静态导入' : '手动创建'");
+    expect(rackLinkPlanningPanelSource).toContain("selectedLink.source === 'STATIC' ? '静态导入' : '手动创建'");
     expect(rackLinkPlanningPanelSource).toContain('v-if="canOperate"');
     expect(rackLinkPlanningPanelSource).toContain('固定楼栋：{{ fixedBuildingName }}');
     expect(rackLinkPlanningPanelSource).toContain('class="planning-filter-row"');
-    expect(rackLinkPlanningPanelSource).toContain('信息点可选；仅显示配线架所在楼栋内未占用的信息点');
+    expect(rackLinkPlanningPanelSource).toContain('仅显示配线架所在楼栋内未占用的信息点');
+    expect(rackLinkPlanningPanelSource).toContain('keyword: infoPointKeyword.value.trim() || undefined');
     expect(rackLinkPlanningPanelSource).toContain('class="planning-path-overview"');
     expect(rackLinkPlanningPanelSource).toContain('planning-path-node--info-point');
     expect(rackLinkPlanningPanelSource).toContain("selectedInfoPoint?.infoPointId || '暂未选择'");
@@ -319,9 +324,10 @@ describe('rack workbench model', () => {
     expect(rackLinkPlanningPanelSource).not.toContain('包含静态导入和手动创建的规划');
   });
 
-  it('supports quick planning from either free rack endpoint and moves manual endpoints only', () => {
-    expect(rackPageSource).toContain('快速创建规划');
-    expect(rackPageSource).toContain('quickPlanningMode');
+  it('supports visual planning mode from either free rack endpoint and moves manual endpoints only', () => {
+    expect(rackPageSource).toContain("workspaceMode = ref<RackWorkspaceMode>('view')");
+    expect(rackPageSource).toContain("workspaceMode.value !== 'planning'");
+    expect(rackPageSource).toContain(':planning-mode="workspaceMode === \'planning\'"');
     expect(rackPageSource).toContain('/planned-links/precheck');
     expect(rackPageSource).toContain('planningPanelRef.value?.openForPorts');
     expect(rackPageSource).toContain('/endpoint`');
@@ -419,15 +425,22 @@ describe('rack workbench model', () => {
     expect(rackPageSource).toContain('v-for="capacity in [22, 37, 42]"');
     expect(rackPageSource).toContain("['SWITCH', 'ELECTRONIC_PATCH_PANEL', 'DTU']");
     expect(rackPageSource).toContain('v-if="canOperate" type="primary" :icon="Plus" @click="openCreateRackDialog"');
+    expect(rackPageSource).toContain('rack.errorLinkCount');
+    expect(rackPageSource).toContain('rack.pendingLinkCount');
+    expect(rackPageSource).toContain('/delete-impact`');
+    expect(rackPageSource).toContain('设备资产及 ${impact.portCount} 个端口会保留');
+    expect(rackPageSource).toContain('void router.replace({ query })');
   });
 
   it('keeps production mapping sync in the rack workflow with 7.11 result polling', () => {
-    expect(rackLinkPlanningPanelSource).toContain('采用当前 UID 并同步');
+    expect(rackLinkPlanningPanelSource).toContain('采用当前 UID');
     expect(rackLinkPlanningPanelSource).toContain('清除期望映射');
-    expect(rackLinkPlanningPanelSource).toContain('全量同步 DTU');
+    expect(rackLinkPlanningPanelSource).toContain('按 DTU 全量同步');
     expect(rackLinkPlanningPanelSource).toContain('/mapping-sync');
     expect(rackLinkPlanningPanelSource).toContain('mapping-sync/commands/${commandId}');
     expect(rackLinkPlanningPanelSource).toContain("data.status === 'success'");
     expect(rackLinkPlanningPanelSource).toContain('PUBLISHED:');
+    expect(rackLinkPlanningPanelSource).toContain('先清除映射再移除');
+    expect(rackLinkPlanningPanelSource).toContain('确认成功前不会移除规划链路');
   });
 });

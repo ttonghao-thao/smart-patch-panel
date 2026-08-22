@@ -100,18 +100,28 @@ public class RackController extends BaseCrudController<Rack> {
                        floor.name as "floorName",
                        building.id as "buildingId",
                        building.name as "buildingName",
-                       count(device.id) as "deviceCount",
-                       coalesce(sum(device.u_height), 0) as "occupiedU"
+                       (select count(*) from devices device where device.rack_id = rack.id) as "deviceCount",
+                       (select coalesce(sum(device.u_height), 0) from devices device where device.rack_id = rack.id) as "occupiedU",
+                       (select count(*) from planned_port_links link
+                         where link.rack_id = rack.id and link.status = 'ACTIVE') as "plannedLinkCount",
+                       (select count(*) from planned_port_links link
+                         join planned_link_verifications verification on verification.planned_link_id = link.id
+                         where link.rack_id = rack.id and link.status = 'ACTIVE' and verification.state = 'ERROR') as "errorLinkCount",
+                       (select count(*) from planned_port_links link
+                         join planned_link_verifications verification on verification.planned_link_id = link.id
+                         where link.rack_id = rack.id and link.status = 'ACTIVE' and verification.state = 'UNKNOWN') as "unknownLinkCount",
+                       (select count(*) from planned_port_links link
+                         left join planned_link_verifications verification on verification.planned_link_id = link.id
+                         where link.rack_id = rack.id and link.status = 'ACTIVE'
+                           and coalesce(verification.state, 'PENDING') = 'PENDING') as "pendingLinkCount"
                 from racks rack
                 join rooms room on room.id = rack.room_id and room.wiring_room = true
                 join floors floor on floor.id = room.floor_id
                 join buildings building on building.id = floor.building_id
-                left join devices device on device.rack_id = rack.id
                 where (?::bigint is null or building.id = ?)
                   and (?::bigint is null or floor.id = ?)
                   and (?::bigint is null or room.id = ?)
                   and (?::varchar is null or rack.code ilike ? or rack.name ilike ?)
-                group by rack.id, room.id, floor.id, building.id
                 order by building.name, floor.floor_no, room.code, rack.display_order, rack.id
                 """,
             buildingId,
@@ -148,6 +158,44 @@ public class RackController extends BaseCrudController<Rack> {
     public Map<String, Object> visualization(@PathVariable Long id) {
         findById(id);
         return rackVisualizationService.visualization(id);
+    }
+
+    @GetMapping("/{id}/delete-impact")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
+    public Map<String, Object> deleteImpact(@PathVariable Long id) {
+        if (rackMapper.selectById(id) == null) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Resource not found");
+        }
+        Map<String, Object> impact = new HashMap<>(jdbcTemplate.queryForMap(
+            """
+                select
+                  (select count(*) from devices device where device.rack_id = ?) as "deviceCount",
+                  (select count(*) from ports port join devices device on device.id = port.device_id where device.rack_id = ?) as "portCount",
+                  (select count(*) from planned_port_links link where link.rack_id = ? and link.status = 'ACTIVE') as "plannedLinkCount",
+                  (select count(*) from planned_port_links link where link.rack_id = ? and link.status = 'ACTIVE' and link.source = 'STATIC') as "staticLinkCount",
+                  (select count(distinct link.id)
+                     from planned_port_links link
+                     join ports panel_port on panel_port.id = link.port_b_id
+                     join dtu_panels panel_binding on panel_binding.device_id = panel_port.device_id and panel_binding.active = true
+                     join nms_patch_panel_ports nms_port
+                       on nms_port.dtu_id = panel_binding.dtu_id
+                      and nms_port.panel_id = panel_binding.panel_id
+                      and nms_port.port_no = panel_port.port_id
+                    where link.rack_id = ? and link.status = 'ACTIVE'
+                      and (nullif(nms_port.expected_jumper_uid, '') is not null
+                        or nullif(nms_port.pending_expected_jumper_uid, '') is not null
+                        or nullif(nms_port.applied_expected_jumper_uid, '') is not null)) as "managedMappingCount"
+                """,
+            id,
+            id,
+            id,
+            id,
+            id
+        ));
+        impact.put("rackId", id);
+        impact.put("deviceAction", "UNMOUNT");
+        impact.put("deviceAssetsPreserved", true);
+        return impact;
     }
 
     @Override

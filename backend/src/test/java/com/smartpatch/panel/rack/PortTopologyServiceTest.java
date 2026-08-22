@@ -134,6 +134,30 @@ class PortTopologyServiceTest {
     }
 
     @Test
+    void filtersAvailableInformationPointsByOperationalKeywords() {
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+        PortTopologyService topologyService = new PortTopologyService(jdbcTemplate, null, null, null);
+        when(jdbcTemplate.queryForList(contains("select floor.building_id"), eq(Long.class), eq(7L), eq(22L)))
+            .thenReturn(List.of(5L));
+        when(jdbcTemplate.queryForList(
+            contains("coalesce(profile.ip_address, '') ilike ?"),
+            eq(5L),
+            eq(null),
+            eq(null),
+            eq("%10.8.1%"),
+            eq("%10.8.1%"),
+            eq("%10.8.1%"),
+            eq("%10.8.1%"),
+            eq("%10.8.1%")
+        )).thenReturn(List.of(Map.of("id", 33L, "infoPointId", "IP-001")));
+
+        List<Map<String, Object>> result = topologyService.availableInfoPoints(7L, 22L, null, null, null, " 10.8.1 ");
+
+        assertEquals(1, result.size());
+        assertEquals("IP-001", result.get(0).get("infoPointId"));
+    }
+
+    @Test
     void rejectsStaticPlannedLinkWithoutInformationPoint() {
         PortTopologyService topologyService = new PortTopologyService(null, null, null, null);
         ResponseStatusException exception = assertThrows(ResponseStatusException.class, () ->

@@ -200,7 +200,8 @@ public class PortTopologyService {
         Long panelPortId,
         Long floorId,
         Long roomId,
-        Long excludedLinkId
+        Long excludedLinkId,
+        String keyword
     ) {
         Long buildingId = panelBuildingId(rackId, panelPortId);
         List<Object> args = new ArrayList<>();
@@ -216,6 +217,24 @@ public class PortTopologyService {
         if (roomId != null) {
             roomFilter = " and info_point.room_id = ?";
             args.add(roomId);
+        }
+        String keywordFilter = "";
+        if (StringUtils.hasText(keyword)) {
+            keywordFilter = """
+                 and (
+                   info_point.code ilike ?
+                   or coalesce(profile.ip_address, '') ilike ?
+                   or coalesce(profile.mac_address, '') ilike ?
+                   or coalesce(info_point.name, '') ilike ?
+                   or coalesce(profile.department, '') ilike ?
+                 )
+                """;
+            String search = "%" + keyword.trim() + "%";
+            args.add(search);
+            args.add(search);
+            args.add(search);
+            args.add(search);
+            args.add(search);
         }
         return jdbcTemplate.queryForList(
             """
@@ -245,7 +264,7 @@ public class PortTopologyService {
                     where occupied.info_point_id = info_point.id and occupied.status = 'ACTIVE'
                       and (?::bigint is null or occupied.id <> ?)
                   )
-                """ + floorFilter + roomFilter + " order by floor.floor_no, room.name, info_point.code",
+                """ + floorFilter + roomFilter + keywordFilter + " order by floor.floor_no, room.name, info_point.code",
             args.toArray()
         );
     }

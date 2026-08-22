@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
-import type { DevicePort, LinkMode, Rack, RackDevice } from '../../types/rackWorkbench';
+import type { DevicePort, LinkMode, Rack, RackDevice, RackWorkspaceMode } from '../../types/rackWorkbench';
 import type { RackVisualizationSnapshot } from '../../types/rackVisualization';
 import { DEFAULT_UNIT_HEIGHT, UNIT_HEIGHT_PRESETS, rackDeviceStyle } from '../../utils/rackWorkbench';
 import LinkOverlay from './LinkOverlay.vue';
@@ -14,6 +14,9 @@ const props = withDefaults(defineProps<{
   linkMode?: LinkMode;
   unitHeight?: number;
   canOperate?: boolean;
+  workspaceMode: RackWorkspaceMode;
+  planningFirstPortId?: number;
+  selectedLinkId?: number;
 }>(), {
   linkMode: 'selectedPort',
   unitHeight: DEFAULT_UNIT_HEIGHT
@@ -25,12 +28,13 @@ const emit = defineEmits<{
   deviceEdit: [device: RackDevice];
   portClick: [port: DevicePort];
   linkEndpointMove: [payload: { link: import('../../types/rackVisualization').PortLink; movingEnd: 'SWITCH' | 'PANEL'; targetPortId: number }];
+  linkSelect: [link: import('../../types/rackVisualization').PortLink];
   unitClick: [unit: number];
 }>();
 
 const unitHeight = computed(() => {
   const height = Number(props.unitHeight || DEFAULT_UNIT_HEIGHT);
-  return Math.max(UNIT_HEIGHT_PRESETS.normal, height);
+  return Math.max(UNIT_HEIGHT_PRESETS.overview, height);
 });
 const rackHeight = computed(() => unitHeight.value * props.rack.capacityU);
 const rackFrameWidth = computed(() => Math.round(unitHeight.value * 1000 / 120));
@@ -39,6 +43,13 @@ const unitLines = computed(() => Array.from({ length: props.rack.capacityU + 1 }
 const frameRef = ref<HTMLElement>();
 const portCenters = ref<Record<string, { x: number; y: number }>>({});
 const overlaySize = ref({ width: 1, height: 1 });
+const planningTargetType = computed(() => {
+  if (!props.planningFirstPortId) return undefined;
+  const device = props.rack.devices.find((item) => item.ports.some((port) => Number(port.id) === props.planningFirstPortId));
+  if (device?.type === 'switch') return 'patchPanel';
+  if (device?.type === 'patchPanel') return 'switch';
+  return undefined;
+});
 let resizeObserver: ResizeObserver | undefined;
 let geometryFrame = 0;
 
@@ -82,6 +93,10 @@ function updatePortGeometry() {
     width: Math.max(1, frameRect.width),
     height: Math.max(1, frameRect.height)
   };
+}
+
+function editDevice(device: RackDevice) {
+  if (props.workspaceMode === 'placement') emit('deviceEdit', device);
 }
 
 watch(
@@ -136,6 +151,8 @@ onUnmounted(() => {
           :key="`hit-${unit}`"
           type="button"
           class="rack-unit-hit"
+          :class="{ 'is-enabled': workspaceMode === 'placement' }"
+          :disabled="workspaceMode !== 'placement'"
           :style="{ top: `${(rack.capacityU - unit) * unitHeight}px`, height: `${unitHeight}px` }"
           :aria-label="`新增设备到 U${unit}`"
           @click.stop="emit('unitClick', unit)"
@@ -155,8 +172,10 @@ onUnmounted(() => {
           :link-mode="linkMode"
           :selected-device-id="selectedDeviceId"
           :selected-port-id="selectedPortId"
-          :can-operate="canOperate"
+          :can-operate="canOperate && workspaceMode === 'planning'"
+          :selected-link-id="selectedLinkId"
           @endpoint-move="emit('linkEndpointMove', $event)"
+          @link-select="emit('linkSelect', $event)"
         />
         <RackDeviceItem
           v-for="device in rack.devices"
@@ -167,8 +186,11 @@ onUnmounted(() => {
           :selected-device-id="selectedDeviceId"
           :selected-port-id="selectedPortId"
           :unit-height="unitHeight"
+          :planning-mode="workspaceMode === 'planning'"
+          :planning-target-type="planningTargetType"
+          :allow-edit="workspaceMode === 'placement'"
           @device-click="emit('deviceClick', $event)"
-          @device-edit="emit('deviceEdit', $event)"
+          @device-edit="editDevice"
           @port-click="emit('portClick', $event)"
         />
       </div>
@@ -250,10 +272,14 @@ onUnmounted(() => {
   padding: 0;
   border: 0;
   background: transparent;
+  cursor: default;
+}
+
+.rack-unit-hit.is-enabled {
   cursor: pointer;
 }
 
-.rack-unit-hit:hover {
+.rack-unit-hit.is-enabled:hover {
   background: rgba(59, 130, 246, 0.08);
 }
 

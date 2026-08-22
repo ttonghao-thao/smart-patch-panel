@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Connection, Delete, Download, Edit, Plus, Refresh, Upload } from '@element-plus/icons-vue';
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
-import { useRoute } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import http, { downloadBlob, listResource } from '../api/http';
 import RackWorkbench from '../components/rack/RackWorkbench.vue';
@@ -11,9 +11,10 @@ import { useRackVisualizationStore } from '../stores/rackVisualization';
 import { isRackRangeAvailable, occupiedRackUnits, rackUnitRange } from '../utils/rackWorkbench';
 import { readApiErrorMessage } from '../utils/apiError';
 import type { PortLink, RackDevice as SnapshotRackDevice, RackPort, RackRecord } from '../types/rackVisualization';
-import type { DevicePort as WorkbenchPort, RackDevice as WorkbenchDevice } from '../types/rackWorkbench';
+import type { DevicePort as WorkbenchPort, RackDevice as WorkbenchDevice, RackWorkspaceMode } from '../types/rackWorkbench';
 
 const route = useRoute();
+const router = useRouter();
 const auth = useAuthStore();
 const canOperate = computed(() => ['SUPER_ADMIN', 'ADMIN'].includes(String(auth.user?.role || '').toUpperCase()));
 const rackStore = useRackVisualizationStore();
@@ -21,8 +22,9 @@ interface PlanningPanelExpose {
   openForPorts: (switchPortId: number, panelPortId: number) => Promise<void>;
 }
 const planningPanelRef = ref<PlanningPanelExpose>();
-const quickPlanningMode = ref(false);
+const workspaceMode = ref<RackWorkspaceMode>('view');
 const quickFirstPortId = ref<number>();
+const selectedLinkId = ref<number>();
 const racks = ref<RackRecord[]>([]);
 const buildings = ref<BuildingOption[]>([]);
 const floors = ref<FloorOption[]>([]);
@@ -115,6 +117,16 @@ interface ImportPreview {
   validCount: number;
   invalidCount: number;
   rows: ImportPreviewRow[];
+}
+
+interface RackDeleteImpact {
+  deviceCount: number;
+  portCount: number;
+  plannedLinkCount: number;
+  staticLinkCount: number;
+  managedMappingCount: number;
+  deviceAction: 'UNMOUNT';
+  deviceAssetsPreserved: boolean;
 }
 
 const staticLinkColumns = [
@@ -229,8 +241,23 @@ async function loadVisualization() {
   }
   await rackStore.load(selectedRackId.value);
   await loadDtuOptions();
-  if (!rackStore.selectedDeviceId && !rackStore.selectedPortId && rackStore.snapshot?.devices.length) {
+  const routePortId = numericQuery(route.query.portId);
+  const routeDeviceId = numericQuery(route.query.deviceId);
+  const routePortExists = Boolean(routePortId && rackStore.snapshot?.deviceDetails.some((detail) =>
+    detail.ports.some((port) => Number(port.id) === routePortId)
+  ));
+  const routeDeviceExists = Boolean(routeDeviceId && rackStore.snapshot?.devices.some((device) =>
+    Number(device.id) === routeDeviceId
+  ));
+  if (routePortId && routePortExists) {
+    rackStore.selectPort(routePortId);
+  } else if (routeDeviceId && routeDeviceExists) {
+    rackStore.selectDevice(routeDeviceId);
+  } else if (!rackStore.selectedDeviceId && !rackStore.selectedPortId && rackStore.snapshot?.devices.length) {
     rackStore.selectDevice(rackStore.snapshot.devices[0].id);
+  }
+  if (selectedLinkId.value && !rackStore.snapshot?.plannedLinks.some((link) => Number(link.id) === selectedLinkId.value)) {
+    selectedLinkId.value = undefined;
   }
   rackStore.connect(selectedRackId.value);
 }
@@ -408,9 +435,17 @@ async function deleteRack() {
     ElMessage.warning('请先选择机柜');
     return;
   }
+  let impact: RackDeleteImpact;
+  try {
+    const response = await http.get<RackDeleteImpact>(`/racks/${rack.id}/delete-impact`);
+    impact = response.data;
+  } catch (error) {
+    ElMessage.error(readApiErrorMessage(error, '机柜删除影响加载失败'));
+    return;
+  }
   try {
     await ElMessageBox.confirm(
-      `删除机柜「${rack.code} · ${rack.name}」会同步删除机柜内设备、端口和规划链路核验记录，确认继续？`,
+      `删除机柜「${rack.code} · ${rack.name}」将把 ${impact.deviceCount} 台设备从机柜卸载，并停用 ${impact.plannedLinkCount} 条规划链路（其中静态链路 ${impact.staticLinkCount} 条）。设备资产及 ${impact.portCount} 个端口会保留，可重新上架。${impact.managedMappingCount ? `另有 ${impact.managedMappingCount} 条链路保存 DTU 映射，本操作不会向 DTU 下发清除，设备侧映射将保留。` : ''}确认继续？`,
       '删除机柜',
       { type: 'warning', confirmButtonText: '确认删除', cancelButtonText: '取消' }
     );
@@ -434,9 +469,22 @@ async function deleteRack() {
 watch(selectedRackId, async (rackId, previous) => {
   if (rackId && rackId !== previous) {
     rackStore.selectPort();
+    rackStore.selectDevice();
+    selectedLinkId.value = undefined;
     await loadVisualization();
   }
 });
+
+watch(
+  () => [selectedRackId.value, rackStore.selectedDeviceId, rackStore.selectedPortId],
+  ([rackId, deviceId, portId]) => {
+    const query = { ...route.query } as Record<string, string | undefined>;
+    query.rackId = rackId ? String(rackId) : undefined;
+    query.deviceId = deviceId ? String(deviceId) : undefined;
+    query.portId = portId ? String(portId) : undefined;
+    void router.replace({ query });
+  }
+);
 
 watch(() => route.query.roomId, async (roomId, previous) => {
   if (roomId === previous) {
@@ -449,8 +497,7 @@ watch(() => route.query.roomId, async (roomId, previous) => {
 });
 
 function onRackKeydown(event: KeyboardEvent) {
-  if (event.key !== 'Escape' || !quickPlanningMode.value) return;
-  quickPlanningMode.value = false;
+  if (event.key !== 'Escape' || workspaceMode.value !== 'planning') return;
   quickFirstPortId.value = undefined;
   rackStore.selectPort();
 }
@@ -465,7 +512,7 @@ onUnmounted(() => {
 });
 
 function onRackClick() {
-  if (quickPlanningMode.value) return;
+  if (workspaceMode.value === 'planning') return;
   rackStore.selectPort();
   rackStore.selectDevice();
 }
@@ -476,10 +523,10 @@ async function onPortClick(port: RackPort | WorkbenchPort) {
     return;
   }
   rackStore.selectPort(portId);
-  if (!quickPlanningMode.value || !snapshot.value || !selectedRackId.value) return;
+  if (workspaceMode.value !== 'planning' || !snapshot.value || !selectedRackId.value) return;
   const context = portContext(portId);
   if (!context || !['SWITCH', 'PANEL'].includes(context.kind)) {
-    ElMessage.warning('快速创建规划只支持交换机端口和配线架端口');
+    ElMessage.warning('链路规划只支持交换机端口和配线架端口');
     return;
   }
   const occupied = snapshot.value.plannedLinks.some((link) =>
@@ -512,7 +559,6 @@ async function onPortClick(port: RackPort | WorkbenchPort) {
       portAId: switchPortId,
       portBId: panelPortId
     });
-    quickPlanningMode.value = false;
     quickFirstPortId.value = undefined;
     await planningPanelRef.value?.openForPorts(switchPortId, panelPortId);
   } catch (error) {
@@ -532,13 +578,18 @@ function portContext(portId: number) {
   return undefined;
 }
 
-function toggleQuickPlanning() {
-  quickPlanningMode.value = !quickPlanningMode.value;
+function changeWorkspaceMode(mode: RackWorkspaceMode) {
+  workspaceMode.value = mode;
   quickFirstPortId.value = undefined;
   rackStore.selectPort();
-  if (quickPlanningMode.value) {
-    ElMessage.info('快速创建规划已开启，请选择交换机端口或配线架端口');
+  selectedLinkId.value = undefined;
+  if (mode === 'planning') {
+    ElMessage.info('已进入链路规划模式，请在机柜图选择交换机或配线架空闲端口');
   }
+}
+
+function selectLink(link: PortLink) {
+  selectedLinkId.value = Number(link.id);
 }
 
 async function movePlannedEndpoint(payload: { link: PortLink; movingEnd: 'SWITCH' | 'PANEL'; targetPortId: number }) {
@@ -806,7 +857,7 @@ async function deleteSelectedDevice() {
     await ElMessageBox.confirm(
       `确认将设备「${device.deviceId}」从当前机柜移除？设备资产、端口和 DTU 关系会保留，但该设备在本机柜的规划链路会被清理。`,
       '从机柜移除设备',
-      { type: 'warning', confirmButtonText: '确认删除', cancelButtonText: '取消' }
+      { type: 'warning', confirmButtonText: '确认移除', cancelButtonText: '取消' }
     );
   } catch {
     return;
@@ -941,12 +992,13 @@ function readError(error: unknown) {
 
 <template>
   <section class="page-block rack-workbench">
-    <div class="page-toolbar">
-      <div aria-hidden="true"></div>
+    <div class="page-toolbar rack-context-toolbar">
+      <div class="rack-context-title">
+        <strong>{{ selectedRack ? `${selectedRack.code} · ${selectedRack.name}` : '机柜工作台' }}</strong>
+        <span v-if="selectedRack">{{ selectedRack.buildingName }} / {{ selectedRack.floorName }} / {{ selectedRack.roomCode || '' }} {{ selectedRack.roomName }}</span>
+        <span v-else>请从左侧选择机柜</span>
+      </div>
       <div class="toolbar-actions rack-toolbar-actions">
-        <el-select v-model="selectedRackId" placeholder="选择机柜" class="rack-select">
-          <el-option v-for="rack in racks" :key="rack.id" :label="`${rack.code} · ${rack.name}`" :value="rack.id" />
-        </el-select>
         <el-button v-if="canOperate" type="primary" :icon="Plus" @click="openCreateRackDialog">新增机柜</el-button>
         <el-button :icon="Download" @click="downloadStaticLinkTemplate">静态链路模板</el-button>
         <el-upload v-if="canOperate" :show-file-list="false" accept=".xlsx" :http-request="importStaticLinks">
@@ -958,100 +1010,115 @@ function readError(error: unknown) {
       </div>
     </div>
 
-    <div class="rack-filter-bar">
-      <el-select v-model="filterBuildingId" clearable filterable placeholder="归属楼栋" @change="handleFilterBuildingChange">
-        <el-option v-for="building in buildings" :key="building.id" :label="building.name" :value="building.id" />
-      </el-select>
-      <el-select v-model="filterFloorId" clearable filterable placeholder="归属楼层" @change="handleFilterFloorChange">
-        <el-option v-for="floor in filterFloors" :key="floor.id" :label="`${floor.buildingName || ''} / ${floor.name}`" :value="floor.id" />
-      </el-select>
-      <el-select v-model="filterRoomId" clearable filterable placeholder="归属配线间">
-        <el-option v-for="room in filterRooms" :key="room.id" :label="roomLabel(room)" :value="room.id" />
-      </el-select>
-      <el-input v-model="filterKeyword" clearable placeholder="机柜编号/名称" @keyup.enter="loadRacks" />
-      <el-button type="primary" @click="loadRacks">查询</el-button>
-    </div>
-
-    <div class="rack-mini-list">
-      <button
-        v-for="rack in racks"
-        :key="rack.id"
-        class="rack-mini-card"
-        :class="{ 'is-active': rack.id === selectedRackId }"
-        @click="selectedRackId = rack.id"
-      >
-        <div class="rack-card-heading">
-          <strong>{{ rack.code }}</strong>
-          <el-tag size="small" effect="plain">{{ rack.capacityU }}U</el-tag>
+    <div class="rack-management-shell">
+      <aside class="rack-navigator">
+        <div class="rack-navigator-heading">
+          <div><strong>机柜导航</strong><span>{{ racks.length }} 个结果</span></div>
+          <el-button text type="primary" @click="loadRacks">查询</el-button>
         </div>
-        <span>{{ rack.name }}</span>
-        <small>{{ rack.buildingName }} / {{ rack.floorName }} / {{ rack.roomCode || '' }} {{ rack.roomName }}</small>
-        <div class="rack-card-metrics">
-          <span>设备 {{ rack.deviceCount || 0 }} 台</span>
-          <span>已占 {{ rack.occupiedU || 0 }}U</span>
+        <div class="rack-navigator-filters">
+          <el-select v-model="filterBuildingId" clearable filterable placeholder="归属楼栋" @change="handleFilterBuildingChange">
+            <el-option v-for="building in buildings" :key="building.id" :label="building.name" :value="building.id" />
+          </el-select>
+          <el-select v-model="filterFloorId" clearable filterable placeholder="归属楼层" @change="handleFilterFloorChange">
+            <el-option v-for="floor in filterFloors" :key="floor.id" :label="`${floor.buildingName || ''} / ${floor.name}`" :value="floor.id" />
+          </el-select>
+          <el-select v-model="filterRoomId" clearable filterable placeholder="归属配线间">
+            <el-option v-for="room in filterRooms" :key="room.id" :label="roomLabel(room)" :value="room.id" />
+          </el-select>
+          <el-input v-model="filterKeyword" clearable placeholder="机柜编号/名称" @keyup.enter="loadRacks" />
         </div>
-        <el-progress :percentage="Math.min(100, Math.round(Number(rack.occupiedU || 0) / Math.max(1, Number(rack.capacityU || 1)) * 100))" :show-text="false" />
-      </button>
-    </div>
-
-    <div v-if="snapshot" class="rack-state-strip">
-      <span><i class="port-dot idle"></i>空闲 {{ statusCounts.IDLE }}</span>
-      <span><i class="port-dot correct"></i>核验通过 {{ statusCounts.CORRECT }}</span>
-      <span><i class="port-dot error"></i>错误 {{ statusCounts.ERROR }}</span>
-      <span><i class="port-dot unknown"></i>未知 {{ statusCounts.UNKNOWN }}</span>
-      <span><i class="port-dot pending"></i>核验中 {{ statusCounts.PENDING }}</span>
-      <span>规划链路 {{ snapshot.plannedLinks.length }}</span>
-      <el-button
-        v-if="canOperate"
-        size="small"
-        :type="quickPlanningMode ? 'primary' : 'default'"
-        :icon="Connection"
-        @click="toggleQuickPlanning"
-      >{{ quickPlanningMode ? '退出快速创建' : '快速创建规划' }}</el-button>
-      <span v-if="quickPlanningMode" class="quick-planning-hint">
-        {{ quickFirstPortId ? '已选择 1/2，请选择另一类未占用端口' : '请选择交换机端口或配线架端口' }}
-      </span>
-    </div>
-
-    <RackWorkbench
-      v-if="snapshot"
-      v-loading="rackStore.loading"
-      :snapshot="snapshot"
-      :room-name="roomLabel(selectedRoom)"
-      :selected-device-id="rackStore.selectedDeviceId ? String(rackStore.selectedDeviceId) : undefined"
-      :selected-port-id="rackStore.selectedPortId ? String(rackStore.selectedPortId) : undefined"
-      :can-operate="canOperate"
-      @rack-click="onRackClick"
-      @device-click="onDeviceClick"
-      @device-edit="onDeviceEdit"
-      @port-click="onPortClick"
-      @link-endpoint-move="movePlannedEndpoint"
-      @unit-click="openSwitchDialog"
-    >
-      <template v-if="canOperate" #device-actions>
-        <div v-if="rackStore.selectedDevice" class="section-actions">
-          <el-button size="small" :icon="Edit" @click="openEditDeviceDialog()">编辑</el-button>
-          <el-button size="small" type="danger" plain :icon="Delete" :loading="savingSwitch" @click="deleteSelectedDevice">从机柜移除</el-button>
+        <div class="rack-navigator-list">
+          <button
+            v-for="rack in racks"
+            :key="rack.id"
+            class="rack-navigator-item"
+            :class="{ 'is-active': rack.id === selectedRackId }"
+            @click="selectedRackId = rack.id"
+          >
+            <div class="rack-card-heading">
+              <strong>{{ rack.code }}</strong>
+              <el-tag v-if="rack.errorLinkCount" size="small" type="danger">{{ rack.errorLinkCount }} 错误</el-tag>
+              <el-tag v-else-if="rack.unknownLinkCount" size="small" type="warning">{{ rack.unknownLinkCount }} 未知</el-tag>
+              <el-tag v-else-if="rack.pendingLinkCount" size="small" type="info">{{ rack.pendingLinkCount }} 待核验</el-tag>
+              <el-tag v-else size="small" type="success">正常</el-tag>
+            </div>
+            <span>{{ rack.name }} · {{ rack.capacityU }}U</span>
+            <small>{{ rack.buildingName }} / {{ rack.floorName }} / {{ rack.roomCode || '' }} {{ rack.roomName }}</small>
+            <div class="rack-card-metrics">
+              <span>设备 {{ rack.deviceCount || 0 }}</span>
+              <span>占用 {{ rack.occupiedU || 0 }}U</span>
+              <span>链路 {{ rack.plannedLinkCount || 0 }}</span>
+            </div>
+            <el-progress :percentage="Math.min(100, Math.round(Number(rack.occupiedU || 0) / Math.max(1, Number(rack.capacityU || 1)) * 100))" :show-text="false" />
+          </button>
+          <el-empty v-if="!racks.length" description="当前条件下没有机柜" :image-size="56" />
         </div>
-      </template>
+      </aside>
 
-      <template #planned-links>
-        <RackLinkPlanningPanel
-          ref="planningPanelRef"
-          v-if="selectedRackId"
-          :rack-id="selectedRackId"
+      <main class="rack-workspace-main">
+        <div v-if="snapshot" class="rack-state-strip">
+          <span><i class="port-dot idle"></i>空闲端口 {{ statusCounts.IDLE }}</span>
+          <span><i class="port-dot correct"></i>核验通过 {{ statusCounts.CORRECT }}</span>
+          <span><i class="port-dot error"></i>错误 {{ statusCounts.ERROR }}</span>
+          <span><i class="port-dot unknown"></i>未知 {{ statusCounts.UNKNOWN }}</span>
+          <span><i class="port-dot pending"></i>核验中 {{ statusCounts.PENDING }}</span>
+          <span>规划链路 {{ snapshot.plannedLinks.length }}</span>
+          <span v-if="workspaceMode === 'planning'" class="quick-planning-hint">
+            <el-icon><Connection /></el-icon>
+            {{ quickFirstPortId ? '步骤 2/2：请选择另一类高亮空闲端口' : '步骤 1/2：请选择交换机或配线架空闲端口' }}
+          </span>
+        </div>
+
+        <RackWorkbench
+          v-if="snapshot"
+          v-loading="rackStore.loading"
           :snapshot="snapshot"
-          :floors="floors"
-          :rooms="rooms"
+          :room-name="roomLabel(selectedRoom)"
+          :selected-device-id="rackStore.selectedDeviceId ? String(rackStore.selectedDeviceId) : undefined"
+          :selected-port-id="rackStore.selectedPortId ? String(rackStore.selectedPortId) : undefined"
+          :selected-link-id="selectedLinkId"
+          :workspace-mode="workspaceMode"
+          :planning-first-port-id="quickFirstPortId"
           :can-operate="canOperate"
-          @refresh="loadVisualization"
-        />
-      </template>
-    </RackWorkbench>
-    <div v-else class="rack-empty-workspace" v-loading="rackStore.loading">
-      <el-empty :description="filterRoomId ? '该配线间暂无机柜' : '请选择机柜'">
-        <el-button v-if="canOperate" type="primary" :icon="Plus" @click="openCreateRackDialog">新增机柜</el-button>
-      </el-empty>
+          @workspace-mode-change="changeWorkspaceMode"
+          @rack-click="onRackClick"
+          @device-click="onDeviceClick"
+          @device-edit="onDeviceEdit"
+          @port-click="onPortClick"
+          @link-select="selectLink"
+          @link-endpoint-move="movePlannedEndpoint"
+          @unit-click="openSwitchDialog"
+        >
+          <template v-if="canOperate && workspaceMode === 'placement'" #device-actions>
+            <div v-if="rackStore.selectedDevice" class="section-actions">
+              <el-button size="small" :icon="Edit" @click="openEditDeviceDialog()">编辑</el-button>
+              <el-button size="small" type="danger" plain :icon="Delete" :loading="savingSwitch" @click="deleteSelectedDevice">从机柜移除</el-button>
+            </div>
+          </template>
+
+          <template #planned-links>
+            <RackLinkPlanningPanel
+              ref="planningPanelRef"
+              v-if="selectedRackId"
+              :rack-id="selectedRackId"
+              :snapshot="snapshot"
+              :floors="floors"
+              :rooms="rooms"
+              :can-operate="canOperate"
+              :planning-mode="workspaceMode === 'planning'"
+              :selected-link-id="selectedLinkId"
+              @link-select="selectLink"
+              @refresh="loadVisualization"
+            />
+          </template>
+        </RackWorkbench>
+        <div v-else class="rack-empty-workspace" v-loading="rackStore.loading">
+          <el-empty :description="filterRoomId ? '该配线间暂无机柜' : '请选择机柜'">
+            <el-button v-if="canOperate" type="primary" :icon="Plus" @click="openCreateRackDialog">新增机柜</el-button>
+          </el-empty>
+        </div>
+      </main>
     </div>
   </section>
 
@@ -1232,15 +1299,110 @@ function readError(error: unknown) {
 
 .rack-install-units .full-input { flex: 1; min-width: 180px; }
 
-.rack-filter-bar {
+.rack-context-toolbar {
+  gap: 16px;
+}
+
+.rack-context-title {
   display: grid;
-  grid-template-columns: repeat(3, minmax(150px, 1fr)) minmax(180px, 1.2fr) auto;
-  gap: 10px;
-  margin-bottom: 16px;
-  padding: 14px;
+  min-width: 0;
+  gap: 4px;
+}
+
+.rack-context-title strong {
+  color: #172033;
+  font-size: 17px;
+}
+
+.rack-context-title span {
+  overflow: hidden;
+  color: #64748b;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rack-management-shell {
+  display: grid;
+  grid-template-columns: 260px minmax(0, 1fr);
+  gap: 14px;
+  min-height: calc(100vh - 174px);
+}
+
+.rack-navigator {
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr);
+  min-width: 0;
+  max-height: calc(100vh - 174px);
+  overflow: hidden;
   border: 1px solid #e2e8f0;
   border-radius: 10px;
+  background: #fff;
+}
+
+.rack-navigator-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 14px;
+  border-bottom: 1px solid #e5eaf1;
+}
+
+.rack-navigator-heading > div {
+  display: grid;
+  gap: 2px;
+}
+
+.rack-navigator-heading span {
+  color: #64748b;
+  font-size: 11px;
+}
+
+.rack-navigator-filters {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
   background: #f8fafc;
+  border-bottom: 1px solid #e5eaf1;
+}
+
+.rack-navigator-list {
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  overflow: auto;
+  padding: 10px;
+}
+
+.rack-navigator-item {
+  display: grid;
+  gap: 6px;
+  width: 100%;
+  padding: 10px;
+  border: 1px solid #e1e8f2;
+  border-radius: 8px;
+  background: #fbfdff;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.rack-navigator-item small {
+  overflow: hidden;
+  color: #64748b;
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rack-navigator-item.is-active {
+  border-color: #2f6fed;
+  background: #eff6ff;
+  box-shadow: 0 0 0 2px rgba(47, 111, 237, 0.12);
+}
+
+.rack-workspace-main {
+  min-width: 0;
 }
 
 .rack-card-heading,
@@ -1263,15 +1425,13 @@ function readError(error: unknown) {
 }
 
 @media (max-width: 1100px) {
-  .rack-filter-bar {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
+  .rack-management-shell { grid-template-columns: 220px minmax(760px, 1fr); overflow-x: auto; }
 }
 
 @media (max-width: 680px) {
-  .rack-filter-bar {
-    grid-template-columns: minmax(0, 1fr);
-  }
+  .rack-management-shell { grid-template-columns: minmax(0, 1fr); }
+  .rack-navigator { max-height: 360px; }
+  .rack-context-toolbar { align-items: stretch; flex-direction: column; }
 }
 
 .import-dialog-summary {

@@ -8,6 +8,9 @@ const props = withDefaults(defineProps<{
   selectedDeviceId?: string;
   selectedPortId?: string;
   unitHeight?: number;
+  planningMode?: boolean;
+  planningTargetType?: 'switch' | 'patchPanel';
+  allowEdit?: boolean;
 }>(), {
   unitHeight: 60
 });
@@ -30,6 +33,23 @@ const deviceVars = computed(() => ({
   '--device-image-width': `${imageWidth.value}px`
 }));
 
+function planningPortClass(port: DevicePort) {
+  if (!props.planningMode) return '';
+  if (props.planningTargetType && props.device.type !== props.planningTargetType) return 'planning-disabled';
+  if (port.plannedLinkedTo || ['INACTIVE', 'DISABLED'].includes(String(port.resourceStatus || '').toUpperCase())) {
+    return 'planning-disabled';
+  }
+  return ['switch', 'patchPanel'].includes(props.device.type) ? 'planning-eligible' : 'planning-disabled';
+}
+
+function hotspotTitle(port: DevicePort) {
+  if (props.planningMode && port.plannedLinkedTo) return `${portTooltip(port)} · 已被活动规划占用`;
+  if (props.planningMode && props.planningTargetType && props.device.type !== props.planningTargetType) {
+    return `${portTooltip(port)} · 下一端必须选择${props.planningTargetType === 'switch' ? '交换机' : '配线架'}端口`;
+  }
+  return portTooltip(port);
+}
+
 function portStyle(port: DevicePort) {
   return {
     left: `${port.xRatio * 100}%`,
@@ -48,7 +68,7 @@ function portStyle(port: DevicePort) {
     role="button"
     tabindex="0"
     @click.stop="emit('deviceClick', device)"
-    @dblclick.stop="emit('deviceEdit', device)"
+    @dblclick.stop="allowEdit && emit('deviceEdit', device)"
     @keydown.enter.prevent.stop="emit('deviceClick', device)"
     @keydown.space.prevent.stop="emit('deviceClick', device)"
   >
@@ -69,10 +89,10 @@ function portStyle(port: DevicePort) {
           :key="port.id"
           type="button"
           class="rack-port-hotspot"
-          :class="[port.status, { selected: selectedPortId === port.id }]"
+          :class="[port.status, planningPortClass(port), { selected: selectedPortId === port.id }]"
           :style="portStyle(port)"
           :data-rack-port-id="port.id"
-          :title="portTooltip(port)"
+          :title="hotspotTitle(port)"
           @click.stop="emit('portClick', port)"
         />
       </div>
@@ -181,5 +201,15 @@ function portStyle(port: DevicePort) {
 .rack-port-hotspot.selected {
   outline: 2px solid #3b82f6;
   z-index: 4;
+}
+
+.rack-port-hotspot.planning-eligible {
+  outline: 2px solid rgba(14, 165, 233, 0.9);
+  outline-offset: 1px;
+}
+
+.rack-port-hotspot.planning-disabled {
+  cursor: not-allowed;
+  opacity: 0.28;
 }
 </style>
