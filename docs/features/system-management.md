@@ -22,7 +22,7 @@
 - 测试指令记录：从控制接口测试上方的模块导航进入，保留既有运行、取消、命令和日志页面，且明确只用于测试/协议联调；路由与控制接口测试共同限制为 `SUPER_ADMIN/ADMIN/OPERATOR`。生产环境的 DTU/交换机指令查询位于【服务中心 > 指令管理】。
 - 固件升级：见 [DTU 监控与固件升级](dtu-monitoring-and-ota.md)。
 - 用户管理：固定超级管理员 `admin` 维护普通管理员；新建或重置密码后首次登录强制改密。
-- 帮助文档：模块导航包含【接口规范、系统操作手册】。接口规范只读展示完整协议，发布副本为 `frontend/public/docs/mqtt-protocol.md`；系统操作手册发布副本为 `frontend/public/docs/system-operation-manual.md`，总结当前生产菜单的初始化、设备接入、规划、运维与结果确认流程。两个页面共用固定工具栏、搜索、独立目录和正文滚动；历史 `/system/help` 地址继续打开接口规范。
+- 帮助文档：模块导航包含【接口规范、系统操作手册】。接口规范只读展示完整协议，发布副本为 `frontend/public/docs/mqtt-protocol.md`；系统操作手册发布副本为 `frontend/public/docs/system-operation-manual.md`，按“系统通信配置 → 品牌与设备型号 → 空间与机柜 → 设备接入与上架 → 信息点与链路规划 → 日常运维”的真实前置关系编排，并分别说明执行角色、阶段完成标准、配置变更复核和结果确认边界。两个页面共用固定工具栏、搜索、独立目录和正文滚动；历史 `/system/help` 地址继续打开接口规范。
 
 ## 权限与结果
 
@@ -40,6 +40,7 @@
 
 ## 相关记录
 
+- [系统操作手册流程重构](../changes/2026-08-22-system-operation-manual-workflow.md)
 - [DTU批量配置广播租户显示修复](../changes/2026-08-18-dtu-broadcast-customer-label-visibility.md)
 - [7.10 控制接口测试入口](../changes/2026-08-05-control-interface-test.md)
 - [控制接口测试展示 DTU 响应结果](../changes/2026-08-07-control-interface-test-response.md)

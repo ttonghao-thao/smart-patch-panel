@@ -129,7 +129,15 @@ describe('current system management requirements', () => {
     expect(helpDocumentSource).toContain("route.meta.documentSource || '/docs/mqtt-protocol.md'");
     expect(helpDocumentSource).not.toContain('MODBUS-RTU、MQTT Topic、Payload、字段和错误码定义');
     expect(operationManualSource).toContain('# 智能配线架系统操作手册');
-    expect(operationManualSource).toContain('## 2. 推荐初始化顺序');
+    expect(operationManualSource).toContain('## 2. 首次部署与基础初始化');
+    expect(operationManualSource).toContain('### 2.1 系统通信配置');
+    expect(operationManualSource).toContain('### 2.2 品牌与设备型号');
+    expect(operationManualSource).toContain('### 2.3 空间与机柜资料');
+    expect(operationManualSource.indexOf('### 2.2 品牌与设备型号')).toBeLessThan(
+      operationManualSource.indexOf('### 2.3 空间与机柜资料')
+    );
+    expect(operationManualSource).toContain('执行角色：`SUPER_ADMIN`、`ADMIN`');
+    expect(operationManualSource).toContain('完成标准：运行配置已启用、联通测试正常');
     expect(operationManualSource).toContain('## 7. SPP运维');
     expect(operationManualSource).toContain('## 12. 结果确认边界');
   });
