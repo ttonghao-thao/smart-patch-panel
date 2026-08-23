@@ -160,6 +160,15 @@ public class RackTopologyController {
         return mappingSyncService.syncAllForRackDtu(rackId, dtuId, principal == null ? "system" : principal.getName());
     }
 
+    @GetMapping("/mapping-sync/dtus/{dtuId}/all/preview")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
+    public Map<String, Object> previewAllMapping(
+        @PathVariable Long rackId,
+        @PathVariable Long dtuId
+    ) {
+        return mappingSyncService.previewAllForRackDtu(rackId, dtuId);
+    }
+
     @GetMapping("/mapping-sync/commands/{commandId}")
     public Map<String, Object> mappingCommandStatus(@PathVariable Long rackId, @PathVariable Long commandId) {
         return mappingSyncService.commandStatus(rackId, commandId);

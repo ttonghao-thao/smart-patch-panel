@@ -83,4 +83,32 @@ class NmsMappingSyncServiceTest {
         assertThat(result).containsEntry("mappingCount", 2).containsEntry("commandId", 21L);
         verify(dispatchService).dispatchDtuCommand(eq(8L), eq("SYNC_ALL_MAPPING"), eq("all"), any(ObjectNode.class), eq("admin"));
     }
+
+    @Test
+    void previewShowsFullDtuScopeBeforePublishing() {
+        when(jdbcTemplate.queryForObject(contains("from planned_port_links"), eq(Integer.class), eq(7L), eq(8L))).thenReturn(1);
+        when(jdbcTemplate.queryForList(contains("from nms_patch_panel_ports"), eq(8L))).thenReturn(List.of(
+            Map.of("panel_id", "PANEL_01", "port_no", 6, "expected_jumper_uid", "65C3CFB88E295301", "rack_id", 7L),
+            Map.of("panel_id", "PANEL_01", "port_no", 7, "expected_jumper_uid", "", "rack_id", 7L),
+            Map.of("panel_id", "PANEL_02", "port_no", 1, "expected_jumper_uid", "1122334455667788", "rack_id", 9L)
+        ));
+        when(jdbcTemplate.queryForMap(contains("from dtu_controllers"), eq(8L))).thenReturn(Map.of(
+            "code", "DTU_01",
+            "online_status", "ONLINE"
+        ));
+
+        Map<String, Object> preview = service.previewAllForRackDtu(7L, 8L);
+
+        assertThat(preview)
+            .containsEntry("dtuCode", "DTU_01")
+            .containsEntry("onlineStatus", "ONLINE")
+            .containsEntry("panelCount", 2)
+            .containsEntry("mappingCount", 3)
+            .containsEntry("expectedMappingCount", 2)
+            .containsEntry("clearMappingCount", 1)
+            .containsEntry("outsideCurrentRackPortCount", 1)
+            .containsEntry("hasOutsideCurrentRackPorts", true);
+        assertThat((List<?>) preview.get("panels")).hasSize(2);
+        verify(dispatchService, never()).dispatchDtuCommand(any(), any(), any(), any(), any());
+    }
 }

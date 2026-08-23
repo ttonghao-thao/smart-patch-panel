@@ -9,7 +9,6 @@ import type {
 import type { DevicePort, LinkMode, PortStatus, PortType, Rack, RackDevice, RackDeviceType, RackLink } from '../types/rackWorkbench';
 
 export const UNIT_HEIGHT_PRESETS = {
-  overview: 18,
   normal: 60,
   large: 72
 } as const;
@@ -45,6 +44,35 @@ export function rackDeviceStyle(device: Pick<RackDevice, 'uStart' | 'uHeight'>, 
   const uHeight = Math.max(1, Number(device.uHeight || 1));
   return {
     top: (capacityU - uStart - uHeight + 1) * unitHeight,
+    height: uHeight * unitHeight
+  };
+}
+
+export function occupiedUnitNumbers(
+  devices: Array<Pick<RackDevice, 'uStart' | 'uHeight'>>,
+  capacityU: number
+) {
+  const capacity = Math.max(1, Number(capacityU || 1));
+  const occupied = new Set<number>();
+  devices.forEach((device) => {
+    rackUnitRange(device.uStart, device.uHeight).forEach((unit) => {
+      if (unit <= capacity) occupied.add(unit);
+    });
+  });
+  return [...occupied].sort((a, b) => b - a);
+}
+
+export function compactRackDeviceStyle(
+  device: Pick<RackDevice, 'uStart' | 'uHeight'>,
+  visibleUnits: number[],
+  unitHeight: number
+) {
+  const uStart = Math.max(1, Number(device.uStart || 1));
+  const uHeight = Math.max(1, Number(device.uHeight || 1));
+  const highestUnit = uStart + uHeight - 1;
+  const rowIndex = visibleUnits.indexOf(highestUnit);
+  return {
+    top: Math.max(0, rowIndex) * unitHeight,
     height: uHeight * unitHeight
   };
 }
@@ -190,26 +218,10 @@ export function toRackLinks(snapshot: RackVisualizationSnapshot): RackLink[] {
 }
 
 export function linkVisibleForMode(
-  link: PortLink,
-  mode: LinkMode,
-  selectedPortId: string | undefined,
-  selectedDeviceId: string | undefined,
-  snapshot: RackVisualizationSnapshot
+  _link: PortLink,
+  mode: LinkMode
 ) {
-  if (mode === 'none') {
-    return false;
-  }
-  if (mode === 'all') {
-    return true;
-  }
-  if (mode === 'selectedPort') {
-    return selectedPortId ? [link.port_a_id, link.port_b_id].map(String).includes(selectedPortId) : false;
-  }
-  if (!selectedDeviceId) {
-    return false;
-  }
-  const deviceIds = deviceIdsForLink(link, snapshot).map(String);
-  return deviceIds.includes(selectedDeviceId);
+  return mode === 'all';
 }
 
 export function linksForPort(portId: string | undefined, links: PortLink[]) {
@@ -338,14 +350,4 @@ function mapLinkStatus(link: PortLink, snapshot: RackVisualizationSnapshot): Por
     return 'unknown';
   }
   return 'normal';
-}
-
-function deviceIdsForLink(link: PortLink, snapshot: RackVisualizationSnapshot) {
-  const result: number[] = [];
-  snapshot.deviceDetails.forEach((detail) => {
-    if (detail.ports.some((port) => Number(port.id) === Number(link.port_a_id) || Number(port.id) === Number(link.port_b_id))) {
-      result.push(detail.device.id);
-    }
-  });
-  return result;
 }

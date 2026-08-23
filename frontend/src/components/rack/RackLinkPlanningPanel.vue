@@ -62,6 +62,26 @@ interface MappingCommandStatus {
   terminal?: boolean;
 }
 
+interface MappingSyncPreview {
+  rackId: number;
+  dtuId: number;
+  dtuCode?: string;
+  onlineStatus?: string;
+  panelCount: number;
+  mappingCount: number;
+  expectedMappingCount: number;
+  clearMappingCount: number;
+  outsideCurrentRackPortCount: number;
+  hasOutsideCurrentRackPorts: boolean;
+  panels: Array<{
+    panelId: string;
+    rackId?: number;
+    mappingCount: number;
+    expectedMappingCount: number;
+    clearMappingCount: number;
+  }>;
+}
+
 const switchDevicePk = ref<number>();
 const switchPortPk = ref<number>();
 const panelDevicePk = ref<number>();
@@ -382,10 +402,28 @@ async function syncAllMappings(link: PortLink) {
     ElMessage.warning('该规划链路尚未绑定真实 DTU，不能执行全量同步');
     return;
   }
+  let preview: MappingSyncPreview;
+  try {
+    const response = await http.get<MappingSyncPreview>(
+      `/racks/${props.rackId}/mapping-sync/dtus/${link.dtu_id}/all/preview`
+    );
+    preview = response.data;
+  } catch (error) {
+    ElMessage.error(readApiErrorMessage(error, 'DTU 映射影响预检失败'));
+    return;
+  }
+  const panelLabels = preview.panels.slice(0, 5).map((panel) => `${panel.panelId}（${panel.mappingCount} 端口）`);
+  if (preview.panels.length > 5) panelLabels.push(`等 ${preview.panelCount} 台配线架`);
+  const outsideWarning = preview.hasOutsideCurrentRackPorts
+    ? `其中 ${preview.outsideCurrentRackPortCount} 个端口不在当前机柜，仍会一并下发。`
+    : '';
+  const offlineWarning = String(preview.onlineStatus || '').toUpperCase() === 'ONLINE'
+    ? ''
+    : `当前 DTU 状态为 ${preview.onlineStatus || 'UNKNOWN'}，发布不代表设备已经执行。`;
   try {
     await ElMessageBox.confirm(
-      `确认同步 DTU ${link.dtu_code || link.dtu_id} 当前保存的全部配线架期望映射？空 UID 将清除对应约束。`,
-      '全量同步 DTU 映射',
+      `DTU ${preview.dtuCode || link.dtu_code || link.dtu_id} 涉及 ${preview.panelCount} 台配线架、${preview.mappingCount} 个端口：${preview.expectedMappingCount} 个下发期望 UID，${preview.clearMappingCount} 个空 UID 将清除约束。配线架：${panelLabels.join('、')}。${outsideWarning}${offlineWarning}确认同步该 DTU 全部端口映射？`,
+      '同步该 DTU 全部端口映射',
       { type: 'warning', confirmButtonText: '确认全量下发', cancelButtonText: '取消' }
     );
   } catch {
@@ -622,9 +660,12 @@ async function removeLink(link: PortLink) {
       </article>
 
       <div v-if="canOperate && dtuGroups.length" class="dtu-sync-groups">
-        <span class="dtu-sync-title">按 DTU 全量同步</span>
+        <div class="dtu-sync-copy">
+          <span class="dtu-sync-title">DTU 期望映射下发</span>
+          <small>将数据库中该 DTU 全部配线架端口的期望 UID 下发到设备；空 UID 将清除对应约束</small>
+        </div>
         <div class="dtu-sync-actions">
-          <el-button v-for="link in dtuGroups" :key="link.dtu_id" size="small" :loading="mappingSyncingDtuId === Number(link.dtu_id)" @click="syncAllMappings(link)">{{ link.dtu_code || `DTU ${link.dtu_id}` }}</el-button>
+          <el-button v-for="link in dtuGroups" :key="link.dtu_id" size="small" :loading="mappingSyncingDtuId === Number(link.dtu_id)" @click="syncAllMappings(link)">同步 {{ link.dtu_code || `DTU ${link.dtu_id}` }} 全部端口映射</el-button>
         </div>
       </div>
     </section>
@@ -887,7 +928,9 @@ async function removeLink(link: PortLink) {
   border-top: 1px dashed #d8e0ea;
 }
 
-.dtu-sync-title { color: #64748b; font-size: 12px; }
+.dtu-sync-copy { display: grid; gap: 3px; }
+.dtu-sync-title { color: #334155; font-size: 13px; font-weight: 600; }
+.dtu-sync-copy small { color: #64748b; font-size: 12px; line-height: 1.5; }
 .dtu-sync-actions { display: flex; gap: 8px; overflow-x: auto; white-space: nowrap; }
 
 .mapping-status-cell {

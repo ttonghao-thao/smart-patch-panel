@@ -212,4 +212,9 @@ function portStyle(port: DevicePort) {
   cursor: not-allowed;
   opacity: 0.28;
 }
+
+.rack-port-hotspot.planning-disabled.selected {
+  cursor: pointer;
+  opacity: 1;
+}
 </style>

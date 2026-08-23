@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import type { DevicePort, LinkMode, RackDevice, RackWorkspaceMode } from '../../types/rackWorkbench';
 import type { RackVisualizationSnapshot } from '../../types/rackVisualization';
 import { UNIT_HEIGHT_PRESETS, type UnitHeightPreset, toRackWorkbenchModel } from '../../utils/rackWorkbench';
@@ -29,55 +29,25 @@ const emit = defineEmits<{
 }>();
 
 const linkMode = ref<LinkMode>('all');
-const unitHeightPreset = ref<UnitHeightPreset>('overview');
+const unitHeightPreset = ref<UnitHeightPreset>('normal');
 const inspectorTab = ref<'object' | 'links'>('object');
-const leftPanelRef = ref<HTMLElement>();
-const overviewUnitHeight = ref<number>(UNIT_HEIGHT_PRESETS.overview);
 const rack = computed(() => toRackWorkbenchModel(props.snapshot, props.roomName));
 const selectedDevice = computed(() => rack.value.devices.find((device) => device.id === props.selectedDeviceId));
 const selectedPort = computed(() => selectedDevice.value?.ports.find((port) => port.id === props.selectedPortId));
-const actualUnitHeight = computed(() => unitHeightPreset.value === 'overview'
-  ? overviewUnitHeight.value
-  : UNIT_HEIGHT_PRESETS[unitHeightPreset.value]
-);
+const actualUnitHeight = computed(() => UNIT_HEIGHT_PRESETS[unitHeightPreset.value]);
 const linkCount = computed(() => props.snapshot.plannedLinks.length);
 const hasLinks = computed(() => linkCount.value > 0);
-let overviewResizeObserver: ResizeObserver | undefined;
-
-function updateOverviewUnitHeight() {
-  const availableHeight = leftPanelRef.value?.clientHeight || 0;
-  const capacityU = Math.max(1, Number(props.snapshot.rack.capacityU || 42));
-  if (availableHeight > 0) {
-    overviewUnitHeight.value = Math.max(12, Math.floor((availableHeight - 12) / capacityU));
-  }
-}
 
 watch(() => props.workspaceMode, (mode) => {
   if (mode === 'planning') {
     inspectorTab.value = 'links';
-    if (unitHeightPreset.value === 'overview') unitHeightPreset.value = 'normal';
-  } else if (mode === 'placement') {
+  } else {
     inspectorTab.value = 'object';
-    if (unitHeightPreset.value === 'overview') unitHeightPreset.value = 'normal';
   }
 });
 
-watch(() => props.snapshot.rack.capacityU, () => nextTick(updateOverviewUnitHeight));
-
-onMounted(() => {
-  nextTick(() => {
-    updateOverviewUnitHeight();
-    if (leftPanelRef.value) {
-      overviewResizeObserver = new ResizeObserver(updateOverviewUnitHeight);
-      overviewResizeObserver.observe(leftPanelRef.value);
-    }
-  });
-});
-
-onUnmounted(() => overviewResizeObserver?.disconnect());
-
 function changeWorkspaceMode(mode: string | number | boolean | undefined) {
-  if (['view', 'placement', 'planning'].includes(String(mode))) {
+  if (['placement', 'occupied', 'planning'].includes(String(mode))) {
     emit('workspaceModeChange', String(mode) as RackWorkspaceMode);
   }
 }
@@ -99,17 +69,16 @@ function selectLink(link: import('../../types/rackVisualization').PortLink) {
       <div class="rack-task-modes">
         <span class="toolbar-label">操作模式</span>
         <el-radio-group :model-value="workspaceMode" @change="changeWorkspaceMode">
-          <el-radio-button value="view">查看</el-radio-button>
-          <el-radio-button v-if="canOperate" value="placement">设备布局</el-radio-button>
+          <el-radio-button value="placement">设备布局</el-radio-button>
+          <el-radio-button value="occupied">只显示有设备 U 位</el-radio-button>
           <el-radio-button v-if="canOperate" value="planning">链路规划</el-radio-button>
         </el-radio-group>
       </div>
+      <span v-if="workspaceMode === 'occupied'" class="occupied-mode-hint">空 U 位已折叠，U 位编号保持真实位置</span>
       <div class="rack-link-visibility">
         <span class="toolbar-label">链路显示</span>
         <el-select v-model="linkMode" :disabled="!hasLinks" class="link-mode-select">
           <el-option label="不显示链路" value="none" />
-          <el-option label="选中端口" value="selectedPort" :disabled="!selectedPortId" />
-          <el-option label="选中设备" value="selectedDevice" :disabled="!selectedDeviceId" />
           <el-option label="全部链路" value="all" />
         </el-select>
       </div>
@@ -118,7 +87,6 @@ function selectLink(link: import('../../types/rackVisualization').PortLink) {
       <div class="unit-height-actions">
         <span class="toolbar-label">视图比例</span>
         <el-radio-group v-model="unitHeightPreset">
-          <el-radio-button value="overview">适应高度</el-radio-button>
           <el-radio-button value="normal">标准</el-radio-button>
           <el-radio-button value="large">放大</el-radio-button>
         </el-radio-group>
@@ -126,7 +94,7 @@ function selectLink(link: import('../../types/rackVisualization').PortLink) {
     </div>
 
     <div class="rack-workbench-body">
-      <div ref="leftPanelRef" class="rack-left-panel">
+      <div class="rack-left-panel">
         <RackCanvas
           :rack="rack"
           :snapshot="snapshot"
@@ -210,6 +178,12 @@ function selectLink(link: import('../../types/rackVisualization').PortLink) {
 .link-mode-hint {
   color: #64748b;
   font-size: 13px;
+}
+
+.occupied-mode-hint {
+  color: #b45309;
+  font-size: 12px;
+  white-space: nowrap;
 }
 
 .link-style-legend {

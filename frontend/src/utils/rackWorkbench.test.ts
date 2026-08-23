@@ -13,9 +13,11 @@ import appCssSource from '../styles/app.css?raw';
 import {
   DEFAULT_UNIT_HEIGHT,
   UNIT_HEIGHT_PRESETS,
+  compactRackDeviceStyle,
   isRackRangeAvailable,
   linkVisibleForMode,
   mapPortStatus,
+  occupiedUnitNumbers,
   occupiedRackUnits,
   rackDeviceStyle,
   rackUnitRange,
@@ -58,12 +60,13 @@ describe('rack workbench model', () => {
     });
   });
 
-  it('supports fit-height overview while retaining 60px as the standard 1U height', () => {
-    expect(UNIT_HEIGHT_PRESETS).toEqual({ overview: 18, normal: 60, large: 72 });
+  it('defaults to the standard 60px 1U height and retains the large preset', () => {
+    expect(UNIT_HEIGHT_PRESETS).toEqual({ normal: 60, large: 72 });
     expect(DEFAULT_UNIT_HEIGHT).toBe(60);
     expect(rackDeviceStyle({ uStart: 38, uHeight: 1 }, 42, DEFAULT_UNIT_HEIGHT).height).toBe(60);
-    expect(rackWorkbenchSource).toContain("const unitHeightPreset = ref<UnitHeightPreset>('overview')");
-    expect(rackWorkbenchSource).toContain('value="overview"');
+    expect(rackWorkbenchSource).toContain("const unitHeightPreset = ref<UnitHeightPreset>('normal')");
+    expect(rackWorkbenchSource).not.toContain('value="overview"');
+    expect(rackWorkbenchSource).not.toContain('适应高度');
   });
 
   it('renders rack devices as installed front panels without right-side device labels', () => {
@@ -119,10 +122,10 @@ describe('rack workbench model', () => {
     expect(rackWorkbenchSource).not.toContain('zoomIn');
     expect(rackWorkbenchSource).not.toContain('zoomOut');
     expect(rackWorkbenchSource).not.toContain('resetZoom');
-    expect(rackWorkbenchSource).toContain("unitHeightPreset.value === 'overview'");
-    expect(rackWorkbenchSource).toContain('Math.floor((availableHeight - 12) / capacityU)');
+    expect(rackWorkbenchSource).not.toContain("unitHeightPreset.value === 'overview'");
+    expect(rackWorkbenchSource).not.toContain('Math.floor((availableHeight - 12) / capacityU)');
     expect(rackWorkbenchSource).not.toContain('1U {{ Math.round(actualUnitHeight) }}px');
-    expect(rackCanvasSource).toContain('Math.max(UNIT_HEIGHT_PRESETS.overview, height)');
+    expect(rackCanvasSource).toContain('Math.max(1, height)');
   });
 
   it('renders planned links with combined-verification state colors', () => {
@@ -185,7 +188,7 @@ describe('rack workbench model', () => {
   it('selects installed rack devices on click and limits double-click editing to placement mode', () => {
     expect(rackDeviceItemSource).toContain('@click.stop="emit(\'deviceClick\', device)"');
     expect(rackDeviceItemSource).toContain("@dblclick.stop=\"allowEdit && emit('deviceEdit', device)\"");
-    expect(rackCanvasSource).toContain(':allow-edit="workspaceMode === \'placement\'"');
+    expect(rackCanvasSource).toContain(':allow-edit="canOperate && workspaceMode === \'placement\'"');
     expect(rackCanvasSource).toContain('@device-edit="editDevice"');
     expect(rackWorkbenchSource).toContain('@device-edit="emit(\'deviceEdit\', $event)"');
     expect(rackPageSource).toContain('function onDeviceClick');
@@ -325,7 +328,9 @@ describe('rack workbench model', () => {
   });
 
   it('supports visual planning mode from either free rack endpoint and moves manual endpoints only', () => {
-    expect(rackPageSource).toContain("workspaceMode = ref<RackWorkspaceMode>('view')");
+    expect(rackPageSource).toContain("workspaceMode = ref<RackWorkspaceMode>('placement')");
+    expect(rackWorkbenchSource).not.toContain('value="view"');
+    expect(rackWorkbenchSource).toContain('value="occupied"');
     expect(rackPageSource).toContain("workspaceMode.value !== 'planning'");
     expect(rackPageSource).toContain(':planning-mode="workspaceMode === \'planning\'"');
     expect(rackPageSource).toContain('/planned-links/precheck');
@@ -335,6 +340,8 @@ describe('rack workbench model', () => {
     expect(linkOverlaySource).toContain("selectedPath.raw.source === 'MANUAL'");
     expect(linkOverlaySource).toContain('occupied.has(Number(port.id))');
     expect(linkOverlaySource).toContain("emit('endpointMove'");
+    expect(rackDeviceItemSource).toContain('.rack-port-hotspot.planning-disabled.selected');
+    expect(rackDeviceItemSource).toContain('opacity: 1');
   });
 
   it('keeps one strict static-link import entry in rack management', () => {
@@ -410,12 +417,27 @@ describe('rack workbench model', () => {
     expect(occupiedRackUnits(devices, 37, 3)).toEqual([38, 39]);
   });
 
-  it('defaults link visibility to selected port mode', () => {
+  it('collapses empty units while preserving every occupied unit of multi-U devices', () => {
+    const devices = [
+      { uStart: 41, uHeight: 1 },
+      { uStart: 38, uHeight: 2 },
+      { uStart: 7, uHeight: 1 }
+    ];
+
+    expect(occupiedUnitNumbers(devices, 42)).toEqual([41, 39, 38, 7]);
+    expect(compactRackDeviceStyle(devices[1], [41, 39, 38, 7], 60)).toEqual({ top: 60, height: 120 });
+    expect(rackCanvasSource).toContain("props.workspaceMode === 'occupied'");
+    expect(rackCanvasSource).toContain('当前机柜暂无已上架设备');
+    expect(rackWorkbenchSource).toContain('空 U 位已折叠，U 位编号保持真实位置');
+    expect(rackCanvasSource).toContain("canOperate && workspaceMode === 'placement'");
+  });
+
+  it('keeps only all and none link visibility modes', () => {
     const link = snapshot.plannedLinks[0] as PortLink;
-    expect(linkVisibleForMode(link, 'selectedPort', '101', undefined, snapshot)).toBe(true);
-    expect(linkVisibleForMode(link, 'selectedPort', '102', undefined, snapshot)).toBe(false);
-    expect(linkVisibleForMode(link, 'selectedDevice', undefined, '10', snapshot)).toBe(true);
-    expect(linkVisibleForMode(link, 'none', '101', '10', snapshot)).toBe(false);
+    expect(linkVisibleForMode(link, 'all')).toBe(true);
+    expect(linkVisibleForMode(link, 'none')).toBe(false);
+    expect(rackWorkbenchSource).not.toContain('选中端口');
+    expect(rackWorkbenchSource).not.toContain('选中设备');
   });
 
   it('lists wiring-room racks with capacity, installed-device counts, and create permissions', () => {
@@ -435,7 +457,10 @@ describe('rack workbench model', () => {
   it('keeps production mapping sync in the rack workflow with 7.11 result polling', () => {
     expect(rackLinkPlanningPanelSource).toContain('采用当前 UID');
     expect(rackLinkPlanningPanelSource).toContain('清除期望映射');
-    expect(rackLinkPlanningPanelSource).toContain('按 DTU 全量同步');
+    expect(rackLinkPlanningPanelSource).toContain('DTU 期望映射下发');
+    expect(rackLinkPlanningPanelSource).toContain('同步该 DTU 全部端口映射');
+    expect(rackLinkPlanningPanelSource).toContain('/all/preview');
+    expect(rackLinkPlanningPanelSource).toContain('outsideCurrentRackPortCount');
     expect(rackLinkPlanningPanelSource).toContain('/mapping-sync');
     expect(rackLinkPlanningPanelSource).toContain('mapping-sync/commands/${commandId}');
     expect(rackLinkPlanningPanelSource).toContain("data.status === 'success'");

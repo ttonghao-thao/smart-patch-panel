@@ -2,7 +2,12 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import type { DevicePort, LinkMode, Rack, RackDevice, RackWorkspaceMode } from '../../types/rackWorkbench';
 import type { RackVisualizationSnapshot } from '../../types/rackVisualization';
-import { DEFAULT_UNIT_HEIGHT, UNIT_HEIGHT_PRESETS, rackDeviceStyle } from '../../utils/rackWorkbench';
+import {
+  DEFAULT_UNIT_HEIGHT,
+  compactRackDeviceStyle,
+  occupiedUnitNumbers,
+  rackDeviceStyle
+} from '../../utils/rackWorkbench';
 import LinkOverlay from './LinkOverlay.vue';
 import RackDeviceItem from './RackDeviceItem.vue';
 
@@ -18,7 +23,7 @@ const props = withDefaults(defineProps<{
   planningFirstPortId?: number;
   selectedLinkId?: number;
 }>(), {
-  linkMode: 'selectedPort',
+  linkMode: 'all',
   unitHeight: DEFAULT_UNIT_HEIGHT
 });
 
@@ -34,12 +39,16 @@ const emit = defineEmits<{
 
 const unitHeight = computed(() => {
   const height = Number(props.unitHeight || DEFAULT_UNIT_HEIGHT);
-  return Math.max(UNIT_HEIGHT_PRESETS.overview, height);
+  return Math.max(1, height);
 });
-const rackHeight = computed(() => unitHeight.value * props.rack.capacityU);
+const compactOccupied = computed(() => props.workspaceMode === 'occupied');
+const units = computed(() => compactOccupied.value
+  ? occupiedUnitNumbers(props.rack.devices, props.rack.capacityU)
+  : Array.from({ length: props.rack.capacityU }, (_, index) => props.rack.capacityU - index)
+);
+const rackHeight = computed(() => unitHeight.value * units.value.length);
 const rackFrameWidth = computed(() => Math.round(unitHeight.value * 1000 / 120));
-const units = computed(() => Array.from({ length: props.rack.capacityU }, (_, index) => props.rack.capacityU - index));
-const unitLines = computed(() => Array.from({ length: props.rack.capacityU + 1 }, (_, index) => index));
+const unitLines = computed(() => Array.from({ length: units.value.length + 1 }, (_, index) => index));
 const frameRef = ref<HTMLElement>();
 const portCenters = ref<Record<string, { x: number; y: number }>>({});
 const overlaySize = ref({ width: 1, height: 1 });
@@ -53,8 +62,18 @@ const planningTargetType = computed(() => {
 let resizeObserver: ResizeObserver | undefined;
 let geometryFrame = 0;
 
+watch(frameRef, (frame, previous) => {
+  if (previous) resizeObserver?.unobserve(previous);
+  if (frame) {
+    resizeObserver?.observe(frame);
+    nextTick(schedulePortGeometryUpdate);
+  }
+});
+
 function deviceStyle(device: RackDevice) {
-  const rect = rackDeviceStyle(device, props.rack.capacityU, unitHeight.value);
+  const rect = compactOccupied.value
+    ? compactRackDeviceStyle(device, units.value, unitHeight.value)
+    : rackDeviceStyle(device, props.rack.capacityU, unitHeight.value);
   return {
     top: `${rect.top}px`,
     height: `${rect.height}px`
@@ -96,21 +115,19 @@ function updatePortGeometry() {
 }
 
 function editDevice(device: RackDevice) {
-  if (props.workspaceMode === 'placement') emit('deviceEdit', device);
+  if (props.canOperate && props.workspaceMode === 'placement') emit('deviceEdit', device);
 }
 
 watch(
-  () => [props.rack, props.selectedDeviceId, props.selectedPortId, props.linkMode, unitHeight.value],
+  () => [props.rack, props.selectedDeviceId, props.selectedPortId, props.linkMode, props.workspaceMode, unitHeight.value],
   () => nextTick(schedulePortGeometryUpdate),
   { deep: true }
 );
 
 onMounted(() => {
   nextTick(() => {
-    if (frameRef.value) {
-      resizeObserver = new ResizeObserver(schedulePortGeometryUpdate);
-      resizeObserver.observe(frameRef.value);
-    }
+    resizeObserver = new ResizeObserver(schedulePortGeometryUpdate);
+    if (frameRef.value) resizeObserver.observe(frameRef.value);
     schedulePortGeometryUpdate();
   });
   window.addEventListener('resize', schedulePortGeometryUpdate);
@@ -127,7 +144,11 @@ onUnmounted(() => {
 
 <template>
   <div class="rack-visual-container" @click="emit('rackClick')" @scroll="schedulePortGeometryUpdate">
+    <div v-if="compactOccupied && !units.length" class="rack-occupied-empty">
+      当前机柜暂无已上架设备
+    </div>
     <div
+      v-else
       class="rack-stage"
       :style="{
         height: `${rackHeight}px`,
@@ -140,7 +161,7 @@ onUnmounted(() => {
         v-for="unit in units"
         :key="unit"
         class="rack-u-label"
-        :style="{ top: `${(rack.capacityU - unit) * unitHeight}px`, height: `${unitHeight}px` }"
+        :style="{ top: `${units.indexOf(unit) * unitHeight}px`, height: `${unitHeight}px` }"
       >
         <span class="rack-u-label-badge">{{ unit }}</span>
       </div>
@@ -151,9 +172,9 @@ onUnmounted(() => {
           :key="`hit-${unit}`"
           type="button"
           class="rack-unit-hit"
-          :class="{ 'is-enabled': workspaceMode === 'placement' }"
-          :disabled="workspaceMode !== 'placement'"
-          :style="{ top: `${(rack.capacityU - unit) * unitHeight}px`, height: `${unitHeight}px` }"
+          :class="{ 'is-enabled': canOperate && workspaceMode === 'placement' }"
+          :disabled="!canOperate || workspaceMode !== 'placement'"
+          :style="{ top: `${units.indexOf(unit) * unitHeight}px`, height: `${unitHeight}px` }"
           :aria-label="`新增设备到 U${unit}`"
           @click.stop="emit('unitClick', unit)"
         />
@@ -170,8 +191,6 @@ onUnmounted(() => {
           :overlay-size="overlaySize"
           :unit-height="unitHeight"
           :link-mode="linkMode"
-          :selected-device-id="selectedDeviceId"
-          :selected-port-id="selectedPortId"
           :can-operate="canOperate && workspaceMode === 'planning'"
           :selected-link-id="selectedLinkId"
           @endpoint-move="emit('linkEndpointMove', $event)"
@@ -188,7 +207,7 @@ onUnmounted(() => {
           :unit-height="unitHeight"
           :planning-mode="workspaceMode === 'planning'"
           :planning-target-type="planningTargetType"
-          :allow-edit="workspaceMode === 'placement'"
+          :allow-edit="canOperate && workspaceMode === 'placement'"
           @device-click="emit('deviceClick', $event)"
           @device-edit="editDevice"
           @port-click="emit('portClick', $event)"
@@ -203,6 +222,15 @@ onUnmounted(() => {
   height: 100%;
   overflow: visible;
   background: transparent;
+}
+
+.rack-occupied-empty {
+  min-height: 180px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #64748b;
+  font-size: 14px;
 }
 
 .rack-stage {

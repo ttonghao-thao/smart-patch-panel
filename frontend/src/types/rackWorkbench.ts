@@ -13,8 +13,8 @@ export interface Rack {
 export type RackDeviceType = 'switch' | 'patchPanel' | 'dtu' | 'router' | 'server' | 'other';
 export type PortType = 'RJ45' | 'SFP' | 'SFP+' | 'Console' | 'Mgmt' | 'RS485';
 export type PortStatus = 'idle' | 'pending' | 'normal' | 'error' | 'unknown';
-export type LinkMode = 'none' | 'selectedPort' | 'selectedDevice' | 'all';
-export type RackWorkspaceMode = 'view' | 'placement' | 'planning';
+export type LinkMode = 'none' | 'all';
+export type RackWorkspaceMode = 'placement' | 'occupied' | 'planning';
 
 export interface RackDevice {
   id: string;

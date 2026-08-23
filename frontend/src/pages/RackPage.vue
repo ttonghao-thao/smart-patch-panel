@@ -22,7 +22,7 @@ interface PlanningPanelExpose {
   openForPorts: (switchPortId: number, panelPortId: number) => Promise<void>;
 }
 const planningPanelRef = ref<PlanningPanelExpose>();
-const workspaceMode = ref<RackWorkspaceMode>('view');
+const workspaceMode = ref<RackWorkspaceMode>('placement');
 const quickFirstPortId = ref<number>();
 const selectedLinkId = ref<number>();
 const racks = ref<RackRecord[]>([]);

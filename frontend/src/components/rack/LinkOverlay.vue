@@ -14,8 +14,6 @@ const props = withDefaults(defineProps<{
   overlaySize: { width: number; height: number };
   unitHeight: number;
   linkMode: LinkMode;
-  selectedPortId?: string;
-  selectedDeviceId?: string;
   canOperate?: boolean;
   selectedLinkId?: number;
 }>(), { canOperate: false });
@@ -36,7 +34,7 @@ const dragState = ref<{
 }>();
 
 const visibleLinks = computed(() => toRackLinks(props.snapshot)
-  .filter((link) => linkVisibleForMode(link.raw, props.linkMode, props.selectedPortId, props.selectedDeviceId, props.snapshot))
+  .filter((link) => linkVisibleForMode(link.raw, props.linkMode))
   .sort((a, b) => Number(a.kind === 'planned') - Number(b.kind === 'planned')));
 
 const paths = computed(() => visibleLinks.value

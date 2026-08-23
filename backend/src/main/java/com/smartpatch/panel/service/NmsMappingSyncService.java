@@ -82,19 +82,7 @@ public class NmsMappingSyncService {
     @Transactional
     public Map<String, Object> syncAllForRackDtu(Long rackId, Long dtuId, String operator) {
         requireRackDtu(rackId, dtuId);
-        List<Map<String, Object>> rows = jdbcTemplate.queryForList(
-            """
-            select nms.panel_id, nms.port_no, nms.expected_jumper_uid
-            from nms_patch_panel_ports nms
-            join dtu_panels panel
-              on panel.dtu_id = nms.dtu_id
-             and panel.panel_id = nms.panel_id
-             and panel.active = true
-            where nms.dtu_id = ?
-            order by nms.panel_id, nms.port_no
-            """,
-            dtuId
-        );
+        List<Map<String, Object>> rows = allMappingRows(dtuId);
         if (rows.isEmpty()) {
             throw conflict("该 DTU 尚无可同步的真实配线架端口映射");
         }
@@ -127,6 +115,65 @@ public class NmsMappingSyncService {
         response.put("dtuId", dtuId);
         response.put("mappingCount", rows.size());
         return response;
+    }
+
+    @Transactional(readOnly = true)
+    public Map<String, Object> previewAllForRackDtu(Long rackId, Long dtuId) {
+        requireRackDtu(rackId, dtuId);
+        List<Map<String, Object>> rows = allMappingRows(dtuId);
+        if (rows.isEmpty()) {
+            throw conflict("该 DTU 尚无可同步的真实配线架端口映射");
+        }
+        Map<String, Object> dtu;
+        try {
+            dtu = jdbcTemplate.queryForMap(
+                "select code, online_status from dtu_controllers where id = ? and archived = false",
+                dtuId
+            );
+        } catch (EmptyResultDataAccessException error) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "DTU 不存在或已归档", error);
+        }
+
+        int expectedMappingCount = 0;
+        int outsideCurrentRackPortCount = 0;
+        Map<String, Map<String, Object>> panelSummaries = new LinkedHashMap<>();
+        for (Map<String, Object> row : rows) {
+            String expectedUid = normalizeUid(row.get("expected_jumper_uid"), true);
+            if (expectedUid != null) {
+                expectedMappingCount += 1;
+            }
+            Long panelRackId = number(row.get("rack_id"));
+            if (!rackId.equals(panelRackId)) {
+                outsideCurrentRackPortCount += 1;
+            }
+            String panelId = text(row.get("panel_id"));
+            Map<String, Object> panel = panelSummaries.computeIfAbsent(panelId, ignored -> {
+                Map<String, Object> summary = new LinkedHashMap<>();
+                summary.put("panelId", panelId);
+                summary.put("rackId", panelRackId);
+                summary.put("mappingCount", 0);
+                summary.put("expectedMappingCount", 0);
+                summary.put("clearMappingCount", 0);
+                return summary;
+            });
+            panel.put("mappingCount", integer(panel.get("mappingCount")) + 1);
+            String countKey = expectedUid == null ? "clearMappingCount" : "expectedMappingCount";
+            panel.put(countKey, integer(panel.get(countKey)) + 1);
+        }
+
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("rackId", rackId);
+        result.put("dtuId", dtuId);
+        result.put("dtuCode", dtu.get("code"));
+        result.put("onlineStatus", dtu.get("online_status"));
+        result.put("panelCount", panelSummaries.size());
+        result.put("mappingCount", rows.size());
+        result.put("expectedMappingCount", expectedMappingCount);
+        result.put("clearMappingCount", rows.size() - expectedMappingCount);
+        result.put("outsideCurrentRackPortCount", outsideCurrentRackPortCount);
+        result.put("hasOutsideCurrentRackPorts", outsideCurrentRackPortCount > 0);
+        result.put("panels", List.copyOf(panelSummaries.values()));
+        return result;
     }
 
     public Map<String, Object> commandStatus(Long rackId, Long commandId) {
@@ -239,6 +286,23 @@ public class NmsMappingSyncService {
         if (count == null || count == 0) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "该 DTU 不属于当前机柜的活动规划链路");
         }
+    }
+
+    private List<Map<String, Object>> allMappingRows(Long dtuId) {
+        return jdbcTemplate.queryForList(
+            """
+            select nms.panel_id, nms.port_no, nms.expected_jumper_uid, panel_device.rack_id
+            from nms_patch_panel_ports nms
+            join dtu_panels panel
+              on panel.dtu_id = nms.dtu_id
+             and panel.panel_id = nms.panel_id
+             and panel.active = true
+            left join devices panel_device on panel_device.id = panel.device_id
+            where nms.dtu_id = ?
+            order by nms.panel_id, nms.port_no
+            """,
+            dtuId
+        );
     }
 
     private void requireMappingTarget(Long dtuId, String panelId, Integer portNo) {
