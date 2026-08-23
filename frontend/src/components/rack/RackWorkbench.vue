@@ -47,7 +47,7 @@ watch(() => props.workspaceMode, (mode) => {
 });
 
 function changeWorkspaceMode(mode: string | number | boolean | undefined) {
-  if (['placement', 'occupied', 'planning'].includes(String(mode))) {
+  if (['layout', 'rack', 'planning'].includes(String(mode))) {
     emit('workspaceModeChange', String(mode) as RackWorkspaceMode);
   }
 }
@@ -69,12 +69,11 @@ function selectLink(link: import('../../types/rackVisualization').PortLink) {
       <div class="rack-task-modes">
         <span class="toolbar-label">操作模式</span>
         <el-radio-group :model-value="workspaceMode" @change="changeWorkspaceMode">
-          <el-radio-button value="placement">设备布局</el-radio-button>
-          <el-radio-button value="occupied">只显示有设备 U 位</el-radio-button>
+          <el-radio-button value="layout">设备布局</el-radio-button>
+          <el-radio-button value="rack">显示机柜</el-radio-button>
           <el-radio-button v-if="canOperate" value="planning">链路规划</el-radio-button>
         </el-radio-group>
       </div>
-      <span v-if="workspaceMode === 'occupied'" class="occupied-mode-hint">空 U 位已折叠，U 位编号保持真实位置</span>
       <div class="rack-link-visibility">
         <span class="toolbar-label">链路显示</span>
         <el-select v-model="linkMode" :disabled="!hasLinks" class="link-mode-select">
@@ -180,12 +179,6 @@ function selectLink(link: import('../../types/rackVisualization').PortLink) {
   font-size: 13px;
 }
 
-.occupied-mode-hint {
-  color: #b45309;
-  font-size: 12px;
-  white-space: nowrap;
-}
-
 .link-style-legend {
   display: inline-flex;
   align-items: center;
@@ -207,10 +200,11 @@ function selectLink(link: import('../../types/rackVisualization').PortLink) {
 
 .rack-workbench-body {
   display: grid;
-  grid-template-columns: minmax(560px, 2fr) minmax(360px, 1fr);
-  gap: 16px;
+  grid-template-columns: minmax(560px, 1fr) minmax(468px, 0.84fr);
+  gap: 12px;
   height: calc(100vh - 214px);
-  overflow: hidden;
+  overflow-x: auto;
+  overflow-y: hidden;
 }
 
 .rack-inspector-tabs { min-width: 0; }
@@ -224,18 +218,14 @@ function selectLink(link: import('../../types/rackVisualization').PortLink) {
 }
 
 .rack-right-panel {
-  min-width: 360px;
+  min-width: 468px;
   max-width: 800px;
-  overflow: auto;
+  overflow-x: hidden;
+  overflow-y: auto;
   background: #fff;
   border: 1px solid #e5e7eb;
   border-radius: 8px;
   padding: 16px;
 }
 
-@media (max-width: 1180px) {
-  .rack-workbench-body {
-    overflow-x: auto;
-  }
-}
 </style>

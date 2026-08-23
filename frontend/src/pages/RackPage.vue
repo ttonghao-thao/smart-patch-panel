@@ -22,7 +22,7 @@ interface PlanningPanelExpose {
   openForPorts: (switchPortId: number, panelPortId: number) => Promise<void>;
 }
 const planningPanelRef = ref<PlanningPanelExpose>();
-const workspaceMode = ref<RackWorkspaceMode>('placement');
+const workspaceMode = ref<RackWorkspaceMode>('layout');
 const quickFirstPortId = ref<number>();
 const selectedLinkId = ref<number>();
 const racks = ref<RackRecord[]>([]);
@@ -1090,7 +1090,7 @@ function readError(error: unknown) {
           @link-endpoint-move="movePlannedEndpoint"
           @unit-click="openSwitchDialog"
         >
-          <template v-if="canOperate && workspaceMode === 'placement'" #device-actions>
+          <template v-if="canOperate && workspaceMode !== 'planning'" #device-actions>
             <div v-if="rackStore.selectedDevice" class="section-actions">
               <el-button size="small" :icon="Edit" @click="openEditDeviceDialog()">编辑</el-button>
               <el-button size="small" type="danger" plain :icon="Delete" :loading="savingSwitch" @click="deleteSelectedDevice">从机柜移除</el-button>

@@ -773,6 +773,7 @@ async function removeLink(link: PortLink) {
 .planning-section,
 .planned-link-list {
   display: grid;
+  min-width: 0;
   gap: 12px;
 }
 
@@ -844,14 +845,20 @@ async function removeLink(link: PortLink) {
 
 .link-ledger-filters {
   display: grid;
-  grid-template-columns: minmax(180px, 1fr) 126px 112px;
+  grid-template-columns: minmax(172px, 1fr) 128px 112px;
   gap: 8px;
+}
+
+.link-ledger-filters > * {
+  width: 100%;
+  min-width: 0;
 }
 
 .link-ledger-list {
   display: grid;
   max-height: 248px;
-  overflow: auto;
+  overflow-x: hidden;
+  overflow-y: auto;
   border: 1px solid #e2e8f0;
   border-radius: 8px;
 }
@@ -914,12 +921,13 @@ async function removeLink(link: PortLink) {
 
 .planned-link-actions {
   flex-wrap: nowrap;
+  gap: 4px;
   margin-top: 10px;
-  overflow-x: auto;
   white-space: nowrap;
 }
 
 :deep(.planned-link-actions .el-button + .el-button) { margin-left: 0; }
+:deep(.planned-link-actions .el-button) { padding-right: 4px; padding-left: 4px; font-size: 12px; }
 
 .dtu-sync-groups {
   display: grid;
@@ -928,10 +936,10 @@ async function removeLink(link: PortLink) {
   border-top: 1px dashed #d8e0ea;
 }
 
-.dtu-sync-copy { display: grid; gap: 3px; }
+.dtu-sync-copy { display: grid; min-width: 0; gap: 3px; }
 .dtu-sync-title { color: #334155; font-size: 13px; font-weight: 600; }
-.dtu-sync-copy small { color: #64748b; font-size: 12px; line-height: 1.5; }
-.dtu-sync-actions { display: flex; gap: 8px; overflow-x: auto; white-space: nowrap; }
+.dtu-sync-copy small { color: #64748b; font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.dtu-sync-actions { display: flex; min-width: 0; gap: 8px; white-space: nowrap; }
 
 .mapping-status-cell {
   display: flex;

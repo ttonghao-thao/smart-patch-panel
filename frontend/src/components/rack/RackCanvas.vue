@@ -41,8 +41,8 @@ const unitHeight = computed(() => {
   const height = Number(props.unitHeight || DEFAULT_UNIT_HEIGHT);
   return Math.max(1, height);
 });
-const compactOccupied = computed(() => props.workspaceMode === 'occupied');
-const units = computed(() => compactOccupied.value
+const compactLayout = computed(() => props.workspaceMode === 'layout');
+const units = computed(() => compactLayout.value
   ? occupiedUnitNumbers(props.rack.devices, props.rack.capacityU)
   : Array.from({ length: props.rack.capacityU }, (_, index) => props.rack.capacityU - index)
 );
@@ -71,7 +71,7 @@ watch(frameRef, (frame, previous) => {
 });
 
 function deviceStyle(device: RackDevice) {
-  const rect = compactOccupied.value
+  const rect = compactLayout.value
     ? compactRackDeviceStyle(device, units.value, unitHeight.value)
     : rackDeviceStyle(device, props.rack.capacityU, unitHeight.value);
   return {
@@ -115,7 +115,7 @@ function updatePortGeometry() {
 }
 
 function editDevice(device: RackDevice) {
-  if (props.canOperate && props.workspaceMode === 'placement') emit('deviceEdit', device);
+  if (props.canOperate && props.workspaceMode !== 'planning') emit('deviceEdit', device);
 }
 
 watch(
@@ -144,7 +144,7 @@ onUnmounted(() => {
 
 <template>
   <div class="rack-visual-container" @click="emit('rackClick')" @scroll="schedulePortGeometryUpdate">
-    <div v-if="compactOccupied && !units.length" class="rack-occupied-empty">
+    <div v-if="compactLayout && !units.length" class="rack-occupied-empty">
       当前机柜暂无已上架设备
     </div>
     <div
@@ -172,8 +172,8 @@ onUnmounted(() => {
           :key="`hit-${unit}`"
           type="button"
           class="rack-unit-hit"
-          :class="{ 'is-enabled': canOperate && workspaceMode === 'placement' }"
-          :disabled="!canOperate || workspaceMode !== 'placement'"
+          :class="{ 'is-enabled': canOperate && workspaceMode === 'rack' }"
+          :disabled="!canOperate || workspaceMode !== 'rack'"
           :style="{ top: `${units.indexOf(unit) * unitHeight}px`, height: `${unitHeight}px` }"
           :aria-label="`新增设备到 U${unit}`"
           @click.stop="emit('unitClick', unit)"
@@ -207,7 +207,7 @@ onUnmounted(() => {
           :unit-height="unitHeight"
           :planning-mode="workspaceMode === 'planning'"
           :planning-target-type="planningTargetType"
-          :allow-edit="canOperate && workspaceMode === 'placement'"
+          :allow-edit="canOperate && workspaceMode !== 'planning'"
           @device-click="emit('deviceClick', $event)"
           @device-edit="editDevice"
           @port-click="emit('portClick', $event)"

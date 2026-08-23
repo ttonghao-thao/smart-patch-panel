@@ -99,13 +99,13 @@ describe('rack workbench model', () => {
     expect(deviceTemplatePageSource).not.toContain('object-fit: fill');
   });
 
-  it('uses a dynamic 2:1 rack workbench layout without stretching device images', () => {
-    expect(rackWorkbenchSource).toContain('grid-template-columns: minmax(560px, 2fr) minmax(360px, 1fr)');
+  it('keeps both rack canvas and inspector wide enough without stretching device images', () => {
+    expect(rackWorkbenchSource).toContain('grid-template-columns: minmax(560px, 1fr) minmax(468px, 0.84fr)');
     expect(rackWorkbenchSource).toContain('height: calc(100vh - 214px)');
     expect(rackWorkbenchSource).toContain('class="rack-left-panel"');
     expect(rackWorkbenchSource).toContain('class="rack-right-panel"');
     expect(rackWorkbenchSource).toContain('min-width: 560px');
-    expect(rackWorkbenchSource).toContain('min-width: 360px');
+    expect(rackWorkbenchSource).toContain('min-width: 468px');
     expect(rackWorkbenchSource).toContain('max-width: 800px');
     expect(rackDeviceItemSource).toContain('const imageHeight = computed(() => props.device.uHeight * props.unitHeight)');
     expect(rackDeviceItemSource).toContain('const imageWidth = computed(() => imageHeight.value * (frontWidth.value / frontHeight.value))');
@@ -185,10 +185,10 @@ describe('rack workbench model', () => {
     expect(rackCanvasSource).not.toContain('@click.stop="emit(\'unitClick\', unit)"\n      >\n        <span class="rack-u-label-badge"');
   });
 
-  it('selects installed rack devices on click and limits double-click editing to placement mode', () => {
+  it('selects installed rack devices and allows editing outside planning mode', () => {
     expect(rackDeviceItemSource).toContain('@click.stop="emit(\'deviceClick\', device)"');
     expect(rackDeviceItemSource).toContain("@dblclick.stop=\"allowEdit && emit('deviceEdit', device)\"");
-    expect(rackCanvasSource).toContain(':allow-edit="canOperate && workspaceMode === \'placement\'"');
+    expect(rackCanvasSource).toContain(':allow-edit="canOperate && workspaceMode !== \'planning\'"');
     expect(rackCanvasSource).toContain('@device-edit="editDevice"');
     expect(rackWorkbenchSource).toContain('@device-edit="emit(\'deviceEdit\', $event)"');
     expect(rackPageSource).toContain('function onDeviceClick');
@@ -328,9 +328,12 @@ describe('rack workbench model', () => {
   });
 
   it('supports visual planning mode from either free rack endpoint and moves manual endpoints only', () => {
-    expect(rackPageSource).toContain("workspaceMode = ref<RackWorkspaceMode>('placement')");
+    expect(rackPageSource).toContain("workspaceMode = ref<RackWorkspaceMode>('layout')");
     expect(rackWorkbenchSource).not.toContain('value="view"');
-    expect(rackWorkbenchSource).toContain('value="occupied"');
+    expect(rackWorkbenchSource).toContain('value="layout">设备布局');
+    expect(rackWorkbenchSource).toContain('value="rack">显示机柜');
+    expect(rackWorkbenchSource).not.toContain('只显示有设备 U 位');
+    expect(rackWorkbenchSource).not.toContain('空 U 位已折叠，U 位编号保持真实位置');
     expect(rackPageSource).toContain("workspaceMode.value !== 'planning'");
     expect(rackPageSource).toContain(':planning-mode="workspaceMode === \'planning\'"');
     expect(rackPageSource).toContain('/planned-links/precheck');
@@ -426,10 +429,10 @@ describe('rack workbench model', () => {
 
     expect(occupiedUnitNumbers(devices, 42)).toEqual([41, 39, 38, 7]);
     expect(compactRackDeviceStyle(devices[1], [41, 39, 38, 7], 60)).toEqual({ top: 60, height: 120 });
-    expect(rackCanvasSource).toContain("props.workspaceMode === 'occupied'");
+    expect(rackCanvasSource).toContain("props.workspaceMode === 'layout'");
     expect(rackCanvasSource).toContain('当前机柜暂无已上架设备');
-    expect(rackWorkbenchSource).toContain('空 U 位已折叠，U 位编号保持真实位置');
-    expect(rackCanvasSource).toContain("canOperate && workspaceMode === 'placement'");
+    expect(rackCanvasSource).toContain("canOperate && workspaceMode === 'rack'");
+    expect(rackPageSource).toContain("canOperate && workspaceMode !== 'planning'");
   });
 
   it('keeps only all and none link visibility modes', () => {
@@ -438,6 +441,16 @@ describe('rack workbench model', () => {
     expect(linkVisibleForMode(link, 'none')).toBe(false);
     expect(rackWorkbenchSource).not.toContain('选中端口');
     expect(rackWorkbenchSource).not.toContain('选中设备');
+  });
+
+  it('keeps rack-ledger filters, actions, and mapping copy fully visible', () => {
+    expect(rackWorkbenchSource).toContain('grid-template-columns: minmax(560px, 1fr) minmax(468px, 0.84fr)');
+    expect(rackWorkbenchSource).toContain('min-width: 468px');
+    expect(rackWorkbenchSource).toContain('overflow-x: hidden');
+    expect(rackLinkPlanningPanelSource).toContain('grid-template-columns: minmax(172px, 1fr) 128px 112px');
+    expect(rackLinkPlanningPanelSource).toContain('.link-ledger-filters > *');
+    expect(rackLinkPlanningPanelSource).not.toContain('.planned-link-actions {\n  flex-wrap: nowrap;\n  margin-top: 10px;\n  overflow-x: auto;');
+    expect(rackLinkPlanningPanelSource).toContain('overflow-wrap: anywhere');
   });
 
   it('lists wiring-room racks with capacity, installed-device counts, and create permissions', () => {
