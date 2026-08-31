@@ -3,6 +3,7 @@ import adminLayoutSource from '../layout/AdminLayout.vue?raw';
 import routerSource from '../router/index.ts?raw';
 import buildingWorkbenchSource from '../pages/BuildingWorkbenchPage.vue?raw';
 import infoPointManageSource from '../pages/InfoPointManagePage.vue?raw';
+import cadImportSource from '../pages/CadImportPage.vue?raw';
 
 describe('building management workbench', () => {
   it('keeps one building management menu and redirects legacy list routes', () => {
@@ -14,6 +15,19 @@ describe('building management workbench', () => {
     expect(routerSource).toContain("{ path: 'buildings', redirect: '/building-workbench' }");
     expect(routerSource).toContain("{ path: 'floors', redirect: '/building-workbench' }");
     expect(routerSource).toContain("{ path: 'rooms', redirect: '/building-workbench' }");
+  });
+
+  it('separates whole-building DXF recognition from manual floor-image upload', () => {
+    expect(adminLayoutSource).toContain("{ path: '/cad-imports', label: 'CAD图纸识别'");
+    expect(routerSource).toContain("path: 'cad-imports', component: CadImportPage");
+    expect(routerSource).toContain("path: 'phase3/cad-imports', redirect: '/cad-imports'");
+    expect(cadImportSource).toContain('整栋多层 DXF 先解析为候选');
+    expect(cadImportSource).toContain("['SUPER_ADMIN', 'ADMIN']");
+    expect(cadImportSource).toContain('/review`');
+    expect(cadImportSource).toContain('/publish`');
+    expect(cadImportSource).toContain('<CadDrawingViewer');
+    expect(buildingWorkbenchSource).toContain("'image/svg+xml'");
+    expect(buildingWorkbenchSource).toContain('changePlanZoom(0.25)');
   });
 
   it('supports only JPG JPEG PNG floor maps and preserves map business bindings', () => {

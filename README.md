@@ -23,7 +23,7 @@
 - 后端：Spring Boot 3、Java 17、MyBatis-Plus、Spring Security、JWT、Flyway
 - 数据：PostgreSQL、Redis、Spring Cache
 - 通信：MQTT over TCP/IP，默认集成 Mosquitto Broker
-- 文件与导入：本地上传、MinIO 配置预留、CSV / XLSX 导入导出、DXF 解析与 GeoJSON 转换
+- 文件与导入：本地上传、MinIO 配置预留、CSV / XLSX 导入导出、整栋多层 DXF 候选识别与 SVG 转换
 - 部署：Docker Compose、Nginx、后端非 root 运行
 
 ## 已实现功能
@@ -45,7 +45,9 @@
 
 - 楼栋工作台统一维护楼栋、楼层、房间、户型图和标记。
 - 楼层支持非 0 整数楼层号，房间支持普通房间、配线间或两者兼具。
-- 楼层户型图支持图片上传，CAD/DXF 文件可通过导入模块解析和转换。
+- 楼层户型图支持 JPG/JPEG/PNG 人工上传；【CAD图纸识别】支持选择已有楼栋后上传整栋多层 ASCII DXF，复核楼层、房间和点位候选后一次发布版本化 SVG 底图。
+- CAD 任务查看对已登录用户开放，上传、重新解析、复核和发布只允许 `SUPER_ADMIN/ADMIN`；上传和解析不会直接修改楼栋资源，未关联房间、重复楼层号或重复信息点ID会阻止发布。
+- CAD 原始点位ID作为来源证据保留，系统信息点ID增加楼栋、楼层和类型前缀；已有房间、信息点和人工坐标不被静默覆盖。当前不支持 DWG 或二进制 DXF。
 - 户型图标记支持信息点、普通房间、配线间，标记可持久化、删除和双击跳转；信息点在地图和图例中统一使用蓝色定位图标。
 - 信息点支持台账、二维码、房间聚合详情、扫码移动端详情和扫码巡检；“模板”“导出”“导入”统一使用同一份 15 列 XLSX 字段定义，导出的信息点数据可直接重新导入预校验。
 - 信息点详情弹窗展示信息点上联配线架端口、配线架到交换机端口的逻辑关系；没有数据库关系时保持配线架和交换机描述为空，不展示 DTU 图示。
@@ -102,11 +104,11 @@
 - VCT 通过受控 SSH CLI 适配器执行真实检测，首批支持 Huawei VRP、H3C Comware 和 Cisco IOS；交换机密码 AES-256-GCM 加密、主机 SHA-256 指纹固定校验，任务异步串行并展示四线对、长度、故障距离和原始回显。检测可能造成目标电口短暂掉线，执行前必须确认维护窗口。
 - NMS 审计记录运维动作。
 
-### GIS、CAD、光缆与大屏
+### CAD 与大屏
 
-- OpenLayers 园区 GIS 支持楼栋、管井、光缆路径、自定义图层和要素。
-- DXF 导入支持任务记录、图层解析、图层选择、坐标校准、转换失败明细和产物下载。
-- 光缆、纤芯、纤芯占用和跨楼栋链路绑定。
+- 独立 `cad-converter` 服务递归展开 DXF 块参照，识别图框、图签、楼层、专业图、房间文字和信息点文字，并生成 SVG 预览；Spring Backend 独占任务状态、权限、审计和业务发布。
+- CAD 识别页使用 OpenLayers 静态投影查看 SVG，支持缩放和平移；发布后楼栋管理可直接选择 `[CAD]` 底图并按 50%～400% 缩放。
+- 历史园区 GIS、光缆和通用 CAD/GeoJSON 模块继续保持下线，本次只恢复与楼栋资源直接相关的多层 DXF 识别。
 - 【工作台】只保留 DTU监控大屏和综合运营大屏，首页工作台菜单、路由和页面已删除；所有二级页面顶部只展示当前二级菜单名。
 - 综合运营大屏 `/screen` 采用左右指标面板与中部 Three.js 立体楼栋布局；资产概览展示楼栋、楼层、房间、机柜、DTU、交换机、配线架、信息点，三类设备数量来自统一设备资产，DTU 在线状态与监控大屏使用同一未归档数据范围；支持切换楼栋、选择楼层/机柜、双击进入机柜工作台，并展示端口、信息点、实时告警及链路/MAC/设备事件。
 
@@ -472,27 +474,17 @@ dtu-rs485-nodes, port-relations, mib-profiles, terminal-macs,
 mac-events, vct-tests
 ```
 
-### 地图、GIS 与 CAD/DXF
+### 地图与楼栋 CAD/DXF
 
 - `POST /api/maps/upload`
 - `GET /api/maps`
 - `GET /api/maps/{id}`
 - `DELETE /api/maps/{id}`
-- `GET /api/gis/overview`
-- `GET /api/gis/floors/{floorId}/overview`
-- `GET/POST/PUT/DELETE /api/gis/layers`
-- `GET /api/gis/layers/{id}/features`
-- `POST /api/gis/layers/{id}/features`
-- `PUT/DELETE /api/gis/features/{id}`
-- `POST /api/cad/imports`
-- `GET /api/cad/imports`
-- `GET /api/cad/imports/{id}`
-- `POST /api/cad/imports/{id}/parse`
-- `PUT /api/cad/imports/{id}/layers`
-- `PUT /api/cad/imports/{id}/calibration`
-- `POST /api/cad/imports/{id}/convert`
-- `GET /api/cad/imports/{id}/failures`
-- `GET /api/cad/imports/{id}/artifacts/{type}`
+- `POST /api/cad/imports`：选择已有 `buildingId` 上传整栋 ASCII DXF，管理员权限。
+- `GET /api/cad/imports`、`GET /api/cad/imports/{id}`：查看任务、专业图、楼层/房间/信息点候选和真实状态。
+- `POST /api/cad/imports/{id}/parse`：仅对已上传或解析失败任务重新提交异步解析，管理员权限。
+- `PUT /api/cad/imports/{id}/review`：保存楼层、主图、房间和信息点复核；存在阻断项时保持 `NEEDS_REVIEW`。
+- `POST /api/cad/imports/{id}/publish`：在一个事务中把已复核成果发布到现有楼栋，管理员权限。
 
 ### 链路、导入导出、报表与移动端
 
@@ -564,6 +556,10 @@ APP_BOOTSTRAP_ADMIN_PASSWORD_CHANGE_REQUIRED=true
 APP_SECURITY_USER_CACHE_TTL=15s
 APP_CORS_ALLOWED_ORIGINS=http://localhost:8088,http://localhost:5173,http://127.0.0.1:5173
 APP_UPLOAD_DIR=/app/uploads
+CAD_CONVERTER_URL=http://cad-converter:8090
+CAD_IMPORT_MAX_FILE_SIZE_BYTES=268435456
+CAD_IMPORT_ALLOWED_EXTENSIONS=dxf
+CAD_IMPORT_ENABLE_DWG=false
 APP_TIME_ZONE=Asia/Shanghai
 COMPOSE_PROFILES=mqtt-broker
 APP_MQTT_BROKER_URI=tcp://mosquitto:1883
@@ -637,10 +633,10 @@ cp .env.example .env
 ./scripts/build-and-redeploy.sh .env
 ```
 
-脚本会读取 `.env` 中的 `BACKEND_IMAGE`、`FRONTEND_IMAGE`、`VITE_GIS_TILE_URL` 和 `NGINX_HTTP_PORT`，重新构建后端与前端镜像，并执行：
+脚本会读取 `.env` 中的 `BACKEND_IMAGE`、`FRONTEND_IMAGE`、`CAD_CONVERTER_IMAGE`、`VITE_GIS_TILE_URL` 和 `NGINX_HTTP_PORT`，重新构建三个业务镜像并执行 Compose：
 
 ```bash
-docker compose --env-file .env up -d --force-recreate backend frontend
+docker compose --env-file .env up -d --force-recreate cad-converter backend frontend
 ```
 
 手动构建示例：
@@ -648,7 +644,8 @@ docker compose --env-file .env up -d --force-recreate backend frontend
 ```bash
 docker build --build-arg APP_BUILD_VERSION="$(date -u +%Y%m%d%H%M%S)" -t "${BACKEND_IMAGE:-smart-patch-panel-backend:latest}" ./backend
 docker build --build-arg APP_BUILD_VERSION="$(date -u +%Y%m%d%H%M%S)" --build-arg VITE_GIS_TILE_URL="${VITE_GIS_TILE_URL:-}" -t "${FRONTEND_IMAGE:-smart-patch-panel-frontend:latest}" ./frontend
-docker compose --env-file .env up -d --force-recreate backend frontend
+docker build -t "${CAD_CONVERTER_IMAGE:-smart-patch-panel-cad-converter:latest}" ./cad-converter
+docker compose --env-file .env up -d --force-recreate cad-converter backend frontend
 curl http://127.0.0.1:${NGINX_HTTP_PORT:-8088}/build-info.json
 curl http://127.0.0.1:${NGINX_HTTP_PORT:-8088}/api/health
 ```

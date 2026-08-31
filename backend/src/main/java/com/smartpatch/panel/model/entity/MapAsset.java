@@ -18,4 +18,20 @@ public class MapAsset extends BaseEntity {
     private String contentType;
 
     private Long fileSize;
+
+    private String assetType;
+
+    private String sourceType;
+
+    private Long sourceJobId;
+
+    private Long sourceSheetId;
+
+    private Integer versionNo;
+
+    private Boolean isActive;
+
+    private String renderUrl;
+
+    private String checksumSha256;
 }

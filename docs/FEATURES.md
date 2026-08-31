@@ -11,6 +11,7 @@
 | 设备资产 | [设备管理](features/device-management.md) | [系统设备与 OTA](regression/system-device-and-ota.md)、[机柜与端口链路](regression/rack-and-port-link.md) |
 | 端口实例 | [端口管理](features/port-management.md) | [端口管理](regression/port-management.md)、[机柜与端口链路](regression/rack-and-port-link.md) |
 | 楼栋资源 | [楼栋管理](features/building-management.md) | [楼栋与信息点](regression/building-information-point.md) |
+| 楼栋 CAD | [楼栋 CAD 图纸识别](features/cad-building-import.md) | [CAD 图纸识别](regression/cad-building-import.md) |
 | 信息点 | [信息点管理](features/information-point-management.md) | [楼栋与信息点](regression/building-information-point.md) |
 | 机柜 | [机柜管理](features/rack-management.md) | [机柜与端口链路](regression/rack-and-port-link.md) |
 | DTU/监控/OTA | [DTU 监控与固件升级](features/dtu-monitoring-and-ota.md) | [系统设备与 OTA](regression/system-device-and-ota.md) |

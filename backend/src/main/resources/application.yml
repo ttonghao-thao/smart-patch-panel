@@ -29,8 +29,8 @@ spring:
     baseline-on-migrate: false
   servlet:
     multipart:
-      max-file-size: 20MB
-      max-request-size: 25MB
+      max-file-size: 256MB
+      max-request-size: 260MB
 
 mybatis-plus:
   configuration:
@@ -78,7 +78,8 @@ app:
     bucket: ${MINIO_BUCKET:smart-patch-panel}
   cad-import:
     converter-url: ${CAD_CONVERTER_URL:embedded}
-    max-file-size-bytes: ${CAD_IMPORT_MAX_FILE_SIZE_BYTES:52428800}
+    embedded-script: ${CAD_IMPORT_EMBEDDED_SCRIPT:../cad-converter/app.py}
+    max-file-size-bytes: ${CAD_IMPORT_MAX_FILE_SIZE_BYTES:268435456}
     allowed-extensions: ${CAD_IMPORT_ALLOWED_EXTENSIONS:dxf}
     enable-dwg: ${CAD_IMPORT_ENABLE_DWG:false}
   mqtt:

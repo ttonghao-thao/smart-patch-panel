@@ -15,6 +15,7 @@ set +a
 
 BACKEND_IMAGE="${BACKEND_IMAGE:-smart-patch-panel-backend:latest}"
 FRONTEND_IMAGE="${FRONTEND_IMAGE:-smart-patch-panel-frontend:latest}"
+CAD_CONVERTER_IMAGE="${CAD_CONVERTER_IMAGE:-smart-patch-panel-cad-converter:latest}"
 NGINX_HTTP_PORT="${NGINX_HTTP_PORT:-8088}"
 VITE_GIS_TILE_URL="${VITE_GIS_TILE_URL:-}"
 
@@ -33,6 +34,7 @@ fi
 echo "Build version: ${APP_BUILD_VERSION}"
 echo "Backend image: ${BACKEND_IMAGE}"
 echo "Frontend image: ${FRONTEND_IMAGE}"
+echo "CAD converter image: ${CAD_CONVERTER_IMAGE}"
 
 docker build \
   --build-arg APP_BUILD_VERSION="${APP_BUILD_VERSION}" \
@@ -45,10 +47,14 @@ docker build \
   -t "${FRONTEND_IMAGE}" \
   ./frontend
 
-APP_BUILD_VERSION="${APP_BUILD_VERSION}" docker compose --env-file "${ENV_FILE}" up -d --force-recreate backend frontend
+docker build \
+  -t "${CAD_CONVERTER_IMAGE}" \
+  ./cad-converter
+
+APP_BUILD_VERSION="${APP_BUILD_VERSION}" docker compose --env-file "${ENV_FILE}" up -d --force-recreate cad-converter backend frontend
 
 echo
-docker compose --env-file "${ENV_FILE}" ps backend frontend
+docker compose --env-file "${ENV_FILE}" ps cad-converter backend frontend
 
 echo
 echo "Backend health:"

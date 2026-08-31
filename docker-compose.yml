@@ -97,8 +97,8 @@ services:
       MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:?set MINIO_ROOT_USER in .env}
       MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:?set MINIO_ROOT_PASSWORD in .env}
       MINIO_BUCKET: ${MINIO_BUCKET:-smart-patch-panel}
-      CAD_CONVERTER_URL: ${CAD_CONVERTER_URL:-embedded}
-      CAD_IMPORT_MAX_FILE_SIZE_BYTES: ${CAD_IMPORT_MAX_FILE_SIZE_BYTES:-52428800}
+      CAD_CONVERTER_URL: ${CAD_CONVERTER_URL:-http://cad-converter:8090}
+      CAD_IMPORT_MAX_FILE_SIZE_BYTES: ${CAD_IMPORT_MAX_FILE_SIZE_BYTES:-268435456}
       CAD_IMPORT_ALLOWED_EXTENSIONS: ${CAD_IMPORT_ALLOWED_EXTENSIONS:-dxf}
       CAD_IMPORT_ENABLE_DWG: ${CAD_IMPORT_ENABLE_DWG:-false}
       APP_MQTT_BROKER_URI: ${APP_MQTT_BROKER_URI:-tcp://mosquitto:1883}
@@ -128,6 +128,8 @@ services:
         required: false
       minio:
         condition: service_started
+      cad-converter:
+        condition: service_healthy
     ports:
       - "${BACKEND_HTTP_PORT:-8080}:8080"
     volumes:
@@ -139,6 +141,22 @@ services:
       timeout: 5s
       retries: 10
       start_period: 40s
+
+  cad-converter:
+    image: ${CAD_CONVERTER_IMAGE:-smart-patch-panel-cad-converter:latest}
+    build:
+      context: ./cad-converter
+    container_name: smart-patch-cad-converter
+    environment:
+      TZ: ${APP_TIME_ZONE:-Asia/Shanghai}
+    volumes:
+      - ${HOST_UPLOAD_DIR:-./data/uploads}:${APP_UPLOAD_DIR:-/app/uploads}
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8090/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 5s
 
   frontend:
     image: ${FRONTEND_IMAGE:-smart-patch-panel-frontend:latest}

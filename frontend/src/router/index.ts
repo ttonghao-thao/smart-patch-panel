@@ -10,6 +10,7 @@ import FirmwareUpgradePage from '../pages/FirmwareUpgradePage.vue';
 import InfoPointManagePage from '../pages/InfoPointManagePage.vue';
 import AlertCenterPage from '../pages/AlertCenterPage.vue';
 import BuildingWorkbenchPage from '../pages/BuildingWorkbenchPage.vue';
+import CadImportPage from '../pages/CadImportPage.vue';
 import GlobalSearchPage from '../pages/GlobalSearchPage.vue';
 import HelpDocumentPage from '../pages/HelpDocumentPage.vue';
 import LoginPage from '../pages/LoginPage.vue';
@@ -44,6 +45,7 @@ const router = createRouter({
         { path: 'workbench/dtu-monitor', component: OpsMonitorPage, meta: { title: 'DTU监控大屏' } },
         { path: 'users', component: ResourcePage, meta: { title: '用户管理', resourceKey: 'users' } },
         { path: 'building-workbench', component: BuildingWorkbenchPage, meta: { title: '楼栋管理' } },
+        { path: 'cad-imports', component: CadImportPage, meta: { title: 'CAD图纸识别' } },
         { path: 'buildings', redirect: '/building-workbench' },
         { path: 'floors', redirect: '/building-workbench' },
         { path: 'rooms', redirect: '/building-workbench' },
@@ -119,7 +121,7 @@ const router = createRouter({
         { path: 'phase2/snmp-scan', component: SnmpScanPage, meta: { title: 'SNMP MAC 扫描' } },
         { path: 'phase3/three-room', redirect: '/building-workbench' },
         { path: 'phase3/gis', redirect: '/building-workbench' },
-        { path: 'phase3/cad-imports', redirect: '/building-workbench' },
+        { path: 'phase3/cad-imports', redirect: '/cad-imports' },
         { path: 'phase3/fibers', redirect: '/racks' },
         { path: 'phase3/work-orders', component: WorkOrderPage, meta: { title: '工单管理' } },
         { path: 'phase3/inspections', redirect: '/phase3/work-orders' },

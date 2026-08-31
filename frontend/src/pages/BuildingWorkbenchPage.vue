@@ -53,6 +53,9 @@ interface MapAsset {
   fileName: string;
   fileUrl: string;
   contentType?: string;
+  assetType?: 'RASTER' | 'CAD_SVG' | 'CAD_RASTER';
+  sourceType?: 'MANUAL_UPLOAD' | 'CAD_IMPORT';
+  versionNo?: number;
 }
 
 type MarkerType = 'INFO_POINT' | 'NORMAL_ROOM' | 'WIRING_ROOM';
@@ -184,6 +187,7 @@ const loading = ref(false);
 const uploading = ref(false);
 const replacingPlan = ref(false);
 const deletingPlan = ref(false);
+const planZoom = ref(1);
 const actionSaving = ref(false);
 const markerSaving = ref(false);
 const buildingDialogVisible = ref(false);
@@ -333,8 +337,12 @@ const canUsePlanImage = computed(() => {
     return false;
   }
   const type = asset.contentType || '';
-  return ['image/png', 'image/jpeg'].includes(type.toLowerCase()) || /\.(png|jpe?g)$/i.test(asset.fileName);
+  return ['image/png', 'image/jpeg', 'image/svg+xml'].includes(type.toLowerCase()) || /\.(png|jpe?g|svg)$/i.test(asset.fileName);
 });
+
+function changePlanZoom(delta: number) {
+  planZoom.value = Math.max(0.5, Math.min(4, Number((planZoom.value + delta).toFixed(2))));
+}
 
 const markerTypes: Array<{ type: MarkerType; label: string; icon: string; hint: string }> = [
   { type: 'INFO_POINT', label: '信息点', icon: '点', hint: '普通房间内的信息点' },
@@ -1738,7 +1746,10 @@ function normalizeMapAsset(value: unknown): MapAsset {
     floorId: numberValue(item.floorId ?? item.floor_id),
     fileName: stringValue(item.fileName ?? item.file_name),
     fileUrl: stringValue(item.fileUrl ?? item.file_url),
-    contentType: stringValue(item.contentType ?? item.content_type)
+    contentType: stringValue(item.contentType ?? item.content_type),
+    assetType: stringValue(item.assetType ?? item.asset_type) as MapAsset['assetType'],
+    sourceType: stringValue(item.sourceType ?? item.source_type) as MapAsset['sourceType'],
+    versionNo: numberValue(item.versionNo ?? item.version_no)
   };
 }
 
@@ -1971,8 +1982,12 @@ onBeforeUnmount(() => {
                 style="width: 240px"
                 :disabled="!selectedFloorId || !maps.length"
               >
-                <el-option v-for="map in maps" :key="map.id" :label="map.fileName" :value="map.id" />
+                <el-option v-for="map in maps" :key="map.id" :label="`${map.sourceType === 'CAD_IMPORT' ? '[CAD] ' : ''}${map.fileName}`" :value="map.id" />
               </el-select>
+              <el-button :disabled="!selectedMap" @click="changePlanZoom(-0.25)">缩小</el-button>
+              <span class="plan-zoom-label">{{ Math.round(planZoom * 100) }}%</span>
+              <el-button :disabled="!selectedMap" @click="changePlanZoom(0.25)">放大</el-button>
+              <el-button :disabled="!selectedMap" @click="planZoom = 1">适应</el-button>
               <el-upload
                 v-if="canOperate"
                 accept=".png,.jpg,.jpeg"
@@ -2030,12 +2045,13 @@ onBeforeUnmount(() => {
                 </el-button>
               </div>
 
-              <div ref="planStage" class="plan-stage" @click="addMarker">
+              <div class="plan-viewport">
+              <div ref="planStage" class="plan-stage" :style="{ width: `${planZoom * 100}%` }" @click="addMarker">
                 <img v-if="selectedMap && canUsePlanImage" class="plan-image" :src="selectedMap.fileUrl" :alt="selectedMap.fileName" />
                 <div v-else class="plan-placeholder">
                   <el-icon><Picture /></el-icon>
                   <strong>{{ selectedMap ? '当前文件不是可直接预览的图片' : '请选择或上传楼层图' }}</strong>
-                   <span>{{ selectedMap ? '请重新上传 JPG、JPEG 或 PNG 格式底图' : '上传失败或未选择底图时不能标记，仅支持 JPG、JPEG、PNG' }}</span>
+                   <span>{{ selectedMap ? '请重新上传 JPG、JPEG、PNG，或通过 CAD 图纸识别发布 SVG 底图' : '上传失败或未选择底图时不能标记' }}</span>
                 </div>
                 <el-tooltip
                   v-for="marker in markers"
@@ -2073,6 +2089,7 @@ onBeforeUnmount(() => {
                     <el-icon aria-hidden="true"><Location /></el-icon>
                   </button>
                 </el-tooltip>
+              </div>
               </div>
 
               <div class="marker-summary">
@@ -2513,6 +2530,15 @@ onBeforeUnmount(() => {
   border-radius: 8px;
   background: #eef3f8;
   cursor: crosshair;
+}
+.plan-viewport {
+  width: 100%;
+  overflow: auto;
+}
+.plan-zoom-label {
+  width: 48px;
+  color: var(--el-text-color-secondary);
+  text-align: center;
 }
 
 .plan-image {

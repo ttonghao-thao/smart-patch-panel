@@ -16,6 +16,7 @@ const pageSources = import.meta.glob('../pages/*.vue', {
 const pagesWithoutPageHeading = [
   'AlertCenterPage.vue',
   'BuildingWorkbenchPage.vue',
+  'CadImportPage.vue',
   'CommandManagePage.vue',
   'FirmwareUpgradePage.vue',
   'GlobalSearchPage.vue',
@@ -90,7 +91,7 @@ describe('second-level page layout', () => {
       adminLayoutSource.indexOf('const moduleNavigations')
     );
     expect(primaryMenu.match(/title: '/g)).toHaveLength(4);
-    expect(primaryMenu.match(/icon: /g)).toHaveLength(18);
+    expect(primaryMenu.match(/icon: /g)).toHaveLength(19);
     expect(primaryMenu).toContain("title: '运维闭环'");
     expect(primaryMenu).not.toContain("label: '链路工作台'");
     expect(primaryMenu).not.toContain("label: '空间可视化'");
