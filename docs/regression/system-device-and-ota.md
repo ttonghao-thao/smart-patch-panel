@@ -1,5 +1,11 @@
 # 系统设备与 OTA 回归
 
+## Broker 启动故障恢复
+
+- [ ] Broker 不可达时启动 Backend，门户仍可使用，MQTT 显示异常；恢复 Broker 后等待下一次重试（默认 30 秒调度，另计连接时间），应自动连接并恢复全部 Topic 订阅，无需重启或保存配置。
+- [ ] 已连接后停止并恢复 Broker，应由 Paho 自动重连，不产生第二个客户端；验证真实 DTU 上报入库及命令响应。
+- [ ] 首次连接持续失败期间切换 Broker，后续只连接新配置；停用全部配置或关闭 Backend 后不得继续连接。
+
 ## 全新数据库初始化
 
 - [ ] 对一个空 PostgreSQL 数据库启动 Backend，确认 Flyway先执行 `db/final-schema/V1__final_schema.sql` 最终基线，再依次执行该目录已发布的 V2～V15 增量；不得扫描历史 `db/migration/`。

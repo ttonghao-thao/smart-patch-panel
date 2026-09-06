@@ -624,6 +624,8 @@ cp .env.example .env
 
 默认 `.env.example` 使用 `COMPOSE_PROFILES=mqtt-broker` 启动内置 Mosquitto。若服务器使用外部 MQTT Broker，将 `.env` 改为 `COMPOSE_PROFILES=`，并把 `APP_MQTT_BROKER_URI` 设置为外部地址；MQTT Gateway 始终加载，无需额外的客户端启用环境变量。
 
+首次连接 Broker 失败不会阻止其他后端功能启动，Gateway 默认每 30 秒调度重试（Spring 属性 `app.mqtt.connect-retry-ms`，首次调度延迟同值），每次连接超时仍为 8 秒。Broker 恢复后自动连接并恢复订阅，无需重启后端；已连接后的断线由 Paho 自动重连。没有启用配置时不建立连接，配置重载关闭旧客户端并读取最新配置，Gateway 停止后不再重试。此机制不提供 DTU 离线事件缓存或历史补报保证。
+
 如服务器不能联网构建业务镜像，使用下文的“离线迁移业务镜像”流程，不要用源码 ZIP 代替 Docker 镜像归档。
 
 ## Docker Compose 启动

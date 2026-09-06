@@ -5,6 +5,9 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.mockConstruction;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.ArgumentMatchers.any;
 
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
@@ -16,6 +19,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 import org.eclipse.paho.client.mqttv3.MqttClient;
+import org.eclipse.paho.client.mqttv3.MqttCallbackExtended;
+import org.eclipse.paho.client.mqttv3.MqttConnectOptions;
+import org.eclipse.paho.client.mqttv3.MqttException;
 import org.eclipse.paho.client.mqttv3.MqttMessage;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -47,6 +53,77 @@ class PahoMqttGatewayTest {
         logger.detachAppender(logAppender);
         logAppender.stop();
         logger.setLevel(previousLevel);
+    }
+
+    @Test
+    void retriesFailedStartupAndRestoresSubscriptionsWithoutCreatingCompetingClients() throws Exception {
+        when(configService.current()).thenReturn(runtimeConfig(true, "tcp://localhost:1883"));
+        try (var construction = mockConstruction(MqttClient.class, (client, context) -> {
+            if (context.getCount() <= 2) {
+                doThrow(new MqttException(MqttException.REASON_CODE_SERVER_CONNECT_ERROR))
+                    .when(client).connect(any(MqttConnectOptions.class));
+            }
+        })) {
+            gateway.start();
+            assertThat(gateway.isRunning()).isTrue();
+            gateway.retryInitialConnection();
+            gateway.retryInitialConnection();
+            assertThat(construction.constructed()).hasSize(3);
+            verify(construction.constructed().get(0)).close();
+            verify(construction.constructed().get(1)).close();
+            MqttClient recovered = construction.constructed().get(2);
+            ArgumentCaptor<MqttCallbackExtended> callback = ArgumentCaptor.forClass(MqttCallbackExtended.class);
+            verify(recovered).setCallback(callback.capture());
+            callback.getValue().connectComplete(false, "tcp://localhost:1883");
+            for (var spec : PahoMqttGateway.subscriptionSpecs("test", 1)) {
+                verify(recovered).subscribe(spec.topic(), spec.qos());
+            }
+            ArgumentCaptor<MqttConnectOptions> options = ArgumentCaptor.forClass(MqttConnectOptions.class);
+            verify(recovered).connect(options.capture());
+            assertThat(options.getValue().isAutomaticReconnect()).isTrue();
+            callback.getValue().connectionLost(new RuntimeException("broker down"));
+            gateway.retryInitialConnection();
+            gateway.start();
+            assertThat(construction.constructed()).hasSize(3);
+            gateway.stop();
+            callback.getValue().connectComplete(true, "tcp://localhost:1883");
+            gateway.retryInitialConnection();
+            assertThat(gateway.isRunning()).isFalse();
+            assertThat(construction.constructed()).hasSize(3);
+        }
+    }
+
+    @Test
+    void stopCancelsStartupRetriesAndReloadUsesCurrentConfiguration() throws Exception {
+        when(configService.current()).thenReturn(runtimeConfig(true, "tcp://old:1883"));
+        java.util.ArrayList<String> brokers = new java.util.ArrayList<>();
+        try (var construction = mockConstruction(MqttClient.class, (client, context) -> {
+            brokers.add((String) context.arguments().get(0));
+            doThrow(new MqttException(MqttException.REASON_CODE_SERVER_CONNECT_ERROR))
+                .when(client).connect(any(MqttConnectOptions.class));
+        })) {
+            gateway.start();
+            gateway.stop();
+            gateway.retryInitialConnection();
+            assertThat(construction.constructed()).hasSize(1);
+            when(configService.current()).thenReturn(runtimeConfig(false, "tcp://old:1883"));
+            gateway.reload(new MqttConfigChangedEvent(1L, "disable"));
+            gateway.retryInitialConnection();
+            assertThat(construction.constructed()).hasSize(1);
+            when(configService.current()).thenReturn(runtimeConfig(true, "tcp://new:1883"));
+            gateway.reload(new MqttConfigChangedEvent(2L, "enable"));
+            gateway.retryInitialConnection();
+            assertThat(construction.constructed()).hasSize(3);
+            assertThat(brokers).containsExactly("tcp://old:1883", "tcp://new:1883", "tcp://new:1883");
+            verify(configService, org.mockito.Mockito.times(3))
+                .recordConnectionStatus(eq("test-client"), eq(false), any(String.class));
+            gateway.stop();
+        }
+    }
+
+    private MqttRuntimeConfig runtimeConfig(boolean enabled, String broker) {
+        return new MqttRuntimeConfig(enabled, broker, "test-client", "", "", "test", "", 1,
+            List.of(), 1, 60, true, false);
     }
 
     @Test
