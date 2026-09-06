@@ -30,3 +30,5 @@ ADR（Architecture Decision Record）记录长期有效、会影响后续实现�
 - [ADR-025：VCT 采用受控 CLI/SSH 厂商适配器执行](ADR-025-vct-cli-ssh-execution.md)
 - [ADR-026：设备样张高度、标准化和运维配置边界](ADR-026-device-panel-sample-height-and-operator-boundary.md)
 - [ADR-027：交换机配置端口与 SNMP 观测接口边界](ADR-027-switch-configured-observed-port-boundary.md)
+
+- [ADR-029：理线架作为无端口机柜占位资产](ADR-029-cable-manager-passive-rack-asset.md)

@@ -40,6 +40,28 @@ class DeviceTemplateActionControllerTest {
     Path tempDir;
 
     @Test
+    void cableManagerRejectsLegacyPortGenerationAndWrites() throws Exception {
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        when(jdbc.queryForList("select device_category from device_models where id = ?", String.class, 7L))
+            .thenReturn(List.of("CABLE_MANAGER"));
+        Rj45PortDetector detector = mock(Rj45PortDetector.class);
+        DeviceTemplateActionController controller = new DeviceTemplateActionController(jdbc, mock(DeviceMapper.class),
+            new DevicePanelTemplateService(), mock(DevicePortProvisioningService.class), new StorageProperties(), detector);
+        assertThrows(ResponseStatusException.class, () -> controller.generatePorts(7L, 24, null));
+        assertThrows(ResponseStatusException.class, () -> controller.replacePorts(7L, Map.of("ports", List.of())));
+        assertThrows(ResponseStatusException.class, () -> controller.importDetectedPorts(7L, Map.of("ports", List.of())));
+        MockMultipartFile image = new MockMultipartFile("file", "cable.png", "image/png",
+            Files.readAllBytes(Path.of("../frontend/public/device-panels/CABLE-1U.png")));
+        assertThrows(ResponseStatusException.class, () -> controller.detectPanelPorts(7L, false, image));
+        org.mockito.Mockito.verifyNoInteractions(detector);
+        verify(jdbc, never()).update(any(String.class), any(Object[].class));
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> samples = (List<Map<String, Object>>) controller.supportedTypes().get("samples");
+        assertEquals(1, samples.stream().filter(sample -> "CABLE_MANAGER".equals(sample.get("deviceType"))).count());
+        assertTrue(samples.stream().anyMatch(sample -> "CABLE_MANAGER".equals(sample.get("deviceType")) && Integer.valueOf(1).equals(sample.get("uHeight"))));
+    }
+
+    @Test
     void uploadPanelImageStretchesTwoUnitModelToStandardRackFrontImage() throws Exception {
         StorageProperties properties = new StorageProperties();
         properties.setLocalPath(tempDir.toString());

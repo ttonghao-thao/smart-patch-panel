@@ -27,6 +27,36 @@ class DevicePlacementServiceTest {
     private final DevicePlacementService service = new DevicePlacementService(null);
 
     @Test
+    void cableManagerUsesModelHeightWithoutNetworkConfigurationAndChecksOverlap() {
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        DevicePlacementService placement = new DevicePlacementService(jdbc);
+        Device device = new Device();
+        device.setDeviceId("CABLE-01");
+        device.setModelId(3L);
+        device.setRackId(9L);
+        device.setStartU(41);
+        device.setUHeight(1);
+        device.setIpAddress("192.0.2.1");
+        when(jdbc.queryForObject(contains("join rooms"), eq(Long.class), eq(9L))).thenReturn(1L);
+        when(jdbc.queryForObject("select capacity_u from racks where id = ?", Integer.class, 9L)).thenReturn(42);
+        when(jdbc.queryForMap(contains("from device_models"), eq(3L)))
+            .thenReturn(Map.of("modelCode", "CABLE-2U", "deviceCategory", "CABLE_MANAGER", "uHeight", 2));
+        when(jdbc.query(anyString(), ArgumentMatchers.<RowMapper<DevicePlacementService.OccupiedRange>>any(),
+            ArgumentMatchers.<Object[]>any())).thenReturn(List.of());
+        placement.validate(device, null);
+        assertEquals("CABLE_MANAGER", device.getDeviceType());
+        assertEquals(2, device.getUHeight());
+        org.junit.jupiter.api.Assertions.assertNull(device.getSnmpVersion());
+        org.junit.jupiter.api.Assertions.assertNull(device.getIpAddress());
+        device.setStartU(42);
+        assertThrows(ResponseStatusException.class, () -> placement.validate(device, null));
+        device.setStartU(41);
+        when(jdbc.query(anyString(), ArgumentMatchers.<RowMapper<DevicePlacementService.OccupiedRange>>any(),
+            ArgumentMatchers.<Object[]>any())).thenReturn(List.of(new DevicePlacementService.OccupiedRange(42, 1)));
+        assertThrows(ResponseStatusException.class, () -> placement.validate(device, null));
+    }
+
+    @Test
     void acceptsPlacementInsideRackWithoutOverlap() {
         assertDoesNotThrow(() -> service.validatePlacement(42, 10, 2, List.of(
             new DevicePlacementService.OccupiedRange(20, 2)

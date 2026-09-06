@@ -50,7 +50,7 @@ function linkText(link: PortLink) {
       <div class="detail-header">
         <div>
           <h3>{{ selectedDevice.deviceId }}</h3>
-          <p>{{ selectedDevice.type }} · U{{ selectedDevice.uStart }} - U{{ selectedDevice.uStart + selectedDevice.uHeight - 1 }}</p>
+          <p>{{ selectedDevice.type === 'cableManager' ? '理线架' : selectedDevice.type }} · U{{ selectedDevice.uStart }} - U{{ selectedDevice.uStart + selectedDevice.uHeight - 1 }}</p>
         </div>
         <slot name="device-actions"></slot>
       </div>
@@ -65,7 +65,8 @@ function linkText(link: PortLink) {
         />
       </div>
 
-      <div v-if="summary" class="detail-summary">
+      <p v-if="selectedDevice.type === 'cableManager'">仅占用机柜U位，无端口。</p>
+      <div v-else-if="summary" class="detail-summary">
         <span><i class="port-dot idle"></i>空闲 {{ summary.idle }}</span>
         <span><i class="port-dot correct"></i>核验通过 {{ summary.normal }}</span>
         <span><i class="port-dot error"></i>错误 {{ summary.error }}</span>
@@ -87,7 +88,7 @@ function linkText(link: PortLink) {
         </el-descriptions>
         <el-descriptions v-else :column="1" border size="small">
           <el-descriptions-item label="型号">{{ selectedDevice.model || '-' }}</el-descriptions-item>
-          <el-descriptions-item label="IP">{{ selectedDevice.ipAddress || '-' }}</el-descriptions-item>
+          <el-descriptions-item v-if="selectedDevice.type !== 'cableManager'" label="IP">{{ selectedDevice.ipAddress || '-' }}</el-descriptions-item>
           <el-descriptions-item label="设备ID">{{ selectedDevice.deviceId }}</el-descriptions-item>
           <el-descriptions-item label="端口数量">{{ selectedDevice.ports.length }}</el-descriptions-item>
         </el-descriptions>

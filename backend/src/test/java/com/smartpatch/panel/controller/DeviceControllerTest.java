@@ -21,6 +21,38 @@ import org.springframework.web.server.ResponseStatusException;
 class DeviceControllerTest {
 
     @Test
+    void createsAndDeletesManualCableManagerWithoutSnmpBinding() {
+        DeviceMapper mapper = mock(DeviceMapper.class);
+        DevicePlacementService placement = mock(DevicePlacementService.class);
+        SwitchSnmpBindingService snmp = mock(SwitchSnmpBindingService.class);
+        DeviceController controller = new DeviceController(mapper, placement, mock(DevicePortProvisioningService.class),
+            mock(DeviceManagementService.class), snmp, mock(JdbcTemplate.class));
+        Device cable = new Device();
+        cable.setId(7L);
+        cable.setDeviceId("CABLE-01");
+        cable.setDeviceType("CABLE_MANAGER");
+        controller.create(cable);
+        org.assertj.core.api.Assertions.assertThat(cable.getSourceType()).isEqualTo("MANUAL");
+        verify(mapper).insert(cable);
+        org.mockito.Mockito.verifyNoInteractions(snmp);
+        when(mapper.selectById(7L)).thenReturn(cable);
+        when(mapper.deleteById(7L)).thenReturn(1);
+        controller.delete(7L);
+        verify(mapper).deleteById(7L);
+    }
+
+    @Test
+    void manualCableManagerWritesRetainAdministratorPermission() throws Exception {
+        for (String method : java.util.List.of("create", "update", "delete", "updateRackPlacement")) {
+            java.lang.reflect.Method handler = java.util.Arrays.stream(DeviceController.class.getDeclaredMethods())
+                .filter(candidate -> candidate.getName().equals(method) && !candidate.isBridge()).findFirst().orElseThrow();
+            org.assertj.core.api.Assertions.assertThat(handler.getAnnotation(
+                org.springframework.security.access.prepost.PreAuthorize.class).value())
+                .isEqualTo("hasAnyRole('SUPER_ADMIN','ADMIN')");
+        }
+    }
+
+    @Test
     void deleteDeviceCleansPortsAndRackLinksBeforeDeletingDevice() {
         DeviceMapper deviceMapper = mock(DeviceMapper.class);
         DevicePlacementService placementService = mock(DevicePlacementService.class);

@@ -15,6 +15,14 @@ import routerSource from '../router/index.ts?raw';
 import apiErrorSource from './apiError.ts?raw';
 
 describe('current system management requirements', () => {
+  it('configures cable manager samples without offering port recognition or port creation', () => {
+    expect(devicePortSource).toContain("value: 'CABLE_MANAGER'");
+    expect(devicePortSource).toContain('v-if="canOperate && !isCableManager" :icon="MagicStick"');
+    expect(devicePortSource).toContain('v-if="canOperate && !isCableManager" :icon="Plus"');
+    expect(devicePortSource).toContain('v-if="!isCableManager" class="port-coordinate-table-card"');
+    expect(devicePortSource).toContain('理线架仅占U位');
+  });
+
   it('merges model and port configuration under the single system model entry', () => {
     const primaryMenu = adminLayoutSource.slice(
       adminLayoutSource.indexOf('const menuGroups'),
@@ -76,7 +84,7 @@ describe('current system management requirements', () => {
 
   it('supports one model workbench with protected port recognition and atomic completion', () => {
     expect(devicePortSource).toContain('<h2>设备型号列表</h2>');
-    expect(devicePortSource).toContain('<h2>端口识别</h2>');
+    expect(devicePortSource).toContain('<h2 v-else>端口识别</h2>');
     expect(devicePortSource).toContain("http.get('/device-model-management/models')");
     expect(devicePortSource).toContain("http.post('/device-model-management/models', createForm)");
     expect(devicePortSource).toContain('/device-model-management/models/${form.id}/configuration');

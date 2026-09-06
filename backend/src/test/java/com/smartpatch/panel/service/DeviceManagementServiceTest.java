@@ -16,6 +16,21 @@ import org.springframework.jdbc.core.JdbcTemplate;
 class DeviceManagementServiceTest {
 
     @Test
+    void cableManagerHasSeparateInventoryAndNoRuntimeOnlineStatus() {
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        when(jdbc.queryForList(anyString(), any(Object[].class))).thenReturn(List.of(Map.of(
+            "id", 8L, "deviceId", "CABLE-01", "deviceType", "CABLE_MANAGER", "profileStatus", "READY", "portCount", 0)));
+        Map<String, Object> overview = new DeviceManagementService(jdbc, mock(DevicePortProvisioningService.class))
+            .overview(null, null, null, null, null);
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> cables = (List<Map<String, Object>>) overview.get("cableManagers");
+        assertThat(cables).hasSize(1);
+        assertThat(cables.get(0)).containsEntry("runtimeStatus", null).containsEntry("locationLabel", "未上架");
+        assertThat((List<?>) overview.get("switches")).isEmpty();
+        assertThat(((Map<?, ?>) overview.get("summary")).get("cableManagers")).isEqualTo(1L);
+    }
+
+    @Test
     void overviewReturnsThePersistedSwitchSnmpCommunityForEditing() {
         JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
         when(jdbcTemplate.queryForList(anyString(), any(Object[].class))).thenReturn(List.of(Map.of(

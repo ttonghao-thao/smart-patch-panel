@@ -53,6 +53,27 @@ const snapshot: RackVisualizationSnapshot = {
 };
 
 describe('rack workbench model', () => {
+  it.each([1, 2])('renders a %iU cable manager with no ports and reserves every occupied unit', (height) => {
+    const device = { id: 30, deviceId: 'CABLE-01', deviceType: 'CABLE_MANAGER', startU: 10, uHeight: height };
+    const cableSnapshot: RackVisualizationSnapshot = {
+      ...snapshot,
+      devices: [device],
+      deviceDetails: [{ device, ports: [], modelPorts: [], model: {
+        panel_image_url: height === 1 ? '/device-panels/CABLE-1U.png' : '/uploads/device-panels/cable-2u-rack-front.png',
+        standard_width: 1000, standard_height: 120 * height
+      } }],
+      plannedLinks: [], portStatuses: [], alerts: []
+    };
+    const rack = toRackWorkbenchModel(cableSnapshot);
+    expect(rack.devices).toHaveLength(1);
+    expect(rack.devices[0].type).toBe('cableManager');
+    expect(rack.devices[0].ports).toEqual([]);
+    expect(rack.devices[0].frontImageUrl).toBe(cableSnapshot.deviceDetails[0].model?.panel_image_url);
+    expect(occupiedUnitNumbers(rack.devices, 42)).toHaveLength(height);
+    expect(isRackRangeAvailable(42, rack.devices, 10 + height - 1, 1)).toBe(false);
+    expect(isRackRangeAvailable(42, rack.devices, 10 + height, 1)).toBe(true);
+  });
+
   it('places devices from bottom-based U coordinates', () => {
     expect(rackDeviceStyle({ uStart: 38, uHeight: 2 }, 42, 30)).toEqual({
       top: 90,
@@ -458,7 +479,7 @@ describe('rack workbench model', () => {
     expect(rackPageSource).toContain('归属配线间');
     expect(rackPageSource).toContain('rack.deviceCount || 0');
     expect(rackPageSource).toContain('v-for="capacity in [22, 37, 42]"');
-    expect(rackPageSource).toContain("['SWITCH', 'ELECTRONIC_PATCH_PANEL', 'DTU']");
+    expect(rackPageSource).toContain("['SWITCH', 'ELECTRONIC_PATCH_PANEL', 'DTU', 'CABLE_MANAGER']");
     expect(rackPageSource).toContain('v-if="canOperate" type="primary" :icon="Plus" @click="openCreateRackDialog"');
     expect(rackPageSource).toContain('rack.errorLinkCount');
     expect(rackPageSource).toContain('rack.pendingLinkCount');

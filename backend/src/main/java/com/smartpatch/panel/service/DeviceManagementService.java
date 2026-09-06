@@ -64,7 +64,7 @@ public class DeviceManagementService {
             left join dtu_panels panel on panel.device_id = d.id
             left join dtu_controllers parent_dtu on parent_dtu.id = panel.dtu_id
             left join devices parent_device on parent_device.id = parent_dtu.device_id
-            where d.device_type in ('SWITCH', 'DTU', 'ELECTRONIC_PATCH_PANEL')
+            where d.device_type in ('SWITCH', 'DTU', 'ELECTRONIC_PATCH_PANEL', 'CABLE_MANAGER')
             """);
         List<Object> args = new ArrayList<>();
         if (hasText(keyword)) {
@@ -108,12 +108,15 @@ public class DeviceManagementService {
         List<Map<String, Object>> records = jdbcTemplate.queryForList(sql.toString(), args.toArray());
         Map<Long, Map<String, Object>> groupsByController = new LinkedHashMap<>();
         List<Map<String, Object>> switches = new ArrayList<>();
+        List<Map<String, Object>> cableManagers = new ArrayList<>();
         List<Map<String, Object>> orphanPanels = new ArrayList<>();
         for (Map<String, Object> record : records) {
             Map<String, Object> asset = asset(record);
             String type = string(record.get("deviceType"));
             if ("SWITCH".equals(type)) {
                 switches.add(asset);
+            } else if ("CABLE_MANAGER".equals(type)) {
+                cableManagers.add(asset);
             } else if ("DTU".equals(type)) {
                 Long controllerId = number(record.get("dtuControllerId"));
                 if (controllerId != null) {
@@ -138,6 +141,7 @@ public class DeviceManagementService {
         result.put("summary", summary(records, groups, switches, orphanPanels));
         result.put("dtuGroups", groups);
         result.put("switches", switches);
+        result.put("cableManagers", cableManagers);
         result.put("orphanPanels", orphanPanels);
         result.put("assets", records.stream().map(this::asset).toList());
         return result;
@@ -338,14 +342,14 @@ public class DeviceManagementService {
         long pending = records.stream().filter(row -> !"READY".equals(row.get("profileStatus"))).count();
         long unplaced = records.stream().filter(row -> row.get("rackId") == null).count();
         long inconsistent = groups.stream().filter(group -> "INCONSISTENT".equals(group.get("panelModelStatus"))).count();
-        return Map.of("dtus", dtuCount, "panels", panelCount, "switches", switches.size(), "pendingProfiles", pending,
+        return Map.of("dtus", dtuCount, "panels", panelCount, "switches", switches.size(), "cableManagers", records.stream().filter(row -> "CABLE_MANAGER".equals(row.get("deviceType"))).count(), "pendingProfiles", pending,
             "unplaced", unplaced, "inconsistentGroups", inconsistent, "orphanPanels", orphanPanels.size());
     }
 
     private Map<String, Object> asset(Map<String, Object> row) {
         Map<String, Object> asset = new LinkedHashMap<>(row);
         String type = string(asset.get("deviceType"));
-        String runtime = "SWITCH".equals(type) ? null : "DTU".equals(type) ? string(asset.get("dtuOnlineStatus"))
+        String runtime = ("SWITCH".equals(type) || "CABLE_MANAGER".equals(type)) ? null : "DTU".equals(type) ? string(asset.get("dtuOnlineStatus"))
             : Boolean.TRUE.equals(asset.get("panelOnline")) ? "ONLINE" : "OFFLINE";
         asset.put("runtimeStatus", runtime);
         asset.put("locationLabel", locationLabel(asset));

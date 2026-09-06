@@ -17,6 +17,17 @@ import org.springframework.jdbc.core.RowMapper;
 class DevicePortProvisioningServiceTest {
 
     @Test
+    void cableManagerNeverCreatesInstancePorts() {
+        org.springframework.jdbc.core.JdbcTemplate jdbc = org.mockito.Mockito.mock(org.springframework.jdbc.core.JdbcTemplate.class);
+        com.smartpatch.panel.model.entity.Device device = new com.smartpatch.panel.model.entity.Device();
+        device.setId(7L);
+        device.setModelId(3L);
+        device.setDeviceType("CABLE_MANAGER");
+        new DevicePortProvisioningService(jdbc).provisionMissingPorts(device);
+        org.mockito.Mockito.verifyNoInteractions(jdbc);
+    }
+
+    @Test
     void createsMissingPhysicalPortsFromSelectedModel() {
         JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
         DevicePortProvisioningService service = new DevicePortProvisioningService(jdbcTemplate);

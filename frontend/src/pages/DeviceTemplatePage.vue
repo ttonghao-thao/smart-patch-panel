@@ -7,7 +7,7 @@ import DevicePortImage from '../components/DevicePortImage.vue';
 import { useAuthStore } from '../stores/auth';
 import { readApiErrorMessage } from '../utils/apiError';
 
-type DeviceType = 'DTU' | 'ELECTRONIC_PATCH_PANEL' | 'SWITCH';
+type DeviceType = 'DTU' | 'ELECTRONIC_PATCH_PANEL' | 'SWITCH' | 'CABLE_MANAGER';
 
 interface DeviceModel {
   id?: number;
@@ -76,7 +76,8 @@ interface TemplatePort {
 const deviceTypes = [
   { label: 'DTU', value: 'DTU', defaultModelCode: 'ws-0', layout: 'DTU_RACK_1U', portCount: 4 },
   { label: '配线架', value: 'ELECTRONIC_PATCH_PANEL', defaultModelCode: 'panel-x', layout: 'ELECTRONIC_PATCH_24', portCount: 24 },
-  { label: '交换机', value: 'SWITCH', defaultModelCode: 'switch-s', layout: 'SWITCH_24_4', portCount: 28 }
+  { label: '交换机', value: 'SWITCH', defaultModelCode: 'switch-s', layout: 'SWITCH_24_4', portCount: 28 },
+  { label: '理线架', value: 'CABLE_MANAGER', defaultModelCode: 'CABLE-1U', layout: 'CABLE_MANAGER', portCount: 0 }
 ] as const;
 
 const RACK_FRONT_WIDTH = 1000;
@@ -125,6 +126,7 @@ const currentRole = computed(() => String(auth.user?.role || '').toUpperCase());
 const canManageModel = computed(() => ['SUPER_ADMIN', 'ADMIN'].includes(currentRole.value));
 const canConfigurePanel = computed(() => ['SUPER_ADMIN', 'ADMIN', 'OPERATOR'].includes(currentRole.value));
 const canOperate = canConfigurePanel;
+const isCableManager = computed(() => form.device_category === 'CABLE_MANAGER');
 const selectedType = computed(() => deviceTypes.find((type) => type.value === form.device_category));
 const uploadDisabled = computed(() => !canConfigurePanel.value || !form.id || uploading.value);
 const editablePanelImageUrl = computed(() => form.originalImageUrl || form.panel_image_url || '');
@@ -169,7 +171,7 @@ function syncForm(model: DeviceModel) {
     panel_image_url: model.panel_image_url || '',
     originalImageUrl: model.originalImageUrl || model.panel_image_url || '',
     rackFrontImageUrl: model.rackFrontImageUrl || model.panel_image_url || '',
-    port_count: Number(model.port_count || 24),
+    port_count: Number(model.port_count ?? 24),
     u_height: Number(model.u_height || 1),
     panel_layout: model.panel_layout || 'AUTO',
     standard_width: Number(model.standard_width || RACK_FRONT_WIDTH),
@@ -228,6 +230,7 @@ function onTypeChange(value: DeviceType) {
   }
   form.port_count = meta.portCount;
   form.panel_layout = meta.layout;
+  if (value === 'CABLE_MANAGER' || selectedModel.value?.device_category === 'CABLE_MANAGER') clearPanelPreview();
   onHeightChange();
 }
 
@@ -296,7 +299,7 @@ async function createModel() {
     createDialogVisible.value = false;
     selectedModelId.value = Number(data.id);
     await loadModels(true);
-    ElMessage.success('型号基础资料已创建，请继续上传样张、识别并保存端口');
+    ElMessage.success(createForm.device_category === 'CABLE_MANAGER' ? '型号基础资料已创建，请选择或上传样张后保存完成' : '型号基础资料已创建，请继续上传样张、识别并保存端口');
   } catch (error) {
     ElMessage.error(resolveOperationError(error, '设备型号创建失败'));
   } finally {
@@ -325,7 +328,7 @@ function validateTemplate() {
     ElMessage.warning('请上传设备样张');
     return false;
   }
-  if (templatePorts.value.length < 1 || templatePorts.value.length > 256) {
+  if (!isCableManager.value && (templatePorts.value.length < 1 || templatePorts.value.length > 256)) {
     ElMessage.warning('请确认1到256个有效端口后再保存');
     return false;
   }
@@ -666,6 +669,7 @@ function addTemplatePort() {
 }
 
 function moveSelectedPort(point: { x: number; y: number }) {
+  if (isCableManager.value) return;
   if (!canOperate.value) {
     return;
   }
@@ -713,7 +717,7 @@ async function savePorts() {
     });
     cancelPortNameEdit();
     await loadModels(true);
-    ElMessage.success('设备型号与端口配置已保存并完成');
+    ElMessage.success(isCableManager.value ? '理线架型号与样张已保存并完成' : '设备型号与端口配置已保存并完成');
   } catch (error) {
     ElMessage.error(resolveOperationError(error, '设备型号与端口配置保存失败'));
   } finally {
@@ -848,7 +852,7 @@ onMounted(async () => {
                 </el-select>
               </el-form-item>
             </el-col>
-            <el-col :span="8">
+            <el-col v-if="!isCableManager" :span="8">
               <el-form-item label="端口数量">
                 <el-input-number v-model="form.port_count" :min="1" :max="256" disabled />
               </el-form-item>
@@ -888,7 +892,7 @@ onMounted(async () => {
 
         <div class="toolbar-actions template-actions">
           <span v-if="selectedType" class="muted-text">
-            当前类型：{{ selectedType.label }}；只有完成端口确认的型号才可分配给设备
+            当前类型：{{ selectedType.label }}；{{ isCableManager ? '理线架仅占U位，保存样张即可完成型号，无需端口识别' : '只有完成端口确认的型号才可分配给设备' }}
           </span>
           <el-button v-if="canManageModel && !form.system_default" type="danger" plain :icon="Delete" :disabled="!form.id" @click="deleteCurrentModel">删除型号</el-button>
         </div>
@@ -899,12 +903,14 @@ onMounted(async () => {
   <section class="page-block">
     <div class="page-toolbar">
       <div>
-        <h2>端口识别</h2>
-        <p>识别设备样张中的端口坐标和名称，可双击图片端口或表格端口名称编辑，确认后统一保存</p>
+        <h2 v-if="isCableManager">理线架样张</h2>
+        <h2 v-else>端口识别</h2>
+        <p v-if="isCableManager">理线架不配置端口，仅按型号高度占用机柜U位；2U型号需上传对应样张。</p>
+        <p v-else>识别设备样张中的端口坐标和名称，可双击图片端口或表格端口名称编辑，确认后统一保存</p>
       </div>
       <div class="toolbar-actions">
-        <el-button v-if="canOperate" :icon="MagicStick" :loading="detecting" :disabled="!form.id || !editablePanelImageUrl" @click="detectCurrentPanelImage">识别端口</el-button>
-        <el-button v-if="canOperate" :icon="Plus" :disabled="!form.id" @click="addTemplatePort">新增端口</el-button>
+        <el-button v-if="canOperate && !isCableManager" :icon="MagicStick" :loading="detecting" :disabled="!form.id || !editablePanelImageUrl" @click="detectCurrentPanelImage">识别端口</el-button>
+        <el-button v-if="canOperate && !isCableManager" :icon="Plus" :disabled="!form.id" @click="addTemplatePort">新增端口</el-button>
         <el-button v-if="canOperate" type="primary" :icon="Select" :loading="portsSaving" :disabled="!form.id || portsSaving" @click="savePorts">保存并完成型号</el-button>
       </div>
     </div>
@@ -923,7 +929,7 @@ onMounted(async () => {
         @port-dblclick="(port) => beginPortNameEdit(port as TemplatePort)"
         @image-click="moveSelectedPort"
       />
-      <div class="port-coordinate-table-card">
+      <div v-if="!isCableManager" class="port-coordinate-table-card">
         <div class="port-coordinate-table-scroll">
           <el-table
             class="port-coordinate-table"
@@ -1015,7 +1021,7 @@ onMounted(async () => {
       <el-form-item label="设备型号" required>
         <el-input v-model="createForm.model_code" maxlength="128" placeholder="请输入型号编码" />
       </el-form-item>
-      <el-form-item label="端口数量预设" required>
+      <el-form-item v-if="createForm.device_category !== 'CABLE_MANAGER'" label="端口数量预设" required>
         <div>
           <el-input-number v-model="createForm.port_count" :min="1" :max="256" />
           <div class="field-tip">仅用于创建待配置草稿，不限制识别数量；最终数量以“保存并完成型号”时确认的端口列表为准。</div>

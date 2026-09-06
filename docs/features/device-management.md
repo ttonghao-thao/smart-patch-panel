@@ -2,23 +2,24 @@
 
 ## 范围与入口
 
-入口为【资源台账 > 设备管理】。页面管理交换机、DTU 和电子配线架三类统一设备资产，分别从“设备关系”和“机柜位置”查看。
+入口为【资源台账 > 设备管理】。页面管理交换机、DTU、电子配线架和理线架四类统一设备资产，分别从“设备关系”和“机柜位置”查看。
 
 交换机必须配置 SNMP 版本和团体字；团体字保存在 `devices.snmp_community`，设备管理读模型返回该值，保存并刷新后编辑弹窗必须完整回显，供后续 SNMP 绑定和采集使用。
 
 ## 用户与权限
 
-所有已登录用户可查询。`SUPER_ADMIN`、`ADMIN` 可新增、编辑、删除手工交换机，维护 MQTT 设备资料，及执行 DTU 配线架型号批量更新；前端隐藏写操作，后端 `@PreAuthorize` 再次校验。
+所有已登录用户可查询。`SUPER_ADMIN`、`ADMIN` 可新增、编辑、删除手工交换机和理线架，维护 MQTT 设备资料，及执行 DTU 配线架型号批量更新；前端隐藏写操作，后端 `@PreAuthorize` 再次校验。
 
 ## 业务对象和字段
 
-- `devices`：三类设备共同的设备ID、型号、可选 IP、机柜与起始 U 位资产资料。
+- `devices`：四类设备共同的设备ID、型号、机柜与起始 U 位资产资料；可选 IP 仅用于DTU、配线架和交换机。
 - `dtu_controllers`：DTU 的 MQTT 身份、在线状态及 `default_panel_model_id` 配线架型号策略。
 - `dtu_panels`：DTU 与配线架归属、RS485 `address`、物理 `position`、活动与在线状态。
 - `device_models`：型号、品牌、端口数量和 U 高度主数据。
 
 ## 当前规则
 
+- 理线架（`CABLE_MANAGER`）由管理员手工新增、编辑、删除，设备关系视图提供独立“理线架”标签页和数量摘要，机柜位置视图计入占位。型号支持1U/2U，端口数为0，无IP/SNMP/控制DTU和在线状态；型号高度为占位唯一来源。
 - 交换机由运维人员手工新增、可删除，必须填写 SNMP 版本和团体字。
 - DTU、配线架仅由 MQTT REGISTER、状态或跳线状态同步建档；`device_id`、类型和 `customer_id` 只读，删除被拒绝。
 - 默认关系视图按租户和 DTU 分组，子配线架按 MQTT `position` 排序并显示 Modbus `address`、在线状态和安装位置。无 DTU 归属的配线架显式显示为异常，不能静默丢弃。
@@ -39,7 +40,7 @@
 
 - `GET /api/devices/management-overview`：关系和机柜视图的专用读模型。
 - `PUT /api/devices/dtu-groups/{dtuDeviceId}/panel-model`：设置组级策略并批量更新活动配线架。
-- `POST/PUT/DELETE /api/devices`：交换机创建/删除和单资产资料更新；MQTT 身份不允许改写。
+- `POST/PUT/DELETE /api/devices`：交换机/理线架创建、删除和单资产资料更新；MQTT 身份不允许改写。
 - 前端：`frontend/src/pages/DeviceManagePage.vue`。
 - 后端：`DeviceController`、`DeviceManagementService`、`MqttMessageProcessor`。
 
@@ -56,3 +57,5 @@
 - [DTU 配线架统一型号策略与双视图设备管理](../changes/2026-08-10-device-management-dtu-panel-topology.md)
 - [ADR-010](../decisions/ADR-010-mqtt-managed-device-assets.md)
 - [ADR-012](../decisions/ADR-012-dtu-panel-model-policy-and-device-views.md)
+
+- [理线架设备类型与机柜占位](../changes/2026-09-06-cable-manager-device-type.md)

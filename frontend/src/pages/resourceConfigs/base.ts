@@ -21,13 +21,14 @@ export const baseResourceConfigs: ResourceConfigMap = {
   systemDevices: {
       title: '设备型号管理',
       apiPath: '/phase2/device-models',
-      description: '维护交换机、配线架及 DTU 的型号、类型、端口数量、样张和 U 高度；设备实例统一使用设备ID',
+      description: '维护交换机、配线架、DTU 及理线架 的型号、类型、端口数量、样张和 U 高度；设备实例统一使用设备ID',
       columns: [
         { prop: 'model_code', label: '设备型号' },
         { prop: 'device_category', label: '设备类型', options: [
           { label: '交换机', value: 'SWITCH' },
           { label: '配线架', value: 'ELECTRONIC_PATCH_PANEL' },
-          { label: 'DTU设备', value: 'DTU' }
+          { label: 'DTU设备', value: 'DTU' },
+          { label: '理线架', value: 'CABLE_MANAGER' }
         ] },
         { prop: 'brand_id', label: '设备品牌', lookupApiPath: '/system/device-brands', lookupLabelFields: ['code', 'name'] },
         { prop: 'port_count', label: '端口数量' },
@@ -38,7 +39,8 @@ export const baseResourceConfigs: ResourceConfigMap = {
         { prop: 'device_category', label: '设备类型', type: 'select', required: true, options: [
           { label: '交换机', value: 'SWITCH' },
           { label: '配线架', value: 'ELECTRONIC_PATCH_PANEL' },
-          { label: 'DTU设备', value: 'DTU' }
+          { label: 'DTU设备', value: 'DTU' },
+          { label: '理线架', value: 'CABLE_MANAGER' }
         ] },
         {
           prop: 'brand_id',

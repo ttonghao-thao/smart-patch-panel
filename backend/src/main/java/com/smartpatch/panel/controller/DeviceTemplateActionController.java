@@ -105,11 +105,13 @@ public class DeviceTemplateActionController {
     public Map<String, Object> supportedTypes() {
         return Map.of(
             "types", java.util.List.of(
+                Map.of("label", "理线架", "value", "CABLE_MANAGER", "defaultModelCode", "CABLE-1U", "defaultImage", "/device-panels/CABLE-1U.png"),
                 Map.of("label", "DTU", "value", "DTU", "defaultModelCode", "ws-0", "defaultImage", "/device-panels/DTU-1U.png"),
                 Map.of("label", "配线架", "value", "ELECTRONIC_PATCH_PANEL", "defaultModelCode", "panel-x", "defaultImage", "/device-panels/PANEL-1U-24.png"),
                 Map.of("label", "交换机", "value", "SWITCH", "defaultModelCode", "switch-s", "defaultImage", "/device-panels/SWITCH-1U-24.png")
             ),
             "samples", java.util.List.of(
+                Map.of("label", "理线架 1U", "deviceType", "CABLE_MANAGER", "uHeight", 1, "imageUrl", "/device-panels/CABLE-1U.png", "width", 1000, "height", 120),
                 Map.of("label", "DTU 1U", "deviceType", "DTU", "uHeight", 1, "imageUrl", "/device-panels/DTU-1U.png", "width", 1000, "height", 120),
                 Map.of("label", "配线架 1U 24口", "deviceType", "ELECTRONIC_PATCH_PANEL", "uHeight", 1, "imageUrl", "/device-panels/PANEL-1U-24.png", "width", 1000, "height", 120),
                 Map.of("label", "交换机 1U 24口", "deviceType", "SWITCH", "uHeight", 1, "imageUrl", "/device-panels/SWITCH-1U-24.png", "width", 1000, "height", 120),
@@ -132,6 +134,7 @@ public class DeviceTemplateActionController {
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     @Transactional
     public Map<String, Object> createTemplate(@RequestBody Map<String, Object> payload) {
+        assertLegacyTemplateSupported(payload);
         Map<String, Object> values = validateTemplatePayload(payload, false);
         try {
             Long id = jdbcTemplate.queryForObject(
@@ -166,6 +169,8 @@ public class DeviceTemplateActionController {
     @Transactional
     public Map<String, Object> updateTemplate(@PathVariable Long id, @RequestBody Map<String, Object> payload) {
         Map<String, Object> existing = jdbcTemplate.queryForMap("select * from device_models where id = ?", id);
+        assertLegacyTemplateSupported(existing);
+        assertLegacyTemplateSupported(payload);
         Map<String, Object> merged = new LinkedHashMap<>(existing);
         merged.putAll(payload);
         Map<String, Object> values = validateTemplatePayload(merged, Boolean.TRUE.equals(existing.get("system_default")));
@@ -422,6 +427,7 @@ public class DeviceTemplateActionController {
     }
 
     private Map<String, Object> detectPanelPorts(Long id, boolean save, BufferedImage source) {
+        assertPortConfigurationSupported(id);
         List<Rj45PortDetector.DetectedPort> detections = rj45PortDetector.detect(source);
         validateDetections(detections, source.getWidth(), source.getHeight());
         if (save) {
@@ -443,6 +449,7 @@ public class DeviceTemplateActionController {
         @RequestParam(defaultValue = "24") int count,
         @RequestParam(required = false) String layout
     ) {
+        assertPortConfigurationSupported(id);
         Map<String, Object> model = jdbcTemplate.queryForMap("select * from device_models where id = ?", id);
         String resolvedLayout = devicePanelTemplateService.resolveLayout(
             layout,
@@ -499,6 +506,11 @@ public class DeviceTemplateActionController {
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     @Transactional
     public Map<String, Object> applyToDevice(@PathVariable Long modelId, @PathVariable Long deviceId) {
+        assertPortConfigurationSupported(modelId);
+        com.smartpatch.panel.model.entity.Device targetDevice = deviceMapper.selectById(deviceId);
+        if (targetDevice != null && "CABLE_MANAGER".equals(targetDevice.getDeviceType())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请在设备管理中维护理线架型号");
+        }
         jdbcTemplate.update(
             """
                 update devices
@@ -519,6 +531,7 @@ public class DeviceTemplateActionController {
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     @Transactional
     public Map<String, Object> replacePorts(@PathVariable Long id, @RequestBody Map<String, Object> payload) {
+        assertPortConfigurationSupported(id);
         @SuppressWarnings("unchecked")
         var ports = (java.util.List<Map<String, Object>>) payload.getOrDefault("ports", java.util.List.of());
         List<Long> existingPortIds = jdbcTemplate.queryForList(
@@ -605,6 +618,7 @@ public class DeviceTemplateActionController {
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     @Transactional
     public Map<String, Object> importDetectedPorts(@PathVariable Long id, @RequestBody Map<String, Object> payload) {
+        assertPortConfigurationSupported(id);
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> detections = (List<Map<String, Object>>) payload.getOrDefault("ports", List.of());
         if (detections.isEmpty()) {
@@ -987,6 +1001,20 @@ public class DeviceTemplateActionController {
 
     private double percent(double value, double denominator) {
         return Math.round(value * 10000.0 / denominator) / 100.0;
+    }
+
+    private void assertLegacyTemplateSupported(Map<String, Object> values) {
+        if ("CABLE_MANAGER".equalsIgnoreCase(String.valueOf(values.get("device_category")).trim())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请通过设备型号管理完成理线架样张配置");
+        }
+    }
+
+    private void assertPortConfigurationSupported(Long modelId) {
+        List<String> categories = jdbcTemplate.queryForList(
+            "select device_category from device_models where id = ?", String.class, modelId);
+        if (categories.contains("CABLE_MANAGER")) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "理线架不支持端口识别或端口配置");
+        }
     }
 
     private String normalizeType(String value) {

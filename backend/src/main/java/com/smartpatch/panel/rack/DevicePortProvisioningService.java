@@ -34,7 +34,7 @@ public class DevicePortProvisioningService {
 
     @Transactional
     public void provisionMissingPorts(Device device) {
-        if (device.getId() == null || device.getModelId() == null) {
+        if ("CABLE_MANAGER".equals(device.getDeviceType()) || device.getId() == null || device.getModelId() == null) {
             return;
         }
         jdbcTemplate.update(

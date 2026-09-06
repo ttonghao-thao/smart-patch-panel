@@ -23,7 +23,7 @@ import org.springframework.web.server.ResponseStatusException;
 @RequiredArgsConstructor
 public class DeviceModelManagementService {
 
-    private static final Set<String> SUPPORTED_DEVICE_TYPES = Set.of("SWITCH", "ELECTRONIC_PATCH_PANEL", "DTU");
+    private static final Set<String> SUPPORTED_DEVICE_TYPES = Set.of("SWITCH", "ELECTRONIC_PATCH_PANEL", "DTU", "CABLE_MANAGER");
     private static final int MAX_PORT_COUNT = 256;
     private static final int RACK_FRONT_WIDTH = 1000;
     private static final int RACK_UNIT_PIXEL_HEIGHT = 120;
@@ -125,7 +125,9 @@ public class DeviceModelManagementService {
             set model = ?, u_height = ?, updated_at = now()
             where model_id = ?
             """, values.modelCode(), values.uHeight(), id);
-        devicePortProvisioningService.provisionPortsForModel(id);
+        if (!"CABLE_MANAGER".equals(values.deviceCategory())) {
+            devicePortProvisioningService.provisionPortsForModel(id);
+        }
         return requireModel(id);
     }
 
@@ -185,12 +187,13 @@ public class DeviceModelManagementService {
         String modelCode = requiredText(payload.get("model_code"), "设备型号不能为空", 128).toUpperCase(Locale.ROOT);
         String deviceCategory = requiredText(payload.get("device_category"), "设备类型不能为空", 64).toUpperCase(Locale.ROOT);
         if (!SUPPORTED_DEVICE_TYPES.contains(deviceCategory)) {
-            throw badRequest("设备类型只能是交换机、配线架或DTU设备");
+            throw badRequest("设备类型只能是交换机、配线架、DTU或理线架");
         }
-        int portCount = confirmedPortCount == null
+        boolean cableManager = "CABLE_MANAGER".equals(deviceCategory);
+        int portCount = cableManager ? 0 : confirmedPortCount == null
             ? requiredInt(payload.get("port_count"), "端口数量不能为空")
             : confirmedPortCount;
-        if (portCount < 1 || portCount > MAX_PORT_COUNT) {
+        if (!cableManager && (portCount < 1 || portCount > MAX_PORT_COUNT)) {
             throw badRequest("端口数量必须在1到256之间");
         }
         int uHeight = requiredInt(payload.get("u_height"), "设备高度不能为空");
@@ -201,7 +204,7 @@ public class DeviceModelManagementService {
         if (requireImage && !StringUtils.hasText(panelImageUrl)) {
             throw badRequest("请先上传设备正面样张");
         }
-        String panelLayout = text(payload.get("panel_layout"));
+        String panelLayout = cableManager ? "CABLE_MANAGER" : text(payload.get("panel_layout"));
         if (!StringUtils.hasText(panelLayout)) {
             panelLayout = defaultLayout(deviceCategory);
         }
@@ -235,6 +238,7 @@ public class DeviceModelManagementService {
             return;
         }
         boolean compatibleDefault = switch (values.deviceCategory()) {
+            case "CABLE_MANAGER" -> values.uHeight() == 1 && imageUrl.equals("/device-panels/CABLE-1U.png");
             case "DTU" -> values.uHeight() == 1 && imageUrl.equals("/device-panels/DTU-1U.png");
             case "ELECTRONIC_PATCH_PANEL" -> values.uHeight() == 1 && imageUrl.equals("/device-panels/PANEL-1U-24.png");
             case "SWITCH" -> (values.uHeight() == 1 && imageUrl.equals("/device-panels/SWITCH-1U-24.png"))
@@ -267,6 +271,12 @@ public class DeviceModelManagementService {
     @SuppressWarnings("unchecked")
     private List<PortValues> portValues(Map<String, Object> payload) {
         Object rawPorts = payload.get("ports");
+        if ("CABLE_MANAGER".equalsIgnoreCase(text(payload.get("device_category")))) {
+            if (!(rawPorts instanceof List<?> list) || !list.isEmpty()) {
+                throw badRequest("理线架不允许配置端口，请提交空端口列表");
+            }
+            return List.of();
+        }
         if (!(rawPorts instanceof List<?> list)) {
             throw badRequest("端口识别结果不能为空");
         }

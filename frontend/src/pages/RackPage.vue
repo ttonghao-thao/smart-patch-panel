@@ -158,7 +158,8 @@ const selectedAvailableDevice = computed(() => availableDevices.value.find((devi
 const deviceTypeOptions = computed(() => [
   { label: '交换机', value: 'SWITCH' },
   { label: '配线架', value: 'ELECTRONIC_PATCH_PANEL' },
-  { label: 'DTU设备', value: 'DTU' }
+  { label: 'DTU设备', value: 'DTU' },
+  { label: '理线架', value: 'CABLE_MANAGER' }
 ].filter((option) => deviceModels.value.some((model) => String(model.device_category || '').toUpperCase() === option.value)));
 const availableDeviceTypeOptions = computed(() => deviceTypeOptions.value.filter((option) =>
   availableDevices.value.some((device) => String(device.device_type || '').toUpperCase() === option.value)
@@ -177,7 +178,7 @@ const filteredAvailableDevices = computed(() => switchForm.value.deviceType && s
   : []);
 const isSwitchDevice = computed(() => switchForm.value.deviceType === 'SWITCH');
 const isPatchPanelDevice = computed(() => switchForm.value.deviceType === 'ELECTRONIC_PATCH_PANEL');
-const hasDeviceIp = computed(() => Boolean(switchForm.value.deviceType && switchForm.value.deviceType !== 'ELECTRONIC_PATCH_PANEL'));
+const hasDeviceIp = computed(() => Boolean(switchForm.value.deviceType && !['ELECTRONIC_PATCH_PANEL', 'CABLE_MANAGER'].includes(switchForm.value.deviceType)));
 const selectedTemplateUHeight = computed(() => Math.max(1, Number(selectedDeviceModel.value?.u_height || switchForm.value.uHeight || 1)));
 const maxStartU = computed(() => Math.max(1, Number(selectedRack.value?.capacityU || 42) - selectedTemplateUHeight.value + 1));
 const installUOptions = computed(() => Array.from({ length: maxStartU.value }, (_, index) => index + 1));
@@ -264,7 +265,7 @@ async function loadVisualization() {
 
 async function loadDeviceModels() {
   const data = await listResource<any>('/phase2/device-models', 1, 200);
-  deviceModels.value = data.records.filter((model) => ['SWITCH', 'ELECTRONIC_PATCH_PANEL', 'DTU'].includes(String(model.device_category || '').toUpperCase()));
+  deviceModels.value = data.records.filter((model) => ['SWITCH', 'ELECTRONIC_PATCH_PANEL', 'DTU', 'CABLE_MANAGER'].includes(String(model.device_category || '').toUpperCase()));
 }
 
 async function loadAvailableDevices() {

@@ -170,6 +170,7 @@ export function mapPortStatus(state?: PortLinkState | string): PortStatus {
 
 export function mapDeviceType(type?: string): RackDeviceType {
   const text = (type || '').toUpperCase();
+  if (text === 'CABLE_MANAGER') return 'cableManager';
   if (text.includes('PATCH') || text.includes('PANEL') || text.includes('配线')) {
     return 'patchPanel';
   }

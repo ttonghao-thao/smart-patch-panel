@@ -50,17 +50,19 @@ public class DeviceController extends BaseCrudController<Device> {
     @Transactional
     @CacheEvict(value = "dashboard", allEntries = true)
     public Device create(@Valid @RequestBody Device entity) {
-        entity.setDeviceType("SWITCH");
+        if (entity.getDeviceType() == null) entity.setDeviceType("SWITCH");
         entity.setSourceType("MANUAL");
         entity.setCustomerId(null);
         entity.setProfileStatus("READY");
         devicePlacementService.validate(entity, null);
-        if (!"SWITCH".equals(entity.getDeviceType())) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "设备管理只能手动新增交换机型号");
+        if (!java.util.Set.of("SWITCH", "CABLE_MANAGER").contains(entity.getDeviceType())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "设备管理只能手动新增交换机或理线架");
         }
         Device created = super.create(entity);
         devicePortProvisioningService.provisionMissingPorts(created);
-        switchSnmpBindingService.syncDevice(created.getId());
+        if ("SWITCH".equals(created.getDeviceType())) {
+            switchSnmpBindingService.syncDevice(created.getId());
+        }
         return created;
     }
 
@@ -74,7 +76,7 @@ public class DeviceController extends BaseCrudController<Device> {
         if (existing == null) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Resource not found");
         }
-        String requiredDeviceType = "MQTT".equals(existing.getSourceType()) ? existing.getDeviceType() : "SWITCH";
+        String requiredDeviceType = existing.getDeviceType();
         if ("MQTT".equals(existing.getSourceType())) {
             entity.setDeviceId(existing.getDeviceId());
             entity.setDeviceType(existing.getDeviceType());
@@ -92,7 +94,7 @@ public class DeviceController extends BaseCrudController<Device> {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "配线架上架时必须选择控制 DTU");
             }
         } else {
-            entity.setDeviceType("SWITCH");
+            entity.setDeviceType(existing.getDeviceType());
             entity.setSourceType("MANUAL");
             entity.setCustomerId(null);
         }
@@ -170,7 +172,7 @@ public class DeviceController extends BaseCrudController<Device> {
         if (existing == null) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Resource not found");
         }
-        if (!"MANUAL".equals(existing.getSourceType()) || !"SWITCH".equals(existing.getDeviceType())) {
+        if (!"MANUAL".equals(existing.getSourceType()) || !java.util.Set.of("SWITCH", "CABLE_MANAGER").contains(existing.getDeviceType())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "MQTT 同步的 DTU 和配线架不允许删除");
         }
         cleanDeviceResources(id);
