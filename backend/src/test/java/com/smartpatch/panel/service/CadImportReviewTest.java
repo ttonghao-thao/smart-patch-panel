@@ -95,4 +95,12 @@ class CadImportReviewTest {
         assertThrows(ResponseStatusException.class, () -> service.markParsing(1L));
         verify(jdbc, never()).update(startsWith("delete"), any(Object[].class));
     }
+
+    @Test void parseFailureKeepsLastReachedProgress() {
+        service.markFailed(1L, "attempt", "converter failed");
+        verify(jdbc).update(
+            "update cad_import_jobs set status = 'FAILED', error_message = ?, updated_at = now() where id = ? and status = 'PARSING' and parse_token = ?",
+            "converter failed", 1L, "attempt"
+        );
+    }
 }

@@ -46,6 +46,7 @@ const selectedBuildingId = ref<number>();
 const uploadFiles = ref<UploadFiles>([]);
 const uploading = ref(false);
 const loading = ref(false);
+const retrying = ref(false);
 const saving = ref(false);
 const publishing = ref(false);
 const detail = ref<CadJob>();
@@ -200,6 +201,23 @@ async function openJob(id: number, quiet = false) {
   }
 }
 
+async function toggleJob(row: CadJob) {
+  if (detail.value?.id !== row.id) {
+    await openJob(row.id);
+    return;
+  }
+  if (dirty.value) {
+    try { await ElMessageBox.confirm('当前复核修改尚未保存，是否放弃修改并收起任务？', '未保存修改', { type: 'warning' }); }
+    catch { return; }
+  }
+  if (pollTimer) window.clearTimeout(pollTimer);
+  pollTimer = undefined;
+  detail.value = undefined;
+  activeFloorId.value = undefined;
+  selectedSheetId.value = undefined;
+  selectedCandidateKey.value = '';
+}
+
 function schedulePolling(job: CadJob) {
   if (pollTimer) window.clearTimeout(pollTimer);
   if (['UPLOADING', 'UPLOADED', 'PARSING', 'PUBLISHING'].includes(job.status)) {
@@ -329,9 +347,24 @@ async function publish() {
 
 async function retryParse() {
   if (!detail.value) return;
-  await http.post(`/cad/imports/${detail.value.id}/parse`);
-  ElMessage.success('已重新提交解析');
-  await openJob(detail.value.id);
+  retrying.value = true;
+  try {
+    const { data } = await http.post<CadJob>(`/cad/imports/${detail.value.id}/parse`);
+    detail.value = data;
+    savedPayload.value = JSON.stringify(buildReviewPayload());
+    schedulePolling(data);
+    if (data.status === 'FAILED') {
+      ElMessage.error(data.errorMessage || '重新解析已启动，但转换器立即返回失败');
+    } else {
+      ElMessage.success('已重新提交解析，页面将自动刷新进度');
+    }
+    try { await loadJobs(); }
+    catch (error) { ElMessage.warning(readApiErrorMessage(error, '解析已提交，但任务列表刷新失败')); }
+  } catch (error) {
+    ElMessage.error(readApiErrorMessage(error, '重新解析失败'));
+  } finally {
+    retrying.value = false;
+  }
 }
 
 onMounted(async () => {
@@ -384,7 +417,7 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
         <el-table-column label="大小" width="110"><template #default="{ row }">{{ formatSize(row.fileSize) }}</template></el-table-column>
         <el-table-column label="状态" width="110"><template #default="{ row }"><el-tag :type="statusType(row.status)">{{ statusLabels[row.status] || row.status }}</el-tag></template></el-table-column>
         <el-table-column label="进度" width="160"><template #default="{ row }"><el-progress :percentage="row.progress" /></template></el-table-column>
-        <el-table-column label="操作" width="100" fixed="right"><template #default="{ row }"><el-button link type="primary" @click="openJob(row.id)">查看</el-button></template></el-table-column>
+        <el-table-column label="操作" width="100" fixed="right"><template #default="{ row }"><el-button link type="primary" @click="toggleJob(row)">{{ detail?.id === row.id ? '收起' : '查看' }}</el-button></template></el-table-column>
       </el-table>
     </el-card>
 
@@ -397,7 +430,7 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
             <span>{{ detail.buildingName }} / {{ detail.originalFileName }}</span>
           </div>
           <div class="detail-actions">
-            <el-button v-if="detail.status === 'FAILED' && canOperate" @click="retryParse">重新解析</el-button>
+            <el-button v-if="detail.status === 'FAILED' && canOperate" :loading="retrying" @click="retryParse">重新解析</el-button>
             <el-button v-if="['NEEDS_REVIEW', 'READY_TO_PUBLISH'].includes(detail.status) && canOperate" :loading="saving" @click="saveReview">保存复核</el-button>
             <el-tag v-if="dirty" type="warning">有未保存修改</el-tag>
             <el-button v-if="detail.status === 'READY_TO_PUBLISH' && canOperate" type="primary" :disabled="dirty" :loading="publishing" @click="publish">发布到楼栋</el-button>

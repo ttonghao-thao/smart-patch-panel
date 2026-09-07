@@ -35,6 +35,10 @@ describe('building management workbench', () => {
     expect(cadImportSource).toContain('取源图点');
     expect(cadImportSource).toContain('取主图点');
     expect(cadImportSource).toContain('sourceSheetId.value = undefined');
+    expect(cadImportSource).toContain("{{ detail?.id === row.id ? '收起' : '查看' }}");
+    expect(cadImportSource).toContain(':loading="retrying"');
+    expect(cadImportSource).toContain("ElMessage.error(readApiErrorMessage(error, '重新解析失败'))");
+    expect(cadImportSource).toContain('await loadJobs()');
     expect(buildingWorkbenchSource).toContain("'image/svg+xml'");
     expect(buildingWorkbenchSource).toContain('changePlanZoom(0.25)');
   });

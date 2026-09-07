@@ -12,9 +12,13 @@ import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.HttpEntity;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
+import org.springframework.web.client.HttpStatusCodeException;
 import org.springframework.web.client.RestOperations;
 
 @Slf4j
@@ -48,9 +52,13 @@ public class CadImportWorker {
             "sourcePath", source.toString(),
             "outputDir", source.getParent().resolve(token).toString(), "regions", regions
         );
+        byte[] requestBody = objectMapper.writeValueAsBytes(payload);
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.APPLICATION_JSON);
+        headers.setContentLength(requestBody.length);
         ResponseEntity<Map> response = cadConverterRestOperations.postForEntity(
             properties.getConverterUrl().replaceAll("/$", "") + "/convert/building-dxf",
-            payload,
+            new HttpEntity<>(requestBody, headers),
             Map.class
         );
         if (!response.getStatusCode().is2xxSuccessful() || response.getBody() == null) {
@@ -124,10 +132,31 @@ public class CadImportWorker {
 
     private String rootMessage(Throwable throwable) {
         Throwable current = throwable;
-        while (current.getCause() != null) {
+        while (current != null) {
+            if (current instanceof HttpStatusCodeException statusError) {
+                String converterMessage = converterMessage(statusError.getResponseBodyAsString());
+                if (converterMessage != null) {
+                    return "CAD 转换服务拒绝请求：" + converterMessage;
+                }
+            }
+            if (current.getCause() == null) {
+                break;
+            }
             current = current.getCause();
         }
         String message = current.getMessage();
         return message == null || message.isBlank() ? current.getClass().getSimpleName() : message;
+    }
+
+    private String converterMessage(String responseBody) {
+        if (responseBody == null || responseBody.isBlank()) {
+            return null;
+        }
+        try {
+            String message = objectMapper.readTree(responseBody).path("message").asText();
+            return message.isBlank() ? null : message;
+        } catch (Exception ignored) {
+            return null;
+        }
     }
 }

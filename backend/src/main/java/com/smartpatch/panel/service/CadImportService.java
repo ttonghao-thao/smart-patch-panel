@@ -526,7 +526,7 @@ public class CadImportService {
     @Transactional
     public void markFailed(Long id, String token, String message) {
         jdbcTemplate.update(
-            "update cad_import_jobs set status = 'FAILED', progress = 0, error_message = ?, updated_at = now() where id = ? and status = 'PARSING' and parse_token = ?",
+            "update cad_import_jobs set status = 'FAILED', error_message = ?, updated_at = now() where id = ? and status = 'PARSING' and parse_token = ?",
             abbreviate(message, 2000), id, token
         );
     }
