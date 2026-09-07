@@ -4,9 +4,26 @@ import OlMap from 'ol/Map';
 import Projection from 'ol/proj/Projection';
 import Static from 'ol/source/ImageStatic';
 import View from 'ol/View';
+import Feature from 'ol/Feature';
+import Point from 'ol/geom/Point';
+import VectorLayer from 'ol/layer/Vector';
+import VectorSource from 'ol/source/Vector';
+import { Circle as CircleStyle, Fill, Stroke, Style, Text } from 'ol/style';
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 
-const props = defineProps<{ url?: string }>();
+const props = defineProps<{ url?: string; markers?: { key: string; x: number; y: number; label: string; confirmed: boolean }[]; selectedKey?: string }>();
+const emit = defineEmits<{ select: [key: string]; pick: [x: number, y: number] }>();
+let generation = 0;
+const vectors = new VectorSource();
+function drawMarkers() {
+  vectors.clear();
+  for (const marker of props.markers || []) {
+    const feature = new Feature(new Point([marker.x / 100 * extent[2]!, (100 - marker.y) / 100 * extent[3]!]));
+    feature.setId(marker.key);
+    feature.setStyle(new Style({ image: new CircleStyle({ radius: marker.key === props.selectedKey ? 9 : 5, fill: new Fill({ color: marker.confirmed ? '#16804a' : '#df6b16' }), stroke: new Stroke({ color: '#fff', width: 2 }) }), text: marker.key === props.selectedKey ? new Text({ text: marker.label, offsetY: -18, fill: new Fill({ color: '#111' }), stroke: new Stroke({ color: '#fff', width: 3 }) }) : undefined }));
+    vectors.addFeature(feature);
+  }
+}
 const target = ref<HTMLElement>();
 let map: OlMap | undefined;
 let source: Static | undefined;
@@ -23,16 +40,29 @@ async function imageExtent(url: string) {
 
 async function buildMap() {
   if (!target.value || !props.url) return;
-  extent = await imageExtent(props.url);
-  if (!target.value) return;
+  const revision = ++generation;
+  const url = props.url;
+  const dimensions = await imageExtent(url);
+  if (!target.value || revision !== generation) return;
+  extent = dimensions;
   const projection = new Projection({ code: `CAD_STATIC_${Date.now()}`, units: 'pixels', extent });
-  source = new Static({ url: props.url, projection, imageExtent: extent });
+  source = new Static({ url, projection, imageExtent: extent });
   map = new OlMap({
     target: target.value,
-    layers: [new ImageLayer({ source })],
+    layers: [new ImageLayer({ source }), new VectorLayer({ source: vectors })],
     view: new View({ projection, center: [(extent[2] || 100) / 2, (extent[3] || 100) / 2], zoom: 2, minZoom: 1, maxZoom: 8 })
   });
   map.getView().fit(extent, { padding: [20, 20, 20, 20] });
+  map.on('singleclick', (event) => {
+    const feature = map?.forEachFeatureAtPixel(event.pixel, (item) => item);
+    if (feature) emit('select', String(feature.getId()));
+    else {
+      const x = event.coordinate[0]! / extent[2]! * 100;
+      const y = 100 - event.coordinate[1]! / extent[3]! * 100;
+      if (x >= 0 && x <= 100 && y >= 0 && y <= 100) emit('pick', x, y);
+    }
+  });
+  drawMarkers();
 }
 
 function reset() {
@@ -46,15 +76,21 @@ function zoom(delta: number) {
 }
 
 watch(() => props.url, async (url) => {
-  if (!url) return;
+  generation++;
   map?.setTarget(undefined);
   map = undefined;
+  if (!url) return;
   await nextTick();
   buildMap();
 });
 
 onMounted(() => void buildMap());
-onBeforeUnmount(() => map?.setTarget(undefined));
+watch(() => [props.markers, props.selectedKey], drawMarkers, { deep: true });
+watch(() => props.selectedKey, (key) => {
+  const marker = props.markers?.find((item) => item.key === key);
+  if (marker) map?.getView().animate({ center: [marker.x / 100 * extent[2]!, (100 - marker.y) / 100 * extent[3]!], duration: 180 });
+});
+onBeforeUnmount(() => { generation++; map?.setTarget(undefined); });
 </script>
 
 <template>

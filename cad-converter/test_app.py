@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from app import analyze, chinese_number, clean_text, floor_info
+from app import analyze, chinese_number, clean_text, floor_info, TITLE_RE, primitive, Transform, Entity, expand, point_candidate, choose_frame, frame_candidates
 
 
 MINIMAL_DXF = """  0
@@ -89,6 +89,72 @@ EOF
 
 
 class CadConverterTest(unittest.TestCase):
+    def test_sheet_frame_wins_over_title_cell_and_whole_building(self):
+        titles = [{'point': (10,10)}, {'point': (210,10)}]
+        self.assertEqual((0,0,100,100), choose_frame(titles[0], [(0,0,500,500), (0,0,100,100), (5,5,15,15)], titles))
+
+    def test_four_lines_form_a_frame(self):
+        points = [(0,0),(100,0),(100,60),(0,60)]
+        lines = [{'kind':'line', 'points':[points[i],points[(i+1)%4]]} for i in range(4)]
+        self.assertEqual([(0,0,100,60)], frame_candidates(lines))
+    def test_basement_and_common_floor_titles(self):
+        for title, floor in [('地下二层弱电平面图', -2), ('B1层平面图', -1), ('1F弱电平面图', 1), ('一层平面图', 1)]:
+            self.assertEqual(floor, floor_info(TITLE_RE.search(title).group('floor'))[1])
+        self.assertIsNone(floor_info('三至五层')[1])
+
+    def test_arc_is_not_a_circle_and_transform_is_applied(self):
+        arc = primitive(Entity('ARC', [(10, '0'), (20, '0'), (40, '10'), (50, '0'), (51, '90')]), Transform(a=0, b=2, c=-1, d=0))
+        self.assertFalse(arc['closed'])
+        self.assertAlmostEqual(20, arc['points'][0][1])
+        self.assertAlmostEqual(-10, arc['points'][-1][0])
+
+    def test_rotated_text_uses_transformed_height_axis(self):
+        text = primitive(Entity('TEXT', [(1, 'A'), (10, '0'), (20, '0'), (40, '2'), (50, '90')]), Transform(a=2, d=3))
+        self.assertAlmostEqual(4, text['height'])
+        self.assertAlmostEqual(90, text['rotation'])
+
+    def test_insert_attribute_uses_symbol_not_label_position(self):
+        data = expand([Entity('INSERT', [(5, 'A'), (2, 'socket'), (66, '1'), (10, '10'), (20, '20')]), Entity('ATTRIB', [(5, 'B'), (1, 'D1'), (10, '18'), (20, '28')])], {})
+        point = point_candidate(data[0], (0, 0, 100, 100))
+        self.assertEqual(10, point['xPercent'])
+        self.assertEqual(80, point['yPercent'])
+
+    def test_two_same_profession_sheets_are_preserved(self):
+        extra = MINIMAL_DXF.split('ENTITIES\n', 1)[1].split('  0\nENDSEC', 1)[0]
+        # Shift the complete second sheet, retaining its floor/profession title.
+        lines = extra.splitlines()
+        for i in range(0, len(lines) - 1, 2):
+            if lines[i].strip() == '10': lines[i + 1] = str(float(lines[i + 1]) + 200)
+        value = MINIMAL_DXF.replace('  0\nENDSEC\n  0\nEOF', '\n'.join(lines) + '\n  0\nENDSEC\n  0\nEOF')
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / 'two.dxf'
+            source.write_text(value)
+            result = analyze(source, Path(directory))
+            self.assertEqual(2, result['summary']['sheetCount'])
+
+    def test_missing_title_returns_manual_review_instead_of_failure(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / 'untitled.dxf'
+            source.write_text(MINIMAL_DXF.replace('一层弱电平面图', '建筑图'))
+            result = analyze(source, Path(directory))
+            self.assertIsNone(result['sheets'][0]['floorNo'])
+            self.assertTrue(result['summary']['warnings'])
+
+    def test_manual_regions_override_floor_and_crop(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / 'manual.dxf'
+            source.write_text(MINIMAL_DXF)
+            result = analyze(source, Path(directory), [{'title': '地下平面', 'floorNo': -2, 'minX': 0, 'minY': 0, 'maxX': 50, 'maxY': 50}])
+            self.assertEqual(-2, result['sheets'][0]['floorNo'])
+            self.assertEqual(50, result['sheets'][0]['points'][0]['xPercent'])
+
+    def test_explicit_standard_floor_range(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / 'range.dxf'
+            source.write_text(MINIMAL_DXF.replace('一层弱电平面图', '三至五层弱电平面图'))
+            result = analyze(source, Path(directory))
+            self.assertEqual([3,4,5], [sheet['floorNo'] for sheet in result['sheets']])
+
     def test_floor_labels_and_dxf_unicode_are_normalized(self):
         self.assertEqual(5, chinese_number("五"))
         self.assertEqual(-2, chinese_number("B2"))

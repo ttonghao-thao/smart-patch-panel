@@ -25,4 +25,17 @@ class CadBuildingImportMigrationTest {
         assertThat(migration).doesNotContain("create table gis_layers");
         assertThat(migration).doesNotContain("create table optical_cables");
     }
+
+    @Test
+    void reviewEvidenceMigrationIsAdditiveAndForcesUnsafeDraftsBackToReview() throws Exception {
+        String migration;
+        try (var input = getClass().getResourceAsStream("/db/final-schema/V16__cad_review_evidence.sql")) {
+            assertThat(input).isNotNull();
+            migration = new String(input.readAllBytes(), StandardCharsets.UTF_8).toLowerCase();
+        }
+        assertThat(migration).contains("parse_token", "review_version", "source_sheet_id", "source_x", "source_y");
+        assertThat(migration).contains("coordinate_sheet_id", "confirmed", "merged_into_id", "manual_regions");
+        assertThat(migration).contains("where status = 'ready_to_publish'");
+        assertThat(migration).doesNotContain("drop table", "truncate table");
+    }
 }

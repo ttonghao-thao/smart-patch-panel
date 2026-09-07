@@ -1,0 +1,98 @@
+package com.smartpatch.panel.service;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.smartpatch.panel.config.CadImportProperties;
+import com.smartpatch.panel.config.StorageProperties;
+import com.smartpatch.panel.nms.NmsOperationAuditService;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.web.server.ResponseStatusException;
+
+class CadImportReviewTest {
+    private final JdbcTemplate jdbc = mock(JdbcTemplate.class);
+    private final CadImportService service = new CadImportService(jdbc, new ObjectMapper(), mock(StorageService.class), new StorageProperties(), new CadImportProperties(), mock(NmsOperationAuditService.class));
+
+    @Test void absentCoordinateIsNotInventedAtOrigin() {
+        assertNull(ReflectionTestUtils.invokeMethod(service, "coordinate", (Object) null));
+        assertThrows(ResponseStatusException.class, () -> ReflectionTestUtils.invokeMethod(service, "coordinate", "12"));
+        assertThrows(ResponseStatusException.class, () -> ReflectionTestUtils.invokeMethod(service, "coordinate", Double.NaN));
+    }
+
+    @Test void registrationStartsFromOriginalCadCoordinates() {
+        double[] xy = ReflectionTestUtils.invokeMethod(service, "sourcePercent",
+            Map.of("source_x", 25.0, "source_y", 150.0),
+            Map.of("minX", 0.0, "minY", 0.0, "maxX", 100.0, "maxY", 200.0));
+        assertArrayEquals(new double[]{25.0, 25.0}, xy, 1e-8);
+
+        double[] edge = ReflectionTestUtils.invokeMethod(service, "sourcePercent",
+            Map.of("source_x", -0.000001, "source_y", 200.000001),
+            Map.of("minX", 0.0, "minY", 0.0, "maxX", 100.0, "maxY", 200.0));
+        assertArrayEquals(new double[]{0.0, 0.0}, edge, 1e-8);
+    }
+
+    @Test void staleReviewCannotPublish() {
+        when(jdbc.queryForList(anyString(), any(Object[].class))).thenReturn(List.of(Map.of("status", "READY_TO_PUBLISH", "reviewVersion", 4L)));
+        assertThrows(ResponseStatusException.class, () -> service.publish(1L, 3L, "admin"));
+        verify(jdbc, never()).update(anyString(), any(Object[].class));
+    }
+
+    @Test void unconfirmedOrUnregisteredCandidatesBlockPublication() {
+        when(jdbc.queryForList(anyString(), any(Object[].class))).thenAnswer(invocation -> {
+            String sql = invocation.getArgument(0);
+            if (sql.startsWith("select * from cad_floor_candidates")) return List.of(Map.of("id", 1L, "proposed_name", "一层", "proposed_floor_no", 1, "action", "CREATE", "primary_sheet_id", 10L, "detected_label", "1层"));
+            return List.of();
+        });
+        when(jdbc.queryForObject(anyString(), eq(Integer.class), any(Object[].class))).thenAnswer(invocation -> {
+            String sql = invocation.getArgument(0);
+            return sql.contains("confirmed = false") || sql.contains("sheet.id =") ? 1 : 0;
+        });
+        List<String> issues = ReflectionTestUtils.invokeMethod(service, "validatePublishReadiness", 1L, 1L);
+        assertNotNull(issues);
+        assertTrue(issues.stream().anyMatch(issue -> issue.contains("未确认或未配准")));
+    }
+
+    @Test void obsoleteAttemptCannotSaveCandidates() {
+        when(jdbc.queryForList(anyString(), any(Object[].class))).thenReturn(List.of(Map.of("status", "PARSING", "parseToken", "new")));
+        service.saveParseResult(1L, "old", Map.of("sheets", List.of()));
+        verify(jdbc, never()).update(anyString(), any(Object[].class));
+    }
+
+    @Test void declaredWeakCurrentSheetWinsOverEarlierFallbackPrimary() {
+        when(jdbc.queryForList(anyString(), any(Object[].class))).thenReturn(List.of(Map.of(
+            "status", "PARSING", "parseToken", "attempt", "buildingCode", "B1"
+        )));
+        when(jdbc.queryForObject(contains("insert into cad_import_sheets"), eq(Long.class), any(Object[].class))).thenReturn(10L, 11L);
+        when(jdbc.queryForObject(contains("insert into cad_floor_candidates"), eq(Long.class), any(Object[].class))).thenReturn(1L);
+        when(jdbc.queryForObject(startsWith("select count"), eq(Integer.class), any(Object[].class))).thenReturn(0);
+        Map<String, Object> common = Map.ofEntries(
+            Map.entry("floorKey", "F1"), Map.entry("floorCode", "F1"), Map.entry("floorLabel", "1层"),
+            Map.entry("floorName", "1层"), Map.entry("floorNo", 1), Map.entry("displayOrder", 1),
+            Map.entry("bounds", Map.of("minX", 0, "minY", 0, "maxX", 100, "maxY", 100)),
+            Map.entry("previewUrl", "/sheet.svg"), Map.entry("entityCount", 1), Map.entry("confidence", 0.9),
+            Map.entry("rooms", List.of()), Map.entry("points", List.of())
+        );
+        Map<String, Object> security = new java.util.HashMap<>(common);
+        security.put("key", "F1-SECURITY"); security.put("title", "1层监控图");
+        security.put("professionalType", "SECURITY"); security.put("primary", false);
+        Map<String, Object> weakCurrent = new java.util.HashMap<>(common);
+        weakCurrent.put("key", "F1-WEAK"); weakCurrent.put("title", "1层弱电图");
+        weakCurrent.put("professionalType", "WEAK_CURRENT"); weakCurrent.put("primary", true);
+        service.saveParseResult(1L, "attempt", Map.of(
+            "dxfVersion", "AC1021", "units", "MILLIMETER", "layers", List.of(), "symbolMappings", List.of(),
+            "sheets", List.of(security, weakCurrent)
+        ));
+        verify(jdbc).update("update cad_floor_candidates set primary_sheet_id = ? where id = ?", 11L, 1L);
+    }
+
+    @Test void rejectedStateDoesNotClearCandidates() {
+        when(jdbc.update(anyString(), any(Object[].class))).thenReturn(0);
+        assertThrows(ResponseStatusException.class, () -> service.markParsing(1L));
+        verify(jdbc, never()).update(startsWith("delete"), any(Object[].class));
+    }
+}

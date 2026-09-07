@@ -2,6 +2,8 @@
 
 ## Done
 
+- 2026-09-07: 完成 CAD P0/P1 优化：追加 V16，解析批次/复核版本保护，多图保留及地下层标题修正，属性块来源、三点坐标配准、确认阻断、重复合并、图上纠错及人工图框重解析。Backend 411 项、Frontend 136 项与构建、Converter 12 项及实际 HTTP 样例通过；真实 PostgreSQL/Flyway、容器与浏览器验收待部署执行。详见 [变更记录](changes/2026-09-07-cad-recognition-hardening.md)。
+
 - 2026-09-07: 修复 MQTT 首次连接失败后无法自动恢复：默认每 30 秒调度重试，保留运行中 Paho 自动重连，停止/配置切换与重试串行，恢复后自动订阅。后端全量测试通过；真实 Broker/DTU 故障恢复待部署验收。详见 [变更记录](changes/2026-09-07-mqtt-startup-retry.md)。
 
 - 2026-09-06: 新增理线架 `CABLE_MANAGER` 无端口设备类型，支持1U/2U型号、手工资产增删改查、机柜真实样张及U位占用；内置1U `CABLE-1U.png` 和V15零端口默认型号，2U需上传样张。后端394项、前端136项测试、类型检查、生产构建和差异检查通过；真实PostgreSQL/Flyway、后端启动及浏览器验收待部署执行。详见 [变更记录](changes/2026-09-06-cable-manager-device-type.md)。

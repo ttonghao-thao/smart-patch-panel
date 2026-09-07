@@ -14,6 +14,10 @@ import math
 import re
 import sys
 import traceback
+import subprocess
+import threading
+import os
+import tempfile
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -22,7 +26,7 @@ from typing import Any, Iterable
 
 
 TITLE_RE = re.compile(
-    r"(?P<floor>负?[一二三四五六七八九十百0-9]+|B\d+)层.*?(?P<profession>弱电|综合布线|监控|门禁).*?(平面图|图)$",
+    r"(?P<floor>(?:地下|负)?[一二三四五六七八九十百0-9]+(?:[~～至\-][一二三四五六七八九十百0-9]+)?(?:层|F)|B\d+(?:层|F)?|屋面|屋顶|标准层).*?(?:平面图|布置图|图)$",
     re.IGNORECASE,
 )
 POINT_RE = re.compile(r"^(?P<prefix>D|AP|JK|MJ)[-_]?(?P<number>\d+)$", re.IGNORECASE)
@@ -216,14 +220,19 @@ def primitive(entity: Entity, transform: Transform) -> dict[str, Any] | None:
         text = clean_text(raw)
         if not text:
             return None
-        return common | {"kind": "text", "point": transform.point(entity.number(10), entity.number(20)), "text": text, "height": abs(entity.number(40, 2.5))}
+        angle = math.radians(entity.number(50))
+        direction = (transform.a * math.cos(angle) + transform.c * math.sin(angle), transform.b * math.cos(angle) + transform.d * math.sin(angle))
+        height_direction = (-transform.a * math.sin(angle) + transform.c * math.cos(angle), -transform.b * math.sin(angle) + transform.d * math.cos(angle))
+        return common | {"kind": "text", "point": transform.point(entity.number(10), entity.number(20)), "text": text, "height": abs(entity.number(40, 2.5)) * math.hypot(*height_direction), "rotation": math.degrees(math.atan2(direction[1], direction[0]))}
     if entity.kind == "POINT":
         return common | {"kind": "point", "point": transform.point(entity.number(10), entity.number(20))}
     if entity.kind in ("CIRCLE", "ARC"):
-        center = transform.point(entity.number(10), entity.number(20))
-        radius_point = transform.point(entity.number(10) + entity.number(40), entity.number(20))
-        radius = math.dist(center, radius_point)
-        return common | {"kind": entity.kind.lower(), "point": center, "radius": radius, "start": entity.number(50), "end": entity.number(51)}
+        start = entity.number(50) if entity.kind == "ARC" else 0.0
+        sweep = (entity.number(51) - start) % 360 if entity.kind == "ARC" else 360.0
+        steps = max(2, math.ceil(sweep / 3))
+        cx, cy, radius = entity.number(10), entity.number(20), entity.number(40)
+        vertices = [transform.point(cx + radius * math.cos(math.radians(start + sweep * i / steps)), cy + radius * math.sin(math.radians(start + sweep * i / steps))) for i in range(steps + 1)]
+        return common | {"kind": "polyline", "points": vertices, "closed": entity.kind == "CIRCLE"}
     return None
 
 
@@ -232,21 +241,43 @@ def expand(
     blocks: dict[str, tuple[tuple[float, float], list[Entity]]],
     transform: Transform = Transform(),
     depth: int = 0,
+    path: str = "",
+    budget: list[int] | None = None,
 ) -> list[dict[str, Any]]:
+    if budget is None:
+        budget = [0]
     if depth > 20:
-        return []
+        raise ValueError("块递归超过 20 层，请检查循环参照")
     result: list[dict[str, Any]] = []
-    for entity in source:
+    source = list(source)
+    for index, entity in enumerate(source):
+        budget[0] += 1
+        if budget[0] > 2_000_000:
+            raise ValueError("展开实体超过 200 万，请拆分图纸")
         if entity.kind == "INSERT":
             name = entity.first(2)
             block = blocks.get(name)
             if block:
                 base, children = block
                 child_transform = transform.combine(insert_transform(entity, base))
-                result.extend(expand(children, blocks, child_transform, depth + 1))
+                result.extend(expand(children, blocks, child_transform, depth + 1, path + (entity.handle or f"@{index}") + "/", budget))
+            # ATTRIB coordinates are in the enclosing coordinate system. Only an
+            # explicit INSERT/ATTRIB sequence establishes symbol-label identity.
+            if entity.first(66) == "1":
+                for attribute in source[index + 1:]:
+                    if attribute.kind != "ATTRIB":
+                        break
+                    attribute.pairs.append((-100, str(index)))
             continue
         item = primitive(entity, transform)
         if item:
+            if entity.kind == "ATTDEF":
+                continue
+            if entity.kind == "ATTRIB" and entity.first(-100):
+                insertion = source[int(entity.first(-100))]
+                item["symbolPoint"] = transform.point(insertion.number(10), insertion.number(20))
+                item["evidence"] = "INSERT_ATTRIB"
+            item["handle"] = path + (entity.handle or f"@{index}")
             result.append(item)
     return result
 
@@ -276,8 +307,26 @@ def contains(bounds: tuple[float, float, float, float], point: tuple[float, floa
 
 def frame_candidates(items: list[dict[str, Any]]) -> list[tuple[float, float, float, float]]:
     candidates: list[tuple[float, tuple[float, float, float, float]]] = []
+    edges: dict[tuple[float, float], set[tuple[float, float]]] = defaultdict(set)
     for item in items:
-        if item["kind"] != "polyline" or not item.get("closed") or len(item.get("points", [])) < 4:
+        if item["kind"] == "line":
+            a, b = [tuple(round(n, 4) for n in p) for p in item["points"]]
+            if a[0] == b[0] or a[1] == b[1]:
+                edges[a].add(b)
+                edges[b].add(a)
+    for a, neighbors in edges.items():
+        for b in neighbors:
+            if b[0] <= a[0] or b[1] != a[1]:
+                continue
+            for d in neighbors:
+                if d[0] != a[0] or d[1] <= a[1]:
+                    continue
+                c = (b[0], d[1])
+                if c in edges[b] and c in edges[d]:
+                    bounds = (a[0], a[1], c[0], c[1])
+                    candidates.append(((c[0] - a[0]) * (c[1] - a[1]), bounds))
+    for item in items:
+        if item["kind"] != "polyline" or not item.get("closed") or len(item.get("points", [])) not in (4, 5):
             continue
         bounds = bbox(item)
         width, height = bounds[2] - bounds[0], bounds[3] - bounds[1]
@@ -302,6 +351,8 @@ def frame_candidates(items: list[dict[str, Any]]) -> list[tuple[float, float, fl
 
 def chinese_number(value: str) -> int | None:
     value = value.upper()
+    value = re.sub(r"(?:层|F)$", "", value)
+    value = value.replace("地下", "负")
     if value.startswith("B") and value[1:].isdigit():
         return -int(value[1:])
     negative = value.startswith("负")
@@ -325,7 +376,7 @@ def floor_info(label: str) -> tuple[str, int | None, str, int]:
     number = chinese_number(label)
     if number is None:
         key = re.sub(r"\W+", "-", label).strip("-") or "UNKNOWN"
-        return key, None, label + "层", 999
+        return key, None, label, 999
     code = f"B{abs(number)}" if number < 0 else f"F{number}"
     name = f"地下{abs(number)}层" if number < 0 else f"{number}层"
     return code, number, name, number
@@ -338,11 +389,14 @@ def profession(title: str) -> str:
     return "UNKNOWN"
 
 
-def choose_frame(title: dict[str, Any], frames: list[tuple[float, float, float, float]]) -> tuple[float, float, float, float] | None:
+def choose_frame(title: dict[str, Any], frames: list[tuple[float, float, float, float]], titles: list[dict[str, Any]] | None = None) -> tuple[float, float, float, float] | None:
     point = point_of(title)
     containing = [frame for frame in frames if contains(frame, point)]
     if containing:
-        return min(containing, key=lambda value: (value[2] - value[0]) * (value[3] - value[1]))
+        # Exclude whole-building containers spanning multiple sheet titles, then
+        # prefer the outer sheet border rather than a tiny title-block cell.
+        isolated = [frame for frame in containing if len({point_of(t) for t in (titles or [title]) if contains(frame, point_of(t))}) == 1]
+        return max(isolated or containing, key=lambda value: (value[2] - value[0]) * (value[3] - value[1]))
     if not frames:
         return None
     return min(frames, key=lambda value: math.dist(point, ((value[0] + value[2]) / 2, (value[1] + value[3]) / 2)))
@@ -358,20 +412,22 @@ def percent(point: tuple[float, float], bounds: tuple[float, float, float, float
 
 def point_candidate(item: dict[str, Any], bounds: tuple[float, float, float, float]) -> dict[str, Any] | None:
     value = item["text"].strip()
+    if item.get("symbolPoint"):
+        item = item | {"point": item["symbolPoint"]}
     match = POINT_RE.fullmatch(value)
     if match:
         prefix = match.group("prefix").upper()
         x, y = percent(point_of(item), bounds)
         return {
             "handle": item.get("handle"), "localId": value.upper(), "serviceType": SERVICE_TYPES[prefix],
-            "xPercent": x, "yPercent": y, "confidence": 0.92,
+            "xPercent": x, "yPercent": y, "confidence": 0.9 if item.get("evidence") else 0.55, "issueMessage": "属性块位置" if item.get("evidence") else "编号文字候选，须确认实际符号位置和房间", "sourceX": point_of(item)[0], "sourceY": point_of(item)[1],
         }
     voice = VOICE_RE.fullmatch(value)
     if voice:
         x, y = percent(point_of(item), bounds)
         return {
             "handle": item.get("handle"), "localId": value.upper(), "serviceType": "VOICE",
-            "xPercent": x, "yPercent": y, "confidence": 0.9,
+            "xPercent": x, "yPercent": y, "confidence": 0.55, "issueMessage": "编号文字候选，须确认实际符号位置和房间", "sourceX": point_of(item)[0], "sourceY": point_of(item)[1],
         }
     return None
 
@@ -401,6 +457,7 @@ def room_candidates(texts: list[dict[str, Any]], bounds: tuple[float, float, flo
             "handle": item.get("handle"), "text": value, "name": value,
             "code": f"R{len(candidates) + 1:03d}", "roomType": "WIRING" if wiring else "NORMAL",
             "xPercent": x, "yPercent": y, "confidence": 0.76 if wiring else 0.7,
+            "sourceX": point_of(item)[0], "sourceY": point_of(item)[1],
         })
     return candidates
 
@@ -427,8 +484,9 @@ def svg_path(item: dict[str, Any], bounds: tuple[float, float, float, float], sc
         return f'<circle cx="{x:.2f}" cy="{y:.2f}" r="1.5" />'
     if kind == "text":
         x, y = screen(tuple(item["point"]))
-        size = max(6.0, min(24.0, item.get("height", 2.5) * scale * 0.8))
-        return f'<text x="{x:.2f}" y="{y:.2f}" font-size="{size:.2f}" fill="#25364d" stroke="none">{html.escape(item["text"])}</text>'
+        size = max(0.1, item.get("height", 2.5) * scale)
+        rotation = -item.get("rotation", 0)
+        return f'<text x="{x:.2f}" y="{y:.2f}" transform="rotate({rotation:.2f} {x:.2f} {y:.2f})" font-size="{size:.2f}" fill="#25364d" stroke="none">{html.escape(item["text"])}</text>'
     return ""
 
 
@@ -438,14 +496,16 @@ def render_svg(items: list[dict[str, Any]], bounds: tuple[float, float, float, f
     scale = min(1800.0 / width, 1200.0 / height)
     svg_width, svg_height = width * scale, height * scale
     body = "\n".join(svg_path(item, bounds, scale) for item in items)
-    document = f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {svg_width:.2f} {svg_height:.2f}" role="img">
+    document = f'''<svg xmlns="http://www.w3.org/2000/svg" width="{svg_width:.2f}" height="{svg_height:.2f}" viewBox="0 0 {svg_width:.2f} {svg_height:.2f}" role="img">
 <rect width="100%" height="100%" fill="#ffffff"/>
 <g fill="none" stroke="#25364d" stroke-width="0.7" vector-effect="non-scaling-stroke">{body}</g>
 </svg>'''
     output.write_text(document, encoding="utf-8")
 
 
-def analyze(source: Path, output_dir: Path) -> dict[str, Any]:
+def analyze(source: Path, output_dir: Path, regions: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    if source.stat().st_size > 256 * 1024 * 1024:
+        raise ValueError("DXF 超过 256 MiB")
     all_pairs = pairs(decode_dxf(source))
     sections = split_sections(all_pairs)
     if "ENTITIES" not in sections:
@@ -453,7 +513,7 @@ def analyze(source: Path, output_dir: Path) -> dict[str, Any]:
     header = sections.get("HEADER", [])
     dxf_version = header_value(header, "$ACADVER") or "UNKNOWN"
     units_code = int(header_value(header, "$INSUNITS") or 0)
-    model_entities = entities(sections["ENTITIES"])
+    model_entities = [entity for entity in entities(sections["ENTITIES"]) if entity.first(67, "0") != "1"]
     block_map = parse_blocks(sections.get("BLOCKS", []))
     expanded = expand(model_entities, block_map)
     if not expanded:
@@ -470,25 +530,68 @@ def analyze(source: Path, output_dir: Path) -> dict[str, Any]:
     texts = [item for item in expanded if item["kind"] == "text"]
     titles = [item for item in texts if TITLE_RE.search(item["text"])]
     frames = frame_candidates(expanded)
+    warnings = []
+    supported = {"LINE", "LWPOLYLINE", "TEXT", "MTEXT", "ATTRIB", "ATTDEF", "POINT", "CIRCLE", "ARC", "INSERT", "SEQEND"}
+    unsupported = Counter(entity.kind for entity in model_entities if entity.kind not in supported)
+    for _, children in block_map.values():
+        unsupported.update(entity.kind for entity in children if entity.kind not in supported)
+    if unsupported:
+        warnings.append("未支持实体（含块定义）: " + json.dumps(dict(unsupported), ensure_ascii=False))
+    if not frames:
+        bounds_list = [bbox(item) for item in expanded]
+        frames = [(min(b[0] for b in bounds_list), min(b[1] for b in bounds_list), max(b[2] for b in bounds_list), max(b[3] for b in bounds_list))]
+        warnings.append("未识别标准图框，使用整图范围；须人工确认楼层及裁剪范围")
     if not titles:
-        raise ValueError("未识别到包含楼层和专业名称的图签标题，需按 B 级交付要求补充")
+        titles = [{"kind": "text", "text": "待指定", "point": (frames[0][0], frames[0][1])}]
+        warnings.append("未识别楼层标题，须人工指定楼层号")
+    expanded_titles = []
+    for title in titles:
+        match = TITLE_RE.search(title["text"])
+        label = match.group("floor") if match else "待指定"
+        span = re.fullmatch(r"(.+?)[~～至\-](.+?)(?:层|F)", label, re.IGNORECASE)
+        if span:
+            first, last = chinese_number(span[1]), chinese_number(span[2])
+            if first is not None and last is not None and 0 <= last - first <= 99:
+                expanded_titles.extend(title | {"floorOverride": f"{number}层"} for number in range(first, last + 1))
+                warnings.append(f"{label}按标题范围展开，各楼层点位仍须分别确认")
+                continue
+        expanded_titles.append(title)
+    titles = expanded_titles
+    if regions:
+        if len(regions) > 80:
+            raise ValueError("人工区域超过 80 个")
+        titles = []
+        for region in regions:
+            frame = tuple(float(region[k]) for k in ("minX", "minY", "maxX", "maxY"))
+            if not all(math.isfinite(n) for n in frame) or frame[2] <= frame[0] or frame[3] <= frame[1]:
+                raise ValueError("人工区域范围不合法")
+            floor_no = int(region['floorNo'])
+            label = f"B{abs(floor_no)}" if floor_no < 0 else str(floor_no)
+            titles.append({"kind": "text", "text": str(region['title']), "floorOverride": label, "frameOverride": frame, "point": (frame[0], frame[1])})
+        warnings.append("使用人工图框及楼层配置重新生成候选")
 
     sheets: list[dict[str, Any]] = []
     output_dir.mkdir(parents=True, exist_ok=True)
     seen_sheet_keys: set[str] = set()
+    seen_frames: set[tuple[str, str, tuple[float, float, float, float]]] = set()
     for title_item in titles:
         match = TITLE_RE.search(title_item["text"])
-        if not match:
-            continue
-        floor_label = match.group("floor")
+        floor_label = title_item.get("floorOverride", match.group("floor") if match else "待指定")
         floor_key, floor_no, floor_name, display_order = floor_info(floor_label)
         professional_type = profession(title_item["text"])
-        frame = choose_frame(title_item, frames)
+        frame = title_item.get("frameOverride") or choose_frame(title_item, frames, titles)
         if frame is None:
             continue
-        sheet_key = f"{floor_key}-{professional_type}"
-        if sheet_key in seen_sheet_keys:
+        frame_identity = (floor_key, professional_type, frame)
+        if frame_identity in seen_frames:
             continue
+        seen_frames.add(frame_identity)
+        sheet_key = f"{floor_key}-{professional_type}"
+        base_key = sheet_key
+        suffix = 2
+        while sheet_key in seen_sheet_keys:
+            sheet_key = f"{base_key}-{suffix}"
+            suffix += 1
         seen_sheet_keys.add(sheet_key)
         sheet_items = [item for item in expanded if contains(frame, point_of(item), margin=1e-6)]
         sheet_texts = [item for item in sheet_items if item["kind"] == "text"]
@@ -496,13 +599,13 @@ def analyze(source: Path, output_dir: Path) -> dict[str, Any]:
         render_svg(sheet_items, frame, output_dir / preview_name)
         primary = professional_type == "WEAK_CURRENT"
         points_value = [candidate for item in sheet_texts if (candidate := point_candidate(item, frame))]
-        rooms_value = room_candidates(sheet_texts, frame) if primary else []
+        rooms_value = room_candidates(sheet_texts, frame)
         sheets.append({
             "key": sheet_key,
             "title": title_item["text"],
             "floorKey": floor_key,
             "floorCode": floor_key,
-            "floorLabel": floor_label + "层",
+            "floorLabel": floor_name,
             "floorName": floor_name,
             "floorNo": floor_no,
             "displayOrder": display_order,
@@ -533,6 +636,7 @@ def analyze(source: Path, output_dir: Path) -> dict[str, Any]:
             {"sourcePattern": "电话#", "serviceType": "VOICE"},
         ],
         "summary": {
+            "warnings": warnings,
             "floorCount": len(floor_keys),
             "sheetCount": len(sheets),
             "expandedEntityCount": len(expanded),
@@ -540,6 +644,9 @@ def analyze(source: Path, output_dir: Path) -> dict[str, Any]:
             "blockCount": len(block_map),
         },
     }
+
+
+CONVERSION_SLOTS = threading.BoundedSemaphore(2)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -557,12 +664,37 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             length = int(self.headers.get("Content-Length", "0"))
+            if not 0 < length <= 65536:
+                raise ValueError("转换请求参数超过限制")
             payload = json.loads(self.rfile.read(length).decode("utf-8"))
             source = Path(payload["sourcePath"]).resolve()
             output = Path(payload["outputDir"]).resolve()
             if not source.is_file() or source.suffix.lower() != ".dxf":
                 raise ValueError("sourcePath 必须是存在的 DXF 文件")
-            self.respond(200, analyze(source, output))
+            root = os.environ.get("CAD_UPLOAD_ROOT")
+            if root and (not source.is_relative_to(Path(root).resolve()) or not output.is_relative_to(Path(root).resolve())):
+                raise ValueError("转换路径必须位于上传目录")
+            if not CONVERSION_SLOTS.acquire(blocking=False):
+                self.respond(503, {"message": "转换器繁忙，请稍后重试"})
+                return
+            try:
+                with tempfile.SpooledTemporaryFile(max_size=1024 * 1024) as stdout, tempfile.SpooledTemporaryFile(max_size=1024 * 1024) as stderr:
+                    result = subprocess.run(
+                        [sys.executable, str(Path(__file__).resolve()), "--parse-file", str(source), "--output-dir", str(output), "--regions-json", json.dumps(payload.get("regions") or [])],
+                        stdout=stdout, stderr=stderr, timeout=600,
+                    )
+                    stdout_size = stdout.tell()
+                    stderr.seek(max(0, stderr.tell() - 2000))
+                    error_text = stderr.read().decode("utf-8", errors="replace")
+                    if result.returncode:
+                        raise ValueError(error_text)
+                    if stdout_size > 32 * 1024 * 1024:
+                        raise ValueError("解析结果超过 32 MiB")
+                    stdout.seek(0)
+                    response = json.load(stdout)
+                self.respond(200, response)
+            finally:
+                CONVERSION_SLOTS.release()
         except Exception as exception:  # noqa: BLE001
             self.respond(422, {"message": str(exception)})
 
@@ -582,6 +714,7 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--parse-file")
     parser.add_argument("--output-dir")
+    parser.add_argument("--regions-json", default="[]")
     parser.add_argument("--host", default="0.0.0.0")
     parser.add_argument("--port", type=int, default=8090)
     args = parser.parse_args()
@@ -589,7 +722,7 @@ def main() -> None:
         if not args.output_dir:
             parser.error("--output-dir is required with --parse-file")
         try:
-            result = analyze(Path(args.parse_file).resolve(), Path(args.output_dir).resolve())
+            result = analyze(Path(args.parse_file).resolve(), Path(args.output_dir).resolve(), json.loads(args.regions_json))
             json.dump(result, sys.stdout, ensure_ascii=False)
         except Exception as exception:  # noqa: BLE001
             traceback.print_exc(file=sys.stderr)

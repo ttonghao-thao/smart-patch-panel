@@ -26,6 +26,15 @@ describe('building management workbench', () => {
     expect(cadImportSource).toContain('/review`');
     expect(cadImportSource).toContain('/publish`');
     expect(cadImportSource).toContain('<CadDrawingViewer');
+    expect(cadImportSource).toContain(':markers="markers"');
+    expect(cadImportSource).toContain('/registration`');
+    expect(cadImportSource).toContain('/candidates`');
+    expect(cadImportSource).toContain('/regions`');
+    expect(cadImportSource).toContain('reviewVersion: detail.value.reviewVersion');
+    expect(cadImportSource).toContain('有未保存修改');
+    expect(cadImportSource).toContain('取源图点');
+    expect(cadImportSource).toContain('取主图点');
+    expect(cadImportSource).toContain('sourceSheetId.value = undefined');
     expect(buildingWorkbenchSource).toContain("'image/svg+xml'");
     expect(buildingWorkbenchSource).toContain('changePlanZoom(0.25)');
   });

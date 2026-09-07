@@ -14,6 +14,27 @@
 
 ## 识别与发布规则
 
+### P0/P1 增强（2026-09-07）
+
+- 不同图框分别保留；支持中文地下层、B1、1F、普通平面图及明确标准层范围。屋面/无明确层号图纸须人工指定层号。
+- 图框支持闭合多段线和四条水平/垂直线，优先选独立图纸外框。“划分图框与楼层”支持原始 CAD 范围编辑、复制/删除区域和楼层指定；重解析清除全部原候选及复核，必须保留完整区域清单。
+- 圆弧按弧段绘制，文字应用块缩放及旋转，SVG 声明宽高；未支持实体类型明确提示。复杂填充、样条等仍需结合原图核对，不宣称完整 CAD 渲染支持。
+- 候选保留来源图纸、块实例路径和原始坐标。INSERT/ATTRIB 明确关联时用符号位置；独立文字仅作待确认位置，不按距离自动认定符号或房间。confidence 是规则证据分值，不是统计准确率。
+- 有效房间、点位必须确认，且坐标所属图纸必须等于主图。修改主图后需重新配准或人工落点。
+- 三点配准在后端求解仿射变换，拒绝共线及超界；配准后取消候选确认，原始坐标不变，控制点写入审计。
+- 重复编号不自动加后缀；用户显式合并或分别编号，合并来源在发布时绑定同一个信息点。
+- 页面支持图上定位、点击调整位置、主图补录、问题筛选、批量确认和完整阻断原因；房间归属由管理员指定。
+- 保存及发布携带 reviewVersion，过期版本返回冲突；未保存时禁止发布、配准、补录及重新划分。
+- 解析接收时领取 parseToken，只有该批次可以完成/失败，输出按批次隔离。队列满返回 503；15 分钟未结束任务转失败允许重试，单次转换 10 分钟超时；展开上限 200 万实体，结果上限 32 MiB。
+- V16 追加迁移把旧待发布任务退回待复核；已发布记录保持不变且禁止重解析。
+
+### 新增接口契约
+
+- `PUT /api/cad/imports/{id}/review` 包含 reviewVersion；候选包含 confirmed、xPercent、yPercent、coordinateSheetId，点位可包含 mergedIntoId。
+- `POST /api/cad/imports/{id}/publish?reviewVersion=...` 只发布该保存版本。
+- `POST /api/cad/imports/{id}/candidates` 补录房间/点位；`/registration` 提交三组控制点；`/regions` 提交完整人工图框清单重新解析。均包含 reviewVersion。
+- 新增写接口统一管理员权限和审计；升级需同时部署前端、后端和转换器。
+
 - 上传和解析不创建任何楼层、房间、底图或信息点。
 - 楼层号重复、关联对象不属于目标楼栋/楼层、信息点未关联房间、信息点ID重复时不能发布。
 - 主户型图优先选择弱电/综合布线图；监控/门禁图用于补充监控和门禁点位候选。
@@ -32,7 +53,7 @@
 - 前端：`CadImportPage.vue`、`CadDrawingViewer.vue`、`BuildingWorkbenchPage.vue`
 - 后端：`CadImportController`、`CadImportService`、`CadImportWorker`
 - 转换器：`cad-converter/app.py`
-- 数据库：`V14__building_cad_import.sql`
+- 数据库：`V14__building_cad_import.sql`、`V16__cad_review_evidence.sql`
 
 ## 相关记录
 

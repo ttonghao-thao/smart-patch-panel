@@ -28,26 +28,25 @@ public class CadImportWorker {
     private final ObjectMapper objectMapper;
 
     @Async("cadImportExecutor")
-    public void parseAsync(Long jobId) {
+    public void parseAsync(Long jobId, String token) {
         try {
-            service.markParsing(jobId);
             Path source = service.sourcePath(jobId);
-            Map<String, Object> parsed = parse(source);
-            applyPublicUrls(parsed, service.publicOutputBase(jobId));
-            service.saveParseResult(jobId, parsed);
+            Map<String, Object> parsed = parse(source, token, service.manualRegions(jobId));
+            applyPublicUrls(parsed, service.publicOutputBase(jobId) + token + "/");
+            service.saveParseResult(jobId, token, parsed);
         } catch (Exception exception) {
             log.error("CAD import parse failed, jobId={}", jobId, exception);
-            service.markFailed(jobId, rootMessage(exception));
+            service.markFailed(jobId, token, rootMessage(exception));
         }
     }
 
-    private Map<String, Object> parse(Path source) throws IOException, InterruptedException {
+    private Map<String, Object> parse(Path source, String token, List<Map<String, Object>> regions) throws IOException, InterruptedException {
         if ("embedded".equalsIgnoreCase(properties.getConverterUrl())) {
-            return parseEmbedded(source);
+            return parseEmbedded(source, token, regions);
         }
         Map<String, Object> payload = Map.of(
             "sourcePath", source.toString(),
-            "outputDir", source.getParent().toString()
+            "outputDir", source.getParent().resolve(token).toString(), "regions", regions
         );
         ResponseEntity<Map> response = cadConverterRestOperations.postForEntity(
             properties.getConverterUrl().replaceAll("/$", "") + "/convert/building-dxf",
@@ -60,26 +59,50 @@ public class CadImportWorker {
         return objectMapper.convertValue(response.getBody(), new TypeReference<>() { });
     }
 
-    private Map<String, Object> parseEmbedded(Path source) throws IOException, InterruptedException {
+    private Map<String, Object> parseEmbedded(Path source, String token, List<Map<String, Object>> regions) throws IOException, InterruptedException {
         Process process = new ProcessBuilder(
             "python3",
             properties.getEmbeddedScript(),
             "--parse-file",
             source.toString(),
             "--output-dir",
-            source.getParent().toString()
+            source.getParent().resolve(token).toString(), "--regions-json", objectMapper.writeValueAsString(regions)
         ).redirectErrorStream(true).start();
-        byte[] output = process.getInputStream().readAllBytes();
-        if (!process.waitFor(10, TimeUnit.MINUTES)) {
+        var reader = java.util.concurrent.Executors.newSingleThreadExecutor();
+        try {
+            var result = reader.submit(() -> readLimited(process.getInputStream(), 32 * 1024 * 1024));
+            if (!process.waitFor(10, TimeUnit.MINUTES)) {
+                throw new IllegalStateException("CAD 解析超过 10 分钟，任务已终止");
+            }
+            LimitedOutput captured;
+            try { captured = result.get(5, TimeUnit.SECONDS); }
+            catch (java.util.concurrent.ExecutionException | java.util.concurrent.TimeoutException error) {
+                throw new IOException("读取解析结果失败", error);
+            }
+            if (captured.overflow()) throw new IOException("解析结果超过 32 MiB");
+            String text = new String(captured.bytes(), StandardCharsets.UTF_8);
+            if (process.exitValue() != 0) throw new IllegalStateException(text.isBlank() ? "CAD 解析进程失败" : text);
+            return objectMapper.readValue(text, new TypeReference<>() { });
+        } finally {
             process.destroyForcibly();
-            throw new IllegalStateException("CAD 解析超过 10 分钟，任务已终止");
+            reader.shutdownNow();
         }
-        String text = new String(output, StandardCharsets.UTF_8);
-        if (process.exitValue() != 0) {
-            throw new IllegalStateException(text.isBlank() ? "CAD 解析进程失败" : text);
-        }
-        return objectMapper.readValue(text, new TypeReference<>() { });
     }
+
+    private LimitedOutput readLimited(java.io.InputStream input, int limit) throws IOException {
+        var output = new java.io.ByteArrayOutputStream(Math.min(limit, 64 * 1024));
+        byte[] buffer = new byte[8192];
+        int read;
+        boolean overflow = false;
+        while ((read = input.read(buffer)) != -1) {
+            int remaining = limit - output.size();
+            if (remaining > 0) output.write(buffer, 0, Math.min(read, remaining));
+            if (read > remaining) overflow = true;
+        }
+        return new LimitedOutput(output.toByteArray(), overflow);
+    }
+
+    private record LimitedOutput(byte[] bytes, boolean overflow) { }
 
     @SuppressWarnings("unchecked")
     private void applyPublicUrls(Map<String, Object> parsed, String baseUrl) {

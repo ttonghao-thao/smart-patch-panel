@@ -47,14 +47,14 @@ public class CadImportController {
         Principal principal
     ) throws IOException {
         Map<String, Object> job = service.create(buildingId, file, operator(principal));
-        worker.parseAsync(((Number) job.get("id")).longValue());
+        startParse(((Number) job.get("id")).longValue());
         return job;
     }
 
     @PostMapping("/{id}/parse")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     public Map<String, Object> retry(@PathVariable Long id) {
-        worker.parseAsync(id);
+        startParse(id);
         return service.detail(id);
     }
 
@@ -68,10 +68,43 @@ public class CadImportController {
         return service.review(id, payload, operator(principal));
     }
 
+    @PostMapping("/{id}/candidates")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
+    public Map<String, Object> addCandidate(@PathVariable Long id, @RequestBody Map<String, Object> payload, Principal principal) {
+        return service.addCandidate(id, payload, operator(principal));
+    }
+
+    @PostMapping("/{id}/registration")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
+    public Map<String, Object> registerSheet(@PathVariable Long id, @RequestBody Map<String, Object> payload, Principal principal) {
+        return service.registerSheet(id, payload, operator(principal));
+    }
+
+    @PostMapping("/{id}/regions")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
+    public Map<String, Object> regions(@PathVariable Long id, @RequestBody Map<String, Object> payload, Principal principal) {
+        String token = service.prepareRegions(id, payload, operator(principal));
+        dispatch(id, token);
+        return service.detail(id);
+    }
+
     @PostMapping("/{id}/publish")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
-    public Map<String, Object> publish(@PathVariable Long id, Principal principal) {
-        return service.publish(id, operator(principal));
+    public Map<String, Object> publish(@PathVariable Long id, @RequestParam Long reviewVersion, Principal principal) {
+        return service.publish(id, reviewVersion, operator(principal));
+    }
+
+    private void startParse(Long id) {
+        String token = service.markParsing(id);
+        dispatch(id, token);
+    }
+
+    private void dispatch(Long id, String token) {
+        try { worker.parseAsync(id, token); }
+        catch (org.springframework.core.task.TaskRejectedException error) {
+            service.markFailed(id, token, "解析队列已满，请稍后重试");
+            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE, "解析队列已满，请稍后重试");
+        }
     }
 
     private String operator(Principal principal) {
