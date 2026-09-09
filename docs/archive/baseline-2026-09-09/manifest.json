@@ -1,0 +1,54 @@
+[
+  {
+    "original_path": "AGENTS.md",
+    "archive_path": "docs/archive/baseline-2026-09-09/AGENTS.previous.md",
+    "original_sha256": "37995060524135964f829cd86a7f5c69c1401d1f757eb6a5c8876511bdbbef77",
+    "archive_sha256": "37995060524135964f829cd86a7f5c69c1401d1f757eb6a5c8876511bdbbef77",
+    "link_rewrites": []
+  },
+  {
+    "original_path": "docs/PROJECT_CORE.md",
+    "archive_path": "docs/archive/baseline-2026-09-09/PROJECT_CORE.md",
+    "original_sha256": "ae9eddd6d314490c5b48c839b1aa0cb63a7548f7e5131eaf695aeee4f6a28a27",
+    "archive_sha256": "ae9eddd6d314490c5b48c839b1aa0cb63a7548f7e5131eaf695aeee4f6a28a27",
+    "link_rewrites": []
+  },
+  {
+    "original_path": "docs/DECISIONS.md",
+    "archive_path": "docs/archive/baseline-2026-09-09/DECISIONS.md",
+    "original_sha256": "17a0d1bed2d243ee8b0af5285349a7ce6d3bea3cc749c6d4056f13cd855f02bb",
+    "archive_sha256": "17a0d1bed2d243ee8b0af5285349a7ce6d3bea3cc749c6d4056f13cd855f02bb",
+    "link_rewrites": []
+  },
+  {
+    "original_path": "docs/TASK_BOARD.md",
+    "archive_path": "docs/archive/baseline-2026-09-09/TASK_BOARD.md",
+    "original_sha256": "528dacba39d4613e92b5f2cd4b73192497971354fed8f4d48a6fbb11b33ac291",
+    "archive_sha256": "92c7085654c544b3377658a5fd56de9d49f1ff71598d2f22b465cce5d33463bb",
+    "link_rewrites": [
+      [
+        "changes/2026-09-07-cad-import-retry-and-converter-request.md",
+        "../../changes/2026-09-07-cad-import-retry-and-converter-request.md"
+      ],
+      [
+        "changes/2026-09-07-cad-recognition-hardening.md",
+        "../../changes/2026-09-07-cad-recognition-hardening.md"
+      ],
+      [
+        "changes/2026-09-07-mqtt-startup-retry.md",
+        "../../changes/2026-09-07-mqtt-startup-retry.md"
+      ],
+      [
+        "changes/2026-09-06-cable-manager-device-type.md",
+        "../../changes/2026-09-06-cable-manager-device-type.md"
+      ]
+    ]
+  },
+  {
+    "original_path": "backend/src/main/java/com/smartpatch/panel/service/impl/MinioStorageService.java",
+    "archive_path": "docs/archive/baseline-2026-09-09/sources/MinioStorageService.previous.java",
+    "original_sha256": "9c0868e0b2744b7c8a3e38d04a76ca98706feb6be648b2a48e2c82010cef2795",
+    "archive_sha256": "9c0868e0b2744b7c8a3e38d04a76ca98706feb6be648b2a48e2c82010cef2795",
+    "link_rewrites": []
+  }
+]

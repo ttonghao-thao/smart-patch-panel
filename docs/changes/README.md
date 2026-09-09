@@ -6,6 +6,9 @@
 
 ## 索引
 
+- [2026-09-09 清理未使用的MinIO占位](2026-09-09-remove-unused-minio.md)
+- [2026-09-09 项目基线重建与最小文档入口](2026-09-09-project-baseline-rebuild.md)
+
 - [2026-09-06 理线架设备类型与机柜占位](2026-09-06-cable-manager-device-type.md)
 - [2026-08-19 交换机端口数据边界与系统操作手册](2026-08-19-switch-port-boundary-and-system-manual.md)
 - [2026-08-19 MAC 监控汇总卡片](2026-08-19-mac-monitor-summary-cards.md)

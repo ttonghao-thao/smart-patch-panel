@@ -1,53 +1,45 @@
-# Decisions
+# DECISIONS
 
 ## Current Decisions Summary
 
-- CAD P0/P1 增强：坐标必须属于当前主图且房间/点位已确认；专业图采用三点仿射配准，独立文字不自动分房间，重复点位显式合并或分别编号。复核/发布采用版本检查，解析采用批次令牌和隔离输出。详见 `docs/features/cad-building-import.md`。
+本文件只记录仍影响系统的决定与替代关系；字段/状态在[DOMAIN_MODEL](DOMAIN_MODEL.md)，契约在[INTERFACES](INTERFACES.md)，未解决问题在[TASK_BOARD](TASK_BOARD.md)。基于用户已确认的[CURRENT_STATE](CURRENT_STATE.md)重建，不对既有代码缺口作“视同符合”处理。
 
-- 理线架使用 `CABLE_MANAGER` 类型，作为管理员手工维护的无端口机柜占位资产，型号支持1U/2U；保存样张与空端口列表即可完成型号，端口数量固定0。内置 `CABLE-1U` 为1U样张，2U需上传对应样张；不参与MQTT、SNMP、在线状态、链路或映射。详见 ADR-029。
+| 决定 | 当前有效范围/原因 | 依据 |
+|---|---|---|
+| 基线知识入口 | AGENTS只引导按任务读取3～5份核心文档；源码/Schema/迁移/接口/配置优先于描述，冲突保留证据、不自行猜测。核心文件各自唯一职责，历史默认不读 | 本次四阶段重建授权；替代ADR-002的入口/最高事实源规定 |
+| 串行/并行协作 | Git承接跨终端交付；并行修改使用隔离分支，切换终端前提交推送、接手--ff-only；不丢弃未提交用户工作 | [ADR-001](decisions/ADR-001-github-multi-terminal-workflow.md) |
+| 可靠MQTT入站 | 原报文先独立落库再业务处理，精确身份、等待REGISTER后重放；保留失败证据 | [ADR-004](decisions/ADR-004-mqtt-inbound-reliability-and-identity.md) |
+| 单活动连接 | Gateway持续装配，最多一个活动Broker配置；配置重载与重试仍属于后端 | [ADR-005](decisions/ADR-005-single-active-mqtt-runtime.md) |
+| 短时用户缓存 | 数据库账号状态决定鉴权，短缓存及主动失效避免长期JWT角色与账号状态漂移 | [ADR-006](decisions/ADR-006-short-lived-auth-user-cache.md) |
+| 时间口径 | 容器/JVM使用配置时区；协议仍Unix毫秒，不手工加八小时 | [ADR-007](decisions/ADR-007-compose-runtime-timezone.md) |
+| 型号/实例边界 | 型号与现场资产分离，确认端口原子保存并稳定绑定；具体身份与型号限制只见DOMAIN_MODEL | [ADR-008](decisions/ADR-008-device-model-rack-instance-boundary.md)、[ADR-017](decisions/ADR-017-device-model-port-atomic-configuration.md)、[ADR-026](decisions/ADR-026-device-panel-sample-height-and-operator-boundary.md) |
+| MQTT资产来源 | 专用入口的DTU/配线架由上报建档；资产资料与协议身份分离。通用/heartbeat例外是缺口，不是对此决定的正式替代 | [ADR-010](decisions/ADR-010-mqtt-managed-device-assets.md)、[ADR-012](decisions/ADR-012-dtu-panel-model-policy-and-device-views.md) |
+| 新环境Schema | 运行只扫描final-schema；已发布基线不改，结构变化追加版本。没有本轮已验证旧库升级承诺 | [ADR-011](decisions/ADR-011-final-schema-baseline.md) |
+| 规划与核验证据 | 手工与静态来源分开，RFID+SNMP只核验规划端点条件，不构造精确实际跳线。详细规则只见DOMAIN_MODEL | [ADR-014](decisions/ADR-014-manual-planning-static-actual-boundary.md)、[ADR-016](decisions/ADR-016-rfid-snmp-planned-link-verification.md) |
+| 只读观测与受控动作 | 实例端口概览与型号编辑分开；LED和映射操作是受控硬件动作。生产映射与协议联调保留各自入口 | [ADR-015](decisions/ADR-015-port-instance-overview-and-controlled-led.md)、[ADR-021](decisions/ADR-021-formal-mapping-sync-entry.md) |
+| 产品范围收缩 | 维持当前SPP运维与服务中心；退出旧GIS/巡检/分析/集成/批量运维页面，保留正式业务导出 | [ADR-019](decisions/ADR-019-p2-scope-cleanup-and-real-snmp-mac-scan.md)、[ADR-020](decisions/ADR-020-remove-health-and-consolidate-ops-loop.md)、[ADR-022](decisions/ADR-022-remove-legacy-batch-operations.md)、[ADR-024](decisions/ADR-024-service-command-query-and-test-command-boundary.md) |
+| 租户配置广播 | 7.15按已注册租户直接广播；APPLY单台旁路的协议/实现冲突仍待裁决 | [ADR-023](decisions/ADR-023-dtu-broadcast-config-tenant-scope.md) |
+| 真实VCT | 只通过受控SSH厂商适配器执行并留原始结果，不用模拟正常结果或任意CLI | [ADR-025](decisions/ADR-025-vct-cli-ssh-execution.md) |
+| 配置端口与观测接口 | 稳定配置事实独立于SNMP接口，不用ifIndex推断物理端口；MAC策略和VCT依赖明确边界 | [ADR-027](decisions/ADR-027-switch-configured-observed-port-boundary.md) |
+| CAD候选复核发布 | 选择已有楼栋；解析与业务发布分开，保留来源、确认与版本校验，不静默覆盖人工资料 | [ADR-028](decisions/ADR-028-building-multi-floor-dxf-review-publish.md) |
+| 无端口理线架 | 理线架作为占位资产，不伪造端口、IP或在线检测 | [ADR-029](decisions/ADR-029-cable-manager-passive-rack-asset.md) |
 
-- GitHub 仓库是 Mac 与 Windows 两台开发设备之间唯一的项目同步来源；Codex 对话、本地 `.env`、数据库、上传文件和运行目录不视为已同步的项目记忆。`smart-patch-panel` 是统一的本地仓库根目录，禁止再嵌套 `thao`；重新克隆时必须显式指定目标目录。
-- Windows 开发基线为 JDK 17、Maven 3 和兼容锁文件的 Node.js/npm；Docker 只用于按需基础设施或部署，不是本地编译和单元测试前置条件。
-- Docker Compose 服务统一使用 `APP_TIME_ZONE` 指定 IANA 时区，默认 `Asia/Shanghai`；Backend JVM 必须使用相同时区显示日志。该设置只影响本地时间展示，协议 `timestamp` 仍为 UTC Unix 毫秒。详见 ADR-007。
-- `docs/PROJECT_CORE.md` 是跨设备开发的核心入口；稳定约束写入该文件或 `AGENTS.md`，架构/产品决定写入本文件，完成记录和当前验证写入 `docs/TASK_BOARD.md`。
-- 项目知识按四层维护：`docs/features/` 保存当前功能，`docs/changes/` 保存每次变化，`docs/decisions/` 保存长期决定，`docs/regression/` 保存高风险回归；README、核心文档、决策摘要和任务板只承担入口或近期摘要。详见 ADR-002。
-- GitHub 是多人多终端协作的唯一共享事实源；并行工作必须使用独立分支和 Pull Request，直接修改 `main` 仅限明确串行的单终端工作。详见 ADR-001 和 `CONTRIBUTING.md`。
-- 设备切换前必须提交并推送当前工作，切换后的设备必须先执行 `git pull --ff-only`；禁止两台设备在未同步的情况下同时直接修改 `main`。
-- 核心功能和 MQTT 协议约束以 `docs/线架系统功能需求与MQTT协议设计.md` 为准。
-- Backend 业务包 `com.smartpatch.panel` 默认日志级别为 DEBUG，第三方框架根日志保持 INFO；MQTT 上下行 DEBUG 日志记录完整 JSON 以满足当前调试追踪，生产部署必须通过 `BACKEND_LOG_LEVEL=INFO` 关闭完整报文日志。
-- 【设备型号管理】是 `device_models` 型号主数据，并在同一页面完成品牌归属、型号、类型、端口数量、样张、U 高度、端口识别和端口确认；独立【设备端口管理】菜单已取消，历史路由统一重定向。新型号先进入 `DRAFT`，新增时填写的端口数量仅为识别前预设；带端口型号最终保存以已确认端口列表为权威，在同一事务内更新 `device_models.port_count` 后进入 `READY`，下游设备选择只允许 `READY`。当前产品只支持1U/2U，样张强制标准化为 `1000×(120×U高度)`；`OPERATOR`可通过受限接口配置样张和端口但不能修改型号主数据；删除端口必须提交精确ID集合。详见 ADR-008、ADR-009、ADR-017、ADR-026。
-- 【资源台账 > 端口管理】展示 `devices + ports` 的具体设备实例端口，型号端口只提供位置；规划链路和 RFID/SNMP 核验证据只读，不提供端口 CRUD。筛选不包含“模板”。设备导航中配线架按真实活动 DTU 归属分组，交换机固定按机柜分组，不提供“按规划关联 DTU”导航模式；交换机叶子可展示由有效规划链路间接得到的 DTU 摘要，但该摘要不是设备归属或实际链路。配线架 LED 是唯一受控操作，必须复核真实 DTU/Panel/端口归属和在线状态，并以 7.11 response 判定最终结果；交换机配置端口以 `ports` 为稳定事实，SNMP接口只作观测，禁止使用 `ifIndex=端口号`，仅唯一物理接口绑定可合并状态，未知或过期不猜测。详见 ADR-015、ADR-016、ADR-027。
-- 【系统配置】通过专用 `/api/system/mqtt-configs` 接口维护 MQTT 客户端；后端每次启动先将 `APP_MQTT_*` 同步到默认数据库配置，再由数据库配置驱动运行连接。客户端 ID 以环境变量为准、大小写不敏感唯一且不可编辑；Broker、用户、密码、根 Topic、选填的租户 ID 和启用状态可编辑并触发连接重载。MQTT 配置的空租户在数据库保存为 `NULL`，表示连接不绑定单一租户；7.14 发现广播以空字符串表示所有租户，但 DTU 业务身份和定向控制仍必须使用具体 `customer_id + dtu_id`。租户类型不再作为门户字段，数据库内部值自动维护。
-- 账号角色本期仅保留固定超级管理员 `admin` 和普通管理员 `ADMIN`；普通管理员由超级管理员维护，`SUPER_ADMIN` 继承当前 `ADMIN/OPERATOR` 能力，本期不做分权分域。
-- JWT 认证不得长期只信任令牌中的角色和账号状态；Backend 使用默认 15 秒的进程内用户详情短缓存，并在用户新增、编辑/启停、重置密码、删除及本人改密成功后按用户名立即失效。多实例之间最多容忍一个 TTL 窗口，详见 ADR-006。
-- “工作台”固定只包含“DTU监控大屏”“综合运营大屏”两个入口，不再提供“首页工作台”菜单、路由和页面；后台及大屏顶部只展示当前二级菜单名，不拼接一级菜单名。综合运营大屏采用“左右指标面板 + 中部单楼栋程序化 Three.js 数字孪生”布局，资产概览固定展示楼栋、楼层、房间、机柜、DTU、交换机、配线架、信息点八项；DTU、交换机、配线架按统一 `devices` 资产统计，DTU 在线状态与监控大屏共同使用未归档 `dtu_controllers`，页面不再展示底部 DTU 在线率、活跃告警、今日变更三项横条。其他运营数据继续从业务数据库实时聚合，禁止前端填充模拟数据。
-- 后台侧栏固定为 4 个业务分组、19 个主入口；【资源台账】增加独立【CAD图纸识别】，只恢复整栋多层 DXF 的候选复核和楼栋资源发布，不恢复已删除的园区 GIS、光缆或通用 CAD/GeoJSON 模块。其余【运维闭环】、服务中心和 SPP 范围保持不变。详见 ADR-019、ADR-020、ADR-022、ADR-024、ADR-025 及 ADR-028。
-- 整栋多层 ASCII DXF 必须选择已有楼栋后上传，转换器只生成图纸、楼层、房间和点位候选；管理员复核所有归属和冲突后才允许在一个事务中发布。CAD 原始ID保留为来源证据，现有业务数据和人工坐标不得静默覆盖，DWG 与二进制 DXF 暂不支持。详见 ADR-028。
-- 综合运维大屏中的设备标识为 MQTT Topic 和信封中的 `dtu_id`，对应数据库 `dtu_controllers.code`；系统不存在 SN 码作为该页面设备标识。
-- `devices` 是交换机、DTU、配线架的统一设备资产。DTU 和配线架只能由 MQTT REGISTER/状态同步创建，设备ID和类型只读；设备管理用于选择同类型型号、维护可选 IP 和安装位置，交换机可手工新增。配线架 IP 仅为页面一致性的可选资产资料，不参与 MQTT 通信或身份识别。历史未注册自定义 DTU 归档隐藏。详见 ADR-010（替代 ADR-003 的生命周期结论）。
-- 【设备管理】默认按真实 `DTU → 配线架` 关系展示，并提供按机柜位置的辅助视图；同一 DTU 的活动配线架通过 `dtu_controllers.default_panel_model_id` 统一型号，批量更新必须事务性同步全部活动子设备，后续 MQTT 新配线架自动继承。配线架不得单台改型号；型号变化造成 U 位冲突或缩减已关联端口时必须拒绝。详见 ADR-012。
-- 7.10 查询命令严格以各自规定的状态主题结束，只有 `response` 类命令走7.11；状态主题缺少 `original_msg_id` 时，同一 DTU 同一查询类型只允许一条等待命令。MQTT上行端口状态是配线架 RFID 原始事实，不再把两个配线架端口拼成实际链路；规划链路由配线架 RFID 与规划交换机端口 SNMP 联合核验。详见 ADR-013、ADR-016（后者替代前者的实际链路推导结论）。
-- MQTT 入站采用独立可靠收件箱：原始消息先提交，未知 DTU 消息按精确且大小写敏感的 `customer_id + dtu_id` 等待 REGISTER 后重放；绑定租户的运行配置拒绝非允许租户上行。`dtu_id` 不强制大写，但 Topic 与 Payload 及后续各类报文必须保持完全一致。发现广播记录请求、响应和超时。详见 ADR-004。
-- MQTT Gateway 始终随 Backend 装配，不使用全局启停环境变量；运行时最多一条 Broker 配置启用，切换时事务性停用旧配置。租户范围只来自当前运行配置，空租户表示当前 Broker 下所有租户；内置 Mosquitto 仍由 `COMPOSE_PROFILES=mqtt-broker` 独立控制。详见 ADR-005。
-- DTU 环境温度和湿度继续存储在 `dtu_env_readings`。
-- DTU 状态报文中的 CPU、内存和硬件温度存储在 `dtu_status_metric_readings`，与环境传感器数据分表保存，避免硬件温度和环境温度语义混淆。
-- DTU 状态指标和环境传感器历史数据只保留最近 7 天，由定时老化任务清理。
-- 综合运维大屏的刷新动作通过后端发布 `QUERY_DTU_STATUS` 和 `QUERY_ENV_SENSOR`，下发 Topic 为 `线架系统/{customer_id}/dtu/{dtu_id}/control`。
-- 【系统 > 控制接口测试】用于人工验证 7.10 下行控制指令，支持除 `OTA_UPGRADE` 外的八种命令；DTU、配线架和端口选择只来自真实 MQTT/设备数据，后端复核归属并写入命令记录与操作审计。`OTA_UPGRADE` 仍由独立固件升级菜单闭环处理。
-- 【映射同步入口】保留【系统 > 控制接口测试】作为协议联调工具；生产日常配置从【资源台账 > 机柜管理 > 规划链路】执行单端口 `SYNC_PORT_MAPPING` 或按 DTU 执行 `SYNC_ALL_MAPPING`，仅管理员可操作，必须以 7.11 response 确认 `APPLIED`，不自动把 7.5/7.6/7.7/7.8 观测 UID 变成期望映射。详见 ADR-021。
-- 【服务中心 > 指令管理】查询 `commands`、配置广播、发现请求和交换机发现/采集/VCT 审计，支持位置、类型、状态和时间筛选，详情只读。DTU/交换机位置使用当前资产关系；广播和全量发现没有单台位置，不得推断。交换机手动发现/采集必须写审计。控制接口测试及“测试指令记录”继续仅用于协议联调。详见 ADR-024。
-- MQTT 控制命令必须由后台统一记录 deadline 并超时收口；OTA 允许多阶段 response，最终以 REGISTER 固件版本确认成功；7.15 广播配置直接按必选且已注册的租户ID发布，按 `customer_id + dtu_id` 记录每台 DTU 的 7.11 response，不提供单台验证 DTU 旁路。详见 ADR-023。
-- DTU 固件升级包由后端解析 ZIP 并校验 checksum，固件 `.bin` 存储为 `/uploads/firmware/*.bin` 形式的 HTTP/HTTPS 可下载地址；前端不能把浏览器临时 `blob:` 地址作为 `OTA_UPGRADE.firmware_url` 下发给 DTU。
-- 【系统 > 固件升级】是 DTU OTA 的独立运维入口；设备列表必须复用【DTU监控大屏】的 `/api/ops-monitor/dtus`，以同一 `customer_id + dtu_id` 聚合 status/response，指令下发成功不等于最终升级成功。
-- 【系统】一级菜单固定只展示【系统配置、设备品牌、设备型号管理、控制接口测试、固件升级、用户管理、邮件通知、帮助文档】；原【设备端口管理】重定向到【设备型号管理】，原【DTU 管理】与【通知事件】入口从菜单移除但历史路由暂时保留。
-- 【系统 > 帮助文档】包含【接口规范、系统操作手册】两个同级模块。接口规范完整展示 `docs/线架系统功能需求与MQTT协议设计.md`，前端协议副本必须与源文件一致；系统操作手册总结当前生产菜单的初始化、设备接入、规划、运维和结果确认流程。旧 `/system/help` 保持为接口规范地址。
-- 【资源台账】只保留单一【楼栋管理】入口，由原楼栋工作台统一管理楼栋、楼层、房间和楼层图标；楼层底图仅支持 JPG/JPEG/PNG，替换底图不得删除业务数据或图标坐标；房间只能是普通房间或配线间其中一种，普通房间、配线间和信息点图标都必须可拖动并持久化坐标。
-- 楼栋户型图的标记上下文以资源树当前选中房间为唯一来源；普通房间和配线间都可包含多个信息点，但同一房间只能存在一个普通房间或配线间类型标记，禁止以切换标记类型绕过唯一性。
-- 信息点以全局唯一的“信息点ID”为业务标识，字符集固定为英文字母、数字和短横线，不再存在“信息点名称”属性；主机名称作为独立可选资料保留。信息点位置必须关联既有楼栋、楼层和房间，房间类型由房间数据自动确定；类型稳定编码为 `DATA/VOICE/ACCESS_CONTROL/SURVEILLANCE/AP/PRINTER/OTHER`；可通过模板导入、信息点管理新增或楼栋地图落点三种方式创建。楼栋地图删除信息点标记时必须同步删除对应信息点台账数据。
-- 楼栋地图双击信息点时，上部线路图以静态链路为期望基线展示“交换机—配线架—信息点”，并读取对应规划链路的 RFID + SNMP 联合核验；只有联合核验通过才显示绿色，否则显示核验中、异常或未知。没有静态链路时只展示通用设备标识，不显示推测的设备ID或端口。详见 ADR-014、ADR-016。
-- 机柜的直接归属对象是配线间，一个配线间可包含多个机柜，普通房间不得创建机柜；机柜内设备实例仅允许引用【设备型号管理】中的交换机、配线架、DTU或理线架型号，设备型号 U 高度作为上架占位的唯一来源。实例端口必须稳定关联型号端口，机柜坐标不得依赖数据库 ID 或插入顺序推断。
-- 机柜空 U 位只能选择已经存在、已完善型号且尚未上架的设备，不在机柜页面创建设备；上架结果回写统一设备资产。机柜页面的设备移除只清除机柜/U位和本机柜规划链路，不删除 `devices`/`ports` 或 MQTT 资产；MQTT 设备仍不可通过设备管理删除，手工交换机和理线架可真正删除。配线架上架/编辑必须选择真实未归档控制 DTU，当前机柜 DTU 优先，绑定关系写入 `dtu_panels` 并受租户校验。
-- 机柜规划链路只允许交换机端口连接配线架端口，不允许 DTU 或配线架到配线架跳线。`MANUAL` 可暂不选择信息点，后续可补充；`STATIC` 仍使用固定 18 列模板且全部字段必填。连线颜色表达 `PENDING/CORRECT/ERROR/UNKNOWN` 联合核验状态；只有 `MANUAL` 可拖动任一端点到同类型空闲端口，移动后重新核验，`STATIC` 只读。详见 ADR-009、ADR-014、ADR-016。
-- 系统不配置默认 DTU、配线架、交换机、机柜、上架设备或信息点，也不在巡检等业务页面预填默认机柜编号；这些业务台账允许为空，必须由用户操作或真实 MQTT REGISTER 按现场资源创建。历史 `RACK-001 / 核心机柜`、核心交换机、`IP-001`、`DTU-001 / 默认 DTU 控制器` 及其内置关联示例数据分别由 V39、V41、V43 定向清理；设备型号模板属于主数据，不属于默认设备资产。
-- MQTT 客户端配置模型：客户端 ID（client_id）在本系统全局唯一，恒取自环境变量 `APP_MQTT_CLIENT_ID`，页面新增与编辑均只读；同一 client_id 可配置多个 Broker URI，唯一性由 `(lower(client_id), broker_uri)` 联合保证（V44），不再要求 client_id 或 customer_id 全局唯一。每个 Broker 一组用户/密码/根Topic/租户ID，client_id、broker_uri、root_topic 必填，其余可空；同时只能启用一条运行配置（V37 `uk_mqtt_client_configs_single_active`），手动新增写入 `customer_type=1`，环境默认配置（`customer_type=0`）唯一由启动同步保留。
-- 项目交付目标已确定为全新零数据环境：Flyway 运行目录只使用 `backend/src/main/resources/db/final-schema/` 的单一最终 V1 基线，不再按 V1～V44 演进创建表，也不执行旧库数据迁移。基线不得写入客户、楼宇、机柜、DTU、信息点或链路等业务资产；仅保留运行必需的技术参考数据和设备型号模板。V1 发布后结构变化只可在该目录追加新版本；旧 `db/migration/` 仅作历史参考。详见 ADR-011。
+## Superseded与未裁决边界
+
+旧ADR正文不重写；这里按条目声明有效范围，旧标题“已接受”不等于全文仍有效。不能把部分替代扩大为整篇失效。
+
+| 历史结论 | 当前状态 | 替代依据/处理 |
+|---|---|---|
+| ADR-002协议文档最高及旧入口结构 | Superseded（部分） | 本文件基线知识入口；features/changes/decisions/regression的专题资料价值保留 |
+| ADR-003手工DTU与CUSTOM/DISCOVERED生命周期 | Superseded | [ADR-010](decisions/ADR-010-mqtt-managed-device-assets.md)；历史原文保留 |
+| ADR-008设备实例名称+编号 | Superseded（部分） | [ADR-009](decisions/ADR-009-unified-device-port-identity-and-rack-planning.md)统一业务ID；型号/实例分离仍有效 |
+| ADR-009手工规划必须绑定信息点/楼层必选 | Superseded（部分） | [ADR-014](decisions/ADR-014-manual-planning-static-actual-boundary.md)；当前关系见DOMAIN_MODEL |
+| ADR-009“所有devices.device_id全局唯一” | Conflict，未裁决 | 当前Schema分来源唯一；不虚构已批准的新全局索引决定，见C09 |
+| ADR-013两个配线架RFID构造actual_port_links | Superseded（部分） | [ADR-016](decisions/ADR-016-rfid-snmp-planned-link-verification.md)；四类查询完成主题仍有效 |
+| ADR-014精确静态/实际端口对比 | Superseded（部分） | [ADR-016](decisions/ADR-016-rfid-snmp-planned-link-verification.md)；MANUAL/STATIC业务边界保留 |
+| ADR-015规划/实际与旧四态聚合 | Superseded（部分） | [ADR-016](decisions/ADR-016-rfid-snmp-planned-link-verification.md)；端口只读与受控LED保留 |
+| ADR-018“聚合但保留全部历史模块” | Superseded（部分） | [ADR-019](decisions/ADR-019-p2-scope-cleanup-and-real-snmp-mac-scan.md)、[ADR-020](decisions/ADR-020-remove-health-and-consolidate-ops-loop.md)、[ADR-022](decisions/ADR-022-remove-legacy-batch-operations.md)、[ADR-024](decisions/ADR-024-service-command-query-and-test-command-boundary.md)；业务主入口+页内导航保留 |
+
+单台APPLY定位、panel_id生成方、全局用户租户授权范围、遗留NMS关系定位、CAD单位/项目符号映射要求均未形成新裁决。它们在TASK_BOARD中保持待处理，不因当前文档能够描述代码而被关闭。
+
+历史原始摘要及引用位置保留在[归档索引](archive/README.md)；只有当前说明不足以解释决定时才查旧材料。

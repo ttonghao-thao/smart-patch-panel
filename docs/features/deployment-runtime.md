@@ -2,7 +2,7 @@
 
 ## 当前行为
 
-- Docker Compose 中的 PostgreSQL、Redis、Mosquitto、MinIO、Backend 和 Frontend 均读取 `APP_TIME_ZONE`，默认值为 `Asia/Shanghai`。
+- Docker Compose 中的 PostgreSQL、Redis、Mosquitto、Backend、cad-converter 和 Frontend 均读取 `APP_TIME_ZONE`，默认值为 `Asia/Shanghai`。
 - Backend 同时通过 `JAVA_TOOL_OPTIONS=-Duser.timezone=...` 设置 JVM 默认时区，Spring Boot 日志使用与容器一致的本地时区。
 - Backend 与 Frontend 的 Alpine 运行时镜像安装 `tzdata`，容器内系统命令能够解析 IANA 时区。
 - `APP_TIME_ZONE` 只改变日期时间的解释与显示。容器与宿主机共享系统时钟，不需要也不允许在容器内校时。

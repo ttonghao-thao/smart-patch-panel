@@ -50,7 +50,6 @@ prepare_dir() {
 echo "Preparing host persistence directories from $ENV_FILE"
 prepare_dir HOST_POSTGRES_DATA_DIR ./data/postgres
 prepare_dir HOST_REDIS_DATA_DIR ./data/redis
-prepare_dir HOST_MINIO_DATA_DIR ./data/minio
 prepare_dir HOST_MQTT_DATA_DIR ./data/mosquitto
 prepare_dir HOST_UPLOAD_DIR ./data/uploads
 prepare_dir HOST_BACKEND_LOG_DIR ./logs/backend

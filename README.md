@@ -23,7 +23,7 @@
 - 后端：Spring Boot 3、Java 17、MyBatis-Plus、Spring Security、JWT、Flyway
 - 数据：PostgreSQL、Redis、Spring Cache
 - 通信：MQTT over TCP/IP，默认集成 Mosquitto Broker
-- 文件与导入：本地上传、MinIO 配置预留、CSV / XLSX 导入导出、整栋多层 DXF 候选识别与 SVG 转换
+- 文件与导入：本地上传、CSV / XLSX 导入导出、整栋多层 DXF 候选识别与 SVG 转换
 - 部署：Docker Compose、Nginx、后端非 root 运行
 
 ## 已实现功能
@@ -667,14 +667,12 @@ docker compose --env-file .env logs --tail=100 backend
 - 管理后台：http://localhost:8088
 - 运营大屏：http://localhost:8088/screen
 - 后端健康检查：http://localhost:8088/api/health
-- MinIO 控制台：http://localhost:9001
 - MQTT Broker：启用 `mqtt-broker` profile 时为 `tcp://localhost:1883`；禁用时使用 `APP_MQTT_BROKER_URI` 指向的外部 Broker
 
 默认持久化目录：
 
 - PostgreSQL：`./data/postgres`
 - Redis：`./data/redis`
-- MinIO：`./data/minio`
 - Mosquitto：`./data/mosquitto`
 - 上传文件和 CAD/DXF 源文件：`./data/uploads`
 - 后端日志：`./logs/backend`
@@ -723,7 +721,7 @@ echo 'vm.overcommit_memory = 1' | sudo tee /etc/sysctl.d/99-smart-patch-redis.co
 
 # 服务器上
 gzip -dc smart-patch-panel-business-images.tar.gz | docker load
-docker compose --env-file .env pull postgres redis mosquitto minio
+docker compose --env-file .env pull postgres redis mosquitto
 docker compose --env-file .env up -d
 ```
 
@@ -733,10 +731,10 @@ Windows 使用 JDK 17、Maven 3 和 Node.js/npm。JDK、Maven 的安装位置、
 
 ## 本地开发
 
-编译和单元测试不要求 Docker。需要完整本地运行时，可连接已有 PostgreSQL、Redis、MQTT、MinIO 服务；仅在已安装 Docker 的环境中使用下面的可选命令启动基础服务：
+编译和单元测试不要求 Docker。需要完整本地运行时，可连接已有 PostgreSQL、Redis 和 MQTT 服务；仅在已安装 Docker 的环境中使用下面的可选命令启动基础服务：
 
 ```bash
-docker compose up postgres redis mosquitto minio
+docker compose up postgres redis mosquitto
 ```
 
 后端：

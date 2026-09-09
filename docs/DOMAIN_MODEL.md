@@ -1,0 +1,114 @@
+# DOMAIN_MODEL
+
+本文集中维护对象身份、关系、状态含义；接口序列化见[INTERFACES](INTERFACES.md)。依据是final-schema V1～V16及当前业务服务，不以历史V1或旧需求代替最终结构。
+
+<a id="space"></a>
+## 空间与安装
+
+| 对象 | 表/身份 | 关系与约束 |
+|---|---|---|
+| Building | buildings.id；code/name等资料 | 一个楼栋包含多个Floor |
+| Floor | floors.id、building_id、floor_no | 没有floors.code；一个楼层包含多个Room及版本化底图 |
+| Room | rooms.id、floor_id、code | normal_room与wiring_room互斥；普通房间和配线间都可包含信息点 |
+| Cabinet | racks.id、room_id、capacity_u | Cabinet即Rack；专用创建只允许归属配线间；一个房间可有多个机柜 |
+| U | 无独立表 | 容量为racks.capacity_u；设备区间为start_u到start_u+u_height−1，专用服务检查连续占位、越界及重叠 |
+| MapAsset/Marker | map_assets、floor_plan_markers | 人工底图或CAD_SVG；一个房间至多一个房间类型标记；坐标按百分比保存 |
+
+部分空间外键允许NULL/删除后置空，这是Schema行为；专用业务创建要求已有上级，不能用数据库可空替代业务校验。换/删底图不删除空间和信息点，也不清除人工坐标。
+
+证据：[V1__final_schema.sql](../backend/src/main/resources/db/final-schema/V1__final_schema.sql)、[RoomController.java](../backend/src/main/java/com/smartpatch/panel/controller/RoomController.java)、[MapController.java](../backend/src/main/java/com/smartpatch/panel/controller/MapController.java)、[DevicePlacementService.java](../backend/src/main/java/com/smartpatch/panel/rack/DevicePlacementService.java)。
+
+<a id="device"></a>
+## 型号、设备与来源
+
+| 对象 | 配置事实 | 生命周期/关系 |
+|---|---|---|
+| DeviceBrand | device_brands | 品牌主数据 |
+| DeviceModel | device_models | DRAFT→READY；类型、U高度、标准样张及确认端口集合 |
+| ModelPort | device_model_ports | 型号端口名称/顺序及像素、百分比、ratio几何；不是现场观测 |
+| Device | devices | model_id引用型号，rack_id/start_u/u_height表示安装；profile_status为PENDING_MODEL/READY，与型号状态不同 |
+| Port | ports | 设备实例配置端口，通过model_port_id稳定关联型号端口 |
+
+当前设备类别为SWITCH、DTU、ELECTRONIC_PATCH_PANEL、CABLE_MANAGER。专用资产入口手工创建/删除交换机和理线架；DTU与配线架由MQTT同步建档并维护型号/位置资料。理线架只占1U/2U、0端口，无IP/SNMP/在线检测。
+
+devices.id是内部主键；device_id是最长32字符、区分大小写的业务标识。唯一索引分别为MANUAL来源的(device_id)、MQTT来源的(customer_id,device_type,device_id)，没有所有来源统一的device_id全局唯一约束。serial_no等保留列不构成另一套DTU身份。
+
+产品配置只允许1U/2U型号，数据库u_height>0约束更宽；型号高度决定实例占位。上架选择已有且型号完善的未上架资产；“从机柜移除”卸载并清本机柜规划，保留devices/ports。删除手工资产与卸载不同，删除机柜也不自动清设备侧RFID映射。
+
+专用入口中的MQTT身份只读，不代表所有接口都只读：通用CRUD及遗留心跳写入口仍存在，见[接口例外](INTERFACES.md#exceptions)。
+
+证据：[DeviceManagementService.java](../backend/src/main/java/com/smartpatch/panel/service/DeviceManagementService.java)、[DeviceModelManagementService.java](../backend/src/main/java/com/smartpatch/panel/service/DeviceModelManagementService.java)、[DevicePortProvisioningService.java](../backend/src/main/java/com/smartpatch/panel/rack/DevicePortProvisioningService.java)、[V15__cable_manager_device_type.sql](../backend/src/main/resources/db/final-schema/V15__cable_manager_device_type.sql)。
+
+<a id="edge"></a>
+## DTU、PatchPanel与RS485
+
+| 对象 | 当前身份与投影 | 责任边界 |
+|---|---|---|
+| DTU | dtu_controllers.id；customer_id+code，其中code承接dtu_id；关联devices资产 | 平台保存注册/心跳/在线/指标；正常MQTT路径按复合身份及大小写精确匹配 |
+| PatchPanel | dtu_panels以DTU和panel_id保存归属并关联devices；nms_patch_panels是NMS投影 | 平台接收上报panel_id；其生成方的协议文字仍冲突，不虚构平台生成逻辑 |
+| RS485节点 | nms_dtu_rs485_nodes及dtu_panels.address/position | address为总线地址，position为级联物理顺序，均不是U位；平台只读上报拓扑，不执行串口轮询 |
+| DTU指标 | dtu_env_readings、dtu_status_metric_readings | 环境温湿度与CPU/内存/硬件温度分表；无采样时间的环境消息不新增读数 |
+
+同一DTU活动配线架使用组级default_panel_model_id策略，后续新同步设备继承。资产IP是资料，配线架IP不参与MQTT通信；控制DTU关系在dtu_panels，不是devices上的dtu_controller_id列。
+
+证据：[MqttMessageProcessor.java](../backend/src/main/java/com/smartpatch/panel/mqtt/MqttMessageProcessor.java)、[DeviceManagementService.java](../backend/src/main/java/com/smartpatch/panel/service/DeviceManagementService.java)、[NmsTopologyService.java](../backend/src/main/java/com/smartpatch/panel/service/NmsTopologyService.java)。物理协议范围与字段只在[INTERFACES](INTERFACES.md#mqtt)维护。
+
+<a id="ports"></a>
+## Switch与端口事实
+
+交换机资产为devices，nms_switches.device_id连接采集目标；nms_switch_ports保存可变SNMP观测接口，nms_mac_snapshots保存观测MAC。资产IP可空，但有效采集目标必须配置IP、v1/v2c及团体字。
+
+| 标识 | 含义 |
+|---|---|
+| ports.id | 配置端口主键，规划端点及MAC策略引用此值 |
+| ports.port_id | 设备内正整数序号；port_name是可读接口名 |
+| ports.model_port_id | 型号端口/几何定义 |
+| nms_switch_ports.id | 观测接口主键，可能消失或重建 |
+| nms_switch_ports.if_index | SNMP索引，不能推导面板端口号 |
+
+配置端口离线仍存在，采集接口数不是面板端口总数。仅唯一匹配的物理接口可绑定配置端口；逻辑接口、歧义、未知命名保持未绑定，不以IF_INDEX_EXACT补猜。medium_type区分COPPER/FIBER/UNKNOWN，VCT还要求真实CLI接口名和确认物理电口。
+
+配线架端口的dtu_port_states与nms_patch_panel_ports保存物理状态、jumper UID、合规状态/告警；这些与规划核验独立。ALARM不应被解释为精确实际对端，观测UID也不会自动成为期望映射。
+
+证据：[NmsSnmpPollingService.java](../backend/src/main/java/com/smartpatch/panel/service/NmsSnmpPollingService.java)、[PortOverviewService.java](../backend/src/main/java/com/smartpatch/panel/service/PortOverviewService.java)、[V13__switch_logical_and_observed_port_boundary.sql](../backend/src/main/resources/db/final-schema/V13__switch_logical_and_observed_port_boundary.sql)。
+
+<a id="links"></a>
+## Link与核验
+
+planned_port_links表示期望关系：port_a_id为交换机ports.id，port_b_id为配线架ports.id。只支持交换机↔配线架；MANUAL信息点可空/后补并可移动端点，STATIC来自严格导入。活动端口占用、资源有效性与位置关系由规划服务和数据库约束检查。
+
+static_links/static_link_nodes/static_link_segments保存导入的“交换机—配线架—信息点”基线；planned_link_verifications保存核验状态、原因、证据级别及时间，不是另一套物理跳线表。
+
+| 状态 | 含义 |
+|---|---|
+| IDLE | 视图端口无活动规划 |
+| PENDING | 已请求核验，等待证据 |
+| CORRECT | 配线架在线、RFID新鲜CONNECTED且有UID；唯一绑定的规划交换机端口SNMP新鲜且operStatus=UP |
+| ERROR | 按服务判定顺序，物理DISCONNECTED/ILLEGAL或交换机adminStatus=DOWN |
+| UNKNOWN | 离线、证据缺失/过期/未绑定、缺UID或operStatus=DOWN等不足确认情形 |
+
+以上按PlannedLinkVerificationService中的条件顺序执行。CORRECT只能证明两个规划端点分别满足观测条件，不能证明是同一根跳线，交叉接错可能无法识别。compliance_status与此状态独立。
+
+期望映射、待交付值和已确认值分开，交付状态为PENDING/PUBLISHED/APPLIED/FAILED；发布不等于APPLIED。SYNC_ALL_MAPPING作用于整个DTU；移除规划可以保留设备侧映射，或先清除并等待成功响应。
+
+actual_port_links无当前Java读写；nms_port_relations仍有定时更新和信息点查询，但保留定位未裁决，不作为上述主模型。
+
+证据：[PortTopologyService.java](../backend/src/main/java/com/smartpatch/panel/rack/PortTopologyService.java)、[PlannedLinkVerificationService.java](../backend/src/main/java/com/smartpatch/panel/rack/PlannedLinkVerificationService.java)、[NmsMappingSyncService.java](../backend/src/main/java/com/smartpatch/panel/service/NmsMappingSyncService.java)、[NmsCorrelationService.java](../backend/src/main/java/com/smartpatch/panel/service/NmsCorrelationService.java)。
+
+<a id="point"></a>
+## InformationPoint与导入候选
+
+info_points及一对一info_point_profiles为同一信息点台账；code是全局唯一信息点ID（英文字母、数字、短横线），不存在独立信息点名称业务属性。主机名称、IP、MAC、部门、联系人、电话、类型、重要程度可空，位置由已有楼栋/楼层/房间确定。
+
+类型使用DATA/VOICE/ACCESS_CONTROL/SURVEILLANCE/AP/PRINTER/OTHER。登记MAC是人工基线，SNMP不会自动覆盖。底图不是创建台账前提；地图上的信息点标记删除会删除同一台账，不是仅清坐标。二维码详情不等于巡检。
+
+cad_import_jobs/sheets和cad_*_candidates保存未发布候选；cad_publish_batches/cad_entity_bindings保存发布及来源。parseToken区分解析批次，reviewVersion控制复核并发。只有通过确认、图纸/坐标/归属/重复校验的保存版本才发布为楼层、房间、底图及信息点；原始坐标与人工复核坐标分开。
+
+证据：[InfoPointController.java](../backend/src/main/java/com/smartpatch/panel/controller/InfoPointController.java)、[CadImportService.java](../backend/src/main/java/com/smartpatch/panel/service/CadImportService.java)。表头、DTO和事务结果见[导入契约](INTERFACES.md#import)。
+
+<a id="operations"></a>
+## 运维记录
+
+commands/command_logs、查询等待集合和映射目标描述控制生命周期；广播有目标快照与逐DTU响应；OTA最终由目标版本REGISTER确认。协议判据集中在[INTERFACES](INTERFACES.md#mqtt)。
+
+告警事实、合规状态、处置时间线与work_orders分离；工单可独立创建或关联告警。MAC事件使用规划与登记基线结合真实快照，不等于识别终端设备种类。VCT任务状态与检测结果分离，COMPLETED不代表NORMAL；报表/导出也不构成新的事实源。
