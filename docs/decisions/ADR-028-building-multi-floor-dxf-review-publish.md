@@ -36,3 +36,9 @@
 - `backend/src/main/resources/db/final-schema/V14__building_cad_import.sql`
 - `frontend/src/pages/CadImportPage.vue`
 - `frontend/src/components/CadDrawingViewer.vue`
+
+## 2026-09-10 复核辅助与层数约束补充
+
+用户确认实施楼层/房间匹配建议、批量分配房间及一键确认符合条件项。匹配与批量规则在后端计算，只读预览展示拟变更与跳过原因，管理员应用到草稿后沿用原版本化复核保存。不同专业图的同名候选不能自动认定同一真实房间，点位不按距离推断归属。
+
+CAD发布取消自动扩大floor_count的行为，与手工楼层数量约束保持一致。容量不足时阻止发布，由管理员明确调整楼栋设置或跳过多余楼层；设置变更带版本、原值校验和审计，正式发布仍是独立事务操作。

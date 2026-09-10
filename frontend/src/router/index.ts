@@ -46,6 +46,7 @@ const router = createRouter({
         { path: 'users', component: ResourcePage, meta: { title: '用户管理', resourceKey: 'users' } },
         { path: 'building-workbench', component: BuildingWorkbenchPage, meta: { title: '楼栋管理' } },
         { path: 'cad-imports', component: CadImportPage, meta: { title: 'CAD图纸识别' } },
+        { path: 'cad-imports/help', component: HelpDocumentPage, meta: { title: 'CAD识别使用帮助', documentKind: 'CAD识别使用帮助', documentSource: '/docs/cad-recognition-guide.md' } },
         { path: 'buildings', redirect: '/building-workbench' },
         { path: 'floors', redirect: '/building-workbench' },
         { path: 'rooms', redirect: '/building-workbench' },

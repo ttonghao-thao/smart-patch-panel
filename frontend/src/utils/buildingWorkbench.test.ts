@@ -21,7 +21,6 @@ describe('building management workbench', () => {
     expect(adminLayoutSource).toContain("{ path: '/cad-imports', label: 'CAD图纸识别'");
     expect(routerSource).toContain("path: 'cad-imports', component: CadImportPage");
     expect(routerSource).toContain("path: 'phase3/cad-imports', redirect: '/cad-imports'");
-    expect(cadImportSource).toContain('整栋多层 DXF 先解析为候选');
     expect(cadImportSource).toContain("['SUPER_ADMIN', 'ADMIN']");
     expect(cadImportSource).toContain('/review`');
     expect(cadImportSource).toContain('/publish`');

@@ -104,6 +104,9 @@ info_points及一对一info_point_profiles为同一信息点台账；code是全�
 
 cad_import_jobs/sheets和cad_*_candidates保存未发布候选；cad_publish_batches/cad_entity_bindings保存发布及来源。parseToken区分解析批次，reviewVersion控制复核并发。只有通过确认、图纸/坐标/归属/重复校验的保存版本才发布为楼层、房间、底图及信息点；原始坐标与人工复核坐标分开。
 
+楼栋 floor_count 是维护楼层数量上限，填写层数不会创建 floors。CAD 发布同样要求“已有楼层数 + 本次新建数”不超过设置；管理员可通过版本校验的专用操作明确调整楼栋层数，发布不再自动扩容。楼层按同楼栋同号、房间按同楼层唯一编号或唯一名称且同类型提供关联建议；歧义与重复保留人工处理。批量确认只产生建议，既有 review 接口保存接受后的草稿，所有写入仍以发布校验为准。
+
+
 证据：[InfoPointController.java](../backend/src/main/java/com/smartpatch/panel/controller/InfoPointController.java)、[CadImportService.java](../backend/src/main/java/com/smartpatch/panel/service/CadImportService.java)。表头、DTO和事务结果见[导入契约](INTERFACES.md#import)。
 
 <a id="operations"></a>

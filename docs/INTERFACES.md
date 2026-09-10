@@ -179,6 +179,12 @@ GET `/api/information-points/import/template`和`/api/rack/static-links/import/t
 
 POST /api/cad/imports上传已有buildingId及multipart file（ASCII DXF），GET列表/详情只读；POST /{id}/parse重解析；PUT /{id}/review保存reviewVersion及sheets/floors/rooms/points；POST candidates/registration/regions携带reviewVersion；POST publish把reviewVersion放query。候选confirmed、coordinateSheetId、xPercent/yPercent、mergedIntoId等按[CadImportController.java](../backend/src/main/java/com/smartpatch/panel/controller/CadImportController.java)与[CadImportService.java](../backend/src/main/java/com/smartpatch/panel/service/CadImportService.java)解析。
 
+CAD详情增加 existingFloors、existingRooms（仅目标楼栋，房间含 candidateRoomType）和 floorCapacity {configured,existing,creating,required}。候选下拉不再依赖全库分页截断的资源列表。
+
+POST /{id}/assistance 为管理员只读辅助预览：{reviewVersion,draft,operation,floorCandidateId?,pointIds?,roomCandidateId?}。draft沿用review的sheets/floors/rooms/points；只接受本任务候选ID的可编辑字段，归属及原始来源由服务端读取。operation支持MATCH_FLOORS、MATCH_ROOMS、ASSIGN_ROOM、CONFIRM_ROOMS、CONFIRM_POINTS、CONFIRM_ALL。房间匹配/本层确认/分配需要floorCandidateId；点位确认和分配需要本层显式pointIds；分配另需有效roomCandidateId。返回{reviewVersion,operation,changes,skipped,unchanged}，changes每项含kind/id/label/reason/values，skipped含kind/id/label/reason。只生成建议、不落库；应用后仍通过review保存版本，发布不接受辅助预览代替复核。
+
+POST /{id}/floor-capacity 为管理员写操作：{reviewVersion,expectedFloorCount,floorCount}。锁定任务与楼栋，拒绝旧复核版本、旧楼栋层数、非整数及小于发布所需数量的新层数；立即更新楼栋设置、递增reviewVersion、重新计算阻断并写审计，返回任务详情。不创建楼层。发布前再次校验容量，不再自动扩大floor_count；旧客户端发布超容量任务同样会被阻止。无需Schema迁移，需前后端一起更新。
+
 旧版本/已发布任务/未解决阻断拒绝写入，队列满503。三点配准、主图、位置和房间归属必须满足发布规则；仅复核通过的保存版本一次SQL事务发布，原文件/预览不随SQL回滚。单位未知确认门与项目符号映射编辑链未完整实现。
 
 Backend→converter：POST /convert/building-dxf，JSON {sourcePath,outputDir,regions}及Content-Length；是共享路径参数，不是DXF文件体。返回dxfVersion/units/layers/sheets/symbolMappings/summary；rooms和points在各sheet内部，后端再生成楼层等候选，最终以[CadImportWorker.java](../backend/src/main/java/com/smartpatch/panel/service/CadImportWorker.java)和[app.py](../cad-converter/app.py)为准。转换器GET /health，embedded等价执行--parse-file；HTTP转换路径受CAD_UPLOAD_ROOT限制。

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
-import { ElMessage, ElMessageBox, type UploadFile, type UploadFiles } from 'element-plus';
+import { useRouter } from 'vue-router';
+import { ElMessage, ElMessageBox, type UploadFile, type UploadFiles, type TableInstance } from 'element-plus';
 import http from '../api/http';
 import CadDrawingViewer from '../components/CadDrawingViewer.vue';
 import { useAuthStore } from '../stores/auth';
@@ -8,7 +9,7 @@ import { readApiErrorMessage } from '../utils/apiError';
 
 interface Building { id: number; code: string; name: string }
 interface FloorOption { id: number; buildingId: number; name: string; floorNo: number }
-interface RoomOption { id: number; floorId: number; code: string; name: string }
+interface RoomOption { id: number; floorId: number; code: string; name: string; candidateRoomType: string }
 interface CadSheet {
   bounds: { minX: number; minY: number; maxX: number; maxY: number };
   id: number; sheetTitle: string; floorLabel: string; professionalType: string; previewUrl?: string;
@@ -31,16 +32,17 @@ interface FloorCandidate {
 }
 interface CadJob {
   reviewVersion: number;
+  existingFloors: FloorOption[]; existingRooms: RoomOption[];
+  floorCapacity: { configured: number; existing: number; creating: number; required: number };
   id: number; jobNo: string; buildingId: number; buildingName: string; originalFileName: string;
   fileSize: number; status: string; progress: number; errorMessage?: string; createdAt: string;
   sheets?: CadSheet[]; floors?: FloorCandidate[]; summary?: Record<string, unknown>;
 }
 
+const router = useRouter();
 const auth = useAuthStore();
 const canOperate = computed(() => ['SUPER_ADMIN', 'ADMIN'].includes(String(auth.user?.role || '').toUpperCase()));
 const buildings = ref<Building[]>([]);
-const floorOptions = ref<FloorOption[]>([]);
-const roomOptions = ref<RoomOption[]>([]);
 const jobs = ref<CadJob[]>([]);
 const selectedBuildingId = ref<number>();
 const uploadFiles = ref<UploadFiles>([]);
@@ -127,8 +129,96 @@ async function registerSheet() {
     ElMessage.success('已配准到主图，请检查标记并确认');
   } catch (e) { ElMessage.error(readApiErrorMessage(e, '配准失败')); }
 }
-function confirmVisiblePoints() {
-  for (const point of filteredPoints.value) if (point.roomCandidateId && point.coordinateSheetId === currentFloor.value?.primarySheetId) point.confirmed = true;
+type AssistanceOperation = 'MATCH_FLOORS' | 'MATCH_ROOMS' | 'ASSIGN_ROOM' | 'CONFIRM_ROOMS' | 'CONFIRM_POINTS' | 'CONFIRM_ALL';
+interface AssistanceItem { kind: 'FLOOR' | 'ROOM' | 'POINT'; id: number; label: string; reason: string; values?: Record<string, unknown> }
+interface AssistanceResult { reviewVersion: number; operation: AssistanceOperation; changes: AssistanceItem[]; skipped: AssistanceItem[]; unchanged: number }
+const assisting = ref(false);
+const assistance = ref<AssistanceResult>();
+const assistanceOpen = ref(false);
+const assistanceSnapshot = ref('');
+const acknowledged = ref(false);
+const assistanceNeedsAcknowledgement = computed(() => assistance.value?.operation.startsWith('CONFIRM'));
+const selectedPointIds = ref<number[]>([]);
+const pointTable = ref<TableInstance>();
+function clearPointSelection() { selectedPointIds.value = []; pointTable.value?.clearSelection(); }
+const batchRoomId = ref<number>();
+const editingRoom = ref<RoomCandidate>();
+const editingPoint = ref<PointCandidate>();
+const roomEditorOpen = ref(false);
+const pointEditorOpen = ref(false);
+const capacityOpen = ref(false);
+const capacitySaving = ref(false);
+const requestedFloorCount = ref(1);
+const issueOpen = ref<string[]>([]);
+const capacity = computed(() => detail.value?.floorCapacity);
+const draftCreatingFloors = computed(() => detail.value?.floors?.filter(f => f.selected && f.action === 'CREATE').length || 0);
+const draftRequiredFloors = computed(() => (capacity.value?.existing || 0) + draftCreatingFloors.value);
+function openHelp() { window.open(router.resolve('/cad-imports/help').href, '_blank', 'noopener'); }
+function roomChanged() {
+  if (!editingRoom.value) return;
+  editingRoom.value.confirmed = false;
+  currentFloor.value?.points.filter(p => p.roomCandidateId === editingRoom.value?.id).forEach(p => { p.confirmed = false; });
+}
+function editRoom(row: RoomCandidate) { editingRoom.value = row; roomEditorOpen.value = true; }
+function editPoint(row: PointCandidate) { editingPoint.value = row; pointEditorOpen.value = true; }
+function changeFloorTarget() {
+  if (!currentFloor.value) return;
+  const floor = currentFloor.value;
+  const target = detail.value?.existingFloors.find(f => f.id === floor.targetFloorId);
+  if (floor.action === 'MATCH' && target) floor.proposedFloorNo = target.floorNo;
+  for (const room of floor.rooms) { room.confirmed = false; room.targetRoomId = undefined; if (room.action === 'MATCH') room.action = 'CREATE'; }
+  for (const point of floor.points) point.confirmed = false;
+}
+function changePrimarySheet() {
+  selectedSheetId.value = currentFloor.value?.primarySheetId;
+  currentFloor.value?.rooms.forEach(r => { r.confirmed = false; });
+  currentFloor.value?.points.forEach(p => { p.confirmed = false; });
+}
+async function previewAssistance(operation: AssistanceOperation) {
+  if (!detail.value || !editable.value) return;
+  assisting.value = true;
+  try {
+    const draft = buildReviewPayload();
+    const snapshot = JSON.stringify(draft);
+    const jobId = detail.value.id;
+    const { data } = await http.post<AssistanceResult>(`/cad/imports/${jobId}/assistance`, {
+      reviewVersion: detail.value.reviewVersion, draft, operation, floorCandidateId: currentFloor.value?.id,
+      pointIds: operation === 'ASSIGN_ROOM' ? selectedPointIds.value : filteredPoints.value.map(p => p.id), roomCandidateId: batchRoomId.value
+    });
+    if (detail.value?.id !== jobId || JSON.stringify(buildReviewPayload()) !== snapshot) {
+      ElMessage.warning('预览期间草稿已变化，请重新生成建议'); return;
+    }
+    assistance.value = data; assistanceSnapshot.value = snapshot; acknowledged.value = false; assistanceOpen.value = true;
+  } catch (e) { ElMessage.error(readApiErrorMessage(e, '生成复核建议失败')); }
+  finally { assisting.value = false; }
+}
+function applyAssistance() {
+  if (!assistance.value || !detail.value || (assistanceNeedsAcknowledgement.value && !acknowledged.value)) return;
+  if (JSON.stringify(buildReviewPayload()) !== assistanceSnapshot.value || detail.value.reviewVersion !== assistance.value.reviewVersion) {
+    ElMessage.warning('草稿或复核版本已变化，请重新生成建议'); assistanceOpen.value = false; return;
+  }
+  for (const item of assistance.value.changes) {
+    const rows: (FloorCandidate | RoomCandidate | PointCandidate)[] = item.kind === 'FLOOR' ? detail.value.floors || [] : item.kind === 'ROOM' ? detail.value.floors?.flatMap(f => f.rooms) || [] : detail.value.floors?.flatMap(f => f.points) || [];
+    const row = rows?.find(r => r.id === item.id);
+    if (row && item.values) Object.assign(row, item.values);
+  }
+  ElMessage.success(`已应用 ${assistance.value.changes.length} 项，${assistance.value.skipped.length} 项仍需处理；请保存复核`);
+  assistanceOpen.value = false;
+}
+function openCapacity() {
+  requestedFloorCount.value = Math.max(draftRequiredFloors.value, capacity.value?.configured || 1); capacityOpen.value = true;
+}
+async function adjustCapacity() {
+  if (!detail.value || dirty.value || !capacity.value) return;
+  capacitySaving.value = true;
+  try {
+    const { data } = await http.post<CadJob>(`/cad/imports/${detail.value.id}/floor-capacity`, {
+      reviewVersion: detail.value.reviewVersion, expectedFloorCount: capacity.value.configured, floorCount: requestedFloorCount.value
+    });
+    detail.value = data; savedPayload.value = JSON.stringify(buildReviewPayload()); capacityOpen.value = false;
+    await loadJobs(); ElMessage.success('楼栋层数已调整');
+  } catch (e) { ElMessage.error(readApiErrorMessage(e, '调整楼栋层数失败')); }
+  finally { capacitySaving.value = false; }
 }
 
 const currentFloor = computed(() => detail.value?.floors?.find((floor) => floor.id === activeFloorId.value));
@@ -156,14 +246,8 @@ function formatSize(size: number) {
 }
 
 async function loadBaseData() {
-  const [buildingResponse, floorResponse, roomResponse] = await Promise.all([
-    http.get('/buildings', { params: { current: 1, size: 500 } }),
-    http.get('/floors/options'),
-    http.get('/rooms', { params: { current: 1, size: 2000 } })
-  ]);
-  buildings.value = buildingResponse.data.records || [];
-  floorOptions.value = floorResponse.data.records || [];
-  roomOptions.value = roomResponse.data.records || [];
+  const { data } = await http.get('/buildings', { params: { current: 1, size: 500 } });
+  buildings.value = data.records || [];
 }
 
 async function loadJobs() {
@@ -185,6 +269,8 @@ async function openJob(id: number, quiet = false) {
     }
     const { data } = await http.get<CadJob>(`/cad/imports/${id}`);
     detail.value = data;
+    clearPointSelection(); batchRoomId.value = undefined;
+    assistanceOpen.value = false; roomEditorOpen.value = false; pointEditorOpen.value = false;
     savedPayload.value = JSON.stringify(buildReviewPayload());
     const firstFloor = data.floors?.[0];
     if (!activeFloorId.value || !data.floors?.some((floor) => floor.id === activeFloorId.value)) {
@@ -258,7 +344,7 @@ async function upload() {
 }
 
 function floorsForBuilding() {
-  return floorOptions.value.filter((floor) => floor.buildingId === detail.value?.buildingId);
+  return detail.value?.existingFloors || [];
 }
 
 function targetFloorId(floor: FloorCandidate) {
@@ -267,7 +353,7 @@ function targetFloorId(floor: FloorCandidate) {
 
 function roomsForCandidate(floor: FloorCandidate) {
   const floorId = targetFloorId(floor);
-  return floorId ? roomOptions.value.filter((room) => room.floorId === floorId) : [];
+  return floorId ? (detail.value?.existingRooms || []).filter((room) => room.floorId === floorId) : [];
 }
 
 function sheetsForFloor(floor: FloorCandidate) {
@@ -276,6 +362,7 @@ function sheetsForFloor(floor: FloorCandidate) {
 
 function selectFloor(floor: FloorCandidate) {
   activeFloorId.value = floor.id;
+  clearPointSelection(); batchRoomId.value = undefined;
   const sheet = detail.value?.sheets?.find((item) => item.id === floor.primarySheetId) || sheetsForFloor(floor)[0];
   selectedSheetId.value = sheet?.id;
   sourceSheetId.value = undefined;
@@ -382,15 +469,9 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
 
 <template>
   <div v-loading="loading" class="cad-import-page">
-    <el-alert
-      title="整栋多层 DXF 先解析为候选，复核通过后才会一次发布；上传不会直接修改楼栋资源。"
-      type="info"
-      :closable="false"
-      show-icon
-    />
-
-    <el-card v-if="canOperate" shadow="never" class="upload-card">
+    <el-card shadow="never" class="upload-card">
       <div class="upload-row">
+        <template v-if="canOperate">
         <el-select v-model="selectedBuildingId" filterable placeholder="选择已有目标楼栋" style="width: 260px">
           <el-option v-for="building in buildings" :key="building.id" :label="`${building.name}（${building.code}）`" :value="building.id" />
         </el-select>
@@ -406,6 +487,8 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
         </el-upload>
         <el-button type="primary" :loading="uploading" @click="upload">上传并识别</el-button>
         <span class="upload-tip">仅 ASCII DXF，最大 256 MiB</span>
+        </template>
+        <el-button class="cad-help-link" link type="primary" @click="openHelp">CAD识别使用帮助</el-button>
       </div>
     </el-card>
 
@@ -437,8 +520,24 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
           </div>
         </div>
         <el-alert v-if="detail.errorMessage" :title="detail.errorMessage" type="error" :closable="false" show-icon />
-        <el-alert v-for="(issue, index) in reviewIssues" :key="index" :title="issue" type="warning" :closable="false" />
-        <el-alert v-for="(issue, index) in recognitionWarnings" :key="`recognition-${index}`" :title="issue" type="warning" :closable="false" />
+        <div v-if="capacity" class="capacity-row">
+          <span>楼栋设置 {{ capacity.configured }} 层 · 已有 {{ capacity.existing }} 层 · 本次新建 {{ draftCreatingFloors }} 层 · 发布后共 {{ draftRequiredFloors }} 层</span>
+          <el-button v-if="editable" :disabled="dirty" @click="openCapacity">调整楼栋层数</el-button>
+        </div>
+        <el-alert v-if="capacity && draftRequiredFloors > capacity.configured" type="warning" :closable="false" title="发布后楼层数量超过楼栋设置；请先保存复核，再明确调整层数，或跳过多余楼层。" />
+        <div v-if="editable" class="review-tools">
+          <el-button :loading="assisting" @click="previewAssistance('MATCH_FLOORS')">楼层匹配建议</el-button>
+          <el-button :loading="assisting" @click="previewAssistance('CONFIRM_ALL')">一键确认符合条件项</el-button>
+          <span class="muted">先查看处理清单，应用后保存复核</span>
+        </div>
+        <el-collapse v-model="issueOpen">
+          <el-collapse-item v-if="reviewIssues.length" name="blockers" :title="`上次保存：${reviewIssues.length} 项发布阻断，点击查看`">
+            <ul class="issue-list"><li v-for="issue in reviewIssues" :key="issue">{{ issue }}</li></ul>
+          </el-collapse-item>
+          <el-collapse-item v-if="recognitionWarnings.length" name="recognition" :title="`识别警告（${recognitionWarnings.length}），请结合原图核对`">
+            <ul class="issue-list"><li v-for="issue in recognitionWarnings" :key="issue">{{ issue }}</li></ul>
+          </el-collapse-item>
+        </el-collapse>
       </el-card>
 
       <div v-if="detail.floors?.length" class="review-layout">
@@ -459,15 +558,15 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
           <el-card shadow="never">
             <el-form inline label-width="88px" :disabled="!editable">
               <el-form-item label="处理方式">
-                <el-select v-model="currentFloor.action" style="width: 130px"><el-option label="新建" value="CREATE" /><el-option label="关联已有" value="MATCH" /><el-option label="跳过" value="SKIP" /></el-select>
+                <el-select v-model="currentFloor.action" @change="changeFloorTarget" style="width: 130px"><el-option label="新建" value="CREATE" /><el-option label="关联已有" value="MATCH" /><el-option label="跳过" value="SKIP" /></el-select>
               </el-form-item>
               <el-form-item label="楼层名称"><el-input v-model="currentFloor.proposedName" style="width: 150px" /></el-form-item>
               <el-form-item label="楼层号"><el-input-number v-model="currentFloor.proposedFloorNo" :controls="false" style="width: 110px" /></el-form-item>
               <el-form-item v-if="currentFloor.action === 'MATCH'" label="已有楼层">
-                <el-select v-model="currentFloor.targetFloorId" style="width: 180px"><el-option v-for="floor in floorsForBuilding()" :key="floor.id" :label="`${floor.name}（${floor.floorNo}）`" :value="floor.id" /></el-select>
+                <el-select v-model="currentFloor.targetFloorId" @change="changeFloorTarget" style="width: 180px"><el-option v-for="floor in floorsForBuilding()" :key="floor.id" :label="`${floor.name}（${floor.floorNo}）`" :value="floor.id" /></el-select>
               </el-form-item>
               <el-form-item label="主户型图">
-                <el-select v-model="currentFloor.primarySheetId" style="width: 230px" @change="selectedSheetId = currentFloor?.primarySheetId">
+                <el-select v-model="currentFloor.primarySheetId" style="width: 230px" @change="changePrimarySheet">
                   <el-option v-for="sheet in sheetsForFloor(currentFloor)" :key="sheet.id" :label="sheet.sheetTitle" :value="sheet.id" />
                 </el-select>
               </el-form-item>
@@ -494,34 +593,38 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
           <el-card shadow="never">
             <el-tabs>
               <el-tab-pane :label="`房间候选（${currentFloor.rooms.length}）`">
-                <el-table :data="currentFloor.rooms" max-height="420" :inert="!editable || undefined">
-                  <el-table-column label="位置" width="80"><template #default="{ row }"><el-button link @click="locate('R', row)">定位</el-button></template></el-table-column>
-                  <el-table-column label="确认" width="70"><template #default="{ row }"><el-checkbox v-model="row.confirmed" :disabled="!editable || row.coordinateSheetId !== currentFloor.primarySheetId" /></template></el-table-column>
-                  <el-table-column width="54"><template #default="{ row }"><el-checkbox v-model="row.selected" /></template></el-table-column>
-                  <el-table-column prop="sourceText" label="CAD文字" min-width="150" show-overflow-tooltip />
-                  <el-table-column label="房间编号" width="130"><template #default="{ row }"><el-input v-model="row.proposedCode" /></template></el-table-column>
-                  <el-table-column label="房间名称" min-width="150"><template #default="{ row }"><el-input v-model="row.proposedName" /></template></el-table-column>
-                  <el-table-column label="类型" width="125"><template #default="{ row }"><el-select v-model="row.proposedRoomType"><el-option label="普通房间" value="NORMAL" /><el-option label="配线间" value="WIRING" /></el-select></template></el-table-column>
-                  <el-table-column label="处理" width="125"><template #default="{ row }"><el-select v-model="row.action"><el-option label="新建" value="CREATE" /><el-option label="关联" value="MATCH" /><el-option label="跳过" value="SKIP" /></el-select></template></el-table-column>
-                  <el-table-column label="关联房间" min-width="170"><template #default="{ row }"><el-select v-model="row.targetRoomId" :disabled="row.action !== 'MATCH'" filterable clearable><el-option v-for="room in roomsForCandidate(currentFloor)" :key="room.id" :label="`${room.name}（${room.code}）`" :value="room.id" /></el-select></template></el-table-column>
+                <div v-if="editable" class="review-tools">
+                  <el-button :loading="assisting" @click="previewAssistance('MATCH_ROOMS')">已有房间匹配建议</el-button>
+                  <el-button :loading="assisting" @click="previewAssistance('CONFIRM_ROOMS')">确认本层符合条件的房间</el-button>
+                </div>
+                <el-table :data="currentFloor.rooms" max-height="520" row-key="id">
+                  <el-table-column label="纳入" width="60"><template #default="{ row }"><el-checkbox v-model="row.selected" :disabled="!editable" aria-label="纳入发布" @change="row.confirmed = false" /></template></el-table-column>
+                  <el-table-column label="确认" width="60"><template #default="{ row }"><el-checkbox v-model="row.confirmed" aria-label="房间已确认" :disabled="!editable || !row.selected || row.action === 'SKIP' || row.coordinateSheetId !== currentFloor.primarySheetId" /></template></el-table-column>
+                  <el-table-column label="房间" min-width="170"><template #default="{ row }"><div>{{ row.proposedName }}</div><div class="muted">{{ row.proposedCode }}</div><div v-if="row.action === 'MATCH'" class="muted">关联：{{ roomsForCandidate(currentFloor).find(r => r.id === row.targetRoomId)?.name || '尚未选择' }}</div></template></el-table-column>
+                  <el-table-column label="类型" width="96"><template #default="{ row }">{{ row.proposedRoomType === 'WIRING' ? '配线间' : '普通房间' }}</template></el-table-column>
+                  <el-table-column label="处理" width="80"><template #default="{ row }">{{ { CREATE: '新建', MATCH: '关联', SKIP: '跳过' }[row.action as string] }}</template></el-table-column>
+                  <el-table-column label="位置状态" min-width="120"><template #default="{ row }">{{ row.coordinateSheetId === currentFloor.primarySheetId ? '主图位置' : '待配准主图' }}</template></el-table-column>
+                  <el-table-column label="操作" width="124"><template #default="{ row }"><div class="row-actions"><el-button link @click="locate('R', row)">定位</el-button><el-button link type="primary" :disabled="!editable" @click="editRoom(row)">编辑</el-button></div></template></el-table-column>
                 </el-table>
               </el-tab-pane>
               <el-tab-pane :label="`信息点候选（${currentFloor.points.length}）`">
-                <div class="detail-actions">
-                  <el-select v-model="candidateFilter" style="width: 170px"><el-option label="全部点位" value="ALL" /><el-option label="待确认" value="UNCONFIRMED" /><el-option label="未分配房间" value="ROOM" /><el-option label="未配准主图" value="COORDINATE" /><el-option label="重复编号" value="DUPLICATE" /></el-select>
-                  <el-button v-if="editable" @click="confirmVisiblePoints">确认当前筛选的有效归属及位置</el-button>
+                <div class="review-tools">
+                  <el-select v-model="candidateFilter" style="width: 160px" @change="clearPointSelection"><el-option label="全部点位" value="ALL" /><el-option label="待确认" value="UNCONFIRMED" /><el-option label="未分配房间" value="ROOM" /><el-option label="未配准主图" value="COORDINATE" /><el-option label="重复编号" value="DUPLICATE" /></el-select>
+                  <el-button v-if="editable" :loading="assisting" @click="previewAssistance('CONFIRM_POINTS')">确认筛选中符合条件的点位</el-button>
                 </div>
-                <el-table :data="filteredPoints" max-height="500" :inert="!editable || undefined">
-                  <el-table-column label="位置" width="80"><template #default="{ row }"><el-button link @click="locate('P', row)">定位</el-button></template></el-table-column>
-                  <el-table-column label="确认" width="70"><template #default="{ row }"><el-checkbox v-model="row.confirmed" :disabled="!editable || !row.roomCandidateId || row.coordinateSheetId !== currentFloor.primarySheetId" /></template></el-table-column>
-                  <el-table-column width="54"><template #default="{ row }"><el-checkbox v-model="row.selected" /></template></el-table-column>
-                  <el-table-column prop="cadLocalId" label="CAD原始ID" width="120" />
-                  <el-table-column label="系统信息点ID" min-width="230"><template #default="{ row }"><el-input v-model="row.proposedCode" /></template></el-table-column>
-                  <el-table-column label="类型" width="140"><template #default="{ row }"><el-select v-model="row.serviceType"><el-option v-for="(label, value) in serviceLabels" :key="value" :label="label" :value="value" /></el-select></template></el-table-column>
-                  <el-table-column label="所属房间" min-width="180"><template #default="{ row }"><el-select v-model="row.roomCandidateId" filterable clearable @change="row.confirmed = false"><el-option v-for="room in currentFloor.rooms.filter((item) => item.selected && item.action !== 'SKIP')" :key="room.id" :label="`${room.proposedName}（${room.proposedCode}）`" :value="room.id" /></el-select></template></el-table-column>
-                  <el-table-column label="处理" width="120"><template #default="{ row }"><el-select v-model="row.action"><el-option label="新建" value="CREATE" /><el-option label="跳过" value="SKIP" /></el-select></template></el-table-column>
-                  <el-table-column label="重复合并到" min-width="190"><template #default="{ row }"><el-select v-model="row.mergedIntoId" clearable filterable @change="row.action = row.mergedIntoId ? 'SKIP' : 'CREATE'; row.confirmed = false"><el-option v-for="target in currentFloor.points.filter(p => p.id !== row.id && p.action === 'CREATE' && p.selected && !p.mergedIntoId)" :key="target.id" :label="`${target.proposedCode} (#${target.id})`" :value="target.id" /></el-select></template></el-table-column>
-                  <el-table-column prop="issueMessage" label="识别提示" min-width="190" show-overflow-tooltip />
+                <div v-if="editable" class="review-tools">
+                  <span>已选择 {{ selectedPointIds.length }} 项</span>
+                  <el-select v-model="batchRoomId" placeholder="批量分配到房间" filterable clearable style="width: 220px"><el-option v-for="room in currentFloor.rooms.filter(r => r.selected && r.action !== 'SKIP')" :key="room.id" :label="`${room.proposedName}（${room.proposedCode}）`" :value="room.id" /></el-select>
+                  <el-button :loading="assisting" :disabled="!selectedPointIds.length || !batchRoomId" @click="previewAssistance('ASSIGN_ROOM')">预览分配</el-button>
+                </div>
+                <el-table ref="pointTable" :data="filteredPoints" max-height="520" row-key="id" @selection-change="(rows: PointCandidate[]) => selectedPointIds = rows.map(r => r.id)">
+                  <el-table-column v-if="editable" type="selection" width="44" :selectable="(row: PointCandidate) => row.selected && row.action === 'CREATE'" />
+                  <el-table-column label="纳入" width="60"><template #default="{ row }"><el-checkbox v-model="row.selected" aria-label="纳入发布" :disabled="!editable" @change="row.confirmed = false" /></template></el-table-column>
+                  <el-table-column label="确认" width="60"><template #default="{ row }"><el-checkbox v-model="row.confirmed" aria-label="信息点已确认" :disabled="!editable || !row.selected || row.action === 'SKIP' || !row.roomCandidateId || row.coordinateSheetId !== currentFloor.primarySheetId" /></template></el-table-column>
+                  <el-table-column label="信息点" min-width="180"><template #default="{ row }"><div>{{ row.cadLocalId }} · {{ serviceLabels[row.serviceType] }}</div><div class="candidate-code">{{ row.proposedCode }}</div></template></el-table-column>
+                  <el-table-column label="所属房间" min-width="140"><template #default="{ row }">{{ currentFloor.rooms.find(r => r.id === row.roomCandidateId)?.proposedName || '未分配' }}<div v-if="row.coordinateSheetId !== currentFloor.primarySheetId" class="muted">待配准主图</div></template></el-table-column>
+                  <el-table-column label="处理" width="80"><template #default="{ row }">{{ row.mergedIntoId ? '合并' : row.action === 'SKIP' ? '跳过' : '新建' }}</template></el-table-column>
+                  <el-table-column label="操作" width="124"><template #default="{ row }"><div class="row-actions"><el-button link @click="locate('P', row)">定位</el-button><el-button link type="primary" :disabled="!editable" @click="editPoint(row)">编辑</el-button></div></template></el-table-column>
                 </el-table>
               </el-tab-pane>
             </el-tabs>
@@ -529,6 +632,44 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
         </div>
       </div>
     </template>
+    <el-dialog v-model="roomEditorOpen" title="编辑房间候选" width="620px">
+      <el-form v-if="editingRoom && currentFloor" label-width="100px" :disabled="!editable" @change="roomChanged">
+        <el-form-item label="CAD文字">{{ editingRoom.sourceText }}</el-form-item>
+        <el-form-item label="房间编号"><el-input v-model="editingRoom.proposedCode" maxlength="64" /></el-form-item>
+        <el-form-item label="房间名称"><el-input v-model="editingRoom.proposedName" maxlength="128" /></el-form-item>
+        <el-form-item label="类型"><el-select v-model="editingRoom.proposedRoomType" @change="roomChanged"><el-option label="普通房间" value="NORMAL" /><el-option label="配线间" value="WIRING" /></el-select></el-form-item>
+        <el-form-item label="处理"><el-select v-model="editingRoom.action" @change="roomChanged"><el-option label="新建" value="CREATE" /><el-option label="关联已有" value="MATCH" /><el-option label="跳过" value="SKIP" /></el-select></el-form-item>
+        <el-form-item v-if="editingRoom.action === 'MATCH'" label="关联房间"><el-select v-model="editingRoom.targetRoomId" filterable clearable placeholder="先关联已有楼层，再选择房间" @change="roomChanged"><el-option v-for="room in roomsForCandidate(currentFloor)" :key="room.id" :label="`${room.name}（${room.code}）`" :value="room.id" /></el-select></el-form-item>
+      </el-form>
+      <template #footer><el-button @click="roomEditorOpen = false">完成编辑，返回复核</el-button></template>
+    </el-dialog>
+    <el-dialog v-model="pointEditorOpen" title="编辑信息点候选" width="660px">
+      <el-form v-if="editingPoint && currentFloor" label-width="120px" :disabled="!editable" @change="editingPoint.confirmed = false">
+        <el-form-item label="CAD原始ID">{{ editingPoint.cadLocalId }}</el-form-item>
+        <el-form-item label="系统信息点ID"><el-input v-model="editingPoint.proposedCode" maxlength="64" /></el-form-item>
+        <el-form-item label="类型"><el-select v-model="editingPoint.serviceType" @change="editingPoint.confirmed = false"><el-option v-for="(label, value) in serviceLabels" :key="value" :label="label" :value="value" /></el-select></el-form-item>
+        <el-form-item label="所属房间"><el-select v-model="editingPoint.roomCandidateId" filterable clearable @change="editingPoint.confirmed = false"><el-option v-for="room in currentFloor.rooms.filter(r => r.selected && r.action !== 'SKIP')" :key="room.id" :label="`${room.proposedName}（${room.proposedCode}）`" :value="room.id" /></el-select></el-form-item>
+        <el-form-item label="处理"><el-select v-model="editingPoint.action" @change="editingPoint.confirmed = false; editingPoint.mergedIntoId = undefined"><el-option label="新建" value="CREATE" /><el-option label="跳过" value="SKIP" /></el-select></el-form-item>
+        <el-form-item label="重复合并到"><el-select v-model="editingPoint.mergedIntoId" filterable clearable @change="editingPoint.action = editingPoint.mergedIntoId ? 'SKIP' : 'CREATE'; editingPoint.confirmed = false"><el-option v-for="point in currentFloor.points.filter(p => p.id !== editingPoint?.id && p.selected && p.action === 'CREATE' && !p.mergedIntoId)" :key="point.id" :label="`${point.cadLocalId}（${point.proposedCode}，#${point.id}）`" :value="point.id" /></el-select></el-form-item>
+        <el-form-item label="识别提示">{{ editingPoint.issueMessage }}</el-form-item>
+      </el-form>
+      <template #footer><el-button @click="pointEditorOpen = false">完成编辑，返回复核</el-button></template>
+    </el-dialog>
+    <el-dialog v-model="assistanceOpen" title="复核辅助处理清单" width="780px">
+      <template v-if="assistance">
+        <p>可处理 {{ assistance.changes.length }} 项，需人工处理 {{ assistance.skipped.length }} 项，未变更 {{ assistance.unchanged }} 项。</p>
+        <el-tabs><el-tab-pane :label="`可处理（${assistance.changes.length}）`"><el-table :data="assistance.changes" max-height="380"><el-table-column prop="label" label="候选" min-width="220" /><el-table-column prop="reason" label="拟执行操作" min-width="320" /></el-table></el-tab-pane><el-tab-pane :label="`需人工处理（${assistance.skipped.length}）`"><el-table :data="assistance.skipped" max-height="380"><el-table-column prop="label" label="候选" min-width="220" /><el-table-column prop="reason" label="原因" min-width="320" /></el-table></el-tab-pane></el-tabs>
+        <el-checkbox v-if="assistanceNeedsAcknowledgement" v-model="acknowledged">我已对照图纸核对本次可处理项的位置、房间及编号</el-checkbox>
+        <p class="muted">应用只修改当前草稿，保存复核后才会重新检查发布条件。</p>
+      </template>
+      <template #footer><el-button @click="assistanceOpen = false">取消</el-button><el-button type="primary" :disabled="!editable || !assistance?.changes.length || (assistanceNeedsAcknowledgement && !acknowledged)" @click="applyAssistance">应用到复核草稿</el-button></template>
+    </el-dialog>
+    <el-dialog v-model="capacityOpen" title="明确调整楼栋层数" width="540px">
+      <p>当前设置 {{ capacity?.configured }} 层；已有 {{ capacity?.existing }} 层，本次新建 {{ capacity?.creating }} 层，发布后需要 {{ capacity?.required }} 层。</p>
+      <p>确认后立即更新楼栋层数，不创建楼层；CAD成果仍需单独发布。</p>
+      <el-input-number v-model="requestedFloorCount" :min="Math.max(1, capacity?.required || 1)" :precision="0" />
+      <template #footer><el-button @click="capacityOpen = false">取消</el-button><el-button type="primary" :loading="capacitySaving" :disabled="!editable || dirty" @click="adjustCapacity">确认调整楼栋层数</el-button></template>
+    </el-dialog>
     <el-dialog v-model="supplement" title="人工补录候选（使用当前主图点击坐标）" width="480px">
       <el-form label-width="90px"><el-form-item label="类型"><el-select v-model="addition.kind"><el-option label="房间" value="ROOM" /><el-option label="信息点" value="POINT" /></el-select></el-form-item><el-form-item label="编号"><el-input v-model="addition.code" maxlength="64" /></el-form-item><el-form-item v-if="addition.kind === 'ROOM'" label="房间名称"><el-input v-model="addition.name" maxlength="128" /></el-form-item></el-form>
       <template #footer><el-button :disabled="!editable || dirty" @click="addCandidate">添加候选</el-button></template>
@@ -561,11 +702,23 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
 .review-readonly :deep(.el-table .el-input), .review-readonly :deep(.el-table .el-select), .review-readonly :deep(.el-table .el-checkbox) { pointer-events: none; opacity: 0.65; }
 .upload-card, .detail-card { flex: none; }
 .upload-row, .detail-toolbar, .detail-toolbar > div, .detail-actions, .sheet-tabs { display: flex; align-items: center; gap: 12px; }
-.upload-row { min-height: 44px; }
+.upload-row { min-height: 44px; flex-wrap: nowrap; }
+.cad-help-link { margin-left: auto; flex-shrink: 0; }
+.upload-row > .el-button, .upload-tip { flex-shrink: 0; }
+.review-tools, .capacity-row { display: flex; align-items: center; gap: 10px; margin: 12px 0; }
+.capacity-row { justify-content: space-between; }
+.row-actions { display: flex; gap: 12px; align-items: center; white-space: nowrap; }
+.row-actions :deep(.el-button + .el-button) { margin-left: 0; }
+.muted, .candidate-code { color: #64748b; font-size: 12px; }
+.candidate-code { overflow-wrap: anywhere; line-height: 1.5; }
+.issue-list { margin: 0; padding-left: 22px; line-height: 1.9; overflow-wrap: anywhere; }
+.review-content :deep(.el-table .cell) { padding: 0 8px; }
+.review-content :deep(.el-table__body .cell) { overflow-wrap: anywhere; }
+.review-content :deep(.el-dialog .el-select) { width: 100%; }
 .upload-row :deep(.el-upload-list) { position: absolute; margin-top: 4px; }
 .upload-tip, .floor-item small { color: var(--el-text-color-secondary); font-size: 12px; }
 .detail-toolbar { justify-content: space-between; }
-.review-layout { display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: 14px; align-items: start; }
+.review-layout { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 14px; align-items: start; }
 .floor-list-card { position: sticky; top: 0; }
 .floor-item { display: flex; align-items: center; gap: 10px; padding: 12px 8px; border-bottom: 1px solid var(--el-border-color-lighter); cursor: pointer; }
 .floor-item.active { background: var(--el-color-primary-light-9); }
@@ -573,5 +726,5 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
 .review-content { display: flex; min-width: 0; flex-direction: column; gap: 14px; }
 .sheet-tabs { margin-bottom: 12px; flex-wrap: wrap; }
 .sheet-tabs :deep(.el-button + .el-button) { margin-left: 0; }
-@media (max-width: 1100px) { .review-layout { grid-template-columns: 1fr; } .floor-list-card { position: static; } }
+@media (max-width: 1250px) { .review-layout { grid-template-columns: 1fr; } .floor-list-card { position: static; } }
 </style>

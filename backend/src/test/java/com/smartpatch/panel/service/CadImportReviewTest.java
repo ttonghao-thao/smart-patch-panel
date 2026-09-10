@@ -103,4 +103,50 @@ class CadImportReviewTest {
             "converter failed", 1L, "attempt"
         );
     }
+    private void capacityCounts(int configured, int existing, int creating) {
+        when(jdbc.queryForObject(anyString(), eq(Integer.class), any(Object[].class))).thenAnswer(invocation -> {
+            String sql = invocation.getArgument(0);
+            if (sql.startsWith("select floor_count")) return configured;
+            if (sql.equals("select count(*) from floors where building_id = ?")) return existing;
+            if (sql.equals("select count(*) from cad_floor_candidates where job_id = ? and selected = true and action = 'CREATE'")) return creating;
+            if (sql.contains("sheet.id =")) return 1;
+            return 0;
+        });
+    }
+
+    @Test void capacityMismatchBlocksPublicationBeforeAnyWrite() {
+        when(jdbc.queryForList(anyString(), any(Object[].class))).thenAnswer(invocation -> {
+            String sql = invocation.getArgument(0);
+            if (sql.contains("for update")) return List.of(Map.of("status", "READY_TO_PUBLISH", "reviewVersion", 2L, "buildingId", 8L));
+            if (sql.startsWith("select * from cad_floor_candidates")) return List.of(Map.of("id", 1L, "proposed_name", "1层", "proposed_floor_no", 1, "action", "CREATE", "primary_sheet_id", 10L, "detected_label", "1层"));
+            return List.of();
+        });
+        capacityCounts(3, 0, 5);
+        var error = assertThrows(ResponseStatusException.class, () -> service.publish(1L, 2L, "admin"));
+        assertTrue(error.getReason().contains("楼栋设置 3 层，发布后将有 5 层"));
+        verify(jdbc, never()).update(anyString(), any(Object[].class));
+    }
+
+    @Test void explicitCapacityChangeRequiresCurrentBuildingAndReviewVersions() {
+        when(jdbc.queryForList(anyString(), any(Object[].class))).thenReturn(List.of(Map.of("status", "NEEDS_REVIEW", "reviewVersion", 2L, "buildingId", 8L)));
+        capacityCounts(3, 0, 5);
+        assertThrows(ResponseStatusException.class, () -> service.adjustFloorCapacity(1L, Map.of("reviewVersion", 1L, "expectedFloorCount", 3, "floorCount", 5), "admin"));
+        assertThrows(ResponseStatusException.class, () -> service.adjustFloorCapacity(1L, Map.of("reviewVersion", 2L, "expectedFloorCount", 2, "floorCount", 5), "admin"));
+        assertThrows(ResponseStatusException.class, () -> service.adjustFloorCapacity(1L, Map.of("reviewVersion", 2L, "expectedFloorCount", 3, "floorCount", 4), "admin"));
+        assertThrows(ResponseStatusException.class, () -> service.adjustFloorCapacity(1L, Map.of("reviewVersion", 2L, "expectedFloorCount", 3, "floorCount", 5.5), "admin"));
+        verify(jdbc, never()).update(anyString(), any(Object[].class));
+    }
+
+    @Test void explicitCapacityChangeUpdatesOnlySettingAndReviewVersion() {
+        when(jdbc.queryForList(anyString(), any(Object[].class))).thenAnswer(invocation -> invocation.<String>getArgument(0).contains("for update")
+            ? List.of(Map.of("status", "NEEDS_REVIEW", "reviewVersion", 2L, "buildingId", 8L)) : List.of());
+        capacityCounts(3, 0, 5);
+        var subject = spy(service);
+        doReturn(Map.of("reviewVersion", 3L)).when(subject).detail(1L);
+        subject.adjustFloorCapacity(1L, Map.of("reviewVersion", 2L, "expectedFloorCount", 3, "floorCount", 5), "admin");
+        verify(jdbc).update("update buildings set floor_count = ?, updated_at = now() where id = ?", 5, 8L);
+        verify(jdbc).update("update cad_import_jobs set review_version = review_version + 1, updated_at = now() where id = ?", 1L);
+        verify(jdbc, never()).update(contains("insert into floors"), any(Object[].class));
+    }
+
 }

@@ -68,6 +68,18 @@ public class CadImportController {
         return service.review(id, payload, operator(principal));
     }
 
+    @PostMapping("/{id}/assistance")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
+    public Map<String, Object> assistance(@PathVariable Long id, @RequestBody Map<String, Object> payload) {
+        return service.assistance(id, payload);
+    }
+
+    @PostMapping("/{id}/floor-capacity")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
+    public Map<String, Object> adjustFloorCapacity(@PathVariable Long id, @RequestBody Map<String, Object> payload, Principal principal) {
+        return service.adjustFloorCapacity(id, payload, operator(principal));
+    }
+
     @PostMapping("/{id}/candidates")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     public Map<String, Object> addCandidate(@PathVariable Long id, @RequestBody Map<String, Object> payload, Principal principal) {

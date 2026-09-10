@@ -175,6 +175,9 @@ public class CadImportService {
             ));
         }
         result.put("floors", floors);
+        result.put("existingFloors", existingFloors(number(result.get("buildingId"))));
+        result.put("existingRooms", existingRooms(number(result.get("buildingId"))));
+        result.put("floorCapacity", floorCapacity(id, number(result.get("buildingId"))));
         result.put("symbolMappings", jdbcTemplate.queryForList(
             """
                 select id, source_pattern as "sourcePattern", service_type as "serviceType", enabled
@@ -182,6 +185,66 @@ public class CadImportService {
                 """, id
         ));
         return result;
+    }
+
+    @Transactional(readOnly = true, isolation = org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
+    public Map<String, Object> assistance(Long id, Map<String, Object> payload) {
+        Map<String, Object> job = detail(id);
+        requireStatus(job, JOB_REVIEWABLE, "当前任务不能进行复核辅助");
+        if (!java.util.Objects.equals(number(payload.get("reviewVersion")), number(job.get("reviewVersion")))) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "复核版本已变化，请刷新后重试");
+        }
+        Object draftValue = payload.get("draft");
+        if (!(draftValue instanceof Map<?, ?> draft)) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "缺少复核草稿");
+        Set<String> codes = new HashSet<>();
+        for (var floor : list(job.get("floors"))) for (var point : list(floor.get("points"))) codes.add(safe(point.get("proposedCode")));
+        for (var point : list(draft.get("points"))) codes.add(safe(point.get("proposedCode")));
+        Set<String> existingCodes = new HashSet<>(jdbcTemplate.queryForList(
+            "select code from info_points where code in (select jsonb_array_elements_text(?::jsonb))", String.class, json(codes)));
+        return CadReviewAssistance.preview(job, payload, list(job.get("existingFloors")), list(job.get("existingRooms")), existingCodes);
+    }
+
+    @Transactional
+    @CacheEvict(value = "dashboard", allEntries = true)
+    public Map<String, Object> adjustFloorCapacity(Long id, Map<String, Object> payload, String operator) {
+        Map<String, Object> job = lockJob(id);
+        requireStatus(job, JOB_REVIEWABLE, "当前任务不能调整楼栋层数");
+        if (!java.util.Objects.equals(number(payload.get("reviewVersion")), number(job.get("reviewVersion")))) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "复核版本已变化，请刷新后重试");
+        }
+        Long buildingId = number(job.get("buildingId"));
+        var capacity = floorCapacity(id, buildingId);
+        if (!java.util.Objects.equals(number(payload.get("expectedFloorCount")), number(capacity.get("configured")))) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "楼栋层数已变化，请刷新后重新确认");
+        }
+        Object value = payload.get("floorCount");
+        if (!(value instanceof Number n) || !Double.isFinite(n.doubleValue()) || n.doubleValue() != n.intValue()
+            || n.intValue() < Math.max(1, capacity.get("required"))) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "楼栋层数必须为整数且不少于发布后所需的 " + capacity.get("required") + " 层");
+        }
+        jdbcTemplate.update("update buildings set floor_count = ?, updated_at = now() where id = ?", n.intValue(), buildingId);
+        jdbcTemplate.update("update cad_import_jobs set review_version = review_version + 1, updated_at = now() where id = ?", id);
+        auditService.log(operator, "CAD_BUILDING_FLOOR_COUNT", "BUILDING", buildingId,
+            Map.of("jobId", id, "previousFloorCount", capacity.get("configured"), "floorCount", n.intValue()), "SUCCESS", "管理员明确调整楼栋层数");
+        List<String> issues = validatePublishReadiness(id, buildingId);
+        jdbcTemplate.update("update cad_import_jobs set status = ?, progress = ?, summary_json = jsonb_set(summary_json, '{reviewIssues}', ?::jsonb, true) where id = ?",
+            issues.isEmpty() ? "READY_TO_PUBLISH" : "NEEDS_REVIEW", issues.isEmpty() ? 80 : 70, json(issues), id);
+        return detail(id);
+    }
+
+    private List<Map<String, Object>> existingFloors(Long buildingId) {
+        return jdbcTemplate.queryForList("select id, building_id as \"buildingId\", name, floor_no as \"floorNo\" from floors where building_id = ? order by floor_no, id", buildingId);
+    }
+
+    private List<Map<String, Object>> existingRooms(Long buildingId) {
+        return jdbcTemplate.queryForList("select r.id, r.floor_id as \"floorId\", r.code, r.name, case when r.wiring_room then 'WIRING' else 'NORMAL' end as \"candidateRoomType\" from rooms r join floors f on f.id = r.floor_id where f.building_id = ? order by f.floor_no, r.id", buildingId);
+    }
+
+    private Map<String, Integer> floorCapacity(Long jobId, Long buildingId) {
+        int configured = count("select floor_count from buildings where id = ?", buildingId);
+        int existing = count("select count(*) from floors where building_id = ?", buildingId);
+        int creating = count("select count(*) from cad_floor_candidates where job_id = ? and selected = true and action = 'CREATE'", jobId);
+        return Map.of("configured", configured, "existing", existing, "creating", creating, "required", existing + creating);
     }
 
     @Transactional
@@ -243,13 +306,6 @@ public class CadImportService {
                 order by display_order, id
                 """, id
         );
-        int existingFloorCount = count("select count(*) from floors where building_id = ?", buildingId);
-        int createCount = (int) floors.stream().filter(row -> "CREATE".equals(row.get("action"))).count();
-        jdbcTemplate.update(
-            "update buildings set floor_count = greatest(floor_count, ?), updated_at = now() where id = ?",
-            existingFloorCount + createCount, buildingId
-        );
-
         for (Map<String, Object> floor : floors) {
             Long candidateId = number(floor.get("id"));
             Long floorId = number(floor.get("target_floor_id"));
@@ -317,6 +373,11 @@ public class CadImportService {
                     "由 " + job.get("jobNo") + " DXF 识别发布创建"
                 );
                 roomsCreated++;
+            }
+            if ("MATCH".equals(room.get("action"))) {
+                var existingRoom = one("select name, wiring_room from rooms where id = ?", roomId);
+                room.put("proposed_name", existingRoom.get("name"));
+                room.put("proposed_room_type", Boolean.TRUE.equals(existingRoom.get("wiring_room")) ? "WIRING" : "NORMAL");
             }
             roomBindings.put(candidateId, roomId);
             bind(id, "ROOM", candidateId, "ROOM", roomId, (String) room.get("source_entity_handle"));
@@ -795,11 +856,16 @@ public class CadImportService {
             issues.add("至少选择一个楼层");
             return issues;
         }
+        var capacity = floorCapacity(jobId, buildingId);
+        if (capacity.get("required") > capacity.get("configured")) {
+            issues.add("楼栋设置 " + capacity.get("configured") + " 层，发布后将有 " + capacity.get("required") + " 层；请明确调整楼栋层数或跳过多余楼层");
+        }
         for (Map<String, Object> floor : floors) {
             Long floorCandidateId = number(floor.get("id"));
             for (String table : List.of("cad_room_candidates", "cad_info_point_candidates")) {
-                if (count("select count(*) from " + table + " where floor_candidate_id = ? and selected = true and action <> 'SKIP' and (confirmed = false or coordinate_sheet_id is distinct from ? or x_percent is null or y_percent is null)", floorCandidateId, floor.get("primary_sheet_id")) > 0) {
-                    issues.add(floor.get("proposed_name") + " 有未确认或未配准到主图的房间/点位");
+                int unresolved = count("select count(*) from " + table + " where floor_candidate_id = ? and selected = true and action <> 'SKIP' and (confirmed = false or coordinate_sheet_id is distinct from ? or x_percent is null or y_percent is null)", floorCandidateId, floor.get("primary_sheet_id"));
+                if (unresolved > 0) {
+                    issues.add(floor.get("proposed_name") + " 有 " + unresolved + " 个" + (table.equals("cad_room_candidates") ? "房间" : "信息点") + "未确认或未配准到主图");
                 }
             }
             if (count("select count(*) from cad_info_point_candidates p left join cad_info_point_candidates t on t.id = p.merged_into_id where p.floor_candidate_id = ? and p.merged_into_id is not null and (p.id = t.id or p.action <> 'SKIP' or t.floor_candidate_id <> p.floor_candidate_id or t.action <> 'CREATE' or t.selected = false or t.merged_into_id is not null)", floorCandidateId) > 0) {
@@ -809,8 +875,11 @@ public class CadImportService {
             if (effectiveFloorId != null && count("select count(*) from cad_floor_candidates where job_id = ? and selected = true and action = 'MATCH' and target_floor_id = ?", jobId, effectiveFloorId) > 1) {
                 issues.add("多个楼层候选不能同时关联同一个已有楼层");
             }
-            if (floor.get("proposed_floor_no") == null) {
-                issues.add(floor.get("proposed_name") + " 缺少楼层号");
+            if (floor.get("proposed_floor_no") == null || integer(floor.get("proposed_floor_no")) == 0) {
+                issues.add(floor.get("proposed_name") + " 缺少有效楼层号（不能为0）");
+            }
+            if (effectiveFloorId != null && count("select count(*) from floors where id = ? and floor_no = ?", effectiveFloorId, floor.get("proposed_floor_no")) == 0) {
+                issues.add(floor.get("proposed_name") + " 的楼层号与关联楼层不一致");
             }
             if ("MATCH".equals(floor.get("action")) && !belongsToBuilding("floors", number(floor.get("target_floor_id")), buildingId)) {
                 issues.add(floor.get("proposed_name") + " 未匹配到当前楼栋的有效楼层");
@@ -864,7 +933,7 @@ public class CadImportService {
                 issues.add(floor.get("proposed_name") + " 有 " + unresolvedRooms + " 个房间未匹配");
             }
             List<Map<String, Object>> selectedRooms = jdbcTemplate.queryForList(
-                "select id, proposed_code, proposed_name, action, target_room_id from cad_room_candidates "
+                "select id, proposed_code, proposed_name, proposed_room_type, action, target_room_id from cad_room_candidates "
                     + "where floor_candidate_id = ? and selected = true and action <> 'SKIP'",
                 floorCandidateId
             );
@@ -875,6 +944,8 @@ public class CadImportService {
                         room.get("target_room_id"), effectiveFloorId
                     ) == 0) {
                         issues.add(floor.get("proposed_name") + " / " + room.get("proposed_name") + " 未匹配到该楼层的有效房间");
+                    } else if (count("select count(*) from rooms where id = ? and wiring_room = ?", room.get("target_room_id"), "WIRING".equals(room.get("proposed_room_type"))) == 0) {
+                        issues.add(floor.get("proposed_name") + " / " + room.get("proposed_name") + " 的类型与关联房间不一致");
                     }
                 } else if (effectiveFloorId != null && count(
                     "select count(*) from rooms where floor_id = ? and lower(code) = lower(?)",

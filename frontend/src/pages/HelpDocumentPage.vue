@@ -13,7 +13,7 @@ interface DocumentSection {
 const route = useRoute();
 const sourceUrl = computed(() => String(route.meta.documentSource || '/docs/mqtt-protocol.md'));
 const documentKind = computed(() => String(route.meta.documentKind || '接口规范'));
-const searchPlaceholder = computed(() => documentKind.value === '系统操作手册' ? '搜索菜单、流程或操作' : '搜索 Topic、命令或字段');
+const searchPlaceholder = computed(() => documentKind.value !== '接口规范' ? '搜索菜单、流程或操作' : '搜索 Topic、命令或字段');
 const loading = ref(false);
 const errorMessage = ref('');
 const markdown = ref('');

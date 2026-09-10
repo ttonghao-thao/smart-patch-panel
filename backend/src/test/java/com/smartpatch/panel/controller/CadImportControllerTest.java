@@ -99,5 +99,7 @@ class CadImportControllerTest {
         assertEquals(uploadRule.value(), addRule.value());
         assertEquals(uploadRule.value(), registrationRule.value());
         assertEquals(uploadRule.value(), regionsRule.value());
+        assertEquals(uploadRule.value(), CadImportController.class.getMethod("assistance", Long.class, Map.class).getAnnotation(PreAuthorize.class).value());
+        assertEquals(uploadRule.value(), CadImportController.class.getMethod("adjustFloorCapacity", Long.class, Map.class, Principal.class).getAnnotation(PreAuthorize.class).value());
     }
 }
