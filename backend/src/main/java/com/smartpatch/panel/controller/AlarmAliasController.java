@@ -1,8 +1,10 @@
 package com.smartpatch.panel.controller;
 
+import java.security.Principal;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -34,18 +36,21 @@ public class AlarmAliasController {
     }
 
     @PostMapping("/{id}/ack")
-    public Map<String, Object> ack(@PathVariable Long id, @RequestParam(defaultValue = "system") String operator) {
-        return alertCenterController.ack(id, operator);
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')")
+    public Map<String, Object> ack(@PathVariable Long id, Principal principal) {
+        return alertCenterController.ack(id, principal);
     }
 
     @PostMapping("/{id}/ignore")
-    public Map<String, Object> ignore(@PathVariable Long id, @RequestParam(defaultValue = "system") String operator) {
-        return alertCenterController.ignore(id, operator);
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')")
+    public Map<String, Object> ignore(@PathVariable Long id, Principal principal) {
+        return alertCenterController.ignore(id, principal);
     }
 
     @PostMapping("/{id}/recover")
-    public Map<String, Object> recover(@PathVariable Long id, @RequestParam(defaultValue = "system") String operator) {
-        return alertCenterController.recover(id, operator);
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')")
+    public Map<String, Object> recover(@PathVariable Long id, Principal principal) {
+        return alertCenterController.recover(id, principal);
     }
 
     @GetMapping("/{id}/location")

@@ -7,10 +7,11 @@
 
 - 默认API前缀/api，浏览器使用同站路径及Bearer JWT。登录POST `/api/auth/login`，当前用户GET `/api/auth/me`，改密POST `/api/auth/change-password`；请求字段见[AuthController.java](../backend/src/main/java/com/smartpatch/panel/controller/AuthController.java)。401为未认证，403为角色拒绝，428为必须改密；参数、缺失对象和并发冲突另走具体处理器。
 - JWT无状态；BCrypt存密码；用户详情默认15秒进程内缓存，用户写入后失效。SUPER_ADMIN继承ADMIN/OPERATOR权限；当前账号管理主要维护ADMIN。
-- `/api/auth/login`、`/api/health`、`/api/mobile/**`、`/uploads/**`、`/ws/**`放行，另放行OPTIONS及ASYNC/ERROR分派；其他请求至少登录。逐操作角色仍以方法/类注解为准，不能把页面按钮权限当作后端保护。[SecurityConfig.java](../backend/src/main/java/com/smartpatch/panel/config/SecurityConfig.java)、[UserPrincipal.java](../backend/src/main/java/com/smartpatch/panel/security/UserPrincipal.java)。
-- A表示SUPER_ADMIN/ADMIN，O表示A加OPERATOR；该缩写仅用于本文件。通用phase2/phase3读要求登录、写主要要求O；其资源域不限制路由phase编号。
+- 当前由一个运维团队统一管理，customer_id用于MQTT路由和设备归属筛选，不是登录用户的数据隔离边界；REST不承诺按客户行级隔离。
+- `/api/auth/login`、`/api/health`、`/api/mobile/**`、`/uploads/**`、`/ws/**`在HTTP过滤链放行，另放行OPTIONS及ASYNC/ERROR分派；WebSocket握手另由一次性票据认证，其他请求至少登录。逐操作角色仍以方法/类注解为准，不能把页面按钮权限当作后端保护。[SecurityConfig.java](../backend/src/main/java/com/smartpatch/panel/config/SecurityConfig.java)、[WebSocketTicketHandshakeInterceptor.java](../backend/src/main/java/com/smartpatch/panel/security/WebSocketTicketHandshakeInterceptor.java)。
+- A表示SUPER_ADMIN/ADMIN，O表示A加OPERATOR；该缩写仅用于本文件。通用phase2/phase3读要求登录，phase2可写资源只允许A；phase3当前注册资源只读。资源键只能从其注册的phase路由访问。
 - MyBatis分页IPage与通用Map均有records/total/current/size；还有List、聚合Map、文件响应，无统一data包装。通用分页size限制1～200；专用接口各自定义筛选。[BaseCrudController.java](../backend/src/main/java/com/smartpatch/panel/common/BaseCrudController.java)、[GenericCrudService.java](../backend/src/main/java/com/smartpatch/panel/resource/GenericCrudService.java)。
-- 实体常用camelCase，JdbcTemplate Map和部分DTO使用snake_case；前端有显式转换。字段可缺失与JSON null不同，SQL外连接可能返回null；当前TS声明尚不完整（C23）。不要全局改名或按视图ID猜数据库主键。
+- 实体常用camelCase，JdbcTemplate Map和部分DTO使用snake_case；前端有显式转换。字段可缺失与JSON null不同，机柜视图的SQL外连接可空字段已在TS声明为`| null`并由消费点归一化。不要全局改名或按视图ID猜数据库主键。
 
 <a id="rest"></a>
 ## REST入口目录
@@ -31,9 +32,9 @@
 | `/api/info-points` | 台账、map-marker(s)、position、operation、room-summary/operation-detail | [InfoPointController.java](../backend/src/main/java/com/smartpatch/panel/controller/InfoPointController.java) |
 | `/api/mobile/info-points/{code}、/api/qrcodes` | 公开扫码详情；认证二维码PNG及批量ZIP | [MobileInfoPointController.java](../backend/src/main/java/com/smartpatch/panel/controller/MobileInfoPointController.java)、[QrBatchController.java](../backend/src/main/java/com/smartpatch/panel/controller/QrBatchController.java) |
 | `/api/information-points/import、/api/rack/static-links/import` | template/validate/commit；详见导入契约 | [TemplateImportController.java](../backend/src/main/java/com/smartpatch/panel/controller/TemplateImportController.java) |
-| `/api/cad/imports` | 上传、parse、review、candidates、registration、regions、publish；查看登录、写入A | [CadImportController.java](../backend/src/main/java/com/smartpatch/panel/controller/CadImportController.java) |
+| `/api/cad/imports、/api/cad/recognition-rules` | 上传、parse、review、candidates、registration、regions、publish及楼栋识别规则维护；查看登录、写入A | [CadImportController.java](../backend/src/main/java/com/smartpatch/panel/controller/CadImportController.java)、[CadRecognitionRuleController.java](../backend/src/main/java/com/smartpatch/panel/controller/CadRecognitionRuleController.java) |
 | `/api/ops-monitor` | DTU列表、snapshot、trend及主动refresh | [OpsMonitorController.java](../backend/src/main/java/com/smartpatch/panel/controller/OpsMonitorController.java) |
-| `/api/dtus` | 查询、location、rs485-chain、registers/status-records/env-readings、query-*、firmware/OTA；专用CRUD拒绝但heartbeat仍直接写库 | [NmsDtuPortalController.java](../backend/src/main/java/com/smartpatch/panel/controller/NmsDtuPortalController.java)、[DtuActionController.java](../backend/src/main/java/com/smartpatch/panel/controller/DtuActionController.java) |
+| `/api/dtus` | 查询、location、rs485-chain、registers/status-records/env-readings、query-*、firmware/OTA；专用CRUD拒绝，遗留heartbeat返回410 | [NmsDtuPortalController.java](../backend/src/main/java/com/smartpatch/panel/controller/NmsDtuPortalController.java)、[DtuActionController.java](../backend/src/main/java/com/smartpatch/panel/controller/DtuActionController.java) |
 | `/api/system/control-interface-test` | options、DTU topology、POST commands与命令状态；O，真实设备操作 | [ControlInterfaceTestController.java](../backend/src/main/java/com/smartpatch/panel/controller/ControlInterfaceTestController.java) |
 | `/api/system/mqtt-configs、/api/mqtt/broadcast` | 活动连接配置/测试；discover及config广播与进度读取 | [SystemMqttConfigController.java](../backend/src/main/java/com/smartpatch/panel/controller/SystemMqttConfigController.java)、[MqttBroadcastController.java](../backend/src/main/java/com/smartpatch/panel/controller/MqttBroadcastController.java) |
 | `/api/patch-panels、/api/patch-panel-ports` | NMS配线架/端口视图、LED、事件/告警；ID按处理器的NMS实体解释 | [NmsPatchPanelPortalController.java](../backend/src/main/java/com/smartpatch/panel/controller/NmsPatchPanelPortalController.java) |
@@ -41,11 +42,12 @@
 | `/api/scan-jobs、/api/nms-mac` | 真实SNMP任务与结果、MAC分析/事件/策略 | [ScanController.java](../backend/src/main/java/com/smartpatch/panel/controller/ScanController.java)、[NmsMacMonitorController.java](../backend/src/main/java/com/smartpatch/panel/controller/NmsMacMonitorController.java) |
 | `/api/nms-vct` | options、manual/from-alert、CLI配置/探测/测试、history/jobs | [NmsVctController.java](../backend/src/main/java/com/smartpatch/panel/controller/NmsVctController.java) |
 | `/api/alerts、/api/alarms` | 告警列表、处置、详情、timeline/导出；alarms是别名分支 | [AlertCenterController.java](../backend/src/main/java/com/smartpatch/panel/controller/AlertCenterController.java)、[AlarmAliasController.java](../backend/src/main/java/com/smartpatch/panel/controller/AlarmAliasController.java) |
-| `/api/service/commands、/api/commands` | 生产命令只读聚合/O；另有通用run/cancel，不具备同样约束 | [ServiceCommandQueryController.java](../backend/src/main/java/com/smartpatch/panel/controller/ServiceCommandQueryController.java)、[CommandActionController.java](../backend/src/main/java/com/smartpatch/panel/controller/CommandActionController.java) |
-| `/api/work-orders及alerts/{id}/to-work-order` | 转工单、assign/process/close/logs；动作权限/事务/操作者缺口未修复 | [WorkOrderActionController.java](../backend/src/main/java/com/smartpatch/panel/controller/WorkOrderActionController.java) |
-| `/api/reports、/api/exports` | 聚合/导出/下钻；reports日期未参与SQL，不能承诺筛选生效 | [ReportController.java](../backend/src/main/java/com/smartpatch/panel/controller/ReportController.java)、[ImportExportController.java](../backend/src/main/java/com/smartpatch/panel/controller/ImportExportController.java) |
+| `/api/service/commands、/api/commands` | 生产命令只读聚合/O；遗留通用run/cancel返回410 | [ServiceCommandQueryController.java](../backend/src/main/java/com/smartpatch/panel/controller/ServiceCommandQueryController.java)、[CommandActionController.java](../backend/src/main/java/com/smartpatch/panel/controller/CommandActionController.java) |
+| `/api/work-orders及alerts/{id}/to-work-order` | 转工单、process/close为O，assign为A，logs要求登录；审计操作者取Principal，状态与日志同事务 | [WorkOrderActionController.java](../backend/src/main/java/com/smartpatch/panel/controller/WorkOrderActionController.java)、[WorkOrderActionService.java](../backend/src/main/java/com/smartpatch/panel/service/WorkOrderActionService.java) |
+| `/api/realtime/tickets` | 认证用户申请30秒一次性WebSocket票据；返回ticket、expiresInSeconds | [RealtimeTicketController.java](../backend/src/main/java/com/smartpatch/panel/controller/RealtimeTicketController.java) |
+| `/api/reports、/api/exports` | 当前存量/期间事件聚合、导出及受控下钻；筛选契约见本页Import节 | [ReportController.java](../backend/src/main/java/com/smartpatch/panel/controller/ReportController.java)、[ImportExportController.java](../backend/src/main/java/com/smartpatch/panel/controller/ImportExportController.java) |
 | `/api/dashboard、/api/screen、/api/search` | 聚合、大屏资源/配置、快速与全局搜索 | [DashboardController.java](../backend/src/main/java/com/smartpatch/panel/controller/DashboardController.java)、[Phase2DashboardController.java](../backend/src/main/java/com/smartpatch/panel/controller/Phase2DashboardController.java)、[ScreenController.java](../backend/src/main/java/com/smartpatch/panel/controller/ScreenController.java)、[SearchController.java](../backend/src/main/java/com/smartpatch/panel/controller/SearchController.java) |
-| `/api/phase2/{resource}、/api/phase3/{resource}` | 共享通用资源注册表；写入字段白名单不等于领域完整校验 | [Phase2CrudController.java](../backend/src/main/java/com/smartpatch/panel/controller/Phase2CrudController.java)、[Phase3CrudController.java](../backend/src/main/java/com/smartpatch/panel/controller/Phase3CrudController.java) |
+| `/api/phase2/{resource}、/api/phase3/{resource}` | 通用资源按phase隔离；协议事实、观测及任务资源只读，phase2其余写入为A；字段白名单不等于领域完整校验 | [ResourceRegistry.java](../backend/src/main/java/com/smartpatch/panel/resource/ResourceRegistry.java)、[Phase2CrudController.java](../backend/src/main/java/com/smartpatch/panel/controller/Phase2CrudController.java)、[Phase3CrudController.java](../backend/src/main/java/com/smartpatch/panel/controller/Phase3CrudController.java) |
 | `/api/cabinets、/api/wiring-rooms及兼容子路径` | 别名机柜、位置、图/地图对象、信息点链路/二维码、文件上传、dashboard trends等保留 | [WebPortalCompatibilityController.java](../backend/src/main/java/com/smartpatch/panel/controller/WebPortalCompatibilityController.java) |
 
 注册表中的每个resource键、表、可写字段和搜索列集中在[ResourceRegistry.java](../backend/src/main/java/com/smartpatch/panel/resource/ResourceRegistry.java)；调用端必须查该定义，不臆造资源名。SNMP观测ID、统一设备/端口ID和MQTT业务ID的区别见[领域身份](DOMAIN_MODEL.md#ports)。
@@ -59,8 +61,8 @@
 | 移动/信息点 | PATCH .../planned-links/{linkId}/endpoint：movingEnd、targetPortId、expectedVersion、可选traceId（接受snake_case）；PUT .../info-point：infoPointId可空 |
 | 核验/映射 | POST .../{linkId}/verify返回PENDING；mapping-sync接mode（默认CURRENT）/jumperUid；DTU all发送前GET all/preview，范围跨整个DTU；GET mapping-sync/commands/{commandId}读结果 |
 | 控制测试 | POST /api/system/control-interface-test/commands：{dtuId,command,target,params}，dtuId为DTU台账主键；options/topology提供真实选择；GET commands/{commandId}读取结果 |
-| MQTT配置 | POST/PUT /api/system/mqtt-configs：client_id/broker_uri/username/password/root_topic/customer_id/enabled；client_id由环境约束；专用响应脱敏，未限制root_topic层数 |
-| 发现/广播 | POST /api/mqtt/broadcast/discover可带customerId/customer_id；config载荷为customer_id、config_version、可选force_apply及items，由MqttBroadcastService校验；GET discover/{requestId}或config/{messageId}跟踪 |
+| MQTT配置 | POST/PUT /api/system/mqtt-configs：client_id/broker_uri/username/password/root_topic/customer_id/enabled；client_id由环境约束；专用响应脱敏；root_topic支持多层并统一规范化 |
+| 发现/配置下发 | POST /api/mqtt/broadcast/discover可带customerId/customer_id。POST /config含customer_id、scope=ALL或SELECTED、SELECTED时含非空dtu_ids、config_version、可选force_apply及items；ALL走租户广播并由GET config/{messageId}跟踪，SELECTED逐台创建APPLY_DTU_CONFIG命令并返回commands及PUBLISHED/PARTIAL_FAILED/FAILED |
 | SNMP扫描 | POST /api/scan-jobs选择起止IPv4范围，只筛选已有合规交换机；GET /{id}和/{id}/results读取持久化进度/结果 |
 | VCT | POST /api/nms-vct/manual使用query devicePortId优先、兼容switchPortId、impactConfirmed；202返回异步任务，GET /jobs/{jobId}读取，非同步检测值 |
 | 服务中心 | GET /api/service/commands聚合查询，位置来自当前资产；广播无单台位置；不提供生产页运行/取消入口 |
@@ -68,24 +70,24 @@
 表内请求例子为字段结构说明，不是可直接使用的现场参数。服务端详细校验来源：[DeviceModelManagementService.java](../backend/src/main/java/com/smartpatch/panel/service/DeviceModelManagementService.java)、[RackTopologyController.java](../backend/src/main/java/com/smartpatch/panel/controller/RackTopologyController.java)、[ControlInterfaceTestService.java](../backend/src/main/java/com/smartpatch/panel/service/ControlInterfaceTestService.java)、[SystemMqttConfigController.java](../backend/src/main/java/com/smartpatch/panel/controller/SystemMqttConfigController.java)、[MqttBroadcastService.java](../backend/src/main/java/com/smartpatch/panel/mqtt/MqttBroadcastService.java)、[ScanController.java](../backend/src/main/java/com/smartpatch/panel/controller/ScanController.java)、[NmsVctController.java](../backend/src/main/java/com/smartpatch/panel/controller/NmsVctController.java)。
 
 <a id="exceptions"></a>
-### 兼容入口的实际例外
+### 兼容入口约束
 
-- 通用GET mqtt-configs、notification-configs会select *返回密码列；mqtt-configs及型号通用写部分被拒绝，但dtus/dtu-panels/dtu-port-states等仍可写，不能替代专用业务接口（C04/C05）。
-- POST /api/commands/{id}/run直接发布，缺少正式调度部分租户/等待集合/映射准备；cancel只改库，不撤回DTU操作。部分工单动作只登录校验、操作人来自请求，且多SQL无事务（C03/C07/C08）。
-- POST /api/dtus/{id}/heartbeat以query onlineStatus（默认ONLINE）、message直接更新在线/告警/心跳时间并插入dtu_heartbeats，可创建告警。没有方法角色注解或完整事务，不代表收到真实MQTT。这是本阶段对C04/C07/C08的补充，源码[DtuActionController.java](../backend/src/main/java/com/smartpatch/panel/controller/DtuActionController.java)；没有执行该接口。
-- 原actual-links、demo/events、GIS/inspection等退役接口不纳入可用目录；残留表/路由名不证明恢复能力。所有兼容路径是否关闭仍未裁决。
+- 通用GET从mqtt-configs、notification-configs响应移除password、smtp_password，只返回password_configured、smtp_password_configured布尔标志；更新请求中的空值、null或`********`不覆盖已存密码。
+- export-jobs、qr-batch-jobs、dtus、dtu-heartbeats、commands、command-logs、mqtt-messages、dtu-panels、dtu-port-states、dtu-env-readings、alerts、alert-events、report-snapshots、notification-events、work-orders、work-order-logs在通用入口只读，写请求返回405。
+- POST /api/commands/{id}/run、/cancel及POST /api/dtus/{id}/heartbeat是已关闭兼容动作，认证且具备O角色的请求返回410；调用方必须改用控制测试、DTU专用查询/OTA、映射同步等正式入口。平台不再通过HTTP伪造MQTT心跳事实。
+- 原actual-links、demo/events、GIS/inspection等退役接口不纳入可用目录；残留表/路由名不证明恢复能力。
 
 <a id="realtime"></a>
 ## 实时通道与文件
 
 GET /api/port-overview/events为认证text/event-stream；只发变化标识，客户端合并通知后重读REST，不能当原始MQTT数据流。Nginx关闭此路径缓冲并透传Authorization。
 
-/ws/racks按rackId订阅，/ws/alerts广播告警；当前只配置Origin和会话参数，没有用户握手认证（C06）。公开/uploads由Backend本地文件服务提供；它与mobile公开详情一起属于明确可见范围，不是统一私有下载服务。证据：[WebSocketConfig.java](../backend/src/main/java/com/smartpatch/panel/config/WebSocketConfig.java)、[RackEventWebSocketHandler.java](../backend/src/main/java/com/smartpatch/panel/rack/RackEventWebSocketHandler.java)、[PortOverviewRealtimeController.java](../backend/src/main/java/com/smartpatch/panel/controller/PortOverviewRealtimeController.java)、[nginx.conf](../frontend/nginx.conf)。
+/ws/racks按rackId订阅，/ws/alerts广播告警。浏览器先以Bearer JWT调用POST /api/realtime/tickets，再将返回ticket作为WebSocket query参数；服务端在握手时一次性消费，缺失、过期或复用均返回401，并将登录用户设为WebSocket Principal。默认有效期30秒，票据保存在单Backend进程内。公开/uploads由Backend本地文件服务提供；它与mobile公开详情一起属于明确可见范围，不是统一私有下载服务。证据：[WebSocketConfig.java](../backend/src/main/java/com/smartpatch/panel/config/WebSocketConfig.java)、[WebSocketTicketService.java](../backend/src/main/java/com/smartpatch/panel/security/WebSocketTicketService.java)、[realtime.ts](../frontend/src/utils/realtime.ts)、[nginx.conf](../frontend/nginx.conf)。
 
 <a id="mqtt"></a>
 ## MQTT Topic与Payload
 
-运行默认根为线架系统，当前只能按单层根解析（C26）；设备身份/状态语义见[DOMAIN_MODEL](DOMAIN_MODEL.md#edge)。各消息族完整路径为：
+运行默认根为`线架系统`，`root_topic`可为单层或多层，例如`公司/园区/线架系统`。保存时去除尾部`/`，拒绝开头`/`、空层级和MQTT通配符`#`/`+`；入站先精确匹配完整根前缀，再解析以下相对结构，相似前缀不匹配。设备身份/状态语义见[DOMAIN_MODEL](DOMAIN_MODEL.md#edge)。
 
 | Topic | 方向/类型 |
 |---|---|
@@ -130,16 +132,16 @@ CONTROL.payload={command,target,params}。下表target为报文目标，不是RE
 | SYNC_PORT_MAPPING | panel_id；port_id、jumper_uid（null清除） | 7.11 response后更新已应用映射 |
 | SYNC_ALL_MAPPING | all；mappings数组 | 7.11 response；范围为整个DTU |
 | REBOOT | dtu | 7.11 response |
-| APPLY_DTU_CONFIG | dtu；config_version、force_apply、items | Validator/通用发布可达；专用测试页排除，定位待裁决 |
+| APPLY_DTU_CONFIG | dtu；config_version、force_apply、items | 系统配置页选择一个或多个DTU后逐台创建正式命令；7.11 response关联命令，单台发布失败在批次commands中明确返回 |
 | OTA_UPGRADE | dtu；firmware_url、firmware_version、file_size、checksum_type、checksum、可选force_upgrade | 多阶段response/status，最终目标版本REGISTER确认 |
 
-正式测试入口支持其中除OTA/APPLY的8种，OTA独立入口。四类查询由状态主题完成，不套用“每个命令一条response”的概括。正式response同时关联租户、DTU、命令、original_msg_id；查询、映射及OTA有准备/超时状态，通用run例外见上文。
+正式测试入口支持其中除OTA/APPLY的8种，OTA独立入口。四类查询由状态主题完成，不套用“每个命令一条response”的概括。正式response同时关联租户、DTU、命令、original_msg_id；查询、映射及OTA有准备/超时状态；旧通用run已关闭。
 
-发现广播以request_id关联REGISTER的discovery_request_id，可用空租户发现全部；配置广播要求明确已注册租户、config_version/items，按BROADCAST_CONFIG response统计目标快照内结果。发布、响应、完成及失败分别保留，不把发布成功当设备执行成功。
+发现广播以request_id关联REGISTER的discovery_request_id，可用空租户发现全部；配置下发要求明确已注册租户、config_version/items。ALL按BROADCAST_CONFIG response统计租户目标快照，SELECTED先整体校验所选DTU归属再逐台下发APPLY_DTU_CONFIG；发布、响应、完成及失败分别保留，不把发布成功当设备执行成功。
 
 默认QoS=1；panel status/env订阅QoS=0，其余用配置值；下发retained=false。入站独立收件箱、未知DTU重放与错误持久化见[架构](ARCHITECTURE.md)。
 
-原始协议[源文件](线架系统功能需求与MQTT协议设计.md)与[帮助页副本](../frontend/public/docs/mqtt-protocol.md)当前仅差APPLY_DTU_CONFIG命令行（C01/C02），panel_id生成方仍有文字冲突（C10）。本次没有任选一份覆盖另一份；协议变更需同步源、副本、校验/处理器和测试，并明确设备兼容影响。
+原始协议[源文件](线架系统功能需求与MQTT协议设计.md)与[帮助页副本](../frontend/public/docs/mqtt-protocol.md)当前一致。panel_id按DTU与RS485地址生成；二者任一变化视为新资产，机柜/U位变化不改变身份。后续协议变更仍须同步源、副本、校验/处理器和测试，并明确设备兼容影响。
 
 证据：[MqttStatusCommandTracker.java](../backend/src/main/java/com/smartpatch/panel/mqtt/MqttStatusCommandTracker.java)、[MqttCommandTimeoutService.java](../backend/src/main/java/com/smartpatch/panel/mqtt/MqttCommandTimeoutService.java)、[MqttBroadcastService.java](../backend/src/main/java/com/smartpatch/panel/mqtt/MqttBroadcastService.java)、[NmsMappingSyncService.java](../backend/src/main/java/com/smartpatch/panel/service/NmsMappingSyncService.java)、[MqttMessageProcessor.java](../backend/src/main/java/com/smartpatch/panel/mqtt/MqttMessageProcessor.java)。
 
@@ -171,13 +173,30 @@ GET `/api/information-points/import/template`和`/api/rack/static-links/import/t
 - 信息点Sheet匹配“信息点”，15列顺序：楼栋名称、楼层名称、楼层号、房间名称、房间号、房间类型、信息点ID、信息点IP、信息点MAC、信息点主机名称、部门、联系人、电话、类型、重要程度。
 - 静态链路Sheet匹配“静态链路信息”，18列顺序分三组：交换机7列（楼栋名称、楼层名称、房间名称、房间类型、交换机ID、交换机端口ID、交换机端口名）；配线架6列（楼栋名称、楼层名称、房间名称、房间类型、配线架ID、配线架端口）；信息点5列（楼栋名称、楼层名称、房间名称、房间类型、信息点ID）。全部必填，不创建缺失位置。
 - 表头数量/顺序严格；静态附件旧4列及IODemo/demo不是当前模板。信息点导出同15列，可重新导入。端口ID含义见[领域标识](DOMAIN_MODEL.md#ports)，不能传数据库主键代替模板中的业务端口编号。
-- 预览为进程内ConcurrentHashMap，提交后删除；每行独立事务，整批可能部分成功；不具备重启恢复或跨实例共享。
+- 预览为进程内ConcurrentHashMap，提交后删除；每行独立事务，整批可能部分成功。已确认采用重新校验方案：Backend重启、预览过期或请求切换实例后，提交返回400并要求重新上传校验；已提交数据不会撤销。多实例部署需粘性会话或接受重新校验。
 
-字段格式、位置/枚举、重复策略及响应计数的唯一实现来源：[TemplateExcelImportService.java](../backend/src/main/java/com/smartpatch/panel/service/TemplateExcelImportService.java)。报表GET `/api/reports/{type}`及/export/drilldown，日期参数目前未进SQL；静态/信息点/指令正式导出见[ImportExportController.java](../backend/src/main/java/com/smartpatch/panel/controller/ImportExportController.java)，不拿历史XLS报表样例当导入契约。
+字段格式、位置/枚举、重复策略及响应计数的唯一实现来源：[TemplateExcelImportService.java](../backend/src/main/java/com/smartpatch/panel/service/TemplateExcelImportService.java)。旧附件适用范围见[历史导入样例](LEGACY_IMPORT_SAMPLES.md)。
+
+### 报表
+
+GET `/api/reports/{type}`、`/{type}/export`和`/{type}/drilldown`使用相同集合与筛选。响应声明`semantics/dateField/keywordEnabled/dateEnabled/drilldownEnabled`；不支持的类型或筛选返回400。
+
+| type | 口径 | 可用筛选 | 下钻维度 |
+|---|---|---|---|
+| info-point-usage | 当前信息点状态 | keyword | status |
+| department-info-points | 当前信息点部门；无profile/空部门归“未设置” | keyword | department |
+| patch-port-usage | 当前电子配线架配置端口状态；不含交换机/其他设备端口 | keyword | status |
+| assets | 当前楼栋、房间、机柜、设备、端口数量 | 无 | 无 |
+| devices | 当前设备清单 | keyword | 无 |
+| links | 当前`static_links`状态 | keyword | status |
+| commands | 期间创建的命令及当前状态 | keyword、startDate/endDate按`created_at` | status |
+| port-alerts | 期间首次发生的端口告警；只含PATCH_PANEL_PORT/DEVICE_PORT来源 | keyword、startDate/endDate按`first_seen_at` | alert_type |
+
+日期格式为`YYYY-MM-DD`，开始日包含00:00起，结束日包含全天并以次日00:00为排他上界；结束日不得早于开始日。当前存量报表拒绝日期参数，不提供历史时点快照。静态/信息点/指令其他正式导出见[ImportExportController.java](../backend/src/main/java/com/smartpatch/panel/controller/ImportExportController.java)。
 
 ### CAD
 
-POST /api/cad/imports上传已有buildingId及multipart file（ASCII DXF），GET列表/详情只读；POST /{id}/parse重解析；PUT /{id}/review保存reviewVersion及sheets/floors/rooms/points；POST candidates/registration/regions携带reviewVersion；POST publish把reviewVersion放query。候选confirmed、coordinateSheetId、xPercent/yPercent、mergedIntoId等按[CadImportController.java](../backend/src/main/java/com/smartpatch/panel/controller/CadImportController.java)与[CadImportService.java](../backend/src/main/java/com/smartpatch/panel/service/CadImportService.java)解析。
+POST /api/cad/imports上传已有buildingId及multipart file（ASCII DXF），GET列表/详情只读；POST /{id}/parse重解析；PUT /{id}/review保存reviewVersion及sheets/floors/rooms/points；POST candidates/registration/regions携带reviewVersion；POST publish把reviewVersion放query。候选confirmed、coordinateSheetId、xPercent/yPercent、mergedIntoId等按[CadImportController.java](../backend/src/main/java/com/smartpatch/panel/controller/CadImportController.java)与[CadImportService.java](../backend/src/main/java/com/smartpatch/panel/service/CadImportService.java)解析。parse允许UPLOADED/FAILED/NEEDS_REVIEW/READY_TO_PUBLISH；后两种会清除当前候选和复核并递增reviewVersion，页面必须先确认。
 
 CAD详情增加 existingFloors、existingRooms（仅目标楼栋，房间含 candidateRoomType）和 floorCapacity {configured,existing,creating,required}。候选下拉不再依赖全库分页截断的资源列表。
 
@@ -185,9 +204,11 @@ POST /{id}/assistance 为管理员只读辅助预览：{reviewVersion,draft,oper
 
 POST /{id}/floor-capacity 为管理员写操作：{reviewVersion,expectedFloorCount,floorCount}。锁定任务与楼栋，拒绝旧复核版本、旧楼栋层数、非整数及小于发布所需数量的新层数；立即更新楼栋设置、递增reviewVersion、重新计算阻断并写审计，返回任务详情。不创建楼层。发布前再次校验容量，不再自动扩大floor_count；旧客户端发布超容量任务同样会被阻止。无需Schema迁移，需前后端一起更新。
 
-旧版本/已发布任务/未解决阻断拒绝写入，队列满503。三点配准、主图、位置和房间归属必须满足发布规则；仅复核通过的保存版本一次SQL事务发布，原文件/预览不随SQL回滚。单位未知确认门与项目符号映射编辑链未完整实现。
+GET /api/cad/recognition-rules?buildingId列出楼栋规则；POST创建，PUT /{id}修改，DELETE /{id}删除，写操作限A。sourcePattern必须包含且只包含一个#数字占位符，最长128字符；serviceType使用信息点类型枚举。启用规则在固定规则前匹配，可覆盖同格式分类；保存规则不自动改任务，明确重解析后生效。
 
-Backend→converter：POST /convert/building-dxf，JSON {sourcePath,outputDir,regions}及Content-Length；是共享路径参数，不是DXF文件体。返回dxfVersion/units/layers/sheets/symbolMappings/summary；rooms和points在各sheet内部，后端再生成楼层等候选，最终以[CadImportWorker.java](../backend/src/main/java/com/smartpatch/panel/service/CadImportWorker.java)和[app.py](../cad-converter/app.py)为准。转换器GET /health，embedded等价执行--parse-file；HTTP转换路径受CAD_UPLOAD_ROOT限制。
+旧版本/已发布任务/未解决阻断拒绝写入，队列满503。三点配准、主图、位置和房间归属必须满足发布规则；仅复核通过的保存版本一次SQL事务发布，原文件/预览不随SQL回滚。单位未知仍允许发布图内百分比位置，页面明确其仅用于房间/信息点相对定位，不能声称真实长度。
+
+Backend→converter：POST /convert/building-dxf，JSON {sourcePath,outputDir,regions,recognitionRules}及Content-Length；是共享路径参数，不是DXF文件体。返回dxfVersion/units/layers/sheets/symbolMappings/summary；rooms和points在各sheet内部，后端再生成楼层等候选，最终以[CadImportWorker.java](../backend/src/main/java/com/smartpatch/panel/service/CadImportWorker.java)和[app.py](../cad-converter/app.py)为准。转换器GET /health，embedded等价执行--parse-file、--regions-json和--rules-json；HTTP转换路径受CAD_UPLOAD_ROOT限制。
 
 <a id="config"></a>
 ## 运行配置契约
@@ -199,7 +220,7 @@ Backend→converter：POST /convert/building-dxf，JSON {sourcePath,outputDir,re
 | HTTP入口 | 本地Vite5173→Backend8080；Compose宿主8088→Nginx80，Backend8080亦映射；converter8090仅容器网络 |
 | 数据/缓存 | PostgreSQL16、Redis7；宿主端口在Compose映射，非全部内网隔离；Flyway只扫描final-schema |
 | MQTT | APP_MQTT_*启动同步默认配置；最多一条活动连接；可选mqtt-broker profile或外部Broker；根默认为线架系统，重试与重载由Gateway承担 |
-| 身份/时效 | JWT_SECRET至少32字节；用户缓存默认15s；首次改密默认启用；APP_CORS_ALLOWED_ORIGINS按来源配置 |
+| 身份/时效 | JWT_SECRET至少32字节；用户缓存默认15s；WebSocket一次性票据默认30s且存于当前Backend进程；首次改密默认启用；APP_CORS_ALLOWED_ORIGINS按来源配置 |
 | 观测 | SNMP周期默认关闭、120s间隔；核验RFID/SNMP与端口概览新鲜度分别默认5m；DTU心跳超时180s、指标历史7天 |
 | VCT | APP_NMS_VCT_CREDENTIAL_KEY默认空，max-output-chars默认50000；存在代码不等于凭据已配置 |
 | 文件/CAD | 普通上传20MiB；CAD256MiB；Spring文件256MB/请求260MB，Nginx260m；转换参数64KiB、结果32MiB、执行600s、HTTP槽2 |

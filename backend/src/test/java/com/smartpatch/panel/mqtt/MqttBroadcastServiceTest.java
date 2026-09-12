@@ -3,6 +3,10 @@ package com.smartpatch.panel.mqtt;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.verify;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -11,6 +15,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import com.smartpatch.panel.service.NmsCommandDispatchService;
 
 class MqttBroadcastServiceTest {
 
@@ -20,7 +25,8 @@ class MqttBroadcastServiceTest {
     private final MqttDiscoveryTracker discoveryTracker = org.mockito.Mockito.mock(MqttDiscoveryTracker.class);
     private final JdbcTemplate jdbcTemplate = org.mockito.Mockito.mock(JdbcTemplate.class);
     private final ObjectMapper objectMapper = new ObjectMapper();
-    private final MqttBroadcastService service = new MqttBroadcastService(gateway, configService, objectMapper, discoveryTracker, jdbcTemplate);
+    private final NmsCommandDispatchService commandDispatchService = org.mockito.Mockito.mock(NmsCommandDispatchService.class);
+    private final MqttBroadcastService service = new MqttBroadcastService(gateway, configService, objectMapper, discoveryTracker, jdbcTemplate, commandDispatchService);
 
     MqttBroadcastServiceTest() {
         when(configService.current()).thenAnswer(invocation -> MqttClientConfigService.fromProperties(properties));
@@ -172,6 +178,48 @@ class MqttBroadcastServiceTest {
         )))
             .isInstanceOf(MqttProtocolException.class)
             .hasMessageContaining("heartbeat_interval");
+    }
+
+    @Test
+    void selectedConfigDispatchesOneCommandPerValidatedDtu() {
+        when(jdbcTemplate.queryForObject(anyString(), eq(Integer.class), any(Object[].class))).thenReturn(2);
+        when(commandDispatchService.dispatchDtuCommand(any(), eq("APPLY_DTU_CONFIG"), eq("dtu"), any(), eq("admin")))
+            .thenAnswer(invocation -> Map.of("commandId", invocation.getArgument(0)));
+
+        Map<String, Object> result = service.config(Map.of(
+            "scope", "SELECTED",
+            "dtu_ids", java.util.List.of(8, 9),
+            "customer_id", "CUST_001",
+            "config_version", "2026091201",
+            "force_apply", false,
+            "items", Map.of("heartbeat_interval", 60)
+        ), "admin");
+
+        assertThat(result).containsEntry("scope", "SELECTED").containsEntry("expectedCount", 2);
+        verify(commandDispatchService).dispatchDtuCommand(eq(8L), eq("APPLY_DTU_CONFIG"), eq("dtu"), any(), eq("admin"));
+        verify(commandDispatchService).dispatchDtuCommand(eq(9L), eq("APPLY_DTU_CONFIG"), eq("dtu"), any(), eq("admin"));
+    }
+
+    @Test
+    void selectedConfigReportsPartialFailureWithoutHidingPublishedTargets() {
+        when(jdbcTemplate.queryForObject(anyString(), eq(Integer.class), any(Object[].class))).thenReturn(2);
+        when(commandDispatchService.dispatchDtuCommand(any(), eq("APPLY_DTU_CONFIG"), eq("dtu"), any(), eq("admin")))
+            .thenReturn(Map.of("commandNo", "CMD-8"))
+            .thenThrow(new IllegalStateException("broker unavailable"));
+
+        Map<String, Object> result = service.config(Map.of(
+            "scope", "SELECTED",
+            "dtu_ids", java.util.List.of(8, 9),
+            "customer_id", "CUST_001",
+            "config_version", "2026091202",
+            "items", Map.of("heartbeat_interval", 60)
+        ), "admin");
+
+        assertThat(result)
+            .containsEntry("status", "PARTIAL_FAILED")
+            .containsEntry("expectedCount", 2)
+            .containsEntry("publishedCount", 1);
+        assertThat((java.util.List<?>) result.get("commands")).hasSize(2);
     }
 
     private static class RecordingGateway implements MqttGateway {

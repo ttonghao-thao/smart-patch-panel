@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.never;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.contains;
@@ -22,6 +23,51 @@ import org.springframework.jdbc.support.KeyHolder;
 import org.springframework.web.server.ResponseStatusException;
 
 class GenericCrudServiceDeviceModelTest {
+
+    @Test
+    void readOnlyProtocolFactsRejectGenericMutation() {
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+        GenericCrudService service = new GenericCrudService(jdbcTemplate, new ResourceRegistry());
+
+        ResponseStatusException exception = assertThrows(ResponseStatusException.class,
+            () -> service.create("commands", Map.of("command_no", "forged")));
+
+        assertEquals(HttpStatus.METHOD_NOT_ALLOWED, exception.getStatusCode());
+        verify(jdbcTemplate, never()).update(any(PreparedStatementCreator.class), any(KeyHolder.class));
+    }
+
+    @Test
+    void mqttPasswordIsRemovedFromGenericDetail() {
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+        GenericCrudService service = new GenericCrudService(jdbcTemplate, new ResourceRegistry());
+        Map<String, Object> row = new java.util.LinkedHashMap<>();
+        row.put("id", 2L);
+        row.put("password", "broker-secret");
+        when(jdbcTemplate.queryForMap(contains("mqtt_client_configs"), any(Long.class))).thenReturn(row);
+
+        Map<String, Object> result = service.findById("mqtt-configs", 2L);
+
+        assertEquals(false, result.containsKey("password"));
+        assertEquals(true, result.get("password_configured"));
+    }
+
+    @Test
+    void placeholderNotificationPasswordUpdatePreservesStoredSecret() {
+        for (Object placeholder : java.util.Arrays.asList("", "********", null)) {
+            JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+            GenericCrudService service = new GenericCrudService(jdbcTemplate, new ResourceRegistry());
+            when(jdbcTemplate.queryForMap(contains("notification_configs"), any(Long.class)))
+                .thenReturn(new java.util.LinkedHashMap<>(Map.of("id", 4L, "smtp_password", "mail-secret")));
+            Map<String, Object> payload = new java.util.LinkedHashMap<>();
+            payload.put("smtp_password", placeholder);
+
+            Map<String, Object> result = service.update("notification-configs", 4L, payload);
+
+            verify(jdbcTemplate, never()).update(anyString(), any(Object[].class));
+            assertEquals(false, result.containsKey("smtp_password"));
+            assertEquals(true, result.get("smtp_password_configured"));
+        }
+    }
 
     @Test
     void createRejectsDeviceModelGenericMutation() {

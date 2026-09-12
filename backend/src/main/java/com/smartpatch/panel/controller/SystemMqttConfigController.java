@@ -224,7 +224,7 @@ public class SystemMqttConfigController {
             normalizeBrokerUri(request.brokerUri()),
             username,
             password,
-            required(request.rootTopic(), "根 Topic 不能为空"),
+            normalizeRootTopic(request.rootTopic()),
             nullable(request.customerId()),
             Boolean.TRUE.equals(request.enabled())
         );
@@ -289,6 +289,14 @@ public class SystemMqttConfigController {
     private String normalizeBrokerUri(String value) {
         try {
             return MqttBrokerUri.normalize(value);
+        } catch (IllegalArgumentException ex) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, ex.getMessage(), ex);
+        }
+    }
+
+    private String normalizeRootTopic(String value) {
+        try {
+            return com.smartpatch.panel.mqtt.MqttRootTopic.normalize(required(value, "根 Topic 不能为空"));
         } catch (IllegalArgumentException ex) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, ex.getMessage(), ex);
         }

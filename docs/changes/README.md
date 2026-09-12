@@ -6,6 +6,13 @@
 
 ## 索引
 
+- [2026-09-12 D08～D10与基线整改收尾](2026-09-12-final-baseline-contracts.md)
+
+- [2026-09-12 已确认基线决策实现](2026-09-12-confirmed-baseline-decisions.md)
+- [2026-09-12 基线待裁决项补充业务说明](2026-09-12-baseline-decision-explanations.md)
+- [2026-09-12 兼容接口安全与CI治理](2026-09-12-interface-security-and-ci-governance.md)
+- [2026-09-11 四阶段基线复查与待整改清单](2026-09-11-baseline-review-and-remediation.md)
+- [2026-09-10 CAD使用帮助与复核辅助](2026-09-10-cad-review-assistance.md)
 - [2026-09-09 清理未使用的MinIO占位](2026-09-09-remove-unused-minio.md)
 - [2026-09-09 项目基线重建与最小文档入口](2026-09-09-project-baseline-rebuild.md)
 

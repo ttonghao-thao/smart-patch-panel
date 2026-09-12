@@ -281,7 +281,7 @@ class InfoPointControllerTest {
     }
 
     @Test
-    void operationDetailDoesNotExposeDynamicRelationAsStaticTopology() {
+    void operationDetailIsEmptyWhenNoCurrentStaticTopologyExists() {
         InfoPointMapper mapper = mock(InfoPointMapper.class);
         JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
         InfoPointController controller = new InfoPointController(mapper, jdbcTemplate);
@@ -292,16 +292,6 @@ class InfoPointControllerTest {
                 "name", "信息点001",
                 "macAddress", "AA-BB",
                 "ipAddress", "192.168.1.10"
-            )));
-        when(jdbcTemplate.queryForList(contains("from nms_port_relations"), eq(5L)))
-            .thenReturn(List.of(Map.of(
-                "relationId", 11L,
-                "switchName", "核心交换机",
-                "switchPort", "GE0/0/1",
-                "patchPanelName", "一楼电子配线架",
-                "patchPanelPort", "P01",
-                "dtuName", "DTU-001",
-                "relationStatus", "NORMAL"
             )));
         when(jdbcTemplate.queryForList(contains("from static_links sl"), eq(5L)))
             .thenReturn(List.of());
@@ -319,7 +309,7 @@ class InfoPointControllerTest {
     }
 
     @Test
-    void operationDetailMarksMissingSwitchForAbnormalTopology() {
+    void operationDetailMarksAllTopologyPartsMissingWithoutStaticNodes() {
         InfoPointMapper mapper = mock(InfoPointMapper.class);
         JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
         InfoPointController controller = new InfoPointController(mapper, jdbcTemplate);
@@ -328,13 +318,6 @@ class InfoPointControllerTest {
                 "id", 6L,
                 "code", "IP-002",
                 "name", "信息点002"
-            )));
-        when(jdbcTemplate.queryForList(contains("from nms_port_relations"), eq(6L)))
-            .thenReturn(List.of(Map.of(
-                "relationId", 12L,
-                "patchPanelName", "一楼电子配线架",
-                "patchPanelPort", "P02",
-                "relationStatus", "ABNORMAL"
             )));
         when(jdbcTemplate.queryForList(contains("from static_links sl"), eq(6L)))
             .thenReturn(List.of());
@@ -351,7 +334,7 @@ class InfoPointControllerTest {
     }
 
     @Test
-    void operationDetailUsesStaticLinkNodesWhenPortRelationMissing() {
+    void operationDetailUsesStaticLinkNodes() {
         InfoPointMapper mapper = mock(InfoPointMapper.class);
         JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
         InfoPointController controller = new InfoPointController(mapper, jdbcTemplate);
@@ -361,8 +344,6 @@ class InfoPointControllerTest {
                 "code", "IP-003",
                 "name", "信息点003"
             )));
-        when(jdbcTemplate.queryForList(contains("from nms_port_relations"), eq(7L)))
-            .thenReturn(List.of());
         when(jdbcTemplate.queryForList(contains("from static_links sl"), eq(7L)))
             .thenReturn(List.of(
                 Map.of(

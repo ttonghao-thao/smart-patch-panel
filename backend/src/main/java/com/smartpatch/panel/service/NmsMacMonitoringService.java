@@ -24,9 +24,8 @@ public class NmsMacMonitoringService {
 
     /**
      * MAC monitoring is intentionally based on the current rack planning model.
-     * The old nms_port_relations/nms_terminal_macs tables are retained for
-     * compatibility, but new events must be traceable to planned_port_links and
-     * the information-point MAC profile.
+     * Events are traceable to planned_port_links and the information-point MAC
+     * profile. Legacy relation inference is intentionally not consulted.
      */
     @Transactional
     public Map<String, Object> analyzeRecentSnapshots() {

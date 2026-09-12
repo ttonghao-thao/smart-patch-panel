@@ -254,11 +254,11 @@ async function openInfoPointEditor(link: PortLink) {
   editingLink.value = link;
   planningFloorId.value = undefined;
   planningRoomId.value = undefined;
-  selectedInfoPointPk.value = link.info_point_id;
+  selectedInfoPointPk.value = link.info_point_id ?? undefined;
   infoPoints.value = [];
   planningVisible.value = true;
   await loadInfoPoints(false);
-  selectedInfoPointPk.value = link.info_point_id;
+  selectedInfoPointPk.value = link.info_point_id ?? undefined;
 }
 
 async function loadInfoPoints(resetSelection = true) {
@@ -635,9 +635,9 @@ async function removeLink(link: PortLink) {
         </div>
         <dl>
           <dt>交换机</dt>
-          <dd>{{ selectedLink.switch_device_id }} · 端口ID {{ selectedLink.switch_port_id }} · {{ selectedLink.switch_port_name }} · {{ linkUPosition(selectedLink.switch_start_u, selectedLink.switch_u_height) }}</dd>
+          <dd>{{ selectedLink.switch_device_id }} · 端口ID {{ selectedLink.switch_port_id }} · {{ selectedLink.switch_port_name }} · {{ linkUPosition(selectedLink.switch_start_u ?? undefined, selectedLink.switch_u_height ?? undefined) }}</dd>
           <dt>配线架</dt>
-          <dd>{{ selectedLink.panel_device_id }} · 端口ID {{ selectedLink.panel_port_id }} · {{ selectedLink.panel_port_name }} · {{ linkUPosition(selectedLink.panel_start_u, selectedLink.panel_u_height) }}</dd>
+          <dd>{{ selectedLink.panel_device_id }} · 端口ID {{ selectedLink.panel_port_id }} · {{ selectedLink.panel_port_name }} · {{ linkUPosition(selectedLink.panel_start_u ?? undefined, selectedLink.panel_u_height ?? undefined) }}</dd>
           <dt>信息点</dt>
           <dd>{{ selectedLink.info_point_code || '-' }} · {{ [selectedLink.info_point_building_name, selectedLink.info_point_floor_name, selectedLink.info_point_room_name].filter(Boolean).join(' / ') || '-' }}</dd>
           <dt>核验原因</dt>

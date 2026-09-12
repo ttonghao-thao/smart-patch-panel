@@ -507,7 +507,7 @@ add 43 00 CRC_L CRC_H
 
 **根主题前缀：** `线架系统/`
 
-`线架系统` 是本系统的 MQTT 根主题前缀，用于在同一 Broker 上与其他业务系统做命名空间隔离。部署时可根据实际项目命名统一修改（如改为 `wire_rack/` 或项目代号），但 DTU、业务系统、监控端必须使用同一根前缀，否则消息无法互通。
+`线架系统` 是本系统的默认 MQTT 根主题前缀，用于在同一 Broker 上与其他业务系统做命名空间隔离。部署时可改为单层或多层根，例如 `公司/园区/线架系统`。保存配置时去除尾部 `/`，不允许开头 `/`、连续 `/` 形成空层级或包含 `#`、`+` 通配符。平台按完整根前缀精确匹配，`园区/线架系统2` 不能匹配 `园区/线架系统`。DTU、业务系统、监控端和 Broker ACL 必须使用同一根前缀，否则消息无法互通。
 
 上行/单播/控制主题统一格式：
 
@@ -628,7 +628,7 @@ add 43 00 CRC_L CRC_H
 | `panels[].address` | int | 是 | Modbus 从机地址 |
 | `panels[].position` | int | 是 | 物理级联顺序，从 1 开始 |
 
-> `panel_id` 由 DTU 在地址配置阶段生成，默认规则为 `PANEL_{dtu_id}_{address}`（例如 `PANEL_DTU001_1`）。平台可通过 DTU Web 管理界面或本地配置文件预先指定 `panel_uid → panel_id` 映射；未指定时采用默认规则。`panel_id` 须持久化到本地，并在注册消息中上报。
+> `panel_id` 由 DTU 在地址配置阶段按 `PANEL_{dtu_id}_{address}` 生成（例如 `PANEL_DTU001_1`），并在注册消息中上报。DTU或RS485地址变化即形成新的配线架资产身份；仅机柜/U位变化不改变身份。
 
 ### 7.4 DTU 状态/心跳（上行）
 
@@ -937,6 +937,7 @@ add 43 00 CRC_L CRC_H
 | `SYNC_PORT_MAPPING` | 同步单端口期望映射 | `panel_id` | 目标配线架 `panel_id` | `port_id`, `jumper_uid` | `response` 主题 |
 | `SYNC_ALL_MAPPING` | 批量同步期望映射 | `all` | 固定为 `all` | `mappings` 数组 | `response` 主题 |
 | `QUERY_DTU_STATUS` | 查询 DTU 状态 | `dtu` | 固定为 `dtu` | 无 | `dtu/{dtu_id}/status` |
+| `APPLY_DTU_CONFIG` | 单台验证运行参数配置 | `dtu` | 固定为 `dtu` | `config_version`, `force_apply`, `items` | `response` 主题 |
 | `OTA_UPGRADE` | 远程固件升级 | `dtu` | 固定为 `dtu` | 见 7.16 节 | `response` 主题 |
 | `REBOOT` | 重启 DTU | `dtu` | 固定为 `dtu`，表示重启本 DTU | 无 | `response` 主题 |
 

@@ -9,6 +9,7 @@ import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -20,6 +21,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RequestPart;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.server.ResponseStatusException;
 
 @RestController
 @RequiredArgsConstructor
@@ -139,7 +141,7 @@ public class WebPortalCompatibilityController {
 
     @GetMapping("/api/info-points/{id}/link")
     public Map<String, Object> infoPointLink(@PathVariable Long id) {
-        return page(jdbcTemplate.queryForList("select * from nms_relation_status_view where info_point_id = ? order by id desc", id));
+        throw new ResponseStatusException(HttpStatus.GONE, "旧关联查询已退役，请使用 /api/info-points/{id}/operation-detail");
     }
 
     @GetMapping("/api/info-points/{id}/qrcode")

@@ -70,7 +70,7 @@ class NmsDtuPortalControllerTest {
     @Test
     void otaUpgradeDispatchesStandardMqttCommand() throws Exception {
         String checksum = "A".repeat(64);
-        when(commandDispatchService.dispatchDtuCommand(eq(9L), eq("OTA_UPGRADE"), eq("dtu"), any(), eq("operator")))
+        when(commandDispatchService.dispatchDtuCommand(eq(9L), eq("OTA_UPGRADE"), eq("dtu"), any(), eq("admin-one")))
             .thenReturn(Map.of("commandNo", "NMS-OTA-001"));
 
         Map<String, Object> result = controller.otaUpgrade(9L, Map.of(
@@ -80,10 +80,10 @@ class NmsDtuPortalControllerTest {
             "checksum", checksum,
             "checksumType", "SHA256",
             "forceUpgrade", true
-        ));
+        ), () -> "admin-one");
 
         ArgumentCaptor<ObjectNode> paramsCaptor = ArgumentCaptor.forClass(ObjectNode.class);
-        verify(commandDispatchService).dispatchDtuCommand(eq(9L), eq("OTA_UPGRADE"), eq("dtu"), paramsCaptor.capture(), eq("operator"));
+        verify(commandDispatchService).dispatchDtuCommand(eq(9L), eq("OTA_UPGRADE"), eq("dtu"), paramsCaptor.capture(), eq("admin-one"));
         assertThat(paramsCaptor.getValue().get("firmware_url").asText()).isEqualTo("https://nms.example.com/uploads/firmware/dtu-v1.2.3.bin");
         assertThat(paramsCaptor.getValue().get("firmware_version").asText()).isEqualTo("v1.2.3");
         assertThat(paramsCaptor.getValue().get("file_size").asLong()).isEqualTo(1024L);
@@ -102,11 +102,11 @@ class NmsDtuPortalControllerTest {
             "checksum", "ABCDEF",
             "checksumType", "SHA256",
             "forceUpgrade", false
-        ))).isInstanceOfSatisfying(ResponseStatusException.class, exception -> {
+        ), () -> "admin-one")).isInstanceOfSatisfying(ResponseStatusException.class, exception -> {
             assertThat(exception.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
             assertThat(exception.getReason()).contains("64 位");
         });
-        verify(commandDispatchService, never()).dispatchDtuCommand(eq(9L), eq("OTA_UPGRADE"), eq("dtu"), any(), eq("operator"));
+        verify(commandDispatchService, never()).dispatchDtuCommand(eq(9L), eq("OTA_UPGRADE"), eq("dtu"), any(), eq("admin-one"));
     }
 
     @Test
@@ -115,7 +115,7 @@ class NmsDtuPortalControllerTest {
             "uploadFirmware", MultipartFile.class, String.class, HttpServletRequest.class
         ).getAnnotation(PreAuthorize.class).value()).isEqualTo("hasAnyRole('SUPER_ADMIN','ADMIN')");
         assertThat(NmsDtuPortalController.class.getMethod(
-            "otaUpgrade", Long.class, Map.class
+            "otaUpgrade", Long.class, Map.class, java.security.Principal.class
         ).getAnnotation(PreAuthorize.class).value()).isEqualTo("hasAnyRole('SUPER_ADMIN','ADMIN')");
     }
 

@@ -24,7 +24,7 @@ flowchart LR
 | Frontend | 页面、权限可见性、型号几何/机柜/楼层视图、异步任务反馈；[AdminLayout.vue](../frontend/src/layout/AdminLayout.vue)、[index.ts](../frontend/src/router/index.ts) |
 | Backend | API、身份校验、业务事务、MQTT/SNMP/SSH适配、任务与审计；[pom.xml](../backend/pom.xml) |
 | cad-converter | 源文件解析、候选识别与SVG输出；不负责用户权限或数据库发布；[app.py](../cad-converter/app.py) |
-| PostgreSQL | 配置、设备投影、观测、任务和业务记录；Flyway依次执行final-schema V1～V16 |
+| PostgreSQL | 配置、设备投影、观测、任务和业务记录；Flyway依次执行final-schema V1～V17 |
 | Redis | Spring缓存；用户详情短缓存和Excel预览各在Backend进程内，并不使用Redis共享 |
 | 文件目录 | LocalStorageService承接上传与公开下载；HTTP转换模式与Backend共享同一路径 |
 | Compose | 上述服务加可选Broker；[docker-compose.yml](../docker-compose.yml) |
@@ -46,23 +46,24 @@ flowchart LR
 
 ## 数据流与事务
 
-1. 人工资源：Vue → Axios → 专用Controller/Service或通用CRUD → PostgreSQL。业务校验不由前端独占；通用入口仍有约束缺口。
-2. MQTT观测：Paho → 独立事务收件箱 → 协议/身份校验 → 业务投影和事实记录。未知DTU消息等待REGISTER重放，错误保留。[MqttInboundMessageService.java](../backend/src/main/java/com/smartpatch/panel/mqtt/MqttInboundMessageService.java)、[MqttMessageProcessor.java](../backend/src/main/java/com/smartpatch/panel/mqtt/MqttMessageProcessor.java)。
-3. 正式控制：业务服务 → 命令/等待集合/映射目标准备 → Gateway → 协议完成主题 → 状态或超时。通用commands/run绕过部分准备，不能套用正式路径保证。[NmsCommandDispatchService.java](../backend/src/main/java/com/smartpatch/panel/service/NmsCommandDispatchService.java)、[CommandMqttService.java](../backend/src/main/java/com/smartpatch/panel/mqtt/CommandMqttService.java)。
+1. 人工资源：Vue → Axios → 专用Controller/Service或受限通用CRUD → PostgreSQL。通用资源按phase分组，观测/协议事实与任务记录只读，敏感字段由服务端移除；业务校验不由前端独占。
+2. MQTT观测：Paho按当前活动配置订阅 → 独立事务收件箱 → 按当前完整根Topic路由 → 协议/身份校验 → 业务投影和事实记录。根Topic可为多层，连接重载会重新订阅，路由器处理每条消息时读取当前根；未知DTU消息等待REGISTER重放，错误保留。[PahoMqttGateway.java](../backend/src/main/java/com/smartpatch/panel/mqtt/PahoMqttGateway.java)、[MqttMessageProcessor.java](../backend/src/main/java/com/smartpatch/panel/mqtt/MqttMessageProcessor.java)。
+3. 正式控制：业务服务 → 命令/等待集合/映射目标准备 → Gateway → 协议完成主题 → 状态或超时。旧通用commands/run、cancel已返回410，不能作为控制入口。[NmsCommandDispatchService.java](../backend/src/main/java/com/smartpatch/panel/service/NmsCommandDispatchService.java)、[CommandActionController.java](../backend/src/main/java/com/smartpatch/panel/controller/CommandActionController.java)。
 4. SNMP：已配置资产 → 采集接口/MAC → 唯一物理绑定 → MAC分析和规划核验。VCT另走SSHworker，不用SNMP模拟检测。[NmsSnmpPollingService.java](../backend/src/main/java/com/smartpatch/panel/service/NmsSnmpPollingService.java)、[NmsVctWorker.java](../backend/src/main/java/com/smartpatch/panel/service/vct/NmsVctWorker.java)。
 5. 规划：保存规划及PENDING → 提交后异步采集 → 合并RFID/SNMP证据 → 保存核验 → 推送变化。采集失败不回滚已保存的规划。[PlannedLinkVerificationWorker.java](../backend/src/main/java/com/smartpatch/panel/rack/PlannedLinkVerificationWorker.java)。
-6. Excel：预校验保存进程内预览，提交按行事务，整批可部分成功。CAD：解析只产生候选/文件；人工复核后按版本一次数据库事务发布，文件系统不随SQL回滚。[TemplateExcelImportService.java](../backend/src/main/java/com/smartpatch/panel/service/TemplateExcelImportService.java)、[CadImportService.java](../backend/src/main/java/com/smartpatch/panel/service/CadImportService.java)。
+6. Excel：预校验保存进程内预览，提交按行事务，整批可部分成功。CAD：Backend按任务楼栋读取启用识别规则并传给转换器；解析只产生候选/文件，人工复核后按版本一次数据库事务发布，文件系统不随SQL回滚。[TemplateExcelImportService.java](../backend/src/main/java/com/smartpatch/panel/service/TemplateExcelImportService.java)、[CadImportService.java](../backend/src/main/java/com/smartpatch/panel/service/CadImportService.java)。
+7. 报表：ReportController先按报表注册信息确定当前存量或期间事件语义，再让页面汇总、XLSX导出和可用下钻共用筛选。当前存量不接受日期；命令和端口告警使用各自事件时间。[ReportController.java](../backend/src/main/java/com/smartpatch/panel/controller/ReportController.java)、[ReportCenterPage.vue](../frontend/src/pages/ReportCenterPage.vue)。
 
-命令取消和部分工单动作并没有多SQL事务；MQTT/SSH外部副作用不能靠数据库回滚撤回。完整缺口与处置入口见[TASK_BOARD](TASK_BOARD.md)。
+工单分配、处理、关闭及告警转工单由WorkOrderActionService在事务内更新状态与日志；告警转工单锁定告警行以避免并发重复。MQTT/SSH外部副作用不能靠数据库回滚撤回；正式控制入口分别定义失败与超时边界。完整缺口与处置入口见[TASK_BOARD](TASK_BOARD.md)。
 
 ## 页面与实时读取
 
 当前侧栏4组19个主入口：工作台2、资源台账6、运维闭环3、系统8；SPP运维、服务中心、帮助等使用页内导航。完整菜单由AdminLayout定义，不从旧README的功能列表推导。
 
-端口概览以认证SSE接收失效通知再重读REST；机柜/告警WebSocket与DTU/CAD/扫描/VCT轮询并存。Origin控制和身份认证是不同机制，具体公开范围见[INTERFACES认证](INTERFACES.md#auth)。Three.js运营场景是程序构造的资源视图，不是实测BIM。
+端口概览以认证SSE接收失效通知再重读REST；机柜/告警WebSocket先通过认证REST取得30秒一次性票据，再在握手时消费票据并建立用户Principal。票据存于Backend进程内，因此当前单实例拓扑下有效；若Backend改为多实例，必须先改为共享或可验证票据。DTU/CAD/扫描/VCT仍使用轮询。具体契约见[INTERFACES认证](INTERFACES.md#auth)。Three.js运营场景是程序构造的资源视图，不是实测BIM。
 
 ## 部署拓扑
 
 Compose由Frontend/Nginx提供同站页面、API、上传和实时通道；Backend与转换器共享上传目录。开发时Vite代理到本地Backend，CAD可切换embedded子进程。端口、限额和变量由[INTERFACES运行配置](INTERFACES.md#config)维护。
 
-[LocalStorageService.java](../backend/src/main/java/com/smartpatch/panel/service/impl/LocalStorageService.java)是唯一实际文件实现，Compose挂载Backend与转换器共享的上传目录。遗留NMS关系/健康服务仍有调用；它们不因产品页面下线而自动退役。真实部署、备份恢复和设备验收边界见[TASK_BOARD](TASK_BOARD.md#blocked)。
+[LocalStorageService.java](../backend/src/main/java/com/smartpatch/panel/service/impl/LocalStorageService.java)是唯一实际文件实现，Compose挂载Backend与转换器共享的上传目录。V17已退役旧NMS关系引擎与推断实际链路表，SNMP后只触发当前规划核验。真实部署、备份恢复和设备验收边界见[TASK_BOARD](TASK_BOARD.md#blocked)。

@@ -7,7 +7,7 @@ import org.springframework.context.annotation.Configuration;
 public class MqttConfig {
 
     @Bean
-    public MqttTopicRouter mqttTopicRouter(MqttProperties properties) {
-        return new MqttTopicRouter(properties.getRootTopic());
+    public MqttTopicRouter mqttTopicRouter(MqttClientConfigService configService) {
+        return new MqttTopicRouter(() -> configService.current().rootTopic());
     }
 }

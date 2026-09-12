@@ -180,13 +180,7 @@ export function mapDeviceType(type?: string): RackDeviceType {
   if (text.includes('SWITCH') || text.includes('交换')) {
     return 'switch';
   }
-  if (text.includes('ROUTER')) {
-    return 'router';
-  }
-  if (text.includes('SERVER')) {
-    return 'server';
-  }
-  return 'other';
+  return 'unsupported';
 }
 
 export function mapPortType(type?: string): PortType {
@@ -252,15 +246,15 @@ function toWorkbenchDevice(
     id: String(device.id),
     sourceId: device.id,
     deviceId: device.deviceId,
-    model: device.model,
+    model: device.model ?? undefined,
     frontImageUrl: String(model?.rackFrontImageUrl || model?.rack_front_image_url || model?.panel_image_url || model?.originalImageUrl || ''),
     originalWidth,
     originalHeight,
-    type: mapDeviceType(device.deviceType),
+    type: mapDeviceType(device.deviceType ?? undefined),
     uStart: Number(device.startU || 1),
     uHeight: Number(device.uHeight || 1),
     status: device.status,
-    ipAddress: device.ipAddress,
+    ipAddress: device.ipAddress ?? undefined,
     ports: ports
       .slice()
       .sort((a, b) => Number(a.port_index || a.id) - Number(b.port_index || b.id))

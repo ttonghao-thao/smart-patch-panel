@@ -27,7 +27,7 @@ public class MqttClientConfigService {
         String clientId = required(properties.getClientId(), "APP_MQTT_CLIENT_ID 不能为空");
         String customerId = nullable(properties.getDefaultCustomerId());
         String brokerUri = MqttBrokerUri.normalize(properties.getBrokerUri());
-        String rootTopic = required(properties.getRootTopic(), "APP_MQTT_ROOT_TOPIC 不能为空");
+        String rootTopic = MqttRootTopic.normalize(required(properties.getRootTopic(), "APP_MQTT_ROOT_TOPIC 不能为空"));
         List<Long> matchingIds = jdbcTemplate.queryForList(
             """
                 select id
@@ -165,7 +165,7 @@ public class MqttClientConfigService {
             text(row.get("client_id"), properties.getClientId()),
             credential(row, "username", properties.getUsername()),
             credential(row, "password", properties.getPassword()),
-            text(row.get("root_topic"), properties.getRootTopic()),
+            MqttRootTopic.normalize(text(row.get("root_topic"), properties.getRootTopic())),
             customerId,
             integer(row.get("customer_type"), 1),
             StringUtils.hasText(customerId) ? List.of(customerId) : List.of(),
@@ -188,7 +188,7 @@ public class MqttClientConfigService {
             properties.getClientId(),
             valueOrEmpty(properties.getUsername()),
             valueOrEmpty(properties.getPassword()),
-            properties.getRootTopic(),
+            MqttRootTopic.normalize(properties.getRootTopic()),
             customerId,
             0,
             StringUtils.hasText(customerId) ? List.of(customerId) : List.of(),

@@ -22,9 +22,11 @@ class ResourceRegistryTest {
         CrudResource resource = registry.require("mqtt-configs");
 
         assertEquals("operations", resource.domain());
+        assertEquals("phase2", resource.apiGroup());
         assertEquals("mqtt_client_configs", resource.tableName());
         assertTrue(resource.writableColumns().contains("broker_uri"));
         assertTrue(resource.writableColumns().contains("client_id"));
+        assertTrue(resource.sensitiveColumns().contains("password"));
     }
 
     @Test
@@ -34,7 +36,9 @@ class ResourceRegistryTest {
         CrudResource resource = registry.require("work-orders");
 
         assertEquals("operations", resource.domain());
+        assertEquals("phase3", resource.apiGroup());
         assertEquals("work_orders", resource.tableName());
+        assertTrue(!resource.mutable());
     }
 
     @Test
@@ -51,5 +55,13 @@ class ResourceRegistryTest {
         IllegalArgumentException exception = assertThrows(IllegalArgumentException.class, () -> registry.require("app_user"));
 
         assertTrue(exception.getMessage().contains("Unsupported resource"));
+    }
+
+    @Test
+    void rejectsResourceFromTheWrongGenericApiGroup() {
+        ResourceRegistry registry = new ResourceRegistry();
+
+        assertThrows(IllegalArgumentException.class, () -> registry.require("commands", "phase3"));
+        assertThrows(IllegalArgumentException.class, () -> registry.require("work-orders", "phase2"));
     }
 }

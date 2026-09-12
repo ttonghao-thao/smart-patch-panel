@@ -18,6 +18,9 @@ const props = defineProps<{
 
 const auth = useAuthStore();
 const canWrite = computed(() => {
+  if (props.config.readOnly) {
+    return false;
+  }
   const roles = props.config.writeRoles;
   const role = String(auth.user?.role || '').toUpperCase();
   return role === 'SUPER_ADMIN' || !roles?.length || roles.includes(role);

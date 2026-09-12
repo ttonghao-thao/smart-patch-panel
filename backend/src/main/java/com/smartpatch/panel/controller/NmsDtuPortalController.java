@@ -9,6 +9,7 @@ import com.smartpatch.panel.service.NmsTopologyService;
 import jakarta.servlet.http.HttpServletRequest;
 import java.io.IOException;
 import java.net.URI;
+import java.security.Principal;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -236,20 +237,20 @@ public class NmsDtuPortalController {
 
     @PostMapping("/{id}/query-status")
     @PreAuthorize("hasAnyRole('ADMIN','OPERATOR')")
-    public Map<String, Object> queryStatus(@PathVariable Long id) {
-        return commandDispatchService.dispatchDtuCommand(id, "QUERY_DTU_STATUS", "dtu", objectMapper.createObjectNode(), "operator");
+    public Map<String, Object> queryStatus(@PathVariable Long id, Principal principal) {
+        return commandDispatchService.dispatchDtuCommand(id, "QUERY_DTU_STATUS", "dtu", objectMapper.createObjectNode(), operator(principal));
     }
 
     @PostMapping("/{id}/query-env-sensor")
     @PreAuthorize("hasAnyRole('ADMIN','OPERATOR')")
-    public Map<String, Object> queryEnvSensor(@PathVariable Long id) {
-        return commandDispatchService.dispatchDtuCommand(id, "QUERY_ENV_SENSOR", "all", objectMapper.createObjectNode(), "operator");
+    public Map<String, Object> queryEnvSensor(@PathVariable Long id, Principal principal) {
+        return commandDispatchService.dispatchDtuCommand(id, "QUERY_ENV_SENSOR", "all", objectMapper.createObjectNode(), operator(principal));
     }
 
     @PostMapping("/{id}/query-jumpers")
     @PreAuthorize("hasAnyRole('ADMIN','OPERATOR')")
-    public Map<String, Object> queryJumpers(@PathVariable Long id) {
-        return commandDispatchService.dispatchDtuCommand(id, "QUERY_JUMPER_STATUS", "all", objectMapper.createObjectNode(), "operator");
+    public Map<String, Object> queryJumpers(@PathVariable Long id, Principal principal) {
+        return commandDispatchService.dispatchDtuCommand(id, "QUERY_JUMPER_STATUS", "all", objectMapper.createObjectNode(), operator(principal));
     }
 
     @PostMapping(value = "/firmware/upload", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
@@ -265,7 +266,7 @@ public class NmsDtuPortalController {
 
     @PostMapping("/{id}/ota-upgrade")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
-    public Map<String, Object> otaUpgrade(@PathVariable Long id, @RequestBody Map<String, Object> body) {
+    public Map<String, Object> otaUpgrade(@PathVariable Long id, @RequestBody Map<String, Object> body, Principal principal) {
         String firmwareUrl = requiredAnyText(body, "固件下载地址不能为空", "firmwareUrl", "firmware_url");
         URI firmwareUri;
         try {
@@ -302,7 +303,7 @@ public class NmsDtuPortalController {
         params.put("checksum", checksum);
         params.put("checksum_type", checksumType);
         params.put("force_upgrade", booleanValue(body, false, "forceUpgrade", "force_upgrade"));
-        return commandDispatchService.dispatchDtuCommand(id, "OTA_UPGRADE", "dtu", params, "operator");
+        return commandDispatchService.dispatchDtuCommand(id, "OTA_UPGRADE", "dtu", params, operator(principal));
     }
 
     @GetMapping("/{id}/ota-status")
@@ -624,6 +625,10 @@ public class NmsDtuPortalController {
             .replaceQuery(null)
             .build()
             .toUriString();
+    }
+
+    private String operator(Principal principal) {
+        return principal == null ? "system" : principal.getName();
     }
 
     private record DtuIdentity(String code, String customerId) {

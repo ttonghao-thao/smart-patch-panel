@@ -39,6 +39,7 @@ export interface CrudConfig {
   defaults?: Record<string, unknown>;
   description?: string;
   writeRoles?: string[];
+  readOnly?: boolean;
   defaultsApiPath?: string;
   operationWidth?: number;
   operationItemsEqual?: boolean;

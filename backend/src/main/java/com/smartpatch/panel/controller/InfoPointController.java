@@ -478,35 +478,6 @@ public class InfoPointController extends BaseCrudController<InfoPoint> {
         );
     }
 
-    private List<Map<String, Object>> relationRows(Long infoPointId) {
-        return jdbcTemplate.queryForList(
-            """
-                select r.id as "relationId",
-                       r.relation_code as "relationCode",
-                       r.relation_status as "relationStatus",
-                       coalesce(sw.switch_name, sw.switch_code) as "switchName",
-                       coalesce(sp.if_name, sp.port_no, sp.if_descr) as "switchPort",
-                       coalesce(pp.panel_name, pp.panel_code) as "patchPanelName",
-                       coalesce(ppp.port_label, ppp.port_no::varchar) as "patchPanelPort",
-                       coalesce(dtu.name, dtu.code) as "dtuName",
-                       dtu.code as "dtuCode",
-                       rs.panel_id as "rs485PanelId",
-                       rs.bus_no as "rs485BusNo"
-                from nms_port_relations r
-                left join nms_switches sw on sw.id = r.switch_id
-                left join nms_switch_ports sp on sp.id = r.switch_port_id
-                left join nms_patch_panels pp on pp.id = r.patch_panel_id
-                left join nms_patch_panel_ports ppp on ppp.id = r.patch_panel_port_id
-                left join nms_dtu_rs485_nodes rs on rs.patch_panel_id = pp.id
-                left join dtu_controllers dtu on dtu.id = coalesce(rs.dtu_id, ppp.dtu_id, pp.dtu_id)
-                where r.info_point_id = ?
-                order by r.updated_at desc, r.id desc
-                limit 1
-                """,
-            infoPointId
-        );
-    }
-
     private List<Map<String, Object>> staticLinkRows(Long infoPointId) {
         return jdbcTemplate.queryForList(
             """

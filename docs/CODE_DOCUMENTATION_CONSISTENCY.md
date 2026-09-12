@@ -1,5 +1,7 @@
 # CODE_DOCUMENTATION_CONSISTENCY — 第二阶段代码与文档一致性报告
 
+> 本文件是2026-09-09阶段二证据快照。C01～C27的当前处置结果见[基线复查与整改](BASELINE_REVIEW_AND_REMEDIATION.md)，D08～D10及最终契约见[ADR-032](decisions/ADR-032-import-report-and-mqtt-root-contracts.md)；下文“待确认”只保留当时审计语义。
+
 ## 1. 结论与审计边界
 
 当前主要业务链有实现，但核心文档、发布副本、历史附件以及兼容API存在不同层次的不一致。其中既有可以凭源码确认的过期描述，也有真实的代码约束缺口。**不能通过只改文档把代码缺口“消除”，也不能直接把历史需求重新定义为待实现功能。**

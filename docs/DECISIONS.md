@@ -13,18 +13,21 @@
 | 短时用户缓存 | 数据库账号状态决定鉴权，短缓存及主动失效避免长期JWT角色与账号状态漂移 | [ADR-006](decisions/ADR-006-short-lived-auth-user-cache.md) |
 | 时间口径 | 容器/JVM使用配置时区；协议仍Unix毫秒，不手工加八小时 | [ADR-007](decisions/ADR-007-compose-runtime-timezone.md) |
 | 型号/实例边界 | 型号与现场资产分离，确认端口原子保存并稳定绑定；具体身份与型号限制只见DOMAIN_MODEL | [ADR-008](decisions/ADR-008-device-model-rack-instance-boundary.md)、[ADR-017](decisions/ADR-017-device-model-port-atomic-configuration.md)、[ADR-026](decisions/ADR-026-device-panel-sample-height-and-operator-boundary.md) |
-| MQTT资产来源 | 专用入口的DTU/配线架由上报建档；资产资料与协议身份分离。通用/heartbeat例外是缺口，不是对此决定的正式替代 | [ADR-010](decisions/ADR-010-mqtt-managed-device-assets.md)、[ADR-012](decisions/ADR-012-dtu-panel-model-policy-and-device-views.md) |
+| MQTT资产来源 | DTU/配线架由上报建档；资产资料与协议身份分离。通用事实写入及HTTP heartbeat旁路已按ADR-030关闭 | [ADR-010](decisions/ADR-010-mqtt-managed-device-assets.md)、[ADR-012](decisions/ADR-012-dtu-panel-model-policy-and-device-views.md) |
 | 新环境Schema | 运行只扫描final-schema；已发布基线不改，结构变化追加版本。没有本轮已验证旧库升级承诺 | [ADR-011](decisions/ADR-011-final-schema-baseline.md) |
 | 规划与核验证据 | 手工与静态来源分开，RFID+SNMP只核验规划端点条件，不构造精确实际跳线。详细规则只见DOMAIN_MODEL | [ADR-014](decisions/ADR-014-manual-planning-static-actual-boundary.md)、[ADR-016](decisions/ADR-016-rfid-snmp-planned-link-verification.md) |
 | 只读观测与受控动作 | 实例端口概览与型号编辑分开；LED和映射操作是受控硬件动作。生产映射与协议联调保留各自入口 | [ADR-015](decisions/ADR-015-port-instance-overview-and-controlled-led.md)、[ADR-021](decisions/ADR-021-formal-mapping-sync-entry.md) |
 | 产品范围收缩 | 维持当前SPP运维与服务中心；退出旧GIS/巡检/分析/集成/批量运维页面，保留正式业务导出 | [ADR-019](decisions/ADR-019-p2-scope-cleanup-and-real-snmp-mac-scan.md)、[ADR-020](decisions/ADR-020-remove-health-and-consolidate-ops-loop.md)、[ADR-022](decisions/ADR-022-remove-legacy-batch-operations.md)、[ADR-024](decisions/ADR-024-service-command-query-and-test-command-boundary.md) |
-| 租户配置广播 | 7.15按已注册租户直接广播；APPLY单台旁路的协议/实现冲突仍待裁决 | [ADR-023](decisions/ADR-023-dtu-broadcast-config-tenant-scope.md) |
+| DTU配置范围 | 7.15按已注册租户广播；指定一台或多台走正式APPLY命令，旧通用执行旁路已关闭 | [ADR-023](decisions/ADR-023-dtu-broadcast-config-tenant-scope.md)、[ADR-031](decisions/ADR-031-confirmed-baseline-domain-and-cad-rules.md) |
 | 真实VCT | 只通过受控SSH厂商适配器执行并留原始结果，不用模拟正常结果或任意CLI | [ADR-025](decisions/ADR-025-vct-cli-ssh-execution.md) |
 | 配置端口与观测接口 | 稳定配置事实独立于SNMP接口，不用ifIndex推断物理端口；MAC策略和VCT依赖明确边界 | [ADR-027](decisions/ADR-027-switch-configured-observed-port-boundary.md) |
 | CAD候选复核发布 | 选择已有楼栋；解析与业务发布分开，保留来源、确认与版本校验，不静默覆盖人工资料 | [ADR-028](decisions/ADR-028-building-multi-floor-dxf-review-publish.md) |
 | 无端口理线架 | 理线架作为占位资产，不伪造端口、IP或在线检测 | [ADR-029](decisions/ADR-029-cable-manager-passive-rack-asset.md) |
+| 兼容入口与实时认证 | 协议事实/任务记录通用只读，旧命令与心跳旁路返回410；敏感字段不回显，动作审计取Principal，WebSocket使用短期一次性票据 | [ADR-030](decisions/ADR-030-constrain-compatibility-and-authenticate-realtime.md) |
+| 已确认基线业务边界 | DTU配置可选单台/多台/全部；device_id全局唯一；配线架以DTU+address识别；集中运维；旧关系模型删除；CAD只承诺相对定位并提供楼栋规则入口 | [ADR-031](decisions/ADR-031-confirmed-baseline-domain-and-cad-rules.md) |
+| 导入、报表与MQTT根 | Excel预览重启后重新校验；报表区分当前存量和期间事件；MQTT支持多层根；前端类型收敛到当前领域 | [ADR-032](decisions/ADR-032-import-report-and-mqtt-root-contracts.md) |
 
-## Superseded与未裁决边界
+## Superseded边界
 
 旧ADR正文不重写；这里按条目声明有效范围，旧标题“已接受”不等于全文仍有效。不能把部分替代扩大为整篇失效。
 
@@ -34,12 +37,12 @@
 | ADR-003手工DTU与CUSTOM/DISCOVERED生命周期 | Superseded | [ADR-010](decisions/ADR-010-mqtt-managed-device-assets.md)；历史原文保留 |
 | ADR-008设备实例名称+编号 | Superseded（部分） | [ADR-009](decisions/ADR-009-unified-device-port-identity-and-rack-planning.md)统一业务ID；型号/实例分离仍有效 |
 | ADR-009手工规划必须绑定信息点/楼层必选 | Superseded（部分） | [ADR-014](decisions/ADR-014-manual-planning-static-actual-boundary.md)；当前关系见DOMAIN_MODEL |
-| ADR-009“所有devices.device_id全局唯一” | Conflict，未裁决 | 当前Schema分来源唯一；不虚构已批准的新全局索引决定，见C09 |
+| ADR-009“所有devices.device_id全局唯一” | Confirmed | [ADR-031](decisions/ADR-031-confirmed-baseline-domain-and-cad-rules.md)；V17改为全局唯一索引 |
 | ADR-013两个配线架RFID构造actual_port_links | Superseded（部分） | [ADR-016](decisions/ADR-016-rfid-snmp-planned-link-verification.md)；四类查询完成主题仍有效 |
 | ADR-014精确静态/实际端口对比 | Superseded（部分） | [ADR-016](decisions/ADR-016-rfid-snmp-planned-link-verification.md)；MANUAL/STATIC业务边界保留 |
 | ADR-015规划/实际与旧四态聚合 | Superseded（部分） | [ADR-016](decisions/ADR-016-rfid-snmp-planned-link-verification.md)；端口只读与受控LED保留 |
 | ADR-018“聚合但保留全部历史模块” | Superseded（部分） | [ADR-019](decisions/ADR-019-p2-scope-cleanup-and-real-snmp-mac-scan.md)、[ADR-020](decisions/ADR-020-remove-health-and-consolidate-ops-loop.md)、[ADR-022](decisions/ADR-022-remove-legacy-batch-operations.md)、[ADR-024](decisions/ADR-024-service-command-query-and-test-command-boundary.md)；业务主入口+页内导航保留 |
 
-单台APPLY定位、panel_id生成方、全局用户租户授权范围、遗留NMS关系定位、CAD单位/项目符号映射要求均未形成新裁决。它们在TASK_BOARD中保持待处理，不因当前文档能够描述代码而被关闭。
+D01～D07由ADR-031确认，D08～D10由ADR-032确认。十项业务裁决均已完成，不再作为BLOCKED事项。
 
 历史原始摘要及引用位置保留在[归档索引](archive/README.md)；只有当前说明不足以解释决定时才查旧材料。

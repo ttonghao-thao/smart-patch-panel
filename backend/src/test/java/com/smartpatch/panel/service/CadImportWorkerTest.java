@@ -42,6 +42,7 @@ class CadImportWorkerTest {
         Path source = Path.of("/app/uploads/cad/job/source.dxf");
         when(service.sourcePath(1L)).thenReturn(source);
         when(service.manualRegions(1L)).thenReturn(List.of());
+        when(service.recognitionRules(1L)).thenReturn(List.of(Map.of("sourcePattern", "WL#", "serviceType", "DATA")));
         when(service.publicOutputBase(1L)).thenReturn("/uploads/cad/job/");
         when(rest.postForEntity(eq("http://cad-converter:8090/convert/building-dxf"), any(), eq(Map.class)))
             .thenReturn(ResponseEntity.ok(Map.of("sheets", List.of())));
@@ -55,6 +56,8 @@ class CadImportWorkerTest {
         assertEquals("application/json", entity.getHeaders().getContentType().toString());
         assertEquals(body.length, entity.getHeaders().getContentLength());
         assertTrue(new String(body, StandardCharsets.UTF_8).contains("sourcePath"));
+        assertTrue(new String(body, StandardCharsets.UTF_8).contains("recognitionRules"));
+        assertTrue(new String(body, StandardCharsets.UTF_8).contains("WL#"));
         verify(service).saveParseResult(1L, "attempt-a", Map.of("sheets", List.of()));
     }
 

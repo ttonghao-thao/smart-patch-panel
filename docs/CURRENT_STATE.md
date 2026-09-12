@@ -3,7 +3,7 @@
 > 第三阶段交付，待用户确认。快照日期：2026-09-09（Asia/Shanghai）。
 > 本地 HEAD：`f8779a648d71729bcb0912f283b622b2bf5239f4`；与已确认的第一、二阶段一致，未查询远端或生产环境。
 
-本文只陈述当前仓库可证实的系统行为、限制及未完成部分。事实顺序为源码/Schema/迁移/接口/运行配置 → 测试 → 经核实的有效设计。**平台实现存在不代表数据库迁移、部署或现场设备已经验收；已确认冲突也不代表已经修复。**
+本文只陈述当前仓库可证实的系统行为、限制及未完成部分。事实顺序为源码/Schema/迁移/接口/运行配置 → 测试 → 经核实的有效设计。**平台实现存在不代表数据库迁移、部署或现场设备已经验收。本文已同步至2026-09-12完成的A、B及D01～D07本地实现。**
 
 依据：[系统盘点](SYSTEM_INVENTORY.md)、[一致性报告](CODE_DOCUMENTATION_CONSISTENCY.md)。两份报告保留原阶段快照；本文件采用第二阶段对第一阶段的细化结论。未来事项单列于[Planned](PLANNED.md)，不作为本文的当前能力。
 
@@ -81,7 +81,7 @@ Axios 默认访问相对 `/api`，从 localStorage 取 JWT；前端包含角色�
 
 主要 REST 入口族包括：`/api/buildings`、`/api/floors`、`/api/rooms`、`/api/racks`、`/api/devices`、`/api/port-overview`、`/api/info-points`、`/api/cad/imports`、`/api/ops-monitor`、`/api/switches`、`/api/nms-vct`、`/api/service/commands`。导入入口见第20节；保留的 `/api/phase2/{resource}`、`/api/phase3/{resource}` 共用 ResourceRegistry。
 
-MyBatis 分页返回 IPage；通用 CRUD 返回 `records/total/current/size` Map；部分专用接口返回 List 或聚合 Map。`/api/ports` 写方法为 `denyAll()`；专用 `/api/dtus` 创建/修改/删除返回冲突，不构成可用的 DTU 手工 CRUD。不能把专用入口限制扩大到通用资源入口。
+MyBatis 分页返回 IPage；通用 CRUD 返回 `records/total/current/size` Map；部分专用接口返回 List 或聚合 Map。协议事实和任务资源在通用CRUD中只读，资源键受phase分组限制，凭据字段不回显；`/api/ports`写方法为`denyAll()`，专用`/api/dtus`创建/修改/删除返回冲突。
 
 ### 5.2 Authentication与权限
 
@@ -89,14 +89,14 @@ MyBatis 分页返回 IPage；通用 CRUD 返回 `records/total/current/size` Map
 - 当前用户管理创建/维护 ADMIN，固定超级管理员为 SUPER_ADMIN；UserPrincipal 为 SUPER_ADMIN 补充 ADMIN/OPERATOR 权限。代码仍有 OPERATOR 兼容判断。
 - 除放行项外，请求至少需要登录；大量专用写接口另有 `@PreAuthorize` 角色约束。
 - 明确放行的路径为 `/api/auth/login`、`/api/health`、`/api/mobile/**`、`/uploads/**`、`/ws/**`，另放行 OPTIONS 和异步/错误分派。移动端当前实际业务入口是扫码信息点详情。
-- WebSocket 当前检查 Origin/订阅参数，未校验用户身份。通用命令和部分工单动作只有登录约束；工单日志操作人可来自请求字段，未统一取 Principal。
+- WebSocket握手使用登录用户签发的短期一次性票据并建立认证Principal；机柜参数仍在服务端校验。命令、告警和工单动作按角色限制，审计操作人取当前Principal。
 - MQTT租户命名空间和活动连接的租户过滤已实现；空间台账和所有REST资源并没有统一的用户租户授权模型。
 
 ### 5.3 服务闭环与事务边界
 
 生产指令页只读聚合 MQTT 命令、配置广播、发现响应及交换机操作审计。告警有不可变事实、规则证据和处置时间线，支持转工单；工单提供派发、处理、关闭。SMTP 通知记录成功/失败；邮件是否真实送达没有本轮验收依据。
 
-专用业务中的事务按操作实现：CAD发布为整次数据库事务，Excel为逐行事务；工单部分动作和通用命令取消没有覆盖多SQL的事务。数据库事务也不能撤回已发布的 MQTT 或已执行的 SSH 操作。报表存在日期参数未参与SQL的问题。
+专用业务中的事务按操作实现：CAD发布为整次数据库事务，Excel为逐行事务；工单状态与日志在同一事务，告警转工单先锁定告警行。旧通用命令run/cancel返回410，生产控制走正式入口。数据库事务不能撤回已发布的MQTT或已执行的SSH操作。报表已区分当前存量和期间事件，汇总、导出和下钻复用筛选集合。
 
 证据：[BaseCrudController.java](../backend/src/main/java/com/smartpatch/panel/common/BaseCrudController.java)、[ResourceRegistry.java](../backend/src/main/java/com/smartpatch/panel/resource/ResourceRegistry.java)、[SecurityConfig.java](../backend/src/main/java/com/smartpatch/panel/config/SecurityConfig.java)、[CustomUserDetailsService.java](../backend/src/main/java/com/smartpatch/panel/security/CustomUserDetailsService.java)、[UserPrincipal.java](../backend/src/main/java/com/smartpatch/panel/security/UserPrincipal.java)、[ServiceCommandQueryService.java](../backend/src/main/java/com/smartpatch/panel/service/ServiceCommandQueryService.java)、[WorkOrderActionController.java](../backend/src/main/java/com/smartpatch/panel/controller/WorkOrderActionController.java)、[NotificationService.java](../backend/src/main/java/com/smartpatch/panel/phase2/NotificationService.java)；缺口对应一致性报告C03～C08、C11、C22。
 
@@ -110,14 +110,15 @@ MyBatis 分页返回 IPage；通用 CRUD 返回 `records/total/current/size` Map
 | V2～V7 | DTU组级型号、状态查询跟踪、手工规划可选信息点、双信号核验、型号配置生命周期、物理/合规和映射交付边界 |
 | V8～V11 | 旧扩展模块清理、真实扫描、命令/广播生命周期、SSH VCT、告警事实与时间线 |
 | V12～V16 | 标准样张/2U、配置与观测端口边界、新楼栋CAD、理线架、CAD复核证据/版本 |
+| V17 | 设备编号与配线架身份、旧关系模型退役、楼栋CAD识别规则 |
 
 `db/migration/V1～V45` 是保留历史目录，不在运行扫描路径。V1之后存在删表与追加列，单看V1不能得到当前Schema。静态盘点得到93个最终表名候选，该数量不是已连接数据库的 introspection 结果。
 
-数据分层为业务配置、设备协议投影、观测/命令/核验证据及导入候选。各对象表在第8～20节说明。保留表不保证业务仍使用：`actual_port_links` 无当前Java引用，`nms_port_relations` 仍被定时任务和查询访问（第15节）。
+数据分层为业务配置、设备协议投影、观测/命令/核验证据及导入候选。各对象表在第8～20节说明。V17已删除无当前权威的`actual_port_links`、`nms_port_relations`、`nms_terminal_macs`和旧关系视图/触发器。
 
 初始化保留型号等技术主数据，不创建默认楼栋、机柜、现场设备、信息点或链路。环境中的默认 customer_id 是连接配置，不证明该租户已有真实设备。当前基线以新环境建库为目标，不提供已验证的历史库跨基线升级路径。
 
-证据：[application.yml](../backend/src/main/resources/application.yml)、[V1__final_schema.sql](../backend/src/main/resources/db/final-schema/V1__final_schema.sql)、[V8__p2_menu_cleanup_and_snmp_mac_scan.sql](../backend/src/main/resources/db/final-schema/V8__p2_menu_cleanup_and_snmp_mac_scan.sql)、[V16__cad_review_evidence.sql](../backend/src/main/resources/db/final-schema/V16__cad_review_evidence.sql)；完整迁移索引见[第一阶段9.1](SYSTEM_INVENTORY.md#91-当前迁移链)。
+证据：[application.yml](../backend/src/main/resources/application.yml)、[V1__final_schema.sql](../backend/src/main/resources/db/final-schema/V1__final_schema.sql)、[V8__p2_menu_cleanup_and_snmp_mac_scan.sql](../backend/src/main/resources/db/final-schema/V8__p2_menu_cleanup_and_snmp_mac_scan.sql)、[V17__confirmed_identity_legacy_cleanup_and_cad_rules.sql](../backend/src/main/resources/db/final-schema/V17__confirmed_identity_legacy_cleanup_and_cad_rules.sql)。
 
 ## 7. MQTT
 
@@ -125,7 +126,7 @@ MyBatis 分页返回 IPage；通用 CRUD 返回 `records/total/current/size` Map
 
 Paho MQTT v3客户端始终作为后端组件加载。运行配置来自 `mqtt_client_configs`，同一时刻最多一条启用配置；启动时环境变量同步默认配置，修改可重载连接。首次连接失败有定时重试，已连接后的断线使用自动重连。
 
-绑定 customer_id 时只允许该租户上行；NULL表示当前Broker不限制为单一租户。身份匹配区分大小写，DTU以 `customer_id + dtu_id` 识别。当前解析器要求根Topic为单层；配置DTO尚未限制斜杠输入，默认单层 `线架系统` 正常，多层根会路由失败。
+绑定 customer_id 时只允许该租户上行；NULL表示当前Broker不限制为单一租户。身份匹配区分大小写，DTU以 `customer_id + dtu_id` 识别。根Topic支持单层和多层，保存时规范尾斜杠并拒绝开头斜杠、空层级和通配符；解析器精确切除完整根前缀后再识别消息结构。
 
 | 消息族 | Topic |
 |---|---|
@@ -149,11 +150,11 @@ Paho MQTT v3客户端始终作为后端组件加载。运行配置来自 `mqtt_c
 | QUERY_DTU_STATUS | dtu status |
 | SET_PORT_LED、SYNC_PORT_MAPPING、SYNC_ALL_MAPPING、REBOOT | 匹配的7.11 response；映射另更新交付状态 |
 | OTA_UPGRADE | 多阶段response/status跟踪，最终以重启后REGISTER版本确认（第8节） |
-| APPLY_DTU_CONFIG | Validator接受且通用命令路径可下发；专用控制测试入口不包含，产品定位未裁决 |
+| APPLY_DTU_CONFIG | 系统配置可选择一台或多台DTU，逐台走正式命令调度并返回每台发布结果；控制测试入口仍不包含 |
 
-正式调度通过 NmsCommandDispatchService 进行租户检查、命令记录、状态等待/映射目标准备后发布；response关联租户、DTU、命令和original_msg_id，超时后台收口。`POST /api/commands/{id}/run`直接调用CommandMqttService，缺少上述部分准备和租户检查；不能对所有命令记录一概承诺同样的闭环。
+正式调度通过NmsCommandDispatchService进行租户检查、命令记录、状态等待/映射目标准备后发布；response关联租户、DTU、命令和original_msg_id，超时后台收口。旧`POST /api/commands/{id}/run`与`cancel`返回410，不能绕过正式入口。
 
-控制测试支持8种命令，即上表除OTA与APPLY的命令；它调用真实设备接口。发现广播用request ID关联REGISTER，空租户可发现全部租户；配置广播要求明确已注册租户，记录创建时目标DTU快照及逐台BROADCAST_CONFIG响应。广播目标数、发布成功、收齐响应与设备执行成功分别记录。
+控制测试支持8种命令，即上表除OTA与APPLY的命令；它调用真实设备接口。发现广播用request ID关联REGISTER，空租户可发现全部租户；配置“全部”要求明确已注册租户并记录目标快照及逐台BROADCAST_CONFIG响应，“指定DTU”校验目标归属后逐台创建APPLY命令。目标数、发布成功、响应与设备实际生效分别判断。
 
 证据：[MqttClientConfigService.java](../backend/src/main/java/com/smartpatch/panel/mqtt/MqttClientConfigService.java)、[MqttEnvironmentConfigBootstrap.java](../backend/src/main/java/com/smartpatch/panel/mqtt/MqttEnvironmentConfigBootstrap.java)、[PahoMqttGateway.java](../backend/src/main/java/com/smartpatch/panel/mqtt/PahoMqttGateway.java)、[MqttProtocolValidator.java](../backend/src/main/java/com/smartpatch/panel/mqtt/MqttProtocolValidator.java)、[MqttInboundMessageService.java](../backend/src/main/java/com/smartpatch/panel/mqtt/MqttInboundMessageService.java)、[NmsCommandDispatchService.java](../backend/src/main/java/com/smartpatch/panel/service/NmsCommandDispatchService.java)、[MqttStatusCommandTracker.java](../backend/src/main/java/com/smartpatch/panel/mqtt/MqttStatusCommandTracker.java)、[MqttCommandTimeoutService.java](../backend/src/main/java/com/smartpatch/panel/mqtt/MqttCommandTimeoutService.java)、[MqttBroadcastService.java](../backend/src/main/java/com/smartpatch/panel/mqtt/MqttBroadcastService.java)。协议源与帮助页副本差异见C01/C02，不能任选旧命令表替代上述代码边界。
 
@@ -214,7 +215,7 @@ Cabinet对应 `racks`，专用创建入口只允许归属配线间。U不是独�
 | ELECTRONIC_PATCH_PANEL | MQTT | DTU归属与组级型号策略 |
 | CABLE_MANAGER | MANUAL | 1U/2U、0端口、无IP/SNMP/在线检测，只占位 |
 
-`devices.id`是内部主键；device_id是最长32字符的业务标识。当前唯一索引分别约束MANUAL的device_id和MQTT的(customer_id,device_type,device_id)，不存在覆盖所有来源的device_id全局唯一约束。型号ID、实例主键、业务ID不能互换。
+`devices.id`是内部主键；device_id是最长32字符且全局唯一的业务标识。MQTT不能用不同客户、设备类型或来源静默接管已有编号。配线架设备编号由DTU与RS485 address确定；改变任一项创建新资产，只改变机柜/U位不改变资产。型号ID、实例主键、业务ID不能互换。
 
 证据：[DeviceModelManagementService.java](../backend/src/main/java/com/smartpatch/panel/service/DeviceModelManagementService.java)、[DevicePortProvisioningService.java](../backend/src/main/java/com/smartpatch/panel/rack/DevicePortProvisioningService.java)、[DeviceManagementService.java](../backend/src/main/java/com/smartpatch/panel/service/DeviceManagementService.java)、[V15__cable_manager_device_type.sql](../backend/src/main/resources/db/final-schema/V15__cable_manager_device_type.sql)；唯一性冲突见C09。
 
@@ -246,9 +247,9 @@ SNMP绑定需要可识别的物理接口和唯一匹配；不再使用ifIndex=�
 
 映射交付另有PENDING/PUBLISHED/APPLIED/FAILED状态，只有匹配7.11成功响应才写已应用值；SYNC_ALL_MAPPING范围是整个DTU。移除规划可选择先清除映射并等待响应，或明确保留设备侧映射。
 
-当前实际拓扑不是actual_port_links；该表无当前Java读写。另一方面，nms_port_relations仍由NmsCorrelationService定时更新且信息点查询仍引用，属于在运行的遗留关系分支，保留定位未裁决，不能提升为规划核验真相。
+V17已删除`actual_port_links`及旧`nms_port_relations`关系分支。当前链路事实只由静态链路、规划链路和规划核验证据表达；系统不把观测推断包装成精确实际跳线。
 
-证据：[PortTopologyService.java](../backend/src/main/java/com/smartpatch/panel/rack/PortTopologyService.java)、[PlannedLinkVerificationService.java](../backend/src/main/java/com/smartpatch/panel/rack/PlannedLinkVerificationService.java)、[PlannedLinkVerificationWorker.java](../backend/src/main/java/com/smartpatch/panel/rack/PlannedLinkVerificationWorker.java)、[NmsMappingSyncService.java](../backend/src/main/java/com/smartpatch/panel/service/NmsMappingSyncService.java)、[NmsCorrelationService.java](../backend/src/main/java/com/smartpatch/panel/service/NmsCorrelationService.java)、[InfoPointController.java](../backend/src/main/java/com/smartpatch/panel/controller/InfoPointController.java)。
+证据：[PortTopologyService.java](../backend/src/main/java/com/smartpatch/panel/rack/PortTopologyService.java)、[PlannedLinkVerificationService.java](../backend/src/main/java/com/smartpatch/panel/rack/PlannedLinkVerificationService.java)、[PlannedLinkVerificationWorker.java](../backend/src/main/java/com/smartpatch/panel/rack/PlannedLinkVerificationWorker.java)、[NmsMappingSyncService.java](../backend/src/main/java/com/smartpatch/panel/service/NmsMappingSyncService.java)、[InfoPointController.java](../backend/src/main/java/com/smartpatch/panel/controller/InfoPointController.java)、[V17迁移](../backend/src/main/resources/db/final-schema/V17__confirmed_identity_legacy_cleanup_and_cad_rules.sql)。
 
 ## 16. 信息点
 
@@ -297,9 +298,11 @@ SSH使用SSHJ及固定厂商CLI适配器。密码以部署密钥AES-GCM加密保
 | 信息点 | XLSX/XLS；15列，Sheet匹配“信息点”，表头定义为INFO_POINT_HEADERS；位置严格校验，业务可选资料允许空 |
 | 静态链路 | XLSX/XLS；18列，Sheet匹配“静态链路信息”，STATIC_LINK_HEADERS顺序固定，全部字段必填；同一行维护静态关系和STATIC规划 |
 | 预校验/提交 | validate返回importId及行结果；commit按有效行独立事务提交，整批可部分成功；预览在进程内ConcurrentHashMap中，重启丢失且实例间不共享 |
-| 导出 | 信息点导出与15列模板兼容；业务页面提供静态链路、指令、二维码及报表导出；报表日期筛选未实施，见第23节 |
+| 导出 | 信息点导出与15列模板兼容；业务页面提供静态链路、指令、二维码及报表导出；报表导出与页面汇总使用相同筛选 |
 
-现行模板从 `/api/information-points/import/template` 和 `/api/rack/static-links/import/template` 获取，validate/commit同前缀；完整列名以服务常量为准。docs中的旧四列静态附件、IODemo.xls和demo.xls不是现行可导入模板。
+现行模板从 `/api/information-points/import/template` 和 `/api/rack/static-links/import/template` 获取，validate/commit同前缀；完整列名以服务常量为准。预览仅在当前Backend进程有效，重启或切换实例后需重新上传校验，已提交数据不受影响。docs中的旧附件适用范围见[历史导入样例](LEGACY_IMPORT_SAMPLES.md)。
+
+报表中信息点、部门、配线架端口、静态链路、资产和设备表示当前存量，不接受日期筛选；命令按created_at、端口告警按first_seen_at筛选期间事件，结束日包含全天。配线架端口报表只统计ELECTRONIC_PATCH_PANEL配置端口，端口告警只统计PATCH_PANEL_PORT/DEVICE_PORT来源。当前状态不能解释为历史时点快照。
 
 证据：[TemplateExcelImportService.java](../backend/src/main/java/com/smartpatch/panel/service/TemplateExcelImportService.java)、[TemplateImportController.java](../backend/src/main/java/com/smartpatch/panel/controller/TemplateImportController.java)、[ImportExportController.java](../backend/src/main/java/com/smartpatch/panel/controller/ImportExportController.java)、[ReportController.java](../backend/src/main/java/com/smartpatch/panel/controller/ReportController.java)。
 
@@ -309,19 +312,19 @@ SSH使用SSHJ及固定厂商CLI适配器。密码以部署密钥AES-GCM加密保
 
 转换器是Python标准库程序，容器使用Python3.12。它递归展开块，保留来源路径及原始坐标，识别图框/标题/部分实体，按图纸输出SVG；独立文字不因距离接近就自动认定符号/房间。confidence是规则分值。复杂填充、样条等不是完整CAD渲染覆盖。
 
-后端保有权限、任务状态、审计、候选与发布事务。当前能力包括人工图框、三点仿射配准、图上位置调整、补录、显式重复合并、确认和版本冲突检查；未确认、主图不一致、位置或房间归属冲突会阻止发布。已发布任务不能重解析，过期parseToken不能覆盖新结果。
+后端保有权限、任务状态、审计、候选与发布事务。当前能力包括人工图框、三点仿射配准、图上位置调整、补录、显式重复合并、确认和版本冲突检查；未确认、主图不一致、位置或房间归属冲突会阻止发布。未发布复核任务可在明确警告后按楼栋当前规则重新识别；已发布任务不能重解析，过期parseToken不能覆盖新结果。
 
 解析有UPLOADED/PARSING/NEEDS_REVIEW/READY_TO_PUBLISH/FAILED等状态，发布成功为PUBLISHED；复核和候选保存在cad_import_jobs、cad_import_sheets及cad_*_candidates，来源关系在cad_publish_batches/cad_entity_bindings。发布一次事务创建或关联楼层/房间/底图/信息点，不创建楼栋，不静默覆盖已有人工资源/坐标；失败数据库回滚不代表磁盘原文件和预览文件消失。
 
-本地默认embedded子进程；Compose通过HTTP POST `/convert/building-dxf`传sourcePath/outputDir/regions，后端和转换器共享同一路径。参数JSON必须带Content-Length，不重复发送DXF文件体。重试UI有loading、立即刷新及轮询，失败保留进度与业务错误。输入单位未知仍继续计算，符号映射是固定规则返回/存储，没有项目级编辑后重识别的完整链路（第24节）。
+本地默认embedded子进程；Compose通过HTTP POST `/convert/building-dxf`传sourcePath/outputDir/regions/recognitionRules，后端和转换器共享同一路径。参数JSON必须带Content-Length，不重复发送DXF文件体。重试UI有loading、立即刷新及轮询，失败保留进度与业务错误。输入单位未知仍可用于图内相对定位；管理员可维护楼栋级`#`数字占位识别规则，并明确触发未发布任务重新识别。
 
-证据：[CadImportController.java](../backend/src/main/java/com/smartpatch/panel/controller/CadImportController.java)、[CadImportService.java](../backend/src/main/java/com/smartpatch/panel/service/CadImportService.java)、[CadImportWorker.java](../backend/src/main/java/com/smartpatch/panel/service/CadImportWorker.java)、[app.py](../cad-converter/app.py)、[CadImportPage.vue](../frontend/src/pages/CadImportPage.vue)、[V16__cad_review_evidence.sql](../backend/src/main/resources/db/final-schema/V16__cad_review_evidence.sql)。
+证据：[CadImportController.java](../backend/src/main/java/com/smartpatch/panel/controller/CadImportController.java)、[CadRecognitionRuleController.java](../backend/src/main/java/com/smartpatch/panel/controller/CadRecognitionRuleController.java)、[CadImportService.java](../backend/src/main/java/com/smartpatch/panel/service/CadImportService.java)、[CadImportWorker.java](../backend/src/main/java/com/smartpatch/panel/service/CadImportWorker.java)、[app.py](../cad-converter/app.py)、[CadImportPage.vue](../frontend/src/pages/CadImportPage.vue)、[V17迁移](../backend/src/main/resources/db/final-schema/V17__confirmed_identity_legacy_cleanup_and_cad_rules.sql)。
 
 ## 21. 部署与配置
 
 ### 21.1 当前交付结构
 
-Compose定义PostgreSQL16、Redis7、可选Mosquitto2、MinIO、Backend、cad-converter、Frontend/Nginx共7项服务。Mosquitto受mqtt-broker profile控制；用外部Broker时需显式配置连接地址。MinIO虽然在Compose中启动，实际StorageService使用LocalStorageService；MinioStorageService不是可用存储实现。
+Compose定义PostgreSQL16、Redis7、可选Mosquitto2、Backend、cad-converter、Frontend/Nginx共6项服务。Mosquitto受mqtt-broker profile控制；用外部Broker时需显式配置连接地址。文件存储使用共享本地目录，未使用的MinIO服务、依赖与实现已清理，历史实现仅保存在archive证据中。
 
 浏览器默认访问宿主8088，Nginx转发/api、/uploads和/ws，SSE单独关闭缓冲；后端容器8080，转换器内部8090且无宿主端口映射。PostgreSQL/Redis等宿主端口也在Compose中映射，不能把此配置称作全部依赖仅内网可见。
 
@@ -349,18 +352,18 @@ Compose定义PostgreSQL16、Redis7、可选Mosquitto2、MinIO、Backend、cad-co
 
 ## 22. 测试与验证
 
-当前测试代码包含后端JUnit/Mockito、MockMvc/安全与Schema文本测试，前端Vitest，vue-tsc/Vite构建，转换器unittest。CI运行治理脚本、Java17后端测试、Node24前端测试与构建；没有转换器测试job，迁移治理检查仍指向历史目录。
+当前测试代码包含后端JUnit/Mockito、MockMvc/安全与Schema文本测试，前端Vitest，vue-tsc/Vite构建，转换器unittest。CI运行治理脚本、Java17后端测试、Node24前端测试与构建以及converter unittest；迁移治理检查指向运行中的final-schema目录。
 
 | 已记录检查 | 结果 | 本阶段是否重跑 |
 |---|---|---|
-| 第一阶段backend mvn -q test | 401测试，99个当轮更新报告，0失败/错误/跳过；实际本机运行JDK26，编译目标17 | 否，源码未变化 |
-| 第一阶段frontend npm test | 18文件、136测试通过 | 否 |
-| 第一阶段frontend npm run build | 类型/构建通过，有大chunk警告，单JS约3.39MB | 否 |
-| 第一阶段converter unittest | 12测试通过 | 否 |
-| 第二阶段TopicRouter纯Java复现 | 单层根正常，多层根产生root mismatch；未连接Broker | 否 |
+| 当前backend `mvn -q test` | 451测试，0失败/错误/跳过 | 是 |
+| 当前frontend `npm test -- --run` | 20文件、142测试通过 | 是 |
+| 当前frontend `npm run build` | 类型/构建通过，有大chunk警告，单JS约3.41MB | 是 |
+| 当前converter unittest | 14测试通过 | 是 |
+| MQTT根Topic单元回归 | 单层/多层完整主题可解析；相似前缀、空层级及通配符被拒绝；未连接Broker | 是 |
 | 第三阶段文档校验 | 核对24主题、C01～C28覆盖、证据路径与内部锚点、文件范围和冻结报告指纹 | 本阶段执行 |
 
-401是第一阶段按更新报告计数的结果；旧任务板里的414等不是本次重新执行的数量。历史/tmp测试日志可能随环境清理，不把临时路径当稳定交付依赖。
+历史阶段测试数只反映当时基线；本节当前数字取2026-09-12本地重跑结果。
 
 **尚无本轮真实PostgreSQL/Flyway、后端整栈启动、浏览器E2E、Docker、SMTP、Broker故障恢复、DTU/配线架或交换机SNMP/SSH/VCT验收。**自动化成功不能替代这些结果；数据库约束及事务描述来自代码和迁移静态检查。
 
@@ -372,26 +375,20 @@ Compose定义PostgreSQL16、Redis7、可选Mosquitto2、MinIO、Backend、cad-co
 
 | 差异ID | 当前限制/影响 |
 |---|---|
-| C01、C02 | 帮助页协议副本缺APPLY_DTU_CONFIG；校验器允许而正式测试入口排除，单台配置定位未裁决 |
-| C03 | 通用commands/run缺少正式调度的部分租户/等待集合/映射准备，不能保证相同完成路径 |
-| C04 | 通用phase2/phase3 CRUD可写DTU等协议资源，专用资产只读规则未覆盖全部入口 |
-| C05 | 通用mqtt-configs/notification-configs查询返回凭据列；专用接口脱敏不等于所有路径脱敏，未读取实际秘密验证 |
-| C06、C07 | WebSocket无用户身份验证；命令/部分工单动作缺专用角色限制，审计操作者来源未统一 |
-| C08 | 多步取消/工单动作存在非原子数据库写路径，外部MQTT副作用另有事务边界 |
-| C09～C11 | 设备ID唯一性、panel_id生成方、MQTT租户与REST授权范围的文档定义冲突；当前按Schema和调用链分别描述 |
-| C12、C13 | 迁移指南/治理脚本目录过期；历史V45及当前V2～V16不能被旧“单一V1”描述覆盖 |
+| C01～C08 | 已修复：协议副本、选择DTU下发、兼容命令旁路、通用资源写边界、凭据脱敏、WebSocket认证、角色/审计和工单事务已收敛 |
+| C09～C11 | 已修复/确认：设备ID全局唯一；配线架DTU/address变化为新资产；系统由一个运维团队集中管理 |
+| C12、C13 | C12已修复；C13历史迁移/README适用范围仍待维护，运行只使用V1～V17 final-schema |
 | C14、C15、C17 | 旧功能/API/ADR状态仍混入已退役行为，不能用作当前能力承诺 |
-| C16 | nms_port_relations仍运行但最终定位未裁决，不能当精确链路事实 |
+| C16 | 已修复：V17删除旧关系和推断实际链路表，Java消费者与定时计算已移除 |
 | C18、C19 | 旧XLS/XLSX附件不是当前导入格式 |
-| C20、C21 | CAD单位确认、项目符号映射要求只有部分或无完整实现（第24节） |
-| C22 | 报表日期筛选未进入SQL，部分keyword未使用；patch-port-usage统计所有ports.status而非仅配线架 |
-| C23、C24 | TS可选字段未完整表达SQL null；兼容视图枚举比当前领域更宽 |
-| C25 | Excel预览仅进程内保存，重启/多实例之间不能恢复同一预览 |
-| C26 | 根Topic允许输入多层但解析器只处理单层 |
-| C27 | CI不运行converter测试，源码变更记录匹配规则也未覆盖该目录 |
+| C20、C21 | 已修复：相对定位边界明确；楼栋识别规则维护、传递和显式重新识别已实现 |
+| C22～C24 | 已修复：报表口径/筛选/统计范围统一；TS null由消费点处理；退役设备和actual/dynamic类型已清理 |
+| C25 | 已确认方案1：Excel预览仅进程内保存，重启/切换实例后明确要求重新校验 |
+| C26 | 已修复：配置和解析支持多层根Topic并拒绝歧义输入 |
+| C27 | 已修复：CI与源码变更记录检查覆盖cad-converter |
 | C28 | 历史功能工作簿不是实现或有效计划清单，逐行覆盖判定保留在第二阶段附件对照 |
 
-此外，构建大chunk警告及第22节实环境证据缺口仍存在。第三阶段没有修复上述问题，也没有裁决应修改代码还是调整原要求。
+此外，构建大chunk警告及第22节实环境证据缺口仍存在。D01～D10均已裁决；当前没有基线待裁决项。
 
 ## 24. 未完成能力
 
@@ -399,15 +396,15 @@ Compose定义PostgreSQL16、Redis7、可选Mosquitto2、MinIO、Backend、cad-co
 
 | 能力边界 | 当前已存在 | 未完成/尚无法证明 |
 |---|---|---|
-| 单台DTU配置 | APPLY_DTU_CONFIG校验和通用下发路径 | 无专用测试入口；是否保留为产品能力未裁决 |
-| 完整接口约束 | 专用身份/角色校验、JWT与脱敏 | 通用CRUD、命令动作和WebSocket的覆盖缺口尚在 |
-| CAD单位与符号规则 | units摘要、固定符号规则、映射存储、点位复核 | 无单位未知确认门、无项目映射编辑驱动重识别闭环；原设计要求有效性未裁决 |
+| DTU配置 | 单台/多台正式APPLY及租户全部广播 | Broker、真实DTU响应与参数实际生效未验收 |
+| 完整接口约束 | 通用资源只读边界、凭据脱敏、角色审计、WebSocket票据 | 真实浏览器角色矩阵、代理握手及多实例票据方案未验收 |
+| CAD单位与符号规则 | 相对定位说明、楼栋规则CRUD、转换器传递、明确重新识别 | 真实项目DXF识别效果未验收；不支持一符号多点和真实尺度标定 |
 | 配置到设备执行 | MQTT命令记录/匹配响应、SSH VCT worker、协议定义 | 外部固件实现、48芯硬件、OTA回退、全部交换机机型和真实故障恢复未验证 |
 | 部署可靠性 | Compose、健康检查、持久化目录、构建与打包脚本 | 实际迁移、备份恢复、整栈重启/远端浏览器及现场验收未完成 |
-| 历史NMS底层 | 关系/健康服务及部分查询仍存在 | 保留范围与主业务关系未获完整决策说明 |
+| 报表/导入/MQTT根 | 当前存量/期间事件报表、进程内Excel预览、多层根Topic | 真实PostgreSQL报表数据、重启交互及Broker多层根尚未验收；不提供历史时点快照或预览持久化 |
 
 不把仅在历史工作簿出现的SNMPv3、LLDP全覆盖、国产数据库适配、软件授权等自动标成NEXT；它们的实现/有效需求证据见C28。明确预留或另有设计的未来事项只进入[Planned](PLANNED.md)。
 
 ---
 
-第三阶段止于本文件和独立Planned清单；用户确认后才能进入第四阶段。旧文档和附件保留原位置，未执行归档。
+本文随已确认实现同步；旧文档和附件仍保留，默认开发入口以AGENTS及核心文档为准。

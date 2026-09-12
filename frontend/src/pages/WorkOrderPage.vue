@@ -26,12 +26,12 @@ async function assign() {
 }
 
 async function process() {
-  await http.post(`/work-orders/${actionForm.workOrderId}/process`, { operator: actionForm.assignee, message: actionForm.message });
+  await http.post(`/work-orders/${actionForm.workOrderId}/process`, { message: actionForm.message });
   ElMessage.success('处理记录已提交');
 }
 
 async function close() {
-  await http.post(`/work-orders/${actionForm.workOrderId}/close`, { operator: actionForm.assignee, close_result: '问题已处理并关闭' });
+  await http.post(`/work-orders/${actionForm.workOrderId}/close`, { close_result: '问题已处理并关闭' });
   ElMessage.success('工单已关闭');
 }
 </script>

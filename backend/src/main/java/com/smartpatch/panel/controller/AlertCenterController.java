@@ -3,6 +3,7 @@ package com.smartpatch.panel.controller;
 import com.smartpatch.panel.phase2.AlertService;
 import com.smartpatch.panel.phase2.CsvResponse;
 import com.smartpatch.panel.nms.NmsAlertLifecycleService;
+import java.security.Principal;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
@@ -56,38 +57,38 @@ public class AlertCenterController {
 
     @PostMapping("/{id}/ack")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')")
-    public Map<String, Object> ack(@PathVariable Long id, @RequestParam(defaultValue = "system") String operator) {
-        return alertService.transition(id, "acknowledged", "ACK", operator, "告警已确认");
+    public Map<String, Object> ack(@PathVariable Long id, Principal principal) {
+        return alertService.transition(id, "acknowledged", "ACK", operator(principal), "告警已确认");
     }
 
     @PostMapping("/{id}/ignore")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')")
-    public Map<String, Object> ignore(@PathVariable Long id, @RequestParam(defaultValue = "system") String operator) {
-        return alertService.transition(id, "ignored", "IGNORE", operator, "告警已忽略");
+    public Map<String, Object> ignore(@PathVariable Long id, Principal principal) {
+        return alertService.transition(id, "ignored", "IGNORE", operator(principal), "告警已忽略");
     }
 
     @PostMapping("/{id}/resolve")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')")
-    public Map<String, Object> resolve(@PathVariable Long id, @RequestParam(defaultValue = "system") String operator) {
-        return alertService.transition(id, "resolved", "RESOLVE", operator, "告警已处理");
+    public Map<String, Object> resolve(@PathVariable Long id, Principal principal) {
+        return alertService.transition(id, "resolved", "RESOLVE", operator(principal), "告警已处理");
     }
 
     @PostMapping("/{id}/process")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')")
-    public Map<String, Object> process(@PathVariable Long id, @RequestParam(defaultValue = "system") String operator) {
-        return lifecycleService.transition(id, "process", operator, "告警处理中");
+    public Map<String, Object> process(@PathVariable Long id, Principal principal) {
+        return lifecycleService.transition(id, "process", operator(principal), "告警处理中");
     }
 
     @PostMapping("/{id}/recover")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')")
-    public Map<String, Object> recover(@PathVariable Long id, @RequestParam(defaultValue = "system") String operator) {
-        return lifecycleService.transition(id, "recover", operator, "告警已恢复");
+    public Map<String, Object> recover(@PathVariable Long id, Principal principal) {
+        return lifecycleService.transition(id, "recover", operator(principal), "告警已恢复");
     }
 
     @PostMapping("/{id}/close")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')")
-    public Map<String, Object> close(@PathVariable Long id, @RequestParam(defaultValue = "system") String operator) {
-        return lifecycleService.transition(id, "close", operator, "告警已关闭");
+    public Map<String, Object> close(@PathVariable Long id, Principal principal) {
+        return lifecycleService.transition(id, "close", operator(principal), "告警已关闭");
     }
 
     @GetMapping("/{id}/detail")
@@ -130,5 +131,9 @@ public class AlertCenterController {
 
     private Long count(String where) {
         return jdbcTemplate.queryForObject("select count(*) from alerts where " + where, Long.class);
+    }
+
+    private String operator(Principal principal) {
+        return principal == null ? "system" : principal.getName();
     }
 }

@@ -38,6 +38,7 @@ interface CadJob {
   fileSize: number; status: string; progress: number; errorMessage?: string; createdAt: string;
   sheets?: CadSheet[]; floors?: FloorCandidate[]; summary?: Record<string, unknown>;
 }
+interface RecognitionRule { id: number; buildingId: number; sourcePattern: string; serviceType: string; enabled: boolean }
 
 const router = useRouter();
 const auth = useAuthStore();
@@ -49,6 +50,11 @@ const uploadFiles = ref<UploadFiles>([]);
 const uploading = ref(false);
 const loading = ref(false);
 const retrying = ref(false);
+const ruleDialog = ref(false);
+const ruleSaving = ref(false);
+const recognitionRules = ref<RecognitionRule[]>([]);
+const editingRuleId = ref<number>();
+const ruleForm = ref({ sourcePattern: '', serviceType: 'DATA', enabled: true });
 const saving = ref(false);
 const publishing = ref(false);
 const detail = ref<CadJob>();
@@ -151,9 +157,49 @@ const capacitySaving = ref(false);
 const requestedFloorCount = ref(1);
 const issueOpen = ref<string[]>([]);
 const capacity = computed(() => detail.value?.floorCapacity);
+const drawingUnits = computed(() => String(detail.value?.summary?.units || 'UNITLESS'));
 const draftCreatingFloors = computed(() => detail.value?.floors?.filter(f => f.selected && f.action === 'CREATE').length || 0);
 const draftRequiredFloors = computed(() => (capacity.value?.existing || 0) + draftCreatingFloors.value);
 function openHelp() { window.open(router.resolve('/cad-imports/help').href, '_blank', 'noopener'); }
+async function openRules() {
+  if (!selectedBuildingId.value) {
+    ElMessage.warning('请先选择目标楼栋');
+    return;
+  }
+  try {
+    const { data } = await http.get<RecognitionRule[]>('/cad/recognition-rules', { params: { buildingId: selectedBuildingId.value } });
+    recognitionRules.value = data;
+    editingRuleId.value = undefined;
+    ruleForm.value = { sourcePattern: '', serviceType: 'DATA', enabled: true };
+    ruleDialog.value = true;
+  } catch (error) { ElMessage.error(readApiErrorMessage(error, '识别规则加载失败')); }
+}
+function editRule(rule: RecognitionRule) {
+  editingRuleId.value = rule.id;
+  ruleForm.value = { sourcePattern: rule.sourcePattern, serviceType: rule.serviceType, enabled: rule.enabled };
+}
+async function saveRule() {
+  if (!selectedBuildingId.value || !ruleForm.value.sourcePattern.trim()) return;
+  ruleSaving.value = true;
+  try {
+    const payload = { ...ruleForm.value, buildingId: selectedBuildingId.value };
+    if (editingRuleId.value) await http.put(`/cad/recognition-rules/${editingRuleId.value}`, payload);
+    else await http.post('/cad/recognition-rules', payload);
+    const { data } = await http.get<RecognitionRule[]>('/cad/recognition-rules', { params: { buildingId: selectedBuildingId.value } });
+    recognitionRules.value = data;
+    editingRuleId.value = undefined;
+    ruleForm.value = { sourcePattern: '', serviceType: 'DATA', enabled: true };
+    ElMessage.success('识别规则已保存；已有任务需点击“按当前规则重新识别”才会生效');
+  } catch (error) { ElMessage.error(readApiErrorMessage(error, '识别规则保存失败')); }
+  finally { ruleSaving.value = false; }
+}
+async function deleteRule(rule: RecognitionRule) {
+  try {
+    await ElMessageBox.confirm(`删除规则 ${rule.sourcePattern}？`, '删除识别规则', { type: 'warning' });
+    await http.delete(`/cad/recognition-rules/${rule.id}`);
+    recognitionRules.value = recognitionRules.value.filter(item => item.id !== rule.id);
+  } catch (error) { if (error !== 'cancel' && error !== 'close') ElMessage.error(readApiErrorMessage(error, '识别规则删除失败')); }
+}
 function roomChanged() {
   if (!editingRoom.value) return;
   editingRoom.value.confirmed = false;
@@ -269,6 +315,7 @@ async function openJob(id: number, quiet = false) {
     }
     const { data } = await http.get<CadJob>(`/cad/imports/${id}`);
     detail.value = data;
+    selectedBuildingId.value = data.buildingId;
     clearPointSelection(); batchRoomId.value = undefined;
     assistanceOpen.value = false; roomEditorOpen.value = false; pointEditorOpen.value = false;
     savedPayload.value = JSON.stringify(buildReviewPayload());
@@ -434,6 +481,11 @@ async function publish() {
 
 async function retryParse() {
   if (!detail.value) return;
+  if (['NEEDS_REVIEW', 'READY_TO_PUBLISH'].includes(detail.value.status)) {
+    try {
+      await ElMessageBox.confirm('将按楼栋当前识别规则重新解析，并清除该任务现有候选和未发布复核结果。', '按当前规则重新识别', { type: 'warning' });
+    } catch (error) { if (error === 'cancel' || error === 'close') return; throw error; }
+  }
   retrying.value = true;
   try {
     const { data } = await http.post<CadJob>(`/cad/imports/${detail.value.id}/parse`);
@@ -486,6 +538,7 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
           <el-button>选择 DXF</el-button>
         </el-upload>
         <el-button type="primary" :loading="uploading" @click="upload">上传并识别</el-button>
+        <el-button @click="openRules">维护识别规则</el-button>
         <span class="upload-tip">仅 ASCII DXF，最大 256 MiB</span>
         </template>
         <el-button class="cad-help-link" link type="primary" @click="openHelp">CAD识别使用帮助</el-button>
@@ -513,13 +566,19 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
             <span>{{ detail.buildingName }} / {{ detail.originalFileName }}</span>
           </div>
           <div class="detail-actions">
-            <el-button v-if="detail.status === 'FAILED' && canOperate" :loading="retrying" @click="retryParse">重新解析</el-button>
+            <el-button v-if="['FAILED', 'NEEDS_REVIEW', 'READY_TO_PUBLISH'].includes(detail.status) && canOperate" :loading="retrying" @click="retryParse">{{ detail.status === 'FAILED' ? '重新解析' : '按当前规则重新识别' }}</el-button>
             <el-button v-if="['NEEDS_REVIEW', 'READY_TO_PUBLISH'].includes(detail.status) && canOperate" :loading="saving" @click="saveReview">保存复核</el-button>
             <el-tag v-if="dirty" type="warning">有未保存修改</el-tag>
             <el-button v-if="detail.status === 'READY_TO_PUBLISH' && canOperate" type="primary" :disabled="dirty" :loading="publishing" @click="publish">发布到楼栋</el-button>
           </div>
         </div>
         <el-alert v-if="detail.errorMessage" :title="detail.errorMessage" type="error" :closable="false" show-icon />
+        <el-alert
+          :title="drawingUnits === 'UNITLESS' ? '图纸未声明长度单位：房间与信息点坐标仅用于图内相对定位，不能作为现场长度。' : `图纸单位：${drawingUnits}；系统发布的是图内相对位置，不作为现场测量长度。`"
+          type="info"
+          :closable="false"
+          show-icon
+        />
         <div v-if="capacity" class="capacity-row">
           <span>楼栋设置 {{ capacity.configured }} 层 · 已有 {{ capacity.existing }} 层 · 本次新建 {{ draftCreatingFloors }} 层 · 发布后共 {{ draftRequiredFloors }} 层</span>
           <el-button v-if="editable" :disabled="dirty" @click="openCapacity">调整楼栋层数</el-button>
@@ -693,6 +752,21 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
         <el-table-column label="操作" width="120"><template #default="{ row, $index }"><el-button link @click="regions.push({ ...row })">复制</el-button><el-button link @click="regions.splice($index, 1)">删除</el-button></template></el-table-column>
       </el-table>
       <template #footer><el-button :disabled="!editable || dirty || !regions.length" @click="replaceRegions">按区域清单重新解析</el-button></template>
+    </el-dialog>
+    <el-dialog v-model="ruleDialog" title="楼栋 CAD 信息点识别规则" width="760px">
+      <p>规则按当前楼栋维护，# 表示连续数字，例如 WL# 可识别 WL1、WL02。保存规则不会自动改动已复核结果。</p>
+      <el-form inline>
+        <el-form-item label="来源格式"><el-input v-model="ruleForm.sourcePattern" maxlength="128" placeholder="例如 WL#" /></el-form-item>
+        <el-form-item label="信息点类型"><el-select v-model="ruleForm.serviceType" style="width: 170px"><el-option v-for="type in ['DATA','VOICE','ACCESS_CONTROL','SURVEILLANCE','AP','PRINTER','OTHER']" :key="type" :label="type" :value="type" /></el-select></el-form-item>
+        <el-form-item label="启用"><el-switch v-model="ruleForm.enabled" /></el-form-item>
+        <el-button type="primary" :loading="ruleSaving" :disabled="!ruleForm.sourcePattern.trim()" @click="saveRule">{{ editingRuleId ? '保存修改' : '新增规则' }}</el-button>
+      </el-form>
+      <el-table :data="recognitionRules" max-height="360">
+        <el-table-column prop="sourcePattern" label="来源格式" min-width="180" />
+        <el-table-column prop="serviceType" label="信息点类型" min-width="160" />
+        <el-table-column label="状态" width="90"><template #default="{ row }"><el-tag :type="row.enabled ? 'success' : 'info'">{{ row.enabled ? '启用' : '停用' }}</el-tag></template></el-table-column>
+        <el-table-column label="操作" width="150"><template #default="{ row }"><el-button link @click="editRule(row)">编辑</el-button><el-button link type="danger" @click="deleteRule(row)">删除</el-button></template></el-table-column>
+      </el-table>
     </el-dialog>
   </div>
 </template>

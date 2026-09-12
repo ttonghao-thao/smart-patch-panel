@@ -1,6 +1,7 @@
 package com.smartpatch.panel.controller;
 
 import com.smartpatch.panel.mqtt.MqttBroadcastService;
+import java.security.Principal;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -36,8 +37,8 @@ public class MqttBroadcastController {
 
     @PostMapping("/config")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
-    public Map<String, Object> config(@RequestBody(required = false) Map<String, Object> payload) {
-        return broadcastService.config(payload);
+    public Map<String, Object> config(@RequestBody(required = false) Map<String, Object> payload, Principal principal) {
+        return broadcastService.config(payload, principal == null ? "unknown" : principal.getName());
     }
 
     @GetMapping("/config/{messageId}")

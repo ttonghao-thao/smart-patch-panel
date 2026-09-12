@@ -5,3 +5,9 @@
 新增清单从 `docs/templates/regression.md` 复制。每一步包含前置数据、操作、预期结果和权限要求；修复重复缺陷时必须把复现步骤补入对应清单。
 
 当前服务中心的指令、告警与工单闭环验收见[服务中心指令查询回归](service-center-command-query.md)。
+
+通用资源、关闭的兼容动作、工单事务与WebSocket票据验收见[兼容接口与实时认证回归](compatibility-interface-security.md)。
+
+DTU选择下发、设备/配线架身份、旧关系退役和CAD楼栋规则验收见[已确认基线决策回归](confirmed-baseline-decisions.md)。
+
+D08～D10、报表/类型及历史契约收尾验收见[最终基线契约回归](final-baseline-contracts.md)。

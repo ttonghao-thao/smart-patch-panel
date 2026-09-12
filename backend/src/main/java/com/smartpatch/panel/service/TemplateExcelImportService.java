@@ -830,7 +830,7 @@ public class TemplateExcelImportService {
         String importId = String.valueOf(payload.getOrDefault("importId", ""));
         ImportPreview preview = previews.get(importId);
         if (preview == null || !module.equals(preview.module())) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "导入预校验结果不存在或已过期，请重新上传校验");
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "导入预校验结果不存在、已过期或Backend已重启，请重新上传校验；已提交数据不会撤销");
         }
         return preview;
     }

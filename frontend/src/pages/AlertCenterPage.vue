@@ -3,6 +3,7 @@ import { Bell, Download } from '@element-plus/icons-vue';
 import { ElMessage } from 'element-plus';
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import http, { downloadBlob, listResource } from '../api/http';
+import { openAuthenticatedWebSocket } from '../utils/realtime';
 
 const alerts = ref<Record<string, any>[]>([]);
 const selectedAlert = ref<Record<string, any>>();
@@ -11,6 +12,7 @@ const alertTimeline = ref<Record<string, any>[]>([]);
 const detailVisible = ref(false);
 const loading = ref(false);
 let socket: WebSocket | undefined;
+let disposed = false;
 
 const alertStats = computed(() => {
   const records = alerts.value;
@@ -78,18 +80,29 @@ function lifecycleTag(row: Record<string, any>) {
   return 'danger';
 }
 
-onMounted(() => {
+onMounted(async () => {
   loadAlerts();
-  const protocol = window.location.protocol === 'https:' ? 'wss' : 'ws';
-  socket = new WebSocket(`${protocol}://${window.location.host}/ws/alerts`);
-  socket.onmessage = (event) => {
-    const payload = JSON.parse(event.data);
-    ElMessage.warning(payload.title || '收到新告警');
-    loadAlerts();
-  };
+  try {
+    const connected = await openAuthenticatedWebSocket('/ws/alerts');
+    if (disposed) {
+      connected.close();
+      return;
+    }
+    socket = connected;
+    socket.onmessage = (event) => {
+      const payload = JSON.parse(event.data);
+      ElMessage.warning(payload.title || '收到新告警');
+      loadAlerts();
+    };
+  } catch {
+    socket = undefined;
+  }
 });
 
-onUnmounted(() => socket?.close());
+onUnmounted(() => {
+  disposed = true;
+  socket?.close();
+});
 </script>
 
 <template>

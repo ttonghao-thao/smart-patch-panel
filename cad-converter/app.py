@@ -410,10 +410,34 @@ def percent(point: tuple[float, float], bounds: tuple[float, float, float, float
     return round(x, 4), round(y, 4)
 
 
-def point_candidate(item: dict[str, Any], bounds: tuple[float, float, float, float]) -> dict[str, Any] | None:
+def compile_recognition_rules(rules: list[dict[str, Any]] | None) -> list[tuple[re.Pattern[str], str, str]]:
+    if len(rules or []) > 200:
+        raise ValueError("识别规则不能超过 200 条")
+    compiled = []
+    allowed_types = {"DATA", "VOICE", "ACCESS_CONTROL", "SURVEILLANCE", "AP", "PRINTER", "OTHER"}
+    for rule in rules or []:
+        source_pattern = str(rule.get("sourcePattern") or "").strip().upper()
+        service_type = str(rule.get("serviceType") or "").strip().upper()
+        if len(source_pattern) > 128 or source_pattern.count("#") != 1 or service_type not in allowed_types:
+            raise ValueError("CAD 识别规则不合法")
+        expression = "^" + re.escape(source_pattern).replace(r"\#", r"(?P<number>\d+)") + "$"
+        compiled.append((re.compile(expression, re.IGNORECASE), service_type, source_pattern))
+    return compiled
+
+
+def point_candidate(item: dict[str, Any], bounds: tuple[float, float, float, float], rules: list[tuple[re.Pattern[str], str, str]] | None = None) -> dict[str, Any] | None:
     value = item["text"].strip()
     if item.get("symbolPoint"):
         item = item | {"point": item["symbolPoint"]}
+    for expression, service_type, source_pattern in rules or []:
+        if expression.fullmatch(value):
+            x, y = percent(point_of(item), bounds)
+            return {
+                "handle": item.get("handle"), "localId": value.upper(), "serviceType": service_type,
+                "xPercent": x, "yPercent": y, "confidence": 0.9 if item.get("evidence") else 0.55,
+                "issueMessage": f"楼栋识别规则 {source_pattern} 命中；须确认实际符号位置和房间",
+                "sourceX": point_of(item)[0], "sourceY": point_of(item)[1],
+            }
     match = POINT_RE.fullmatch(value)
     if match:
         prefix = match.group("prefix").upper()
@@ -503,7 +527,7 @@ def render_svg(items: list[dict[str, Any]], bounds: tuple[float, float, float, f
     output.write_text(document, encoding="utf-8")
 
 
-def analyze(source: Path, output_dir: Path, regions: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+def analyze(source: Path, output_dir: Path, regions: list[dict[str, Any]] | None = None, recognition_rules: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     if source.stat().st_size > 256 * 1024 * 1024:
         raise ValueError("DXF 超过 256 MiB")
     all_pairs = pairs(decode_dxf(source))
@@ -516,6 +540,7 @@ def analyze(source: Path, output_dir: Path, regions: list[dict[str, Any]] | None
     model_entities = [entity for entity in entities(sections["ENTITIES"]) if entity.first(67, "0") != "1"]
     block_map = parse_blocks(sections.get("BLOCKS", []))
     expanded = expand(model_entities, block_map)
+    compiled_rules = compile_recognition_rules(recognition_rules)
     if not expanded:
         raise ValueError("DXF 模型空间没有可解析实体")
 
@@ -598,7 +623,7 @@ def analyze(source: Path, output_dir: Path, regions: list[dict[str, Any]] | None
         preview_name = f"{sheet_key.lower()}-{len(sheets) + 1}.svg"
         render_svg(sheet_items, frame, output_dir / preview_name)
         primary = professional_type == "WEAK_CURRENT"
-        points_value = [candidate for item in sheet_texts if (candidate := point_candidate(item, frame))]
+        points_value = [candidate for item in sheet_texts if (candidate := point_candidate(item, frame, compiled_rules))]
         rooms_value = room_candidates(sheet_texts, frame)
         sheets.append({
             "key": sheet_key,
@@ -629,6 +654,7 @@ def analyze(source: Path, output_dir: Path, regions: list[dict[str, Any]] | None
         "layers": layers,
         "sheets": sheets,
         "symbolMappings": [
+            *(recognition_rules or []),
             {"sourcePattern": "D#", "serviceType": "DATA"},
             {"sourcePattern": "AP#", "serviceType": "AP"},
             {"sourcePattern": "JK#", "serviceType": "SURVEILLANCE"},
@@ -680,7 +706,7 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 with tempfile.SpooledTemporaryFile(max_size=1024 * 1024) as stdout, tempfile.SpooledTemporaryFile(max_size=1024 * 1024) as stderr:
                     result = subprocess.run(
-                        [sys.executable, str(Path(__file__).resolve()), "--parse-file", str(source), "--output-dir", str(output), "--regions-json", json.dumps(payload.get("regions") or [])],
+                        [sys.executable, str(Path(__file__).resolve()), "--parse-file", str(source), "--output-dir", str(output), "--regions-json", json.dumps(payload.get("regions") or []), "--rules-json", json.dumps(payload.get("recognitionRules") or [])],
                         stdout=stdout, stderr=stderr, timeout=600,
                     )
                     stdout_size = stdout.tell()
@@ -715,6 +741,7 @@ def main() -> None:
     parser.add_argument("--parse-file")
     parser.add_argument("--output-dir")
     parser.add_argument("--regions-json", default="[]")
+    parser.add_argument("--rules-json", default="[]")
     parser.add_argument("--host", default="0.0.0.0")
     parser.add_argument("--port", type=int, default=8090)
     args = parser.parse_args()
@@ -722,7 +749,7 @@ def main() -> None:
         if not args.output_dir:
             parser.error("--output-dir is required with --parse-file")
         try:
-            result = analyze(Path(args.parse_file).resolve(), Path(args.output_dir).resolve(), json.loads(args.regions_json))
+            result = analyze(Path(args.parse_file).resolve(), Path(args.output_dir).resolve(), json.loads(args.regions_json), json.loads(args.rules_json))
             json.dump(result, sys.stdout, ensure_ascii=False)
         except Exception as exception:  # noqa: BLE001
             traceback.print_exc(file=sys.stderr)

@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.smartpatch.panel.service.NmsCommandDispatchService;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.security.Principal;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -273,20 +274,21 @@ public class OpsMonitorController {
 
     @PostMapping("/dtus/{id}/refresh")
     @PreAuthorize("hasAnyRole('ADMIN','OPERATOR')")
-    public Map<String, Object> refresh(@PathVariable Long id) {
+    public Map<String, Object> refresh(@PathVariable Long id, Principal principal) {
+        String operator = principal == null ? "system" : principal.getName();
         Map<String, Object> statusCommand = commandDispatchService.dispatchDtuCommand(
             id,
             "QUERY_DTU_STATUS",
             "dtu",
             objectMapper.createObjectNode(),
-            "operator"
+            operator
         );
         Map<String, Object> envCommand = commandDispatchService.dispatchDtuCommand(
             id,
             "QUERY_ENV_SENSOR",
             "all",
             objectMapper.createObjectNode(),
-            "operator"
+            operator
         );
         return Map.of("statusCommand", statusCommand, "envCommand", envCommand);
     }

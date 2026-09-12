@@ -8,6 +8,12 @@ import org.springframework.stereotype.Component;
 @Component
 public class ResourceRegistry {
 
+    private static final List<String> READ_ONLY_RESOURCES = List.of(
+        "export-jobs", "qr-batch-jobs", "dtus", "dtu-heartbeats", "commands", "command-logs",
+        "mqtt-messages", "dtu-panels", "dtu-port-states", "dtu-env-readings", "alerts", "alert-events",
+        "report-snapshots", "notification-events", "work-orders", "work-order-logs"
+    );
+
     private final Map<String, CrudResource> resources = new LinkedHashMap<>();
 
     public ResourceRegistry() {
@@ -40,7 +46,8 @@ public class ResourceRegistry {
             List.of("topic", "msg_id", "customer_id", "dtu_code", "message_type", "direction", "processed_status"));
         registerOperations("mqtt-configs", "mqtt_client_configs",
             List.of("config_name", "broker_uri", "client_id", "username", "password", "root_topic", "customer_id", "customer_type", "qos", "keep_alive_seconds", "clean_session", "tls_enabled", "enabled", "status", "remark"),
-            List.of("config_name", "broker_uri", "client_id", "username", "root_topic", "customer_id", "status", "remark"));
+            List.of("config_name", "broker_uri", "client_id", "username", "root_topic", "customer_id", "status", "remark"),
+            List.of("password"));
         registerOperations("dtu-panels", "dtu_panels",
             List.of("dtu_id", "panel_id", "address", "position", "online", "last_poll_time"),
             List.of("panel_id"));
@@ -73,7 +80,8 @@ public class ResourceRegistry {
             List.of("name", "version", "target_range", "status"));
         registerOperations("notification-configs", "notification_configs",
             List.of("config_key", "smtp_host", "smtp_port", "smtp_username", "smtp_password", "from_address", "enabled", "remark"),
-            List.of("config_key", "smtp_host", "from_address", "remark"));
+            List.of("config_key", "smtp_host", "from_address", "remark"),
+            List.of("smtp_password"));
         registerOperations("notification-events", "notification_events",
             List.of("event_type", "target_user_id", "target_email", "title", "content", "status", "error_message"),
             List.of("event_type", "target_email", "title", "content", "status"));
@@ -85,10 +93,10 @@ public class ResourceRegistry {
             List.of("config_key", "title", "layout_json", "theme"),
             List.of("config_key", "title", "theme"));
 
-        registerOperations("work-orders", "work_orders",
+        registerPhase3("work-orders", "work_orders",
             List.of("order_no", "title", "source_type", "source_id", "alert_id", "priority", "assignee", "status", "sla_due_at", "close_result"),
             List.of("order_no", "title", "source_type", "priority", "assignee", "status", "close_result"));
-        registerOperations("work-order-logs", "work_order_logs",
+        registerPhase3("work-order-logs", "work_order_logs",
             List.of("work_order_id", "action", "operator_name", "message"),
             List.of("action", "operator_name", "message"));
 
@@ -102,19 +110,58 @@ public class ResourceRegistry {
         return resource;
     }
 
+    public CrudResource require(String key, String apiGroup) {
+        CrudResource resource = require(key);
+        if (!resource.apiGroup().equals(apiGroup)) {
+            throw new IllegalArgumentException("Unsupported resource for " + apiGroup + ": " + key);
+        }
+        return resource;
+    }
+
     public List<CrudResource> all() {
         return List.copyOf(resources.values());
     }
 
     private void registerOperations(String key, String tableName, List<String> writableColumns, List<String> searchableColumns) {
-        register("operations", key, tableName, writableColumns, searchableColumns);
+        register("phase2", "operations", key, tableName, writableColumns, searchableColumns, List.of());
+    }
+
+    private void registerOperations(
+        String key,
+        String tableName,
+        List<String> writableColumns,
+        List<String> searchableColumns,
+        List<String> sensitiveColumns
+    ) {
+        register("phase2", "operations", key, tableName, writableColumns, searchableColumns, sensitiveColumns);
     }
 
     private void registerVisualization(String key, String tableName, List<String> writableColumns, List<String> searchableColumns) {
-        register("visualization", key, tableName, writableColumns, searchableColumns);
+        register("phase2", "visualization", key, tableName, writableColumns, searchableColumns, List.of());
     }
 
-    private void register(String domain, String key, String tableName, List<String> writableColumns, List<String> searchableColumns) {
-        resources.put(key, new CrudResource(key, domain, tableName, writableColumns, searchableColumns));
+    private void registerPhase3(String key, String tableName, List<String> writableColumns, List<String> searchableColumns) {
+        register("phase3", "operations", key, tableName, writableColumns, searchableColumns, List.of());
+    }
+
+    private void register(
+        String apiGroup,
+        String domain,
+        String key,
+        String tableName,
+        List<String> writableColumns,
+        List<String> searchableColumns,
+        List<String> sensitiveColumns
+    ) {
+        resources.put(key, new CrudResource(
+            key,
+            apiGroup,
+            domain,
+            tableName,
+            writableColumns,
+            searchableColumns,
+            sensitiveColumns,
+            !READ_ONLY_RESOURCES.contains(key)
+        ));
     }
 }

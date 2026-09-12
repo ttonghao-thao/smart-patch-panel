@@ -29,29 +29,29 @@ public class Phase3CrudController {
         @RequestParam(defaultValue = "10") int size,
         @RequestParam(required = false) String keyword
     ) {
-        return crudService.page(resource, current, size, keyword);
+        return crudService.page("phase3", resource, current, size, keyword);
     }
 
     @GetMapping("/{resource}/{id}")
     public Map<String, Object> findById(@PathVariable String resource, @PathVariable Long id) {
-        return crudService.findById(resource, id);
+        return crudService.findById("phase3", resource, id);
     }
 
     @PostMapping("/{resource}")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')")
     public Map<String, Object> create(@PathVariable String resource, @RequestBody Map<String, Object> payload) {
-        return crudService.create(resource, payload);
+        return crudService.create("phase3", resource, payload);
     }
 
     @PutMapping("/{resource}/{id}")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')")
     public Map<String, Object> update(@PathVariable String resource, @PathVariable Long id, @RequestBody Map<String, Object> payload) {
-        return crudService.update(resource, id, payload);
+        return crudService.update("phase3", resource, id, payload);
     }
 
     @DeleteMapping("/{resource}/{id}")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')")
     public Map<String, Object> delete(@PathVariable String resource, @PathVariable Long id) {
-        return crudService.delete(resource, id);
+        return crudService.delete("phase3", resource, id);
     }
 }

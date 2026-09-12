@@ -626,6 +626,7 @@ watch(roomId, () => {
     </el-dialog>
 
     <el-dialog v-model="importDialogVisible" title="信息点导入预览" width="min(1180px, calc(100vw - 32px))">
+      <el-alert title="预览仅在当前 Backend 进程内有效；服务重启或请求切换到其他实例后，需要重新上传校验。已提交的数据不受影响。" type="info" show-icon :closable="false" class="import-alert" />
       <div v-if="importPreview" class="import-dialog-summary">
         <el-tag type="info">总数 {{ importPreview.total }}</el-tag>
         <el-tag type="success">可导入 {{ importPreview.validCount }}</el-tag>

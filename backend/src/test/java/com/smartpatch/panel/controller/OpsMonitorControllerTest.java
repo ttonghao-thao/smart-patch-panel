@@ -107,15 +107,15 @@ class OpsMonitorControllerTest {
 
     @Test
     void refreshDispatchesDtuStatusAndEnvironmentQueries() {
-        when(commandDispatchService.dispatchDtuCommand(eq(9L), eq("QUERY_DTU_STATUS"), eq("dtu"), any(), eq("operator")))
+        when(commandDispatchService.dispatchDtuCommand(eq(9L), eq("QUERY_DTU_STATUS"), eq("dtu"), any(), eq("operator-one")))
             .thenReturn(Map.of("commandNo", "CMD-STATUS"));
-        when(commandDispatchService.dispatchDtuCommand(eq(9L), eq("QUERY_ENV_SENSOR"), eq("all"), any(), eq("operator")))
+        when(commandDispatchService.dispatchDtuCommand(eq(9L), eq("QUERY_ENV_SENSOR"), eq("all"), any(), eq("operator-one")))
             .thenReturn(Map.of("commandNo", "CMD-ENV"));
 
-        Map<String, Object> result = controller.refresh(9L);
+        Map<String, Object> result = controller.refresh(9L, () -> "operator-one");
 
-        verify(commandDispatchService).dispatchDtuCommand(eq(9L), eq("QUERY_DTU_STATUS"), eq("dtu"), any(), eq("operator"));
-        verify(commandDispatchService).dispatchDtuCommand(eq(9L), eq("QUERY_ENV_SENSOR"), eq("all"), any(), eq("operator"));
+        verify(commandDispatchService).dispatchDtuCommand(eq(9L), eq("QUERY_DTU_STATUS"), eq("dtu"), any(), eq("operator-one"));
+        verify(commandDispatchService).dispatchDtuCommand(eq(9L), eq("QUERY_ENV_SENSOR"), eq("all"), any(), eq("operator-one"));
         assertThat(result.get("statusCommand")).isEqualTo(Map.of("commandNo", "CMD-STATUS"));
         assertThat(result.get("envCommand")).isEqualTo(Map.of("commandNo", "CMD-ENV"));
     }

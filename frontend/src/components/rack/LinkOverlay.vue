@@ -73,7 +73,7 @@ function cablePath(from: { x: number; y: number }, to: { x: number; y: number },
   return `M ${from.x} ${from.y} C ${from.x + laneOffset} ${from.y + direction * vertical}, ${to.x + laneOffset} ${to.y - direction * vertical}, ${to.x} ${to.y}`;
 }
 
-function linkLabel(link: PortLink, kind: 'planned' | 'actual') {
+function linkLabel(link: PortLink, _kind: 'planned') {
   const source = link.source === 'STATIC' ? '静态导入规划（只读）' : '手动规划';
   const info = link.info_point_code ? ` · 信息点 ${link.info_point_code}` : ' · 未补充信息点';
   return `${source}：${link.device_a_id || link.switch_device_id || ''} ${link.port_a_name || link.switch_port_name || link.port_a_id} → ${link.device_b_id || link.panel_device_id || ''} ${link.port_b_name || link.panel_port_name || link.port_b_id}${info} · ${link.verification_reason_code || 'AWAITING_EVIDENCE'}`;

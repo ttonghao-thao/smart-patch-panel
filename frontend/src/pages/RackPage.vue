@@ -386,7 +386,7 @@ function openRackDialog() {
   rackForm.value = {
     buildingId: floor?.buildingId,
     floorId: room?.floorId,
-    roomId: rack.roomId,
+    roomId: rack.roomId ?? undefined,
     code: rack.code || '',
     name: rack.name || '',
     capacityU: Number(rack.capacityU || 42),
@@ -718,7 +718,7 @@ function openEditDeviceDialog(deviceId?: number | string) {
   editingDeviceId.value = device.id;
   switchForm.value = {
     deviceType: String(device.deviceType || '').toUpperCase(),
-    modelId: device.modelId,
+    modelId: device.modelId ?? undefined,
     deviceId: device.deviceId || '',
     ipAddress: device.ipAddress || '',
     snmpVersion: device.snmpVersion || 'v2c',
@@ -1232,6 +1232,7 @@ function readError(error: unknown) {
   </el-dialog>
 
   <el-dialog v-model="staticLinkImportDialogVisible" title="静态链路信息导入预览" width="min(1280px, calc(100vw - 32px))">
+    <el-alert title="预览仅在当前 Backend 进程内有效；服务重启或请求切换到其他实例后，需要重新上传校验。已提交的数据不受影响。" type="info" show-icon :closable="false" class="import-alert" />
     <div v-if="staticLinkImportPreview" class="import-dialog-summary">
       <el-tag type="info">总数 {{ staticLinkImportPreview.total }}</el-tag>
       <el-tag type="success">可导入 {{ staticLinkImportPreview.validCount }}</el-tag>

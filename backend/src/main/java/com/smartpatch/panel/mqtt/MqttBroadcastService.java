@@ -4,9 +4,12 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.smartpatch.panel.service.NmsCommandDispatchService;
 import java.time.Instant;
-import java.util.LinkedHashMap;
+import java.util.ArrayList;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -25,6 +28,7 @@ public class MqttBroadcastService {
     private final ObjectMapper objectMapper;
     private final MqttDiscoveryTracker discoveryTracker;
     private final JdbcTemplate jdbcTemplate;
+    private final NmsCommandDispatchService commandDispatchService;
 
     public Map<String, Object> discover(String customerId) {
         MqttRuntimeConfig mqttConfig = configService.current();
@@ -63,7 +67,16 @@ public class MqttBroadcastService {
             "select distinct btrim(customer_id) from dtu_controllers where archived = false and record_source = 'MQTT' and customer_id is not null and btrim(customer_id) <> '' order by btrim(customer_id)",
             String.class
         );
-        return Map.of("customerIds", customerIds);
+        List<Map<String, Object>> dtus = jdbcTemplate.queryForList(
+            """
+            select id, code, name, customer_id as "customerId", online_status as "onlineStatus"
+            from dtu_controllers
+            where archived = false and record_source = 'MQTT'
+              and customer_id is not null and btrim(customer_id) <> ''
+            order by btrim(customer_id), code
+            """
+        );
+        return Map.of("customerIds", customerIds, "dtus", dtus);
     }
 
     private String resolveDiscoverCustomer(String customerId, MqttRuntimeConfig mqttConfig) {
@@ -80,9 +93,22 @@ public class MqttBroadcastService {
     }
 
     public Map<String, Object> config(Map<String, Object> payload) {
+        return config(payload, "system");
+    }
+
+    public Map<String, Object> config(Map<String, Object> payload, String operator) {
+        ObjectNode requested = objectMapper.valueToTree(payload == null ? Map.of() : payload);
+        String scope = requested.path("scope").asText("ALL").trim().toUpperCase(java.util.Locale.ROOT);
+        if ("SELECTED".equals(scope)) {
+            return configSelected(requested, operator);
+        }
+        if (!"ALL".equals(scope)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "配置下发范围必须是 ALL 或 SELECTED");
+        }
         MqttRuntimeConfig mqttConfig = configService.current();
         ObjectNode envelope = baseEnvelope("CONFIG");
-        ObjectNode body = objectMapper.valueToTree(payload == null ? Map.of() : payload);
+        ObjectNode body = requested.deepCopy();
+        body.remove(List.of("scope", "dtu_ids"));
         validateConfigPayload(body);
         envelope.set("payload", body);
         String topic = mqttConfig.rootTopic() + "/broadcast/dtu/config";
@@ -124,6 +150,64 @@ public class MqttBroadcastService {
             "status", "PUBLISHED",
             "expectedCount", expectedCount,
             "expiresInSeconds", 30
+        );
+    }
+
+    private Map<String, Object> configSelected(ObjectNode requested, String operator) {
+        ObjectNode validationBody = requested.deepCopy();
+        validationBody.remove(List.of("scope", "dtu_ids"));
+        validateConfigPayload(validationBody);
+        ObjectNode params = validationBody.deepCopy();
+        params.remove("customer_id");
+        JsonNode idsNode = requested.get("dtu_ids");
+        if (idsNode == null || !idsNode.isArray() || idsNode.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请选择至少一个 DTU");
+        }
+        LinkedHashSet<Long> ids = new LinkedHashSet<>();
+        for (JsonNode idNode : idsNode) {
+            if (!idNode.canConvertToLong() || idNode.asLong() <= 0) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "DTU id 必须是正整数");
+            }
+            ids.add(idNode.asLong());
+        }
+        String customerId = requested.path("customer_id").asText("").trim();
+        if (customerId.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请选择租户ID");
+        }
+        List<Object> queryArgs = new ArrayList<>(ids);
+        queryArgs.add(customerId);
+        String placeholders = String.join(",", java.util.Collections.nCopies(ids.size(), "?"));
+        Integer validCount = jdbcTemplate.queryForObject(
+            "select count(*) from dtu_controllers where id in (" + placeholders + ") and archived = false and record_source = 'MQTT' and btrim(customer_id) = ?",
+            Integer.class,
+            queryArgs.toArray()
+        );
+        if (validCount == null || validCount != ids.size()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "所选 DTU 必须全部属于当前租户且为有效 MQTT 设备");
+        }
+        List<Map<String, Object>> commands = new ArrayList<>();
+        int published = 0;
+        for (Long dtuId : ids) {
+            try {
+                Map<String, Object> command = new LinkedHashMap<>(commandDispatchService.dispatchDtuCommand(
+                    dtuId, "APPLY_DTU_CONFIG", "dtu", params, operator
+                ));
+                command.put("dtuId", dtuId);
+                command.put("success", true);
+                commands.add(command);
+                published++;
+            } catch (RuntimeException error) {
+                commands.add(Map.of("dtuId", dtuId, "success", false, "error", safeMessage(error)));
+            }
+        }
+        String status = published == ids.size() ? "PUBLISHED" : published == 0 ? "FAILED" : "PARTIAL_FAILED";
+        return Map.of(
+            "scope", "SELECTED",
+            "type", "APPLY_DTU_CONFIG",
+            "status", status,
+            "expectedCount", commands.size(),
+            "publishedCount", published,
+            "commands", commands
         );
     }
 

@@ -35,7 +35,7 @@ public class CadImportWorker {
     public void parseAsync(Long jobId, String token) {
         try {
             Path source = service.sourcePath(jobId);
-            Map<String, Object> parsed = parse(source, token, service.manualRegions(jobId));
+            Map<String, Object> parsed = parse(source, token, service.manualRegions(jobId), service.recognitionRules(jobId));
             applyPublicUrls(parsed, service.publicOutputBase(jobId) + token + "/");
             service.saveParseResult(jobId, token, parsed);
         } catch (Exception exception) {
@@ -44,13 +44,13 @@ public class CadImportWorker {
         }
     }
 
-    private Map<String, Object> parse(Path source, String token, List<Map<String, Object>> regions) throws IOException, InterruptedException {
+    private Map<String, Object> parse(Path source, String token, List<Map<String, Object>> regions, List<Map<String, Object>> rules) throws IOException, InterruptedException {
         if ("embedded".equalsIgnoreCase(properties.getConverterUrl())) {
-            return parseEmbedded(source, token, regions);
+            return parseEmbedded(source, token, regions, rules);
         }
         Map<String, Object> payload = Map.of(
             "sourcePath", source.toString(),
-            "outputDir", source.getParent().resolve(token).toString(), "regions", regions
+            "outputDir", source.getParent().resolve(token).toString(), "regions", regions, "recognitionRules", rules
         );
         byte[] requestBody = objectMapper.writeValueAsBytes(payload);
         HttpHeaders headers = new HttpHeaders();
@@ -67,14 +67,15 @@ public class CadImportWorker {
         return objectMapper.convertValue(response.getBody(), new TypeReference<>() { });
     }
 
-    private Map<String, Object> parseEmbedded(Path source, String token, List<Map<String, Object>> regions) throws IOException, InterruptedException {
+    private Map<String, Object> parseEmbedded(Path source, String token, List<Map<String, Object>> regions, List<Map<String, Object>> rules) throws IOException, InterruptedException {
         Process process = new ProcessBuilder(
             "python3",
             properties.getEmbeddedScript(),
             "--parse-file",
             source.toString(),
             "--output-dir",
-            source.getParent().resolve(token).toString(), "--regions-json", objectMapper.writeValueAsString(regions)
+            source.getParent().resolve(token).toString(), "--regions-json", objectMapper.writeValueAsString(regions),
+            "--rules-json", objectMapper.writeValueAsString(rules)
         ).redirectErrorStream(true).start();
         var reader = java.util.concurrent.Executors.newSingleThreadExecutor();
         try {

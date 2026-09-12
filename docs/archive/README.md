@@ -19,7 +19,9 @@
 
 后续清理已确认未接入的MinIO占位时，删除的原Java类按原始字节保存在[sources/MinioStorageService.previous.java](baseline-2026-09-09/sources/MinioStorageService.previous.java)，供前三阶段证据引用；该文件不是可恢复启用的实现。
 
-## 后续归档建议（尚未移动）
+## 已完成收尾与后续归档建议
+
+2026-09-12 已将根目录旧长版README原样保存到[baseline-2026-09-12/README.previous.md](baseline-2026-09-12/README.previous.md)，并以同目录manifest记录SHA-256；根README现只作为当前文档入口。旧API清单保留原位并加历史声明，二进制样例由[历史导入样例说明](../LEGACY_IMPORT_SAMPLES.md)标记，不改变原件。
 
 | 材料 | 建议与迁移条件 |
 |---|---|

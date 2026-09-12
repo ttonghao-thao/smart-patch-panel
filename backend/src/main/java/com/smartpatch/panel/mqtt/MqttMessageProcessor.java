@@ -199,7 +199,8 @@ public class MqttMessageProcessor {
                 String panelId = requiredText(panel, "panel_id");
                 Integer address = intValue(panel, "address");
                 Integer position = intValue(panel, "position");
-                Long panelDeviceId = upsertMqttDevice(topic.customerId(), panelId, "ELECTRONIC_PATCH_PANEL");
+                String panelAssetId = panelAssetId(envelope.dtuId(), address, panelId);
+                Long panelDeviceId = upsertMqttDevice(topic.customerId(), panelAssetId, "ELECTRONIC_PATCH_PANEL");
                 upsertPanel(dtuId, panelDeviceId, panelId, address, position, true, null);
                 String panelUid = nullablePanelUid(panel, "panel_uid");
                 Long nmsPanelId = upsertNmsPanel(topic.customerId(), dtuId, panelDeviceId, panelId, panelUid, address, position, true, null);
@@ -411,7 +412,8 @@ public class MqttMessageProcessor {
         Integer position = intValue(payload, "position");
         boolean online = boolValue(payload, "online", true);
         Long lastPollTime = longValue(payload, "last_poll_time");
-        Long panelDeviceId = upsertMqttDevice(topic.customerId(), panelId, "ELECTRONIC_PATCH_PANEL");
+        String panelAssetId = panelAssetId(envelope.dtuId(), address, panelId);
+        Long panelDeviceId = upsertMqttDevice(topic.customerId(), panelAssetId, "ELECTRONIC_PATCH_PANEL");
         upsertPanel(dtuId, panelDeviceId, panelId, address, position, online, lastPollTime);
         String panelUid = nullablePanelUid(payload, "panel_uid");
         Long nmsPanelId = upsertNmsPanel(topic.customerId(), dtuId, panelDeviceId, panelId, panelUid, address, position, online, lastPollTime);
@@ -456,7 +458,7 @@ public class MqttMessageProcessor {
         }
         for (JsonNode panel : panels) {
             String panelId = requiredText(panel, "panel_id");
-            Long panelDeviceId = upsertMqttDevice(topic.customerId(), panelId, "ELECTRONIC_PATCH_PANEL");
+            Long panelDeviceId = existingPanelDeviceId(dtuId, panelId);
             upsertPanel(dtuId, panelDeviceId, panelId, null, intValue(panel, "position"), true, null);
             String panelUid = nullablePanelUid(panel, "panel_uid");
             Long nmsPanelId = upsertNmsPanel(topic.customerId(), dtuId, panelDeviceId, panelId, panelUid, null, intValue(panel, "position"), true, null);
@@ -750,19 +752,21 @@ public class MqttMessageProcessor {
     }
 
     private void upsertPanel(Long dtuId, Long deviceId, String panelId, Integer address, Integer position, boolean online, Long lastPollTime) {
-        // A real panel identity can move between DTUs. Keep one active owner so
-        // rack selection and port verification never read two concurrent parents.
+        String identityKey = dtuId + ":" + (address == null ? panelId : address);
+        // DTU or RS485 address changes create a new asset. Only the current
+        // operational projection for the reported protocol panel_id stays active.
         jdbcTemplate.update(
-            "update dtu_panels set active = false, online = false, updated_at = now() where panel_id = ? and dtu_id <> ? and active = true",
+            "update dtu_panels set active = false, online = false, updated_at = now() where panel_id = ? and identity_key <> ? and active = true",
             panelId,
-            dtuId
+            identityKey
         );
         jdbcTemplate.update(
             """
-            insert into dtu_panels(dtu_id, device_id, panel_id, address, position, online, active, last_seen_at, updated_at)
-            values (?, ?, ?, ?, ?, ?, true, now(), now())
-            on conflict (dtu_id, panel_id) do update set
+            insert into dtu_panels(dtu_id, device_id, panel_id, identity_key, address, position, online, active, last_seen_at, updated_at)
+            values (?, ?, ?, ?, ?, ?, ?, true, now(), now())
+            on conflict (identity_key) do update set
                 device_id = coalesce(excluded.device_id, dtu_panels.device_id),
+                panel_id = excluded.panel_id,
                 address = coalesce(excluded.address, dtu_panels.address),
                 position = coalesce(excluded.position, dtu_panels.position),
                 online = excluded.online,
@@ -774,6 +778,7 @@ public class MqttMessageProcessor {
             dtuId,
             deviceId,
             panelId,
+            identityKey,
             address,
             position,
             online,
@@ -1066,8 +1071,11 @@ public class MqttMessageProcessor {
             """
             insert into devices(device_id, device_type, source_type, customer_id, profile_status, status, created_at, updated_at)
             values (?, ?, 'MQTT', ?, 'PENDING_MODEL', 'ACTIVE', now(), now())
-            on conflict (customer_id, device_type, device_id) where source_type = 'MQTT'
+            on conflict (device_id)
             do update set updated_at = now()
+            where devices.source_type = 'MQTT'
+              and devices.device_type = excluded.device_type
+              and devices.customer_id is not distinct from excluded.customer_id
             returning id
             """,
             Long.class,
@@ -1075,6 +1083,33 @@ public class MqttMessageProcessor {
             deviceType,
             customerId
         );
+    }
+
+    private String panelAssetId(String dtuCode, Integer address, String reportedPanelId) {
+        if (address == null) {
+            return reportedPanelId;
+        }
+        String readable = "PANEL_" + dtuCode.trim() + "_" + address;
+        if (readable.length() <= 32) {
+            return readable;
+        }
+        try {
+            byte[] digest = java.security.MessageDigest.getInstance("SHA-256")
+                .digest((dtuCode.trim() + "\0" + address).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            return "PANEL_" + java.util.HexFormat.of().formatHex(digest, 0, 13);
+        } catch (java.security.NoSuchAlgorithmException error) {
+            throw new IllegalStateException("SHA-256 is unavailable", error);
+        }
+    }
+
+    private Long existingPanelDeviceId(Long dtuId, String reportedPanelId) {
+        List<Long> ids = jdbcTemplate.queryForList(
+            "select device_id from dtu_panels where dtu_id = ? and panel_id = ? and active = true and device_id is not null order by last_seen_at desc nulls last, id desc limit 1",
+            Long.class,
+            dtuId,
+            reportedPanelId
+        );
+        return ids.isEmpty() ? null : ids.get(0);
     }
 
     private void upsertRs485Node(String customerCode, Long dtuId, Long patchPanelId, String panelId, String panelUid, Integer address, Integer position, boolean online, Long lastPollTime) {

@@ -29,13 +29,13 @@
 | 高风险或反复修改点 | `docs/regression/` 对应回归清单 |
 | MQTT Topic、字段、状态机或 DTU 行为 | `docs/线架系统功能需求与MQTT协议设计.md` 和发布副本 |
 | 环境变量或运行方式 | `.env.example` 和 `README.md` |
-| 数据库结构 | 新增 Flyway migration，禁止修改已部署 migration |
+| 数据库结构 | 在`backend/src/main/resources/db/final-schema`新增Flyway migration，禁止修改已发布migration；`db/migration`仅为历史参考 |
 
 不要把完整功能历史持续堆入 `TASK_BOARD.md`。任务板只记录近期完成项和验证结果；完整当前功能写入 `docs/features/`，每次变化写入 `docs/changes/`。
 
 ## 数据库迁移协作
 
-- 新增迁移前先执行 `git pull --ff-only`，检查 `backend/src/main/resources/db/migration` 的最大版本号。
+- 新增迁移前先执行`git pull --ff-only`，检查运行目录`backend/src/main/resources/db/final-schema`的最大版本号；不要从历史`db/migration`取下一个版本。
 - 创建迁移后立即在 Issue 或 PR 中声明版本号。
 - 合并前再次同步主线并运行 `scripts/check-repository-governance.ps1`，重复版本必须在合并前改号。
 - 已进入共享主线或部署环境的 migration 只允许追加修复，不允许重写。
@@ -73,6 +73,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/check-repository
 pwsh -NoProfile -File scripts/check-repository-governance.ps1
 cd backend && mvn test
 cd frontend && npm ci && npm test && npm run build
+python3 -m unittest discover -s cad-converter -p 'test_*.py'
 ```
 
 Windows PowerShell 若因执行策略拦截 `npm.ps1`，使用 `npm.cmd ci`、`npm.cmd test` 和 `npm.cmd run build`，不需要为此放宽整机脚本执行策略。

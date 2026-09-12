@@ -21,12 +21,14 @@ import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import http from '../api/http';
 import { useAuthStore } from '../stores/auth';
+import { openAuthenticatedWebSocket } from '../utils/realtime';
 
 const route = useRoute();
 const router = useRouter();
 const auth = useAuthStore();
 const unhandledAlerts = ref(0);
 let alertSocket: WebSocket | undefined;
+let disposed = false;
 
 interface NavigationItem {
   path: string;
@@ -218,14 +220,25 @@ function logout() {
   router.push('/login');
 }
 
-onMounted(() => {
+onMounted(async () => {
   loadAlertSummary();
-  const protocol = window.location.protocol === 'https:' ? 'wss' : 'ws';
-  alertSocket = new WebSocket(`${protocol}://${window.location.host}/ws/alerts`);
-  alertSocket.onmessage = () => loadAlertSummary();
+  try {
+    const connected = await openAuthenticatedWebSocket('/ws/alerts');
+    if (disposed) {
+      connected.close();
+      return;
+    }
+    alertSocket = connected;
+    alertSocket.onmessage = () => loadAlertSummary();
+  } catch {
+    alertSocket = undefined;
+  }
 });
 
-onUnmounted(() => alertSocket?.close());
+onUnmounted(() => {
+  disposed = true;
+  alertSocket?.close();
+});
 </script>
 
 <template>

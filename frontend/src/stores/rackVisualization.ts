@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia';
 import http from '../api/http';
+import { openAuthenticatedWebSocket } from '../utils/realtime';
 import type {
   PortStatus,
   RackPort,
@@ -22,7 +23,8 @@ export const useRackVisualizationStore = defineStore('rack-visualization', {
     showCables: true,
     loading: false,
     socket: undefined as WebSocket | undefined,
-    reconnectTimer: undefined as number | undefined
+    reconnectTimer: undefined as number | undefined,
+    connectionVersion: 0
   }),
   getters: {
     selectedPort(state): RackPort | undefined {
@@ -54,10 +56,22 @@ export const useRackVisualizationStore = defineStore('rack-visualization', {
         this.selectedDeviceId = detail?.device.id;
       }
     },
-    connect(rackId: number) {
+    async connect(rackId: number) {
       this.disconnect();
-      const protocol = window.location.protocol === 'https:' ? 'wss' : 'ws';
-      const socket = new WebSocket(`${protocol}://${window.location.host}/ws/racks?rackId=${rackId}`);
+      const version = this.connectionVersion;
+      let socket: WebSocket;
+      try {
+        socket = await openAuthenticatedWebSocket(`/ws/racks?rackId=${rackId}`);
+      } catch {
+        if (version === this.connectionVersion) {
+          this.reconnectTimer = window.setTimeout(() => void this.connect(rackId), 2000);
+        }
+        return;
+      }
+      if (version !== this.connectionVersion) {
+        socket.close();
+        return;
+      }
       this.socket = socket;
       socket.onmessage = (message) => {
         const event = JSON.parse(message.data) as RackEvent;
@@ -67,10 +81,11 @@ export const useRackVisualizationStore = defineStore('rack-visualization', {
         if (this.socket !== socket) {
           return;
         }
-        this.reconnectTimer = window.setTimeout(() => this.connect(rackId), 2000);
+        this.reconnectTimer = window.setTimeout(() => void this.connect(rackId), 2000);
       };
     },
     disconnect() {
+      this.connectionVersion += 1;
       if (this.reconnectTimer) {
         window.clearTimeout(this.reconnectTimer);
       }

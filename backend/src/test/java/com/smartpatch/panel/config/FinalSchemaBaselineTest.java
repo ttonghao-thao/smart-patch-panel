@@ -18,6 +18,7 @@ class FinalSchemaBaselineTest {
         String mqttPortStateAndMappingDelivery = readResource("/db/final-schema/V7__mqtt_port_state_and_mapping_delivery.sql").toLowerCase();
         String mqttCommandAndBroadcastLifecycle = readResource("/db/final-schema/V9__mqtt_command_and_broadcast_lifecycle.sql").toLowerCase();
         String vctCliSshExecution = readResource("/db/final-schema/V10__vct_cli_ssh_execution.sql").toLowerCase();
+        String confirmedDecisions = readResource("/db/final-schema/V17__confirmed_identity_legacy_cleanup_and_cad_rules.sql").toLowerCase();
         String application = readResource("/application.yml");
 
         assertThat(application).contains(
@@ -93,6 +94,13 @@ class FinalSchemaBaselineTest {
             "nms_switch_cli_configs",
             "encrypted_password",
             "uk_nms_vct_jobs_active_switch"
+        );
+        assertThat(confirmedDecisions).contains(
+            "uk_devices_device_id",
+            "uk_dtu_panels_identity_key",
+            "drop table if exists nms_port_relations",
+            "drop table if exists actual_port_links",
+            "create table cad_recognition_rules"
         );
     }
 

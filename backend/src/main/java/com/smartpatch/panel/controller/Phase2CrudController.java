@@ -28,33 +28,33 @@ public class Phase2CrudController {
         @RequestParam(defaultValue = "10") int size,
         @RequestParam(required = false) String keyword
     ) {
-        return crudService.page(resource, current, size, keyword);
+        return crudService.page("phase2", resource, current, size, keyword);
     }
 
     @GetMapping("/{resource}/{id}")
     public Map<String, Object> findById(@PathVariable String resource, @PathVariable Long id) {
-        return crudService.findById(resource, id);
+        return crudService.findById("phase2", resource, id);
     }
 
     @PostMapping("/{resource}")
-    @PreAuthorize("hasAnyRole('ADMIN','OPERATOR')")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     public Map<String, Object> create(@PathVariable String resource, @RequestBody Map<String, Object> payload) {
-        return crudService.create(resource, payload);
+        return crudService.create("phase2", resource, payload);
     }
 
     @PutMapping("/{resource}/{id}")
-    @PreAuthorize("hasAnyRole('ADMIN','OPERATOR')")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     public Map<String, Object> update(
         @PathVariable String resource,
         @PathVariable Long id,
         @RequestBody Map<String, Object> payload
     ) {
-        return crudService.update(resource, id, payload);
+        return crudService.update("phase2", resource, id, payload);
     }
 
     @DeleteMapping("/{resource}/{id}")
-    @PreAuthorize("hasAnyRole('ADMIN','OPERATOR')")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     public Map<String, Object> delete(@PathVariable String resource, @PathVariable Long id) {
-        return crudService.delete(resource, id);
+        return crudService.delete("phase2", resource, id);
     }
 }

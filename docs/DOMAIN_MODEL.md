@@ -1,6 +1,6 @@
 # DOMAIN_MODEL
 
-本文集中维护对象身份、关系、状态含义；接口序列化见[INTERFACES](INTERFACES.md)。依据是final-schema V1～V16及当前业务服务，不以历史V1或旧需求代替最终结构。
+本文集中维护对象身份、关系、状态含义；接口序列化见[INTERFACES](INTERFACES.md)。依据是final-schema V1～V17及当前业务服务，不以历史V1或旧需求代替最终结构。
 
 <a id="space"></a>
 ## 空间与安装
@@ -31,11 +31,11 @@
 
 当前设备类别为SWITCH、DTU、ELECTRONIC_PATCH_PANEL、CABLE_MANAGER。专用资产入口手工创建/删除交换机和理线架；DTU与配线架由MQTT同步建档并维护型号/位置资料。理线架只占1U/2U、0端口，无IP/SNMP/在线检测。
 
-devices.id是内部主键；device_id是最长32字符、区分大小写的业务标识。唯一索引分别为MANUAL来源的(device_id)、MQTT来源的(customer_id,device_type,device_id)，没有所有来源统一的device_id全局唯一约束。serial_no等保留列不构成另一套DTU身份。
+devices.id是内部主键；device_id是最长32字符、区分大小写且全平台唯一的业务标识，手工与MQTT来源、不同客户均不得重复。serial_no等保留列不构成另一套DTU身份。
 
 产品配置只允许1U/2U型号，数据库u_height>0约束更宽；型号高度决定实例占位。上架选择已有且型号完善的未上架资产；“从机柜移除”卸载并清本机柜规划，保留devices/ports。删除手工资产与卸载不同，删除机柜也不自动清设备侧RFID映射。
 
-专用入口中的MQTT身份只读，不代表所有接口都只读：通用CRUD及遗留心跳写入口仍存在，见[接口例外](INTERFACES.md#exceptions)。
+MQTT协议事实的通用写入已被禁止，遗留HTTP心跳动作返回410；资料维护与设备事实来源的边界见[接口约束](INTERFACES.md#exceptions)。
 
 证据：[DeviceManagementService.java](../backend/src/main/java/com/smartpatch/panel/service/DeviceManagementService.java)、[DeviceModelManagementService.java](../backend/src/main/java/com/smartpatch/panel/service/DeviceModelManagementService.java)、[DevicePortProvisioningService.java](../backend/src/main/java/com/smartpatch/panel/rack/DevicePortProvisioningService.java)、[V15__cable_manager_device_type.sql](../backend/src/main/resources/db/final-schema/V15__cable_manager_device_type.sql)。
 
@@ -45,7 +45,7 @@ devices.id是内部主键；device_id是最长32字符、区分大小写的业�
 | 对象 | 当前身份与投影 | 责任边界 |
 |---|---|---|
 | DTU | dtu_controllers.id；customer_id+code，其中code承接dtu_id；关联devices资产 | 平台保存注册/心跳/在线/指标；正常MQTT路径按复合身份及大小写精确匹配 |
-| PatchPanel | dtu_panels以DTU和panel_id保存归属并关联devices；nms_patch_panels是NMS投影 | 平台接收上报panel_id；其生成方的协议文字仍冲突，不虚构平台生成逻辑 |
+| PatchPanel | dtu_panels.identity_key以DTU数据库主键+RS485 address识别资产并关联devices；nms_patch_panels是NMS投影 | DTU或address变化创建新资产；仅devices.rack_id/start_u变化仍是同一资产。协议panel_id按PANEL_{dtu_id}_{address}生成并用于设备通信 |
 | RS485节点 | nms_dtu_rs485_nodes及dtu_panels.address/position | address为总线地址，position为级联物理顺序，均不是U位；平台只读上报拓扑，不执行串口轮询 |
 | DTU指标 | dtu_env_readings、dtu_status_metric_readings | 环境温湿度与CPU/内存/硬件温度分表；无采样时间的环境消息不新增读数 |
 
@@ -91,9 +91,11 @@ static_links/static_link_nodes/static_link_segments保存导入的“交换机�
 
 期望映射、待交付值和已确认值分开，交付状态为PENDING/PUBLISHED/APPLIED/FAILED；发布不等于APPLIED。SYNC_ALL_MAPPING作用于整个DTU；移除规划可以保留设备侧映射，或先清除并等待成功响应。
 
-actual_port_links无当前Java读写；nms_port_relations仍有定时更新和信息点查询，但保留定位未裁决，不作为上述主模型。
+V17已删除无运行权威的actual_port_links、nms_port_relations、nms_terminal_macs及旧关系状态视图/触发器。当前链路只以planned_port_links、static_links和planned_link_verifications表达，不保留另一套推断实际链路。
 
-证据：[PortTopologyService.java](../backend/src/main/java/com/smartpatch/panel/rack/PortTopologyService.java)、[PlannedLinkVerificationService.java](../backend/src/main/java/com/smartpatch/panel/rack/PlannedLinkVerificationService.java)、[NmsMappingSyncService.java](../backend/src/main/java/com/smartpatch/panel/service/NmsMappingSyncService.java)、[NmsCorrelationService.java](../backend/src/main/java/com/smartpatch/panel/service/NmsCorrelationService.java)。
+机柜工作台的前端契约只接受当前设备类别及`planned`链路。数据库LEFT JOIN产生的房间、楼层、楼栋、信息点、DTU和观测字段可显式为`null`；未知设备类别只以`unsupported`显示，不能据此推导平台支持新的资产类别。
+
+证据：[PortTopologyService.java](../backend/src/main/java/com/smartpatch/panel/rack/PortTopologyService.java)、[PlannedLinkVerificationService.java](../backend/src/main/java/com/smartpatch/panel/rack/PlannedLinkVerificationService.java)、[NmsMappingSyncService.java](../backend/src/main/java/com/smartpatch/panel/service/NmsMappingSyncService.java)、[V17迁移](../backend/src/main/resources/db/final-schema/V17__confirmed_identity_legacy_cleanup_and_cad_rules.sql)。
 
 <a id="point"></a>
 ## InformationPoint与导入候选
@@ -106,6 +108,8 @@ cad_import_jobs/sheets和cad_*_candidates保存未发布候选；cad_publish_bat
 
 楼栋 floor_count 是维护楼层数量上限，填写层数不会创建 floors。CAD 发布同样要求“已有楼层数 + 本次新建数”不超过设置；管理员可通过版本校验的专用操作明确调整楼栋层数，发布不再自动扩容。楼层按同楼栋同号、房间按同楼层唯一编号或唯一名称且同类型提供关联建议；歧义与重复保留人工处理。批量确认只产生建议，既有 review 接口保存接受后的草稿，所有写入仍以发布校验为准。
 
+CAD坐标是图框内百分比，当前交付用于定位房间和信息点；即使DXF声明了单位，也不作为现场测量长度。cad_recognition_rules按楼栋保存启用规则，source_pattern只允许一个#数字占位符，命中后决定信息点service_type；修改规则后必须明确重新识别任务，已有复核结果不会被静默改写。
+
 
 证据：[InfoPointController.java](../backend/src/main/java/com/smartpatch/panel/controller/InfoPointController.java)、[CadImportService.java](../backend/src/main/java/com/smartpatch/panel/service/CadImportService.java)。表头、DTO和事务结果见[导入契约](INTERFACES.md#import)。
 
@@ -114,4 +118,4 @@ cad_import_jobs/sheets和cad_*_candidates保存未发布候选；cad_publish_bat
 
 commands/command_logs、查询等待集合和映射目标描述控制生命周期；广播有目标快照与逐DTU响应；OTA最终由目标版本REGISTER确认。协议判据集中在[INTERFACES](INTERFACES.md#mqtt)。
 
-告警事实、合规状态、处置时间线与work_orders分离；工单可独立创建或关联告警。MAC事件使用规划与登记基线结合真实快照，不等于识别终端设备种类。VCT任务状态与检测结果分离，COMPLETED不代表NORMAL；报表/导出也不构成新的事实源。
+告警事实、合规状态、处置时间线与work_orders分离；当前正式创建入口为告警转工单，通用工单资源只读；表结构可表达其他来源不代表已提供独立建单入口。MAC事件使用规划与登记基线结合真实快照，不等于识别终端设备种类。VCT任务状态与检测结果分离，COMPLETED不代表NORMAL；报表/导出也不构成新的事实源。

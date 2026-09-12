@@ -57,11 +57,10 @@ public class NmsMacMonitorController {
             "records",
             jdbcTemplate.queryForList(
                 """
-                select p.*, r.relation_code, port.port_id, port.port_name,
+                select p.*, port.port_id, port.port_name,
                        coalesce(sp.if_name, port.port_name) as if_name,
                        device.device_id as switch_name
                 from nms_mac_policies p
-                left join nms_port_relations r on r.id = p.relation_id
                 left join ports port on port.id = p.device_port_id
                 left join devices device on device.id = port.device_id
                 left join nms_switch_ports sp on sp.id = p.switch_port_id

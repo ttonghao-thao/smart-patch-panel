@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from app import analyze, chinese_number, clean_text, floor_info, TITLE_RE, primitive, Transform, Entity, expand, point_candidate, choose_frame, frame_candidates
+from app import analyze, chinese_number, clean_text, floor_info, TITLE_RE, primitive, Transform, Entity, expand, point_candidate, choose_frame, frame_candidates, compile_recognition_rules
 
 
 MINIMAL_DXF = """  0
@@ -118,6 +118,16 @@ class CadConverterTest(unittest.TestCase):
         point = point_candidate(data[0], (0, 0, 100, 100))
         self.assertEqual(10, point['xPercent'])
         self.assertEqual(80, point['yPercent'])
+
+    def test_building_rule_recognizes_custom_numbered_symbol(self):
+        rules = compile_recognition_rules([{"sourcePattern": "WL-#", "serviceType": "DATA"}])
+        point = point_candidate({"kind": "text", "text": "WL-023", "point": (25, 25)}, (0, 0, 100, 100), rules)
+        self.assertEqual("DATA", point["serviceType"])
+        self.assertIn("WL-#", point["issueMessage"])
+
+    def test_building_rule_does_not_treat_hash_as_arbitrary_text(self):
+        rules = compile_recognition_rules([{"sourcePattern": "WL#", "serviceType": "DATA"}])
+        self.assertIsNone(point_candidate({"kind": "text", "text": "WLABC", "point": (25, 25)}, (0, 0, 100, 100), rules))
 
     def test_two_same_profession_sheets_are_preserved(self):
         extra = MINIMAL_DXF.split('ENTITIES\n', 1)[1].split('  0\nENDSEC', 1)[0]

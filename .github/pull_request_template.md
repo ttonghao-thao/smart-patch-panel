@@ -28,6 +28,7 @@
 ## 验证
 
 - [ ] `powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/check-repository-governance.ps1`（Windows）或 `pwsh -NoProfile -File scripts/check-repository-governance.ps1`
+- [ ] `python3 -m unittest discover -s cad-converter -p 'test_*.py'`
 - [ ] `git diff --check`
 - [ ] 后端测试（填写命令和结果）：
 - [ ] 前端测试（填写命令和结果）：

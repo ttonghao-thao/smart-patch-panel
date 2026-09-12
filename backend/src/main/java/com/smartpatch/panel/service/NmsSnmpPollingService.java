@@ -23,7 +23,6 @@ public class NmsSnmpPollingService {
 
     private final JdbcTemplate jdbcTemplate;
     private final NmsSnmpSwitchCollector collector;
-    private final NmsCorrelationService correlationService;
     private final NmsServiceHealthService healthService;
     private final NmsOperationAuditService auditService;
     private final PlannedLinkVerificationService verificationService;
@@ -45,7 +44,7 @@ public class NmsSnmpPollingService {
         return pollSwitch(switchId, scanJobId, false);
     }
 
-    private Map<String, Object> pollSwitch(Long switchId, Long scanJobId, boolean evaluateRelations) {
+    private Map<String, Object> pollSwitch(Long switchId, Long scanJobId, boolean verifyPlannedLinks) {
         Map<String, Object> switchRow = jdbcTemplate.queryForMap("select * from nms_switches where id = ?", switchId);
         NmsSnmpSnapshot snapshot = collector.collect(target(switchRow));
         jdbcTemplate.update(
@@ -81,8 +80,7 @@ public class NmsSnmpPollingService {
             insertMacSnapshot(customerId, switchId, mac, scanJobId, switchRow);
             macs++;
         }
-        if (evaluateRelations) {
-            correlationService.evaluateAll();
+        if (verifyPlannedLinks) {
             verificationService.verifyForNmsSwitch(switchId, "SNMP_POLL");
         }
         return Map.of(

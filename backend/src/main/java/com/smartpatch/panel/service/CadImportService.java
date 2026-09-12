@@ -107,6 +107,19 @@ public class CadImportService {
         );
     }
 
+    public List<Map<String, Object>> recognitionRules(Long jobId) {
+        return jdbcTemplate.queryForList(
+            """
+            select rule.source_pattern as "sourcePattern", rule.service_type as "serviceType"
+            from cad_recognition_rules rule
+            join cad_import_jobs job on job.building_id = rule.building_id
+            where job.id = ? and rule.enabled = true
+            order by rule.id
+            """,
+            jobId
+        );
+    }
+
     public Map<String, Object> detail(Long id) {
         Map<String, Object> result = new LinkedHashMap<>(findJob(id));
         try { result.put("summary", objectMapper.readValue(jsonValue(result.get("summary")), Map.class)); }
@@ -470,11 +483,12 @@ public class CadImportService {
     public String markParsing(Long id) {
         String token = UUID.randomUUID().toString();
         int updated = jdbcTemplate.update(
-            "update cad_import_jobs set status = 'PARSING', parse_token = ?, progress = 15, error_message = null, updated_at = now() "
-                + "where id = ? and status in ('UPLOADED', 'FAILED')", token, id
+            "update cad_import_jobs set status = 'PARSING', parse_token = ?, progress = 15, error_message = null, "
+                + "review_version = review_version + 1, reviewed_by = null, reviewed_at = null, updated_at = now() "
+                + "where id = ? and status in ('UPLOADED', 'FAILED', 'NEEDS_REVIEW', 'READY_TO_PUBLISH')", token, id
         );
         if (updated == 0) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "只有已上传或解析失败的任务可以重新解析");
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "当前任务状态不能重新解析");
         }
         jdbcTemplate.update("delete from cad_import_layers where job_id = ?", id);
         jdbcTemplate.update("delete from cad_floor_candidates where job_id = ?", id);

@@ -35,7 +35,7 @@ jobs:
         run: |
           set -euo pipefail
           changed="$(git diff --name-only "$BASE_SHA" "$HEAD_SHA")"
-          if grep -Eq '^(backend/src|frontend/src|docker-compose\.yml|backend/Dockerfile|frontend/Dockerfile)' <<<"$changed"; then
+          if grep -Eq '^(backend/src|frontend/src|cad-converter/|docker-compose\.yml|backend/Dockerfile|frontend/Dockerfile)' <<<"$changed"; then
             if ! grep -Eq '^docs/changes/[^/]+\.md$' <<<"$changed"; then
               echo "Source or deployment files changed without a docs/changes record."
               exit 1
@@ -77,3 +77,14 @@ jobs:
         run: npm test
       - name: Build frontend
         run: npm run build
+
+  cad-converter:
+    name: CAD converter tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Run CAD converter tests
+        run: python -m unittest discover -s cad-converter -p 'test_*.py'

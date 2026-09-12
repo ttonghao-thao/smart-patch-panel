@@ -2,7 +2,7 @@
 
 > 本决定的 DTU 手工创建与 `CUSTOM/DISCOVERED` 生命周期结论已由 [ADR-010](ADR-010-mqtt-managed-device-assets.md) 替代；历史背景保留。
 
-- 状态：已接受
+- 状态：Superseded（部分）；DTU手工来源与生命周期由ADR-010替代
 - 日期：2026-07-31
 
 ## 背景

@@ -2,7 +2,7 @@
 
 - 日期：2026-09-09
 - Issue / Pull Request：未创建
-- 状态：已实施；仅提交到功能分支，未合入main或发布
+- 状态：已实施；`fcbc82d`已在main，2026-09-11复查确认源码与配置清理仍在；生产部署未验收。见[复查记录](2026-09-11-baseline-review-and-remediation.md)。
 
 ## 背景与问题
 

@@ -26,6 +26,14 @@ public class GenericCrudService {
 
     public Map<String, Object> page(String resourceKey, int current, int size, String keyword) {
         CrudResource resource = registry.require(resourceKey);
+        return page(resource, current, size, keyword);
+    }
+
+    public Map<String, Object> page(String apiGroup, String resourceKey, int current, int size, String keyword) {
+        return page(registry.require(resourceKey, apiGroup), current, size, keyword);
+    }
+
+    private Map<String, Object> page(CrudResource resource, int current, int size, String keyword) {
         int safeCurrent = Math.max(current, 1);
         int safeSize = Math.min(Math.max(size, 1), 200);
         int offset = (safeCurrent - 1) * safeSize;
@@ -43,14 +51,22 @@ public class GenericCrudService {
         List<Map<String, Object>> records = jdbcTemplate.queryForList(
             "select * from " + resource.tableName() + where + " order by id desc limit ? offset ?",
             params.toArray()
-        );
+        ).stream().map(record -> sanitize(resource, record)).toList();
         return Map.of("records", records, "total", total == null ? 0 : total, "current", safeCurrent, "size", safeSize);
     }
 
     public Map<String, Object> findById(String resourceKey, Long id) {
         CrudResource resource = registry.require(resourceKey);
+        return findById(resource, id);
+    }
+
+    public Map<String, Object> findById(String apiGroup, String resourceKey, Long id) {
+        return findById(registry.require(resourceKey, apiGroup), id);
+    }
+
+    private Map<String, Object> findById(CrudResource resource, Long id) {
         try {
-            return jdbcTemplate.queryForMap("select * from " + resource.tableName() + " where id = ?", id);
+            return sanitize(resource, jdbcTemplate.queryForMap("select * from " + resource.tableName() + " where id = ?", id));
         } catch (EmptyResultDataAccessException ex) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Resource not found");
         }
@@ -59,6 +75,16 @@ public class GenericCrudService {
     @Transactional
     public Map<String, Object> create(String resourceKey, Map<String, Object> payload) {
         CrudResource resource = registry.require(resourceKey);
+        return create(resource, payload);
+    }
+
+    @Transactional
+    public Map<String, Object> create(String apiGroup, String resourceKey, Map<String, Object> payload) {
+        return create(registry.require(resourceKey, apiGroup), payload);
+    }
+
+    private Map<String, Object> create(CrudResource resource, Map<String, Object> payload) {
+        assertMutable(resource);
         rejectLegacyMqttMutation(resource);
         rejectDeviceModelMutation(resource);
         Map<String, Object> values = filterWritable(resource, payload);
@@ -91,17 +117,27 @@ public class GenericCrudService {
         if (key == null) {
             throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "新增数据后未返回记录ID");
         }
-        return findById(resourceKey, key);
+        return findById(resource, key);
     }
 
     @Transactional
     public Map<String, Object> update(String resourceKey, Long id, Map<String, Object> payload) {
         CrudResource resource = registry.require(resourceKey);
+        return update(resource, id, payload);
+    }
+
+    @Transactional
+    public Map<String, Object> update(String apiGroup, String resourceKey, Long id, Map<String, Object> payload) {
+        return update(registry.require(resourceKey, apiGroup), id, payload);
+    }
+
+    private Map<String, Object> update(CrudResource resource, Long id, Map<String, Object> payload) {
+        assertMutable(resource);
         rejectLegacyMqttMutation(resource);
         rejectDeviceModelMutation(resource);
-        Map<String, Object> values = filterWritable(resource, payload);
+        Map<String, Object> values = filterWritable(resource, payload, true);
         if (values.isEmpty()) {
-            return findById(resourceKey, id);
+            return findById(resource, id);
         }
         normalizeMqttConfig(resource, values);
         assertMqttConfigRules(resource, id, values);
@@ -122,12 +158,22 @@ public class GenericCrudService {
         if (updated == 0) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Resource not found");
         }
-        return findById(resourceKey, id);
+        return findById(resource, id);
     }
 
     @Transactional
     public Map<String, Object> delete(String resourceKey, Long id) {
         CrudResource resource = registry.require(resourceKey);
+        return delete(resource, id);
+    }
+
+    @Transactional
+    public Map<String, Object> delete(String apiGroup, String resourceKey, Long id) {
+        return delete(registry.require(resourceKey, apiGroup), id);
+    }
+
+    private Map<String, Object> delete(CrudResource resource, Long id) {
+        assertMutable(resource);
         rejectLegacyMqttMutation(resource);
         rejectDeviceModelMutation(resource);
         assertDeletable(resource, id);
@@ -231,6 +277,15 @@ public class GenericCrudService {
         }
     }
 
+    private void assertMutable(CrudResource resource) {
+        if (!resource.mutable()) {
+            throw new ResponseStatusException(
+                HttpStatus.METHOD_NOT_ALLOWED,
+                "该资源由设备上报或专用业务流程维护，通用接口只允许查询"
+            );
+        }
+    }
+
     private void rejectDeviceModelMutation(CrudResource resource) {
         if ("device_models".equals(resource.tableName()) || "device_model_ports".equals(resource.tableName())) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请通过设备型号管理完成型号与端口配置");
@@ -275,13 +330,34 @@ public class GenericCrudService {
     }
 
     private Map<String, Object> filterWritable(CrudResource resource, Map<String, Object> payload) {
+        return filterWritable(resource, payload, false);
+    }
+
+    private Map<String, Object> filterWritable(CrudResource resource, Map<String, Object> payload, boolean updating) {
         Map<String, Object> values = new LinkedHashMap<>();
         for (String column : resource.writableColumns()) {
             if (payload.containsKey(column)) {
-                values.put(column, normalizeValue(column, payload.get(column)));
+                Object value = payload.get(column);
+                if (updating && resource.sensitiveColumns().contains(column)
+                    && (value == null || String.valueOf(value).isBlank() || "********".equals(value))) {
+                    continue;
+                }
+                values.put(column, normalizeValue(column, value));
             }
         }
         return values;
+    }
+
+    private Map<String, Object> sanitize(CrudResource resource, Map<String, Object> source) {
+        if (resource.sensitiveColumns().isEmpty()) {
+            return source;
+        }
+        Map<String, Object> sanitized = new LinkedHashMap<>(source);
+        for (String column : resource.sensitiveColumns()) {
+            Object value = sanitized.remove(column);
+            sanitized.put(column + "_configured", value != null && !String.valueOf(value).isBlank());
+        }
+        return sanitized;
     }
 
     private Object normalizeValue(String column, Object value) {

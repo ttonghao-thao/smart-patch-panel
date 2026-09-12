@@ -4,6 +4,7 @@ export const phase3ResourceConfigs: ResourceConfigMap = {
   workOrders: {
     title: '工单管理',
     apiPath: '/phase3/work-orders',
+    readOnly: true,
     columns: [
       { prop: 'id', label: 'ID', width: 80 },
       { prop: 'order_no', label: '工单号' },
@@ -28,6 +29,7 @@ export const phase3ResourceConfigs: ResourceConfigMap = {
   workOrderLogs: {
     title: '工单日志',
     apiPath: '/phase3/work-order-logs',
+    readOnly: true,
     columns: [
       { prop: 'id', label: 'ID', width: 80 },
       { prop: 'work_order_id', label: '工单 ID' },

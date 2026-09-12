@@ -176,7 +176,9 @@ describe('current system management requirements', () => {
     expect(systemConfigSource).toContain("`/system/mqtt-configs/${id}/test`");
     expect(systemConfigSource).toContain('@click="testConnection(row, reload)"');
     expect(systemConfigSource).not.toContain('<strong>MQTT 客户端配置</strong>');
-    expect(systemConfigSource).toContain('<strong>DTU批量配置广播</strong>');
+    expect(systemConfigSource).toContain('<strong>DTU运行参数配置</strong>');
+    expect(systemConfigSource).toContain('value="SELECTED">指定 DTU');
+    expect(systemConfigSource).toContain('v-model="broadcastForm.dtuIds" multiple');
     expect(systemConfigSource).not.toContain('<span>控制</span>');
     expect(systemConfigSource).not.toContain('7.15 DTU 批量配置广播（下行/上行）');
     expect(systemConfigSource).toContain('v-model="broadcastForm.customerId"');

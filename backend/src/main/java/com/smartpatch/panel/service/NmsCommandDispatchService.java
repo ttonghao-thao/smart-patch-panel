@@ -100,37 +100,6 @@ public class NmsCommandDispatchService {
         return dispatchDtuCommand(dtuId, "SET_PORT_LED", String.valueOf(port.get("panel_id")), params, operator);
     }
 
-    @Transactional
-    public Map<String, Object> syncRelationToDtu(Long relationId, String operator) {
-        Map<String, Object> relation = jdbcTemplate.queryForMap(
-            """
-            select r.id,
-                   r.expected_jumper_uid,
-                   pp.dtu_id,
-                   ppp.panel_id,
-                   ppp.port_no
-            from nms_port_relations r
-            join nms_patch_panel_ports ppp on ppp.id = r.patch_panel_port_id
-            join nms_patch_panels pp on pp.id = coalesce(r.patch_panel_id, ppp.patch_panel_id)
-            where r.id = ?
-            """,
-            relationId
-        );
-        Long dtuId = number(relation.get("dtu_id"));
-        if (dtuId == null) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Relation patch panel is not bound to a DTU");
-        }
-        ObjectNode params = objectMapper.createObjectNode();
-        params.put("port_id", ((Number) relation.get("port_no")).intValue());
-        Object expected = relation.get("expected_jumper_uid");
-        if (expected == null || String.valueOf(expected).isBlank()) {
-            params.putNull("jumper_uid");
-        } else {
-            params.put("jumper_uid", String.valueOf(expected));
-        }
-        return dispatchDtuCommand(dtuId, "SYNC_PORT_MAPPING", String.valueOf(relation.get("panel_id")), params, operator);
-    }
-
     private Long insertCommand(String commandNo, String commandType, String targetType, Long targetId, ObjectNode payload, String operator) {
         try {
             jdbcTemplate.update(

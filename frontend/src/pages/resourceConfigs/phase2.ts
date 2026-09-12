@@ -5,6 +5,7 @@ export const phase2ResourceConfigs: ResourceConfigMap = {
   dtus: {
       title: 'DTU 控制器',
       apiPath: '/phase2/dtus',
+      readOnly: true,
       columns: [
         { prop: 'id', label: 'ID', width: 80 },
         { prop: 'code', label: '编码' },
@@ -79,11 +80,14 @@ export const phase2ResourceConfigs: ResourceConfigMap = {
         { prop: 'rack_id', label: '机柜 ID', type: 'number' },
         { prop: 'device_id', label: '配线架设备 ID', type: 'number' },
         { prop: 'patch_panel_name', label: '智能配线架名称' }
-      ]
+      ],
+      writeRoles: ['SUPER_ADMIN', 'ADMIN']
     },
   commands: {
       title: '指令管理',
       apiPath: '/phase2/commands',
+      readOnly: true,
+      description: '只读展示控制接口产生的真实指令记录；下发请使用受控业务入口',
       columns: [
         { prop: 'id', label: 'ID', width: 80 },
         { prop: 'command_no', label: '指令编号' },
@@ -117,6 +121,7 @@ export const phase2ResourceConfigs: ResourceConfigMap = {
       title: '指令日志',
       apiPath: '/phase2/command-logs',
       description: '记录指令状态变化和执行结果',
+      readOnly: true,
       columns: [
         { prop: 'id', label: 'ID', width: 80 },
         { prop: 'command_id', label: '指令 ID' },
@@ -132,6 +137,7 @@ export const phase2ResourceConfigs: ResourceConfigMap = {
   alerts: {
       title: '告警中心',
       apiPath: '/phase2/alerts',
+      readOnly: true,
       columns: [
         { prop: 'id', label: 'ID', width: 80 },
         { prop: 'alert_no', label: '告警编号' },
@@ -164,11 +170,12 @@ export const phase2ResourceConfigs: ResourceConfigMap = {
         { prop: 'name', label: '品牌名称', required: true },
         { prop: 'remark', label: '备注', type: 'textarea' }
       ],
-      writeRoles: ['ADMIN', 'OPERATOR']
+      writeRoles: ['SUPER_ADMIN', 'ADMIN']
     },
   deviceModels: {
       title: '设备型号管理',
       apiPath: '/phase2/device-models',
+      readOnly: true,
       columns: [
         { prop: 'id', label: 'ID', width: 80 },
         { prop: 'brand_id', label: '品牌 ID' },
@@ -203,6 +210,7 @@ export const phase2ResourceConfigs: ResourceConfigMap = {
   deviceModelPorts: {
       title: '模板端口坐标',
       apiPath: '/phase2/device-model-ports',
+      readOnly: true,
       description: '维护设备型号前面板端口坐标',
       columns: [
         { prop: 'id', label: 'ID', width: 80 },
@@ -246,16 +254,18 @@ export const phase2ResourceConfigs: ResourceConfigMap = {
         { prop: 'smtp_host', label: 'SMTP 主机' },
         { prop: 'smtp_port', label: '端口', type: 'number', min: 1 },
         { prop: 'smtp_username', label: '账号' },
-        { prop: 'smtp_password', label: '密码', type: 'password' },
+        { prop: 'smtp_password', label: '密码', type: 'password', editMaskFrom: 'smtp_password_configured', placeholder: '已配置时显示 ********；留空保留原密码' },
         { prop: 'from_address', label: '发件人' },
         { prop: 'enabled', label: '启用', type: 'switch' },
         { prop: 'remark', label: '备注', type: 'textarea' }
       ],
-      defaults: { config_key: 'default-mail', smtp_port: 25, enabled: false }
+      defaults: { config_key: 'default-mail', smtp_port: 25, enabled: false },
+      writeRoles: ['SUPER_ADMIN', 'ADMIN']
     },
   notificationEvents: {
       title: '通知事件',
       apiPath: '/phase2/notification-events',
+      readOnly: true,
       columns: [
         { prop: 'id', label: 'ID', width: 80 },
         { prop: 'event_type', label: '事件' },
@@ -288,6 +298,7 @@ export const phase2ResourceConfigs: ResourceConfigMap = {
         { prop: 'title', label: '标题', required: true },
         { prop: 'content', label: '内容', type: 'textarea' },
         { prop: 'sort_order', label: '排序', type: 'number' }
-      ]
+      ],
+      writeRoles: ['SUPER_ADMIN', 'ADMIN']
     }
 };

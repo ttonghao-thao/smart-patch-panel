@@ -47,7 +47,7 @@ foreach ($trackedFile in $trackedFiles) {
     }
 }
 
-$migrationDirectory = Join-Path $repoRoot 'backend/src/main/resources/db/migration'
+$migrationDirectory = Join-Path $repoRoot 'backend/src/main/resources/db/final-schema'
 $migrationVersions = @{}
 Get-ChildItem -LiteralPath $migrationDirectory -File -Filter 'V*__*.sql' | ForEach-Object {
     if ($_.Name -notmatch '^V(?<version>[0-9][0-9_.]*)__.+\.sql$') {
