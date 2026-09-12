@@ -10,7 +10,7 @@ class VctCliSshMigrationTest {
     @Test
     void migrationAddsEncryptedCliConfigAndSerializedPerSwitchJobs() throws Exception {
         String sql;
-        try (var input = getClass().getResourceAsStream("/db/final-schema/V10__vct_cli_ssh_execution.sql")) {
+        try (var input = getClass().getResourceAsStream("/db/final-schema/V1__final_schema.sql")) {
             assertThat(input).isNotNull();
             sql = new String(input.readAllBytes(), StandardCharsets.UTF_8).toLowerCase();
         }

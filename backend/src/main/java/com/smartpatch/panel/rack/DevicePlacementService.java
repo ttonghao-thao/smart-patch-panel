@@ -131,8 +131,8 @@ public class DevicePlacementService {
             throw badRequest("交换机必须选择 SNMP 版本");
         }
         String version = device.getSnmpVersion().trim().toLowerCase(java.util.Locale.ROOT);
-        if (!Set.of("v1", "v2c", "v3").contains(version)) {
-            throw badRequest("SNMP 版本只能是 v1、v2c 或 v3");
+        if (!Set.of("v1", "v2c").contains(version)) {
+            throw badRequest("当前采集器仅支持 SNMP v1 或 v2c，请修改后保存");
         }
         if (!StringUtils.hasText(device.getSnmpCommunity())) {
             throw badRequest("交换机必须填写 SNMP 团体字");

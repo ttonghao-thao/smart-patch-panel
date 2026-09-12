@@ -2,6 +2,8 @@ package com.smartpatch.panel.service;
 
 import com.smartpatch.panel.rack.PortTopologyService;
 import java.io.IOException;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
@@ -9,7 +11,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.DataFormatter;
@@ -19,8 +20,10 @@ import org.apache.poi.ss.usermodel.Workbook;
 import org.apache.poi.ss.usermodel.WorkbookFactory;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
@@ -52,30 +55,51 @@ public class TemplateExcelImportService {
     private final JdbcTemplate jdbcTemplate;
     private final TransactionTemplate rowTransactionTemplate;
     private final PortTopologyService topologyService;
-    private final Map<String, ImportPreview> previews = new ConcurrentHashMap<>();
+    private final Duration previewTtl;
+    private final int previewMaxEntries;
+    private final int previewMaxRows;
+    private final Object previewLock = new Object();
+    private final Map<String, ImportPreview> previews = new LinkedHashMap<>();
 
     @Autowired
     public TemplateExcelImportService(
         JdbcTemplate jdbcTemplate,
         PlatformTransactionManager transactionManager,
-        PortTopologyService topologyService
+        PortTopologyService topologyService,
+        @Value("${app.import.preview-ttl:30m}") Duration previewTtl,
+        @Value("${app.import.preview-max-entries:100}") int previewMaxEntries,
+        @Value("${app.import.preview-max-rows:50000}") int previewMaxRows
     ) {
         this.jdbcTemplate = jdbcTemplate;
         this.topologyService = topologyService;
+        this.previewTtl = requirePositive(previewTtl, "导入预览有效期");
+        this.previewMaxEntries = requirePositive(previewMaxEntries, "导入预览数量上限");
+        this.previewMaxRows = requirePositive(previewMaxRows, "导入预览行数上限");
         this.rowTransactionTemplate = new TransactionTemplate(transactionManager);
         this.rowTransactionTemplate.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
     }
 
     TemplateExcelImportService(JdbcTemplate jdbcTemplate) {
-        this.jdbcTemplate = jdbcTemplate;
-        this.rowTransactionTemplate = null;
-        this.topologyService = null;
+        this(jdbcTemplate, null);
     }
 
     TemplateExcelImportService(JdbcTemplate jdbcTemplate, PortTopologyService topologyService) {
+        this(jdbcTemplate, topologyService, Duration.ofMinutes(30), 100, 50_000);
+    }
+
+    TemplateExcelImportService(
+        JdbcTemplate jdbcTemplate,
+        PortTopologyService topologyService,
+        Duration previewTtl,
+        int previewMaxEntries,
+        int previewMaxRows
+    ) {
         this.jdbcTemplate = jdbcTemplate;
         this.rowTransactionTemplate = null;
         this.topologyService = topologyService;
+        this.previewTtl = previewTtl;
+        this.previewMaxEntries = previewMaxEntries;
+        this.previewMaxRows = previewMaxRows;
     }
 
     public Map<String, Object> validateStaticLinks(MultipartFile file) throws IOException {
@@ -270,7 +294,7 @@ public class TemplateExcelImportService {
     }
 
     public Map<String, Object> commitStaticLinks(Map<String, Object> payload) {
-        ImportPreview preview = requirePreview(payload, "static-links");
+        ImportPreview preview = claimPreview(payload, "static-links");
         boolean onlyValid = Boolean.parseBoolean(String.valueOf(payload.getOrDefault("onlyValid", "true")));
         int imported = 0;
         int failed = 0;
@@ -291,12 +315,11 @@ public class TemplateExcelImportService {
                 failures.add(row.withError(ex.getMessage()).toMap());
             }
         }
-        previews.remove(preview.importId());
         return commitResponse(preview.rows().size(), imported, failed, failures);
     }
 
     public Map<String, Object> commitInfoPoints(Map<String, Object> payload) {
-        ImportPreview preview = requirePreview(payload, "info-points");
+        ImportPreview preview = claimPreview(payload, "info-points");
         boolean onlyValid = Boolean.parseBoolean(String.valueOf(payload.getOrDefault("onlyValid", "true")));
         String duplicateStrategy = normalizeDuplicateStrategy(payload.get("duplicateStrategy"));
         int imported = 0;
@@ -318,7 +341,6 @@ public class TemplateExcelImportService {
                 failures.add(row.withError(ex.getMessage()).toMap());
             }
         }
-        previews.remove(preview.importId());
         return commitResponse(preview.rows().size(), imported, failed, failures);
     }
 
@@ -821,18 +843,58 @@ public class TemplateExcelImportService {
 
     private Map<String, Object> storePreview(String module, List<ImportRow> rows) {
         String importId = UUID.randomUUID().toString();
-        ImportPreview preview = new ImportPreview(importId, module, rows);
-        previews.put(importId, preview);
+        Instant createdAt = Instant.now();
+        ImportPreview preview = new ImportPreview(importId, module, List.copyOf(rows), createdAt, createdAt.plus(previewTtl));
+        synchronized (previewLock) {
+            removeExpiredPreviews(createdAt);
+            int retainedRows = previews.values().stream().mapToInt(item -> item.rows().size()).sum();
+            if (previews.size() >= previewMaxEntries || retainedRows + rows.size() > previewMaxRows) {
+                throw new ResponseStatusException(
+                    HttpStatus.TOO_MANY_REQUESTS,
+                    "导入预览容量已满，请提交已有预览、等待其过期，或由管理员调整预览容量"
+                );
+            }
+            previews.put(importId, preview);
+        }
         return preview.toMap();
     }
 
-    private ImportPreview requirePreview(Map<String, Object> payload, String module) {
+    private ImportPreview claimPreview(Map<String, Object> payload, String module) {
         String importId = String.valueOf(payload.getOrDefault("importId", ""));
-        ImportPreview preview = previews.get(importId);
-        if (preview == null || !module.equals(preview.module())) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "导入预校验结果不存在、已过期或Backend已重启，请重新上传校验；已提交数据不会撤销");
+        synchronized (previewLock) {
+            removeExpiredPreviews(Instant.now());
+            ImportPreview preview = previews.get(importId);
+            if (preview == null || !module.equals(preview.module())) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "导入预校验结果不存在、已过期、正在提交或Backend已重启，请重新上传校验；已提交数据不会撤销");
+            }
+            previews.remove(importId);
+            return preview;
         }
-        return preview;
+    }
+
+    @Scheduled(fixedDelayString = "${app.import.preview-cleanup-delay-ms:60000}")
+    public void cleanupExpiredPreviews() {
+        synchronized (previewLock) {
+            removeExpiredPreviews(Instant.now());
+        }
+    }
+
+    private void removeExpiredPreviews(Instant now) {
+        previews.values().removeIf(preview -> !preview.expiresAt().isAfter(now));
+    }
+
+    private static int requirePositive(int value, String label) {
+        if (value <= 0) {
+            throw new IllegalArgumentException(label + "必须大于0");
+        }
+        return value;
+    }
+
+    private static Duration requirePositive(Duration value, String label) {
+        if (value == null || value.isZero() || value.isNegative()) {
+            throw new IllegalArgumentException(label + "必须大于0");
+        }
+        return value;
     }
 
     private Map<String, Object> commitResponse(int total, int imported, int failed, List<Map<String, Object>> failures) {
@@ -967,7 +1029,13 @@ public class TemplateExcelImportService {
     private record InfoPointRef(Long infoPointId) {
     }
 
-    private record ImportPreview(String importId, String module, List<ImportRow> rows) {
+    private record ImportPreview(
+        String importId,
+        String module,
+        List<ImportRow> rows,
+        Instant createdAt,
+        Instant expiresAt
+    ) {
         Map<String, Object> toMap() {
             int valid = (int) rows.stream().filter(ImportRow::valid).count();
             Map<String, Object> result = new LinkedHashMap<>();
@@ -975,6 +1043,8 @@ public class TemplateExcelImportService {
             result.put("total", rows.size());
             result.put("validCount", valid);
             result.put("invalidCount", rows.size() - valid);
+            result.put("createdAt", createdAt.toString());
+            result.put("expiresAt", expiresAt.toString());
             result.put("rows", rows.stream().map(ImportRow::toMap).toList());
             return result;
         }

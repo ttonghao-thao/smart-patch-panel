@@ -2,11 +2,11 @@
 
 ## Current Decisions Summary
 
-本文件只记录仍影响系统的决定与替代关系；字段/状态在[DOMAIN_MODEL](DOMAIN_MODEL.md)，契约在[INTERFACES](INTERFACES.md)，未解决问题在[TASK_BOARD](TASK_BOARD.md)。基于用户已确认的[CURRENT_STATE](CURRENT_STATE.md)重建，不对既有代码缺口作“视同符合”处理。
+本文件只记录仍影响系统的决定与替代关系；字段/状态在[DOMAIN_MODEL](DOMAIN_MODEL.md)，契约在[INTERFACES](INTERFACES.md)，未解决问题在[TASK_BOARD](TASK_BOARD.md)。基于用户已确认的[CURRENT_STATE](archive/baseline-2026-09-12/reports/CURRENT_STATE.md)重建，不对既有代码缺口作“视同符合”处理。
 
 | 决定 | 当前有效范围/原因 | 依据 |
 |---|---|---|
-| 基线知识入口 | AGENTS只引导按任务读取3～5份核心文档；源码/Schema/迁移/接口/配置优先于描述，冲突保留证据、不自行猜测。核心文件各自唯一职责，历史默认不读 | 本次四阶段重建授权；替代ADR-002的入口/最高事实源规定 |
+| 基线知识入口 | 首次读PROJECT_CORE，每项任务读精简TASK_BOARD，再按需读1～2份核心文档相关章节；不递归展开引用或重读未变化内容。事实优先级及唯一职责不变，历史默认不读 | 四阶段重建及2026-09-12文档减载要求；替代ADR-002的入口/最高事实源规定 |
 | 串行/并行协作 | Git承接跨终端交付；并行修改使用隔离分支，切换终端前提交推送、接手--ff-only；不丢弃未提交用户工作 | [ADR-001](decisions/ADR-001-github-multi-terminal-workflow.md) |
 | 可靠MQTT入站 | 原报文先独立落库再业务处理，精确身份、等待REGISTER后重放；保留失败证据 | [ADR-004](decisions/ADR-004-mqtt-inbound-reliability-and-identity.md) |
 | 单活动连接 | Gateway持续装配，最多一个活动Broker配置；配置重载与重试仍属于后端 | [ADR-005](decisions/ADR-005-single-active-mqtt-runtime.md) |
@@ -14,7 +14,7 @@
 | 时间口径 | 容器/JVM使用配置时区；协议仍Unix毫秒，不手工加八小时 | [ADR-007](decisions/ADR-007-compose-runtime-timezone.md) |
 | 型号/实例边界 | 型号与现场资产分离，确认端口原子保存并稳定绑定；具体身份与型号限制只见DOMAIN_MODEL | [ADR-008](decisions/ADR-008-device-model-rack-instance-boundary.md)、[ADR-017](decisions/ADR-017-device-model-port-atomic-configuration.md)、[ADR-026](decisions/ADR-026-device-panel-sample-height-and-operator-boundary.md) |
 | MQTT资产来源 | DTU/配线架由上报建档；资产资料与协议身份分离。通用事实写入及HTTP heartbeat旁路已按ADR-030关闭 | [ADR-010](decisions/ADR-010-mqtt-managed-device-assets.md)、[ADR-012](decisions/ADR-012-dtu-panel-model-policy-and-device-views.md) |
-| 新环境Schema | 运行只扫描final-schema；已发布基线不改，结构变化追加版本。没有本轮已验证旧库升级承诺 | [ADR-011](decisions/ADR-011-final-schema-baseline.md) |
+| 新环境Schema | 项目重新开局，运行目录只有合并后的V1；仅支持空库，不提供旧库升级。V1本次发布后结构变化从V2追加 | [ADR-011](decisions/ADR-011-final-schema-baseline.md)、[ADR-033](decisions/ADR-033-reset-to-single-final-schema.md) |
 | 规划与核验证据 | 手工与静态来源分开，RFID+SNMP只核验规划端点条件，不构造精确实际跳线。详细规则只见DOMAIN_MODEL | [ADR-014](decisions/ADR-014-manual-planning-static-actual-boundary.md)、[ADR-016](decisions/ADR-016-rfid-snmp-planned-link-verification.md) |
 | 只读观测与受控动作 | 实例端口概览与型号编辑分开；LED和映射操作是受控硬件动作。生产映射与协议联调保留各自入口 | [ADR-015](decisions/ADR-015-port-instance-overview-and-controlled-led.md)、[ADR-021](decisions/ADR-021-formal-mapping-sync-entry.md) |
 | 产品范围收缩 | 维持当前SPP运维与服务中心；退出旧GIS/巡检/分析/集成/批量运维页面，保留正式业务导出 | [ADR-019](decisions/ADR-019-p2-scope-cleanup-and-real-snmp-mac-scan.md)、[ADR-020](decisions/ADR-020-remove-health-and-consolidate-ops-loop.md)、[ADR-022](decisions/ADR-022-remove-legacy-batch-operations.md)、[ADR-024](decisions/ADR-024-service-command-query-and-test-command-boundary.md) |
@@ -42,7 +42,10 @@
 | ADR-014精确静态/实际端口对比 | Superseded（部分） | [ADR-016](decisions/ADR-016-rfid-snmp-planned-link-verification.md)；MANUAL/STATIC业务边界保留 |
 | ADR-015规划/实际与旧四态聚合 | Superseded（部分） | [ADR-016](decisions/ADR-016-rfid-snmp-planned-link-verification.md)；端口只读与受控LED保留 |
 | ADR-018“聚合但保留全部历史模块” | Superseded（部分） | [ADR-019](decisions/ADR-019-p2-scope-cleanup-and-real-snmp-mac-scan.md)、[ADR-020](decisions/ADR-020-remove-health-and-consolidate-ops-loop.md)、[ADR-022](decisions/ADR-022-remove-legacy-batch-operations.md)、[ADR-024](decisions/ADR-024-service-command-query-and-test-command-boundary.md)；业务主入口+页内导航保留 |
+| ADR-011当前V1不含演进语句、运行V1后追加V2～V17 | Superseded（部分） | [ADR-033](decisions/ADR-033-reset-to-single-final-schema.md)将原V1～V17折叠为单一V1；空库基线和历史链隔离仍有效 |
 
 D01～D07由ADR-031确认，D08～D10由ADR-032确认。十项业务裁决均已完成，不再作为BLOCKED事项。
+
+P01 Windows原生生产部署按2026-09-12用户要求暂缓；不因此删除Windows本地开发说明或改变Linux Compose交付。
 
 历史原始摘要及引用位置保留在[归档索引](archive/README.md)；只有当前说明不足以解释决定时才查旧材料。

@@ -1,0 +1,311 @@
+{
+  "createdAt": "2026-09-12",
+  "sourceCommit": "2d1282290ea76c97ffe46810f81fd944d0f5b6e1",
+  "purpose": "Remove historical reports, designs, completed plans, and feature snapshots from active documentation while preserving evidence.",
+  "linkPolicy": "Relative Markdown links were relocated for archive readability; Git history remains the byte-exact source.",
+  "entries": [
+    {
+      "originalPath": "docs/2026-06-09-full-requirements-gap-analysis.md",
+      "archivePath": "docs/archive/reference/2026-06-09-full-requirements-gap-analysis.md",
+      "originalSha256": "d67d838b91c9b107de303b7a3c068d6e86224a4516732cc16c4c7b0a34e6f77b",
+      "archiveSha256": "d67d838b91c9b107de303b7a3c068d6e86224a4516732cc16c4c7b0a34e6f77b"
+    },
+    {
+      "originalPath": "docs/2026-06-23-backend-api-list.md",
+      "archivePath": "docs/archive/reference/2026-06-23-backend-api-list.md",
+      "originalSha256": "4cd9c8bd00e44ea60a15ef63f07c195757e67a7ad4020b0a6e1b6651b73f000c",
+      "archiveSha256": "2ac74557b1cda5d44a3485377a64ffbd9b945a7e7ba2366ab3db70a6029ef22a"
+    },
+    {
+      "originalPath": "docs/2026-06-23-linkpanel-web-frontend-precheck.md",
+      "archivePath": "docs/archive/reference/2026-06-23-linkpanel-web-frontend-precheck.md",
+      "originalSha256": "ee05ad067205dd242da3e77f9c4b6044719501ebdee62bd4702c7de394b1b37e",
+      "archiveSha256": "ee05ad067205dd242da3e77f9c4b6044719501ebdee62bd4702c7de394b1b37e"
+    },
+    {
+      "originalPath": "docs/2026-06-23-mqtt-and-web-api-final-check.md",
+      "archivePath": "docs/archive/reference/2026-06-23-mqtt-and-web-api-final-check.md",
+      "originalSha256": "4d873d59fec68bfa535f44d66849397065342e7dbcecfdc19482e541bf0a52a3",
+      "archiveSha256": "b5c80e00daa505f58743fe3a03ff11b86c8b0b3d2f0510261788e5b915452b0b"
+    },
+    {
+      "originalPath": "docs/2026-06-23-nms-dtu-switch-gap-and-completion.md",
+      "archivePath": "docs/archive/reference/2026-06-23-nms-dtu-switch-gap-and-completion.md",
+      "originalSha256": "ba3a2258c190b240583bd3cdd607acd3f4059734ee53b719bd5db7879b592254",
+      "archiveSha256": "ba3a2258c190b240583bd3cdd607acd3f4059734ee53b719bd5db7879b592254"
+    },
+    {
+      "originalPath": "docs/BASELINE_REVIEW_AND_REMEDIATION.md",
+      "archivePath": "docs/archive/baseline-2026-09-12/reports/BASELINE_REVIEW_AND_REMEDIATION.md",
+      "originalSha256": "b6e1c7e9a1083fd1a45a82264893c4deae9345fc7b0dee0cb13eb0ba10ea8887",
+      "archiveSha256": "ff76a2b367c04be79688de948cbfa0bb22fb77e58d0658b2584e76c4d52517c2"
+    },
+    {
+      "originalPath": "docs/CODE_DOCUMENTATION_CONSISTENCY.md",
+      "archivePath": "docs/archive/baseline-2026-09-12/reports/CODE_DOCUMENTATION_CONSISTENCY.md",
+      "originalSha256": "6c2eb6e55e353df4ed8380caf8177de59c6e893ce5cf0bbb6c5e5f344435e2b2",
+      "archiveSha256": "9fbfe0842132854f98d88c08ad53a10ffa93d56876cd7e3533c8dc59567de6b4"
+    },
+    {
+      "originalPath": "docs/CURRENT_STATE.md",
+      "archivePath": "docs/archive/baseline-2026-09-12/reports/CURRENT_STATE.md",
+      "originalSha256": "6f13c0275dc7ba1d87b68b8177c8dcaef2fbbc45e6de3a90835a6700f80ef88d",
+      "archiveSha256": "73fa5e201b4dc42767f826c26280166e1d74fcdbcd34395865c8f6dc62db9577"
+    },
+    {
+      "originalPath": "docs/SYSTEM_INVENTORY.md",
+      "archivePath": "docs/archive/baseline-2026-09-12/reports/SYSTEM_INVENTORY.md",
+      "originalSha256": "337b940e5bee276901491cac839d3912ba4e7de7887c6522a7507a46c1c65549",
+      "archiveSha256": "54a99f08e9b9a14e261e1dee54931509f6fff715c0c3c047fd74ffbb3b625c89"
+    },
+    {
+      "originalPath": "docs/features/alert-operations.md",
+      "archivePath": "docs/archive/features/alert-operations.md",
+      "originalSha256": "2755d01e62e50f981d3d7af95673d28ba9d423b6f209fa4c749674c69fff4e4e",
+      "archiveSha256": "2755d01e62e50f981d3d7af95673d28ba9d423b6f209fa4c749674c69fff4e4e"
+    },
+    {
+      "originalPath": "docs/features/building-management.md",
+      "archivePath": "docs/archive/features/building-management.md",
+      "originalSha256": "a9c401069324ef4b4ddff8fbd267a53392e5b70c9a3747606d715d2f642f8367",
+      "archiveSha256": "3614f46f8f01aace8d83eb1e73d217ec3d699d294f227c70f0224d9fe1b6c6e8"
+    },
+    {
+      "originalPath": "docs/features/cad-building-import.md",
+      "archivePath": "docs/archive/features/cad-building-import.md",
+      "originalSha256": "0d1860af8f61011e603ef799d8d51e97a9f4ac980577714b200d18613e595a42",
+      "archiveSha256": "13c159d418aa66c21698ec7ecc1e8883c591b912ade1978b76b0206847518ca5"
+    },
+    {
+      "originalPath": "docs/features/deployment-runtime.md",
+      "archivePath": "docs/archive/features/deployment-runtime.md",
+      "originalSha256": "1d6b0bbb1318932cd9a86e6223d04ed6bf53c161a4af80a2d84e16907fa1a343",
+      "archiveSha256": "a676caa0c414bbc9c74309a86957b27160fa7d650b747892179f87b9e654bc61"
+    },
+    {
+      "originalPath": "docs/features/device-management.md",
+      "archivePath": "docs/archive/features/device-management.md",
+      "originalSha256": "62b7f20853a5169d86b5b94f2e0e7183bc85bada277ba197a3fd7f278329a0c5",
+      "archiveSha256": "aa0d98747a6fdcaf12aebb1b668c1bd55dfc19ce9452ec0317cd1048abfe2afb"
+    },
+    {
+      "originalPath": "docs/features/dtu-monitoring-and-ota.md",
+      "archivePath": "docs/archive/features/dtu-monitoring-and-ota.md",
+      "originalSha256": "222fedf50ac21cc9bc95bc396cbe9915de5c47787a52d40a97cefd61a26ff680",
+      "archiveSha256": "7ed4105e0d317aae5e8d02e793681cc398d15ae24ee44fb8f0c64fa764670898"
+    },
+    {
+      "originalPath": "docs/features/information-point-management.md",
+      "archivePath": "docs/archive/features/information-point-management.md",
+      "originalSha256": "77aa471b2e2e68a7e191fe863fa076d5f717a932b91b879cc7273248cbe8db82",
+      "archiveSha256": "99041a5ea99619d9f7566a5c37c3c825ae0c21638265a5e3da1192c5a322bbba"
+    },
+    {
+      "originalPath": "docs/features/operations-workbench.md",
+      "archivePath": "docs/archive/features/operations-workbench.md",
+      "originalSha256": "e3e9e069f4c62fef1b2ff199331ba45674f5de494dd3df5448ba7703bc9470b1",
+      "archiveSha256": "e3e9e069f4c62fef1b2ff199331ba45674f5de494dd3df5448ba7703bc9470b1"
+    },
+    {
+      "originalPath": "docs/features/port-management.md",
+      "archivePath": "docs/archive/features/port-management.md",
+      "originalSha256": "3bf2e960f0ee94c4c03e691b802f57da44c6344cbd1b6081d7d4960a9e17b6a2",
+      "archiveSha256": "b3fd866ade33a3f4f755b425ab1065d7fe7699b6f0472c60de8f677678ea87ba"
+    },
+    {
+      "originalPath": "docs/features/rack-management.md",
+      "archivePath": "docs/archive/features/rack-management.md",
+      "originalSha256": "a82c926f739babddad1198ff7c89ad769c885f3429b886693d0145bc65f6eea4",
+      "archiveSha256": "45295fd8d97bab7e7413a4cf9668173de6ee848919da47eb8c6d177209ecec8f"
+    },
+    {
+      "originalPath": "docs/features/secondary-menu-page-layout.md",
+      "archivePath": "docs/archive/features/secondary-menu-page-layout.md",
+      "originalSha256": "44213ed09fc6c18886422fa73a9c2825a36478550fed372f4adefaad1e35a61e",
+      "archiveSha256": "ecb1afe0afae07daaaae88d34d82f3dee98b4e62cf1c464c908d945b5d6d2ae9"
+    },
+    {
+      "originalPath": "docs/features/service-center.md",
+      "archivePath": "docs/archive/features/service-center.md",
+      "originalSha256": "580490d14a7b2f9fcb7ebe2178733e7181f286610c3b060cefabaa0c9c9d221d",
+      "archiveSha256": "33c8e504a667b471e5aee06340706e856193e2a0e99aa54f7e30526e96211b00"
+    },
+    {
+      "originalPath": "docs/features/spp-operations.md",
+      "archivePath": "docs/archive/features/spp-operations.md",
+      "originalSha256": "fe3844647a54473075eba19f1bc5f2ac9ed864d6c35d902436d258a163b11067",
+      "archiveSha256": "95f197a94e5e7874378a550dfed3de2fd22a2dd44cdcbfe1480a254a95ef1dbe"
+    },
+    {
+      "originalPath": "docs/features/system-management.md",
+      "archivePath": "docs/archive/features/system-management.md",
+      "originalSha256": "d1d77eea2ff1db150d72483127dc00c5000ac2d50fb0329b975f78667cd132f1",
+      "archiveSha256": "c8e22949f4e696a73dbfa7a76f5d5a775c01e00b099094a6c01050afe3db7580"
+    },
+    {
+      "originalPath": "docs/plans/2026-09-10-cad-review-assistance.md",
+      "archivePath": "docs/archive/plans/2026-09-10-cad-review-assistance.md",
+      "originalSha256": "4b4019e7b736243da507c3e3f5916eb9025259724aa7473823b56a4f5c237c0d",
+      "archiveSha256": "4b4019e7b736243da507c3e3f5916eb9025259724aa7473823b56a4f5c237c0d"
+    },
+    {
+      "originalPath": "docs/plans/2026-09-12-backlog-and-document-cleanup.md",
+      "archivePath": "docs/archive/plans/2026-09-12-backlog-and-document-cleanup.md",
+      "originalSha256": null,
+      "archiveSha256": "c5fcf3e8641eda171e114f3abc1d4cc650a5de60434c5193468805450bb57c83"
+    },
+    {
+      "originalPath": "docs/superpowers/mockups/2026-05-29-ui-ux-options.html",
+      "archivePath": "docs/archive/designs/superpowers/mockups/2026-05-29-ui-ux-options.html",
+      "originalSha256": "b0cfaa414a0f60099d5cae8e52742f80054095f7a69c3f8ac4b82a83a7924c1b",
+      "archiveSha256": "b0cfaa414a0f60099d5cae8e52742f80054095f7a69c3f8ac4b82a83a7924c1b"
+    },
+    {
+      "originalPath": "docs/superpowers/plans/2026-05-24-smart-patch-panel.md",
+      "archivePath": "docs/archive/designs/superpowers/plans/2026-05-24-smart-patch-panel.md",
+      "originalSha256": "db8799d7d0abf4134cafc7dabb93b94839f64f9e1dfefa6b5a496cfc053cd0b3",
+      "archiveSha256": "db8799d7d0abf4134cafc7dabb93b94839f64f9e1dfefa6b5a496cfc053cd0b3"
+    },
+    {
+      "originalPath": "docs/superpowers/plans/2026-05-29-phase2-enhancement.md",
+      "archivePath": "docs/archive/designs/superpowers/plans/2026-05-29-phase2-enhancement.md",
+      "originalSha256": "87265eda7f6eeee08e73e3ed22bf66f262d81fd3ea20d722c9a065ab94f900c6",
+      "archiveSha256": "87265eda7f6eeee08e73e3ed22bf66f262d81fd3ea20d722c9a065ab94f900c6"
+    },
+    {
+      "originalPath": "docs/superpowers/plans/2026-05-29-phase3-enhancement.md",
+      "archivePath": "docs/archive/designs/superpowers/plans/2026-05-29-phase3-enhancement.md",
+      "originalSha256": "a65aed9ca7dbcf5bb157978fdae4c277405abf9ef707df23d3f9b3003d8d70e3",
+      "archiveSha256": "a65aed9ca7dbcf5bb157978fdae4c277405abf9ef707df23d3f9b3003d8d70e3"
+    },
+    {
+      "originalPath": "docs/superpowers/plans/2026-05-29-ui-ux-operations-workbench.md",
+      "archivePath": "docs/archive/designs/superpowers/plans/2026-05-29-ui-ux-operations-workbench.md",
+      "originalSha256": "0af77daf7f7004e69d1daa996fa4a5367e6de3695b2d73a9ded4b8ddc50742db",
+      "archiveSha256": "0af77daf7f7004e69d1daa996fa4a5367e6de3695b2d73a9ded4b8ddc50742db"
+    },
+    {
+      "originalPath": "docs/superpowers/plans/2026-05-29-whole-system-optimization.md",
+      "archivePath": "docs/archive/designs/superpowers/plans/2026-05-29-whole-system-optimization.md",
+      "originalSha256": "99a258a8a5a2135301c602077f1a41ba132b84fcdefc41b732316d57e8492466",
+      "archiveSha256": "99a258a8a5a2135301c602077f1a41ba132b84fcdefc41b732316d57e8492466"
+    },
+    {
+      "originalPath": "docs/superpowers/plans/2026-05-31-cad-dxf-phase-d-e.md",
+      "archivePath": "docs/archive/designs/superpowers/plans/2026-05-31-cad-dxf-phase-d-e.md",
+      "originalSha256": "0a494aeb0cbf7cdea653982cba619e44c601296b0da72df130f6a7beeba50646",
+      "archiveSha256": "0a494aeb0cbf7cdea653982cba619e44c601296b0da72df130f6a7beeba50646"
+    },
+    {
+      "originalPath": "docs/superpowers/plans/2026-05-31-gis-phase-b-c.md",
+      "archivePath": "docs/archive/designs/superpowers/plans/2026-05-31-gis-phase-b-c.md",
+      "originalSha256": "792efd46d1a1806e440679468e6eed3a7541bb8c4151d8a8b920f0c828d99a0d",
+      "archiveSha256": "792efd46d1a1806e440679468e6eed3a7541bb8c4151d8a8b920f0c828d99a0d"
+    },
+    {
+      "originalPath": "docs/superpowers/plans/2026-05-31-openlayers-gis-phase-a.md",
+      "archivePath": "docs/archive/designs/superpowers/plans/2026-05-31-openlayers-gis-phase-a.md",
+      "originalSha256": "396e59372577b5b994726fe0e4e380293fbb8051f99f4dcf7e7893ad2e22fe95",
+      "archiveSha256": "396e59372577b5b994726fe0e4e380293fbb8051f99f4dcf7e7893ad2e22fe95"
+    },
+    {
+      "originalPath": "docs/superpowers/plans/2026-06-07-rack-port-realtime-visualization.md",
+      "archivePath": "docs/archive/designs/superpowers/plans/2026-06-07-rack-port-realtime-visualization.md",
+      "originalSha256": "53aa54e625e5a2c12ee8527b1054832d31ca619d8e707951f58ebe638463c401",
+      "archiveSha256": "53aa54e625e5a2c12ee8527b1054832d31ca619d8e707951f58ebe638463c401"
+    },
+    {
+      "originalPath": "docs/superpowers/plans/2026-06-22-mqtt-dtu-protocol.md",
+      "archivePath": "docs/archive/designs/superpowers/plans/2026-06-22-mqtt-dtu-protocol.md",
+      "originalSha256": "30c5972772f0a25a934b631a0424aaa94299bcc8adc05fc53882a2f4580117fd",
+      "archiveSha256": "30c5972772f0a25a934b631a0424aaa94299bcc8adc05fc53882a2f4580117fd"
+    },
+    {
+      "originalPath": "docs/superpowers/plans/2026-06-22-nms-phase2-operations-productization.md",
+      "archivePath": "docs/archive/designs/superpowers/plans/2026-06-22-nms-phase2-operations-productization.md",
+      "originalSha256": "747ddda839391e36caf6b13fb141d5af16742891f356f02af13706cc6dc29071",
+      "archiveSha256": "747ddda839391e36caf6b13fb141d5af16742891f356f02af13706cc6dc29071"
+    },
+    {
+      "originalPath": "docs/superpowers/plans/2026-09-06-cable-manager.md",
+      "archivePath": "docs/archive/designs/superpowers/plans/2026-09-06-cable-manager.md",
+      "originalSha256": "e916e1f36a6114861d0dc8c1b2db6afa86cc5e1f4fd01a342f8c370cd06f1bcf",
+      "archiveSha256": "e916e1f36a6114861d0dc8c1b2db6afa86cc5e1f4fd01a342f8c370cd06f1bcf"
+    },
+    {
+      "originalPath": "docs/superpowers/specs/2026-05-24-smart-patch-panel-design.md",
+      "archivePath": "docs/archive/designs/superpowers/specs/2026-05-24-smart-patch-panel-design.md",
+      "originalSha256": "3369eccb9534b22a439e0cc886f4002361e862d5be969b18e95de03532d1078a",
+      "archiveSha256": "3369eccb9534b22a439e0cc886f4002361e862d5be969b18e95de03532d1078a"
+    },
+    {
+      "originalPath": "docs/superpowers/specs/2026-05-28-phase2-phase3-architecture-design.md",
+      "archivePath": "docs/archive/designs/superpowers/specs/2026-05-28-phase2-phase3-architecture-design.md",
+      "originalSha256": "adb16ed80fe7bd986f1fc1d56c3af1248e2a05f976c630728b6af77c53b7e9ad",
+      "archiveSha256": "adb16ed80fe7bd986f1fc1d56c3af1248e2a05f976c630728b6af77c53b7e9ad"
+    },
+    {
+      "originalPath": "docs/superpowers/specs/2026-05-29-ui-ux-operations-workbench-design.md",
+      "archivePath": "docs/archive/designs/superpowers/specs/2026-05-29-ui-ux-operations-workbench-design.md",
+      "originalSha256": "b83d49a71db69e95344579eb8ffc0d6b4e810e05dc8ee7150684e7c2358a205c",
+      "archiveSha256": "b83d49a71db69e95344579eb8ffc0d6b4e810e05dc8ee7150684e7c2358a205c"
+    },
+    {
+      "originalPath": "docs/superpowers/specs/2026-05-29-whole-system-optimization-design.md",
+      "archivePath": "docs/archive/designs/superpowers/specs/2026-05-29-whole-system-optimization-design.md",
+      "originalSha256": "e8deb1965448698594530bdba3e8a0244ae6948f0ace1d306f71c4b6313acee8",
+      "archiveSha256": "e8deb1965448698594530bdba3e8a0244ae6948f0ace1d306f71c4b6313acee8"
+    },
+    {
+      "originalPath": "docs/superpowers/specs/2026-05-31-gis-cad-dxf-enhancement-design.md",
+      "archivePath": "docs/archive/designs/superpowers/specs/2026-05-31-gis-cad-dxf-enhancement-design.md",
+      "originalSha256": "a2e36dba8215c9030b07ba1bdd05ceba2c0b853f4a354fa810b10cc2f9e25296",
+      "archiveSha256": "a2e36dba8215c9030b07ba1bdd05ceba2c0b853f4a354fa810b10cc2f9e25296"
+    },
+    {
+      "originalPath": "docs/superpowers/specs/2026-06-22-nms-phase2-operations-productization-design.md",
+      "archivePath": "docs/archive/designs/superpowers/specs/2026-06-22-nms-phase2-operations-productization-design.md",
+      "originalSha256": "c6293fdddb4fd50889c4bc22e55a9d63e2c4ef02a365157f63fc31e29bd7da34",
+      "archiveSha256": "c6293fdddb4fd50889c4bc22e55a9d63e2c4ef02a365157f63fc31e29bd7da34"
+    },
+    {
+      "originalPath": "docs/superpowers/specs/2026-09-08-windows-native-deployment-design.md",
+      "archivePath": "docs/archive/designs/superpowers/specs/2026-09-08-windows-native-deployment-design.md",
+      "originalSha256": "fc3ed5bd687c372c8b3ee33f6882f393f3bb31d05e2ec5bc03f1fca0592ccafe",
+      "archiveSha256": "fc3ed5bd687c372c8b3ee33f6882f393f3bb31d05e2ec5bc03f1fca0592ccafe"
+    },
+    {
+      "originalPath": "docs/线架系统功能完成与优化清单.md",
+      "archivePath": "docs/archive/reference/线架系统功能完成与优化清单.md",
+      "originalSha256": "604aa11f8b2a8626dc7b902bf8e3e95a830ab35ae6a72f0652bae5bbbc53273f",
+      "archiveSha256": "604aa11f8b2a8626dc7b902bf8e3e95a830ab35ae6a72f0652bae5bbbc53273f"
+    }
+  ],
+  "deletedEntrypoints": [
+    {
+      "path": "docs/FEATURES.md",
+      "replacement": "docs/PROJECT_CORE.md"
+    },
+    {
+      "path": "docs/features/README.md",
+      "replacement": "docs/archive/README.md"
+    },
+    {
+      "path": "docs/PLANNED.md",
+      "replacement": "docs/TASK_BOARD.md"
+    },
+    {
+      "path": "docs/templates/feature.md",
+      "replacement": "docs/templates/change.md"
+    }
+  ],
+  "preservedSources": [
+    {
+      "originalPath": "backend/src/main/java/com/smartpatch/panel/service/NmsCorrelationService.java",
+      "archivePath": "docs/archive/baseline-2026-09-12/sources/NmsCorrelationService.previous.java",
+      "originalSha256": "77300fd1cda3af5310b7cc8955f208f426ad0c2b3058b2e85a647c855b9f72a6",
+      "archiveSha256": "77300fd1cda3af5310b7cc8955f208f426ad0c2b3058b2e85a647c855b9f72a6",
+      "sourceRevision": "2d12822^"
+    }
+  ]
+}

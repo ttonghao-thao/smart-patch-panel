@@ -1,6 +1,6 @@
 # ARCHITECTURE
 
-当前架构按已确认[CURRENT_STATE](CURRENT_STATE.md)整理。对象含义只见[DOMAIN_MODEL](DOMAIN_MODEL.md)，网络/数据契约只见[INTERFACES](INTERFACES.md)。
+当前架构按已确认[CURRENT_STATE](archive/baseline-2026-09-12/reports/CURRENT_STATE.md)整理。对象含义只见[DOMAIN_MODEL](DOMAIN_MODEL.md)，网络/数据契约只见[INTERFACES](INTERFACES.md)。
 
 ## 运行模块
 
@@ -21,11 +21,11 @@ flowchart LR
 
 | 模块 | 职责与代码入口 |
 |---|---|
-| Frontend | 页面、权限可见性、型号几何/机柜/楼层视图、异步任务反馈；[AdminLayout.vue](../frontend/src/layout/AdminLayout.vue)、[index.ts](../frontend/src/router/index.ts) |
+| Frontend | 页面、权限可见性、型号几何/机柜/楼层视图、异步任务反馈；业务页面按路由懒加载，ECharts、Three.js、OpenLayers只随对应页面进入；[AdminLayout.vue](../frontend/src/layout/AdminLayout.vue)、[index.ts](../frontend/src/router/index.ts) |
 | Backend | API、身份校验、业务事务、MQTT/SNMP/SSH适配、任务与审计；[pom.xml](../backend/pom.xml) |
 | cad-converter | 源文件解析、候选识别与SVG输出；不负责用户权限或数据库发布；[app.py](../cad-converter/app.py) |
-| PostgreSQL | 配置、设备投影、观测、任务和业务记录；Flyway依次执行final-schema V1～V17 |
-| Redis | Spring缓存；用户详情短缓存和Excel预览各在Backend进程内，并不使用Redis共享 |
+| PostgreSQL | 配置、设备投影、观测、任务和业务记录；新环境由Flyway执行单一final-schema V1 |
+| Redis | Spring缓存；用户详情短缓存使用Redis，Excel预览仍在Backend进程内并不共享 |
 | 文件目录 | LocalStorageService承接上传与公开下载；HTTP转换模式与Backend共享同一路径 |
 | Compose | 上述服务加可选Broker；[docker-compose.yml](../docker-compose.yml) |
 
@@ -40,7 +40,7 @@ flowchart LR
 | backend/.../security、config | JWT、用户详情缓存、首次改密、角色、CORS和实时连接配置 |
 | backend/.../service/snmp、service/vct | SNMP采集、固定厂商CLI适配、凭据加密、SSH执行和结果解析 |
 | backend/.../resource、phase2、nms | 通用资源注册表、告警/通知及遗留底层服务；仍在同一应用中 |
-| backend/src/main/resources/db/final-schema | 当前有序迁移；db/migration只是历史链，不能混跑 |
+| backend/src/main/resources/db/final-schema | 当前单一V1基线；V1发布后的结构变化追加版本，db/migration只是历史链 |
 
 `phase2/phase3`是保留的实现/URL命名，不是独立服务。后台worker及定时任务仍在Backend进程，数据库任务表不代表独立调度集群。
 
@@ -51,8 +51,8 @@ flowchart LR
 3. 正式控制：业务服务 → 命令/等待集合/映射目标准备 → Gateway → 协议完成主题 → 状态或超时。旧通用commands/run、cancel已返回410，不能作为控制入口。[NmsCommandDispatchService.java](../backend/src/main/java/com/smartpatch/panel/service/NmsCommandDispatchService.java)、[CommandActionController.java](../backend/src/main/java/com/smartpatch/panel/controller/CommandActionController.java)。
 4. SNMP：已配置资产 → 采集接口/MAC → 唯一物理绑定 → MAC分析和规划核验。VCT另走SSHworker，不用SNMP模拟检测。[NmsSnmpPollingService.java](../backend/src/main/java/com/smartpatch/panel/service/NmsSnmpPollingService.java)、[NmsVctWorker.java](../backend/src/main/java/com/smartpatch/panel/service/vct/NmsVctWorker.java)。
 5. 规划：保存规划及PENDING → 提交后异步采集 → 合并RFID/SNMP证据 → 保存核验 → 推送变化。采集失败不回滚已保存的规划。[PlannedLinkVerificationWorker.java](../backend/src/main/java/com/smartpatch/panel/rack/PlannedLinkVerificationWorker.java)。
-6. Excel：预校验保存进程内预览，提交按行事务，整批可部分成功。CAD：Backend按任务楼栋读取启用识别规则并传给转换器；解析只产生候选/文件，人工复核后按版本一次数据库事务发布，文件系统不随SQL回滚。[TemplateExcelImportService.java](../backend/src/main/java/com/smartpatch/panel/service/TemplateExcelImportService.java)、[CadImportService.java](../backend/src/main/java/com/smartpatch/panel/service/CadImportService.java)。
-7. 报表：ReportController先按报表注册信息确定当前存量或期间事件语义，再让页面汇总、XLSX导出和可用下钻共用筛选。当前存量不接受日期；命令和端口告警使用各自事件时间。[ReportController.java](../backend/src/main/java/com/smartpatch/panel/controller/ReportController.java)、[ReportCenterPage.vue](../frontend/src/pages/ReportCenterPage.vue)。
+6. Excel：预校验保存为有TTL和容量上限的进程内预览；提交先原子占用importId，再按行事务执行，整批可部分成功。CAD：Backend按任务楼栋读取启用识别规则并传给转换器；解析只产生候选/文件，人工复核后按版本一次数据库事务发布，文件系统不随SQL回滚。[TemplateExcelImportService.java](../backend/src/main/java/com/smartpatch/panel/service/TemplateExcelImportService.java)、[CadImportService.java](../backend/src/main/java/com/smartpatch/panel/service/CadImportService.java)。
+7. 报表：ReportController区分当前存量或期间事件语义；页面冻结最近成功请求的类型与筛选供展示、XLSX导出和分页下钻复用，并拒绝用已变更的输入解释旧结果。当前存量不接受日期；命令和端口告警使用各自事件时间。[ReportController.java](../backend/src/main/java/com/smartpatch/panel/controller/ReportController.java)、[ReportCenterPage.vue](../frontend/src/pages/ReportCenterPage.vue)。
 
 工单分配、处理、关闭及告警转工单由WorkOrderActionService在事务内更新状态与日志；告警转工单锁定告警行以避免并发重复。MQTT/SSH外部副作用不能靠数据库回滚撤回；正式控制入口分别定义失败与超时边界。完整缺口与处置入口见[TASK_BOARD](TASK_BOARD.md)。
 
@@ -66,4 +66,4 @@ flowchart LR
 
 Compose由Frontend/Nginx提供同站页面、API、上传和实时通道；Backend与转换器共享上传目录。开发时Vite代理到本地Backend，CAD可切换embedded子进程。端口、限额和变量由[INTERFACES运行配置](INTERFACES.md#config)维护。
 
-[LocalStorageService.java](../backend/src/main/java/com/smartpatch/panel/service/impl/LocalStorageService.java)是唯一实际文件实现，Compose挂载Backend与转换器共享的上传目录。V17已退役旧NMS关系引擎与推断实际链路表，SNMP后只触发当前规划核验。真实部署、备份恢复和设备验收边界见[TASK_BOARD](TASK_BOARD.md#blocked)。
+[LocalStorageService.java](../backend/src/main/java/com/smartpatch/panel/service/impl/LocalStorageService.java)是唯一实际文件实现，Compose挂载Backend与转换器共享的上传目录。单一V1基线已折叠旧NMS关系引擎与推断实际链路表的退役结果，SNMP后只触发当前规划核验。真实部署、备份恢复和设备验收边界见[TASK_BOARD](TASK_BOARD.md#blocked)。

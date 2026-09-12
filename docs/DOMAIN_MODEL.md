@@ -1,6 +1,6 @@
 # DOMAIN_MODEL
 
-本文集中维护对象身份、关系、状态含义；接口序列化见[INTERFACES](INTERFACES.md)。依据是final-schema V1～V17及当前业务服务，不以历史V1或旧需求代替最终结构。
+本文集中维护对象身份、关系、状态含义；接口序列化见[INTERFACES](INTERFACES.md)。依据是当前单一[final-schema V1](../backend/src/main/resources/db/final-schema/V1__final_schema.sql)及业务服务，不以历史迁移链或旧需求代替最终结构。
 
 <a id="space"></a>
 ## 空间与安装
@@ -37,7 +37,7 @@ devices.id是内部主键；device_id是最长32字符、区分大小写且全�
 
 MQTT协议事实的通用写入已被禁止，遗留HTTP心跳动作返回410；资料维护与设备事实来源的边界见[接口约束](INTERFACES.md#exceptions)。
 
-证据：[DeviceManagementService.java](../backend/src/main/java/com/smartpatch/panel/service/DeviceManagementService.java)、[DeviceModelManagementService.java](../backend/src/main/java/com/smartpatch/panel/service/DeviceModelManagementService.java)、[DevicePortProvisioningService.java](../backend/src/main/java/com/smartpatch/panel/rack/DevicePortProvisioningService.java)、[V15__cable_manager_device_type.sql](../backend/src/main/resources/db/final-schema/V15__cable_manager_device_type.sql)。
+证据：[DeviceManagementService.java](../backend/src/main/java/com/smartpatch/panel/service/DeviceManagementService.java)、[DeviceModelManagementService.java](../backend/src/main/java/com/smartpatch/panel/service/DeviceModelManagementService.java)、[DevicePortProvisioningService.java](../backend/src/main/java/com/smartpatch/panel/rack/DevicePortProvisioningService.java)、[V1__final_schema.sql](../backend/src/main/resources/db/final-schema/V1__final_schema.sql)。
 
 <a id="edge"></a>
 ## DTU、PatchPanel与RS485
@@ -70,7 +70,7 @@ MQTT协议事实的通用写入已被禁止，遗留HTTP心跳动作返回410；
 
 配线架端口的dtu_port_states与nms_patch_panel_ports保存物理状态、jumper UID、合规状态/告警；这些与规划核验独立。ALARM不应被解释为精确实际对端，观测UID也不会自动成为期望映射。
 
-证据：[NmsSnmpPollingService.java](../backend/src/main/java/com/smartpatch/panel/service/NmsSnmpPollingService.java)、[PortOverviewService.java](../backend/src/main/java/com/smartpatch/panel/service/PortOverviewService.java)、[V13__switch_logical_and_observed_port_boundary.sql](../backend/src/main/resources/db/final-schema/V13__switch_logical_and_observed_port_boundary.sql)。
+证据：[NmsSnmpPollingService.java](../backend/src/main/java/com/smartpatch/panel/service/NmsSnmpPollingService.java)、[PortOverviewService.java](../backend/src/main/java/com/smartpatch/panel/service/PortOverviewService.java)、[V1__final_schema.sql](../backend/src/main/resources/db/final-schema/V1__final_schema.sql)。
 
 <a id="links"></a>
 ## Link与核验
@@ -91,11 +91,11 @@ static_links/static_link_nodes/static_link_segments保存导入的“交换机�
 
 期望映射、待交付值和已确认值分开，交付状态为PENDING/PUBLISHED/APPLIED/FAILED；发布不等于APPLIED。SYNC_ALL_MAPPING作用于整个DTU；移除规划可以保留设备侧映射，或先清除并等待成功响应。
 
-V17已删除无运行权威的actual_port_links、nms_port_relations、nms_terminal_macs及旧关系状态视图/触发器。当前链路只以planned_port_links、static_links和planned_link_verifications表达，不保留另一套推断实际链路。
+单一V1基线不保留无运行权威的actual_port_links、nms_port_relations、nms_terminal_macs及旧关系状态视图/触发器。当前链路只以planned_port_links、static_links和planned_link_verifications表达，不保留另一套推断实际链路。
 
 机柜工作台的前端契约只接受当前设备类别及`planned`链路。数据库LEFT JOIN产生的房间、楼层、楼栋、信息点、DTU和观测字段可显式为`null`；未知设备类别只以`unsupported`显示，不能据此推导平台支持新的资产类别。
 
-证据：[PortTopologyService.java](../backend/src/main/java/com/smartpatch/panel/rack/PortTopologyService.java)、[PlannedLinkVerificationService.java](../backend/src/main/java/com/smartpatch/panel/rack/PlannedLinkVerificationService.java)、[NmsMappingSyncService.java](../backend/src/main/java/com/smartpatch/panel/service/NmsMappingSyncService.java)、[V17迁移](../backend/src/main/resources/db/final-schema/V17__confirmed_identity_legacy_cleanup_and_cad_rules.sql)。
+证据：[PortTopologyService.java](../backend/src/main/java/com/smartpatch/panel/rack/PortTopologyService.java)、[PlannedLinkVerificationService.java](../backend/src/main/java/com/smartpatch/panel/rack/PlannedLinkVerificationService.java)、[NmsMappingSyncService.java](../backend/src/main/java/com/smartpatch/panel/service/NmsMappingSyncService.java)、[V1__final_schema.sql](../backend/src/main/resources/db/final-schema/V1__final_schema.sql)。
 
 <a id="point"></a>
 ## InformationPoint与导入候选

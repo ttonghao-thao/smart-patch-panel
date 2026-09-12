@@ -11,7 +11,7 @@ class P2CleanupAndSnmpMacScanMigrationTest {
     @Test
     void migrationAddsTraceableRealScanFieldsAndDropsRemovedModuleTables() throws IOException {
         String migration;
-        try (var stream = getClass().getResourceAsStream("/db/final-schema/V8__p2_menu_cleanup_and_snmp_mac_scan.sql")) {
+        try (var stream = getClass().getResourceAsStream("/db/final-schema/V1__final_schema.sql")) {
             assertThat(stream).isNotNull();
             migration = new String(stream.readAllBytes(), StandardCharsets.UTF_8);
         }

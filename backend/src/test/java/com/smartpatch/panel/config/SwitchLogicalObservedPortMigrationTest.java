@@ -10,7 +10,7 @@ class SwitchLogicalObservedPortMigrationTest {
     @Test
     void separatesStableDevicePortsFromObservedSnmpInterfaces() throws Exception {
         try (var input = getClass().getResourceAsStream(
-            "/db/final-schema/V13__switch_logical_and_observed_port_boundary.sql")) {
+            "/db/final-schema/V1__final_schema.sql")) {
             assertThat(input).isNotNull();
             String sql = new String(input.readAllBytes(), StandardCharsets.UTF_8).toLowerCase();
             assertThat(sql).contains(

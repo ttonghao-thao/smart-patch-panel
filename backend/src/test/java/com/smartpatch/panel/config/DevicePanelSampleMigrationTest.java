@@ -10,7 +10,7 @@ class DevicePanelSampleMigrationTest {
     @Test
     void addsTwoUnitSwitchAndReplacesLegacyPanelImages() throws Exception {
         try (var input = getClass().getResourceAsStream(
-            "/db/final-schema/V12__device_panel_samples_and_2u_switch.sql")) {
+            "/db/final-schema/V1__final_schema.sql")) {
             assertThat(input).isNotNull();
             String sql = new String(input.readAllBytes(), StandardCharsets.UTF_8);
             assertThat(sql)

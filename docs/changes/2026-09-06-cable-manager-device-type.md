@@ -3,7 +3,7 @@
 - 日期：2026-09-06
 - 需求：新增理线架设备类型，不识别端口，支持1U/2U，使用新增1U样张 `CABLE-1U.png`。
 - 决策：[ADR-029](../decisions/ADR-029-cable-manager-passive-rack-asset.md)
-- 计划：[实施计划](../superpowers/plans/2026-09-06-cable-manager.md)
+- 计划：[实施计划](../archive/designs/superpowers/plans/2026-09-06-cable-manager.md)
 
 ## 实现
 

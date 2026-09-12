@@ -1,9 +1,12 @@
 -- smart-patch-panel final schema baseline
 --
 -- This migration is intentionally for brand-new, empty PostgreSQL databases.
--- It defines the final data model directly and never creates demo business
--- assets. Runtime bootstrap creates the administrator and environment MQTT
--- configuration; MQTT REGISTER and user actions create business assets.
+-- It contains the original baseline followed by the former V2-V17 sections in
+-- their confirmed execution order. Those sections intentionally preserve the
+-- same cleanup and initialization behavior; this file is not an upgrade path.
+-- It never creates demo business assets. Runtime bootstrap creates the
+-- administrator and environment MQTT configuration; MQTT REGISTER and user
+-- actions create business assets.
 
 create table app_user (
     id bigserial primary key,
@@ -1695,3 +1698,862 @@ select model.id,
 from device_models model
 cross join generate_series(1, 24) as series(port_order)
 where model.model_code = 'panel-x';
+
+-- Folded from V2__dtu_panel_model_policy.sql; retained in execution order to preserve the confirmed final behavior.
+alter table dtu_controllers
+    add column if not exists default_panel_model_id bigint references device_models(id) on delete set null;
+
+create index if not exists idx_dtu_controllers_default_panel_model
+    on dtu_controllers(default_panel_model_id)
+    where default_panel_model_id is not null;
+
+-- Folded from V3__mqtt_status_command_tracking.sql; retained in execution order to preserve the confirmed final behavior.
+create table command_status_expectations (
+    id bigserial primary key,
+    command_id bigint not null references commands(id) on delete cascade,
+    response_kind varchar(64) not null,
+    panel_id varchar(128),
+    mqtt_msg_id varchar(128),
+    fulfilled_at timestamp,
+    created_at timestamp not null default now(),
+    updated_at timestamp not null default now()
+);
+create unique index uk_command_status_expectation_scope
+    on command_status_expectations(command_id, response_kind, coalesce(panel_id, ''));
+create index idx_command_status_expectations_waiting
+    on command_status_expectations(response_kind, panel_id)
+    where fulfilled_at is null;
+
+-- Folded from V4__manual_planned_link_optional_info_point.sql; retained in execution order to preserve the confirmed final behavior.
+alter table planned_port_links
+    drop constraint if exists ck_planned_port_links_active_info_point;
+
+alter table planned_port_links
+    add constraint ck_planned_port_links_active_info_point
+    check (status <> 'ACTIVE' or source = 'MANUAL' or info_point_id is not null);
+
+alter table planned_port_links
+    add column if not exists version bigint not null default 0;
+
+-- Folded from V5__planned_link_combined_verification.sql; retained in execution order to preserve the confirmed final behavior.
+-- Planned rack links are expected switch-port <-> patch-panel-port connections.
+-- Patch-panel RFID and switch SNMP are independent evidence sources; neither
+-- source is allowed to manufacture a precise "actual link".
+
+alter table nms_switches
+    add column device_id bigint references devices(id) on delete cascade;
+
+create unique index uk_nms_switches_device_id
+    on nms_switches(device_id)
+    where device_id is not null;
+
+alter table nms_switch_ports
+    add column device_port_id bigint references ports(id) on delete set null,
+    add column binding_method varchar(32);
+
+create unique index uk_nms_switch_ports_device_port_id
+    on nms_switch_ports(device_port_id)
+    where device_port_id is not null;
+
+create table planned_link_verifications (
+    planned_link_id bigint primary key references planned_port_links(id) on delete cascade,
+    rack_id bigint not null references racks(id) on delete cascade,
+    state varchar(16) not null default 'PENDING',
+    reason_code varchar(64) not null default 'AWAITING_EVIDENCE',
+    verification_level varchar(32) not null default 'NONE',
+    panel_status varchar(32),
+    panel_jumper_uid varchar(32),
+    panel_online boolean,
+    panel_observed_at timestamp,
+    switch_admin_status varchar(32),
+    switch_oper_status varchar(32),
+    switch_speed_mbps bigint,
+    switch_mac_count integer,
+    switch_observed_at timestamp,
+    trigger_source varchar(32) not null default 'PLAN_CHANGED',
+    requested_at timestamp not null default now(),
+    verified_at timestamp,
+    attempt_count integer not null default 0,
+    last_error varchar(500),
+    created_at timestamp not null default now(),
+    updated_at timestamp not null default now(),
+    constraint ck_planned_link_verification_state
+        check (state in ('PENDING', 'CORRECT', 'ERROR', 'UNKNOWN')),
+    constraint ck_planned_link_verification_level
+        check (verification_level in ('NONE', 'PANEL_ONLY', 'SWITCH_ONLY', 'DUAL_SIGNAL'))
+);
+
+create index idx_planned_link_verifications_rack_state
+    on planned_link_verifications(rack_id, state);
+
+comment on table actual_port_links is
+    'Deprecated: switch ports have no RFID identity. Runtime link verification uses planned_link_verifications and never infers precise actual endpoint pairs.';
+
+-- Folded from V6__device_model_configuration_lifecycle.sql; retained in execution order to preserve the confirmed final behavior.
+alter table device_models
+    add column configuration_status varchar(16) not null default 'DRAFT',
+    add column version integer not null default 0,
+    add column configured_at timestamp;
+
+alter table device_models
+    add constraint ck_device_models_configuration_status
+        check (configuration_status in ('DRAFT', 'READY')),
+    add constraint ck_device_models_version_non_negative
+        check (version >= 0);
+
+update device_models model
+set configuration_status = case
+        when nullif(btrim(model.panel_image_url), '') is not null
+             and model.port_count > 0
+             and (
+                 select count(*)
+                 from device_model_ports model_port
+                 where model_port.model_id = model.id
+                   and model_port.visual_role = 'PORT'
+             ) = model.port_count
+            then 'READY'
+        else 'DRAFT'
+    end,
+    configured_at = case
+        when nullif(btrim(model.panel_image_url), '') is not null
+             and model.port_count > 0
+             and (
+                 select count(*)
+                 from device_model_ports model_port
+                 where model_port.model_id = model.id
+                   and model_port.visual_role = 'PORT'
+             ) = model.port_count
+            then now()
+        else null
+    end;
+
+create index idx_device_models_configuration_status
+    on device_models(configuration_status, device_category, brand_id);
+
+comment on column device_models.configuration_status is
+    'DRAFT models remain editable in model management; only READY models may be assigned to device assets.';
+comment on column device_models.version is
+    'Optimistic-lock version for atomic model metadata and model-port configuration saves.';
+
+-- Folded from V7__mqtt_port_state_and_mapping_delivery.sql; retained in execution order to preserve the confirmed final behavior.
+-- Adds the P0 state clocks and mapping delivery trace to the earlier baseline
+-- definitions above; the statements stay ordered to preserve the final state.
+alter table dtu_port_states
+    add column if not exists physical_payload_timestamp bigint,
+    add column if not exists compliance_payload_timestamp bigint,
+    add column if not exists alarm_payload_timestamp bigint;
+
+alter table nms_patch_panel_ports
+    add column if not exists physical_payload_timestamp bigint,
+    add column if not exists compliance_payload_timestamp bigint,
+    add column if not exists alarm_payload_timestamp bigint,
+    add column if not exists mapping_version bigint not null default 0,
+    add column if not exists pending_expected_jumper_uid varchar(128),
+    add column if not exists pending_mapping_version bigint,
+    add column if not exists applied_expected_jumper_uid varchar(128),
+    add column if not exists applied_mapping_version bigint,
+    add column if not exists mapping_sync_status varchar(32) not null default 'PENDING',
+    add column if not exists mapping_last_published_at timestamp,
+    add column if not exists mapping_applied_at timestamp,
+    add column if not exists mapping_last_error_code integer,
+    add column if not exists mapping_last_error_message varchar(1000);
+
+create table if not exists nms_mapping_sync_targets (
+    id bigserial primary key,
+    command_id bigint not null references commands(id) on delete cascade,
+    patch_panel_port_id bigint not null references nms_patch_panel_ports(id) on delete cascade,
+    expected_jumper_uid varchar(128),
+    mapping_version bigint not null,
+    created_at timestamp not null default now(),
+    updated_at timestamp not null default now(),
+    unique(command_id, patch_panel_port_id)
+);
+
+create index if not exists idx_nms_mapping_sync_targets_command on nms_mapping_sync_targets(command_id);
+create index if not exists idx_nms_panel_ports_mapping_state on nms_patch_panel_ports(mapping_sync_status, pending_mapping_version);
+
+create or replace function sync_nms_relation_expected_mapping()
+returns trigger
+language plpgsql
+as $$
+begin
+    if new.patch_panel_port_id is not null
+       and (tg_op = 'INSERT' or new.expected_jumper_uid is distinct from old.expected_jumper_uid
+            or new.patch_panel_port_id is distinct from old.patch_panel_port_id) then
+        update nms_patch_panel_ports
+        set expected_jumper_uid = new.expected_jumper_uid,
+            pending_expected_jumper_uid = new.expected_jumper_uid,
+            mapping_version = mapping_version + 1,
+            pending_mapping_version = mapping_version + 1,
+            mapping_sync_status = 'PENDING',
+            mapping_last_published_at = null,
+            mapping_last_error_code = null,
+            mapping_last_error_message = null,
+            updated_at = now()
+        where id = new.patch_panel_port_id;
+    end if;
+    return new;
+end;
+$$;
+
+drop trigger if exists trg_sync_nms_relation_expected_mapping on nms_port_relations;
+create trigger trg_sync_nms_relation_expected_mapping
+after insert or update of expected_jumper_uid, patch_panel_port_id on nms_port_relations
+for each row execute function sync_nms_relation_expected_mapping();
+
+-- Folded from V8__p2_menu_cleanup_and_snmp_mac_scan.sql; retained in execution order to preserve the confirmed final behavior.
+-- P2 navigation cleanup removes disconnected demo/history modules. The rack
+-- planning tables, floor maps and real RFID + SNMP verification data remain.
+
+delete from scan_results;
+delete from scan_jobs;
+
+alter table scan_jobs
+    add column start_ip varchar(64),
+    add column end_ip varchar(64),
+    add column operator_name varchar(128),
+    add column error_message varchar(1000);
+
+alter table scan_results
+    add column switch_id bigint references nms_switches(id) on delete cascade,
+    add column switch_port_id bigint references nms_switch_ports(id) on delete set null,
+    add column if_index integer,
+    add column snmp_version varchar(16),
+    add column snapshot_time timestamp not null default now();
+
+alter table scan_results
+    alter column job_id set not null,
+    alter column switch_id set not null;
+
+alter table nms_mac_snapshots
+    add column scan_job_id bigint references scan_jobs(id) on delete set null;
+
+create index idx_scan_jobs_created_at on scan_jobs(created_at desc);
+create index idx_scan_results_job on scan_results(job_id, id);
+create index idx_nms_mac_snapshots_scan_job on nms_mac_snapshots(scan_job_id)
+    where scan_job_id is not null;
+create unique index uk_scan_results_job_mac_port
+    on scan_results(job_id, switch_id, if_index, mac_address, coalesce(vlan, ''));
+
+drop table if exists webhook_deliveries;
+drop table if exists webhook_configs;
+drop table if exists integration_configs;
+drop table if exists capacity_suggestions;
+drop table if exists analysis_snapshots;
+drop table if exists inspection_exceptions;
+drop table if exists inspection_records;
+drop table if exists inspection_tasks;
+drop table if exists cad_import_failures;
+drop table if exists cad_import_layers;
+drop table if exists cad_import_jobs;
+drop table if exists gis_features;
+drop table if exists gis_layers;
+drop table if exists fiber_core_bindings;
+drop table if exists fiber_cores;
+drop table if exists optical_cables;
+drop table if exists cable_paths;
+drop table if exists ducts;
+drop table if exists building_geo;
+drop table if exists campuses;
+drop table if exists rack_layouts;
+drop table if exists room_layouts;
+drop table if exists link_comparisons;
+drop table if exists dynamic_links;
+drop table if exists dynamic_link_events;
+drop table if exists links;
+
+-- Folded from V9__mqtt_command_and_broadcast_lifecycle.sql; retained in execution order to preserve the confirmed final behavior.
+-- Command lifecycle and one-to-many CONFIG broadcast response tracking.
+alter table commands
+    add column if not exists deadline_at timestamp,
+    add column if not exists accepted_at timestamp,
+    add column if not exists response_stage varchar(32),
+    add column if not exists last_response_at timestamp;
+
+create index if not exists idx_commands_deadline_status
+    on commands(status, deadline_at)
+    where status in ('pending', 'running', 'awaiting_restart_confirmation');
+
+create table if not exists mqtt_broadcast_operations (
+    id bigserial primary key,
+    message_id varchar(128) not null unique,
+    operation_type varchar(64) not null,
+    customer_id varchar(128) not null default '',
+    config_version varchar(128),
+    payload jsonb not null,
+    status varchar(32) not null default 'PUBLISHING',
+    expected_count integer not null default 0,
+    response_count integer not null default 0,
+    published_at timestamp,
+    expires_at timestamp not null,
+    completed_at timestamp,
+    error_message varchar(1000),
+    created_at timestamp not null default now(),
+    updated_at timestamp not null default now()
+);
+create index if not exists idx_mqtt_broadcast_operations_status
+    on mqtt_broadcast_operations(status, expires_at);
+
+create table if not exists mqtt_broadcast_responses (
+    id bigserial primary key,
+    operation_id bigint not null references mqtt_broadcast_operations(id) on delete cascade,
+    customer_id varchar(128) not null,
+    dtu_code varchar(128) not null,
+    response_msg_id varchar(128) not null,
+    success boolean not null,
+    error_code integer,
+    error_message varchar(1000),
+    result jsonb,
+    received_at timestamp not null default now(),
+    created_at timestamp not null default now(),
+    updated_at timestamp not null default now(),
+    unique(operation_id, customer_id, dtu_code)
+);
+create index if not exists idx_mqtt_broadcast_responses_operation
+    on mqtt_broadcast_responses(operation_id, received_at);
+
+-- Folded from V10__vct_cli_ssh_execution.sql; retained in execution order to preserve the confirmed final behavior.
+create table nms_switch_cli_configs (
+    switch_id bigint primary key references nms_switches(id) on delete cascade,
+    vendor_profile varchar(32) not null,
+    ssh_port integer not null default 22,
+    username varchar(128) not null,
+    encrypted_password text not null,
+    host_key_fingerprint varchar(255) not null,
+    connect_timeout_seconds integer not null default 10,
+    command_timeout_seconds integer not null default 45,
+    enabled boolean not null default true,
+    last_test_status varchar(32) not null default 'NOT_TESTED',
+    last_test_message varchar(1000),
+    last_tested_at timestamp,
+    created_by varchar(128),
+    updated_by varchar(128),
+    created_at timestamp not null default now(),
+    updated_at timestamp not null default now(),
+    constraint ck_nms_switch_cli_vendor_profile check (vendor_profile in ('HUAWEI_VRP', 'H3C_COMWARE', 'CISCO_IOS')),
+    constraint ck_nms_switch_cli_ssh_port check (ssh_port between 1 and 65535),
+    constraint ck_nms_switch_cli_connect_timeout check (connect_timeout_seconds between 3 and 60),
+    constraint ck_nms_switch_cli_command_timeout check (command_timeout_seconds between 10 and 180),
+    constraint ck_nms_switch_cli_username_not_blank check (btrim(username) <> ''),
+    constraint ck_nms_switch_cli_password_not_blank check (btrim(encrypted_password) <> ''),
+    constraint ck_nms_switch_cli_fingerprint_not_blank check (btrim(host_key_fingerprint) <> '')
+);
+
+alter table nms_vct_jobs
+    add column execution_mode varchar(32) not null default 'SSH_CLI',
+    add column command_profile varchar(32),
+    add column started_at timestamp,
+    add column result_json jsonb not null default '{}'::jsonb,
+    add column message varchar(1000);
+
+create unique index uk_nms_vct_jobs_active_switch
+    on nms_vct_jobs(switch_id)
+    where status in ('PENDING', 'RUNNING');
+
+create index idx_nms_vct_jobs_requested_at on nms_vct_jobs(requested_at desc);
+
+-- Folded from V11__alert_evidence_rules_and_timeline.sql; retained in execution order to preserve the confirmed final behavior.
+-- Immutable platform evidence and cross-domain operational timeline.
+create table nms_patch_panel_event_facts (
+    id bigserial primary key,
+    customer_id varchar(128) not null,
+    dtu_id bigint not null references dtu_controllers(id) on delete cascade,
+    dtu_code varchar(128) not null,
+    panel_id varchar(128) not null,
+    port_no integer not null,
+    mqtt_msg_id varchar(128) not null,
+    event_id varchar(128),
+    fact_type varchar(32) not null,
+    event_type varchar(64),
+    alarm_type varchar(64),
+    severity varchar(32),
+    expected_jumper_uid varchar(128),
+    actual_jumper_uid varchar(128),
+    previous_jumper_uid varchar(128),
+    payload_timestamp bigint,
+    evidence_json jsonb not null default '{}'::jsonb,
+    received_at timestamp not null default now(),
+    created_at timestamp not null default now(),
+    constraint ck_nms_patch_panel_event_fact_type check (fact_type in ('EVENT', 'ALARM', 'STATUS')),
+    unique(mqtt_msg_id, panel_id, port_no, fact_type)
+);
+create unique index uk_nms_patch_panel_event_facts_business_event
+    on nms_patch_panel_event_facts(customer_id, dtu_code, panel_id, event_id)
+    where event_id is not null;
+create index idx_nms_patch_panel_event_facts_port_time
+    on nms_patch_panel_event_facts(dtu_id, panel_id, port_no, payload_timestamp desc, id desc);
+
+create table nms_alert_rule_hits (
+    id bigserial primary key,
+    alert_id bigint references alerts(id) on delete cascade,
+    rule_code varchar(64) not null,
+    severity_before varchar(32),
+    severity_after varchar(32),
+    window_started_at timestamp,
+    window_ended_at timestamp,
+    reason varchar(1000) not null,
+    evidence_json jsonb not null default '{}'::jsonb,
+    created_at timestamp not null default now()
+);
+create index idx_nms_alert_rule_hits_alert_time on nms_alert_rule_hits(alert_id, created_at desc);
+
+create table nms_alert_rule_hit_facts (
+    rule_hit_id bigint not null references nms_alert_rule_hits(id) on delete cascade,
+    fact_id bigint not null references nms_patch_panel_event_facts(id) on delete cascade,
+    primary key(rule_hit_id, fact_id)
+);
+
+create table nms_timeline_entries (
+    id bigserial primary key,
+    entity_type varchar(64) not null,
+    entity_id bigint not null,
+    source_type varchar(64) not null,
+    source_id bigint,
+    event_type varchar(64) not null,
+    event_at timestamp not null default now(),
+    summary varchar(1000) not null,
+    payload_json jsonb not null default '{}'::jsonb,
+    created_at timestamp not null default now(),
+    unique(entity_type, entity_id, source_type, source_id)
+);
+create index idx_nms_timeline_entries_entity_time on nms_timeline_entries(entity_type, entity_id, event_at desc, id desc);
+
+create unique index uk_work_orders_alert_id on work_orders(alert_id) where alert_id is not null;
+
+-- Folded from V12__device_panel_samples_and_2u_switch.sql; retained in execution order to preserve the confirmed final behavior.
+update device_models
+set panel_image_url = case device_category
+        when 'DTU' then '/device-panels/DTU-1U.png'
+        when 'ELECTRONIC_PATCH_PANEL' then '/device-panels/PANEL-1U-24.png'
+        when 'SWITCH' then '/device-panels/SWITCH-1U-24.png'
+        else panel_image_url
+    end,
+    standard_width = 1000,
+    standard_height = 120,
+    updated_at = now()
+where system_default = true
+  and u_height = 1
+  and panel_image_url in (
+      '/device-panels/dtu.png',
+      '/device-panels/panel.png',
+      '/device-panels/switch.png'
+  );
+
+do $$
+begin
+    if exists (
+        select 1
+        from device_models model
+        where lower(model.model_code) = lower('SW-2U')
+          and not (
+              model.system_default = true
+              and model.device_category = 'SWITCH'
+              and model.u_height = 2
+          )
+    ) then
+        raise exception 'Cannot create system default SW-2U because the model code is already used';
+    end if;
+end $$;
+
+insert into device_models(
+    brand_id, model_code, device_category, panel_image_url, panel_layout,
+    port_count, u_height, system_default, standard_width, standard_height,
+    configuration_status, version, configured_at, remark
+)
+select brand.id, 'SW-2U', 'SWITCH', '/device-panels/SWITCH-2U-48.png', 'SWITCH_48_2U',
+       48, 2, true, 1000, 240, 'READY', 0, now(), '系统默认2U 48口交换机型号'
+from device_brands brand
+where brand.code = 'SYSTEM_DEFAULT'
+  and not exists (
+      select 1 from device_models model where lower(model.model_code) = lower('SW-2U')
+  );
+
+insert into device_model_ports(
+    model_id, port_name, port_type, port_order, row_no, col_no,
+    x_percent, y_percent, width_percent, height_percent,
+    original_width, original_height, x_px, y_px, width_px, height_px,
+    x_ratio, y_ratio, width_ratio, height_ratio,
+    visual_role, status
+)
+select model.id,
+       series.port_order::text,
+       'RJ45',
+       series.port_order,
+       case when series.port_order <= 24 then 1 else 2 end,
+       case when series.port_order <= 24 then series.port_order else series.port_order - 24 end,
+       3.8000 + ((case when series.port_order <= 24 then series.port_order else series.port_order - 24 end) - 1) * 3.6500,
+       case when series.port_order <= 24 then 28.3000 else 76.7000 end,
+       2.9000,
+       18.3000,
+       1000,
+       240,
+       23.5000 + ((case when series.port_order <= 24 then series.port_order else series.port_order - 24 end) - 1) * 36.5000,
+       case when series.port_order <= 24 then 45.9600 else 162.1200 end,
+       29.0000,
+       43.9200,
+       0.02350000 + ((case when series.port_order <= 24 then series.port_order else series.port_order - 24 end) - 1) * 0.03650000,
+       case when series.port_order <= 24 then 0.19150000 else 0.67550000 end,
+       0.02900000,
+       0.18300000,
+       'PORT',
+       'TEMPLATE'
+from device_models model
+cross join generate_series(1, 48) as series(port_order)
+where model.model_code = 'SW-2U'
+  and model.system_default = true
+  and not exists (
+      select 1
+      from device_model_ports port
+      where port.model_id = model.id
+        and port.port_order = series.port_order
+        and port.visual_role = 'PORT'
+  );
+
+-- Folded from V13__switch_logical_and_observed_port_boundary.sql; retained in execution order to preserve the confirmed final behavior.
+-- Keep configured device ports independent from SNMP-observed interfaces.
+
+alter table nms_switch_ports
+    add column if_type integer,
+    add column physical_interface boolean not null default false,
+    add column medium_type varchar(16) not null default 'UNKNOWN';
+
+alter table nms_switch_ports
+    add constraint ck_nms_switch_ports_medium_type
+        check (medium_type in ('COPPER', 'FIBER', 'UNKNOWN'));
+
+alter table nms_mac_policies
+    add column device_port_id bigint references ports(id) on delete cascade;
+
+-- An observed interface may disappear or be recreated after an SNMP model
+-- change. Deleting it must not delete the policy anchored to a stable port.
+alter table nms_mac_policies
+    drop constraint nms_mac_policies_switch_port_id_fkey,
+    add constraint nms_mac_policies_switch_port_id_fkey
+        foreign key (switch_port_id) references nms_switch_ports(id) on delete set null;
+
+update nms_mac_policies policy
+set device_port_id = observed.device_port_id
+from nms_switch_ports observed
+where observed.id = policy.switch_port_id
+  and observed.device_port_id is not null
+  and observed.binding_method is distinct from 'IF_INDEX_EXACT'
+  and policy.device_port_id is null;
+
+update nms_mac_policies policy
+set status = 'INACTIVE',
+    remark = concat_ws('；', nullif(policy.remark, ''), '历史 ifIndex 端口关系不可靠，请重新选择配置端口'),
+    updated_at = now()
+from nms_switch_ports observed
+where observed.id = policy.switch_port_id
+  and observed.binding_method = 'IF_INDEX_EXACT'
+  and policy.device_port_id is null;
+
+-- Historical IF_INDEX_EXACT bindings assumed that ifIndex was the front-panel
+-- port number. That is not guaranteed and must not participate in topology
+-- evidence until a unique physical-interface binding is rebuilt. Policies
+-- based only on that historical assumption are kept for audit but disabled;
+-- they must be rebound explicitly to a configured device port.
+update nms_switch_ports
+set device_port_id = null,
+    binding_method = null,
+    medium_type = 'UNKNOWN'
+where binding_method = 'IF_INDEX_EXACT';
+
+create index idx_nms_mac_policies_device_port
+    on nms_mac_policies(device_port_id);
+
+-- Folded from V14__building_cad_import.sql; retained in execution order to preserve the confirmed final behavior.
+-- Building-scoped, review-first multi-floor DXF import.
+-- CAD parsing creates candidates only; business resources are written by an
+-- explicit publish transaction after administrator review.
+
+alter table map_assets
+    add column asset_type varchar(32) not null default 'RASTER',
+    add column source_type varchar(32) not null default 'MANUAL_UPLOAD',
+    add column source_job_id bigint,
+    add column source_sheet_id bigint,
+    add column version_no integer not null default 1,
+    add column is_active boolean not null default true,
+    add column bounds_json jsonb not null default '{}'::jsonb,
+    add column render_url varchar(500),
+    add column checksum_sha256 varchar(64);
+
+create index idx_map_assets_floor_active on map_assets(floor_id, is_active, version_no desc);
+
+create table cad_import_jobs (
+    id bigserial primary key,
+    job_no varchar(64) not null unique,
+    building_id bigint not null references buildings(id) on delete cascade,
+    original_file_name varchar(255) not null,
+    source_file_url varchar(500) not null,
+    file_size bigint not null,
+    checksum_sha256 varchar(64) not null,
+    dxf_version varchar(32),
+    drawing_scope varchar(32) not null default 'BUILDING_MULTI_FLOOR',
+    status varchar(32) not null,
+    progress integer not null default 0,
+    summary_json jsonb not null default '{}'::jsonb,
+    error_message varchar(2000),
+    uploaded_by varchar(128) not null,
+    reviewed_by varchar(128),
+    reviewed_at timestamp,
+    published_by varchar(128),
+    published_at timestamp,
+    created_at timestamp not null default now(),
+    updated_at timestamp not null default now(),
+    constraint ck_cad_import_jobs_status check (status in (
+        'UPLOADING', 'UPLOADED', 'PARSING', 'NEEDS_REVIEW',
+        'READY_TO_PUBLISH', 'PUBLISHING', 'PUBLISHED', 'FAILED', 'CANCELLED'
+    )),
+    constraint ck_cad_import_jobs_progress check (progress between 0 and 100)
+);
+create index idx_cad_import_jobs_building_time on cad_import_jobs(building_id, created_at desc);
+create index idx_cad_import_jobs_status on cad_import_jobs(status, created_at desc);
+
+create table cad_import_layers (
+    id bigserial primary key,
+    job_id bigint not null references cad_import_jobs(id) on delete cascade,
+    layer_name varchar(255) not null,
+    entity_count integer not null default 0,
+    entity_types_json jsonb not null default '{}'::jsonb,
+    visible boolean not null default true,
+    selected boolean not null default true,
+    created_at timestamp not null default now(),
+    updated_at timestamp not null default now(),
+    unique(job_id, layer_name)
+);
+
+create table cad_import_sheets (
+    id bigserial primary key,
+    job_id bigint not null references cad_import_jobs(id) on delete cascade,
+    sheet_key varchar(128) not null,
+    sheet_title varchar(255),
+    floor_label varchar(64),
+    professional_type varchar(32) not null default 'UNKNOWN',
+    bounds_json jsonb not null default '{}'::jsonb,
+    preview_url varchar(500),
+    entity_count integer not null default 0,
+    selected boolean not null default true,
+    primary_floor_plan boolean not null default false,
+    confidence numeric(6,4) not null default 0,
+    created_at timestamp not null default now(),
+    updated_at timestamp not null default now(),
+    unique(job_id, sheet_key)
+);
+create index idx_cad_import_sheets_job on cad_import_sheets(job_id, id);
+
+create table cad_floor_candidates (
+    id bigserial primary key,
+    job_id bigint not null references cad_import_jobs(id) on delete cascade,
+    floor_key varchar(64) not null,
+    detected_label varchar(64),
+    proposed_name varchar(128) not null,
+    proposed_floor_no integer,
+    floor_type varchar(32) not null default 'STANDARD',
+    display_order integer not null default 0,
+    action varchar(16) not null default 'CREATE',
+    target_floor_id bigint references floors(id) on delete set null,
+    primary_sheet_id bigint references cad_import_sheets(id) on delete set null,
+    selected boolean not null default true,
+    confidence numeric(6,4) not null default 0,
+    issue_message varchar(1000),
+    created_at timestamp not null default now(),
+    updated_at timestamp not null default now(),
+    unique(job_id, floor_key),
+    constraint ck_cad_floor_candidate_action check (action in ('CREATE', 'MATCH', 'SKIP'))
+);
+create index idx_cad_floor_candidates_job on cad_floor_candidates(job_id, display_order, id);
+
+create table cad_room_candidates (
+    id bigserial primary key,
+    job_id bigint not null references cad_import_jobs(id) on delete cascade,
+    floor_candidate_id bigint not null references cad_floor_candidates(id) on delete cascade,
+    source_entity_handle varchar(128),
+    source_text varchar(255) not null,
+    proposed_code varchar(64) not null,
+    proposed_name varchar(128) not null,
+    proposed_room_type varchar(32) not null default 'NORMAL',
+    x_percent numeric(8,4),
+    y_percent numeric(8,4),
+    action varchar(16) not null default 'CREATE',
+    target_room_id bigint references rooms(id) on delete set null,
+    selected boolean not null default true,
+    confidence numeric(6,4) not null default 0,
+    issue_message varchar(1000),
+    created_at timestamp not null default now(),
+    updated_at timestamp not null default now(),
+    constraint ck_cad_room_candidate_action check (action in ('CREATE', 'MATCH', 'SKIP')),
+    constraint ck_cad_room_candidate_type check (proposed_room_type in ('NORMAL', 'WIRING'))
+);
+create index idx_cad_room_candidates_floor on cad_room_candidates(floor_candidate_id, id);
+
+create table cad_info_point_candidates (
+    id bigserial primary key,
+    job_id bigint not null references cad_import_jobs(id) on delete cascade,
+    floor_candidate_id bigint not null references cad_floor_candidates(id) on delete cascade,
+    room_candidate_id bigint references cad_room_candidates(id) on delete set null,
+    source_entity_handle varchar(128),
+    cad_local_id varchar(128),
+    proposed_code varchar(64) not null,
+    service_type varchar(32) not null default 'OTHER',
+    x_percent numeric(8,4),
+    y_percent numeric(8,4),
+    action varchar(16) not null default 'CREATE',
+    target_info_point_id bigint references info_points(id) on delete set null,
+    selected boolean not null default true,
+    confidence numeric(6,4) not null default 0,
+    issue_message varchar(1000),
+    created_at timestamp not null default now(),
+    updated_at timestamp not null default now(),
+    constraint ck_cad_info_point_candidate_action check (action in ('CREATE', 'MATCH', 'SKIP')),
+    constraint ck_cad_info_point_candidate_service check (service_type in (
+        'DATA', 'VOICE', 'ACCESS_CONTROL', 'SURVEILLANCE', 'AP', 'PRINTER', 'OTHER'
+    ))
+);
+create index idx_cad_info_point_candidates_floor on cad_info_point_candidates(floor_candidate_id, id);
+create index idx_cad_info_point_candidates_job on cad_info_point_candidates(job_id, id);
+
+create table cad_symbol_mappings (
+    id bigserial primary key,
+    job_id bigint not null references cad_import_jobs(id) on delete cascade,
+    source_pattern varchar(128) not null,
+    service_type varchar(32) not null,
+    enabled boolean not null default true,
+    created_at timestamp not null default now(),
+    updated_at timestamp not null default now(),
+    unique(job_id, source_pattern)
+);
+
+create table cad_publish_batches (
+    id bigserial primary key,
+    job_id bigint not null references cad_import_jobs(id) on delete cascade,
+    batch_no varchar(64) not null unique,
+    status varchar(32) not null,
+    result_json jsonb not null default '{}'::jsonb,
+    error_message varchar(2000),
+    published_by varchar(128) not null,
+    created_at timestamp not null default now(),
+    updated_at timestamp not null default now(),
+    constraint ck_cad_publish_batch_status check (status in ('PUBLISHING', 'PUBLISHED', 'FAILED'))
+);
+
+create table cad_entity_bindings (
+    id bigserial primary key,
+    job_id bigint not null references cad_import_jobs(id) on delete cascade,
+    candidate_type varchar(32) not null,
+    candidate_id bigint not null,
+    target_type varchar(32) not null,
+    target_id bigint not null,
+    source_entity_handle varchar(128),
+    created_at timestamp not null default now(),
+    unique(job_id, candidate_type, candidate_id)
+);
+create index idx_cad_entity_bindings_target on cad_entity_bindings(target_type, target_id);
+
+alter table map_assets
+    add constraint fk_map_assets_source_job
+        foreign key (source_job_id) references cad_import_jobs(id) on delete set null,
+    add constraint fk_map_assets_source_sheet
+        foreign key (source_sheet_id) references cad_import_sheets(id) on delete set null,
+    add constraint ck_map_assets_asset_type check (asset_type in ('RASTER', 'CAD_SVG', 'CAD_RASTER')),
+    add constraint ck_map_assets_source_type check (source_type in ('MANUAL_UPLOAD', 'CAD_IMPORT'));
+
+-- Folded from V15__cable_manager_device_type.sql; retained in execution order to preserve the confirmed final behavior.
+-- Passive rack assets have no ports. Only model master data is seeded.
+alter table device_models drop constraint ck_device_models_device_category;
+alter table device_models add constraint ck_device_models_device_category
+    check (device_category in ('SWITCH', 'ELECTRONIC_PATCH_PANEL', 'DTU', 'CABLE_MANAGER'));
+alter table device_models add constraint ck_device_models_cable_manager_ports
+    check (device_category <> 'CABLE_MANAGER' or port_count = 0);
+
+do $$
+begin
+    if exists (select 1 from device_models where lower(model_code) = lower('CABLE-1U')) then
+        raise exception 'Cannot create system default CABLE-1U because the model code is already used';
+    end if;
+end $$;
+
+insert into device_models (
+    brand_id, model_code, device_category, panel_image_url, panel_layout,
+    port_count, u_height, system_default, standard_width, standard_height,
+    configuration_status, version, configured_at, remark
+)
+select id, 'CABLE-1U', 'CABLE_MANAGER', '/device-panels/CABLE-1U.png', 'CABLE_MANAGER',
+       0, 1, true, 1000, 120, 'READY', 0, now(), '系统默认1U理线架型号，仅用于机柜占位，无端口'
+from device_brands where code = 'SYSTEM_DEFAULT';
+
+-- Folded from V16__cad_review_evidence.sql; retained in execution order to preserve the confirmed final behavior.
+alter table cad_import_jobs add column parse_token varchar(36), add column review_version bigint not null default 0;
+alter table cad_import_jobs add column manual_regions jsonb not null default '[]'::jsonb;
+alter table cad_room_candidates
+    add column source_sheet_id bigint references cad_import_sheets(id) on delete set null,
+    add column source_x numeric, add column source_y numeric,
+    add column confirmed boolean not null default false,
+    add column coordinate_sheet_id bigint references cad_import_sheets(id) on delete set null;
+alter table cad_info_point_candidates
+    add column source_sheet_id bigint references cad_import_sheets(id) on delete set null,
+    add column source_x numeric, add column source_y numeric,
+    add column confirmed boolean not null default false,
+    add column coordinate_sheet_id bigint references cad_import_sheets(id) on delete set null,
+    add column merged_into_id bigint references cad_info_point_candidates(id) on delete set null;
+-- Preserve the rule that any pre-publication review row must explicitly confirm
+-- spatial evidence before it can return to READY_TO_PUBLISH.
+update cad_import_jobs set status = 'NEEDS_REVIEW' where status = 'READY_TO_PUBLISH';
+alter table cad_room_candidates alter column source_entity_handle type text;
+alter table cad_info_point_candidates alter column source_entity_handle type text;
+alter table cad_entity_bindings alter column source_entity_handle type text;
+
+-- Folded from V17__confirmed_identity_legacy_cleanup_and_cad_rules.sql; retained in execution order to preserve the confirmed final behavior.
+-- Confirmed baseline decisions C09, C10, C16 and C21.
+
+-- A business device id identifies exactly one device across all sources and customers.
+drop index if exists uk_devices_manual_device_id;
+drop index if exists uk_devices_mqtt_identity;
+create unique index uk_devices_device_id on devices(device_id);
+
+-- A patch-panel asset is identified by its DTU and RS485 address. A rack/U move
+-- does not change this key; changing either DTU or address creates a new asset.
+alter table dtu_panels add column identity_key varchar(256);
+update dtu_panels
+set identity_key = dtu_id::varchar || ':' || coalesce(address::varchar, panel_id)
+where identity_key is null;
+alter table dtu_panels alter column identity_key set not null;
+alter table dtu_panels drop constraint if exists dtu_panels_dtu_id_panel_id_key;
+create unique index uk_dtu_panels_identity_key on dtu_panels(identity_key);
+create index idx_dtu_panels_protocol_identity on dtu_panels(dtu_id, panel_id, active);
+
+-- The old relation engine and inferred actual-link table have no remaining
+-- product authority. Current planning and verification use planned_port_links
+-- and planned_link_verifications.
+drop trigger if exists trg_sync_nms_relation_expected_mapping on nms_port_relations;
+drop function if exists sync_nms_relation_expected_mapping();
+drop view if exists nms_relation_status_view;
+alter table nms_mac_events drop column if exists relation_id;
+alter table nms_mac_policies drop column if exists relation_id;
+drop table if exists nms_terminal_macs;
+drop table if exists nms_port_relations;
+drop trigger if exists trg_actual_port_endpoint_unique on actual_port_links;
+drop function if exists enforce_active_actual_port_endpoint();
+drop table if exists actual_port_links;
+delete from nms_service_health where component = 'CORRELATION_ENGINE';
+
+-- Building-scoped maintainable CAD symbol rules. The source pattern uses '#'
+-- as the numeric suffix placeholder, for example WL# or DATA-#.
+create table cad_recognition_rules (
+    id bigserial primary key,
+    building_id bigint not null references buildings(id) on delete cascade,
+    source_pattern varchar(128) not null,
+    service_type varchar(32) not null,
+    enabled boolean not null default true,
+    created_by varchar(128) not null,
+    created_at timestamp not null default now(),
+    updated_at timestamp not null default now(),
+    constraint ck_cad_recognition_rule_pattern check (
+        length(source_pattern) - length(replace(source_pattern, '#', '')) = 1
+    ),
+    constraint ck_cad_recognition_rule_service check (service_type in (
+        'DATA', 'VOICE', 'ACCESS_CONTROL', 'SURVEILLANCE', 'AP', 'PRINTER', 'OTHER'
+    )),
+    unique(building_id, source_pattern)
+);
+create index idx_cad_recognition_rules_building on cad_recognition_rules(building_id, enabled, id);

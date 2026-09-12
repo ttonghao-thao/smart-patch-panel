@@ -15,9 +15,12 @@ import static org.mockito.Mockito.when;
 import com.smartpatch.panel.rack.PortTopologyService;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
 import org.apache.poi.ss.usermodel.DataFormatter;
 import org.apache.poi.ss.usermodel.Workbook;
 import org.apache.poi.hssf.usermodel.HSSFWorkbook;
@@ -250,6 +253,78 @@ class TemplateExcelImportServiceTest {
 
         assertEquals(1, result.get("validCount"));
         assertEquals(0, result.get("invalidCount"));
+    }
+
+    @Test
+    void previewIncludesExpiryAndCannotBeCommittedTwiceEvenConcurrently() throws Exception {
+        TemplateExcelImportService service = new TemplateExcelImportService(mock(JdbcTemplate.class));
+        Map<String, Object> preview = service.validateInfoPoints(workbook(
+            "信息点",
+            TemplateExcelImportService.INFO_POINT_HEADERS,
+            List.of()
+        ));
+        assertTrue(String.valueOf(preview.get("expiresAt")).endsWith("Z"));
+
+        var ready = new CountDownLatch(2);
+        var start = new CountDownLatch(1);
+        var executor = Executors.newFixedThreadPool(2);
+        try {
+            var submit = (java.util.concurrent.Callable<String>) () -> {
+                ready.countDown();
+                start.await();
+                try {
+                    service.commitInfoPoints(Map.of("importId", preview.get("importId")));
+                    return "committed";
+                } catch (ResponseStatusException error) {
+                    return error.getReason();
+                }
+            };
+            var first = executor.submit(submit);
+            var second = executor.submit(submit);
+            ready.await();
+            start.countDown();
+            assertEquals(
+                List.of("committed", "导入预校验结果不存在、已过期、正在提交或Backend已重启，请重新上传校验；已提交数据不会撤销"),
+                java.util.stream.Stream.of(first.get(), second.get()).sorted().toList()
+            );
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    void expiredPreviewMustBeRevalidated() throws Exception {
+        TemplateExcelImportService service = new TemplateExcelImportService(
+            mock(JdbcTemplate.class), null, Duration.ofNanos(1), 10, 100
+        );
+        Map<String, Object> preview = service.validateInfoPoints(workbook(
+            "信息点",
+            TemplateExcelImportService.INFO_POINT_HEADERS,
+            List.of()
+        ));
+
+        ResponseStatusException error = assertThrows(
+            ResponseStatusException.class,
+            () -> service.commitInfoPoints(Map.of("importId", preview.get("importId")))
+        );
+
+        assertTrue(error.getReason().contains("已过期"));
+    }
+
+    @Test
+    void previewCapacityLimitReturnsAnActionableError() throws Exception {
+        TemplateExcelImportService service = new TemplateExcelImportService(
+            mock(JdbcTemplate.class), null, Duration.ofMinutes(30), 1, 100
+        );
+        service.validateInfoPoints(workbook("信息点", TemplateExcelImportService.INFO_POINT_HEADERS, List.of()));
+
+        ResponseStatusException error = assertThrows(
+            ResponseStatusException.class,
+            () -> service.validateInfoPoints(workbook("信息点", TemplateExcelImportService.INFO_POINT_HEADERS, List.of()))
+        );
+
+        assertEquals(org.springframework.http.HttpStatus.TOO_MANY_REQUESTS, error.getStatusCode());
+        assertTrue(error.getReason().contains("容量已满"));
     }
 
     private MockMultipartFile workbook(String sheetName, List<String> headers, List<List<String>> rows) throws Exception {

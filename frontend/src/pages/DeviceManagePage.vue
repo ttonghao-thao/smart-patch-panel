@@ -45,6 +45,7 @@ const editing = ref<DeviceAsset>();
 const targetGroup = ref<DtuGroup>();
 const panelModelId = ref<number>();
 const form = ref(emptyForm());
+const supportedSnmpVersions = ['v1', 'v2c'];
 
 function emptyForm() {
   return {
@@ -59,6 +60,9 @@ const selectedModel = computed(() => models.value.find((item) => Number(item.id)
 const filteredModels = computed(() => models.value.filter((item) => String(item.device_category).toUpperCase() === form.value.deviceType));
 const panelModels = computed(() => models.value.filter((item) => String(item.device_category).toUpperCase() === 'ELECTRONIC_PATCH_PANEL'));
 const selectedPanelModel = computed(() => panelModels.value.find((item) => Number(item.id) === Number(panelModelId.value)));
+const unsupportedSnmpVersion = computed(() => form.value.deviceType === 'SWITCH'
+  && Boolean(form.value.snmpVersion)
+  && !supportedSnmpVersions.includes(form.value.snmpVersion));
 const dtuTreeRows = computed(() => dtuGroups.value.map((group) => ({
   ...group.dtu,
   treeKey: `dtu-${group.dtuControllerId}`,
@@ -153,6 +157,7 @@ async function save() {
   if (form.value.deviceType !== 'ELECTRONIC_PATCH_PANEL' && !form.value.modelId) return ElMessage.warning('请选择设备型号');
   if (form.value.rackId && !form.value.startU) return ElMessage.warning('选择所属机柜后必须选择起始 U 位');
   if (form.value.deviceType === 'SWITCH' && (!form.value.snmpVersion || !form.value.snmpCommunity.trim())) return ElMessage.warning('交换机必须填写 SNMP 配置');
+  if (unsupportedSnmpVersion.value) return ElMessage.warning('当前采集器仅支持 SNMP v1 或 v2c，请修改版本后保存');
   saving.value = true;
   try {
     const payload = {
@@ -288,7 +293,17 @@ onMounted(loadData);
         <el-form-item label="设备型号" required><template v-if="form.deviceType === 'ELECTRONIC_PATCH_PANEL'"><el-input :model-value="editing?.group?.effectivePanelModelCode || editing?.modelCode || '由所属 DTU 的统一配线架型号管理'" disabled /><div class="field-tip">请在所属 DTU 行使用“统一配线架型号”修改。</div></template><el-select v-else v-model="form.modelId" class="full" filterable @change="onModelChange"><el-option v-for="model in filteredModels" :key="model.id" :label="model.model_code" :value="model.id" /></el-select></el-form-item>
         <el-form-item label="厂商"><el-input :model-value="brandName({ modelId: form.modelId })" disabled /></el-form-item>
         <el-form-item v-if="form.deviceType !== 'CABLE_MANAGER'" label="管理IP"><el-input v-model="form.ipAddress" placeholder="选填" /></el-form-item>
-        <template v-if="form.deviceType === 'SWITCH'"><el-form-item label="SNMP版本" required><el-select v-model="form.snmpVersion" class="full"><el-option label="v1" value="v1" /><el-option label="v2c" value="v2c" /><el-option label="v3" value="v3" /></el-select></el-form-item><el-form-item label="SNMP团体字" required><el-input v-model="form.snmpCommunity" /></el-form-item></template>
+        <template v-if="form.deviceType === 'SWITCH'">
+          <el-form-item label="SNMP版本" required>
+            <el-select v-model="form.snmpVersion" class="full">
+              <el-option v-if="unsupportedSnmpVersion" :label="`${form.snmpVersion}（当前不支持，请改为 v1/v2c）`" :value="form.snmpVersion" disabled />
+              <el-option label="v1" value="v1" />
+              <el-option label="v2c" value="v2c" />
+            </el-select>
+            <div v-if="unsupportedSnmpVersion" class="field-tip">旧配置仍可查看；当前采集器无法使用该版本，保存前必须改为 v1 或 v2c。</div>
+          </el-form-item>
+          <el-form-item label="SNMP团体字" required><el-input v-model="form.snmpCommunity" /></el-form-item>
+        </template>
         <el-divider content-position="left">安装位置</el-divider>
         <el-form-item label="所属机柜"><el-select v-model="form.rackId" class="full" clearable filterable placeholder="选择配线间机柜" @change="onRackChange"><el-option v-for="rack in racks" :key="rack.id" :label="rackLabel(rack)" :value="rack.id" /></el-select></el-form-item>
         <el-form-item label="起始U位"><el-input-number v-model="form.startU" :min="1" :disabled="!form.rackId" /></el-form-item>

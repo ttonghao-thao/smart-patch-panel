@@ -19,7 +19,7 @@ smart-patch-panel 是面向楼宇布线运维的浏览器平台：管理空间�
 
 仓库实现Frontend、Backend、cad-converter、数据库迁移和部署配置。DTU/配线架固件、RS485硬件及交换机操作系统是外部系统，平台实现不证明它们已经现场验收。
 
-RFID与SNMP联合核验不证明精确实际跳线对。独立巡检、园区GIS/光缆、通用DWG/GeoJSON、桌面客户端不属于当前实现范围。保留的兼容接口与未完成约束见[TASK_BOARD](TASK_BOARD.md)，未来事项见[Planned](PLANNED.md)。
+RFID与SNMP联合核验不证明精确实际跳线对。独立巡检、园区GIS/光缆、通用DWG/GeoJSON、桌面客户端不属于当前实现范围。未实现能力、暂缓事项和验收缺口统一见[TASK_BOARD](TASK_BOARD.md)。
 
 设备侧原始协议文件为 `docs/线架系统功能需求与MQTT协议设计.md`；平台当前契约和已知分歧由[INTERFACES](INTERFACES.md)集中说明，文档中的硬件“已实现”不作为固件证据。
 

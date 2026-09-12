@@ -155,7 +155,7 @@ CONTROL.payload={command,target,params}。下表target为报文目标，不是RE
 <a id="switch"></a>
 ## SNMP、SSH与VCT
 
-SNMP4J Collector只接受v1/v2c，从已配置IP/版本/团体字目标读系统、接口和MAC；OID、端口命名/物理识别及绑定规则以[Snmp4jNmsSwitchCollector.java](../backend/src/main/java/com/smartpatch/panel/service/snmp/Snmp4jNmsSwitchCollector.java)、[NmsSnmpPollingService.java](../backend/src/main/java/com/smartpatch/panel/service/NmsSnmpPollingService.java)及其调用适配器为准。扫描不做Ping/ARP全网资产发现，SNMPv3/所有MIB/LLDP覆盖未获实现证明。
+SNMP4J Collector和设备保存校验只接受v1/v2c，从已配置IP/版本/团体字目标读系统、接口和MAC；旧v3记录可查看但保存时必须改为支持版本。OID、端口命名/物理识别及绑定规则以[Snmp4jNmsSwitchCollector.java](../backend/src/main/java/com/smartpatch/panel/service/snmp/Snmp4jNmsSwitchCollector.java)、[NmsSnmpPollingService.java](../backend/src/main/java/com/smartpatch/panel/service/NmsSnmpPollingService.java)及其调用适配器为准。扫描不做Ping/ARP全网资产发现，SNMPv3、所有MIB和LLDP覆盖未实现。
 
 VCT只使用固定Huawei VRP/H3C Comware/Cisco IOS适配器；接口名严格校验，不接受任意CLI。SSHJ连接固定SHA-256主机指纹，密码经部署密钥AES-GCM加密，探测只提供待核对候选值；不自动enable提权。[VctVendorProfile.java](../backend/src/main/java/com/smartpatch/panel/service/vct/VctVendorProfile.java)、[SshjSwitchCliClient.java](../backend/src/main/java/com/smartpatch/panel/service/vct/SshjSwitchCliClient.java)、[VctCredentialCipher.java](../backend/src/main/java/com/smartpatch/panel/service/vct/VctCredentialCipher.java)。
 
@@ -168,18 +168,18 @@ OTA ZIP要求单manifest.yml/.yaml和单bin，校验大小及MD5/SHA256实际值
 
 ### Excel
 
-GET `/api/information-points/import/template`和`/api/rack/static-links/import/template`返回现行空XLSX。对应POST validate接受multipart字段file（xlsx/xls），返回importId、total、validCount、invalidCount、rows[{rowIndex,valid,data,errors}]；POST commit JSON引用importId，onlyValid默认true，信息点duplicateStrategy为overwrite/skip/error（默认overwrite，未知值也回落overwrite）。成功/失败行数以返回结果为准，不能按HTTP200宣称整批成功。
+GET `/api/information-points/import/template`和`/api/rack/static-links/import/template`返回现行空XLSX。对应POST validate接受multipart字段file（xlsx/xls），返回importId、createdAt、expiresAt、total、validCount、invalidCount、rows[{rowIndex,valid,data,errors}]；POST commit JSON引用importId，onlyValid默认true，信息点duplicateStrategy为overwrite/skip/error（默认overwrite，未知值也回落overwrite）。成功/失败行数以返回结果为准，不能按HTTP200宣称整批成功。
 
 - 信息点Sheet匹配“信息点”，15列顺序：楼栋名称、楼层名称、楼层号、房间名称、房间号、房间类型、信息点ID、信息点IP、信息点MAC、信息点主机名称、部门、联系人、电话、类型、重要程度。
 - 静态链路Sheet匹配“静态链路信息”，18列顺序分三组：交换机7列（楼栋名称、楼层名称、房间名称、房间类型、交换机ID、交换机端口ID、交换机端口名）；配线架6列（楼栋名称、楼层名称、房间名称、房间类型、配线架ID、配线架端口）；信息点5列（楼栋名称、楼层名称、房间名称、房间类型、信息点ID）。全部必填，不创建缺失位置。
 - 表头数量/顺序严格；静态附件旧4列及IODemo/demo不是当前模板。信息点导出同15列，可重新导入。端口ID含义见[领域标识](DOMAIN_MODEL.md#ports)，不能传数据库主键代替模板中的业务端口编号。
-- 预览为进程内ConcurrentHashMap，提交后删除；每行独立事务，整批可能部分成功。已确认采用重新校验方案：Backend重启、预览过期或请求切换实例后，提交返回400并要求重新上传校验；已提交数据不会撤销。多实例部署需粘性会话或接受重新校验。
+- 预览为Backend进程内有界缓存，默认有效30分钟、最多100份且合计50000行，默认每60秒清理过期项；容量满返回429。提交开始即原子占用并移除importId，同一预览的并发或重复提交只有一个请求可执行；每行独立事务，整批可能部分成功。Backend重启、预览过期、正在/已经提交或请求切换实例后，提交返回400并要求重新上传校验；已提交数据不会撤销。多实例部署需粘性会话或接受重新校验。
 
 字段格式、位置/枚举、重复策略及响应计数的唯一实现来源：[TemplateExcelImportService.java](../backend/src/main/java/com/smartpatch/panel/service/TemplateExcelImportService.java)。旧附件适用范围见[历史导入样例](LEGACY_IMPORT_SAMPLES.md)。
 
 ### 报表
 
-GET `/api/reports/{type}`、`/{type}/export`和`/{type}/drilldown`使用相同集合与筛选。响应声明`semantics/dateField/keywordEnabled/dateEnabled/drilldownEnabled`；不支持的类型或筛选返回400。
+GET `/api/reports/{type}`、`/{type}/export`和`/{type}/drilldown`使用相同集合与筛选。汇总响应声明`semantics/dateField/keywordEnabled/dateEnabled/drilldownEnabled`；页面保存最近成功生成的类型与筛选快照，条件变化后必须重新生成才能导出或下钻。不支持的类型或筛选返回400。
 
 | type | 口径 | 可用筛选 | 下钻维度 |
 |---|---|---|---|
@@ -193,6 +193,8 @@ GET `/api/reports/{type}`、`/{type}/export`和`/{type}/drilldown`使用相同�
 | port-alerts | 期间首次发生的端口告警；只含PATCH_PANEL_PORT/DEVICE_PORT来源 | keyword、startDate/endDate按`first_seen_at` | alert_type |
 
 日期格式为`YYYY-MM-DD`，开始日包含00:00起，结束日包含全天并以次日00:00为排他上界；结束日不得早于开始日。当前存量报表拒绝日期参数，不提供历史时点快照。静态/信息点/指令其他正式导出见[ImportExportController.java](../backend/src/main/java/com/smartpatch/panel/controller/ImportExportController.java)。
+
+下钻另接收`page`（默认1）和`size`（默认20，范围1～100），返回`total/page/size/pages/rows`；排序使用稳定的事件时间或主键倒序，前端可翻阅超过100条的完整结果。`devices`是明细表，不绘制count柱图；其余聚合报表只用响应中的count绘图。
 
 ### CAD
 
@@ -218,12 +220,13 @@ Backend→converter：POST /convert/building-dxf，JSON {sourcePath,outputDir,re
 | 边界 | 当前默认/行为 |
 |---|---|
 | HTTP入口 | 本地Vite5173→Backend8080；Compose宿主8088→Nginx80，Backend8080亦映射；converter8090仅容器网络 |
-| 数据/缓存 | PostgreSQL16、Redis7；宿主端口在Compose映射，非全部内网隔离；Flyway只扫描final-schema |
+| 数据/缓存 | PostgreSQL16、Redis7；宿主端口在Compose映射，非全部内网隔离；Flyway只扫描final-schema，当前只有V1基线且不支持旧库升级 |
 | MQTT | APP_MQTT_*启动同步默认配置；最多一条活动连接；可选mqtt-broker profile或外部Broker；根默认为线架系统，重试与重载由Gateway承担 |
 | 身份/时效 | JWT_SECRET至少32字节；用户缓存默认15s；WebSocket一次性票据默认30s且存于当前Backend进程；首次改密默认启用；APP_CORS_ALLOWED_ORIGINS按来源配置 |
 | 观测 | SNMP周期默认关闭、120s间隔；核验RFID/SNMP与端口概览新鲜度分别默认5m；DTU心跳超时180s、指标历史7天 |
 | VCT | APP_NMS_VCT_CREDENTIAL_KEY默认空，max-output-chars默认50000；存在代码不等于凭据已配置 |
 | 文件/CAD | 普通上传20MiB；CAD256MiB；Spring文件256MB/请求260MB，Nginx260m；转换参数64KiB、结果32MiB、执行600s、HTTP槽2 |
+| Excel预览 | APP_IMPORT_PREVIEW_TTL默认30m、MAX_ENTRIES默认100、MAX_ROWS默认50000、CLEANUP_DELAY_MS默认60000；均为单Backend进程范围 |
 | CAD运行 | 本地CAD_CONVERTER_URL=embedded，脚本依赖python3；Compose为HTTP共享卷，转换器默认2GiB/2CPU |
 | 日志/时间 | 业务包默认DEBUG会记MQTT完整Payload；BACKEND_LOG_LEVEL可调整；Compose默认Asia/Shanghai，协议时间戳仍Unix毫秒 |
 

@@ -4,7 +4,7 @@
 
 ## 开始工作
 
-1. 阅读 `AGENTS.md`、`docs/PROJECT_CORE.md`、协议相关章节、`docs/DECISIONS.md` 的当前摘要和 `docs/TASK_BOARD.md`。
+1. 按 `AGENTS.md` 选择当前任务需要的文档章节；不额外要求通读协议、DECISIONS、features或历史记录。同一任务中未变化的已读内容不重复加载。
 2. 确认工作区干净并同步主线：
 
    ```bash
@@ -23,19 +23,19 @@
 
 | 变化 | 必须更新 |
 | --- | --- |
-| 用户可见功能、业务规则、菜单或接口 | `docs/features/` 对应功能说明 |
+| 用户可见功能、业务规则、菜单或接口 | 更新唯一负责的核心文档；操作步骤更新现有用户手册，必要回归更新对应清单，不新增平行的当前事实源 |
 | 每次需求、修复或重构 | `docs/changes/YYYY-MM-DD-主题.md` |
 | 长期架构、数据模型或协作决定 | `docs/decisions/ADR-NNN-主题.md`，并更新 `docs/DECISIONS.md` 摘要 |
 | 高风险或反复修改点 | `docs/regression/` 对应回归清单 |
 | MQTT Topic、字段、状态机或 DTU 行为 | `docs/线架系统功能需求与MQTT协议设计.md` 和发布副本 |
-| 环境变量或运行方式 | `.env.example` 和 `README.md` |
+| 环境变量或运行方式 | `.env.example` 和 `docs/INTERFACES.md` 的运行配置；README仅维护入口 |
 | 数据库结构 | 在`backend/src/main/resources/db/final-schema`新增Flyway migration，禁止修改已发布migration；`db/migration`仅为历史参考 |
 
-不要把完整功能历史持续堆入 `TASK_BOARD.md`。任务板只记录近期完成项和验证结果；完整当前功能写入 `docs/features/`，每次变化写入 `docs/changes/`。
+`TASK_BOARD.md`只保留NOW、NEXT、BLOCKED和KNOWN ISSUES，不展开已完成编号、历史测试结果或完整功能。旧features已归档，当前规则以核心文档和源码为准；每次变化写入changes，完成历史不重复抄回任务板。
 
 ## 数据库迁移协作
 
-- 新增迁移前先执行`git pull --ff-only`，检查运行目录`backend/src/main/resources/db/final-schema`的最大版本号；不要从历史`db/migration`取下一个版本。
+- 当前新开局基线只有`V1__final_schema.sql`。新增迁移前先执行`git pull --ff-only`并检查运行目录最大版本号；V1发布后从V2开始追加，不从历史`db/migration`取版本。
 - 创建迁移后立即在 Issue 或 PR 中声明版本号。
 - 合并前再次同步主线并运行 `scripts/check-repository-governance.ps1`，重复版本必须在合并前改号。
 - 已进入共享主线或部署环境的 migration 只允许追加修复，不允许重写。

@@ -107,18 +107,28 @@ public class ReportController {
         @RequestParam String value,
         @RequestParam(required = false) String keyword,
         @RequestParam(required = false) String startDate,
-        @RequestParam(required = false) String endDate
+        @RequestParam(required = false) String endDate,
+        @RequestParam(defaultValue = "1") int page,
+        @RequestParam(defaultValue = "20") int size
     ) {
         ReportFilter filter = validateFilter(type, keyword, startDate, endDate);
         if (!DRILLDOWN_REPORTS.contains(type) || !expectedDimension(type).equals(dimension)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "该报表不支持此下钻维度");
         }
+        if (page < 1 || size < 1 || size > 100) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "页码必须大于等于1，每页数量必须为1到100");
+        }
+        DrilldownPage drilldownPage = drilldownRows(type, value, filter, page, size);
         return Map.of(
             "type", type,
             "dimension", dimension,
             "value", value,
             "filters", filter.toMap(),
-            "rows", drilldownRows(type, value, filter)
+            "total", drilldownPage.total(),
+            "page", page,
+            "size", size,
+            "pages", drilldownPage.total() == 0 ? 0 : (drilldownPage.total() + size - 1) / size,
+            "rows", drilldownPage.rows()
         );
     }
 
@@ -164,35 +174,73 @@ public class ReportController {
         };
     }
 
-    private List<Map<String, Object>> drilldownRows(String type, String value, ReportFilter filter) {
+    private DrilldownPage drilldownRows(String type, String value, ReportFilter filter, int page, int size) {
         String like = filter.like();
-        return switch (type) {
-            case "info-point-usage" -> jdbcTemplate.queryForList(
-                "select ip.* from info_points ip where lower(ip.status) = lower(?) and lower(concat_ws(' ', ip.code, ip.name, ip.location)) like ? order by ip.id desc limit 100",
-                value, like
+        DrilldownQuery query = switch (type) {
+            case "info-point-usage" -> new DrilldownQuery(
+                "select ip.* from info_points ip where lower(ip.status) = lower(?) and lower(concat_ws(' ', ip.code, ip.name, ip.location)) like ?",
+                "ip.id desc",
+                List.of(value, like)
             );
-            case "patch-port-usage" -> jdbcTemplate.queryForList(
-                "select p.* from ports p join devices d on d.id = p.device_id where d.device_type = 'ELECTRONIC_PATCH_PANEL' and lower(p.status) = lower(?) and lower(concat_ws(' ', d.device_id, p.port_name, p.port_id::text)) like ? order by p.id desc limit 100",
-                value, like
+            case "patch-port-usage" -> new DrilldownQuery(
+                "select p.* from ports p join devices d on d.id = p.device_id where d.device_type = 'ELECTRONIC_PATCH_PANEL' and lower(p.status) = lower(?) and lower(concat_ws(' ', d.device_id, p.port_name, p.port_id::text)) like ?",
+                "p.id desc",
+                List.of(value, like)
             );
-            case "department-info-points" -> jdbcTemplate.queryForList(
-                "select ip.*, profile.department, profile.person_name, profile.phone from info_points ip left join info_point_profiles profile on profile.info_point_id = ip.id where coalesce(nullif(btrim(profile.department), ''), '未设置') = ? and lower(concat_ws(' ', ip.code, ip.name, profile.search_text, profile.department)) like ? order by ip.id desc limit 100",
-                value, like
+            case "department-info-points" -> new DrilldownQuery(
+                "select ip.*, profile.department, profile.person_name, profile.phone from info_points ip left join info_point_profiles profile on profile.info_point_id = ip.id where coalesce(nullif(btrim(profile.department), ''), '未设置') = ? and lower(concat_ws(' ', ip.code, ip.name, profile.search_text, profile.department)) like ?",
+                "ip.id desc",
+                List.of(value, like)
             );
-            case "commands" -> queryEventRows(
+            case "commands" -> eventDrilldownQuery(
                 "select c.* from commands c where lower(c.status) = lower(?) and lower(concat_ws(' ', c.command_no, c.command_type, c.issued_by, c.dtu_code)) like ?",
-                "c.created_at", " order by c.created_at desc, c.id desc limit 100", filter, value
+                "c.created_at", "c.created_at desc, c.id desc", filter, value
             );
-            case "port-alerts" -> queryEventRows(
+            case "port-alerts" -> eventDrilldownQuery(
                 "select a.* from alerts a where a.source_type in ('PATCH_PANEL_PORT', 'DEVICE_PORT') and lower(a.alert_type) = lower(?) and lower(concat_ws(' ', a.alert_no, a.alert_type, a.severity, a.title, a.content)) like ?",
-                "a.first_seen_at", " order by a.first_seen_at desc, a.id desc limit 100", filter, value
+                "a.first_seen_at", "a.first_seen_at desc, a.id desc", filter, value
             );
-            case "links" -> jdbcTemplate.queryForList(
-                "select sl.* from static_links sl where lower(sl.status) = lower(?) and lower(concat_ws(' ', sl.link_code, sl.name, sl.owner_department)) like ? order by sl.id desc limit 100",
-                value, like
+            case "links" -> new DrilldownQuery(
+                "select sl.* from static_links sl where lower(sl.status) = lower(?) and lower(concat_ws(' ', sl.link_code, sl.name, sl.owner_department)) like ?",
+                "sl.id desc",
+                List.of(value, like)
             );
             default -> throw unsupportedType(type);
         };
+        Object[] args = query.args().toArray();
+        Long totalValue = jdbcTemplate.queryForObject(
+            "select count(*) from (" + query.sql() + ") report_drilldown",
+            Long.class,
+            args
+        );
+        List<Object> pageArgs = new ArrayList<>(query.args());
+        pageArgs.add(size);
+        pageArgs.add((long) (page - 1) * size);
+        List<Map<String, Object>> pageRows = jdbcTemplate.queryForList(
+            query.sql() + " order by " + query.orderBy() + " limit ? offset ?",
+            pageArgs.toArray()
+        );
+        return new DrilldownPage(totalValue == null ? 0 : totalValue, pageRows);
+    }
+
+    private DrilldownQuery eventDrilldownQuery(
+        String prefix, String timeColumn, String orderBy, ReportFilter filter, Object... leadingArgs
+    ) {
+        StringBuilder sql = new StringBuilder(prefix);
+        List<Object> args = new ArrayList<>();
+        for (Object leadingArg : leadingArgs) {
+            args.add(leadingArg);
+        }
+        args.add(filter.like());
+        if (filter.startDate() != null) {
+            sql.append(" and ").append(timeColumn).append(" >= ?::date");
+            args.add(filter.startDate().toString());
+        }
+        if (filter.endDate() != null) {
+            sql.append(" and ").append(timeColumn).append(" < (?::date + interval '1 day')");
+            args.add(filter.endDate().toString());
+        }
+        return new DrilldownQuery(sql.toString(), orderBy, args);
     }
 
     private List<Map<String, Object>> queryEventRows(
@@ -279,5 +327,11 @@ public class ReportController {
                 "endDate", endDate == null ? "" : endDate.toString()
             );
         }
+    }
+
+    private record DrilldownQuery(String sql, String orderBy, List<Object> args) {
+    }
+
+    private record DrilldownPage(long total, List<Map<String, Object>> rows) {
     }
 }

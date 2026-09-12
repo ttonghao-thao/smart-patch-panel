@@ -81,8 +81,12 @@ class ReportControllerTest {
     @Test
     void drilldownReusesKeywordAndEventDateFilters() {
         when(jdbcTemplate.queryForList(anyString(), any(Object[].class))).thenReturn(List.of());
+        when(jdbcTemplate.queryForObject(anyString(), org.mockito.ArgumentMatchers.eq(Long.class), any(Object[].class)))
+            .thenReturn(101L);
 
-        controller.drilldown("commands", "status", "FAILED", "DTU-1", "2026-08-01", "2026-08-31");
+        Map<String, Object> result = controller.drilldown(
+            "commands", "status", "FAILED", "DTU-1", "2026-08-01", "2026-08-31", 2, 50
+        );
 
         ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
         ArgumentCaptor<Object[]> args = ArgumentCaptor.forClass(Object[].class);
@@ -90,8 +94,23 @@ class ReportControllerTest {
         assertThat(sql.getValue()).contains(
             "lower(c.status) = lower(?)",
             "c.created_at >= ?::date",
-            "c.created_at < (?::date + interval '1 day')"
+            "c.created_at < (?::date + interval '1 day')",
+            "order by c.created_at desc, c.id desc limit ? offset ?"
         );
-        assertThat(args.getValue()).containsExactly("FAILED", "%dtu-1%", "2026-08-01", "2026-08-31");
+        assertThat(args.getValue()).containsExactly("FAILED", "%dtu-1%", "2026-08-01", "2026-08-31", 50, 50L);
+        assertThat(result)
+            .containsEntry("total", 101L)
+            .containsEntry("page", 2)
+            .containsEntry("size", 50)
+            .containsEntry("pages", 3L);
+    }
+
+    @Test
+    void drilldownRejectsInvalidPagination() {
+        assertThatThrownBy(() -> controller.drilldown(
+            "links", "status", "ACTIVE", null, null, null, 0, 20
+        ))
+            .isInstanceOf(ResponseStatusException.class)
+            .hasMessageContaining("页码");
     }
 }

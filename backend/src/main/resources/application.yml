@@ -40,6 +40,11 @@ mybatis-plus:
       id-type: auto
 
 app:
+  import:
+    preview-ttl: ${APP_IMPORT_PREVIEW_TTL:30m}
+    preview-max-entries: ${APP_IMPORT_PREVIEW_MAX_ENTRIES:100}
+    preview-max-rows: ${APP_IMPORT_PREVIEW_MAX_ROWS:50000}
+    preview-cleanup-delay-ms: ${APP_IMPORT_PREVIEW_CLEANUP_DELAY_MS:60000}
   link-verification:
     panel-stale-after: ${APP_LINK_VERIFICATION_PANEL_STALE_AFTER:5m}
     snmp-stale-after: ${APP_LINK_VERIFICATION_SNMP_STALE_AFTER:5m}

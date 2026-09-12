@@ -14,14 +14,19 @@ describe('report and import contracts', () => {
     expect(reportPageSource).toContain("按首次发生日期");
   });
 
-  it('passes the same filters to report export and drilldown', () => {
-    expect(reportPageSource).toContain("params: requestFilters.value");
-    expect(reportPageSource).toContain("params: { dimension, value, ...requestFilters.value }");
+  it('freezes successful filters for report export and paged drilldown', () => {
+    expect(reportPageSource).toContain("generatedRequest.value = request");
+    expect(reportPageSource).toContain("request.params");
+    expect(reportPageSource).toContain("page: drillPage.value, size: drillSize");
+    expect(reportPageSource).toContain("筛选条件已变化，请重新生成报表");
+    expect(reportPageSource).toContain("request.type !== 'devices'");
   });
 
   it('states that import previews must be revalidated after backend restart', () => {
-    expect(infoPointPageSource).toContain("服务重启或请求切换到其他实例后，需要重新上传校验");
-    expect(rackPageSource).toContain("服务重启或请求切换到其他实例后，需要重新上传校验");
+    expect(infoPointPageSource).toContain("过期、服务重启或请求切换到其他实例后需重新上传校验");
+    expect(rackPageSource).toContain("过期、服务重启或请求切换到其他实例后需重新上传校验");
+    expect(infoPointPageSource).toContain('preview.expiresAt');
+    expect(rackPageSource).toContain('preview.expiresAt');
   });
 
   it('removes retired rack domain variants and represents SQL null', () => {

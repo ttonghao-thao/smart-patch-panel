@@ -2,9 +2,12 @@
 
 每项需求、缺陷修复或重构建立一个独立 Markdown 文件，命名为 `YYYY-MM-DD-主题.md`。记录“为什么改、最终改成什么、影响哪里、怎样验证”，避免后续只能从提交或聊天中猜测。
 
-新记录从 `docs/templates/change.md` 复制。一个文件对应一个可验收主题，可关联多个提交，但应链接唯一 Issue/PR。功能当前状态仍写在 `docs/features/`，这里保留历史上下文和反复修改原因。
+新记录从 `docs/templates/change.md` 复制。一个文件对应一个可验收主题，可关联多个提交；有Issue/PR时链接对应记录。当前事实写入唯一负责的核心文档，这里保留历史上下文和反复修改原因，不作为默认阅读列表。
 
 ## 索引
+
+- [2026-09-12 O01～O06修复、单一Schema与文档精简](2026-09-12-optimization-and-schema-reset.md)
+- [2026-09-12 后续工作规划与阅读入口精简](2026-09-12-backlog-and-reading-entry.md)
 
 - [2026-09-12 D08～D10与基线整改收尾](2026-09-12-final-baseline-contracts.md)
 

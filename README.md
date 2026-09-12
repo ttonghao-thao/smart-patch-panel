@@ -7,8 +7,8 @@
 ## 开发入口
 
 1. 先读 [AGENTS.md](AGENTS.md)。
-2. 阅读 [PROJECT_CORE](docs/PROJECT_CORE.md) 和 [TASK_BOARD](docs/TASK_BOARD.md)。
-3. 按任务选择：
+2. 首次进入读 [PROJECT_CORE](docs/PROJECT_CORE.md)，当前任务读精简的 [TASK_BOARD](docs/TASK_BOARD.md)；未变化的已读内容不重复加载。
+3. 按任务选1～2份相关章节，不递归展开链接：
    - 架构、页面、部署：[ARCHITECTURE](docs/ARCHITECTURE.md)
    - 资产、Schema、端口和链路：[DOMAIN_MODEL](docs/DOMAIN_MODEL.md)
    - REST、MQTT、RS485、SNMP/SSH、VCT和导入：[INTERFACES](docs/INTERFACES.md)
@@ -21,10 +21,10 @@ MQTT 协议源为 [线架系统功能需求与 MQTT 协议设计](docs/线架系
 - `frontend/`：Vue 3、TypeScript、Vite、Element Plus。
 - `backend/`：Spring Boot 3、Java 17、PostgreSQL、Flyway、MQTT、SNMP、SSH。
 - `cad-converter/`：Python 3.12 DXF 解析和 SVG 输出。
-- `backend/src/main/resources/db/final-schema/`：当前唯一运行迁移链。
+- `backend/src/main/resources/db/final-schema/V1__final_schema.sql`：当前唯一运行Schema基线。
 - `docker-compose.yml`：Linux Compose 部署；浏览器访问 Frontend/Nginx。
 
-历史 `backend/src/main/resources/db/migration/` 只用于追溯，不能用于当前建库。新环境必须在空 PostgreSQL 上顺序执行 `final-schema` 全部版本；当前交付不承诺旧库升级。
+历史 `backend/src/main/resources/db/migration/` 只用于追溯，不能用于当前建库。新环境只在空 PostgreSQL 上执行单一V1基线；当前交付不支持旧库升级。
 
 ## 本地验证
 

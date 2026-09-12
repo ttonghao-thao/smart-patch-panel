@@ -12,7 +12,12 @@ function Add-Failure {
 
 $requiredPaths = @(
     'CONTRIBUTING.md',
-    'docs/FEATURES.md',
+    'docs/PROJECT_CORE.md',
+    'docs/ARCHITECTURE.md',
+    'docs/DOMAIN_MODEL.md',
+    'docs/INTERFACES.md',
+    'docs/DECISIONS.md',
+    'docs/TASK_BOARD.md',
     'docs/changes/README.md',
     'docs/decisions/README.md',
     'docs/regression/README.md',

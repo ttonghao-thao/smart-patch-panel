@@ -113,10 +113,15 @@ interface ImportPreviewRow {
 
 interface ImportPreview {
   importId: string;
+  expiresAt: string;
   total: number;
   validCount: number;
   invalidCount: number;
   rows: ImportPreviewRow[];
+}
+
+function previewExpiry(preview?: ImportPreview) {
+  return preview?.expiresAt ? new Date(preview.expiresAt).toLocaleString() : '未知';
 }
 
 interface RackDeleteImpact {
@@ -766,6 +771,10 @@ async function saveSwitch() {
     ElMessage.warning('交换机必须选择 SNMP 版本并填写 SNMP 团体字');
     return;
   }
+  if (isSwitchDevice.value && !['v1', 'v2c'].includes(switchForm.value.snmpVersion)) {
+    ElMessage.warning('当前采集器仅支持 SNMP v1 或 v2c，请到设备管理中修正旧配置');
+    return;
+  }
   if (isPatchPanelDevice.value && !switchForm.value.dtuControllerId) {
     ElMessage.warning('配线架上架时必须选择控制 DTU');
     return;
@@ -939,6 +948,10 @@ async function commitStaticLinkImport() {
       await rackStore.load(selectedRackId.value);
     }
   } catch (error) {
+    if ((error as { response?: { status?: number } }).response?.status === 400) {
+      staticLinkImportPreview.value = undefined;
+      staticLinkImportDialogVisible.value = false;
+    }
     ElMessage.error(readError(error));
   } finally {
     committingStaticLinks.value = false;
@@ -1232,7 +1245,7 @@ function readError(error: unknown) {
   </el-dialog>
 
   <el-dialog v-model="staticLinkImportDialogVisible" title="静态链路信息导入预览" width="min(1280px, calc(100vw - 32px))">
-    <el-alert title="预览仅在当前 Backend 进程内有效；服务重启或请求切换到其他实例后，需要重新上传校验。已提交的数据不受影响。" type="info" show-icon :closable="false" class="import-alert" />
+    <el-alert :title="`预览有效至 ${previewExpiry(staticLinkImportPreview)}，仅在当前 Backend 进程内有效；过期、服务重启或请求切换到其他实例后需重新上传校验。已提交的数据不受影响。`" type="info" show-icon :closable="false" class="import-alert" />
     <div v-if="staticLinkImportPreview" class="import-dialog-summary">
       <el-tag type="info">总数 {{ staticLinkImportPreview.total }}</el-tag>
       <el-tag type="success">可导入 {{ staticLinkImportPreview.validCount }}</el-tag>

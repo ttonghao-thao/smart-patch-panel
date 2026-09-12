@@ -2,6 +2,7 @@
 
 - [ADR-031：确认设备身份、集中运维、DTU配置与CAD规则边界](ADR-031-confirmed-baseline-domain-and-cad-rules.md)
 - [ADR-032：导入预览、报表口径与多层MQTT根路径](ADR-032-import-report-and-mqtt-root-contracts.md)
+- [ADR-033：项目重新开局并合并为单一最终Schema](ADR-033-reset-to-single-final-schema.md)
 
 ADR（Architecture Decision Record）记录长期有效、会影响后续实现的决定。文件一经接受不重写历史；决定被替代时新增 ADR，并在旧 ADR 标记“已被替代”。
 

@@ -273,4 +273,27 @@ class DevicePlacementServiceTest {
 
         assertTrue(error.getReason().contains("SNMP"));
     }
+
+    @Test
+    void switchRejectsSnmpV3BecauseCollectorHasNoV3CredentialsPath() {
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+        DevicePlacementService placementService = new DevicePlacementService(jdbcTemplate);
+        Device device = new Device();
+        device.setDeviceId("SW-V3");
+        device.setRackId(9L);
+        device.setModelId(3L);
+        device.setStartU(1);
+        device.setSnmpVersion("v3");
+        device.setSnmpCommunity("legacy");
+        when(jdbcTemplate.queryForObject(contains("join rooms"), eq(Long.class), eq(9L))).thenReturn(1L);
+        when(jdbcTemplate.queryForMap(contains("from device_models"), eq(3L)))
+            .thenReturn(Map.of("modelCode", "SW-24", "deviceCategory", "SWITCH", "uHeight", 1));
+
+        ResponseStatusException error = assertThrows(
+            ResponseStatusException.class,
+            () -> placementService.validate(device, null)
+        );
+
+        assertTrue(error.getReason().contains("仅支持 SNMP v1 或 v2c"));
+    }
 }

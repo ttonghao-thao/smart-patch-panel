@@ -83,10 +83,15 @@ interface ImportPreviewRow {
 
 interface ImportPreview {
   importId: string;
+  expiresAt: string;
   total: number;
   validCount: number;
   invalidCount: number;
   rows: ImportPreviewRow[];
+}
+
+function previewExpiry(preview?: ImportPreview) {
+  return preview?.expiresAt ? new Date(preview.expiresAt).toLocaleString() : '未知';
 }
 
 const infoPointImportColumns = [
@@ -371,6 +376,10 @@ async function commitImport() {
     current.value = 1;
     await loadPoints();
   } catch (error) {
+    if ((error as { response?: { status?: number } }).response?.status === 400) {
+      importPreview.value = undefined;
+      importDialogVisible.value = false;
+    }
     ElMessage.error(readError(error));
   } finally {
     committingImport.value = false;
@@ -626,7 +635,7 @@ watch(roomId, () => {
     </el-dialog>
 
     <el-dialog v-model="importDialogVisible" title="信息点导入预览" width="min(1180px, calc(100vw - 32px))">
-      <el-alert title="预览仅在当前 Backend 进程内有效；服务重启或请求切换到其他实例后，需要重新上传校验。已提交的数据不受影响。" type="info" show-icon :closable="false" class="import-alert" />
+      <el-alert :title="`预览有效至 ${previewExpiry(importPreview)}，仅在当前 Backend 进程内有效；过期、服务重启或请求切换到其他实例后需重新上传校验。已提交的数据不受影响。`" type="info" show-icon :closable="false" class="import-alert" />
       <div v-if="importPreview" class="import-dialog-summary">
         <el-tag type="info">总数 {{ importPreview.total }}</el-tag>
         <el-tag type="success">可导入 {{ importPreview.validCount }}</el-tag>

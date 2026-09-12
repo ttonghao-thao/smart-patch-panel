@@ -2,7 +2,7 @@
 
 ## 前置条件
 
-- 使用空PostgreSQL按`final-schema` V1～V17重建；准备SUPER_ADMIN或ADMIN账号、两个客户及每个客户至少两台真实MQTT DTU。
+- 使用空PostgreSQL执行唯一`final-schema/V1__final_schema.sql`重建；准备SUPER_ADMIN或ADMIN账号、两个客户及每个客户至少两台真实MQTT DTU。
 - 准备一台可改变RS485地址和DTU归属的真实配线架，以及一份包含默认符号和项目特殊符号的真实DXF。
 - MQTT验证必须连接真实Broker和设备；“发布成功”不能替代设备响应与参数实际生效。
 
