@@ -38,4 +38,4 @@
 - Frontend `npm test -- --run`通过：22个测试文件、145项测试；`npm run build`通过并包含`vue-tsc --noEmit`。构建入口约1.11 MB/gzip 366 KB，业务页面已拆成按路由加载的chunk；仍有两个共享/按需chunk超过500 KB告警。
 - CAD converter `python3 -m unittest discover -s cad-converter -p 'test_*.py'`通过：14项测试。
 - 1262个本地Markdown链接检查无缺失；46份归档文件和1份历史源码的manifest摘要匹配；MQTT源与前端发布副本逐字节一致；CI YAML可解析；`git diff --check`通过。
-- 空PostgreSQL执行单一V1已加入远端CI，本记录不在推送前预写结果；真实浏览器、Linux整栈、Broker和现场设备验收仍保留在TASK_BOARD/BLOCKED。
+- 首次实现提交`440dbd9`的[远端CI](https://github.com/ttonghao-thao/smart-patch-panel/actions/runs/34696468551)全部通过；其中Backend作业在空PostgreSQL 16上直接执行单一V1后再运行全量测试。真实浏览器、Linux整栈、Broker和现场设备验收仍保留在TASK_BOARD/BLOCKED。

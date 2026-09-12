@@ -2,7 +2,7 @@
 
 ## NOW
 
-- O01～O06、单一V1 Schema和活动文档精简已完成；当前没有尚未编码的已授权事项。实现与验证见[2026-09-12变更记录](changes/2026-09-12-optimization-and-schema-reset.md)。
+- O01～O06、单一V1 Schema和活动文档精简已完成；单一V1已在远端CI的空PostgreSQL 16上执行通过。当前没有尚未编码的已授权事项。实现与验证见[2026-09-12变更记录](changes/2026-09-12-optimization-and-schema-reset.md)。
 
 ## NEXT
 
@@ -12,7 +12,7 @@
 ## BLOCKED
 
 - P01 Windows原生生产部署：用户明确暂缓；不开发服务安装、启停、升级和恢复脚本。历史设计仅在恢复该需求时从[归档](archive/designs/superpowers/specs/2026-09-08-windows-native-deployment-design.md)读取。
-- 实环境验收：空PostgreSQL执行单一V1、真实浏览器角色/WebSocket/CAD/导入/报表、Linux整栈重启与备份恢复、Broker断线、多层Topic、DTU/配线架RFID/LED/OTA及交换机SNMP/SSH/VCT仍需对应环境和设备；自动化测试不能替代这些证据。
+- 实环境验收：真实浏览器角色/WebSocket/CAD/导入/报表、Linux整栈重启与备份恢复、Broker断线、多层Topic、DTU/配线架RFID/LED/OTA及交换机SNMP/SSH/VCT仍需对应环境和设备；自动化测试不能替代这些证据。
 
 ## KNOWN ISSUES
 
