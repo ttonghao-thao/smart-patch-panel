@@ -2,7 +2,7 @@
 
 ## NOW
 
-- O01～O06、单一V1 Schema和活动文档精简已完成；单一V1已在远端CI的空PostgreSQL 16上执行通过。当前没有尚未编码的已授权事项。实现与验证见[2026-09-12变更记录](changes/2026-09-12-optimization-and-schema-reset.md)。
+- MQTT 上行新增字段兼容修复已完成本地实现与验证：移除 `panel_uid` 的额外校验和业务写入，规范字段校验保留；Backend 486项测试通过。实现与验收边界见[2026-11-24变更记录](changes/2026-11-24-mqtt-unknown-fields.md)。当前没有尚未编码的已授权事项。
 
 ## NEXT
 

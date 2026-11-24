@@ -8,7 +8,6 @@ import java.util.regex.Pattern;
 final class MqttProtocolValidator {
 
     private static final Pattern JUMPER_UID = Pattern.compile("^[0-9A-F]{16}$");
-    private static final Pattern PANEL_UID = Pattern.compile("^[0-9A-F]{24}$");
 
     private static final Set<String> COMMANDS = Set.of(
         "SET_PORT_LED",
@@ -113,7 +112,6 @@ final class MqttProtocolValidator {
             requireText(panel, "panel_id");
             requireRange("address", requireInt(panel, "address"), 1, 247);
             requireRange("position", requireInt(panel, "position"), 1, 128);
-            nullablePanelUid(panel, "panel_uid");
         }
     }
 
@@ -388,17 +386,6 @@ final class MqttProtocolValidator {
         }
         if ("UNKNOWN".equalsIgnoreCase(uid) || !JUMPER_UID.matcher(uid).matches()) {
             throw new MqttProtocolException("Invalid MQTT jumper_uid field " + field + ": " + uid);
-        }
-        return uid;
-    }
-
-    static String nullablePanelUid(JsonNode node, String field) {
-        String uid = nullableText(node, field);
-        if (uid == null) {
-            return null;
-        }
-        if (!PANEL_UID.matcher(uid).matches()) {
-            throw new MqttProtocolException("Invalid MQTT panel_uid field " + field + ": " + uid);
         }
         return uid;
     }

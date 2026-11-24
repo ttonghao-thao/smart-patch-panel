@@ -11,19 +11,47 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.smartpatch.panel.phase2.AlertService;
 import com.smartpatch.panel.rack.PlannedLinkVerificationService;
 import com.smartpatch.panel.service.DeviceManagementService;
 import com.smartpatch.panel.service.PortOverviewChanged;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 class MqttMessageProcessorTest {
+
+    private static final String FIELD_REGISTER = """
+        {
+          "msg_id":"reg_1795489080799_99fc32",
+          "timestamp":1795489080799,
+          "dtu_id":"dtu_001",
+          "type":"REGISTER",
+          "payload":{
+            "firmware_version":"v1.0.2",
+            "hardware_version":"v1.0",
+            "panel_count":2,
+            "network_type":"ethernet",
+            "signal_strength":null,
+            "uptime":979534,
+            "panels":[
+              {"panel_id":"PANEL_dtu_001_1","address":1,"position":1,"panel_uid":"510012001100004c30313356"},
+              {"panel_id":"PANEL_dtu_001_3","address":3,"position":2,"panel_uid":"590012001100004c30313356"}
+            ],
+            "discovery_request_id":null
+          }
+        }
+        """;
 
     private final JdbcTemplate jdbcTemplate = org.mockito.Mockito.mock(JdbcTemplate.class);
     private final AlertService alertService = org.mockito.Mockito.mock(AlertService.class);
@@ -133,8 +161,98 @@ class MqttMessageProcessorTest {
         verify(jdbcTemplate).update(contains("insert into dtu_panels"), eq(7L), eq(null), eq("PANEL_001"), eq("7:1"), eq(1), eq(1), eq(true), eq(null), eq(null));
         verify(jdbcTemplate).update(contains("insert into dtu_panels"), eq(7L), eq(null), eq("PANEL_002"), eq("7:2"), eq(2), eq(2), eq(true), eq(null), eq(null));
         verify(jdbcTemplate).queryForObject(contains("insert into devices"), eq(Long.class), eq("PANEL_DTU_001_1"), eq("ELECTRONIC_PATCH_PANEL"), eq("CUST_001"));
-        verify(jdbcTemplate).update(contains("insert into nms_dtu_rs485_nodes"), eq(null), eq(7L), eq(null), eq("PANEL_001"), eq(null), eq(1), eq(1), eq(true), eq(null), eq(null), eq("ONLINE"));
-        verify(jdbcTemplate).update(contains("insert into nms_dtu_rs485_nodes"), eq(null), eq(7L), eq(null), eq("PANEL_002"), eq(null), eq(2), eq(2), eq(true), eq(null), eq(null), eq("ONLINE"));
+        verify(jdbcTemplate).update(contains("insert into nms_dtu_rs485_nodes"), eq(null), eq(7L), eq(null), eq("PANEL_001"), eq(1), eq(1), eq(true), eq(null), eq(null), eq("ONLINE"));
+        verify(jdbcTemplate).update(contains("insert into nms_dtu_rs485_nodes"), eq(null), eq(7L), eq(null), eq("PANEL_002"), eq(2), eq(2), eq(true), eq(null), eq(null), eq("ONLINE"));
+    }
+
+    @Test
+    void acceptsFieldRegisterWithoutInterpretingExtraPanelUid() {
+        Map<String, Object> result = processor.process("线架系统/default_customer/dtu/dtu_001/register", FIELD_REGISTER);
+
+        assertThat(result).containsEntry("kind", "DTU_REGISTER").containsEntry("duplicate", false);
+        verify(jdbcTemplate).update(contains("insert into dtu_controllers"), eq("dtu_001"), eq("default_customer"), eq("dtu_001"), eq("v1.0.2"), eq("v1.0"), eq(2), eq("ethernet"), eq(null), eq(979534L), eq("MQTT"), eq(null), eq(null), eq(1795489080799L));
+        verify(jdbcTemplate).update(contains("insert into dtu_panels"), eq(7L), eq(null), eq("PANEL_dtu_001_3"), eq("7:3"), eq(3), eq(2), eq(true), eq(null), eq(null));
+        verify(jdbcTemplate).queryForObject(contains("insert into nms_patch_panels"), eq(Long.class), eq(null), eq("PANEL_dtu_001_3"), eq("PANEL_dtu_001_3"), eq(7L), eq(null), eq(3), eq(2), eq("ONLINE"), eq(null), eq(null));
+        verify(jdbcTemplate).update(contains("insert into nms_dtu_rs485_nodes"), eq(null), eq(7L), eq(null), eq("PANEL_dtu_001_3"), eq(3), eq(2), eq(true), eq(null), eq(null), eq("ONLINE"));
+        verify(jdbcTemplate).update(contains("insert into mqtt_messages"), eq("线架系统/default_customer/dtu/dtu_001/register"), eq("reg_1795489080799_99fc32"), eq("default_customer"), eq("dtu_001"), eq("REGISTER"), eq(FIELD_REGISTER));
+        verify(discoveryTracker, never()).recordResponse(anyString(), anyString(), anyString(), anyString());
+        verify(jdbcTemplate, never()).update(contains("panel_uid"), any(Object[].class));
+        verify(jdbcTemplate, never()).queryForObject(contains("panel_uid"), eq(Long.class), any(Object[].class));
+    }
+
+    @ParameterizedTest
+    @MethodSource("panelMessagesWithExtraFields")
+    void ignoresUnknownFieldsAtEnvelopePayloadPanelAndPortLevels(String topic, String type, String payloadJson, String panelUidJson) throws Exception {
+        ObjectNode root = objectMapper.createObjectNode();
+        root.put("msg_id", "extra_001");
+        root.put("timestamp", 1795489080799L);
+        root.put("dtu_id", "DTU_001");
+        root.put("type", type);
+        root.putObject("vendor_envelope").put("version", 2);
+        ObjectNode payload = (ObjectNode) objectMapper.readTree(payloadJson);
+        root.set("payload", payload);
+        payload.putArray("vendor_payload").add(true).add(3);
+        ObjectNode panel = payload.has("panels") ? (ObjectNode) payload.get("panels").get(0) : payload;
+        panel.set("panel_uid", objectMapper.readTree(panelUidJson));
+        panel.putObject("vendor_panel").put("revision", "new");
+        if (panel.has("ports")) {
+            ((ObjectNode) panel.get("ports").get(0)).putObject("vendor_port").put("value", 1);
+        }
+
+        Map<String, Object> result = processor.process(topic, root.toString());
+
+        assertThat(result).containsEntry("duplicate", false);
+        verify(jdbcTemplate).queryForObject(contains("insert into nms_patch_panels"), eq(Long.class), any(Object[].class));
+        verify(jdbcTemplate).update(contains("insert into nms_dtu_rs485_nodes"), any(Object[].class));
+        verify(jdbcTemplate, never()).update(contains("panel_uid"), any(Object[].class));
+        verify(jdbcTemplate, never()).queryForObject(contains("panel_uid"), eq(Long.class), any(Object[].class));
+    }
+
+    private static Stream<Arguments> panelMessagesWithExtraFields() {
+        return Stream.of(
+            new String[]{"线架系统/CUST_001/dtu/DTU_001/register", "REGISTER", """
+                {"firmware_version":"v1","network_type":"ethernet","panel_count":1,"uptime":1,
+                 "panels":[{"panel_id":"PANEL_001","address":1,"position":1}]}
+                """},
+            new String[]{"线架系统/CUST_001/patchpanel/DTU_001/PANEL_001/status", "STATUS", """
+                {"panel_id":"PANEL_001","address":1,"position":1,"online":true,"last_poll_time":1795489080700,
+                 "ports":[{"port_id":1,"status":"CONNECTED","jumper_uid":"32E59506090104E0"}]}
+                """},
+            new String[]{"线架系统/CUST_001/jumper/DTU_001/status", "STATUS", """
+                {"panels":[{"panel_id":"PANEL_001","position":1,
+                 "ports":[{"port_id":1,"status":"CONNECTED","jumper_uid":"32E59506090104E0"}]}]}
+                """}
+        ).flatMap(message -> Stream.of(
+            "\"510012001100004c30313356\"", "\"180040001400005959543056\"", "\"invalid\"", "null", "42", "{}", "[]"
+        ).map(uid -> Arguments.of(message[0], message[1], message[2], uid)));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"firmware_version", "network_type", "panel_count", "uptime", "panels", "panels.panel_id", "panels.address", "panels.position"})
+    void extraFieldsDoNotAllowMissingRequiredRegisterFields(String field) throws Exception {
+        ObjectNode root = (ObjectNode) objectMapper.readTree(FIELD_REGISTER);
+        ObjectNode payload = (ObjectNode) root.get("payload");
+        if (field.startsWith("panels.")) {
+            ((ObjectNode) payload.get("panels").get(0)).remove(field.substring("panels.".length()));
+        } else {
+            payload.remove(field);
+        }
+
+        assertThatThrownBy(() -> processor.process("线架系统/default_customer/dtu/dtu_001/register", root.toString()))
+            .isInstanceOf(MqttProtocolException.class)
+            .hasMessageContaining(field.substring(field.lastIndexOf('.') + 1));
+        verify(jdbcTemplate, never()).update(anyString(), any(Object[].class));
+    }
+
+    @Test
+    void extraFieldsDoNotAllowRegisterPanelCountMismatch() throws Exception {
+        ObjectNode root = (ObjectNode) objectMapper.readTree(FIELD_REGISTER);
+        ((ObjectNode) root.get("payload")).put("panel_count", 1);
+
+        assertThatThrownBy(() -> processor.process("线架系统/default_customer/dtu/dtu_001/register", root.toString()))
+            .isInstanceOf(MqttProtocolException.class)
+            .hasMessageContaining("panel_count must match panels length");
+        verify(jdbcTemplate, never()).update(anyString(), any(Object[].class));
     }
 
     @Test

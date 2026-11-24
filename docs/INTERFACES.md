@@ -104,9 +104,11 @@ GET /api/port-overview/events为认证text/event-stream；只发变化标识，�
 
 通用信封为msg_id、timestamp（Unix毫秒）、dtu_id、type、payload；广播dtu_id为PLATFORM。LWT允许省略msg_id/timestamp。Topic、信封和panel载荷身份大小写精确匹配；绑定运行租户时拒绝其他租户，空配置租户表示当前Broker内不限制单一租户。
 
+上行消息按协议定义处理字段；信封、payload及嵌套数组对象中的非规范新增字段一律忽略，不校验其类型、格式或值，不映射到业务字段，不影响规范字段的校验和处理。原始收件箱及消息审计仍完整保留报文。`panel_uid`只在设备侧RS485地址配置中定义，不属于REGISTER、Panel STATUS或Jumper STATUS的MQTT字段，携带时按新增字段忽略。
+
 | Payload分支 | 当前主字段与校验 |
 |---|---|
-| REGISTER | firmware_version、network_type、panel_count、uptime、panels；uptime为非负毫秒时长；panel_count等于数组长度；panel含panel_id/address/position及可选panel_uid |
+| REGISTER | firmware_version、network_type、panel_count、uptime、panels；可选hardware_version、signal_strength、discovery_request_id；uptime为非负毫秒时长；panel_count等于数组长度；panel含panel_id/address/position |
 | DTU STATUS | network_status、panel_online/offline、mqtt_connected、rs485_status；可选CPU/内存；OTA和LWT按独立分支校验 |
 | EVENT | panel_id、port_id、event_id、event_type及jumper_uid/previous_jumper_uid；CONNECT新有旧空、DISCONNECT新空旧有、MOVE新旧均有且不同 |
 | ALARM | panel_id、port_id、alarm_type、severity、expected_jumper_uid、actual_jumper_uid；ILLEGAL_CONNECT实际UID与期望不同，ILLEGAL_DISCONNECT实际为空；WARNING/CRITICAL |
@@ -116,7 +118,7 @@ GET /api/port-overview/events为认证text/event-stream；只发变化标识，�
 | RESPONSE | original_msg_id、command、success、result、error_code、error_message；成功为0+对象result+null错误，失败为非0+null结果+非空错误字符串；错误码白名单见Validator |
 | 配置items | heartbeat_interval 10～3600、poll_interval_ms 100～10000、modbus_timeout_ms 200～5000、mqtt_keepalive 10～300、event_debounce_ms 0～5000、alarm_enabled布尔；其他键拒绝 |
 
-逻辑端口1～24；address 1～247，position 1～128；jumper_uid为16位大写hex，panel_uid为24位大写hex。该表提炼主字段，不新增未由校验器/协议定义的扩展。字段存在、null和必填条件完整分支由[MqttProtocolValidator.java](../backend/src/main/java/com/smartpatch/panel/mqtt/MqttProtocolValidator.java)维护，Topic路由见[MqttTopicRouter.java](../backend/src/main/java/com/smartpatch/panel/mqtt/MqttTopicRouter.java)。
+逻辑端口1～24；address 1～247，position 1～128；jumper_uid为16位大写hex。该表提炼主字段，完整字段以[协议源](线架系统功能需求与MQTT协议设计.md)对应消息章节为准，不因实现读取了额外字段而将其升级为协议要求。字段存在、null和必填条件的校验实现见[MqttProtocolValidator.java](../backend/src/main/java/com/smartpatch/panel/mqtt/MqttProtocolValidator.java)，Topic路由见[MqttTopicRouter.java](../backend/src/main/java/com/smartpatch/panel/mqtt/MqttTopicRouter.java)。
 
 ### 控制命令与完成主题
 

@@ -9,6 +9,7 @@
 | 基线知识入口 | 首次读PROJECT_CORE，每项任务读精简TASK_BOARD，再按需读1～2份核心文档相关章节；不递归展开引用或重读未变化内容。事实优先级及唯一职责不变，历史默认不读 | 四阶段重建及2026-09-12文档减载要求；替代ADR-002的入口/最高事实源规定 |
 | 串行/并行协作 | Git承接跨终端交付；并行修改使用隔离分支，切换终端前提交推送、接手--ff-only；不丢弃未提交用户工作 | [ADR-001](decisions/ADR-001-github-multi-terminal-workflow.md) |
 | 可靠MQTT入站 | 原报文先独立落库再业务处理，精确身份、等待REGISTER后重放；保留失败证据 | [ADR-004](decisions/ADR-004-mqtt-inbound-reliability-and-identity.md) |
+| MQTT上行新增字段兼容 | 必须支持规范字段；非规范新增字段忽略，不校验、不写入业务字段、不处理；原始报文审计保留。panel_uid不作为MQTT上行字段 | 2026-11-24用户确认；[变更记录](changes/2026-11-24-mqtt-unknown-fields.md) |
 | 单活动连接 | Gateway持续装配，最多一个活动Broker配置；配置重载与重试仍属于后端 | [ADR-005](decisions/ADR-005-single-active-mqtt-runtime.md) |
 | 短时用户缓存 | 数据库账号状态决定鉴权，短缓存及主动失效避免长期JWT角色与账号状态漂移 | [ADR-006](decisions/ADR-006-short-lived-auth-user-cache.md) |
 | 时间口径 | 容器/JVM使用配置时区；协议仍Unix毫秒，不手工加八小时 | [ADR-007](decisions/ADR-007-compose-runtime-timezone.md) |

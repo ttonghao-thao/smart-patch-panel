@@ -202,10 +202,9 @@ public class MqttMessageProcessor {
                 String panelAssetId = panelAssetId(envelope.dtuId(), address, panelId);
                 Long panelDeviceId = upsertMqttDevice(topic.customerId(), panelAssetId, "ELECTRONIC_PATCH_PANEL");
                 upsertPanel(dtuId, panelDeviceId, panelId, address, position, true, null);
-                String panelUid = nullablePanelUid(panel, "panel_uid");
-                Long nmsPanelId = upsertNmsPanel(topic.customerId(), dtuId, panelDeviceId, panelId, panelUid, address, position, true, null);
+                Long nmsPanelId = upsertNmsPanel(topic.customerId(), dtuId, panelDeviceId, panelId, address, position, true, null);
                 deviceManagementService.inheritPanelModel(dtuId, panelDeviceId);
-                upsertRs485Node(topic.customerId(), dtuId, nmsPanelId, panelId, panelUid, address, position, true, null);
+                upsertRs485Node(topic.customerId(), dtuId, nmsPanelId, panelId, address, position, true, null);
             }
         }
         if (discoveryRequestId != null) {
@@ -415,10 +414,9 @@ public class MqttMessageProcessor {
         String panelAssetId = panelAssetId(envelope.dtuId(), address, panelId);
         Long panelDeviceId = upsertMqttDevice(topic.customerId(), panelAssetId, "ELECTRONIC_PATCH_PANEL");
         upsertPanel(dtuId, panelDeviceId, panelId, address, position, online, lastPollTime);
-        String panelUid = nullablePanelUid(payload, "panel_uid");
-        Long nmsPanelId = upsertNmsPanel(topic.customerId(), dtuId, panelDeviceId, panelId, panelUid, address, position, online, lastPollTime);
+        Long nmsPanelId = upsertNmsPanel(topic.customerId(), dtuId, panelDeviceId, panelId, address, position, online, lastPollTime);
         deviceManagementService.inheritPanelModel(dtuId, panelDeviceId);
-        upsertRs485Node(topic.customerId(), dtuId, nmsPanelId, panelId, panelUid, address, position, online, lastPollTime);
+        upsertRs485Node(topic.customerId(), dtuId, nmsPanelId, panelId, address, position, online, lastPollTime);
         List<Integer> changedPortIds = new ArrayList<>();
         JsonNode ports = payload.get("ports");
         if (ports != null && ports.isArray()) {
@@ -460,10 +458,9 @@ public class MqttMessageProcessor {
             String panelId = requiredText(panel, "panel_id");
             Long panelDeviceId = existingPanelDeviceId(dtuId, panelId);
             upsertPanel(dtuId, panelDeviceId, panelId, null, intValue(panel, "position"), true, null);
-            String panelUid = nullablePanelUid(panel, "panel_uid");
-            Long nmsPanelId = upsertNmsPanel(topic.customerId(), dtuId, panelDeviceId, panelId, panelUid, null, intValue(panel, "position"), true, null);
+            Long nmsPanelId = upsertNmsPanel(topic.customerId(), dtuId, panelDeviceId, panelId, null, intValue(panel, "position"), true, null);
             deviceManagementService.inheritPanelModel(dtuId, panelDeviceId);
-            upsertRs485Node(topic.customerId(), dtuId, nmsPanelId, panelId, panelUid, null, intValue(panel, "position"), true, null);
+            upsertRs485Node(topic.customerId(), dtuId, nmsPanelId, panelId, null, intValue(panel, "position"), true, null);
             List<Integer> changedPortIds = new ArrayList<>();
             JsonNode ports = panel.get("ports");
             if (ports != null && ports.isArray()) {
@@ -1033,15 +1030,14 @@ public class MqttMessageProcessor {
         );
     }
 
-    private Long upsertNmsPanel(String customerCode, Long dtuId, Long deviceId, String panelId, String panelUid, Integer address, Integer position, boolean online, Long lastPollTime) {
+    private Long upsertNmsPanel(String customerCode, Long dtuId, Long deviceId, String panelId, Integer address, Integer position, boolean online, Long lastPollTime) {
         Long customerId = customerDbId(customerCode);
         return jdbcTemplate.queryForObject(
             """
-            insert into nms_patch_panels(customer_id, panel_code, panel_name, panel_uid, dtu_id, device_id, port_count, modbus_address, chain_position, online_status, rs485_status, last_poll_time, updated_at)
-            values (?, ?, ?, ?, ?, ?, 24, ?, ?, ?, 'UNKNOWN', case when ?::bigint is null then null else to_timestamp(?::bigint / 1000.0) end, now())
+            insert into nms_patch_panels(customer_id, panel_code, panel_name, dtu_id, device_id, port_count, modbus_address, chain_position, online_status, rs485_status, last_poll_time, updated_at)
+            values (?, ?, ?, ?, ?, 24, ?, ?, ?, 'UNKNOWN', case when ?::bigint is null then null else to_timestamp(?::bigint / 1000.0) end, now())
             on conflict (panel_code) do update set
                 customer_id = coalesce(excluded.customer_id, nms_patch_panels.customer_id),
-                panel_uid = coalesce(excluded.panel_uid, nms_patch_panels.panel_uid),
                 dtu_id = excluded.dtu_id,
                 device_id = coalesce(excluded.device_id, nms_patch_panels.device_id),
                 modbus_address = coalesce(excluded.modbus_address, nms_patch_panels.modbus_address),
@@ -1055,7 +1051,6 @@ public class MqttMessageProcessor {
             customerId,
             panelId,
             panelId,
-            panelUid,
             dtuId,
             deviceId,
             address,
@@ -1112,15 +1107,14 @@ public class MqttMessageProcessor {
         return ids.isEmpty() ? null : ids.get(0);
     }
 
-    private void upsertRs485Node(String customerCode, Long dtuId, Long patchPanelId, String panelId, String panelUid, Integer address, Integer position, boolean online, Long lastPollTime) {
+    private void upsertRs485Node(String customerCode, Long dtuId, Long patchPanelId, String panelId, Integer address, Integer position, boolean online, Long lastPollTime) {
         jdbcTemplate.update(
             """
-            insert into nms_dtu_rs485_nodes(customer_id, dtu_id, bus_no, patch_panel_id, panel_id, panel_uid, modbus_address, chain_position, online, last_poll_time, status, updated_at)
-            values (?, ?, 1, ?, ?, ?, ?, coalesce(?, 1), ?, case when ?::bigint is null then null else to_timestamp(?::bigint / 1000.0) end, ?, now())
+            insert into nms_dtu_rs485_nodes(customer_id, dtu_id, bus_no, patch_panel_id, panel_id, modbus_address, chain_position, online, last_poll_time, status, updated_at)
+            values (?, ?, 1, ?, ?, ?, coalesce(?, 1), ?, case when ?::bigint is null then null else to_timestamp(?::bigint / 1000.0) end, ?, now())
             on conflict (dtu_id, bus_no, panel_id) do update set
                 customer_id = coalesce(excluded.customer_id, nms_dtu_rs485_nodes.customer_id),
                 patch_panel_id = coalesce(excluded.patch_panel_id, nms_dtu_rs485_nodes.patch_panel_id),
-                panel_uid = coalesce(excluded.panel_uid, nms_dtu_rs485_nodes.panel_uid),
                 modbus_address = coalesce(excluded.modbus_address, nms_dtu_rs485_nodes.modbus_address),
                 chain_position = excluded.chain_position,
                 online = excluded.online,
@@ -1132,7 +1126,6 @@ public class MqttMessageProcessor {
             dtuId,
             patchPanelId,
             panelId,
-            panelUid,
             address,
             position,
             online,
@@ -1318,10 +1311,6 @@ public class MqttMessageProcessor {
 
     private String nullableJumperUid(JsonNode node, String field) {
         return MqttProtocolValidator.nullableJumperUid(node, field);
-    }
-
-    private String nullablePanelUid(JsonNode node, String field) {
-        return MqttProtocolValidator.nullablePanelUid(node, field);
     }
 
     private Integer nullableInt(JsonNode node, String field) {
