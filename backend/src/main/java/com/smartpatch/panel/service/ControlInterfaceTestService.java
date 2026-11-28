@@ -1,5 +1,6 @@
 package com.smartpatch.panel.service;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
@@ -105,6 +106,14 @@ public class ControlInterfaceTestService {
     }
 
     public Map<String, Object> commandStatus(Long commandId) {
+        return commandStatus(commandId, false);
+    }
+
+    public Map<String, Object> commandStatusWithResponses(Long commandId) {
+        return commandStatus(commandId, true);
+    }
+
+    private Map<String, Object> commandStatus(Long commandId, boolean includeResponses) {
         if (commandId == null) {
             throw badRequest("命令 ID 不能为空");
         }
@@ -113,19 +122,50 @@ public class ControlInterfaceTestService {
         try {
             command = jdbcTemplate.queryForMap(
                 """
-                select id,
-                       command_no,
-                       command_type,
-                       status,
-                       result_message,
-                       error_code,
-                       error_message,
-                       published_at,
-                       responded_at,
-                       finished_at
-                from commands
-                where id = ?
+                select command.id,
+                       command.command_no,
+                       command.command_type,
+                       command.status,
+                       command.result_message,
+                       command.error_code,
+                       command.error_message,
+                       command.published_at,
+                       command.responded_at,
+                       command.finished_at,
+                       case when ? then coalesce((
+                           select json_agg(json_build_object(
+                               'topic', reply.topic, 'payloadText', jsonb_pretty(reply.payload)
+                           ) order by reply.received_at, reply.id)
+                           from (
+                               select message.id, message.topic, message.payload, message.received_at
+                               from command_status_expectations expectation
+                               join mqtt_messages message
+                                 on message.dtu_code = command.dtu_code
+                                and message.customer_id = command.customer_id
+                                and message.message_type = 'STATUS'
+                                and message.direction = 'UPLINK'
+                                and message.received_at = expectation.fulfilled_at
+                                and message.msg_id = expectation.mqtt_msg_id
+                               where expectation.command_id = command.id
+                               union all
+                               select message.id, message.topic, message.payload, message.received_at
+                               from mqtt_messages message
+                               where command.command_type in ('SET_PORT_LED', 'SYNC_PORT_MAPPING', 'SYNC_ALL_MAPPING', 'REBOOT')
+                                 and command.status in ('success', 'failed')
+                                 and message.dtu_code = command.dtu_code
+                                 and message.customer_id = command.customer_id
+                                 and message.message_type = 'RESPONSE'
+                                 and message.direction = 'UPLINK'
+                                 -- The accepted response and command completion share the processor's transaction timestamp.
+                                 and message.received_at = command.responded_at
+                                 and message.payload #>> '{payload,original_msg_id}' = command.mqtt_msg_id
+                                 and message.payload #>> '{payload,command}' = command.command_type
+                           ) reply
+                       ), '[]'::json)::text end as responses
+                from commands command
+                where command.id = ?
                 """,
+                includeResponses,
                 commandId
             );
         } catch (EmptyResultDataAccessException error) {
@@ -155,6 +195,13 @@ public class ControlInterfaceTestService {
         result.put("finishedAt", command.get("finished_at"));
         result.put("terminal", terminal);
         result.put("logs", logs);
+        if (includeResponses) {
+            try {
+                result.put("responses", objectMapper.readTree((String) command.get("responses")));
+            } catch (JsonProcessingException error) {
+                throw new IllegalStateException("无法读取指令关联的 MQTT 回包", error);
+            }
+        }
         return result;
     }
 

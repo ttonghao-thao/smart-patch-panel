@@ -44,13 +44,13 @@ class ControlInterfaceTestControllerTest {
 
     @Test
     void commandStatusDelegatesToService() {
-        when(service.commandStatus(8L)).thenReturn(Map.of("commandId", 8L, "status", "success", "terminal", true));
+        when(service.commandStatusWithResponses(8L)).thenReturn(Map.of("commandId", 8L, "status", "success", "terminal", true));
 
         Map<String, Object> result = controller.commandStatus(8L);
 
         assertThat(result.get("commandId")).isEqualTo(8L);
         assertThat(result.get("status")).isEqualTo("success");
         assertThat(result.get("terminal")).isEqualTo(true);
-        verify(service).commandStatus(8L);
+        verify(service).commandStatusWithResponses(8L);
     }
 }

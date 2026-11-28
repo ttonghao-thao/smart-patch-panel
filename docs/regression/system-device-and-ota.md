@@ -133,7 +133,8 @@
 - [ ] 成功或发布失败写入 `nms_operation_logs`，action 为 `MQTT_CONTROL_TEST`；命令本身继续写入 `commands` 和 `command_logs`，通过 response/status 确认最终结果。
 - [ ] `SET_PORT_LED`、`SYNC_PORT_MAPPING`、`SYNC_ALL_MAPPING`、`REBOOT` 只通过7.11 `response` 主题结束命令；不得把状态主题当作这些命令的成功响应。
 - [ ] `READ_PANEL_STATUS`、`QUERY_JUMPER_STATUS`、`QUERY_ENV_SENSOR`、`QUERY_DTU_STATUS` 分别只通过7.10规定的 `patchpanel/.../status`、`jumper/{dtu_id}/status`、`env/{dtu_id}/sensor`、`dtu/{dtu_id}/status` 结束命令，不等待7.11 response；同一 DTU 同种查询不能并发等待，`READ_PANEL_STATUS(all)` 必须等待下发时活动配线架的全部状态。
-- [ ] 下发成功后结果区每 2 秒轮询 `GET /api/system/control-interface-test/commands/{commandId}`，展示最终 `success/failed/timeout` 状态、`result_message`、`error_code`、`error_message`、响应/完成时间及 `command_logs` 时间线；到达终态或离开页面后停止轮询。
+- [ ] 下发成功后结果区每 2 秒轮询 `GET /api/system/control-interface-test/commands/{commandId}`，展示最终 `success/failed/timeout` 状态、`resultMessage`、`errorCode`、`errorMessage`、响应/完成时间及 `command_logs` 时间线；到达终态或离开页面后停止轮询。
+- [ ] 结果区打印已关联上行报文的实际 Topic 和完整 JSON。7.11 成功回包可读 `payload.result`，失败回包可读错误详情。状态查询可查看对应状态数据，查询全部配线架时按收到的顺序逐条显示，包括等待其余配线架期间收到的回包。
 - [ ] DTU 未在 60 秒内上报规定的 response/status 主题时，命令记录为 `timeout`，页面停止轮询并提示“等待响应超时”，可通过「查询结果」按钮或【指令管理】继续确认。
 - [ ] 切换命令、切换 DTU 或重新下发时，上一次轮询立即停止并清空旧结果，不出现多条结果并存。
 - [ ] 无权限账号不能访问命令状态查询接口（沿用 `SUPER_ADMIN/ADMIN/OPERATOR`）。

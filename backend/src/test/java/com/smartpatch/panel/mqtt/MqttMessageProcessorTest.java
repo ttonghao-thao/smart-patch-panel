@@ -465,6 +465,38 @@ class MqttMessageProcessorTest {
         verify(jdbcTemplate, never()).update(contains("update commands"), any(Object[].class));
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void bindsMatchedControlResponseAndRecordsItsTerminalResult(boolean success) {
+        int errorCode = success ? 0 : 1005;
+        String errorMessage = success ? null : "MODBUS communication failed";
+        String status = success ? "success" : "failed";
+        String resultMessage = success ? "MQTT command success" : errorMessage;
+        String json = """
+            {
+              "msg_id":"rsp_led_001","timestamp":1718092800000,"dtu_id":"DTU_001","type":"RESPONSE",
+              "payload":{"original_msg_id":"led_001","command":"SET_PORT_LED","success":%s,
+                "result":%s,"error_code":%d,"error_message":%s}
+            }
+            """.formatted(success, success ? "{}" : "null", errorCode, objectMapper.valueToTree(errorMessage));
+        when(jdbcTemplate.queryForList(
+            contains("from commands"), eq("led_001"), eq("CUST_001"), eq("DTU_001"), eq("SET_PORT_LED")
+        )).thenReturn(List.of(Map.of("id", 88L, "status", "running")));
+        when(jdbcTemplate.update(contains("response_stage = ?"), any(Object[].class))).thenReturn(1);
+
+        processor.process("线架系统/CUST_001/dtu/DTU_001/response", json);
+
+        ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
+        verify(jdbcTemplate).update(
+            sql.capture(), eq(status), eq(true), eq(false), eq("COMPLETED"), eq(true),
+            eq(errorCode), eq(errorMessage), eq(resultMessage), eq(88L)
+        );
+        assertThat(sql.getValue().chars().filter(character -> character == '?').count()).isEqualTo(9L);
+        verify(jdbcTemplate).update(
+            "insert into command_logs(command_id, status, message) values (?, ?, ?)", 88L, status, resultMessage
+        );
+    }
+
     @Test
     void duplicateResponseOnlyWritesAuditLogAndDoesNotRewriteResult() {
         String json = """
@@ -626,7 +658,7 @@ class MqttMessageProcessorTest {
 
         processor.process("线架系统/CUST_001/dtu/DTU_001/response", json);
 
-        verify(jdbcTemplate).update(contains("response_stage = ?"), eq("running"), eq(false), eq(true), eq(true), eq("ACCEPTED"), eq(false), eq(0), eq(null), eq("OTA 已接受，正在处理"), eq(71L));
+        verify(jdbcTemplate).update(contains("response_stage = ?"), eq("running"), eq(false), eq(true), eq("ACCEPTED"), eq(false), eq(0), eq(null), eq("OTA 已接受，正在处理"), eq(71L));
     }
 
     @Test

@@ -70,6 +70,11 @@ interface CommandLogEntry {
   created_at: string | null;
 }
 
+interface CommandResponse {
+  topic: string;
+  payloadText: string;
+}
+
 interface CommandStatus {
   commandId: number;
   commandNo: string;
@@ -83,6 +88,7 @@ interface CommandStatus {
   finishedAt: string | null;
   terminal: boolean;
   logs: CommandLogEntry[];
+  responses: CommandResponse[];
 }
 
 const auth = useAuthStore();
@@ -101,6 +107,7 @@ const pollTimedOut = ref(false);
 const statusLoading = ref(false);
 let pollTimer: ReturnType<typeof setInterval> | undefined;
 let pollStartedAt = 0;
+let resultVersion = 0;
 const POLL_INTERVAL = 2000;
 const POLL_TIMEOUT = 60000;
 const form = reactive({
@@ -184,29 +191,30 @@ const statusBadge = computed(() => {
 
 async function loadCommandStatus() {
   const commandId = dispatchResult.value?.commandId;
-  if (!commandId) return;
+  if (!commandId || statusLoading.value) return;
+  const version = resultVersion;
   statusLoading.value = true;
   try {
     const { data } = await http.get<CommandStatus>(`/system/control-interface-test/commands/${commandId}`);
+    if (version !== resultVersion) return;
     commandStatus.value = data;
     if (data.terminal) {
+      pollTimedOut.value = false;
       stopPolling();
     } else if (pollStartedAt && Date.now() - pollStartedAt > POLL_TIMEOUT) {
       pollTimedOut.value = true;
       stopPolling();
     }
   } catch (error) {
+    if (version !== resultVersion) return;
     stopPolling();
     ElMessage.error(readApiErrorMessage(error, 'DTU 响应结果查询失败'));
   } finally {
-    statusLoading.value = false;
+    if (version === resultVersion) statusLoading.value = false;
   }
 }
 
-function startPolling(commandId: number) {
-  stopPolling();
-  commandStatus.value = undefined;
-  pollTimedOut.value = false;
+function startPolling() {
   pollStartedAt = Date.now();
   polling.value = true;
   void loadCommandStatus();
@@ -219,6 +227,15 @@ function stopPolling() {
     pollTimer = undefined;
   }
   polling.value = false;
+}
+
+function resetCommandResult() {
+  resultVersion += 1;
+  stopPolling();
+  dispatchResult.value = undefined;
+  commandStatus.value = undefined;
+  pollTimedOut.value = false;
+  statusLoading.value = false;
 }
 
 async function loadOptions() {
@@ -262,10 +279,7 @@ function resetPanelSelection() {
   form.panelId = '';
   form.portId = undefined;
   form.mappings = [];
-  stopPolling();
-  dispatchResult.value = undefined;
-  commandStatus.value = undefined;
-  pollTimedOut.value = false;
+  resetCommandResult();
 }
 
 function selectPanel(panelId: string) {
@@ -324,8 +338,8 @@ async function submitCommand() {
     }
   }
   submitting.value = true;
-  dispatchResult.value = undefined;
-  stopPolling();
+  resetCommandResult();
+  const version = resultVersion;
   try {
     const { data } = await http.post<DispatchResult>('/system/control-interface-test/commands', {
       dtuId: form.dtuId,
@@ -333,11 +347,10 @@ async function submitCommand() {
       target: requestTarget.value,
       params: requestParams.value
     });
+    if (version !== resultVersion) return;
     dispatchResult.value = data;
-    commandStatus.value = undefined;
-    pollTimedOut.value = false;
     ElMessage.success(`命令 ${data.commandNo} 已下发，等待 DTU 响应`);
-    startPolling(data.commandId);
+    startPolling();
   } catch (error) {
     ElMessage.error(readApiErrorMessage(error, {
       fallback: '控制指令下发失败',
@@ -349,15 +362,12 @@ async function submitCommand() {
 }
 
 watch(() => form.command, () => {
-  stopPolling();
-  dispatchResult.value = undefined;
-  commandStatus.value = undefined;
-  pollTimedOut.value = false;
+  resetCommandResult();
   if (form.command === 'SYNC_ALL_MAPPING' && !form.mappings.length) resetMappings();
 });
 
 onMounted(loadOptions);
-onUnmounted(stopPolling);
+onUnmounted(resetCommandResult);
 </script>
 
 <template>
@@ -530,6 +540,16 @@ onUnmounted(stopPolling);
           <div v-if="pollTimedOut" class="dispatch-card__timeout">
             等待 DTU 响应超时（60 秒），命令仍在后端记录中，可点击“查询结果”继续确认。
           </div>
+          <section v-if="commandStatus?.responses?.length" class="preview-block">
+            <span id="control-test-responses-title">MQTT 回包（{{ commandStatus.responses.length }} 条）</span>
+            <div class="response-list" aria-labelledby="control-test-responses-title" role="region" tabindex="0">
+              <div v-for="response in commandStatus.responses" :key="response.topic" class="response-list__item">
+                <code>{{ response.topic }}</code>
+                <pre>{{ response.payloadText }}</pre>
+              </div>
+            </div>
+          </section>
+          <p v-else-if="commandStatus?.terminal" class="dispatch-card__hint">暂无可展示的 MQTT 回包</p>
           <div v-if="commandStatus?.logs?.length" class="dispatch-logs">
             <span class="dispatch-logs__title">响应时间线</span>
             <ol class="dispatch-logs__list">
@@ -634,6 +654,28 @@ onUnmounted(stopPolling);
   line-height: 1.6;
   white-space: pre-wrap;
   word-break: break-all;
+}
+
+.response-list {
+  max-height: 28rem;
+  overflow: auto;
+}
+
+.response-list__item {
+  display: grid;
+  gap: 6px;
+}
+
+.response-list__item code,
+.response-list__item pre {
+  overflow-wrap: anywhere;
+  word-break: normal;
+}
+
+.response-list__item + .response-list__item {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid #dfe5ee;
 }
 
 .dispatch-result {

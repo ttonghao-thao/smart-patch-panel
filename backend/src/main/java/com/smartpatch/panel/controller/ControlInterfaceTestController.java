@@ -38,6 +38,6 @@ public class ControlInterfaceTestController {
 
     @GetMapping("/commands/{commandId}")
     public Map<String, Object> commandStatus(@PathVariable Long commandId) {
-        return service.commandStatus(commandId);
+        return service.commandStatusWithResponses(commandId);
     }
 }

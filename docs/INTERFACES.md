@@ -60,7 +60,7 @@
 | 规划创建/预检 | POST /api/racks/{rackId}/planned-links及/precheck；portAId/portBId（亦接受snake_case），创建可带infoPointId/label；都是配置端口主键 |
 | 移动/信息点 | PATCH .../planned-links/{linkId}/endpoint：movingEnd、targetPortId、expectedVersion、可选traceId（接受snake_case）；PUT .../info-point：infoPointId可空 |
 | 核验/映射 | POST .../{linkId}/verify返回PENDING；mapping-sync接mode（默认CURRENT）/jumperUid；DTU all发送前GET all/preview，范围跨整个DTU；GET mapping-sync/commands/{commandId}读结果 |
-| 控制测试 | POST /api/system/control-interface-test/commands：{dtuId,command,target,params}，dtuId为DTU台账主键；options/topology提供真实选择；GET commands/{commandId}读取结果 |
+| 控制测试 | POST /api/system/control-interface-test/commands：{dtuId,command,target,params}，dtuId为DTU台账主键；options/topology提供真实选择；GET commands/{commandId}读取结果和关联的MQTT回包 |
 | MQTT配置 | POST/PUT /api/system/mqtt-configs：client_id/broker_uri/username/password/root_topic/customer_id/enabled；client_id由环境约束；专用响应脱敏；root_topic支持多层并统一规范化 |
 | 发现/配置下发 | POST /api/mqtt/broadcast/discover可带customerId/customer_id。POST /config含customer_id、scope=ALL或SELECTED、SELECTED时含非空dtu_ids、config_version、可选force_apply及items；ALL走租户广播并由GET config/{messageId}跟踪，SELECTED逐台创建APPLY_DTU_CONFIG命令并返回commands及PUBLISHED/PARTIAL_FAILED/FAILED |
 | SNMP扫描 | POST /api/scan-jobs选择起止IPv4范围，只筛选已有合规交换机；GET /{id}和/{id}/results读取持久化进度/结果 |
@@ -68,6 +68,8 @@
 | 服务中心 | GET /api/service/commands聚合查询，位置来自当前资产；广播无单台位置；不提供生产页运行/取消入口 |
 
 表内请求例子为字段结构说明，不是可直接使用的现场参数。服务端详细校验来源：[DeviceModelManagementService.java](../backend/src/main/java/com/smartpatch/panel/service/DeviceModelManagementService.java)、[RackTopologyController.java](../backend/src/main/java/com/smartpatch/panel/controller/RackTopologyController.java)、[ControlInterfaceTestService.java](../backend/src/main/java/com/smartpatch/panel/service/ControlInterfaceTestService.java)、[SystemMqttConfigController.java](../backend/src/main/java/com/smartpatch/panel/controller/SystemMqttConfigController.java)、[MqttBroadcastService.java](../backend/src/main/java/com/smartpatch/panel/mqtt/MqttBroadcastService.java)、[ScanController.java](../backend/src/main/java/com/smartpatch/panel/controller/ScanController.java)、[NmsVctController.java](../backend/src/main/java/com/smartpatch/panel/controller/NmsVctController.java)。
+
+控制测试状态接口的 `responses` 按接收顺序返回已关联的上行报文。每条包含实际 `topic` 和完整信封的缩进 JSON 文本 `payloadText`。7.11 命令返回结束该命令的回包，状态查询返回已满足等待项的回包，查询全部配线架时可在等待期间逐条查看。没有可读取的关联报文时返回 `[]`。
 
 <a id="exceptions"></a>
 ### 兼容入口约束

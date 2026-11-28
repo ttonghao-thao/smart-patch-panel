@@ -29,8 +29,8 @@ describe('control interface page status wiring', () => {
   it('polls command status after dispatch with 2s interval and 60s timeout', () => {
     expect(controlPageSource).toContain('POLL_INTERVAL = 2000');
     expect(controlPageSource).toContain('POLL_TIMEOUT = 60000');
-    expect(controlPageSource).toContain('startPolling(data.commandId)');
-    expect(controlPageSource).toContain('onUnmounted(stopPolling)');
+    expect(controlPageSource).toContain('startPolling();');
+    expect(controlPageSource).toContain('onUnmounted(resetCommandResult)');
     expect(controlPageSource).toContain('/system/control-interface-test/commands/${commandId}');
   });
 
@@ -39,9 +39,12 @@ describe('control interface page status wiring', () => {
     expect(controlPageSource).toContain('pollTimedOut.value = true');
   });
 
-  it('renders the response result, error code and log timeline', () => {
+  it('renders every returned topic and JSON payload with the result summary and timeline', () => {
     expect(controlPageSource).toContain('DTU 执行结果');
     expect(controlPageSource).toContain('commandStatus.errorCode');
+    expect(controlPageSource).toContain('response in commandStatus.responses');
+    expect(controlPageSource).toContain('<code>{{ response.topic }}</code>');
+    expect(controlPageSource).toContain('<pre>{{ response.payloadText }}</pre>');
     expect(controlPageSource).toContain('响应时间线');
   });
 });

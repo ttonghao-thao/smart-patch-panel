@@ -192,32 +192,41 @@ class ControlInterfaceTestServiceTest {
     }
 
     @Test
-    void commandStatusExposesTerminalStateAndLogs() {
-        when(jdbcTemplate.queryForMap(contains("from commands"), eq(8L))).thenReturn(row(
+    void commandStatusExposesTerminalStateLogsAndResponsePayloads() {
+        var responses = objectMapper.createArrayNode();
+        responses.addObject()
+            .put("topic", "线架系统/TENANT_A/patchpanel/DTU_200/PANEL_01/status")
+            .put("payloadText", "{\n  \"payload\": {\"panel_id\": \"PANEL_01\", \"ports\": []}\n}");
+        responses.addObject()
+            .put("topic", "线架系统/TENANT_A/patchpanel/DTU_200/PANEL_02/status")
+            .put("payloadText", "{\n  \"payload\": {\"panel_id\": \"PANEL_02\", \"ports\": []}\n}");
+        when(jdbcTemplate.queryForMap(contains("from commands"), eq(true), eq(8L))).thenReturn(row(
             "id", 8L,
             "command_no", "NMS-001",
-            "command_type", "QUERY_DTU_STATUS",
+            "command_type", "READ_PANEL_STATUS",
             "status", "success",
-            "result_message", "MQTT command success",
+            "result_message", "收到 PATCH_PANEL_STATUS 状态响应（2/2）",
             "error_code", null,
             "error_message", null,
             "published_at", java.sql.Timestamp.valueOf("2026-08-07 10:00:00"),
             "responded_at", java.sql.Timestamp.valueOf("2026-08-07 10:00:03"),
-            "finished_at", java.sql.Timestamp.valueOf("2026-08-07 10:00:03")
+            "finished_at", java.sql.Timestamp.valueOf("2026-08-07 10:00:03"),
+            "responses", responses.toString()
         ));
         when(jdbcTemplate.queryForList(contains("from command_logs"), eq(8L))).thenReturn(List.of(
             row("status", "running", "message", "MQTT command published", "created_at", java.sql.Timestamp.valueOf("2026-08-07 10:00:00")),
-            row("status", "success", "message", "MQTT command success", "created_at", java.sql.Timestamp.valueOf("2026-08-07 10:00:03"))
+            row("status", "success", "message", "收到 PATCH_PANEL_STATUS 状态响应（2/2）", "created_at", java.sql.Timestamp.valueOf("2026-08-07 10:00:03"))
         ));
 
-        Map<String, Object> result = service.commandStatus(8L);
+        Map<String, Object> result = service.commandStatusWithResponses(8L);
 
         assertThat(result.get("commandId")).isEqualTo(8L);
         assertThat(result.get("commandNo")).isEqualTo("NMS-001");
         assertThat(result.get("status")).isEqualTo("success");
-        assertThat(result.get("resultMessage")).isEqualTo("MQTT command success");
+        assertThat(result.get("resultMessage")).isEqualTo("收到 PATCH_PANEL_STATUS 状态响应（2/2）");
         assertThat(result.get("terminal")).isEqualTo(true);
         assertThat(result.get("respondedAt")).isNotNull();
+        assertThat(result.get("responses")).isEqualTo(responses);
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> logs = (List<Map<String, Object>>) result.get("logs");
         assertThat(logs).hasSize(2);
@@ -227,7 +236,7 @@ class ControlInterfaceTestServiceTest {
 
     @Test
     void commandStatusMarksRunningCommandAsNonTerminal() {
-        when(jdbcTemplate.queryForMap(contains("from commands"), eq(15L))).thenReturn(row(
+        when(jdbcTemplate.queryForMap(contains("from commands"), eq(true), eq(15L))).thenReturn(row(
             "id", 15L,
             "command_no", "NMS-002",
             "command_type", "REBOOT",
@@ -237,23 +246,36 @@ class ControlInterfaceTestServiceTest {
             "error_message", null,
             "published_at", java.sql.Timestamp.valueOf("2026-08-07 10:00:00"),
             "responded_at", null,
-            "finished_at", null
+            "finished_at", null,
+            "responses", "[]"
         ));
         when(jdbcTemplate.queryForList(contains("from command_logs"), eq(15L))).thenReturn(List.of());
 
-        Map<String, Object> result = service.commandStatus(15L);
+        Map<String, Object> result = service.commandStatusWithResponses(15L);
 
         assertThat(result.get("status")).isEqualTo("running");
         assertThat(result.get("terminal")).isEqualTo(false);
         assertThat(result.get("errorCode")).isNull();
+        assertThat(result.get("responses")).isEqualTo(objectMapper.createArrayNode());
+    }
+
+    @Test
+    void commandStatusSummaryOmitsResponsePayloadsForPortOverview() {
+        when(jdbcTemplate.queryForMap(contains("from commands"), eq(false), eq(15L))).thenReturn(row(
+            "id", 15L, "command_no", "NMS-002", "command_type", "SET_PORT_LED", "status", "success"
+        ));
+
+        assertThat(service.commandStatus(15L))
+            .containsEntry("status", "success")
+            .doesNotContainKey("responses");
     }
 
     @Test
     void commandStatusReturnsNotFoundForUnknownCommand() {
         org.mockito.Mockito.doThrow(new EmptyResultDataAccessException(1))
-            .when(jdbcTemplate).queryForMap(contains("from commands"), eq(999L));
+            .when(jdbcTemplate).queryForMap(contains("from commands"), eq(true), eq(999L));
 
-        assertThatThrownBy(() -> service.commandStatus(999L))
+        assertThatThrownBy(() -> service.commandStatusWithResponses(999L))
             .isInstanceOf(ResponseStatusException.class)
             .satisfies(error -> assertThat(((ResponseStatusException) error).getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND))
             .hasMessageContaining("命令不存在");

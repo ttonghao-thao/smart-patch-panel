@@ -2,7 +2,7 @@
 
 ## NOW
 
-- MQTT 上行新增字段兼容修复已完成本地实现与验证：移除 `panel_uid` 的额外校验和业务写入，规范字段校验保留；Backend 486项测试通过。实现与验收边界见[2026-11-24变更记录](changes/2026-11-24-mqtt-unknown-fields.md)。当前没有尚未编码的已授权事项。
+- MQTT 7.10 控制接口测试的结果区已支持查看关联上行报文的实际 Topic 和完整 JSON。本地实现与验证见[2026-11-28 变更记录](changes/2026-11-28-mqtt-control-test-responses.md)。
 
 ## NEXT
 

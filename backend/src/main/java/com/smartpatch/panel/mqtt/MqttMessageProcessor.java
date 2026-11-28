@@ -577,7 +577,6 @@ public class MqttMessageProcessor {
             commandStatus,
             terminal,
             otaAccepted,
-            otaAccepted,
             otaCompleted ? "COMPLETED" : (otaUpgrade && success ? "ACCEPTED" : "COMPLETED"),
             terminal,
             intValue(payload, "error_code"),
