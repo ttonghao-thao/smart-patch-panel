@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
 import digitalTwinSource from '../components/OperationsDigitalTwin.vue?raw';
 import screenPageSource from '../pages/OperationsScreenPage.vue?raw';
-import screenStyles from '../styles/operations-screen.css?raw';
 import routerSource from '../router/index.ts?raw';
+
+const screenStyles = readFileSync(new URL('../styles/operations-screen.css', import.meta.url), 'utf8');
 
 describe('comprehensive operations screen contract', () => {
   it('keeps the screen route behind the login guard', () => {
@@ -12,7 +14,7 @@ describe('comprehensive operations screen contract', () => {
   });
 
   it('loads overview and one selected building digital twin from backend data', () => {
-    expect(screenPageSource).toContain("http.get<ScreenOverview>('/screen/overview')");
+    expect(screenPageSource).toContain("http.get<ScreenOverview>('/screen/overview', { signal: request.signal })");
     expect(screenPageSource).toContain("http.get<DigitalTwinSceneData>('/screen/digital-twin'");
     expect(screenPageSource).toContain('params: { buildingId }, signal: request.controller.signal');
     for (const key of ['buildings', 'floors', 'rooms', 'racks', 'dtus', 'switches', 'patchPanels', 'infoPoints']) {

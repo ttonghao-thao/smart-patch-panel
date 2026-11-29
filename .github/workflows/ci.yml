@@ -160,7 +160,8 @@ jobs:
       - name: Populate the isolated database and start the baseline frontend
         shell: bash
         env:
-          BASE_SHA: ${{ github.event.before || github.event.pull_request.base.sha }}
+          # The reference frontend predates the operations screen redesign.
+          BASE_SHA: b8f6c9271219792e8a8a164e37dd827effdabd17
         run: |
           git fetch --no-tags --depth=1 origin "$BASE_SHA"
           baseline_dir="$(mktemp -d)"
