@@ -4,6 +4,8 @@ import com.smartpatch.panel.phase2.AlertService;
 import com.smartpatch.panel.phase2.CsvResponse;
 import com.smartpatch.panel.nms.NmsAlertLifecycleService;
 import java.security.Principal;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
@@ -30,22 +32,28 @@ public class AlertCenterController {
         @RequestParam(defaultValue = "1") int current,
         @RequestParam(defaultValue = "20") int size,
         @RequestParam(required = false) Integer limit,
-        @RequestParam(required = false) String status
+        @RequestParam(required = false) String status,
+        @RequestParam(defaultValue = "false") boolean active
     ) {
         int safeCurrent = Math.max(current, 1);
         int requestedSize = limit == null ? size : limit;
         int safeSize = Math.min(Math.max(requestedSize, 1), 200);
         int offset = (safeCurrent - 1) * safeSize;
-        String where = status == null || status.isBlank()
-            ? ""
-            : " where status = ? or lifecycle_status = ?";
-        Long total = where.isEmpty()
-            ? jdbcTemplate.queryForObject("select count(*) from alerts", Long.class)
-            : jdbcTemplate.queryForObject("select count(*) from alerts" + where, Long.class, status, status);
-        Object[] args = where.isEmpty() ? new Object[]{safeSize, offset} : new Object[]{status, status, safeSize, offset};
+        List<String> conditions = new ArrayList<>();
+        List<Object> args = new ArrayList<>();
+        if (active) conditions.add(NmsAlertLifecycleService.ACTIVE_ALERT_FILTER);
+        if (status != null && !status.isBlank()) {
+            conditions.add("(status = ? or lifecycle_status = ?)");
+            args.add(status);
+            args.add(status);
+        }
+        String where = conditions.isEmpty() ? "" : " where " + String.join(" and ", conditions);
+        Long total = jdbcTemplate.queryForObject("select count(*) from alerts" + where, Long.class, args.toArray());
+        args.add(safeSize);
+        args.add(offset);
         return Map.of(
             "records",
-            jdbcTemplate.queryForList("select * from alerts" + where + " order by coalesce(last_seen_at, created_at) desc, id desc limit ? offset ?", args),
+            jdbcTemplate.queryForList("select * from alerts" + where + " order by coalesce(last_seen_at, created_at) desc, id desc limit ? offset ?", args.toArray()),
             "total",
             total == null ? 0 : total,
             "current",

@@ -3,6 +3,7 @@ import { ArrowLeft, ArrowRight, Connection, Cpu, Monitor, Refresh, Share, TrendC
 import * as echarts from 'echarts';
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { ElMessage } from 'element-plus';
+import { useRoute } from 'vue-router';
 import http from '../api/http';
 import { useAuthStore } from '../stores/auth';
 import { readApiErrorMessage } from '../utils/apiError';
@@ -38,6 +39,8 @@ const trendLoading = ref(false);
 const refreshing = ref(false);
 const discovering = ref(false);
 const auth = useAuthStore();
+const route = useRoute();
+const offlineOnly = computed(() => route.query.onlineStatus === 'OFFLINE');
 const dtus = ref<DtuOption[]>([]);
 const discoverCustomerIds = ref<string[]>([]);
 const hasEnabledMqttConfig = ref(false);
@@ -91,7 +94,8 @@ const metricCards = computed(() => [
 
 async function loadDtus() {
   const { data } = await http.get('/ops-monitor/dtus');
-  dtus.value = data.records || [];
+  const records: DtuOption[] = data.records || [];
+  dtus.value = offlineOnly.value ? records.filter((item) => String(item.online_status).toUpperCase() !== 'ONLINE') : records;
   if (!selectedDtuId.value || !dtus.value.some((item) => Number(item.id) === selectedDtuId.value)) {
     selectedDtuId.value = dtus.value[0] ? Number(dtus.value[0].id) : undefined;
   }
@@ -352,6 +356,8 @@ watch(chartEl, (target) => {
   renderChart();
 }, { flush: 'post' });
 
+watch(offlineOnly, () => { void loadPage(); });
+
 onMounted(() => {
   void loadPage();
   snapshotTimer = window.setInterval(() => {
@@ -386,6 +392,7 @@ onUnmounted(() => {
         <el-select v-model="selectedDtuId" class="dtu-select" placeholder="选择 DTU" filterable @change="changeDtu">
           <el-option v-for="item in dtus" :key="item.id" :label="item.code" :value="Number(item.id)" />
         </el-select>
+        <RouterLink v-if="offlineOnly" to="/workbench/dtu-monitor">离线 · 查看全部</RouterLink>
       </div>
       <div v-if="canOperate" class="ops-monitor-actions ui-action-row">
         <el-button type="primary" :icon="Refresh" :loading="refreshing" @click="refreshDtu">刷新</el-button>
@@ -397,7 +404,7 @@ onUnmounted(() => {
       <el-alert :title="loadError" type="error" :closable="false" />
       <el-button :icon="Refresh" @click="loadPage">重新加载</el-button>
     </div>
-    <el-empty v-if="!selectedDtu && !loading && !loadError" class="ui-surface" description="暂无 DTU 数据" />
+    <el-empty v-if="!selectedDtu && !loading && !loadError" class="ui-surface" :description="offlineOnly ? '暂无离线 DTU' : '暂无 DTU 数据'" />
 
     <template v-if="selectedDtu">
       <el-alert v-if="snapshotError" :title="snapshotError" type="warning" :closable="false" />

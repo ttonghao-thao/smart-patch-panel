@@ -6,6 +6,8 @@
 
 交付运行回归从[云端容器验收](../DEPLOYMENT.md#云端验收)进入。CI 证据、实际访问结果与硬件响应分别记录。
 
+深色三栏、楼栋楼层机柜下钻及告警定位见[综合运营大屏回归](operations-screen-digital-twin.md)。
+
 当前服务中心的指令、告警与工单闭环验收见[服务中心指令查询回归](service-center-command-query.md)。
 
 通用资源、关闭的兼容动作、工单事务与WebSocket票据验收见[兼容接口与实时认证回归](compatibility-interface-security.md)。

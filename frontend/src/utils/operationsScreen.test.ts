@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import digitalTwinSource from '../components/OperationsDigitalTwin.vue?raw';
 import screenPageSource from '../pages/OperationsScreenPage.vue?raw';
+import screenStyles from '../styles/operations-screen.css?raw';
 import routerSource from '../router/index.ts?raw';
 
 describe('comprehensive operations screen contract', () => {
@@ -13,24 +14,20 @@ describe('comprehensive operations screen contract', () => {
   it('loads overview and one selected building digital twin from backend data', () => {
     expect(screenPageSource).toContain("http.get<ScreenOverview>('/screen/overview')");
     expect(screenPageSource).toContain("http.get<DigitalTwinSceneData>('/screen/digital-twin'");
-    expect(screenPageSource).toContain('params: { buildingId: selectedBuildingId.value }');
-    expect(screenPageSource).toContain('overview.value.assets.buildings');
-    expect(screenPageSource).toContain('overview.value.assets.floors');
-    expect(screenPageSource).toContain('overview.value.assets.rooms');
-    expect(screenPageSource).toContain('overview.value.assets.racks');
-    expect(screenPageSource).toContain('overview.assets.dtus');
-    expect(screenPageSource).toContain('overview.assets.switches');
-    expect(screenPageSource).toContain('overview.assets.patchPanels');
-    expect(screenPageSource).toContain('overview.assets.infoPoints');
-    expect(screenPageSource).not.toContain('overview.value.assets.devices');
+    expect(screenPageSource).toContain('params: { buildingId }, signal: request.controller.signal');
+    for (const key of ['buildings', 'floors', 'rooms', 'racks', 'dtus', 'switches', 'patchPanels', 'infoPoints']) {
+      expect(screenPageSource).toContain('overview?.assets.' + key);
+    }
+    expect(screenPageSource).not.toContain('overview?.assets.devices');
     expect(screenPageSource).toContain('overview.activeAlerts');
     expect(screenPageSource).toContain('overview.latestEvents');
   });
 
   it('uses DTU online rate and real port counts without a fabricated health score', () => {
-    expect(screenPageSource).toContain('ratioPercent(dtuOnline.value, dtuTotal.value)');
-    expect(screenPageSource).toContain('overview.value.patchPanelPortUsage.abnormal');
-    expect(screenPageSource).toContain('DTU 在线状态');
+    expect(screenPageSource).toContain('ratioPercent(dtuUsage.value?.online');
+    expect(screenPageSource).toContain('overview.value?.alertSummary?.total');
+    expect(screenPageSource).toContain('portUsage.value?.abnormal');
+    expect(screenPageSource).toContain('DTU 在线率');
     expect(screenPageSource).not.toContain('class="center-status-strip"');
     expect(screenPageSource).not.toContain('今日变更');
     expect(screenPageSource).not.toContain('健康评分');
@@ -59,16 +56,18 @@ describe('comprehensive operations screen contract', () => {
     expect(digitalTwinSource).toContain('浏览器未启用 WebGL');
     expect(digitalTwinSource).toContain('resizeObserver?.disconnect()');
     expect(digitalTwinSource).toContain('controls?.dispose()');
-    expect(digitalTwinSource).toContain('object.geometry.dispose()');
+    expect(digitalTwinSource).toContain('geometry.dispose()');
     expect(digitalTwinSource).toContain('material.dispose()');
     expect(digitalTwinSource).toContain('renderer?.dispose()');
+    expect(digitalTwinSource).toContain('renderer?.forceContextLoss()');
   });
 
   it('contains the confirmed three-column layout and responsive reflow', () => {
     expect(screenPageSource).toContain('class="screen-column left-column"');
-    expect(screenPageSource).toContain('class="digital-twin-center"');
+    expect(screenPageSource).toContain('class="screen-panel digital-twin-center"');
     expect(screenPageSource).toContain('class="screen-column right-column"');
-    expect(screenPageSource).toContain('@media (max-width:1180px)');
-    expect(screenPageSource).toContain('@media (max-width:900px)');
+    expect(screenStyles).toContain('minmax(0, 24fr) minmax(0, 52fr) minmax(0, 24fr)');
+    expect(screenStyles).toContain('@media (max-width: 1120px)');
+    expect(screenStyles).toContain('@media (max-width: 700px)');
   });
 });

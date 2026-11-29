@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { Bell, Download } from '@element-plus/icons-vue';
 import { ElMessage } from 'element-plus';
-import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { useRoute } from 'vue-router';
 import http, { downloadBlob, listResource } from '../api/http';
 import { openAuthenticatedWebSocket } from '../utils/realtime';
 
@@ -11,14 +12,21 @@ const alertActions = ref<Record<string, any>[]>([]);
 const alertTimeline = ref<Record<string, any>[]>([]);
 const detailVisible = ref(false);
 const loading = ref(false);
+const route = useRoute();
+const activeOnly = computed(() => route.query.active === '1');
+const currentPage = ref(1);
+const activeTotal = ref(0);
+const pageSize = 50;
 let socket: WebSocket | undefined;
 let disposed = false;
+let listRequest = 0;
+let detailRequest = 0;
 
 const alertStats = computed(() => {
   const records = alerts.value;
   return {
     unhandled: records.filter((item) => item.status === 'unhandled').length,
-    active: records.filter((item) => ['ACTIVE', 'ACKED', 'PROCESSING'].includes(String(item.lifecycle_status || 'ACTIVE'))).length,
+    active: activeOnly.value ? activeTotal.value : records.filter((item) => ['ACTIVE', 'ACKED', 'PROCESSING'].includes(String(item.lifecycle_status || 'ACTIVE'))).length,
     critical: records.filter((item) => item.severity === 'critical').length,
     warning: records.filter((item) => item.severity === 'warning').length,
     closed: records.filter((item) => ['RECOVERED', 'IGNORED', 'CLOSED'].includes(String(item.lifecycle_status))).length
@@ -26,12 +34,24 @@ const alertStats = computed(() => {
 });
 
 async function loadAlerts() {
+  const request = ++listRequest;
   loading.value = true;
   try {
-    const data = await listResource<Record<string, any>>('/phase2/alerts', 1, 50);
+    const data = activeOnly.value
+      ? (await http.get('/alerts', { params: { active: true, current: currentPage.value, size: pageSize } })).data
+      : await listResource<Record<string, any>>('/phase2/alerts', 1, pageSize);
+    if (disposed || request !== listRequest) return;
     alerts.value = data.records;
+    activeTotal.value = data.total;
+    const lastPage = Math.max(1, Math.ceil(activeTotal.value / pageSize));
+    if (activeOnly.value && currentPage.value > lastPage && !data.records.length) {
+      currentPage.value = lastPage;
+      void loadAlerts();
+    }
+  } catch {
+    if (!disposed && request === listRequest) ElMessage.error('告警列表加载失败');
   } finally {
-    loading.value = false;
+    if (request === listRequest) loading.value = false;
   }
 }
 
@@ -49,15 +69,21 @@ async function lifecycle(id: number, action: 'ack' | 'process' | 'recover' | 'ig
 }
 
 async function openDetail(id: number) {
-  const [detailResponse, actionsResponse, timelineResponse] = await Promise.all([
-    http.get(`/alerts/${id}/detail`),
-    http.get(`/alerts/${id}/actions`),
-    http.get(`/alerts/${id}/timeline`)
-  ]);
-  selectedAlert.value = detailResponse.data;
-  alertActions.value = actionsResponse.data.records;
-  alertTimeline.value = timelineResponse.data.records;
-  detailVisible.value = true;
+  const request = ++detailRequest;
+  try {
+    const [detailResponse, actionsResponse, timelineResponse] = await Promise.all([
+      http.get(`/alerts/${id}/detail`),
+      http.get(`/alerts/${id}/actions`),
+      http.get(`/alerts/${id}/timeline`)
+    ]);
+    if (disposed || request !== detailRequest) return;
+    selectedAlert.value = detailResponse.data;
+    alertActions.value = actionsResponse.data.records;
+    alertTimeline.value = timelineResponse.data.records;
+    detailVisible.value = true;
+  } catch {
+    if (!disposed && request === detailRequest) ElMessage.error('告警详情加载失败');
+  }
 }
 
 async function createWorkOrder(id: number) {
@@ -79,6 +105,20 @@ function lifecycleTag(row: Record<string, any>) {
   }
   return 'danger';
 }
+
+watch(activeOnly, () => {
+  currentPage.value = 1;
+  void loadAlerts();
+});
+watch(() => route.query.alertId, (value) => {
+  if (typeof value !== 'string' || !/^\d+$/.test(value)) {
+    detailRequest += 1;
+    detailVisible.value = false;
+    return;
+  }
+  const id = Number(value);
+  if (id > 0 && Number.isSafeInteger(id)) void openDetail(id);
+}, { immediate: true });
 
 onMounted(async () => {
   loadAlerts();
@@ -108,7 +148,8 @@ onUnmounted(() => {
 <template>
   <section class="page-block">
     <div class="page-toolbar">
-      <div aria-hidden="true"></div>
+      <RouterLink v-if="activeOnly" to="/phase2/alerts">查看所有状态</RouterLink>
+      <div v-else aria-hidden="true"></div>
       <div class="toolbar-actions">
         <el-button :icon="Bell" @click="loadAlerts">刷新</el-button>
         <el-button :icon="Download" @click="downloadBlob('/alerts/export', 'alerts-export.csv')">导出</el-button>
@@ -116,9 +157,9 @@ onUnmounted(() => {
     </div>
     <div class="alert-summary-grid">
       <div class="summary-tile danger"><span>活跃</span><strong>{{ alertStats.active }}</strong></div>
-      <div class="summary-tile critical"><span>严重</span><strong>{{ alertStats.critical }}</strong></div>
-      <div class="summary-tile warning"><span>警告</span><strong>{{ alertStats.warning }}</strong></div>
-      <div class="summary-tile success"><span>已闭环</span><strong>{{ alertStats.closed }}</strong></div>
+      <div class="summary-tile critical"><span>{{ activeOnly ? '本页严重' : '严重' }}</span><strong>{{ alertStats.critical }}</strong></div>
+      <div class="summary-tile warning"><span>{{ activeOnly ? '本页警告' : '警告' }}</span><strong>{{ alertStats.warning }}</strong></div>
+      <div v-if="!activeOnly" class="summary-tile success"><span>已闭环</span><strong>{{ alertStats.closed }}</strong></div>
     </div>
     <el-table v-loading="loading" :data="alerts" border stripe>
       <el-table-column prop="alert_no" label="编号" />
@@ -147,6 +188,8 @@ onUnmounted(() => {
         <el-empty description="暂无告警" />
       </template>
     </el-table>
+    <el-pagination v-if="activeOnly && activeTotal > pageSize" v-model:current-page="currentPage"
+      :page-size="pageSize" :total="activeTotal" layout="total, prev, pager, next" @current-change="loadAlerts" />
 
     <el-drawer v-model="detailVisible" title="告警详情" size="520px">
       <template v-if="selectedAlert">

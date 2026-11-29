@@ -1,441 +1,481 @@
 <script setup lang="ts">
-import {
-  DataBoard,
-  FullScreen,
-  House,
-  Location,
-  Monitor,
-  OfficeBuilding,
-  Refresh,
-  SetUp,
-  Tickets,
-  Warning
-} from '@element-plus/icons-vue';
-import { ElMessage } from 'element-plus';
-import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { ArrowLeft, ArrowRight, DataLine, FullScreen, OfficeBuilding, Refresh, Warning } from '@element-plus/icons-vue';
+import { computed, onMounted, onUnmounted, ref, shallowRef } from 'vue';
 import { useRouter } from 'vue-router';
 import http from '../api/http';
 import OperationsDigitalTwin from '../components/OperationsDigitalTwin.vue';
+import { useAuthStore } from '../stores/auth';
 import type {
-  DigitalTwinFloor,
-  DigitalTwinRack,
-  DigitalTwinSceneData,
-  ScreenOverview
+  DigitalTwinFloor, DigitalTwinRack, DigitalTwinSceneData,
+  ScreenActiveAlert, ScreenBuildingOption, ScreenEvent, ScreenOverview
 } from '../types/operationsScreen';
-import { ratioPercent } from '../utils/digitalTwin';
+import { hasRackCoordinates, ratioPercent } from '../utils/digitalTwin';
 
 const router = useRouter();
-const loadingOverview = ref(false);
-const loadingTwin = ref(false);
+const auth = useAuthStore();
+const screen = ref<HTMLElement>();
+const overview = shallowRef<ScreenOverview>();
+const scene = shallowRef<DigitalTwinSceneData>();
 const selectedBuildingId = ref<number>();
 const selectedFloorId = ref<number>();
-const selectedRack = ref<DigitalTwinRack>();
+const selectedRackId = ref<number>();
+const selectedAlertId = ref<number>();
+const focusRequest = ref(0);
+const sort = ref<'exceptions' | 'name'>('exceptions');
+const buildingSearch = ref('');
+const overviewLoading = ref(false);
+const overviewStale = ref(false);
+const sceneLoading = ref(false);
+const sceneStale = ref(false);
+const localizationError = ref('');
+const lastSuccess = ref('');
 const currentTime = ref(new Date());
+const isFullscreen = ref(false);
+const fullscreenFailed = ref(false);
 
-const emptyOverview = (): ScreenOverview => ({
-  assets: {
-    buildings: 0,
-    floors: 0,
-    rooms: 0,
-    racks: 0,
-    dtus: 0,
-    patchPanels: 0,
-    switches: 0,
-    infoPoints: 0
-  },
-  dtuUsage: { online: 0, total: 0 },
-  patchPanelPortUsage: { used: 0, free: 0, abnormal: 0, total: 0 },
-  infoPointSummary: { normal: 0, important: 0 },
-  activeAlerts: [],
-  buildings: [],
-  latestEvents: [],
-  todayChanges: 0
-});
-
-const overview = ref<ScreenOverview>(emptyOverview());
-const twinData = ref<DigitalTwinSceneData>({ building: {}, floors: [] });
-let refreshTimer: number | undefined;
+let overviewRequest: AbortController | undefined;
+let sceneRequest: { buildingId: number; controller: AbortController } | undefined;
+let pendingLocation: ScreenActiveAlert | undefined;
 let clockTimer: number | undefined;
+let refreshTimer: number | undefined;
 
-const selectedBuildingName = computed(() =>
-  overview.value.buildings.find((item) => Number(item.id) === selectedBuildingId.value)?.name
-  || twinData.value.building.name
-  || '暂无楼栋'
-);
-const dtuOnline = computed(() => Number(overview.value.dtuUsage.online || 0));
-const dtuTotal = computed(() => Number(overview.value.dtuUsage.total || 0));
-const dtuOffline = computed(() => Math.max(0, dtuTotal.value - dtuOnline.value));
-const dtuPercent = computed(() => ratioPercent(dtuOnline.value, dtuTotal.value));
-const portUsed = computed(() => Number(overview.value.patchPanelPortUsage.used || 0));
-const portFree = computed(() => Number(overview.value.patchPanelPortUsage.free || 0));
-const portAbnormal = computed(() => Number(overview.value.patchPanelPortUsage.abnormal || 0));
-const portTotal = computed(() => Number(overview.value.patchPanelPortUsage.total || 0));
-const portPercent = computed(() => ratioPercent(portUsed.value, portTotal.value));
-const selectedFloor = computed(() =>
-  twinData.value.floors.find((floor) => Number(floor.id) === selectedFloorId.value)
-);
-const assetCards = computed(() => [
-  { key: 'buildings', label: '楼栋', value: overview.value.assets.buildings, icon: OfficeBuilding },
-  { key: 'floors', label: '楼层', value: overview.value.assets.floors, icon: Location },
-  { key: 'rooms', label: '房间', value: overview.value.assets.rooms, icon: House },
-  { key: 'racks', label: '机柜', value: overview.value.assets.racks, icon: DataBoard }
+const dateTime = new Intl.DateTimeFormat('zh-CN', {
+  month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false
+});
+const clock = new Intl.DateTimeFormat('zh-CN', {
+  year: 'numeric', month: '2-digit', day: '2-digit',
+  hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false
+});
+const numberFormat = new Intl.NumberFormat('zh-CN');
+
+const buildings = computed(() => [...(overview.value?.buildings || [])].sort((a, b) =>
+  (sort.value === 'exceptions' ? buildingPriority(b) - buildingPriority(a) : 0)
+  || a.name.localeCompare(b.name, 'zh-CN', { numeric: true }) || a.id - b.id
+));
+const visibleBuildings = computed(() => {
+  const value = buildingSearch.value.trim().toLowerCase();
+  return buildings.value.filter((item) => !value || [item.name, item.code].some((part) => part?.toLowerCase().includes(value)));
+});
+const selectedBuilding = computed(() => buildings.value.find((building) => building.id === selectedBuildingId.value));
+const currentScene = computed(() => scene.value?.building.id === selectedBuildingId.value ? scene.value : undefined);
+const selectedFloor = computed(() => currentScene.value?.floors.find((floor) => floor.id === selectedFloorId.value));
+const selectedRack = computed(() => selectedFloor.value?.racks.find((rack) => rack.id === selectedRackId.value));
+const currentAsset = computed(() => selectedRack.value || selectedFloor.value);
+const scopedDeviceCount = computed(() => currentAsset.value
+  ? currentAsset.value.device_count
+  : currentScene.value?.floors.reduce((sum, floor) => sum + floor.device_count, 0));
+const selectedAlert = computed(() => overview.value?.activeAlerts.find((alert) => alert.id === selectedAlertId.value));
+const usesSchematicLayout = computed(() => currentScene.value?.floors.some((floor) =>
+  floor.racks.some((rack) => !hasRackCoordinates(rack))
+));
+
+const portUsage = computed(() => overview.value?.patchPanelPortUsage);
+const dtuUsage = computed(() => overview.value?.dtuUsage);
+const portPercent = computed(() => ratioPercent(portUsage.value?.used ?? NaN, portUsage.value?.total ?? NaN));
+const dtuPercent = computed(() => ratioPercent(dtuUsage.value?.online ?? NaN, dtuUsage.value?.total ?? NaN));
+const offlineDtus = computed(() => dtuUsage.value && Math.max(0, dtuUsage.value.total - (dtuUsage.value.online ?? 0)));
+const metrics = computed(() => [
+  { label: '楼栋 / 机柜', value: countPair(overview.value?.assets.buildings, overview.value?.assets.racks), caption: '全局资源', to: '/building-workbench' },
+  { label: 'DTU 在线率', value: percent(dtuPercent.value), caption: countPair(dtuUsage.value?.online, dtuUsage.value?.total) + ' 在线', tone: 'good', to: '/workbench/dtu-monitor' },
+  { label: 'DTU 离线', value: count(offlineDtus.value), caption: '未归档 DTU', tone: offlineDtus.value ? 'warning' : '', to: { path: '/workbench/dtu-monitor', query: { onlineStatus: 'OFFLINE' } } },
+  { label: '配线架端口使用率', value: percent(portPercent.value), caption: countPair(portUsage.value?.used, portUsage.value?.total) + ' 已用', to: { path: '/ports', query: { deviceType: 'ELECTRONIC_PATCH_PANEL' } } },
+  { label: '异常配线架端口', value: count(portUsage.value?.abnormal), caption: '异常独立统计', tone: portUsage.value?.abnormal ? 'danger' : '', to: { path: '/ports', query: { deviceType: 'ELECTRONIC_PATCH_PANEL' } } },
+  { label: '活跃告警', value: count(overview.value?.alertSummary?.total), caption: '严重 ' + count(overview.value?.alertSummary ? (overview.value.alertSummary.bySeverity.CRITICAL ?? 0) : undefined), tone: overview.value?.alertSummary?.total ? 'danger' : '', to: { path: '/phase2/alerts', query: { active: '1' } } }
 ]);
-const currentBuildingSummary = computed(() => twinData.value.floors.reduce((summary, floor) => ({
-  floors: summary.floors + 1,
-  racks: summary.racks + Number(floor.rack_count || 0),
-  devices: summary.devices + Number(floor.device_count || 0),
-  dtus: summary.dtus + Number(floor.dtu_total || 0)
-}), { floors: 0, racks: 0, devices: 0, dtus: 0 }));
-const centerMetrics = computed(() => [
-  { label: '当前楼层', value: currentBuildingSummary.value.floors, unit: '层' },
-  { label: '当前机柜', value: currentBuildingSummary.value.racks, unit: '台' },
-  { label: '当前设备', value: currentBuildingSummary.value.devices, unit: '台' },
-  { label: '当前 DTU', value: currentBuildingSummary.value.dtus, unit: '台' }
-]);
 
-async function loadOverview() {
-  const { data } = await http.get<ScreenOverview>('/screen/overview');
-  overview.value = { ...emptyOverview(), ...data };
-  const buildingIds = overview.value.buildings.map((item) => Number(item.id));
-  if (!selectedBuildingId.value || !buildingIds.includes(selectedBuildingId.value)) {
-    selectedBuildingId.value = buildingIds[0];
-  }
+function count(value?: number | null) {
+  return typeof value === 'number' && Number.isFinite(value) ? numberFormat.format(value) : '—';
 }
 
-async function loadDigitalTwin() {
-  selectedFloorId.value = undefined;
-  selectedRack.value = undefined;
-  if (!selectedBuildingId.value) {
-    twinData.value = { building: {}, floors: [] };
-    return;
-  }
-  loadingTwin.value = true;
-  try {
-    const { data } = await http.get<DigitalTwinSceneData>('/screen/digital-twin', {
-      params: { buildingId: selectedBuildingId.value }
-    });
-    twinData.value = data;
-  } finally {
-    loadingTwin.value = false;
-  }
+function countPair(value?: number | null, total?: number | null) {
+  return value == null || total == null ? '—' : count(value) + ' / ' + count(total);
 }
 
-async function loadAll(silent = false) {
-  if (!silent) loadingOverview.value = true;
-  try {
-    await loadOverview();
-    await loadDigitalTwin();
-  } catch (error: any) {
-    if (!silent) ElMessage.error(error?.response?.data?.message || '综合运营数据加载失败');
-  } finally {
-    loadingOverview.value = false;
-  }
+function percent(value: number | null) {
+  return value === null ? '—' : count(value) + '%';
 }
 
-async function changeBuilding() {
-  try {
-    await loadDigitalTwin();
-  } catch (error: any) {
-    ElMessage.error(error?.response?.data?.message || '楼栋数据加载失败');
+function buildingPriority(building: ScreenBuildingOption) {
+  if ((building.alert_count ?? 0) > 0) return 2;
+  return (building.dtu_total ?? 0) > (building.dtu_online ?? 0) ? 1 : 0;
+}
+
+function formatTime(value?: string) {
+  if (!value) return '—';
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? value : dateTime.format(date);
+}
+
+function severityLabel(value?: string) {
+  return ({ CRITICAL: '严重', MAJOR: '重要', WARNING: '警告', MINOR: '次要' } as Record<string, string>)[value?.toUpperCase() || ''] || '提示';
+}
+
+function severityTone(value?: string) {
+  const level = value?.toUpperCase();
+  return level === 'CRITICAL' ? 'danger' : level === 'WARNING' || level === 'MAJOR' ? 'warning' : 'neutral';
+}
+
+function lifecycleLabel(value?: string) {
+  return ({ ACTIVE: '待处理', ACKED: '已确认', PROCESSING: '处理中' } as Record<string, string>)[value || ''] || value || '—';
+}
+
+function alertLocation(alert: ScreenActiveAlert) {
+  return [alert.building_name, alert.floor_name, alert.rack_name].filter(Boolean).join(' / ') || '位置未关联';
+}
+
+function eventLabel(category: string) {
+  return ({ PORT: '端口', LINK: '链路', MAC: 'MAC', DEVICE: '设备指令' } as Record<string, string>)[category] || '事件';
+}
+
+function eventStatus(value?: string) {
+  return ({
+    SUCCESS: '成功', COMPLETED: '已完成', RESPONDED: '已响应', PENDING: '待执行',
+    FAILED: '失败', TIMED_OUT: '超时', ERROR: '错误', PARTIAL_TIMEOUT: '部分超时',
+    RUNNING: '执行中', PUBLISHED: '已发布', PROCESSED: '已处理', IGNORED: '已忽略',
+    RECEIVED: '已接收', ACTIVE: '活跃', OPEN: '未关闭', RESOLVED: '已恢复',
+    RECOVERED: '已恢复', CLOSED: '已关闭', APPLIED: '已应用'
+  } as Record<string, string>)[value?.toUpperCase() || ''] || value || '—';
+}
+
+function eventTitle(event: ScreenEvent) {
+  const name = ({
+    CONNECT: '跳线连接', DISCONNECT: '跳线断开', MOVE: '跳线移动',
+    REGISTER: '设备注册', MAC_MOVED: 'MAC 迁移', MAC_DRIFT: 'MAC 漂移',
+    MAC_FLAPPING: 'MAC 抖动', MAC_OVER_LIMIT: 'MAC 数量超限'
+  } as Record<string, string>)[event.event_type || ''];
+  return name || event.event_type || event.title || '状态变更';
+}
+
+function eventTarget(event: ScreenEvent) {
+  if (event.category === 'PORT') return { path: '/ports', query: { deviceType: 'ELECTRONIC_PATCH_PANEL' } };
+  if (event.category === 'MAC') return '/nms/mac-monitor';
+  if (event.category === 'DEVICE' && ['SUPER_ADMIN', 'ADMIN', 'OPERATOR'].includes(String(auth.user?.role || '').toUpperCase())) {
+    return { path: '/service/commands', query: { keyword: event.title } };
   }
+  return undefined;
 }
 
 function selectFloor(floor: DigitalTwinFloor) {
-  selectedFloorId.value = Number(floor.id);
-  selectedRack.value = undefined;
+  selectedFloorId.value = floor.id;
+  if (!floor.racks.some((rack) => rack.id === selectedRackId.value)) selectedRackId.value = undefined;
 }
 
 function selectRack(rack: DigitalTwinRack) {
-  selectedRack.value = rack;
+  selectedRackId.value = rack.id;
 }
 
 function openRack(rack: DigitalTwinRack) {
-  router.push({ path: '/racks', query: { rackId: rack.id } });
+  void router.push({ path: '/racks', query: { rackId: rack.id } });
 }
 
-function openAlerts() {
-  router.push('/phase2/alerts');
+function selectBuilding(buildingId?: number, alert?: ScreenActiveAlert) {
+  pendingLocation = alert;
+  localizationError.value = '';
+  if (selectedBuildingId.value !== buildingId) {
+    selectedBuildingId.value = buildingId;
+    selectedFloorId.value = undefined;
+    selectedRackId.value = undefined;
+    sceneStale.value = false;
+    scene.value = undefined;
+    if (buildingId == null) {
+      sceneRequest?.controller.abort();
+      sceneRequest = undefined;
+      sceneLoading.value = false;
+    }
+  }
+  if (buildingId == null) return;
+  if (!alert || !currentScene.value || !applyLocation(currentScene.value)) void loadScene(buildingId);
 }
 
-async function toggleFullscreen() {
-  if (!document.fullscreenElement) {
-    await document.documentElement.requestFullscreen();
-  } else {
-    await document.exitFullscreen();
+function applyLocation(data: DigitalTwinSceneData) {
+  const alert = pendingLocation;
+  if (!alert) return false;
+  const floor = data.floors.find((item) => item.id === alert.floor_id);
+  const rack = floor?.racks.find((item) => item.id === alert.rack_id);
+  if (!floor || !rack) return false;
+  selectFloor(floor);
+  selectRack(rack);
+  focusRequest.value += 1;
+  pendingLocation = undefined;
+  return true;
+}
+
+function locateAlert(alert: ScreenActiveAlert) {
+  if (alert.building_id != null && alert.floor_id != null && alert.rack_id != null) {
+    selectBuilding(alert.building_id, alert);
   }
 }
 
-function formatClock(date: Date) {
-  return new Intl.DateTimeFormat('zh-CN', {
-    year: 'numeric', month: '2-digit', day: '2-digit',
-    hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false
-  }).format(date).replace(/\//g, '-');
+function inspectAlert(id: number) {
+  selectedAlertId.value = id;
+  pendingLocation = undefined;
+  localizationError.value = '';
 }
 
-function formatEventTime(value?: string) {
-  if (!value) return '--';
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return new Intl.DateTimeFormat('zh-CN', {
-    month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false
-  }).format(date);
+async function loadScene(buildingId: number) {
+  if (sceneRequest?.buildingId === buildingId) return;
+  sceneRequest?.controller.abort();
+  const request = { buildingId, controller: new AbortController() };
+  sceneRequest = request;
+  sceneLoading.value = true;
+  try {
+    const { data } = await http.get<DigitalTwinSceneData>('/screen/digital-twin', {
+      params: { buildingId }, signal: request.controller.signal
+    });
+    if (sceneRequest !== request || selectedBuildingId.value !== buildingId) return;
+    scene.value = data;
+    sceneStale.value = false;
+    const floor = data.floors.find((item) => item.id === selectedFloorId.value);
+    selectedFloorId.value = floor?.id;
+    selectedRackId.value = floor?.racks.find((rack) => rack.id === selectedRackId.value)?.id;
+    if (pendingLocation && !applyLocation(data)) {
+      localizationError.value = '当前楼栋中未找到关联机柜。';
+      pendingLocation = undefined;
+    }
+  } catch {
+    if (sceneRequest === request) {
+      sceneStale.value = true;
+      if (pendingLocation) {
+        localizationError.value = '楼栋加载失败，暂时无法定位。';
+        pendingLocation = undefined;
+      }
+    }
+  } finally {
+    if (sceneRequest === request) {
+      sceneRequest = undefined;
+      sceneLoading.value = false;
+    }
+  }
 }
 
-function severityLabel(severity?: string) {
-  return ({ CRITICAL: '严重', MAJOR: '重要', MINOR: '次要', WARNING: '警告' } as Record<string, string>)[String(severity || '').toUpperCase()] || '提示';
+async function refresh() {
+  if (overviewRequest) return;
+  const request = new AbortController();
+  overviewRequest = request;
+  overviewLoading.value = true;
+  try {
+    const { data } = await http.get<ScreenOverview>('/screen/overview', { signal: request.signal });
+    if (request.signal.aborted) return;
+    overview.value = data;
+    overviewStale.value = false;
+    lastSuccess.value = data.generatedAt || new Date().toISOString();
+    if (!selectedBuilding.value) {
+      selectBuilding(buildings.value[0]?.id);
+    } else {
+      void loadScene(selectedBuilding.value.id);
+    }
+  } catch {
+    if (!request.signal.aborted) overviewStale.value = true;
+  } finally {
+    if (overviewRequest === request) {
+      overviewRequest = undefined;
+      overviewLoading.value = false;
+    }
+  }
 }
 
-function eventLabel(category?: string) {
-  return ({ LINK: '链路', MAC: 'MAC', DEVICE: '设备' } as Record<string, string>)[String(category || '').toUpperCase()] || '事件';
+async function toggleFullscreen() {
+  fullscreenFailed.value = false;
+  try {
+    if (document.fullscreenElement === screen.value) await document.exitFullscreen();
+    else await screen.value?.requestFullscreen();
+  } catch {
+    fullscreenFailed.value = true;
+  }
+}
+
+function syncFullscreen() {
+  isFullscreen.value = document.fullscreenElement === screen.value;
 }
 
 onMounted(() => {
-  loadAll();
+  void refresh();
   clockTimer = window.setInterval(() => { currentTime.value = new Date(); }, 1000);
-  refreshTimer = window.setInterval(() => loadAll(true), 30_000);
+  refreshTimer = window.setInterval(refresh, 30_000);
+  document.addEventListener('fullscreenchange', syncFullscreen);
 });
-
 onUnmounted(() => {
-  if (clockTimer) window.clearInterval(clockTimer);
-  if (refreshTimer) window.clearInterval(refreshTimer);
+  window.clearInterval(clockTimer);
+  window.clearInterval(refreshTimer);
+  overviewRequest?.abort();
+  sceneRequest?.controller.abort();
+  sceneRequest = undefined;
+  document.removeEventListener('fullscreenchange', syncFullscreen);
 });
 </script>
 
 <template>
-  <main class="operations-screen-v2" v-loading="loadingOverview">
-    <div class="screen-grid-backdrop"></div>
-
+  <main ref="screen" class="operations-screen">
     <header class="screen-header">
-      <div class="header-clock">
-        <span class="clock-dot"></span>{{ formatClock(currentTime) }}
+      <div class="screen-brand"><span class="brand-mark" aria-hidden="true">SP</span><h1>综合运营大屏</h1></div>
+      <div class="screen-header-meta">
+        <span class="screen-freshness" :class="{ 'tone-warning': overviewStale }" role="status">
+          <i aria-hidden="true"></i>
+          <span v-if="overviewStale">{{ lastSuccess ? '数据过期 · 最近成功 ' + formatTime(lastSuccess) : '总览加载失败' }}</span>
+          <span v-else-if="lastSuccess">更新于 {{ formatTime(lastSuccess) }}</span>
+          <span v-else>正在读取数据</span>
+        </span>
+        <time class="screen-clock">{{ clock.format(currentTime) }}</time>
       </div>
-      <div class="title-wrap">
-        <span class="title-wing left"></span>
-        <h1>综合运营大屏</h1>
-        <span class="title-wing right"></span>
+      <div class="screen-actions">
+        <button class="screen-button" type="button" :disabled="overviewLoading" @click="refresh"><Refresh aria-hidden="true" />刷新</button>
+        <button class="screen-button" type="button" @click="toggleFullscreen"><FullScreen aria-hidden="true" />{{ isFullscreen ? '退出全屏' : '全屏' }}</button>
+        <RouterLink class="screen-button" to="/workbench/dtu-monitor"><ArrowLeft aria-hidden="true" />返回系统</RouterLink>
       </div>
-      <div class="header-actions">
-        <el-button text :icon="Refresh" @click="loadAll()">刷新</el-button>
-        <el-button text :icon="FullScreen" @click="toggleFullscreen">全屏</el-button>
-        <el-button text @click="router.push('/')">返回系统</el-button>
-      </div>
+      <p v-if="fullscreenFailed" class="fullscreen-message" role="status">当前浏览器无法切换全屏。</p>
     </header>
 
+    <section class="screen-metrics" aria-label="全局核心指标">
+      <RouterLink v-for="metric in metrics" :key="metric.label" :to="metric.to" class="metric">
+        <span>{{ metric.label }}</span>
+        <strong :class="metric.tone && 'tone-' + metric.tone">{{ metric.value }}</strong>
+        <small>{{ metric.caption }}</small>
+        <ArrowRight class="metric-arrow" aria-hidden="true" />
+      </RouterLink>
+    </section>
+
     <section class="screen-layout">
-      <aside class="screen-column left-column">
-        <article class="data-panel asset-panel">
-          <header class="panel-title"><OfficeBuilding />资产概览</header>
-          <div class="asset-grid">
-            <div v-for="item in assetCards" :key="item.key" class="asset-card">
-              <el-icon><component :is="item.icon" /></el-icon>
-              <div><strong>{{ item.value }}</strong><span>{{ item.label }}</span></div>
-            </div>
-          </div>
-          <div class="asset-support">
-            <div><span>DTU</span><strong>{{ overview.assets.dtus }}</strong></div>
-            <div><span>交换机</span><strong>{{ overview.assets.switches }}</strong></div>
-            <div><span>配线架</span><strong>{{ overview.assets.patchPanels }}</strong></div>
-            <div><span>信息点</span><strong>{{ overview.assets.infoPoints }}</strong></div>
-          </div>
-        </article>
-
-        <article class="data-panel port-panel">
-          <header class="panel-title"><SetUp />端口使用率</header>
-          <div class="donut-layout">
-            <div class="usage-donut" :style="{ '--usage-angle': `${portPercent * 3.6}deg` }">
-              <div><strong>{{ portPercent }}%</strong><span>已使用</span></div>
-            </div>
-            <div class="legend-stack">
-              <div><i class="used"></i><span>已使用</span><strong>{{ portUsed }}</strong></div>
-              <div><i class="free"></i><span>空闲</span><strong>{{ portFree }}</strong></div>
-              <div><i class="abnormal"></i><span>异常</span><strong>{{ portAbnormal }}</strong></div>
-              <p>端口总数 {{ portTotal }}</p>
-            </div>
-          </div>
-        </article>
-
-        <article class="data-panel alert-panel">
-          <header class="panel-title panel-title-action">
-            <span><Warning />实时告警</span>
-            <button type="button" @click="openAlerts">查看全部</button>
+      <div class="screen-column left-column">
+        <section class="screen-panel buildings-panel" aria-labelledby="screen-buildings">
+          <header class="panel-header">
+            <h2 id="screen-buildings">楼栋运营状态</h2><span>{{ count(overview?.buildings.length) }} 栋</span>
           </header>
-          <div v-if="overview.activeAlerts.length" class="alert-list">
-            <button v-for="alert in overview.activeAlerts.slice(0, 5)" :key="alert.id" type="button" class="alert-item" @click="openAlerts">
-              <span class="severity" :class="String(alert.severity || '').toLowerCase()">{{ severityLabel(alert.severity) }}</span>
-              <span class="alert-copy"><strong>{{ alert.title || '设备告警' }}</strong><small>{{ formatEventTime(alert.last_seen_at) }}</small></span>
-              <i></i>
+          <div v-if="buildings.length" class="building-filters">
+            <input v-model="buildingSearch" aria-label="搜索楼栋" placeholder="搜索楼栋" />
+            <select v-model="sort" aria-label="楼栋排序"><option value="exceptions">异常优先</option><option value="name">按名称</option></select>
+          </div>
+          <div v-if="visibleBuildings.length" class="building-list panel-scroll">
+            <button v-for="building in visibleBuildings" :key="building.id" type="button" class="building-row"
+              :aria-pressed="building.id === selectedBuildingId" @click="selectBuilding(building.id)">
+              <span class="building-row-title">
+                <strong>{{ building.name }}</strong>
+                <span v-if="building.alert_count" class="tone-danger">{{ count(building.alert_count) }} 告警</span>
+                <span v-else-if="buildingPriority(building) === 1" class="tone-warning">DTU 离线</span>
+              </span>
+              <small>{{ count(building.floor_count) }} 层 · {{ count(building.rack_count) }} 机柜 · DTU {{ countPair(building.dtu_online, building.dtu_total) }}</small>
             </button>
           </div>
-          <div v-else class="panel-empty">当前无活跃告警</div>
-        </article>
-      </aside>
+          <p v-else class="panel-empty">{{ !overview ? '等待楼栋数据' : buildings.length ? '没有匹配的楼栋' : '尚未建立楼栋' }}</p>
+        </section>
 
-      <section class="digital-twin-center">
-        <div class="center-toolbar">
-          <div class="building-picker">
-            <span>当前楼栋</span>
-            <el-select v-model="selectedBuildingId" placeholder="选择楼栋" @change="changeBuilding">
-              <el-option v-for="building in overview.buildings" :key="building.id" :label="building.name" :value="Number(building.id)" />
-            </el-select>
+        <section class="screen-panel capacity-panel" aria-labelledby="screen-capacity">
+          <header class="panel-header"><h2 id="screen-capacity">资源容量</h2></header>
+          <div class="capacity-content panel-scroll">
+            <div class="capacity-line"><span>配线架端口</span><strong>{{ percent(portPercent) }}</strong></div>
+            <div v-if="portPercent !== null" class="capacity-track" role="progressbar" aria-label="配线架端口使用率"
+              :aria-valuenow="portPercent"><i :style="{ width: portPercent + '%' }"></i></div>
+            <dl class="capacity-metrics">
+              <div><dt>已使用</dt><dd>{{ count(portUsage?.used) }}</dd></div>
+              <div><dt>空闲</dt><dd>{{ count(portUsage?.free) }}</dd></div>
+              <div><dt>异常端口</dt><dd :class="{ 'tone-danger': portUsage?.abnormal }">{{ count(portUsage?.abnormal) }}</dd></div>
+            </dl>
+            <div class="capacity-line secondary-line"><span>普通信息点</span><strong>{{ count(overview?.infoPointSummary.normal) }}</strong></div>
+            <div class="capacity-line secondary-line"><span>重要信息点</span><strong>{{ count(overview?.infoPointSummary.important) }}</strong></div>
+            <details class="asset-details">
+              <summary>全局资产</summary>
+              <dl>
+                <div><dt>楼栋</dt><dd>{{ count(overview?.assets.buildings) }}</dd></div>
+                <div><dt>楼层</dt><dd>{{ count(overview?.assets.floors) }}</dd></div>
+                <div><dt>房间</dt><dd>{{ count(overview?.assets.rooms) }}</dd></div>
+                <div><dt>机柜</dt><dd>{{ count(overview?.assets.racks) }}</dd></div>
+                <div><dt>DTU</dt><dd>{{ count(overview?.assets.dtus) }}</dd></div>
+                <div><dt>交换机</dt><dd>{{ count(overview?.assets.switches) }}</dd></div>
+                <div><dt>配线架</dt><dd>{{ count(overview?.assets.patchPanels) }}</dd></div>
+                <div><dt>信息点</dt><dd>{{ count(overview?.assets.infoPoints) }}</dd></div>
+              </dl>
+            </details>
           </div>
-          <span class="data-time">数据更新 {{ formatEventTime(overview.generatedAt) }}</span>
+        </section>
+      </div>
+
+      <section class="screen-panel digital-twin-center" aria-labelledby="screen-twin">
+        <header class="panel-header twin-header">
+          <div><h2 id="screen-twin">楼宇数字孪生</h2><p v-if="selectedBuilding">{{ selectedBuilding.name }} · {{ count(selectedBuilding.floor_count) }} 层 · {{ count(selectedBuilding.rack_count) }} 机柜</p></div>
+          <div class="twin-header-status">
+            <span v-if="sceneStale" class="tone-warning" role="status">{{ currentScene ? '楼栋数据过期' : '楼栋加载失败' }}</span>
+            <span v-if="usesSchematicLayout" class="scene-tag">机柜示意布局</span>
+          </div>
+        </header>
+
+        <div v-if="currentScene?.floors.length" class="screen-scene">
+          <OperationsDigitalTwin :key="selectedBuildingId" :data="currentScene" :selected-floor-id="selectedFloorId"
+            :selected-rack-id="selectedRackId" :focus-request="focusRequest"
+            @floor-select="selectFloor" @rack-select="selectRack" @rack-open="openRack" />
+        </div>
+        <div v-else class="scene-empty">
+          <OfficeBuilding aria-hidden="true" />
+          <strong>{{ sceneLoading || (!overview && !overviewStale) ? '正在读取空间数据' : sceneStale || !overview ? '空间数据暂不可用' : selectedBuilding ? '当前楼栋暂无楼层' : '尚未建立楼栋' }}</strong>
+          <p v-if="overview && !selectedBuilding">已登记 DTU {{ count(overview.assets.dtus) }} 台 · 配线架 {{ count(overview.assets.patchPanels) }} 台 · 交换机 {{ count(overview.assets.switches) }} 台</p>
+          <RouterLink v-if="overview && !sceneStale" class="screen-button" to="/building-workbench">打开楼栋管理<ArrowRight aria-hidden="true" /></RouterLink>
+          <button v-else-if="sceneStale && selectedBuilding" class="screen-button" type="button" @click="loadScene(selectedBuilding.id)">重新加载楼栋</button>
         </div>
 
-        <div class="floating-kpis">
-          <div v-for="metric in centerMetrics" :key="metric.label" class="kpi-chip">
-            <strong>{{ metric.value }}</strong><small>{{ metric.unit }}</small><span>{{ metric.label }}</span>
+        <div v-if="currentScene?.floors.length" class="scene-selection">
+          <div class="selection-header">
+            <strong>{{ selectedRack?.name || selectedFloor?.name || selectedBuilding?.name }}</strong>
+            <span v-if="selectedRack">{{ selectedRack.room_name || '未关联房间' }}</span>
+            <button v-if="selectedRack" class="screen-button selection-link" type="button" @click="openRack(selectedRack)">查看机柜<ArrowRight aria-hidden="true" /></button>
           </div>
-        </div>
-
-        <div class="twin-stage" v-loading="loadingTwin">
-          <div class="stage-corner top-left"></div><div class="stage-corner top-right"></div>
-          <div class="stage-corner bottom-left"></div><div class="stage-corner bottom-right"></div>
-          <OperationsDigitalTwin
-            :data="twinData"
-            :selected-floor-id="selectedFloorId"
-            @floor-select="selectFloor"
-            @rack-select="selectRack"
-            @rack-open="openRack"
-          />
-          <div class="building-caption">
-            <span>{{ twinData.building.code || 'BUILDING' }}</span>
-            <strong>{{ selectedBuildingName }}</strong>
-            <small>选择楼层进入剖视 · 拖拽旋转 · 双击机柜查看详情</small>
-          </div>
-          <div v-if="selectedFloor || selectedRack" class="selection-card">
-            <template v-if="selectedRack">
-              <span>已选机柜</span><strong>{{ selectedRack.name }}</strong>
-              <small>{{ selectedRack.room_name || '未分配房间' }} · 设备 {{ selectedRack.device_count || 0 }} 台</small>
-            </template>
-            <template v-else-if="selectedFloor">
-              <span>已选楼层</span><strong>{{ selectedFloor.name }}</strong>
-              <small>房间 {{ selectedFloor.room_count }} · 机柜 {{ selectedFloor.rack_count }}</small>
-            </template>
+          <dl class="selection-metrics">
+            <div v-if="selectedFloor && !selectedRack"><dt>房间</dt><dd>{{ count(selectedFloor.room_count) }}</dd></div>
+            <div v-if="!selectedRack"><dt>机柜</dt><dd>{{ count(selectedFloor?.rack_count ?? selectedBuilding?.rack_count) }}</dd></div>
+            <div><dt>设备</dt><dd>{{ count(scopedDeviceCount) }}</dd></div>
+            <div><dt>DTU 在线</dt><dd>{{ countPair(currentAsset?.dtu_online ?? selectedBuilding?.dtu_online, currentAsset?.dtu_total ?? selectedBuilding?.dtu_total) }}</dd></div>
+            <div><dt>活跃告警</dt><dd>{{ count(currentAsset?.alert_count ?? selectedBuilding?.alert_count) }}</dd></div>
+          </dl>
+          <div v-if="selectedFloor?.racks.length" class="rack-options" aria-label="当前楼层机柜">
+            <button v-for="rack in selectedFloor.racks" :key="rack.id" class="screen-button" type="button"
+              :aria-pressed="rack.id === selectedRackId" @click="selectRack(rack)">{{ rack.name || rack.code }}</button>
           </div>
         </div>
       </section>
 
-      <aside class="screen-column right-column">
-        <article class="data-panel dtu-panel">
-          <header class="panel-title"><Monitor />DTU 在线状态</header>
-          <div class="dtu-numbers">
-            <div class="online"><span>在线</span><strong>{{ dtuOnline }}</strong></div>
-            <div class="offline"><span>离线</span><strong>{{ dtuOffline }}</strong></div>
+      <div class="screen-column right-column">
+        <section class="screen-panel alerts-panel" aria-labelledby="screen-alerts">
+          <header class="panel-header"><h2 id="screen-alerts"><Warning aria-hidden="true" />活跃告警</h2><RouterLink to="/phase2/alerts?active=1">查看全部</RouterLink></header>
+          <p v-if="overview?.alertSummary" class="alert-counts">
+            <span class="tone-danger">严重 {{ count(overview.alertSummary.bySeverity.CRITICAL ?? 0) }}</span>
+            <span class="tone-warning">警告 {{ count(overview.alertSummary.bySeverity.WARNING ?? 0) }}</span>
+            <span>共 {{ count(overview.alertSummary.total) }} 条</span>
+          </p>
+          <div v-if="overview?.activeAlerts.length" class="alerts-list panel-scroll">
+            <button v-for="alert in overview.activeAlerts" :key="alert.id" type="button" class="alert-row"
+              :aria-pressed="alert.id === selectedAlertId" @click="inspectAlert(alert.id)">
+              <span class="screen-tag" :class="'tone-' + severityTone(alert.severity)">{{ severityLabel(alert.severity) }}</span>
+              <span class="stream-copy"><strong>{{ alert.title || alert.alert_type || '告警' }}</strong><small>{{ alertLocation(alert) }}</small></span>
+              <time>{{ formatTime(alert.last_seen_at) }}</time>
+            </button>
           </div>
-          <div class="rate-track"><i :style="{ width: `${dtuPercent}%` }"></i></div>
-          <div class="rate-copy"><span>在线率</span><strong>{{ dtuPercent }}%</strong><small>总数 {{ dtuTotal }}</small></div>
-        </article>
-
-        <article class="data-panel info-panel">
-          <header class="panel-title"><Tickets />信息点状态</header>
-          <div class="info-point-row normal">
-            <span>普通信息点</span><strong>{{ overview.infoPointSummary.normal }}</strong>
-          </div>
-          <div class="info-point-row important">
-            <span>重要信息点</span><strong>{{ overview.infoPointSummary.important }}</strong>
-          </div>
-          <div class="info-point-total">共 {{ overview.assets.infoPoints }} 个信息点</div>
-        </article>
-
-        <article class="data-panel event-panel">
-          <header class="panel-title"><DataBoard />最新事件</header>
-          <div v-if="overview.latestEvents.length" class="event-list">
-            <div v-for="event in overview.latestEvents.slice(0, 6)" :key="event.event_key" class="event-item">
-              <span class="event-type" :class="String(event.category).toLowerCase()">{{ eventLabel(event.category) }}</span>
-              <div><strong>{{ event.title || event.event_type || '状态变更' }}</strong><small>{{ formatEventTime(event.event_time) }}</small></div>
+          <p v-else class="panel-empty">{{ overview ? '当前无活跃告警' : '等待告警数据' }}</p>
+          <div v-if="selectedAlert" class="alert-inspector" aria-label="所选告警">
+            <strong>{{ selectedAlert.title || selectedAlert.alert_type }}</strong>
+            <p>{{ lifecycleLabel(selectedAlert.lifecycle_status) }} · {{ selectedAlert.alert_no || '—' }}</p>
+            <div class="inspector-actions">
+              <button v-if="selectedAlert.building_id && selectedAlert.floor_id && selectedAlert.rack_id" class="screen-button" type="button" @click="locateAlert(selectedAlert)">定位机柜</button>
+              <RouterLink class="screen-button" :to="{ path: '/phase2/alerts', query: { alertId: selectedAlert.id } }">告警详情<ArrowRight aria-hidden="true" /></RouterLink>
             </div>
+            <p v-if="localizationError" class="tone-warning" role="status">{{ localizationError }}</p>
           </div>
-          <div v-else class="panel-empty">暂无最新事件</div>
-        </article>
-      </aside>
+        </section>
+
+        <section class="screen-panel events-panel" aria-labelledby="screen-events">
+          <header class="panel-header"><h2 id="screen-events"><DataLine aria-hidden="true" />最新运营事件</h2></header>
+          <ul v-if="overview?.latestEvents.length" class="event-list panel-scroll">
+            <li v-for="event in overview.latestEvents" :key="event.event_key" class="event-row">
+              <span class="screen-tag">{{ eventLabel(event.category) }}</span>
+              <div class="stream-copy">
+                <RouterLink v-if="eventTarget(event)" :to="eventTarget(event)!">{{ eventTitle(event) }}</RouterLink>
+                <strong v-else>{{ eventTitle(event) }}</strong>
+                <small>{{ eventStatus(event.status) }}<template v-if="event.title && event.title !== eventTitle(event)"> · {{ event.title }}</template></small>
+              </div>
+              <time>{{ formatTime(event.event_time) }}</time>
+            </li>
+          </ul>
+          <p v-else class="panel-empty">{{ overview ? '暂无运营事件' : '等待事件数据' }}</p>
+        </section>
+      </div>
     </section>
   </main>
 </template>
 
-<style scoped>
-.operations-screen-v2 {
-  --cyan: #2bdcff;
-  --blue: #247dff;
-  --panel: rgba(4, 25, 51, 0.82);
-  position: relative;
-  min-height: 100vh;
-  overflow: hidden;
-  color: #e7f8ff;
-  background:
-    radial-gradient(circle at 50% 42%, rgba(13, 93, 168, 0.24), transparent 34%),
-    radial-gradient(circle at 50% 100%, rgba(0, 175, 255, 0.16), transparent 32%),
-    linear-gradient(180deg, #020b1a 0%, #031329 50%, #020914 100%);
-  font-family: Inter, "Microsoft YaHei", sans-serif;
-}
-.screen-grid-backdrop { position: absolute; inset: 48% 0 0; opacity: .22; pointer-events: none; transform: perspective(420px) rotateX(58deg); transform-origin: center top; background-image: linear-gradient(rgba(40,178,255,.28) 1px,transparent 1px),linear-gradient(90deg,rgba(40,178,255,.28) 1px,transparent 1px); background-size: 54px 54px; mask-image: linear-gradient(to bottom,transparent,#000 24%,transparent 94%); }
-.screen-header { position: relative; z-index: 3; display: grid; grid-template-columns: 1fr minmax(380px, 48%) 1fr; align-items: center; height: 74px; padding: 0 22px; border-bottom: 1px solid rgba(67,191,255,.25); background: linear-gradient(180deg,rgba(3,24,53,.96),rgba(3,16,36,.52)); box-sizing: border-box; }
-.screen-header::after { content:""; position:absolute; left:30%; right:30%; bottom:-2px; height:3px; background:linear-gradient(90deg,transparent,var(--cyan),transparent); box-shadow:0 0 16px var(--cyan); }
-.title-wrap { display:flex; justify-content:center; align-items:center; gap:18px; }
-.title-wrap h1 { margin:0; font-size:28px; letter-spacing:8px; text-shadow:0 0 18px rgba(73,203,255,.9); white-space:nowrap; }
-.title-wing { width:110px; height:1px; background:linear-gradient(90deg,transparent,#43bfff); box-shadow:0 0 8px #2d9fff; }
-.title-wing.right { transform:scaleX(-1); }
-.header-clock { color:#8fcce8; font-size:13px; letter-spacing:1px; }
-.clock-dot { display:inline-block; width:7px; height:7px; margin-right:9px; border-radius:50%; background:#38e6ff; box-shadow:0 0 9px #38e6ff; }
-.header-actions { display:flex; justify-content:flex-end; min-width:0; }
-.header-actions :deep(.el-button) { color:#a9d9ec; margin-left:4px; }
-.header-actions :deep(.el-button:hover) { color:#fff; background:rgba(34,151,255,.16); }
-.screen-layout { position:relative; z-index:2; display:grid; grid-template-columns:minmax(250px, 310px) minmax(520px, 1fr) minmax(270px, 320px); gap:14px; min-height:calc(100vh - 74px); padding:14px 18px 18px; box-sizing:border-box; }
-.screen-column { display:grid; gap:13px; min-width:0; }
-.left-column { grid-template-rows:minmax(215px,.9fr) minmax(190px,.75fr) minmax(220px,1fr); }
-.right-column { grid-template-rows:minmax(180px,.68fr) minmax(160px,.6fr) minmax(250px,1.15fr); }
-.data-panel { position:relative; min-width:0; overflow:hidden; padding:15px 16px; border:1px solid rgba(67,182,255,.26); background:linear-gradient(135deg,rgba(7,37,72,.9),rgba(3,20,42,.76)); box-shadow:inset 0 0 28px rgba(23,107,174,.08),0 0 22px rgba(0,0,0,.2); box-sizing:border-box; }
-.data-panel::before,.data-panel::after { content:""; position:absolute; width:18px; height:18px; border-color:#32c9ff; opacity:.85; }
-.data-panel::before { top:-1px; left:-1px; border-top:2px solid; border-left:2px solid; }
-.data-panel::after { right:-1px; bottom:-1px; border-right:2px solid; border-bottom:2px solid; }
-.panel-title { display:flex; align-items:center; gap:8px; height:29px; margin-bottom:13px; padding-left:9px; color:#dff8ff; font-weight:700; letter-spacing:1px; border-left:3px solid var(--cyan); background:linear-gradient(90deg,rgba(32,130,229,.22),transparent); }
-.panel-title :deep(svg),.panel-title > svg { width:17px; color:#43d7ff; }
-.panel-title-action { justify-content:space-between; }
-.panel-title-action > span { display:flex; align-items:center; gap:8px; }
-.panel-title-action button { border:0; color:#63ccf3; background:transparent; cursor:pointer; font-size:12px; }
-.asset-grid { display:grid; grid-template-columns:1fr 1fr; gap:9px; }
-.asset-card { display:flex; align-items:center; gap:10px; min-width:0; padding:11px 8px; border:1px solid rgba(72,177,241,.14); background:linear-gradient(90deg,rgba(21,88,157,.3),rgba(3,31,61,.18)); }
-.asset-card .el-icon { flex:0 0 31px; height:31px; color:#49dfff; font-size:25px; filter:drop-shadow(0 0 6px rgba(55,204,255,.7)); }
-.asset-card div { display:flex; flex-direction:column; }
-.asset-card strong { color:#fff; font-size:22px; line-height:1; }
-.asset-card span { margin-top:5px; color:#78a9c4; font-size:12px; }
-.asset-support { display:grid; grid-template-columns:repeat(4,1fr); margin-top:13px; padding-top:11px; border-top:1px dashed rgba(70,167,222,.25); }
-.asset-support div { display:flex; flex-direction:column; align-items:center; border-right:1px solid rgba(70,167,222,.18); }
-.asset-support div:last-child { border:0; }
-.asset-support span { color:#719fb8; font-size:11px; }
-.asset-support strong { margin-top:4px; color:#5ee6ff; font-size:17px; }
-.donut-layout { display:flex; align-items:center; justify-content:space-around; gap:15px; min-height:125px; }
-.usage-donut { display:grid; place-items:center; flex:0 0 116px; width:116px; height:116px; border-radius:50%; background:conic-gradient(#27d9ff 0 var(--usage-angle),rgba(38,96,135,.3) var(--usage-angle) 360deg); box-shadow:0 0 22px rgba(39,217,255,.18); }
-.usage-donut::before { content:""; grid-area:1/1; width:84px; height:84px; border-radius:50%; background:#061a33; box-shadow:inset 0 0 16px rgba(22,113,181,.4); }
-.usage-donut div { z-index:1; grid-area:1/1; text-align:center; }
-.usage-donut strong { display:block; font-size:22px; color:#fff; }
-.usage-donut span { color:#78aec7; font-size:11px; }
-.legend-stack { flex:1; min-width:100px; }
-.legend-stack > div { display:grid; grid-template-columns:9px 1fr auto; align-items:center; gap:7px; margin:9px 0; color:#8cb5c9; font-size:12px; }
-.legend-stack i { width:7px; height:7px; border-radius:50%; }
-.legend-stack i.used { background:#2bdcff; box-shadow:0 0 6px #2bdcff; }.legend-stack i.free{background:#466e90}.legend-stack i.abnormal{background:#ff5c6d;box-shadow:0 0 6px #ff5c6d}
-.legend-stack strong { color:#e9faff; }.legend-stack p { margin:12px 0 0; color:#5f8fa9; font-size:11px; }
-.alert-list,.event-list { display:flex; flex-direction:column; gap:6px; }
-.alert-item { display:grid; grid-template-columns:42px 1fr 6px; align-items:center; gap:8px; width:100%; min-width:0; padding:8px; border:0; border-bottom:1px dashed rgba(70,151,203,.19); color:inherit; text-align:left; background:rgba(12,51,87,.2); cursor:pointer; }
-.severity { padding:3px 4px; color:#ffd26d; font-size:10px; text-align:center; border:1px solid rgba(255,185,73,.35); background:rgba(255,159,38,.09); }
-.severity.critical,.severity.major { color:#ff7e89; border-color:rgba(255,65,82,.45); background:rgba(255,65,82,.1); }
-.alert-copy { min-width:0; }.alert-copy strong,.event-item strong { display:block; overflow:hidden; color:#cdebf5; font-size:12px; font-weight:500; text-overflow:ellipsis; white-space:nowrap; }.alert-copy small,.event-item small { display:block; margin-top:4px; color:#547f98; font-size:10px; }.alert-item > i { width:5px; height:5px; border-radius:50%; background:#ff5c6d; box-shadow:0 0 7px #ff5c6d; }
-.panel-empty { display:grid; place-items:center; min-height:105px; color:#547e96; font-size:12px; }
-.digital-twin-center { display:grid; grid-template-rows:38px 66px minmax(410px,1fr); gap:8px; min-width:0; min-height:0; }
-.center-toolbar { display:flex; align-items:center; justify-content:space-between; min-width:0; padding:0 8px; color:#77a9c2; font-size:12px; }
-.building-picker { display:flex; align-items:center; gap:10px; }.building-picker :deep(.el-select){width:178px}.building-picker :deep(.el-select__wrapper){min-height:30px;background:rgba(4,35,67,.88);box-shadow:0 0 0 1px rgba(52,169,236,.35) inset}.building-picker :deep(.el-select__selected-item){color:#dff8ff}.data-time{white-space:nowrap}
-.floating-kpis { display:grid; grid-template-columns:repeat(4,minmax(90px,1fr)); gap:10px; padding:0 5%; }
-.kpi-chip { position:relative; display:flex; align-items:baseline; justify-content:center; gap:3px; padding:9px 8px; border:1px solid rgba(57,184,255,.3); clip-path:polygon(8% 0,92% 0,100% 50%,92% 100%,8% 100%,0 50%); background:linear-gradient(180deg,rgba(11,73,132,.75),rgba(5,37,71,.65)); text-align:center; }
-.kpi-chip strong { color:#ffca5a; font-size:22px; text-shadow:0 0 10px rgba(255,191,52,.3); }.kpi-chip small{color:#6da8c3;font-size:10px}.kpi-chip span{margin-left:7px;color:#aad7e8;font-size:11px}
-.twin-stage { position:relative; min-width:0; min-height:0; overflow:hidden; border:1px solid rgba(55,166,231,.15); background:radial-gradient(circle at center,rgba(8,70,124,.13),rgba(1,11,25,.1) 63%); }
-.stage-corner { position:absolute; z-index:3; width:38px; height:38px; pointer-events:none; }.stage-corner.top-left{top:4px;left:4px;border-top:2px solid #35c9ff;border-left:2px solid #35c9ff}.stage-corner.top-right{top:4px;right:4px;border-top:2px solid #35c9ff;border-right:2px solid #35c9ff}.stage-corner.bottom-left{bottom:4px;left:4px;border-bottom:2px solid #35c9ff;border-left:2px solid #35c9ff}.stage-corner.bottom-right{right:4px;bottom:4px;border-right:2px solid #35c9ff;border-bottom:2px solid #35c9ff}
-.building-caption { position:absolute; z-index:4; bottom:16px; left:50%; display:flex; flex-direction:column; align-items:center; transform:translateX(-50%); pointer-events:none; }.building-caption span{color:#36cfff;font-size:10px;letter-spacing:3px}.building-caption strong{margin-top:3px;color:#e6fbff;font-size:16px;letter-spacing:2px;text-shadow:0 0 10px #159ee5}.building-caption small{margin-top:4px;color:#527f98;font-size:10px;white-space:nowrap}
-.selection-card { position:absolute; z-index:4; right:16px; bottom:16px; display:flex; flex-direction:column; min-width:150px; padding:9px 11px; border-left:2px solid #2fd8ff; background:rgba(3,25,49,.78); pointer-events:none; }.selection-card span{color:#5995b0;font-size:10px}.selection-card strong{margin:3px 0;color:#dff9ff;font-size:13px}.selection-card small{color:#6c9fb7;font-size:10px}
-.dtu-numbers { display:grid; grid-template-columns:1fr 1fr; gap:10px; }.dtu-numbers div{display:flex;align-items:center;justify-content:space-between;padding:13px;border:1px solid rgba(66,170,228,.16);background:rgba(13,62,104,.24)}.dtu-numbers span{color:#719fb8;font-size:12px}.dtu-numbers strong{font-size:27px}.dtu-numbers .online strong{color:#43e7ff}.dtu-numbers .offline strong{color:#ff6d79}
-.rate-track { height:7px; margin-top:17px; overflow:hidden; background:rgba(52,93,123,.35); }.rate-track i{display:block;height:100%;background:linear-gradient(90deg,#188eff,#34ecff);box-shadow:0 0 8px #24cfff;transition:width .5s}.rate-copy{display:flex;align-items:center;margin-top:8px;color:#6d9db6;font-size:11px}.rate-copy strong{margin-left:auto;color:#e7faff;font-size:16px}.rate-copy small{margin-left:10px;color:#547e95}
-.info-point-row { display:flex;align-items:center;justify-content:space-between;margin:10px 0;padding:12px 14px;border-left:3px solid #37cfff;background:linear-gradient(90deg,rgba(36,133,203,.22),transparent);color:#8ebace;font-size:12px}.info-point-row strong{color:#e7fbff;font-size:22px}.info-point-row.important{border-color:#ffbd4b;background:linear-gradient(90deg,rgba(210,135,30,.15),transparent)}.info-point-row.important strong{color:#ffcb62}.info-point-total{padding-top:5px;color:#557e96;font-size:11px;text-align:right}
-.event-item { display:grid; grid-template-columns:40px minmax(0,1fr); align-items:center; gap:9px; padding:8px 5px; border-bottom:1px dashed rgba(72,157,210,.2); }.event-type{padding:4px 2px;color:#57ddff;font-size:10px;text-align:center;border:1px solid rgba(63,199,243,.3);background:rgba(30,145,211,.1)}.event-type.mac{color:#c092ff;border-color:rgba(171,112,255,.33)}.event-type.device{color:#ffbe57;border-color:rgba(255,177,59,.33)}.event-item > div{min-width:0}
-@media (max-width:1450px){.screen-layout{grid-template-columns:minmax(235px,270px) minmax(500px,1fr) minmax(245px,285px);gap:10px;padding:10px}.data-panel{padding:12px}.panel-title{margin-bottom:9px}.asset-card{padding:8px 6px}.asset-card strong{font-size:19px}.title-wing{width:70px}.kpi-chip span{display:none}}
-@media (max-width:1180px){.operations-screen-v2{overflow:auto}.screen-header{grid-template-columns:1fr auto 1fr}.title-wrap h1{font-size:23px}.title-wing{display:none}.screen-layout{grid-template-columns:minmax(230px,290px) minmax(520px,1fr);grid-template-areas:"left center" "right center";min-width:900px}.left-column{grid-area:left}.right-column{grid-area:right}.digital-twin-center{grid-area:center;min-height:760px}}
-@media (max-width:900px){.screen-header{grid-template-columns:1fr;gap:6px;height:auto;min-width:0;padding:12px}.header-clock,.header-actions{justify-self:center}.header-actions{justify-content:center}.screen-layout{display:flex;flex-direction:column;min-width:0}.digital-twin-center{order:-1;min-height:680px}.screen-column{grid-template-rows:none}.data-panel{min-height:180px}}
-@media (max-width:620px){.floating-kpis{grid-template-columns:1fr 1fr}.digital-twin-center{grid-template-rows:38px 120px minmax(400px,1fr)}.center-toolbar{align-items:flex-start;gap:6px}.data-time{display:none}.selection-card{display:none}.title-wrap h1{font-size:20px;letter-spacing:4px}}
-</style>
+<style scoped src="../styles/operations-screen.css"></style>

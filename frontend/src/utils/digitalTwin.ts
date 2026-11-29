@@ -1,4 +1,4 @@
-import type { DigitalTwinRack } from '../types/operationsScreen';
+import type { DigitalTwinRack, DigitalTwinSceneData } from '../types/operationsScreen';
 
 export interface ScenePoint {
   x: number;
@@ -13,16 +13,16 @@ export interface SceneRackDimensions {
 
 export function ratioPercent(value: number, total: number) {
   if (!Number.isFinite(value) || !Number.isFinite(total) || total <= 0) {
-    return 0;
+    return null;
   }
-  return Math.min(100, Math.max(0, Math.round((value / total) * 100)));
+  return Math.min(100, Math.max(0, Math.round((value / total) * 1000) / 10));
 }
 
 export function rackScenePositions(racks: DigitalTwinRack[]): ScenePoint[] {
   if (!racks.length) {
     return [];
   }
-  const positioned = racks.filter((rack) => finite(rack.x) && finite(rack.z));
+  const positioned = racks.filter(hasRackCoordinates);
   if (positioned.length === racks.length) {
     const xs = positioned.map((rack) => Number(rack.x));
     const zs = positioned.map((rack) => Number(rack.z));
@@ -48,8 +48,19 @@ export function rackScenePositions(racks: DigitalTwinRack[]): ScenePoint[] {
   });
 }
 
-export function sceneSignature(value: unknown) {
-  return JSON.stringify(value, (_, field) => field ?? null);
+export function sceneSignature(data: DigitalTwinSceneData) {
+  return JSON.stringify([
+    data.building.id,
+    data.floors.map((floor) => [
+      floor.id,
+      floor.floor_no,
+      floor.racks.map((rack) => [rack.id, rack.x, rack.z, rack.rotation_y, rack.width, rack.depth, rack.height])
+    ])
+  ]);
+}
+
+export function hasRackCoordinates(rack: DigitalTwinRack) {
+  return finite(rack.x) && finite(rack.z);
 }
 
 export function rackSceneDimensions(rack: DigitalTwinRack, floorHeight = 1.42): SceneRackDimensions {

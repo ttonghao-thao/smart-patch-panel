@@ -27,7 +27,7 @@ public class AlarmAliasController {
         @RequestParam(required = false) Integer limit,
         @RequestParam(required = false) String status
     ) {
-        return alertCenterController.page(current, size, limit, status);
+        return alertCenterController.page(current, size, limit, status, false);
     }
 
     @GetMapping("/{id}")

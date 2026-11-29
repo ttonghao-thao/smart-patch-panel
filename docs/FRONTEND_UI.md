@@ -48,3 +48,7 @@ UI_E2E_PRODUCTION=1 UI_VISUAL=1 npm run test:ui
 ```
 
 `/dev/ui-gallery` 由 Vite 开发环境注册。生产构建验证应检查路由和 Gallery 页面模块均已从产物移除。
+
+## 综合运营大屏
+
+`/screen` 使用独立深蓝灰主题和六项全局指标。三栏保留楼栋与容量、楼宇数字孪生、活跃告警与最新事件。已登记资产在空间未建档时仍可查看。楼层和机柜操作沿用现有工作台，告警定位以明确的资产关联为据。[专项设计](https://chatgpt.com/s/t_6b0c490a37cc8191b9bcbaf4f757e1ba) · [容器浏览器验收](regression/operations-screen-digital-twin.md)

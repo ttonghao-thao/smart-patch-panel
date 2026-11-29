@@ -21,6 +21,9 @@ export default defineConfig({
     locale: 'zh-CN',
     timezoneId: 'Asia/Shanghai',
     reducedMotion: 'reduce',
+    launchOptions: process.env.UI_E2E_SOFTWARE_WEBGL === '1'
+      ? { args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] }
+      : undefined,
     screenshot: 'only-on-failure'
   },
   projects: [

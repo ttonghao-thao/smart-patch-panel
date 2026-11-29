@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { Refresh, Search, View } from '@element-plus/icons-vue';
 import { computed, onMounted, reactive, ref, watch } from 'vue';
+import { useRoute } from 'vue-router';
 import http from '../api/http';
 
 type Row = Record<string, any>;
 
+const route = useRoute();
 const loading = ref(false);
 const optionsLoading = ref(false);
 const rows = ref<Row[]>([]);
@@ -15,7 +17,7 @@ const current = ref(1);
 const size = ref(20);
 const dateRange = ref<string[]>([]);
 const query = reactive({
-  keyword: '', targetKind: '', commandType: '', status: '',
+  keyword: typeof route.query.keyword === 'string' ? route.query.keyword : '', targetKind: '', commandType: '', status: '',
   buildingId: undefined as number | undefined,
   floorId: undefined as number | undefined,
   roomId: undefined as number | undefined,
@@ -120,6 +122,10 @@ function reset() {
 }
 function showDetail(row: Row) { selected.value = row; detailVisible.value = true; }
 
+watch(() => route.query.keyword, (value) => {
+  query.keyword = typeof value === 'string' ? value : '';
+  search();
+});
 onMounted(async () => { await loadOptions(); await load(); });
 </script>
 

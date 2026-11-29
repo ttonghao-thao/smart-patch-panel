@@ -49,7 +49,7 @@ const filters = reactive({
   floorId: undefined as number | undefined,
   roomId: undefined as number | undefined,
   rackId: undefined as number | undefined,
-  deviceType: '',
+  deviceType: route.query.deviceType === 'ELECTRONIC_PATCH_PANEL' ? route.query.deviceType : '',
   modelId: undefined as number | undefined,
   state: '',
   keyword: '',

@@ -101,9 +101,13 @@ jobs:
         run: npm run build
 
   compose:
-    name: Container deployment smoke
+    name: Container deployment and screen browser checks
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
+    env:
+      UI_E2E_PRODUCTION: "1"
+      UI_E2E_URL: http://127.0.0.1:8088
+      UI_E2E_SOFTWARE_WEBGL: "1"
     steps:
       - uses: actions/checkout@v7
       - name: Check deployment script syntax
@@ -129,6 +133,8 @@ jobs:
           password="$(openssl rand -hex 32)"
           echo "::add-mask::$password"
           printf 'APP_BOOTSTRAP_ADMIN_PASSWORD=%s\n' "$password" >> "$env_file"
+          printf '%s\n' 'APP_BOOTSTRAP_ADMIN_PASSWORD_CHANGE_REQUIRED=false' >> "$env_file"
+          printf 'UI_E2E_PASSWORD=%s\n' "$password" >> "$GITHUB_ENV"
           trap 'docker compose --env-file "$env_file" logs --tail=100 || true' ERR
           COMPOSE_PROFILES= docker compose --env-file "$env_file" config --quiet
           ./scripts/build-and-redeploy.sh "$env_file"
@@ -136,6 +142,51 @@ jobs:
             curl --fail --silent --show-error --max-time 15 --json @- \
               http://127.0.0.1:8088/api/auth/login |
             jq -e '.token | type == "string" and length > 0' > /dev/null
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install screen browser test dependencies
+        working-directory: frontend
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+      - name: Verify the screen with an empty database
+        working-directory: frontend
+        env:
+          UI_E2E_SCREEN_STATE: empty
+        run: npm run test:ui -- operations-screen.pw.ts
+      - name: Populate the isolated database and start the baseline frontend
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.before || github.event.pull_request.base.sha }}
+        run: |
+          git fetch --no-tags --depth=1 origin "$BASE_SHA"
+          baseline_dir="$(mktemp -d)"
+          git archive "$BASE_SHA" frontend | tar -x -C "$baseline_dir"
+          docker build --build-arg "APP_BUILD_VERSION=${BASE_SHA:0:12}" -t smart-patch-screen-baseline "$baseline_dir/frontend"
+          network="$(docker inspect smart-patch-backend --format '{{range $name, $config := .NetworkSettings.Networks}}{{$name}}{{end}}')"
+          docker run --rm -d --network "$network" -p 127.0.0.1:8089:80 smart-patch-screen-baseline
+          curl --fail --silent --show-error --retry 8 --retry-connrefused http://127.0.0.1:8089/build-info.json
+          docker compose --env-file "$RUNNER_TEMP/smart-patch-panel.env" exec -T postgres \
+            psql -v ON_ERROR_STOP=1 -U smart_patch -d smart_patch_panel < frontend/e2e/fixtures/operations-screen.sql
+          mkdir -p build/operations-screen-ci
+          printf 'Before frontend: %s\nAfter frontend and shared backend: %s\n' "$BASE_SHA" "$GITHUB_SHA" > build/operations-screen-ci/versions.txt
+      - name: Verify screen interactions and capture before and after
+        working-directory: frontend
+        env:
+          UI_E2E_SCREEN_STATE: populated
+          UI_E2E_BASELINE_URL: http://127.0.0.1:8089
+        run: npm run test:ui -- operations-screen.pw.ts
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: operations-screen-review
+          path: |
+            build/operations-screen-ci/
+            build/ui-tests/
+          if-no-files-found: ignore
 
   cad-converter:
     name: CAD converter tests

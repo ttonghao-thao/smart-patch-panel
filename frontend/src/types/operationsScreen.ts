@@ -25,11 +25,23 @@ export interface ScreenInfoPointSummary {
 export interface ScreenActiveAlert {
   id: number;
   alert_no?: string;
+  alert_type?: string;
   severity?: string;
   title?: string;
   lifecycle_status?: string;
   source_type?: string;
   last_seen_at?: string;
+  building_id?: number | null;
+  building_name?: string | null;
+  floor_id?: number | null;
+  floor_name?: string | null;
+  rack_id?: number | null;
+  rack_name?: string | null;
+}
+
+export interface ScreenAlertSummary {
+  total: number;
+  bySeverity: Record<string, number>;
 }
 
 export interface ScreenBuildingOption {
@@ -38,11 +50,14 @@ export interface ScreenBuildingOption {
   name: string;
   floor_count?: number;
   rack_count?: number;
+  dtu_total?: number;
+  dtu_online?: number;
+  alert_count?: number;
 }
 
 export interface ScreenEvent {
   event_key: string;
-  category: 'LINK' | 'MAC' | 'DEVICE' | string;
+  category: 'PORT' | 'MAC' | 'DEVICE' | 'LINK' | string;
   event_type?: string;
   title?: string;
   status?: string;
@@ -54,6 +69,7 @@ export interface ScreenOverview {
   dtuUsage: ScreenUsageSummary;
   patchPanelPortUsage: ScreenUsageSummary;
   infoPointSummary: ScreenInfoPointSummary;
+  alertSummary?: ScreenAlertSummary;
   activeAlerts: ScreenActiveAlert[];
   buildings: ScreenBuildingOption[];
   latestEvents: ScreenEvent[];

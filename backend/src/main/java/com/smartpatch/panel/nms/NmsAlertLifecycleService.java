@@ -15,6 +15,11 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class NmsAlertLifecycleService {
 
+    public static final String ACTIVE_ALERT_FILTER = """
+        lifecycle_status in ('ACTIVE', 'ACKED', 'PROCESSING')
+        and lower(status) not in ('ignored', 'resolved', 'closed')
+        """;
+
     private final JdbcTemplate jdbcTemplate;
     private final AlertWebSocketHandler alertWebSocketHandler;
     private final NotificationService notificationService;

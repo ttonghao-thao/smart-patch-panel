@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import type { DigitalTwinRack } from '../types/operationsScreen';
+import type { DigitalTwinRack, DigitalTwinSceneData } from '../types/operationsScreen';
 import { rackSceneDimensions, rackScenePositions, ratioPercent, sceneSignature } from './digitalTwin';
 
 describe('digital twin scene helpers', () => {
   it('calculates bounded percentages and handles empty totals', () => {
     expect(ratioPercent(45, 60)).toBe(75);
-    expect(ratioPercent(3, 0)).toBe(0);
+    expect(ratioPercent(3, 0)).toBeNull();
+    expect(ratioPercent(0, 48)).toBe(0);
+    expect(ratioPercent(9, 48)).toBe(18.8);
     expect(ratioPercent(120, 100)).toBe(100);
     expect(ratioPercent(-10, 100)).toBe(0);
   });
@@ -35,8 +37,24 @@ describe('digital twin scene helpers', () => {
     ]);
   });
 
-  it('creates a serializable signature for nullable scene values', () => {
-    expect(sceneSignature({ floor: 1, rack: undefined })).toBe('{"floor":1,"rack":null}');
+  it('changes the scene signature for geometry without rebuilding it for timestamps or operating status', () => {
+    const scene: DigitalTwinSceneData = {
+      building: { id: 1, name: '研发楼' },
+      floors: [{
+        id: 3, floor_no: 1, name: '一层', room_count: 1, rack_count: 1, device_count: 1,
+        dtu_total: 1, dtu_online: 1, alert_count: 0, rooms: [],
+        racks: [{ id: 4, code: 'R1', name: '机柜', x: null, width: 0.8 }]
+      }],
+      generatedAt: '2026-11-30T01:00:00Z'
+    };
+    const signature = sceneSignature(scene);
+    scene.generatedAt = '2026-11-30T01:00:30Z';
+    scene.floors[0].dtu_online = 0;
+    scene.floors[0].alert_count = 1;
+    scene.floors[0].racks[0].alert_count = 1;
+    expect(sceneSignature(scene)).toBe(signature);
+    scene.floors[0].racks[0].width = 1.1;
+    expect(sceneSignature(scene)).not.toBe(signature);
   });
 
   it('maps real rack dimensions into bounded floor geometry', () => {

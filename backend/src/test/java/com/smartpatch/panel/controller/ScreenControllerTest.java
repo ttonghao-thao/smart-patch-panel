@@ -44,7 +44,13 @@ class ScreenControllerTest {
             "title", "配线架非法断开",
             "lifecycle_status", "ACTIVE"
         ));
-        when(jdbcTemplate.queryForList(contains("lifecycle_status in ('ACTIVE', 'ACKED', 'PROCESSING')"))).thenReturn(alerts);
+        when(jdbcTemplate.queryForList(contains("limit 10"))).thenReturn(alerts);
+        when(jdbcTemplate.queryForList(contains("group by upper(severity)"))).thenReturn(List.of(
+            Map.of("severity", "CRITICAL", "total", 1L), Map.of("severity", "WARNING", "total", 14L)
+        ));
+        when(jdbcTemplate.queryForList(contains("from buildings b"))).thenReturn(List.of(Map.of(
+            "id", 2L, "name", "研发大厦", "dtu_total", 3L, "dtu_online", 2L, "alert_count", 1L
+        )));
 
         Map<String, Object> result = controller.overview();
 
@@ -73,6 +79,10 @@ class ScreenControllerTest {
         assertThat(infoPoints.get("normal")).isEqualTo(45L);
         assertThat(infoPoints.get("important")).isEqualTo(5L);
         assertThat(result.get("activeAlerts")).isEqualTo(alerts);
+        assertThat(result.get("alertSummary")).isEqualTo(Map.of("total", 15L, "bySeverity", Map.of("CRITICAL", 1L, "WARNING", 14L)));
+        assertThat(((List<?>) result.get("buildings")).get(0)).isEqualTo(Map.of(
+            "id", 2L, "name", "研发大厦", "dtu_total", 3L, "dtu_online", 2L, "alert_count", 1L
+        ));
         assertThat(result).containsKeys("buildings", "latestEvents", "todayChanges", "generatedAt");
     }
 
@@ -102,6 +112,9 @@ class ScreenControllerTest {
             "normal_room", false,
             "rack_count", 1L
         )));
+        when(jdbcTemplate.queryForList(contains("group by rack_id"), eq(2L))).thenReturn(List.of(Map.of(
+            "rack_id", 31L, "total", 3L
+        )));
         when(jdbcTemplate.queryForList(contains("from racks r"), eq(11L))).thenReturn(List.of(Map.of(
             "id", 31L,
             "code", "R-301",
@@ -122,6 +135,9 @@ class ScreenControllerTest {
         assertThat(floors).hasSize(1);
         Map<?, ?> floor = (Map<?, ?>) floors.get(0);
         assertThat((List<?>) floor.get("rooms")).hasSize(1);
-        assertThat((List<?>) floor.get("racks")).hasSize(1);
+        List<?> racks = (List<?>) floor.get("racks");
+        assertThat(racks).hasSize(1);
+        assertThat(floor.get("alert_count")).isEqualTo(3L);
+        assertThat(((Map<?, ?>) racks.get(0)).get("alert_count")).isEqualTo(3L);
     }
 }
