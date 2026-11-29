@@ -17,6 +17,7 @@ import { ElMessage, ElMessageBox } from 'element-plus';
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import http, { listResource } from '../api/http';
+import WorkbenchLayout from '../components/WorkbenchLayout.vue';
 import { useAuthStore } from '../stores/auth';
 
 interface Building {
@@ -302,6 +303,11 @@ const selectedMarker = computed(() => markers.value.find((item) => item.id === s
 const selectedInfoPoint = computed(() => infoPoints.value.find((item) => item.id === selectedInfoPointId.value));
 const visibleInfoPoints = computed(() => infoPoints.value.filter((item) => item.xPercent != null && item.yPercent != null));
 const selectedMarkerRoom = computed(() => rooms.value.find((item) => item.id === selectedMarkerRoomId.value));
+const currentTreeKey = computed(() => {
+  if (selectedMarkerRoomId.value) return `room-${selectedMarkerRoomId.value}`;
+  if (selectedFloorId.value) return `floor-${selectedFloorId.value}`;
+  return selectedBuildingId.value ? `building-${selectedBuildingId.value}` : undefined;
+});
 const currentLocationText = computed(() => {
   const buildingName = selectedBuilding.value?.name || '未选择楼栋';
   const floorName = selectedFloor.value ? `${selectedFloor.value.name} / ${selectedFloor.value.floorNo}F` : '未选择楼层';
@@ -1874,82 +1880,83 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div v-loading="loading" class="building-workbench">
-    <section class="page-block workbench-shell">
-      <section class="search-band">
-        <el-form class="search-form" inline>
-          <el-form-item label="楼栋名称">
-            <el-input
-              v-model="searchForm.buildingName"
-              clearable
-              placeholder="输入楼栋名称"
-              style="width: 210px"
-              @keyup.enter="applySearch"
-            />
-          </el-form-item>
-          <el-form-item label="楼层名称">
-            <el-input
-              v-model="searchForm.floorName"
-              clearable
-              placeholder="输入楼层名称"
-              style="width: 210px"
-              @keyup.enter="applySearch"
-            />
-          </el-form-item>
-          <el-form-item label="房间类型">
-            <el-select v-model="searchForm.roomType" clearable placeholder="全部类型" style="width: 160px">
-              <el-option label="普通房间" value="NORMAL" />
-              <el-option label="配线间" value="WIRING" />
-            </el-select>
-          </el-form-item>
-          <el-form-item class="search-button-item">
-            <el-button type="primary" :icon="Search" :disabled="loading" @click="applySearch">搜索</el-button>
-            <el-button :disabled="loading" @click="resetSearch">重置</el-button>
-          </el-form-item>
-        </el-form>
-        <div class="search-actions">
-          <el-button :icon="Refresh" :loading="loading" :disabled="actionSaving || deletingPlan" @click="reloadAll">
-            刷新
-          </el-button>
-          <el-button v-if="canOperate" type="primary" :icon="Plus" :disabled="actionSaving || deletingPlan" @click="openBuildingDialog">
-            创建楼栋
-          </el-button>
-          <el-button
-            v-if="canOperate"
-            type="danger"
-            plain
-            :icon="Delete"
-            :loading="actionSaving"
-            :disabled="!selectedBuilding || actionSaving || deletingPlan"
-            @click="deleteSelectedBuilding"
-          >
-            删除楼栋
-          </el-button>
-        </div>
-      </section>
-
-      <div class="building-layout">
-        <aside class="resource-panel">
+  <div v-loading="loading" class="building-workbench" data-workbench-page>
+    <section class="search-band ui-surface">
+      <el-form class="search-form" inline>
+        <el-form-item label="楼栋名称">
+          <el-input
+            v-model="searchForm.buildingName"
+            clearable
+            placeholder="输入楼栋名称"
+            class="space-search-input"
+            @keyup.enter="applySearch"
+          />
+        </el-form-item>
+        <el-form-item label="楼层名称">
+          <el-input
+            v-model="searchForm.floorName"
+            clearable
+            placeholder="输入楼层名称"
+            class="space-search-input"
+            @keyup.enter="applySearch"
+          />
+        </el-form-item>
+        <el-form-item label="房间类型">
+          <el-select v-model="searchForm.roomType" clearable placeholder="全部类型" class="space-search-type">
+            <el-option label="普通房间" value="NORMAL" />
+            <el-option label="配线间" value="WIRING" />
+          </el-select>
+        </el-form-item>
+        <el-form-item class="search-button-item">
+          <el-button type="primary" :icon="Search" :disabled="loading" @click="applySearch">搜索</el-button>
+          <el-button :disabled="loading" @click="resetSearch">重置</el-button>
+        </el-form-item>
+      </el-form>
+      <div class="search-actions">
+        <el-button :icon="Refresh" :loading="loading" :disabled="actionSaving || deletingPlan" @click="reloadAll">
+          刷新
+        </el-button>
+        <el-button
+          v-if="canOperate"
+          type="danger"
+          plain
+          :icon="Delete"
+          :loading="actionSaving"
+          :disabled="!selectedBuilding || actionSaving || deletingPlan"
+          @click="deleteSelectedBuilding"
+        >
+          删除楼栋
+        </el-button>
+        <el-button v-if="canOperate" type="primary" :icon="Plus" :disabled="actionSaving || deletingPlan" @click="openBuildingDialog">
+          创建楼栋
+        </el-button>
+      </div>
+    </section>
+    <WorkbenchLayout view="building" :navigation-width="216" :inspector-width="236">
+      <template #navigation>
+        <div class="resource-panel">
           <div class="panel-title">
             <span>
               <el-icon><OfficeBuilding /></el-icon>
               资源树
             </span>
-            <small>右键资源可创建、修改或删除</small>
+            <small v-if="canOperate">右键管理资源</small>
           </div>
           <el-tree
             class="resource-tree"
             :data="resourceTreeData"
             :props="treeProps"
             node-key="key"
+            :current-node-key="currentTreeKey"
             highlight-current
             default-expand-all
+            :indent="12"
             :expand-on-click-node="false"
             @node-click="handleTreeNodeClick"
             @node-contextmenu="handleTreeNodeContextMenu"
           >
             <template #default="{ data }">
-              <div class="tree-node" :class="`tree-node-${data.type}`">
+              <div class="tree-node" :class="`tree-node-${data.type}`" :title="data.label">
                 <span class="node-main">
                   <el-icon><component :is="treeNodeIcon(data.type)" /></el-icon>
                   <strong>{{ data.type === 'room' ? data.room?.name : data.label }}</strong>
@@ -1965,149 +1972,174 @@ onBeforeUnmount(() => {
             </template>
           </el-tree>
           <el-empty v-if="!resourceTreeData.length" description="暂无楼栋" :image-size="88" />
-        </aside>
+        </div>
+      </template>
 
-        <main class="workspace-panel">
-          <section class="location-bar">
-            <div class="current-location">
-              <el-icon><Location /></el-icon>
-              <span>当前位置：</span>
-              <strong>{{ currentLocationText }}</strong>
-            </div>
-            <div class="plan-actions">
-              <el-select
-                v-model="selectedMapId"
-                placeholder="选择楼层图"
-                clearable
-                style="width: 240px"
-                :disabled="!selectedFloorId || !maps.length"
+      <template #tools>
+        <div class="ui-action-row floor-plan-tools">
+          <div class="current-location" :title="currentLocationText">
+            <el-icon><Location /></el-icon>
+            <strong>{{ currentLocationText }}</strong>
+          </div>
+          <div class="ui-action-row" aria-label="图纸缩放">
+            <el-button size="small" :disabled="!selectedMap" @click="changePlanZoom(-0.25)">缩小</el-button>
+            <span class="plan-zoom-label">{{ Math.round(planZoom * 100) }}%</span>
+            <el-button size="small" :disabled="!selectedMap" @click="changePlanZoom(0.25)">放大</el-button>
+            <el-button size="small" :disabled="!selectedMap" @click="planZoom = 1">适应</el-button>
+          </div>
+        </div>
+      </template>
+
+      <section class="floor-plan-panel" aria-label="楼层平面图">
+        <div class="plan-actions ui-action-row">
+          <el-select
+            v-model="selectedMapId"
+            placeholder="选择楼层图"
+            clearable
+            class="floor-plan-select"
+            :disabled="!selectedFloorId || !maps.length"
+          >
+            <el-option v-for="map in maps" :key="map.id" :label="`${map.sourceType === 'CAD_IMPORT' ? '[CAD] ' : ''}${map.fileName}`" :value="map.id" />
+          </el-select>
+          <el-upload
+            v-if="canOperate"
+            accept=".png,.jpg,.jpeg"
+            :show-file-list="false"
+            :http-request="uploadFloorPlan"
+            :disabled="!selectedFloorId || uploading || replacingPlan || deletingPlan"
+          >
+            <el-button
+              :icon="UploadFilled"
+              :loading="uploading"
+              :disabled="!selectedFloorId || uploading || replacingPlan || deletingPlan"
+            >
+              上传楼层图
+            </el-button>
+          </el-upload>
+          <el-button
+            v-if="canOperate"
+            type="danger"
+            plain
+            :icon="Delete"
+            :loading="deletingPlan"
+            :disabled="!selectedMap || uploading || replacingPlan || deletingPlan"
+            @click="deleteSelectedFloorPlan"
+          >
+            删除楼层图
+          </el-button>
+        </div>
+        <div class="marker-toolbar">
+          <div class="marker-mode">
+            <span>标记类型</span>
+            <el-radio-group v-model="activeMarkerType" @change="handleMarkerTypeChange">
+              <el-radio-button
+                v-for="item in markerTypes"
+                :key="item.type"
+                :label="item.type"
+                :disabled="markerTypeDisabled(item.type)"
               >
-                <el-option v-for="map in maps" :key="map.id" :label="`${map.sourceType === 'CAD_IMPORT' ? '[CAD] ' : ''}${map.fileName}`" :value="map.id" />
-              </el-select>
-              <el-button :disabled="!selectedMap" @click="changePlanZoom(-0.25)">缩小</el-button>
-              <span class="plan-zoom-label">{{ Math.round(planZoom * 100) }}%</span>
-              <el-button :disabled="!selectedMap" @click="changePlanZoom(0.25)">放大</el-button>
-              <el-button :disabled="!selectedMap" @click="planZoom = 1">适应</el-button>
-              <el-upload
-                v-if="canOperate"
-                accept=".png,.jpg,.jpeg"
-                :show-file-list="false"
-                :http-request="uploadFloorPlan"
-                :disabled="!selectedFloorId || uploading || replacingPlan || deletingPlan"
-              >
-                <el-button
-                  type="primary"
-                  :icon="UploadFilled"
-                  :loading="uploading"
-                  :disabled="!selectedFloorId || uploading || replacingPlan || deletingPlan"
-                >
-                  上传楼层图
-                </el-button>
-              </el-upload>
-              <el-button
-                v-if="canOperate"
-                type="danger"
-                plain
-                :icon="Delete"
-                :loading="deletingPlan"
-                :disabled="!selectedMap || uploading || replacingPlan || deletingPlan"
-                @click="deleteSelectedFloorPlan"
-              >
-                删除楼层图
-              </el-button>
+                {{ item.label }}
+              </el-radio-button>
+            </el-radio-group>
+          </div>
+          <el-button
+            :icon="Delete"
+            :loading="actionSaving"
+            v-if="canOperate"
+            :disabled="(!selectedMarker && !selectedInfoPoint) || actionSaving"
+            @click="deleteSelectedMarker"
+          >
+            删除选中标记
+          </el-button>
+        </div>
+        <div class="plan-viewport" data-scroll-region="floor-plan">
+          <div ref="planStage" class="plan-stage" :style="{ width: `${planZoom * 100}%` }" @click="addMarker">
+            <img v-if="selectedMap && canUsePlanImage" class="plan-image" draggable="false" :src="selectedMap.fileUrl" :alt="selectedMap.fileName" />
+            <div v-else class="plan-placeholder">
+              <el-icon><Picture /></el-icon>
+              <strong>{{ selectedMap ? '当前文件不是可直接预览的图片' : '请选择或上传楼层图' }}</strong>
+              <span>{{ selectedMap ? '请重新上传 JPG、JPEG、PNG，或通过 CAD 图纸识别发布 SVG 底图' : '上传失败或未选择底图时不能标记' }}</span>
             </div>
-          </section>
+            <el-tooltip
+              v-for="marker in markers"
+              :key="marker.id"
+              :content="markerTooltip(marker)"
+              placement="top"
+            >
+              <button
+                type="button"
+                :class="[markerClass(marker.markerType), { selected: marker.id === selectedMarkerId }]"
+                :style="{ left: `${marker.xPercent}%`, top: `${marker.yPercent}%` }"
+                :title="markerTooltip(marker)"
+                :aria-label="markerTooltip(marker)"
+                @pointerdown.stop="startIconDrag($event, 'marker', marker.id)"
+                @click.stop="selectMarker(marker)"
+                @dblclick.stop="openMarkerTarget(marker)"
+              >
+                {{ markerLabel(marker.markerType) }}
+              </button>
+            </el-tooltip>
+            <el-tooltip
+              v-for="point in visibleInfoPoints"
+              :key="`info-${point.id}`"
+              :content="infoPointTooltip(point)"
+              placement="top"
+            >
+              <button
+                type="button"
+                :class="[markerClass('INFO_POINT'), { selected: point.id === selectedInfoPointId }]"
+                :style="{ left: `${point.xPercent}%`, top: `${point.yPercent}%` }"
+                :title="infoPointTooltip(point)"
+                :aria-label="infoPointTooltip(point)"
+                @pointerdown.stop="startIconDrag($event, 'info-point', Number(point.id))"
+                @click.stop="selectedInfoPointId = point.id; selectedMarkerId = undefined; selectedMarkerRoomId = point.roomId"
+                @dblclick.stop="openInfoPointTarget(point)"
+              >
+                <el-icon aria-hidden="true"><Location /></el-icon>
+              </button>
+            </el-tooltip>
+          </div>
+        </div>
+      </section>
 
-          <section class="workspace-grid">
-            <div class="plan-card">
-              <div class="marker-toolbar">
-                <div class="marker-mode">
-                  <span>标记类型</span>
-                  <el-radio-group v-model="activeMarkerType" @change="handleMarkerTypeChange">
-                    <el-radio-button
-                      v-for="item in markerTypes"
-                      :key="item.type"
-                      :label="item.type"
-                      :disabled="markerTypeDisabled(item.type)"
-                    >
-                      {{ item.label }}
-                    </el-radio-button>
-                  </el-radio-group>
-                </div>
-                <el-button
-                  :icon="Delete"
-                  :loading="actionSaving"
-                  v-if="canOperate"
-                  :disabled="(!selectedMarker && !selectedInfoPoint) || actionSaving"
-                  @click="deleteSelectedMarker"
-                >
-                  删除选中标记
-                </el-button>
-              </div>
-
-              <div class="plan-viewport">
-              <div ref="planStage" class="plan-stage" :style="{ width: `${planZoom * 100}%` }" @click="addMarker">
-                <img v-if="selectedMap && canUsePlanImage" class="plan-image" :src="selectedMap.fileUrl" :alt="selectedMap.fileName" />
-                <div v-else class="plan-placeholder">
-                  <el-icon><Picture /></el-icon>
-                  <strong>{{ selectedMap ? '当前文件不是可直接预览的图片' : '请选择或上传楼层图' }}</strong>
-                   <span>{{ selectedMap ? '请重新上传 JPG、JPEG、PNG，或通过 CAD 图纸识别发布 SVG 底图' : '上传失败或未选择底图时不能标记' }}</span>
-                </div>
-                <el-tooltip
-                  v-for="marker in markers"
-                  :key="marker.id"
-                  :content="markerTooltip(marker)"
-                  placement="top"
-                >
-                  <button
-                    type="button"
-                    :class="[markerClass(marker.markerType), { selected: marker.id === selectedMarkerId }]"
-                    :style="{ left: `${marker.xPercent}%`, top: `${marker.yPercent}%` }"
-                     :title="markerTooltip(marker)"
-                     @pointerdown.stop="startIconDrag($event, 'marker', marker.id)"
-                     @click.stop="selectMarker(marker)"
-                    @dblclick.stop="openMarkerTarget(marker)"
-                  >
-                    {{ markerLabel(marker.markerType) }}
-                  </button>
-                 </el-tooltip>
-                <el-tooltip
-                  v-for="point in visibleInfoPoints"
-                  :key="`info-${point.id}`"
-                  :content="infoPointTooltip(point)"
-                  placement="top"
-                >
-                  <button
-                    type="button"
-                    :class="[markerClass('INFO_POINT'), { selected: point.id === selectedInfoPointId }]"
-                    :style="{ left: `${point.xPercent}%`, top: `${point.yPercent}%` }"
-                    :title="infoPointTooltip(point)"
-                    @pointerdown.stop="startIconDrag($event, 'info-point', Number(point.id))"
-                    @click.stop="selectedInfoPointId = point.id; selectedMarkerId = undefined; selectedMarkerRoomId = point.roomId"
-                    @dblclick.stop="openInfoPointTarget(point)"
-                  >
-                    <el-icon aria-hidden="true"><Location /></el-icon>
-                  </button>
-                </el-tooltip>
-              </div>
-              </div>
-
-              <div class="marker-summary">
-                <span v-for="item in markerTypes" :key="item.type">
-                  <i :class="['legend-marker', item.type.toLowerCase().replace('_', '-')]">
-                    <el-icon v-if="item.type === 'INFO_POINT'" aria-hidden="true"><Location /></el-icon>
-                    <template v-else>{{ item.icon }}</template>
-                  </i>
-                  {{ item.label }} {{ markerCount(item.type) }}
-                </span>
-                <strong v-if="selectedMarker">选中：{{ selectedMarker.label }} · {{ markerRoomLabel(selectedMarker) }}</strong>
-              </div>
-            </div>
-
-          </section>
-        </main>
-      </div>
-    </section>
+      <template #inspector>
+        <section class="floor-inspector">
+          <h3>楼层详情</h3>
+          <dl v-if="selectedFloor" class="floor-properties">
+            <div><dt>楼栋</dt><dd>{{ selectedBuilding?.name || '—' }}</dd></div>
+            <div><dt>楼层</dt><dd>{{ selectedFloor.name }} · {{ selectedFloor.floorNo }}F</dd></div>
+            <div><dt>底图</dt><dd>{{ selectedMap?.fileName || '未上传' }}</dd></div>
+          </dl>
+          <div class="marker-summary">
+            <span v-for="item in markerTypes" :key="item.type">
+              <i :class="['legend-marker', item.type.toLowerCase().replace('_', '-')]">
+                <el-icon v-if="item.type === 'INFO_POINT'" aria-hidden="true"><Location /></el-icon>
+                <template v-else>{{ item.icon }}</template>
+              </i>
+              {{ item.label }} {{ markerCount(item.type) }}
+            </span>
+          </div>
+          <div class="floor-selection">
+            <h3>当前对象</h3>
+            <template v-if="selectedInfoPoint">
+              <strong>{{ selectedInfoPoint.code }} · {{ selectedInfoPoint.name }}</strong>
+              <span>{{ selectedMarkerRoom?.name || '未关联房间' }}</span>
+              <el-button text type="primary" @click="openInfoPointTarget(selectedInfoPoint)">查看信息点</el-button>
+            </template>
+            <template v-else-if="selectedMarker">
+              <strong>{{ selectedMarker.label }}</strong>
+              <span>{{ markerRoomLabel(selectedMarker) }}</span>
+              <el-button text type="primary" @click="openMarkerTarget(selectedMarker)">查看关联资源</el-button>
+            </template>
+            <template v-else-if="selectedMarkerRoom">
+              <strong>{{ selectedMarkerRoom.code }} · {{ selectedMarkerRoom.name }}</strong>
+              <span>{{ roomTypeText(selectedMarkerRoom) }}</span>
+            </template>
+            <span v-else>选择左侧房间或图纸标记</span>
+          </div>
+        </section>
+      </template>
+    </WorkbenchLayout>
 
     <div
       v-if="contextMenu.visible"
@@ -2334,234 +2366,249 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.building-workbench {
-  min-width: 0;
-}
-
-.workbench-shell {
-  padding: 22px;
-}
-
 .search-band {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 16px;
-  padding: 16px;
-  border: 1px solid #dfe7f2;
-  border-radius: 8px;
-  background: #ffffff;
+  gap: var(--spp-gap);
+  padding: var(--spp-gap) 10px;
 }
 
-.search-form {
+.search-form,
+.search-actions,
+.marker-toolbar,
+.marker-mode,
+.marker-summary,
+.current-location,
+.panel-title > span {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px 12px;
+  align-items: center;
+  gap: var(--spp-gap);
 }
 
 .search-form :deep(.el-form-item) {
   margin: 0;
 }
 
-.search-actions,
-.plan-actions,
-.marker-toolbar,
-.marker-mode,
-.marker-summary,
-.current-location,
-.panel-title span {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
 .search-actions {
-  flex-wrap: wrap;
-  justify-content: flex-end;
+  margin-inline-start: auto;
 }
 
-.action-divider {
-  width: 1px;
-  height: 24px;
-  background: #d8e2f1;
+.search-actions :deep(.el-button + .el-button) {
+  margin-left: 0;
 }
 
-.building-layout {
-  display: grid;
-  grid-template-columns: 320px minmax(0, 1fr);
-  gap: 16px;
-}
-
-.resource-panel,
-.workspace-panel,
-.plan-card {
-  min-width: 0;
-  border: 1px solid #dfe7f2;
-  border-radius: 8px;
-  background: #ffffff;
-}
+.space-search-input { width: 132px; }
+.space-search-type { width: 108px; }
 
 .resource-panel {
-  padding: 14px;
+  container-type: inline-size;
+  min-width: 0;
+  padding: 10px 8px;
 }
 
 .panel-title {
   display: flex;
-  align-items: flex-start;
+  flex-wrap: wrap;
   justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 12px;
-  color: #172033;
-  font-weight: 700;
+  gap: 3px var(--spp-gap);
+  margin-bottom: 8px;
+  padding-inline: 3px;
+  font-size: 14px;
+  font-weight: 650;
 }
 
 .panel-title small {
-  max-width: 150px;
-  color: #7a8699;
-  font-size: 12px;
+  color: var(--spp-text-muted);
+  font-size: 11px;
   font-weight: 400;
-  line-height: 1.5;
-  text-align: right;
 }
 
 .resource-tree {
-  min-height: 620px;
+  --el-tree-node-hover-bg-color: var(--spp-surface-muted);
+  --el-tree-node-content-height: 31px;
+}
+
+.resource-tree :deep(.el-tree-node.is-current > .el-tree-node__content) {
+  border-radius: var(--spp-radius-small);
+  background: var(--spp-accent-soft);
+  color: var(--spp-accent);
+}
+
+.tree-node,
+.node-main {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 5px;
 }
 
 .tree-node {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
   width: 100%;
-  gap: 8px;
-  padding-right: 8px;
+  padding-inline-end: 4px;
 }
 
 .node-main {
-  display: inline-flex;
-  align-items: center;
-  min-width: 0;
-  gap: 8px;
+  flex: 1;
 }
 
-.node-main strong {
+.node-main strong,
+.current-location strong {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .node-meta {
-  flex: 0 0 auto;
-  color: #7a8699;
-  font-size: 12px;
+  flex: none;
+  color: var(--spp-text-muted);
+  font-size: 11px;
 }
 
 .node-tags {
   display: inline-flex;
-  flex: 0 0 auto;
-  gap: 4px;
+  flex: none;
 }
 
-.workspace-panel {
-  padding: 16px;
-  background: #fbfdff;
+@container (max-width: 230px) {
+  .node-tags { display: none; }
 }
 
-.location-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 14px;
-  padding: 12px 14px;
-  border: 1px solid #dfe7f2;
-  border-radius: 8px;
-  background: #ffffff;
+.floor-plan-tools {
+  gap: var(--spp-section-gap);
 }
 
 .current-location {
+  flex-wrap: nowrap;
   min-width: 0;
-  color: #536179;
+  color: var(--spp-text-secondary);
 }
 
-.current-location strong {
-  color: #172033;
-  font-size: 15px;
+.current-location .el-icon {
+  flex: none;
 }
 
-.plan-actions {
-  flex-wrap: wrap;
-  justify-content: flex-end;
+.floor-plan-panel {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 300px;
 }
 
-.workspace-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 14px;
+.plan-actions,
+.marker-toolbar {
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--spp-border-subtle);
 }
 
-.plan-card {
-  padding: 14px;
+.floor-plan-select {
+  flex: 1 1 150px;
+  max-width: 250px;
 }
 
 .marker-toolbar {
-  flex-wrap: wrap;
   justify-content: space-between;
-  margin-bottom: 12px;
 }
 
-.marker-mode {
-  flex-wrap: wrap;
+.marker-toolbar :deep(.el-button) {
+  flex-shrink: 0;
 }
 
 .marker-mode > span {
-  color: #536179;
-  font-weight: 700;
+  color: var(--spp-text-muted);
+  font-size: var(--spp-caption-size);
+}
+
+.plan-viewport {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  padding: var(--spp-gap);
+  background: var(--spp-canvas);
 }
 
 .plan-stage {
   position: relative;
-  min-height: 590px;
+  margin-inline: auto;
   overflow: hidden;
-  border: 1px solid #d8e2f1;
-  border-radius: 8px;
-  background: #eef3f8;
+  border-radius: var(--spp-radius-small);
+  background: var(--spp-surface);
   cursor: crosshair;
 }
-.plan-viewport {
-  width: 100%;
-  overflow: auto;
-}
+
 .plan-zoom-label {
-  width: 48px;
-  color: var(--el-text-color-secondary);
+  min-width: 39px;
+  color: var(--spp-text-muted);
+  font-variant-numeric: tabular-nums;
   text-align: center;
 }
 
 .plan-image {
   display: block;
   width: 100%;
-  min-height: 590px;
-  object-fit: contain;
-  background: #ffffff;
+  height: auto;
 }
 
 .plan-placeholder {
   display: grid;
-  min-height: 590px;
+  min-height: 245px;
   place-items: center;
   align-content: center;
-  gap: 8px;
-  padding: 20px;
-  color: #6b7280;
+  gap: var(--spp-gap);
+  padding: 16px;
+  color: var(--spp-text-muted);
   text-align: center;
 }
 
 .plan-placeholder .el-icon {
-  font-size: 36px;
+  font-size: 30px;
+}
+
+.floor-inspector {
+  display: grid;
+  gap: var(--spp-section-gap);
+  padding: 10px;
+}
+
+.floor-inspector h3 {
+  margin: 0;
+  font-size: 14px;
+}
+
+.floor-properties,
+.floor-selection {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+}
+
+.floor-properties > div {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr);
+  gap: 6px;
+}
+
+.floor-properties dt,
+.floor-selection span {
+  color: var(--spp-text-muted);
+}
+
+.floor-properties dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.floor-selection {
+  padding-top: var(--spp-section-gap);
+  border-top: 1px solid var(--spp-border-subtle);
+}
+
+.floor-selection .el-button {
+  justify-self: start;
+  padding-inline: 0;
 }
 
 .floor-marker {
@@ -2592,7 +2639,7 @@ onBeforeUnmount(() => {
 }
 
 .marker-info {
-  background: #2f6fed;
+  background: var(--spp-accent);
 }
 
 .marker-info .el-icon {
@@ -2610,9 +2657,8 @@ onBeforeUnmount(() => {
 .marker-summary {
   flex-wrap: wrap;
   justify-content: space-between;
-  margin-top: 12px;
-  color: #536179;
-  font-size: 13px;
+  color: var(--spp-text-secondary);
+  font-size: var(--spp-caption-size);
 }
 
 .marker-summary span {
@@ -2628,7 +2674,7 @@ onBeforeUnmount(() => {
   width: 24px;
   height: 24px;
   border-radius: 6px;
-  background: #2f6fed;
+  background: var(--spp-accent);
   color: #ffffff;
   font-size: 12px;
   font-weight: 700;
@@ -2865,17 +2911,6 @@ onBeforeUnmount(() => {
   min-height: 42px;
   border-radius: 6px;
   box-shadow: 0 0 0 1px #1f2937 inset;
-}
-
-@media (max-width: 1360px) {
-  .building-layout,
-  .workspace-grid {
-    grid-template-columns: 1fr;
-  }
-
-  .resource-tree {
-    min-height: 280px;
-  }
 }
 
 @media (max-width: 920px) {

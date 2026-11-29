@@ -1,0 +1,173 @@
+:root {
+  --spp-background: #f2f5f9;
+  --spp-surface: #ffffff;
+  --spp-surface-muted: #f7f9fc;
+  --spp-canvas: #edf2f8;
+  --spp-border: #dbe3ee;
+  --spp-border-subtle: #e8edf4;
+  --spp-text: #19263b;
+  --spp-text-secondary: #49596f;
+  --spp-text-muted: #5c6d83;
+  --spp-accent: #245dca;
+  --spp-accent-hover: #1b4da9;
+  --spp-accent-soft: #eaf2ff;
+  --spp-focus: #2d69d9;
+
+  --spp-positive: #187450;
+  --spp-negative: #b53542;
+  --spp-caution: #8d5b13;
+  --spp-neutral: #63748a;
+  --spp-verification-correct: #187450;
+  --spp-verification-error: #b53542;
+  --spp-verification-unknown: #8d5b13;
+  --spp-verification-pending: #245dca;
+  --spp-verification-idle: #63748a;
+
+  --spp-chart-cpu: #245dca;
+  --spp-chart-memory: #8150af;
+  --spp-chart-hardware: #b33c50;
+  --spp-chart-temperature: #ae631a;
+  --spp-chart-humidity: #187a83;
+
+  --spp-font: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --spp-font-mono: ui-monospace, SFMono-Regular, Consolas, monospace;
+  --spp-text-size: 13px;
+  --spp-caption-size: 12px;
+  --spp-heading-size: 16px;
+  --spp-title-size: 20px;
+  --spp-radius: 6px;
+  --spp-radius-small: 4px;
+  --spp-gap: 8px;
+  --spp-section-gap: 12px;
+  --spp-page-gutter: 16px;
+  --spp-header-height: 48px;
+  --spp-nav-width: 208px;
+  --spp-nav-collapsed: 56px;
+  --spp-control-height: 32px;
+  --spp-compact-control-height: 28px;
+  --spp-table-row-height: 38px;
+  --spp-shadow: 0 1px 2px rgb(25 38 59 / 5%);
+
+  --el-color-primary: var(--spp-accent);
+  --el-color-primary-dark-2: var(--spp-accent-hover);
+  --el-color-primary-light-3: #4d79d3;
+  --el-color-primary-light-5: #89a9e5;
+  --el-color-primary-light-7: #b6ccf0;
+  --el-color-primary-light-8: #d2e1f8;
+  --el-color-primary-light-9: var(--spp-accent-soft);
+  --el-color-success: var(--spp-positive);
+  --el-color-success-light-3: #488d70;
+  --el-color-success-light-5: #7aaf97;
+  --el-color-success-light-7: #a8cbbc;
+  --el-color-success-light-8: #c7dfd3;
+  --el-color-success-light-9: #ebf6f0;
+  --el-color-success-dark-2: #115b3e;
+  --el-color-warning: var(--spp-caution);
+  --el-color-warning-light-3: #a87c39;
+  --el-color-warning-light-5: #c3a272;
+  --el-color-warning-light-7: #d9c5a9;
+  --el-color-warning-light-8: #ecddc7;
+  --el-color-warning-light-9: #fbf5e9;
+  --el-color-warning-dark-2: #75490b;
+  --el-color-danger: var(--spp-negative);
+  --el-color-danger-light-3: #c6606b;
+  --el-color-danger-light-5: #d48b93;
+  --el-color-danger-light-7: #e7b9be;
+  --el-color-danger-light-8: #efd4d6;
+  --el-color-danger-light-9: #fbedef;
+  --el-color-danger-dark-2: #8e2632;
+  --el-text-color-primary: var(--spp-text);
+  --el-text-color-regular: var(--spp-text-secondary);
+  --el-text-color-secondary: var(--spp-text-muted);
+  --el-text-color-placeholder: #67788e;
+  --el-border-color: var(--spp-border);
+  --el-border-color-light: var(--spp-border-subtle);
+  --el-border-color-lighter: var(--spp-border-subtle);
+  --el-fill-color-light: var(--spp-surface-muted);
+  --el-fill-color-lighter: var(--spp-surface-muted);
+  --el-bg-color-page: var(--spp-background);
+  --el-border-radius-base: var(--spp-radius-small);
+  --el-font-family: var(--spp-font);
+  --el-font-size-base: var(--spp-text-size);
+  --el-component-size: var(--spp-control-height);
+  --el-component-size-small: var(--spp-compact-control-height);
+}
+
+:where(.admin-shell, .ui-gallery, .workbench-layout) :where(button, a, [tabindex]):focus-visible {
+  outline: 2px solid var(--spp-focus);
+  outline-offset: -2px;
+}
+
+.ui-surface {
+  min-width: 0;
+  border: 1px solid var(--spp-border);
+  border-radius: var(--spp-radius);
+  background: var(--spp-surface);
+  box-shadow: var(--spp-shadow);
+}
+
+.ui-action-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spp-gap);
+  min-width: 0;
+}
+
+.ui-action-row > .el-button + .el-button {
+  margin-left: 0;
+}
+
+.ui-filter-stack,
+.ui-filter-stack label {
+  display: grid;
+  gap: 5px;
+}
+
+.ui-filter-stack {
+  gap: var(--spp-section-gap);
+}
+
+.ui-filter-stack .el-select {
+  width: 100%;
+}
+
+.ui-metric-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 120px), 1fr));
+  gap: var(--spp-gap);
+}
+
+.ui-metric {
+  display: grid;
+  align-content: start;
+  gap: 3px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--spp-border);
+  border-radius: var(--spp-radius);
+  background: var(--spp-surface);
+}
+
+.ui-metric > span {
+  color: var(--spp-text-muted);
+  font-size: var(--spp-caption-size);
+}
+
+.ui-metric > strong {
+  color: var(--metric-color, var(--spp-text));
+  font-size: 24px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.15;
+}
+
+.ui-table {
+  width: 100%;
+  --el-table-header-bg-color: var(--spp-surface-muted);
+  --el-table-row-hover-bg-color: var(--spp-accent-soft);
+}
+
+.ui-table .el-table__cell {
+  height: var(--spp-table-row-height);
+  padding-block: 5px;
+}

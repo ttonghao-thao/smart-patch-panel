@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ArrowLeft, ArrowRight, Connection, Cpu, Monitor, Refresh, Share, TrendCharts } from '@element-plus/icons-vue';
 import * as echarts from 'echarts';
-import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { ElMessage } from 'element-plus';
 import http from '../api/http';
 import { useAuthStore } from '../stores/auth';
@@ -31,6 +31,10 @@ type DtuOption = Record<string, any> & {
 };
 
 const loading = ref(false);
+const loadError = ref('');
+const snapshotError = ref('');
+const trendError = ref('');
+const trendLoading = ref(false);
 const refreshing = ref(false);
 const discovering = ref(false);
 const auth = useAuthStore();
@@ -44,6 +48,9 @@ const currentRange = ref<MonitorRange>('1h');
 const trendEnd = ref<number | null>(null);
 const chartEl = ref<HTMLElement>();
 let chart: echarts.ECharts | undefined;
+let chartObserver: ResizeObserver | undefined;
+let snapshotRequest = 0;
+let trendRequest = 0;
 const SNAPSHOT_REFRESH_INTERVAL_MS = 5000;
 const TREND_REFRESH_INTERVAL_MS = 60_000;
 let snapshotTimer: number | undefined;
@@ -72,6 +79,7 @@ const isLatestWindow = computed(() => trendEnd.value === null);
 const windowLabel = computed(() => formatWindowLabel(currentRange.value, trendEnd.value));
 const canStepBack = computed(() => canScrollTrend.value && selectedDtuId.value !== undefined);
 const canStepForward = computed(() => canScrollTrend.value && !isLatestWindow.value);
+const hasTrend = computed(() => Boolean(trend.value.hardware?.length || trend.value.environment?.length));
 
 const metricCards = computed(() => [
   { key: 'cpu', label: 'CPU 使用率', value: normalizePercent(latest.value.cpuUsage), unit: '%', tone: 'blue' },
@@ -104,24 +112,45 @@ async function loadDiscoverCustomerIds() {
 }
 
 async function loadSnapshot() {
-  if (!selectedDtuId.value) {
+  const id = selectedDtuId.value;
+  const request = ++snapshotRequest;
+  if (!id) {
     snapshot.value = {};
+    snapshotError.value = '';
     return;
   }
-  const snapshotResult = await http.get(`/ops-monitor/dtus/${selectedDtuId.value}/snapshot`);
-  snapshot.value = snapshotResult.data || {};
+  try {
+    const { data } = await http.get(`/ops-monitor/dtus/${id}/snapshot`);
+    if (request !== snapshotRequest) return;
+    snapshot.value = data || {};
+    snapshotError.value = '';
+  } catch (error) {
+    if (request === snapshotRequest) snapshotError.value = readApiErrorMessage(error, '设备指标读取失败');
+  }
 }
 
 async function loadTrend() {
-  if (!selectedDtuId.value) {
+  const id = selectedDtuId.value;
+  const request = ++trendRequest;
+  if (!id) {
     trend.value = { hardware: [], environment: [] };
-    renderChart();
+    trendError.value = '';
+    trendLoading.value = false;
     return;
   }
-  const trendResult = await http.get(`/ops-monitor/dtus/${selectedDtuId.value}/trend`, { params: { range: currentRange.value, end: trendEnd.value } });
-  trend.value = trendResult.data || { hardware: [], environment: [] };
-  await nextTick();
-  renderChart();
+  trendLoading.value = true;
+  try {
+    const trendResult = await http.get(`/ops-monitor/dtus/${id}/trend`, { params: { range: currentRange.value, end: trendEnd.value } });
+    if (request !== trendRequest) return;
+    trend.value = trendResult.data || { hardware: [], environment: [] };
+    trendError.value = '';
+    await nextTick();
+    if (request === trendRequest) renderChart();
+  } catch (error) {
+    if (request === trendRequest) trendError.value = readApiErrorMessage(error, '趋势读取失败');
+  } finally {
+    if (request === trendRequest) trendLoading.value = false;
+  }
 }
 
 async function loadCurrentData() {
@@ -133,6 +162,9 @@ async function loadPage() {
   try {
     await Promise.all([loadDtus(), loadDiscoverCustomerIds()]);
     await loadCurrentData();
+    loadError.value = '';
+  } catch (error) {
+    loadError.value = readApiErrorMessage(error, 'DTU 列表读取失败');
   } finally {
     loading.value = false;
   }
@@ -174,6 +206,9 @@ async function discoverDtus() {
 async function changeDtu() {
   // 切换 DTU 回到最新窗口并恢复趋势自动轮询
   trendEnd.value = null;
+  snapshot.value = {};
+  trend.value = { hardware: [], environment: [] };
+  renderChart();
   await loadCurrentData();
 }
 
@@ -221,6 +256,8 @@ async function refreshDtu() {
     window.setTimeout(() => {
       void loadCurrentData();
     }, 2500);
+  } catch (error) {
+    ElMessage.error(readApiErrorMessage(error, 'DTU 刷新指令下发失败'));
   } finally {
     refreshing.value = false;
   }
@@ -233,6 +270,8 @@ function renderChart() {
   if (!chart) {
     chart = echarts.init(chartEl.value);
   }
+  const style = getComputedStyle(chartEl.value);
+  const token = (name: string) => style.getPropertyValue(name).trim();
   const hardware = trend.value.hardware || [];
   const environment = trend.value.environment || [];
   const labels: string[] = [];
@@ -245,21 +284,23 @@ function renderChart() {
   const hardwareByTime = new Map<string, Record<string, any>>(hardware.map((item: Record<string, any>) => [formatAxisTime(item.sample_time), item]));
   const envByTime = new Map<string, Record<string, any>>(environment.map((item: Record<string, any>) => [formatAxisTime(item.sample_time), item]));
   chart.setOption({
-    color: ['#2563eb', '#d97706', '#06b6d4', '#dc2626', '#ea580c'],
+    color: ['cpu', 'memory', 'humidity', 'hardware', 'temperature'].map((metric) => token(`--spp-chart-${metric}`)),
+    textStyle: { fontFamily: token('--spp-font'), color: token('--spp-text-muted'), fontSize: 12 },
+    animation: false,
     tooltip: { trigger: 'axis' },
     legend: {
       top: 0,
       data: ['CPU', '内存', '环境湿度', '硬件温度', '环境温度']
     },
-    grid: { left: 48, right: 66, top: 44, bottom: 36 },
+    grid: { left: 42, right: 48, top: 46, bottom: 34 },
     xAxis: {
       type: 'category',
       boundaryGap: false,
       data: labels
     },
     yAxis: [
-      { type: 'value', min: 0, max: 100, axisLabel: { formatter: '{value}%' } },
-      { type: 'value', min: 0, max: 90, axisLabel: { formatter: '{value}°C' } }
+      { type: 'value', min: 0, max: 100, axisLabel: { formatter: '{value}%' }, splitLine: { lineStyle: { color: token('--spp-border-subtle') } } },
+      { type: 'value', min: 0, max: 90, axisLabel: { formatter: '{value}°C' }, splitLine: { show: false } }
     ],
     series: [
       { name: 'CPU', type: 'line', smooth: true, yAxisIndex: 0, data: labels.map((label) => valueAt(hardwareByTime, label, 'cpu_usage')) },
@@ -268,7 +309,7 @@ function renderChart() {
       { name: '硬件温度', type: 'line', smooth: true, yAxisIndex: 1, data: labels.map((label) => valueAt(hardwareByTime, label, 'hardware_temperature')) },
       { name: '环境温度', type: 'line', smooth: true, yAxisIndex: 1, lineStyle: { type: 'dotted' }, data: labels.map((label) => valueAt(envByTime, label, 'environment_temperature')) }
     ]
-  }, true);
+  });
   chart.resize();
 }
 
@@ -301,13 +342,18 @@ function statusClass(value?: string) {
   return 'is-offline';
 }
 
-function resizeChart() {
-  chart?.resize();
-}
+watch(chartEl, (target) => {
+  chartObserver?.disconnect();
+  chart?.dispose();
+  chart = undefined;
+  if (!target) return;
+  chartObserver = new ResizeObserver(() => chart?.resize());
+  chartObserver.observe(target);
+  renderChart();
+}, { flush: 'post' });
 
-onMounted(async () => {
-  await loadPage();
-  window.addEventListener('resize', resizeChart);
+onMounted(() => {
+  void loadPage();
   snapshotTimer = window.setInterval(() => {
     void loadSnapshot();
   }, SNAPSHOT_REFRESH_INTERVAL_MS);
@@ -319,7 +365,9 @@ onMounted(async () => {
 });
 
 onUnmounted(() => {
-  window.removeEventListener('resize', resizeChart);
+  snapshotRequest += 1;
+  trendRequest += 1;
+  chartObserver?.disconnect();
   if (snapshotTimer) {
     window.clearInterval(snapshotTimer);
   }
@@ -331,84 +379,96 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <section class="page-block ops-monitor-page" v-loading="loading">
-    <div class="ops-monitor-header">
-      <div aria-hidden="true"></div>
-      <div class="ops-monitor-actions">
+  <section class="ops-monitor-page" v-loading="loading">
+    <div class="ops-monitor-header ui-surface ui-action-row">
+      <div class="ops-dtu-selection ui-action-row">
+        <span>监控设备</span>
         <el-select v-model="selectedDtuId" class="dtu-select" placeholder="选择 DTU" filterable @change="changeDtu">
           <el-option v-for="item in dtus" :key="item.id" :label="item.code" :value="Number(item.id)" />
         </el-select>
-        <el-button v-if="canOperate" type="primary" :icon="Refresh" :loading="refreshing" @click="refreshDtu">刷新</el-button>
-        <el-button v-if="canOperate" :icon="Share" :loading="discovering" @click="discoverDtus">DTU发现</el-button>
+      </div>
+      <div v-if="canOperate" class="ops-monitor-actions ui-action-row">
+        <el-button type="primary" :icon="Refresh" :loading="refreshing" @click="refreshDtu">刷新</el-button>
+        <el-button :icon="Share" :loading="discovering" @click="discoverDtus">DTU发现</el-button>
       </div>
     </div>
 
-    <el-empty v-if="!selectedDtu" description="暂无 DTU 数据" />
+    <div v-if="loadError" class="ops-load-error ui-surface ui-action-row">
+      <el-alert :title="loadError" type="error" :closable="false" />
+      <el-button :icon="Refresh" @click="loadPage">重新加载</el-button>
+    </div>
+    <el-empty v-if="!selectedDtu && !loading && !loadError" class="ui-surface" description="暂无 DTU 数据" />
 
-    <template v-else>
-      <div class="ops-device-panel">
-        <div class="device-title-row">
-          <div>
-            <h3>
-              <el-icon><Monitor /></el-icon>
-              设备详情
-              <span>DTU ID: {{ device.deviceId || selectedDtu.code }}</span>
-            </h3>
-            <p>最后心跳：{{ formatDateTime(device.heartbeatTime) }}</p>
-          </div>
-          <el-tag :class="statusClass(deviceOnlineStatus)" effect="plain">{{ statusLabel(deviceOnlineStatus) }}</el-tag>
-        </div>
-
-        <div class="device-grid">
-          <div class="device-info-item"><span>固件版本</span><strong>{{ device.firmwareVersion || '-' }}</strong></div>
-          <div class="device-info-item"><span>硬件版本</span><strong>{{ device.hardwareVersion || '-' }}</strong></div>
-          <div class="device-info-item"><span>网络类型</span><strong>{{ networkLabel(device.networkType) }}</strong></div>
-          <div class="device-info-item">
-            <span>无线信号强度</span>
-            <strong class="signal-cell">
-              <i v-for="(active, index) in signalBars" :key="index" :class="{ active }"></i>
-              {{ device.signalStrength ?? 'N/A' }}<em v-if="device.signalStrength"> dBm</em>
-            </strong>
-          </div>
-          <div class="device-info-item">
-            <span>配线架数量</span>
-            <strong>{{ panelTotal }} 台 · 在线 {{ panelOnline }} · 离线 {{ panelOffline }}</strong>
-          </div>
-          <div class="device-info-item"><span>RS-485 状态</span><strong>{{ rs485Label(device.rs485Status) }}</strong></div>
-          <div class="device-info-item"><span>设备运行时间</span><strong>{{ device.uptimeInvalid ? '运行时间数据异常' : formatMonitorUptime(device.uptimeMs) }}</strong></div>
-          <div class="device-info-item"><span>租户 ID</span><strong>{{ device.customerId || '-' }}</strong></div>
-        </div>
-      </div>
-
-      <div class="metric-grid">
-        <div v-for="card in metricCards" :key="card.key" class="metric-card" :class="`tone-${card.tone}`">
+    <template v-if="selectedDtu">
+      <el-alert v-if="snapshotError" :title="snapshotError" type="warning" :closable="false" />
+      <div class="ui-metric-grid">
+        <div v-for="card in metricCards" :key="card.key" class="ui-metric" :class="`tone-${card.tone}`">
           <span>{{ card.label }}</span>
           <strong>{{ card.value }}<em>{{ card.unit }}</em></strong>
         </div>
       </div>
 
-      <div class="trend-panel">
-        <div class="trend-header">
-          <div class="trend-header__left">
-            <h3><el-icon><TrendCharts /></el-icon> 指标趋势</h3>
-            <div v-if="canScrollTrend" class="trend-nav">
-              <el-button :icon="ArrowLeft" size="small" :disabled="!canStepBack" title="后退" aria-label="后退" @click="trendStepBack" />
-              <span class="trend-window-label">{{ windowLabel }}</span>
-              <el-button :icon="ArrowRight" size="small" :disabled="!canStepForward" title="前进" aria-label="前进" @click="trendStepForward" />
-              <el-button v-if="!isLatestWindow" size="small" type="primary" link @click="trendBackToLatest">回到最新</el-button>
+      <div class="ops-monitor-grid">
+        <div class="trend-panel ui-surface">
+          <div class="trend-header">
+            <div class="trend-header__left">
+              <h3><el-icon><TrendCharts /></el-icon> 指标趋势</h3>
+              <div v-if="canScrollTrend" class="trend-nav">
+                <el-button :icon="ArrowLeft" size="small" :disabled="!canStepBack" title="后退" aria-label="后退" @click="trendStepBack" />
+                <span class="trend-window-label">{{ windowLabel }}</span>
+                <el-button :icon="ArrowRight" size="small" :disabled="!canStepForward" title="前进" aria-label="前进" @click="trendStepForward" />
+                <el-button v-if="!isLatestWindow" size="small" type="primary" link @click="trendBackToLatest">回到最新</el-button>
+              </div>
+              <span v-else class="trend-window-label">{{ windowLabel }}</span>
             </div>
-            <span v-else class="trend-window-label">{{ windowLabel }}</span>
+            <el-segmented v-model="currentRange" :options="[
+              { label: rangeLabel('1h'), value: '1h' },
+              { label: rangeLabel('24h'), value: '24h' },
+              { label: rangeLabel('7d'), value: '7d' }
+            ]" @change="changeRange(currentRange)" />
           </div>
-          <el-segmented v-model="currentRange" :options="[
-            { label: rangeLabel('1h'), value: '1h' },
-            { label: rangeLabel('24h'), value: '24h' },
-            { label: rangeLabel('7d'), value: '7d' }
-          ]" @change="changeRange(currentRange)" />
+          <el-alert v-if="trendError" :title="trendError" type="warning" :closable="false" />
+          <div class="trend-chart-frame" v-loading="trendLoading">
+            <div ref="chartEl" class="trend-chart" role="img" aria-label="DTU 硬件与环境指标趋势"></div>
+            <el-empty v-if="!hasTrend && !trendLoading && !trendError" class="trend-empty" :image-size="62" description="所选时间范围内暂无指标样本" />
+          </div>
+          <div class="trend-legend-note">
+            <span><el-icon><Cpu /></el-icon> 实线为硬件指标</span>
+            <span><el-icon><Connection /></el-icon> 虚线/点线为环境指标</span>
+          </div>
         </div>
-        <div ref="chartEl" class="trend-chart"></div>
-        <div class="trend-legend-note">
-          <span><el-icon><Cpu /></el-icon> 实线为硬件指标</span>
-          <span><el-icon><Connection /></el-icon> 虚线/点线为环境指标</span>
+        <div class="ops-device-panel ui-surface">
+          <div class="device-title-row">
+            <div>
+              <h3>
+                <el-icon><Monitor /></el-icon>
+                设备详情
+              </h3>
+              <p>最后心跳：{{ formatDateTime(device.heartbeatTime) }}</p>
+            </div>
+            <el-tag :class="statusClass(deviceOnlineStatus)" effect="plain">{{ statusLabel(deviceOnlineStatus) }}</el-tag>
+          </div>
+
+          <div class="device-grid">
+            <div class="device-info-item device-info-item--wide"><span>DTU ID</span><strong>{{ device.deviceId || selectedDtu.code }}</strong></div>
+            <div class="device-info-item"><span>固件版本</span><strong>{{ device.firmwareVersion || '-' }}</strong></div>
+            <div class="device-info-item"><span>硬件版本</span><strong>{{ device.hardwareVersion || '-' }}</strong></div>
+            <div class="device-info-item"><span>网络类型</span><strong>{{ networkLabel(device.networkType) }}</strong></div>
+            <div class="device-info-item">
+              <span>无线信号强度</span>
+              <strong class="signal-cell">
+                <i v-for="(active, index) in signalBars" :key="index" :class="{ active }"></i>
+                {{ device.signalStrength ?? 'N/A' }}<em v-if="device.signalStrength"> dBm</em>
+              </strong>
+            </div>
+            <div class="device-info-item">
+              <span>配线架数量</span>
+              <strong>{{ panelTotal }} 台 · 在线 {{ panelOnline }} · 离线 {{ panelOffline }}</strong>
+            </div>
+            <div class="device-info-item"><span>RS-485 状态</span><strong>{{ rs485Label(device.rs485Status) }}</strong></div>
+            <div class="device-info-item device-info-item--wide"><span>设备运行时间</span><strong>{{ device.uptimeInvalid ? '运行时间数据异常' : formatMonitorUptime(device.uptimeMs) }}</strong></div>
+            <div class="device-info-item"><span>租户 ID</span><strong>{{ device.customerId || '-' }}</strong></div>
+          </div>
         </div>
       </div>
     </template>
@@ -420,222 +480,177 @@ onUnmounted(() => {
 .ops-monitor-page {
   display: flex;
   flex-direction: column;
-  gap: 16px;
-}
-
-.ops-monitor-header,
-.ops-device-panel,
-.trend-panel {
-  border: 1px solid #e5e7eb;
-  border-radius: 8px;
-  background: #fff;
+  gap: var(--spp-section-gap);
+  min-width: 0;
 }
 
 .ops-monitor-header {
-  display: flex;
-  align-items: center;
   justify-content: space-between;
-  gap: 16px;
-  padding: 18px 20px;
+  padding: 8px 10px;
 }
 
-.ops-monitor-header h2,
-.device-title-row h3,
-.trend-header h3 {
-  margin: 0;
-  color: #111827;
-}
-
-.ops-monitor-header p,
-.device-title-row p {
-  margin: 4px 0 0;
-  color: #64748b;
-}
-
-.ops-monitor-actions {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 12px;
-}
-
-.action-button-wrap {
-  display: inline-flex;
+.ops-dtu-selection > span {
+  color: var(--spp-text-secondary);
+  font-weight: 650;
 }
 
 .dtu-select {
-  width: 280px;
+  width: min(50vw, 232px);
 }
 
-.dtu-form-alert {
-  margin-bottom: 18px;
+.ops-load-error {
+  padding: 8px;
 }
 
-.ops-device-panel {
-  padding: 18px 20px 20px;
-  border-top: 4px solid #2563eb;
+.ops-load-error :deep(.el-alert) {
+  flex: 1;
+}
+
+.ops-monitor-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(234px, 280px);
+  align-items: start;
+  gap: var(--spp-section-gap);
+}
+
+.ops-device-panel,
+.trend-panel {
+  min-width: 0;
+  padding: 12px;
 }
 
 .device-title-row {
   display: flex;
   justify-content: space-between;
-  gap: 16px;
-  padding-bottom: 14px;
-  border-bottom: 1px solid #edf2f7;
+  align-items: flex-start;
+  gap: var(--spp-gap);
+  padding-bottom: var(--spp-gap);
+  border-bottom: 1px solid var(--spp-border-subtle);
 }
 
-.device-title-row h3 {
+.device-title-row h3,
+.trend-header h3 {
   display: flex;
   align-items: center;
-  gap: 8px;
-  font-size: 18px;
+  gap: 6px;
+  margin: 0;
+  font-size: var(--spp-heading-size);
 }
 
-.device-title-row h3 span {
-  font-size: 13px;
-  color: #64748b;
-  background: #f1f5f9;
-  border-radius: 999px;
-  padding: 2px 10px;
+.device-title-row p {
+  margin: 4px 0 0;
+  color: var(--spp-text-muted);
+  font-size: 11px;
 }
 
 .device-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-  gap: 14px 24px;
-  padding-top: 16px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--spp-section-gap) var(--spp-gap);
+  padding-top: var(--spp-section-gap);
 }
 
 .device-info-item {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 2px;
+  overflow-wrap: anywhere;
+}
+
+.device-info-item--wide {
+  grid-column: 1 / -1;
 }
 
 .device-info-item span {
-  color: #64748b;
-  font-size: 12px;
+  color: var(--spp-text-muted);
+  font-size: var(--spp-caption-size);
 }
 
 .device-info-item strong {
-  color: #111827;
-  font-size: 15px;
+  color: var(--spp-text);
+  font-variant-numeric: tabular-nums;
 }
 
 .signal-cell {
   display: flex;
   align-items: flex-end;
-  gap: 3px;
+  gap: 2px;
 }
 
 .signal-cell i {
   display: inline-block;
-  width: 4px;
-  height: 16px;
+  width: 3px;
+  margin-bottom: 4px;
   border-radius: 2px;
-  background: #d1d5db;
+  background: var(--spp-border);
 }
 
-.signal-cell i:nth-child(1) { height: 6px; }
-.signal-cell i:nth-child(2) { height: 9px; }
-.signal-cell i:nth-child(3) { height: 12px; }
-.signal-cell i:nth-child(4) { height: 15px; }
-.signal-cell i:nth-child(5) { height: 18px; }
+.signal-cell i:nth-child(1) { height: 4px; }
+.signal-cell i:nth-child(2) { height: 6px; }
+.signal-cell i:nth-child(3) { height: 8px; }
+.signal-cell i:nth-child(4) { height: 10px; }
+.signal-cell i:nth-child(5) { height: 12px; }
 
 .signal-cell i.active {
-  background: #16a34a;
+  background: var(--spp-positive);
 }
 
 .signal-cell em,
-.metric-card em {
+.ui-metric em {
+  margin-inline-start: 2px;
+  color: var(--spp-text-muted);
+  font-size: var(--spp-caption-size);
   font-style: normal;
-  color: #64748b;
   font-weight: 500;
 }
 
-.metric-grid {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(140px, 1fr));
-  gap: 14px;
-}
+.ui-metric.tone-blue { --metric-color: var(--spp-chart-cpu); }
+.ui-metric.tone-amber { --metric-color: var(--spp-chart-memory); }
+.ui-metric.tone-red { --metric-color: var(--spp-chart-hardware); }
+.ui-metric.tone-orange { --metric-color: var(--spp-chart-temperature); }
+.ui-metric.tone-cyan { --metric-color: var(--spp-chart-humidity); }
 
-.metric-card {
-  border-left: 4px solid #2563eb;
-  border-radius: 8px;
-  background: #fff;
-  padding: 16px;
-  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.04);
-}
-
-.metric-card span {
-  display: block;
-  color: #64748b;
-  font-size: 13px;
-  margin-bottom: 6px;
-}
-
-.metric-card strong {
-  color: #111827;
-  font-size: 28px;
-}
-
-.metric-card.tone-amber { border-left-color: #d97706; }
-.metric-card.tone-red { border-left-color: #dc2626; }
-.metric-card.tone-orange { border-left-color: #ea580c; }
-.metric-card.tone-cyan { border-left-color: #06b6d4; }
-
-.trend-panel {
-  padding: 18px 20px 12px;
+.trend-header,
+.trend-header__left,
+.trend-nav,
+.trend-legend-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spp-gap);
 }
 
 .trend-header {
-  display: flex;
   justify-content: space-between;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-
-.trend-header__left {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  flex-wrap: wrap;
-}
-
-.trend-header h3 {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 17px;
-}
-
-.trend-nav {
-  display: flex;
-  align-items: center;
-  gap: 8px;
 }
 
 .trend-window-label {
-  color: #475569;
-  font-size: 13px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  color: var(--spp-text-muted);
+  font-family: var(--spp-font-mono);
+  font-size: var(--spp-caption-size);
   white-space: nowrap;
+}
+
+.trend-chart-frame {
+  position: relative;
 }
 
 .trend-chart {
   width: 100%;
-  height: 390px;
-  margin-top: 12px;
+  height: clamp(300px, 48dvh, 530px);
+  margin-top: var(--spp-section-gap);
+}
+
+.trend-empty {
+  position: absolute;
+  inset: 30px 0 0;
+  pointer-events: none;
 }
 
 .trend-legend-note {
-  display: flex;
   justify-content: flex-end;
-  gap: 18px;
-  color: #64748b;
-  font-size: 12px;
-  padding-top: 2px;
+  color: var(--spp-text-muted);
+  font-size: var(--spp-caption-size);
 }
 
 .trend-legend-note span {
@@ -644,32 +659,19 @@ onUnmounted(() => {
   gap: 4px;
 }
 
-:deep(.is-online) {
-  color: #15803d;
-  border-color: #86efac;
-  background: #f0fdf4;
+.is-online { --device-status: var(--spp-positive); }
+.is-warning { --device-status: var(--spp-caution); }
+.is-offline { --device-status: var(--spp-negative); }
+
+.device-title-row :deep(.el-tag) {
+  --el-tag-text-color: var(--device-status);
+  --el-tag-border-color: color-mix(in srgb, var(--device-status) 28%, white);
+  --el-tag-bg-color: color-mix(in srgb, var(--device-status) 8%, white);
 }
 
-:deep(.is-warning) {
-  color: #b45309;
-  border-color: #fcd34d;
-  background: #fffbeb;
-}
-
-:deep(.is-offline) {
-  color: #b91c1c;
-  border-color: #fecaca;
-  background: #fef2f2;
-}
-
-@media (max-width: 1180px) {
-  .metric-grid {
-    grid-template-columns: repeat(2, minmax(180px, 1fr));
-  }
-
-  .ops-monitor-header {
-    align-items: flex-start;
-    flex-direction: column;
+@media (max-width: 970px) {
+  .ops-monitor-grid {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 </style>

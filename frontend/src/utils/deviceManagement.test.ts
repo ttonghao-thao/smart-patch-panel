@@ -21,7 +21,8 @@ describe('device management relationship views', () => {
   });
 
   it('keeps management table cells and operation actions on one line', () => {
-    expect(source).toContain("row.rowKind === 'DTU' ? `${row.deviceId} · ${row.customerId || '-'}` : row.deviceId");
+    expect(source).toContain('class="asset-link" @click="detailAssetId = row.id">{{ row.deviceId }}');
+    expect(source).toContain('class="asset-tenant"> · {{ row.customerId');
     expect(source).toContain('label="配线架"');
     expect(source).toContain('label="配置"');
     expect(source).not.toContain('label="RS485 / 配线架"');
@@ -29,9 +30,8 @@ describe('device management relationship views', () => {
     expect(source).not.toContain('row.locationLabel }}<small');
     expect(source).toContain('table-layout="fixed"');
     expect(source).toContain('show-overflow-tooltip');
-    expect(source).toContain('width="320" fixed="right"');
-    expect(source).toContain('width="240" fixed="right"');
-    expect(source).toContain('.operation-cell{display:flex;align-items:center;flex-wrap:nowrap;white-space:nowrap}');
-    expect(source).toContain('.operation-cell .el-button{flex:0 0 auto}');
+    expect(source.match(/label="操作" width="\d+" fixed="right"/g)).toHaveLength(3);
+    expect(source).toMatch(/\.operation-cell\s*\{[^}]*white-space: nowrap/);
+    expect(source).toMatch(/\.operation-cell \.el-button\s*\{\s*flex: 0 0 auto/);
   });
 });

@@ -3,11 +3,14 @@ import { computed, ref, watch } from 'vue';
 import type { DevicePort, LinkMode, RackDevice, RackWorkspaceMode } from '../../types/rackWorkbench';
 import type { RackVisualizationSnapshot } from '../../types/rackVisualization';
 import { UNIT_HEIGHT_PRESETS, type UnitHeightPreset, toRackWorkbenchModel } from '../../utils/rackWorkbench';
+import WorkbenchLayout from '../WorkbenchLayout.vue';
 import DeviceDetailPanel from './DeviceDetailPanel.vue';
 import RackCanvas from './RackCanvas.vue';
 
 const props = defineProps<{
-  snapshot: RackVisualizationSnapshot;
+  snapshot?: RackVisualizationSnapshot;
+  loading?: boolean;
+  layoutView?: string;
   roomName?: string;
   selectedDeviceId?: string;
   selectedPortId?: string;
@@ -31,11 +34,11 @@ const emit = defineEmits<{
 const linkMode = ref<LinkMode>('all');
 const unitHeightPreset = ref<UnitHeightPreset>('normal');
 const inspectorTab = ref<'object' | 'links'>('object');
-const rack = computed(() => toRackWorkbenchModel(props.snapshot, props.roomName));
-const selectedDevice = computed(() => rack.value.devices.find((device) => device.id === props.selectedDeviceId));
+const rack = computed(() => props.snapshot ? toRackWorkbenchModel(props.snapshot, props.roomName) : undefined);
+const selectedDevice = computed(() => rack.value?.devices.find((device) => device.id === props.selectedDeviceId));
 const selectedPort = computed(() => selectedDevice.value?.ports.find((port) => port.id === props.selectedPortId));
 const actualUnitHeight = computed(() => UNIT_HEIGHT_PRESETS[unitHeightPreset.value]);
-const linkCount = computed(() => props.snapshot.plannedLinks.length);
+const linkCount = computed(() => props.snapshot?.plannedLinks.length ?? 0);
 const hasLinks = computed(() => linkCount.value > 0);
 
 watch(() => props.workspaceMode, (mode) => {
@@ -64,36 +67,44 @@ function selectLink(link: import('../../types/rackVisualization').PortLink) {
 </script>
 
 <template>
-  <div class="rack-workbench-view">
-    <div class="rack-view-toolbar">
-      <div class="rack-task-modes">
-        <span class="toolbar-label">操作模式</span>
-        <el-radio-group :model-value="workspaceMode" @change="changeWorkspaceMode">
-          <el-radio-button value="layout">设备布局</el-radio-button>
-          <el-radio-button value="rack">显示机柜</el-radio-button>
-          <el-radio-button v-if="canOperate" value="planning">链路规划</el-radio-button>
-        </el-radio-group>
+  <WorkbenchLayout
+    :view="layoutView || 'racks'"
+    :navigation-width="218"
+    :inspector-width="workspaceMode === 'planning' ? 408 : 302"
+    :inspector-available="Boolean(snapshot)"
+  >
+    <template #navigation><slot name="navigation" /></template>
+    <template #tools>
+      <div v-if="snapshot" class="rack-view-toolbar ui-action-row">
+        <div class="rack-task-modes">
+          <span class="toolbar-label">操作模式</span>
+          <el-radio-group :model-value="workspaceMode" @change="changeWorkspaceMode">
+            <el-radio-button value="layout">设备布局</el-radio-button>
+            <el-radio-button value="rack">显示机柜</el-radio-button>
+            <el-radio-button v-if="canOperate" value="planning">链路规划</el-radio-button>
+          </el-radio-group>
+        </div>
+        <div class="rack-link-visibility">
+          <span class="toolbar-label">链路显示</span>
+          <el-select v-if="hasLinks" v-model="linkMode" class="link-mode-select">
+            <el-option label="不显示链路" value="none" />
+            <el-option label="全部链路" value="all" />
+          </el-select>
+          <span v-else class="toolbar-label">当前机柜暂无规划链路</span>
+        </div>
+        <div class="unit-height-actions">
+          <span class="toolbar-label">视图比例</span>
+          <el-radio-group v-model="unitHeightPreset">
+            <el-radio-button value="normal">标准</el-radio-button>
+            <el-radio-button value="large">放大</el-radio-button>
+          </el-radio-group>
+        </div>
       </div>
-      <div class="rack-link-visibility">
-        <span class="toolbar-label">链路显示</span>
-        <el-select v-model="linkMode" :disabled="!hasLinks" class="link-mode-select">
-          <el-option label="不显示链路" value="none" />
-          <el-option label="全部链路" value="all" />
-        </el-select>
-      </div>
-      <span v-if="!hasLinks" class="link-mode-hint">当前机柜暂无规划链路</span>
-      <span v-else class="link-style-legend"><i class="planned-line" />未选线路弱化，颜色表示联合核验状态</span>
-      <div class="unit-height-actions">
-        <span class="toolbar-label">视图比例</span>
-        <el-radio-group v-model="unitHeightPreset">
-          <el-radio-button value="normal">标准</el-radio-button>
-          <el-radio-button value="large">放大</el-radio-button>
-        </el-radio-group>
-      </div>
-    </div>
+    </template>
 
-    <div class="rack-workbench-body">
-      <div class="rack-left-panel">
+    <div v-loading="loading" class="rack-canvas-pane">
+      <slot name="status" />
+      <div v-if="rack && snapshot" class="rack-left-panel" data-scroll-region="rack-canvas">
         <RackCanvas
           :rack="rack"
           :snapshot="snapshot"
@@ -114,8 +125,12 @@ function selectLink(link: import('../../types/rackVisualization').PortLink) {
           @unit-click="emit('unitClick', $event)"
         />
       </div>
-      <div class="rack-right-panel">
-        <el-tabs v-model="inspectorTab" class="rack-inspector-tabs">
+      <slot v-else name="empty" />
+    </div>
+
+    <template #inspector>
+      <div v-if="rack && snapshot" class="rack-right-panel">
+        <el-tabs v-model="inspectorTab" class="rack-inspector-tabs" stretch>
           <el-tab-pane label="当前对象" name="object">
             <DeviceDetailPanel
               :rack="rack"
@@ -133,99 +148,54 @@ function selectLink(link: import('../../types/rackVisualization').PortLink) {
           </el-tab-pane>
         </el-tabs>
       </div>
-    </div>
-  </div>
+    </template>
+  </WorkbenchLayout>
 </template>
 
 <style scoped>
-.rack-workbench-view {
-  display: grid;
-  gap: 12px;
-}
-
 .rack-view-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-  align-items: center;
-  justify-content: space-between;
+  gap: 6px 12px;
 }
 
 .rack-task-modes,
-.rack-link-visibility {
+.rack-link-visibility,
+.unit-height-actions {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 .toolbar-label {
-  color: #64748b;
-  font-size: 12px;
+  color: var(--spp-text-muted);
+  font-size: var(--spp-caption-size);
   white-space: nowrap;
 }
 
-.link-mode-select { width: 132px; }
-
-.unit-height-actions {
-  display: inline-flex;
-  gap: 8px;
-  align-items: center;
-  color: #64748b;
-  font-size: 13px;
+.link-mode-select {
+  width: 118px;
 }
 
-.link-mode-hint {
-  color: #64748b;
-  font-size: 13px;
+.rack-canvas-pane {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 264px;
 }
-
-.link-style-legend {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: #64748b;
-  font-size: 12px;
-}
-
-.link-style-legend i {
-  display: inline-block;
-  width: 18px;
-  border-top: 2px solid #64748b;
-}
-
-.link-style-legend .planned-line {
-  border-top-color: #18b7f1;
-  border-top-width: 3px;
-}
-
-.rack-workbench-body {
-  display: grid;
-  grid-template-columns: minmax(560px, 1fr) minmax(468px, 0.84fr);
-  gap: 12px;
-  height: calc(100vh - 214px);
-  overflow-x: auto;
-  overflow-y: hidden;
-}
-
-.rack-inspector-tabs { min-width: 0; }
 
 .rack-left-panel {
-  min-width: 560px;
+  flex: 1;
+  min-height: 0;
   overflow: auto;
-  background: #edf3fb;
-  border: 1px solid #e5e7eb;
-  border-radius: 8px;
+  background: var(--spp-canvas);
 }
 
 .rack-right-panel {
-  min-width: 468px;
-  max-width: 800px;
-  overflow-x: hidden;
-  overflow-y: auto;
-  background: #fff;
-  border: 1px solid #e5e7eb;
-  border-radius: 8px;
-  padding: 16px;
+  min-width: 0;
+  padding: 0 10px 12px;
 }
 
+.rack-inspector-tabs {
+  min-width: 0;
+}
 </style>

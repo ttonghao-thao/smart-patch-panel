@@ -1,0 +1,50 @@
+# 前端 UI 设计与实施
+
+## 实施顺序
+
+| 里程碑 | 交付与验证 |
+|---|---|
+| 基线 | 运行改造前的 Git 版本。用同一隔离环境与数据采集设备、机柜、端口、楼栋和 DTU 监控五个页面的截图和布局数据 |
+| 原型 | 五个页面共用 CSS 变量、Element Plus 主题和分栏。随本轮提交交付云端评审，核对 1920×1080、1440×900、1366×768 下的布局、角色和实时更新 |
+| 推广 | 云端原型确认后，将规范应用到 CAD 导入、设备型号编辑及其余业务页面 |
+
+实施依据为[补充实施约束](https://chatgpt.com/s/t_6b0bfcc6c4e8819187cc83a4ecdf8f56)及[技术架构补充](https://chatgpt.com/s/t_6b0bff883d80819187f8c6d6f3c8c12d)。
+
+## 参考与取舍
+
+- 全局视觉取紧凑导航、低对比度分隔和清晰的状态层次，参考厂商的 Devices 截图。[UniFi Switch 8 Datasheet，第 3 页](https://dl.ui.com/datasheets/unifi/UniFi_Switch_8_DS.pdf#page=3)
+- 机柜和布线场景采用资源、正视图和属性联动，参考按资源定位的机柜与布线视图。[NetBox Visual Explorer](https://netboxlabs.com/docs/visual-explorer/)
+- 工程上把主题集中在样式入口，业务页复用 Element Plus 和现有 API。[vue-element-plus-admin 源码目录](https://github.com/kailong321200875/vue-element-plus-admin)
+- 空间工作台将图纸工具放在画布相邻区域，支持折叠资源面板释放画布空间。[AutoCAD Web 界面说明](https://help.autodesk.com/view/ACADWEB/ENU/?caas=caas%2Fsfdcarticles%2Fsfdcarticles%2FIs-it-possible-to-customize-the-AutoCAD-Web-App-interface.html)
+
+取舍依次考虑业务正确性、操作效率、空间利用率、视觉效果。组件命名、信息层级、配色和图形采用本项目自身的设计。
+
+## 设计约定
+
+- 主题使用本地系统字体、冷灰底色、白色面板和蓝色操作强调色。顶部栏 48px，导航展开 208px、折叠 56px，桌面页距 16px。正文 13–14px、辅助文字 12px、页面标题 20px、分区标题 14–16px。
+- 筛选靠近数据，新增入口置于工具栏右侧。使用可见的选中、焦点、禁用和加载状态。普通表格行高 36–40px，常规控件 32px，紧凑控件 28px。窄屏下允许工具栏换行，长表格和画布在自己的容器内滚动。
+- 工作台由资源导航、主画布及详情组织。保留各业务页面的工具和对象操作。折叠、拖动与键盘调宽、恢复布局及画布全屏应保持对象选择和组件状态。分栏宽度和显示偏好按页面在当前浏览器保存。
+- 设备在线、端口物理状态、规划核验、告警、命令和 UI 选中各自使用业务字段及文本。规划核验的通过、错误、未知、核验中、空闲分别用绿、红、琥珀、蓝、灰。设备图使用现有型号、U 位、端口及 Overlay 尺寸计算。
+- 通用控件以现有 Element Plus 为基础。工作台使用 Vue、CSS Grid 与 Flexbox，设备面板和链路复用已有 SVG 组件。ECharts 的图例、轴文字和指标配色读取同一份主题变量，楼层空间与 3D 继续使用已有渲染入口。
+- 开发环境的 UI Gallery 用于检视主题与组件状态。隔离数据和浏览器测试仅用于验证 UI 与本地接口，真实设备和部署验收见[任务板](TASK_BOARD.md#blocked)。
+
+## 浏览器验证
+
+在[目标环境](TASK_BOARD.md#blocked)完成容器部署后，从有访问权限的云端验证环境连接部署地址。准备管理账号、装有设备的机柜、带端口的已上架配线架、带平面图和标记的楼层，以及 DTU 指标记录。命令从验收机的仓库 `frontend` 目录运行。
+
+```sh
+npm ci
+npx playwright install chromium
+UI_E2E_PRODUCTION=1 npm run test:ui
+```
+
+通过环境变量设置云端 `UI_E2E_URL`、`UI_E2E_PASSWORD` 和可选的 `UI_E2E_USER`。测试从 API 读取资源，也可用 `UI_E2E_RACK_ID`、`UI_E2E_FLOOR_ID`、`UI_E2E_PANEL_ID` 指定评审记录。前后对比使用同一组数据、浏览器版本、分辨率和字体。
+
+同一环境中的截图基线保存在 `build/ui-snapshots`。加入截图比对时执行以下命令。
+
+```sh
+UI_E2E_PRODUCTION=1 UI_VISUAL=1 npm run test:ui -- --update-snapshots
+UI_E2E_PRODUCTION=1 UI_VISUAL=1 npm run test:ui
+```
+
+`/dev/ui-gallery` 由 Vite 开发环境注册。生产构建验证应检查路由和 Gallery 页面模块均已从产物移除。

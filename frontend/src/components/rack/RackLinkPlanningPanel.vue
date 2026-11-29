@@ -777,6 +777,10 @@ async function removeLink(link: PortLink) {
   gap: 12px;
 }
 
+.rack-link-planning-panel {
+  container: rack-planning / inline-size;
+}
+
 .planning-section + .planning-section {
   padding-top: 16px;
   border-top: 1px solid #e5eaf1;
@@ -845,8 +849,22 @@ async function removeLink(link: PortLink) {
 
 .link-ledger-filters {
   display: grid;
-  grid-template-columns: minmax(172px, 1fr) 128px 112px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
+}
+
+.link-ledger-filters > .el-input {
+  grid-column: 1 / -1;
+}
+
+@container rack-planning (min-width: 480px) {
+  .link-ledger-filters {
+    grid-template-columns: minmax(152px, 1fr) 124px 112px;
+  }
+
+  .link-ledger-filters > .el-input {
+    grid-column: auto;
+  }
 }
 
 .link-ledger-filters > * {
@@ -898,6 +916,7 @@ async function removeLink(link: PortLink) {
 
 .selected-link-heading {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   gap: 8px;
   align-items: center;
@@ -905,6 +924,7 @@ async function removeLink(link: PortLink) {
 
 .selected-link-tags {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
 }
 
@@ -920,7 +940,7 @@ async function removeLink(link: PortLink) {
 .selected-link-detail dd { margin: 0; color: #334155; overflow-wrap: anywhere; }
 
 .planned-link-actions {
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   gap: 4px;
   margin-top: 10px;
   white-space: nowrap;
@@ -939,7 +959,10 @@ async function removeLink(link: PortLink) {
 .dtu-sync-copy { display: grid; min-width: 0; gap: 3px; }
 .dtu-sync-title { color: #334155; font-size: 13px; font-weight: 600; }
 .dtu-sync-copy small { color: #64748b; font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
-.dtu-sync-actions { display: flex; min-width: 0; gap: 8px; white-space: nowrap; }
+.dtu-sync-actions { display: flex; flex-wrap: wrap; min-width: 0; gap: 8px; }
+.dtu-sync-actions .el-button { max-width: 100%; }
+.dtu-sync-actions .el-button + .el-button { margin-left: 0; }
+.dtu-sync-actions :deep(.el-button span) { overflow: hidden; text-overflow: ellipsis; }
 
 .mapping-status-cell {
   display: flex;
@@ -1088,7 +1111,6 @@ async function removeLink(link: PortLink) {
 
 @media (max-width: 900px) {
   .endpoint-fields { align-items: stretch; flex-direction: column; }
-  .link-ledger-filters { grid-template-columns: 1fr; }
   .planning-filter-row { grid-template-columns: auto minmax(0, 1fr); }
   .planning-filter-help { grid-column: 1 / -1; }
   .planning-path-overview {

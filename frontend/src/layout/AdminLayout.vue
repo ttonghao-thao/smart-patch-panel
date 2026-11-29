@@ -4,6 +4,8 @@ import {
   Box,
   Connection,
   Cpu,
+  Expand,
+  Fold,
   Location,
   Memo,
   Monitor,
@@ -17,18 +19,44 @@ import {
   Upload,
   User
 } from '@element-plus/icons-vue';
-import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import http from '../api/http';
 import { useAuthStore } from '../stores/auth';
 import { openAuthenticatedWebSocket } from '../utils/realtime';
+import { readUiPreference, writeUiPreference } from '../utils/uiPreferences';
 
 const route = useRoute();
 const router = useRouter();
 const auth = useAuthStore();
 const unhandledAlerts = ref(0);
+const navigationCollapsed = ref(false);
+const compactViewport = ref(false);
+const mobileNavigationOpen = ref(false);
+const navigationPreferenceKey = computed(() => `navigation.${auth.user?.id ?? 'guest'}.${route.path}`);
+const sidebarCollapsed = computed(() => compactViewport.value ? !mobileNavigationOpen.value : navigationCollapsed.value);
+let compactViewportQuery: MediaQueryList | undefined;
 let alertSocket: WebSocket | undefined;
 let disposed = false;
+
+watch(navigationPreferenceKey, (key) => {
+  navigationCollapsed.value = readUiPreference(key) === true;
+  mobileNavigationOpen.value = false;
+}, { immediate: true });
+
+function syncViewport() {
+  compactViewport.value = Boolean(compactViewportQuery?.matches);
+  mobileNavigationOpen.value = false;
+}
+
+function toggleNavigation() {
+  if (compactViewport.value) {
+    mobileNavigationOpen.value = !mobileNavigationOpen.value;
+    return;
+  }
+  navigationCollapsed.value = !navigationCollapsed.value;
+  writeUiPreference(navigationPreferenceKey.value, navigationCollapsed.value);
+}
 
 interface NavigationItem {
   path: string;
@@ -221,6 +249,9 @@ function logout() {
 }
 
 onMounted(async () => {
+  compactViewportQuery = window.matchMedia('(max-width: 760px)');
+  syncViewport();
+  compactViewportQuery.addEventListener('change', syncViewport);
   loadAlertSummary();
   try {
     const connected = await openAuthenticatedWebSocket('/ws/alerts');
@@ -237,40 +268,79 @@ onMounted(async () => {
 
 onUnmounted(() => {
   disposed = true;
+  compactViewportQuery?.removeEventListener('change', syncViewport);
   alertSocket?.close();
 });
 </script>
 
 <template>
-  <el-container class="admin-shell">
-    <el-aside width="236px" class="sidebar" data-scroll-region="navigation">
+  <el-container class="admin-shell" :class="{ 'has-navigation-overlay': mobileNavigationOpen }">
+    <el-aside
+      id="primary-navigation"
+      :width="sidebarCollapsed ? 'var(--spp-nav-collapsed)' : 'var(--spp-nav-width)'"
+      class="sidebar"
+      :class="{ 'is-collapsed': sidebarCollapsed }"
+      data-scroll-region="navigation"
+      aria-label="主导航"
+      @keydown.esc="mobileNavigationOpen = false"
+    >
       <div class="brand">
         <span class="brand-mark">SP</span>
-        <span>Smart Patch Panel</span>
+        <span v-if="!sidebarCollapsed" class="brand-wordmark">Smart Patch Panel</span>
       </div>
-      <el-menu router :default-active="activeMenuPath" class="side-menu" data-scroll-region="navigation-menu">
+      <el-menu
+        router
+        :default-active="activeMenuPath"
+        :collapse="sidebarCollapsed"
+        :collapse-transition="false"
+        class="side-menu"
+        data-scroll-region="navigation-menu"
+      >
         <el-menu-item-group v-for="group in menuGroups" :key="group.title" :title="group.title">
           <template v-for="item in group.items" :key="item.path">
-            <el-menu-item v-if="canSeeNavigationItem(item)" :index="item.path">
+            <el-menu-item
+              v-if="canSeeNavigationItem(item)"
+              :index="item.path"
+              :aria-label="item.label"
+              :aria-current="activeMenuPath === item.path ? 'page' : undefined"
+              @click="mobileNavigationOpen = false"
+            >
               <el-icon><component :is="item.icon" /></el-icon>
-              <span>{{ item.label }}</span>
+              <template #title>{{ item.label }}</template>
             </el-menu-item>
           </template>
         </el-menu-item-group>
       </el-menu>
     </el-aside>
-    <el-container>
+    <button
+      v-if="mobileNavigationOpen"
+      type="button"
+      class="navigation-scrim"
+      aria-label="关闭主导航"
+      @click="mobileNavigationOpen = false"
+    />
+    <el-container class="admin-content">
       <el-header class="topbar">
         <div class="topbar-title">
+          <el-button
+            text
+            class="navigation-toggle"
+            :icon="sidebarCollapsed ? Expand : Fold"
+            :aria-label="sidebarCollapsed ? '展开主导航' : '折叠主导航'"
+            :aria-expanded="!sidebarCollapsed"
+            :title="sidebarCollapsed ? '展开主导航' : '折叠主导航'"
+            aria-controls="primary-navigation"
+            @click="toggleNavigation"
+          />
           <h1>{{ currentMenuTitle }}</h1>
         </div>
         <div class="topbar-user">
           <el-tag v-if="auth.user?.passwordChangeRequired" type="warning">需修改密码</el-tag>
           <el-badge :value="unhandledAlerts" :hidden="unhandledAlerts === 0" class="alert-badge">
-            <el-button :icon="Bell" circle @click="router.push('/phase2/alerts')" />
+            <el-button :icon="Bell" text aria-label="查看告警" title="查看告警" @click="router.push('/phase2/alerts')" />
           </el-badge>
-          <span>{{ auth.user?.name || auth.user?.username }}</span>
-          <el-button :icon="SwitchButton" @click="logout">退出</el-button>
+          <span class="topbar-username">{{ auth.user?.name || auth.user?.username }}</span>
+          <el-button :icon="SwitchButton" text aria-label="退出" title="退出" @click="logout" />
         </div>
       </el-header>
       <el-main class="workspace" data-scroll-region="workspace">
@@ -281,6 +351,7 @@ onUnmounted(() => {
               :key="item.path"
               :type="route.path === item.path ? 'primary' : 'default'"
               size="small"
+              :aria-current="route.path === item.path ? 'page' : undefined"
               @click="router.push(item.path)"
             >
               {{ item.label }}

@@ -1005,15 +1005,14 @@ function readError(error: unknown) {
 </script>
 
 <template>
-  <section class="page-block rack-workbench">
-    <div class="page-toolbar rack-context-toolbar">
+  <section class="rack-workbench" data-workbench-page>
+    <div class="rack-context-toolbar ui-surface">
       <div class="rack-context-title">
         <strong>{{ selectedRack ? `${selectedRack.code} · ${selectedRack.name}` : '机柜工作台' }}</strong>
         <span v-if="selectedRack">{{ selectedRack.buildingName }} / {{ selectedRack.floorName }} / {{ selectedRack.roomCode || '' }} {{ selectedRack.roomName }}</span>
         <span v-else>请从左侧选择机柜</span>
       </div>
-      <div class="toolbar-actions rack-toolbar-actions">
-        <el-button v-if="canOperate" type="primary" :icon="Plus" @click="openCreateRackDialog">新增机柜</el-button>
+      <div class="rack-toolbar-actions ui-action-row">
         <el-button :icon="Download" @click="downloadStaticLinkTemplate">静态链路模板</el-button>
         <el-upload v-if="canOperate" :show-file-list="false" accept=".xlsx" :http-request="importStaticLinks">
           <el-button :icon="Upload" :loading="importingStaticLinks">静态链路导入</el-button>
@@ -1021,119 +1020,120 @@ function readError(error: unknown) {
         <el-button v-if="canOperate" :icon="Edit" :disabled="!selectedRack" @click="openRackDialog">编辑机柜</el-button>
         <el-button v-if="canOperate" type="danger" plain :icon="Delete" :loading="savingRack" :disabled="!selectedRack" @click="deleteRack">删除机柜</el-button>
         <el-button :icon="Refresh" @click="refreshAll">刷新</el-button>
+        <el-button v-if="canOperate" type="primary" :icon="Plus" @click="openCreateRackDialog">新增机柜</el-button>
       </div>
     </div>
 
-    <div class="rack-management-shell">
-      <aside class="rack-navigator">
-        <div class="rack-navigator-heading">
-          <div><strong>机柜导航</strong><span>{{ racks.length }} 个结果</span></div>
-          <el-button text type="primary" @click="loadRacks">查询</el-button>
+    <RackWorkbench
+      :loading="rackStore.loading"
+      :snapshot="snapshot || undefined"
+      :room-name="roomLabel(selectedRoom)"
+      :selected-device-id="rackStore.selectedDeviceId ? String(rackStore.selectedDeviceId) : undefined"
+      :selected-port-id="rackStore.selectedPortId ? String(rackStore.selectedPortId) : undefined"
+      :selected-link-id="selectedLinkId"
+      :workspace-mode="workspaceMode"
+      :planning-first-port-id="quickFirstPortId"
+      :can-operate="canOperate"
+      @workspace-mode-change="changeWorkspaceMode"
+      @rack-click="onRackClick"
+      @device-click="onDeviceClick"
+      @device-edit="onDeviceEdit"
+      @port-click="onPortClick"
+      @link-select="selectLink"
+      @link-endpoint-move="movePlannedEndpoint"
+      @unit-click="openSwitchDialog"
+    >
+      <template #navigation>
+        <div class="rack-navigator">
+          <div class="rack-navigator-heading">
+            <div><strong>机柜导航</strong><span>{{ racks.length }} 个结果</span></div>
+            <el-button text type="primary" @click="loadRacks">查询</el-button>
+          </div>
+          <div class="rack-navigator-filters">
+            <el-select v-model="filterBuildingId" clearable filterable placeholder="归属楼栋" @change="handleFilterBuildingChange">
+              <el-option v-for="building in buildings" :key="building.id" :label="building.name" :value="building.id" />
+            </el-select>
+            <el-select v-model="filterFloorId" clearable filterable placeholder="归属楼层" @change="handleFilterFloorChange">
+              <el-option v-for="floor in filterFloors" :key="floor.id" :label="`${floor.buildingName || ''} / ${floor.name}`" :value="floor.id" />
+            </el-select>
+            <el-select v-model="filterRoomId" clearable filterable placeholder="归属配线间">
+              <el-option v-for="room in filterRooms" :key="room.id" :label="roomLabel(room)" :value="room.id" />
+            </el-select>
+            <el-input v-model="filterKeyword" clearable placeholder="机柜编号/名称" @keyup.enter="loadRacks" />
+          </div>
+          <div class="rack-navigator-list">
+            <button
+              v-for="rack in racks"
+              :key="rack.id"
+              class="rack-navigator-item"
+              :class="{ 'is-active': rack.id === selectedRackId }"
+              :aria-pressed="rack.id === selectedRackId"
+              @click="selectedRackId = rack.id"
+            >
+              <div class="rack-card-heading">
+                <strong>{{ rack.code }}</strong>
+                <el-tag v-if="rack.errorLinkCount" size="small" type="danger">{{ rack.errorLinkCount }} 错误</el-tag>
+                <el-tag v-else-if="rack.unknownLinkCount" size="small" type="warning">{{ rack.unknownLinkCount }} 未知</el-tag>
+                <el-tag v-else-if="rack.pendingLinkCount" size="small" type="info">{{ rack.pendingLinkCount }} 待核验</el-tag>
+                <el-tag v-else size="small" type="success">正常</el-tag>
+              </div>
+              <span>{{ rack.name }} · {{ rack.capacityU }}U</span>
+              <small>{{ rack.buildingName }} / {{ rack.floorName }} / {{ rack.roomCode || '' }} {{ rack.roomName }}</small>
+              <div class="rack-card-metrics">
+                <span>设备 {{ rack.deviceCount || 0 }}</span>
+                <span>占用 {{ rack.occupiedU || 0 }}U</span>
+                <span>链路 {{ rack.plannedLinkCount || 0 }}</span>
+              </div>
+              <el-progress :percentage="Math.min(100, Math.round(Number(rack.occupiedU || 0) / Math.max(1, Number(rack.capacityU || 1)) * 100))" :show-text="false" />
+            </button>
+            <el-empty v-if="!racks.length" description="当前条件下没有机柜" :image-size="56" />
+          </div>
         </div>
-        <div class="rack-navigator-filters">
-          <el-select v-model="filterBuildingId" clearable filterable placeholder="归属楼栋" @change="handleFilterBuildingChange">
-            <el-option v-for="building in buildings" :key="building.id" :label="building.name" :value="building.id" />
-          </el-select>
-          <el-select v-model="filterFloorId" clearable filterable placeholder="归属楼层" @change="handleFilterFloorChange">
-            <el-option v-for="floor in filterFloors" :key="floor.id" :label="`${floor.buildingName || ''} / ${floor.name}`" :value="floor.id" />
-          </el-select>
-          <el-select v-model="filterRoomId" clearable filterable placeholder="归属配线间">
-            <el-option v-for="room in filterRooms" :key="room.id" :label="roomLabel(room)" :value="room.id" />
-          </el-select>
-          <el-input v-model="filterKeyword" clearable placeholder="机柜编号/名称" @keyup.enter="loadRacks" />
-        </div>
-        <div class="rack-navigator-list">
-          <button
-            v-for="rack in racks"
-            :key="rack.id"
-            class="rack-navigator-item"
-            :class="{ 'is-active': rack.id === selectedRackId }"
-            @click="selectedRackId = rack.id"
-          >
-            <div class="rack-card-heading">
-              <strong>{{ rack.code }}</strong>
-              <el-tag v-if="rack.errorLinkCount" size="small" type="danger">{{ rack.errorLinkCount }} 错误</el-tag>
-              <el-tag v-else-if="rack.unknownLinkCount" size="small" type="warning">{{ rack.unknownLinkCount }} 未知</el-tag>
-              <el-tag v-else-if="rack.pendingLinkCount" size="small" type="info">{{ rack.pendingLinkCount }} 待核验</el-tag>
-              <el-tag v-else size="small" type="success">正常</el-tag>
-            </div>
-            <span>{{ rack.name }} · {{ rack.capacityU }}U</span>
-            <small>{{ rack.buildingName }} / {{ rack.floorName }} / {{ rack.roomCode || '' }} {{ rack.roomName }}</small>
-            <div class="rack-card-metrics">
-              <span>设备 {{ rack.deviceCount || 0 }}</span>
-              <span>占用 {{ rack.occupiedU || 0 }}U</span>
-              <span>链路 {{ rack.plannedLinkCount || 0 }}</span>
-            </div>
-            <el-progress :percentage="Math.min(100, Math.round(Number(rack.occupiedU || 0) / Math.max(1, Number(rack.capacityU || 1)) * 100))" :show-text="false" />
-          </button>
-          <el-empty v-if="!racks.length" description="当前条件下没有机柜" :image-size="56" />
-        </div>
-      </aside>
-
-      <main class="rack-workspace-main">
+      </template>
+      <template #status>
         <div v-if="snapshot" class="rack-state-strip">
           <span><i class="port-dot idle"></i>空闲端口 {{ statusCounts.IDLE }}</span>
           <span><i class="port-dot correct"></i>核验通过 {{ statusCounts.CORRECT }}</span>
           <span><i class="port-dot error"></i>错误 {{ statusCounts.ERROR }}</span>
           <span><i class="port-dot unknown"></i>未知 {{ statusCounts.UNKNOWN }}</span>
           <span><i class="port-dot pending"></i>核验中 {{ statusCounts.PENDING }}</span>
-          <span>规划链路 {{ snapshot.plannedLinks.length }}</span>
+          <span title="未选线路弱化，颜色表示联合核验状态">规划链路 {{ snapshot.plannedLinks.length }}</span>
           <span v-if="workspaceMode === 'planning'" class="quick-planning-hint">
             <el-icon><Connection /></el-icon>
             {{ quickFirstPortId ? '步骤 2/2：请选择另一类高亮空闲端口' : '步骤 1/2：请选择交换机或配线架空闲端口' }}
           </span>
         </div>
-
-        <RackWorkbench
-          v-if="snapshot"
-          v-loading="rackStore.loading"
-          :snapshot="snapshot"
-          :room-name="roomLabel(selectedRoom)"
-          :selected-device-id="rackStore.selectedDeviceId ? String(rackStore.selectedDeviceId) : undefined"
-          :selected-port-id="rackStore.selectedPortId ? String(rackStore.selectedPortId) : undefined"
-          :selected-link-id="selectedLinkId"
-          :workspace-mode="workspaceMode"
-          :planning-first-port-id="quickFirstPortId"
-          :can-operate="canOperate"
-          @workspace-mode-change="changeWorkspaceMode"
-          @rack-click="onRackClick"
-          @device-click="onDeviceClick"
-          @device-edit="onDeviceEdit"
-          @port-click="onPortClick"
-          @link-select="selectLink"
-          @link-endpoint-move="movePlannedEndpoint"
-          @unit-click="openSwitchDialog"
-        >
-          <template v-if="canOperate && workspaceMode !== 'planning'" #device-actions>
-            <div v-if="rackStore.selectedDevice" class="section-actions">
-              <el-button size="small" :icon="Edit" @click="openEditDeviceDialog()">编辑</el-button>
-              <el-button size="small" type="danger" plain :icon="Delete" :loading="savingSwitch" @click="deleteSelectedDevice">从机柜移除</el-button>
-            </div>
-          </template>
-
-          <template #planned-links>
-            <RackLinkPlanningPanel
-              ref="planningPanelRef"
-              v-if="selectedRackId"
-              :rack-id="selectedRackId"
-              :snapshot="snapshot"
-              :floors="floors"
-              :rooms="rooms"
-              :can-operate="canOperate"
-              :planning-mode="workspaceMode === 'planning'"
-              :selected-link-id="selectedLinkId"
-              @link-select="selectLink"
-              @refresh="loadVisualization"
-            />
-          </template>
-        </RackWorkbench>
-        <div v-else class="rack-empty-workspace" v-loading="rackStore.loading">
+      </template>
+      <template #empty>
+        <div class="rack-empty-workspace">
           <el-empty :description="filterRoomId ? '该配线间暂无机柜' : '请选择机柜'">
             <el-button v-if="canOperate" type="primary" :icon="Plus" @click="openCreateRackDialog">新增机柜</el-button>
           </el-empty>
         </div>
-      </main>
-    </div>
+      </template>
+      <template v-if="canOperate && workspaceMode !== 'planning'" #device-actions>
+        <div v-if="rackStore.selectedDevice" class="section-actions">
+          <el-button size="small" :icon="Edit" @click="openEditDeviceDialog()">编辑</el-button>
+          <el-button size="small" type="danger" plain :icon="Delete" :loading="savingSwitch" @click="deleteSelectedDevice">从机柜移除</el-button>
+        </div>
+      </template>
+
+      <template #planned-links>
+        <RackLinkPlanningPanel
+          ref="planningPanelRef"
+          v-if="selectedRackId && snapshot"
+          :rack-id="selectedRackId"
+          :snapshot="snapshot"
+          :floors="floors"
+          :rooms="rooms"
+          :can-operate="canOperate"
+          :planning-mode="workspaceMode === 'planning'"
+          :selected-link-id="selectedLinkId"
+          @link-select="selectLink"
+          @refresh="loadVisualization"
+        />
+      </template>
+    </RackWorkbench>
   </section>
 
   <el-dialog v-model="switchDialogVisible" :title="switchDialogTitle" width="min(720px, calc(100vw - 32px))">
@@ -1315,52 +1315,47 @@ function readError(error: unknown) {
 .rack-install-units .full-input { flex: 1; min-width: 180px; }
 
 .rack-context-toolbar {
-  gap: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--spp-gap);
+  padding: 9px 12px;
 }
 
 .rack-context-title {
   display: grid;
   min-width: 0;
-  gap: 4px;
+  gap: 2px;
 }
 
 .rack-context-title strong {
-  color: #172033;
-  font-size: 17px;
+  color: var(--spp-text);
+  font-size: var(--spp-heading-size);
 }
 
 .rack-context-title span {
   overflow: hidden;
-  color: #64748b;
-  font-size: 12px;
+  color: var(--spp-text-muted);
+  font-size: var(--spp-caption-size);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.rack-management-shell {
-  display: grid;
-  grid-template-columns: 260px minmax(0, 1fr);
-  gap: 14px;
-  min-height: calc(100vh - 174px);
+.rack-toolbar-actions {
+  margin-inline-start: auto;
 }
 
 .rack-navigator {
-  display: grid;
-  grid-template-rows: auto auto minmax(0, 1fr);
   min-width: 0;
-  max-height: calc(100vh - 174px);
-  overflow: hidden;
-  border: 1px solid #e2e8f0;
-  border-radius: 10px;
-  background: #fff;
 }
 
 .rack-navigator-heading {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 12px 14px;
-  border-bottom: 1px solid #e5eaf1;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--spp-border-subtle);
 }
 
 .rack-navigator-heading > div {
@@ -1369,34 +1364,33 @@ function readError(error: unknown) {
 }
 
 .rack-navigator-heading span {
-  color: #64748b;
-  font-size: 11px;
+  color: var(--spp-text-muted);
+  font-size: var(--spp-caption-size);
 }
 
 .rack-navigator-filters {
   display: grid;
   gap: 8px;
-  padding: 12px;
-  background: #f8fafc;
-  border-bottom: 1px solid #e5eaf1;
+  padding: 10px;
+  background: var(--spp-surface-muted);
+  border-bottom: 1px solid var(--spp-border-subtle);
 }
 
 .rack-navigator-list {
   display: grid;
   align-content: start;
   gap: 8px;
-  overflow: auto;
   padding: 10px;
 }
 
 .rack-navigator-item {
   display: grid;
-  gap: 6px;
+  gap: 4px;
   width: 100%;
-  padding: 10px;
-  border: 1px solid #e1e8f2;
-  border-radius: 8px;
-  background: #fbfdff;
+  padding: 8px;
+  border: 1px solid var(--spp-border);
+  border-radius: var(--spp-radius);
+  background: var(--spp-surface);
   color: inherit;
   text-align: left;
   cursor: pointer;
@@ -1404,20 +1398,19 @@ function readError(error: unknown) {
 
 .rack-navigator-item small {
   overflow: hidden;
-  color: #64748b;
+  color: var(--spp-text-muted);
   font-size: 11px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.rack-navigator-item.is-active {
-  border-color: #2f6fed;
-  background: #eff6ff;
-  box-shadow: 0 0 0 2px rgba(47, 111, 237, 0.12);
+.rack-navigator-item:hover {
+  background: var(--spp-surface-muted);
 }
 
-.rack-workspace-main {
-  min-width: 0;
+.rack-navigator-item.is-active {
+  border-color: var(--spp-accent);
+  background: var(--spp-accent-soft);
 }
 
 .rack-card-heading,
@@ -1426,12 +1419,13 @@ function readError(error: unknown) {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 6px;
 }
 
 .rack-card-metrics {
-  color: #64748b;
-  font-size: 12px;
+  flex-wrap: wrap;
+  color: var(--spp-text-muted);
+  font-size: 11px;
 }
 
 .rack-capacity-field {
@@ -1439,14 +1433,17 @@ function readError(error: unknown) {
   justify-content: flex-start;
 }
 
-@media (max-width: 1100px) {
-  .rack-management-shell { grid-template-columns: 220px minmax(760px, 1fr); overflow-x: auto; }
+.rack-state-strip {
+  flex: none;
+  padding: 7px 10px;
+  border-top: 0;
+  font-size: var(--spp-caption-size);
 }
 
-@media (max-width: 680px) {
-  .rack-management-shell { grid-template-columns: minmax(0, 1fr); }
-  .rack-navigator { max-height: 360px; }
-  .rack-context-toolbar { align-items: stretch; flex-direction: column; }
+.rack-empty-workspace {
+  display: grid;
+  flex: 1;
+  place-items: center;
 }
 
 .import-dialog-summary {

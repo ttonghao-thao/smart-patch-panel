@@ -66,12 +66,14 @@ describe('port overview', () => {
     expect(pageSource).not.toContain('最近变化：');
     expect(pageSource).not.toContain('刚刚更新');
     expect(pageSource).not.toContain('实时事件仅触发重新读取');
-    expect(pageSource).toContain('.port-card>span,.port-card__title>span');
-    expect(pageSource).toContain('.detail-title>div>span');
+    expect(pageSource).toContain('.port-card > span');
+    expect(pageSource).toContain('.port-card__title > span');
+    expect(pageSource).toContain('.detail-title > div > span');
     expect(pageSource).not.toContain('.port-card span{');
     expect(pageSource).not.toContain('.detail-title span{');
     expect(pageSource).toContain('portOverviewEventUrl()');
-    expect(pageSource).toContain('/port-overview/ports/${selectedPort.value.id}/led');
+    expect(pageSource).toContain('const portId = selectedPort.value?.id;');
+    expect(pageSource).toContain('/port-overview/ports/${portId}/led');
     expect(pageSource).not.toContain('新增端口');
     expect(pageSource).not.toContain('删除端口');
     expect(pageSource).toContain('不能视为精确实际链路');

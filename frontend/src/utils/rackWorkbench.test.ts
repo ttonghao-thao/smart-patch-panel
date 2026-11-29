@@ -120,14 +120,12 @@ describe('rack workbench model', () => {
     expect(deviceTemplatePageSource).not.toContain('object-fit: fill');
   });
 
-  it('keeps both rack canvas and inspector wide enough without stretching device images', () => {
-    expect(rackWorkbenchSource).toContain('grid-template-columns: minmax(560px, 1fr) minmax(468px, 0.84fr)');
-    expect(rackWorkbenchSource).toContain('height: calc(100vh - 214px)');
-    expect(rackWorkbenchSource).toContain('class="rack-left-panel"');
+  it('uses the shared split layout and keeps proportional device images in an independent canvas', () => {
+    expect(rackWorkbenchSource).toContain('<WorkbenchLayout');
+    expect(rackWorkbenchSource).toContain('#inspector');
+    expect(rackWorkbenchSource).toContain('data-scroll-region="rack-canvas"');
     expect(rackWorkbenchSource).toContain('class="rack-right-panel"');
-    expect(rackWorkbenchSource).toContain('min-width: 560px');
-    expect(rackWorkbenchSource).toContain('min-width: 468px');
-    expect(rackWorkbenchSource).toContain('max-width: 800px');
+    expect(rackWorkbenchSource).not.toContain('height: calc(100vh');
     expect(rackDeviceItemSource).toContain('const imageHeight = computed(() => props.device.uHeight * props.unitHeight)');
     expect(rackDeviceItemSource).toContain('const imageWidth = computed(() => imageHeight.value * (frontWidth.value / frontHeight.value))');
     expect(rackDeviceItemSource).toContain('max-width: 100%');
@@ -465,12 +463,11 @@ describe('rack workbench model', () => {
   });
 
   it('keeps rack-ledger filters, actions, and mapping copy fully visible', () => {
-    expect(rackWorkbenchSource).toContain('grid-template-columns: minmax(560px, 1fr) minmax(468px, 0.84fr)');
-    expect(rackWorkbenchSource).toContain('min-width: 468px');
-    expect(rackWorkbenchSource).toContain('overflow-x: hidden');
-    expect(rackLinkPlanningPanelSource).toContain('grid-template-columns: minmax(172px, 1fr) 128px 112px');
+    expect(rackWorkbenchSource).toContain(':inspector-width="workspaceMode === \'planning\' ? 408 : 302"');
+    expect(rackLinkPlanningPanelSource).toContain('@container rack-planning');
+    expect(rackLinkPlanningPanelSource).toContain('grid-template-columns: repeat(2, minmax(0, 1fr))');
     expect(rackLinkPlanningPanelSource).toContain('.link-ledger-filters > *');
-    expect(rackLinkPlanningPanelSource).not.toContain('.planned-link-actions {\n  flex-wrap: nowrap;\n  margin-top: 10px;\n  overflow-x: auto;');
+    expect(rackLinkPlanningPanelSource).toContain('.planned-link-actions {\n  flex-wrap: wrap;');
     expect(rackLinkPlanningPanelSource).toContain('overflow-wrap: anywhere');
   });
 

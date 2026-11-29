@@ -132,13 +132,14 @@ function linkText(link: PortLink) {
 }
 
 .device-detail-panel h3 {
-  color: #172033;
+  color: var(--spp-text);
+  font-size: var(--spp-heading-size);
 }
 
 .device-detail-panel p {
   margin-top: 4px;
-  color: #64748b;
-  font-size: 13px;
+  color: var(--spp-text-muted);
+  font-size: var(--spp-caption-size);
 }
 
 .detail-header {
@@ -146,13 +147,14 @@ function linkText(link: PortLink) {
   gap: 12px;
   align-items: flex-start;
   justify-content: space-between;
-  margin-bottom: 14px;
+  margin-bottom: var(--spp-gap);
 }
 
 .detail-panel-canvas {
-  height: 210px;
-  border: 1px solid #dbe4ef;
-  border-radius: 8px;
+  aspect-ratio: 3;
+  min-height: 92px;
+  border: 1px solid var(--spp-border);
+  border-radius: var(--spp-radius);
   background: #0f172a;
   overflow: hidden;
 }
@@ -161,9 +163,9 @@ function linkText(link: PortLink) {
   display: flex;
   flex-wrap: wrap;
   gap: 10px;
-  margin: 14px 0;
-  color: #475569;
-  font-size: 12px;
+  margin: var(--spp-gap) 0;
+  color: var(--spp-text-secondary);
+  font-size: var(--spp-caption-size);
 }
 
 .detail-summary span {
@@ -175,9 +177,9 @@ function linkText(link: PortLink) {
 .detail-section {
   display: grid;
   gap: 10px;
-  margin-top: 16px;
-  padding-top: 14px;
-  border-top: 1px solid #e5eaf1;
+  margin-top: var(--spp-section-gap);
+  padding-top: var(--spp-section-gap);
+  border-top: 1px solid var(--spp-border-subtle);
 }
 
 .link-list {

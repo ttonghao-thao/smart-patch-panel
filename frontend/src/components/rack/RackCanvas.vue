@@ -220,6 +220,7 @@ onUnmounted(() => {
 <style scoped>
 .rack-visual-container {
   height: 100%;
+  padding-top: 8px;
   overflow: visible;
   background: transparent;
 }
@@ -235,8 +236,9 @@ onUnmounted(() => {
 
 .rack-stage {
   position: relative;
-  width: 100%;
+  width: var(--rack-stage-min-width);
   min-width: var(--rack-stage-min-width);
+  margin-inline: auto;
 }
 
 .rack-frame {
@@ -273,8 +275,9 @@ onUnmounted(() => {
   align-items: center;
   justify-content: center;
   border-radius: 999px;
-  background: #2dd4bf;
-  color: #fff;
+  background: var(--spp-surface);
+  color: var(--spp-text-secondary);
+  border: 1px solid var(--spp-border);
   font-size: 13px;
   font-weight: 700;
   line-height: 1;

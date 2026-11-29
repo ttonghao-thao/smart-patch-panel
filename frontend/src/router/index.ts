@@ -134,6 +134,14 @@ const router = createRouter({
   ]
 });
 
+if (import.meta.env.DEV) {
+  router.addRoute({
+    path: '/dev/ui-gallery',
+    component: () => import('../dev/UiGalleryPage.vue'),
+    meta: { public: true, title: 'UI Gallery' }
+  });
+}
+
 router.beforeEach((to) => {
   const auth = useAuthStore();
   if (!['/login', '/change-password'].includes(to.path) && !to.meta.public && !auth.isLoggedIn) {
