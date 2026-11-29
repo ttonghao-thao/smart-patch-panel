@@ -76,7 +76,7 @@ const dtuPercent = computed(() => ratioPercent(dtuUsage.value?.online ?? NaN, dt
 const offlineDtus = computed(() => dtuUsage.value && Math.max(0, dtuUsage.value.total - (dtuUsage.value.online ?? 0)));
 const metrics = computed(() => [
   { label: '楼栋 / 机柜', value: countPair(overview.value?.assets.buildings, overview.value?.assets.racks), caption: '全局资源', to: '/building-workbench' },
-  { label: 'DTU 在线率', value: percent(dtuPercent.value), caption: countPair(dtuUsage.value?.online, dtuUsage.value?.total) + ' 在线', tone: 'good', to: '/workbench/dtu-monitor' },
+  { label: 'DTU 在线率', value: percent(dtuPercent.value), caption: countPair(dtuUsage.value?.online, dtuUsage.value?.total) + ' 在线', tone: dtuPercent.value === null ? '' : offlineDtus.value ? 'warning' : 'good', to: '/workbench/dtu-monitor' },
   { label: 'DTU 离线', value: count(offlineDtus.value), caption: '未归档 DTU', tone: offlineDtus.value ? 'warning' : '', to: { path: '/workbench/dtu-monitor', query: { onlineStatus: 'OFFLINE' } } },
   { label: '配线架端口使用率', value: percent(portPercent.value), caption: countPair(portUsage.value?.used, portUsage.value?.total) + ' 已用', to: { path: '/ports', query: { deviceType: 'ELECTRONIC_PATCH_PANEL' } } },
   { label: '异常配线架端口', value: count(portUsage.value?.abnormal), caption: '异常独立统计', tone: portUsage.value?.abnormal ? 'danger' : '', to: { path: '/ports', query: { deviceType: 'ELECTRONIC_PATCH_PANEL' } } },
@@ -140,7 +140,7 @@ function eventStatus(value?: string) {
 function eventTitle(event: ScreenEvent) {
   const name = ({
     CONNECT: '跳线连接', DISCONNECT: '跳线断开', MOVE: '跳线移动',
-    REGISTER: '设备注册', MAC_MOVED: 'MAC 迁移', MAC_DRIFT: 'MAC 漂移',
+    REGISTER: '设备注册', QUERY_STATUS: '查询状态', MAC_MOVED: 'MAC 迁移', MAC_DRIFT: 'MAC 漂移',
     MAC_FLAPPING: 'MAC 抖动', MAC_OVER_LIMIT: 'MAC 数量超限'
   } as Record<string, string>)[event.event_type || ''];
   return name || event.event_type || event.title || '状态变更';

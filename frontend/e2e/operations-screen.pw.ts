@@ -79,7 +79,9 @@ test.describe('screen with spatial data', () => {
     await page.goto('/screen');
     await expect(page.getByRole('region', { name: '全局核心指标' }).getByRole('link')).toHaveCount(6);
     await expect(page.getByRole('link', { name: /活跃告警/ }).locator('strong')).toHaveText('12');
-    await expect(page.getByRole('link', { name: /DTU 在线率/ }).locator('strong')).toHaveText('50%');
+    const onlineRate = page.getByRole('link', { name: /DTU 在线率/ }).locator('strong');
+    await expect(onlineRate).toHaveText('50%');
+    await expect(onlineRate).toHaveClass('tone-warning');
     await expect(page.getByRole('link', { name: /配线架端口使用率/ }).locator('strong')).toHaveText('4.2%');
     await expect(page.locator('.digital-twin-canvas')).toBeVisible();
     const alert = page.getByRole('button', { name: /演示严重端口告警/ });
@@ -145,11 +147,13 @@ test.describe('screen with spatial data', () => {
       Object.defineProperty(window, 'WebGL2RenderingContext', { configurable: true, value: undefined });
     });
     await page.goto('/screen');
+    const buildings = page.getByRole('region', { name: '楼栋运营状态' });
+    const floors = page.getByRole('navigation', { name: '楼层导航' });
     await expect(page.getByText('浏览器未启用 WebGL')).toBeVisible();
-    await page.getByRole('button', { name: /演示研发楼/ }).click();
-    await expect(page.getByRole('button', { name: /研发楼一层/ })).toBeVisible();
-    await page.getByRole('button', { name: /演示办公楼/ }).click();
-    await page.getByRole('button', { name: /办公楼三层/ }).click();
+    await buildings.getByRole('button', { name: /演示研发楼/ }).click();
+    await expect(floors.getByRole('button', { name: /研发楼一层/ })).toBeVisible();
+    await buildings.getByRole('button', { name: /演示办公楼/ }).click();
+    await floors.getByRole('button', { name: /办公楼三层/ }).click();
     await page.getByRole('button', { name: '演示机柜', exact: true }).click();
     await expect(page.locator('.selection-metrics').getByText('1 / 2')).toBeVisible();
     await page.getByRole('button', { name: '查看机柜' }).click();
@@ -174,9 +178,10 @@ test.describe('screen with spatial data', () => {
     const errors: string[] = [];
     page.on('pageerror', (error) => errors.push(error.message));
     await page.goto('/screen');
+    const buildings = page.getByRole('region', { name: '楼栋运营状态' });
     for (const name of ['演示研发楼', '演示办公楼', '演示研发楼', '演示办公楼']) {
       await expect(page.locator('.digital-twin-canvas')).toBeVisible();
-      await page.getByRole('button', { name: new RegExp(name) }).click();
+      await buildings.getByRole('button', { name: new RegExp(name) }).click();
       await expect(page.locator('.twin-header')).toContainText(name);
     }
     await expect(page.locator('.digital-twin-canvas')).toHaveCount(1);
