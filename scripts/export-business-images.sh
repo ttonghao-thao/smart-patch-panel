@@ -1,28 +1,31 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-ENV_FILE="${1:-.env}"
-OUTPUT="${2:-smart-patch-panel-business-images.tar.gz}"
-
-if [[ ! -f "$ENV_FILE" ]]; then
-  echo "Missing env file: $ENV_FILE" >&2
+output="${2:-smart-patch-panel-business-images.tar.gz}"
+if [[ "$output" != /* ]]; then
+  output="$PWD/$output"
+fi
+if [[ -d "$output" ]]; then
+  printf 'Image archive output is a directory: %s\n' "$output" >&2
   exit 1
 fi
 
-set -a
-# shellcheck disable=SC1090
-. "$ENV_FILE"
-set +a
+source "$(dirname -- "${BASH_SOURCE[0]}")/compose-env.sh"
+init_compose "${1:-}"
+image_list="$(read_compose_json '
+import json, sys
 
-BACKEND_IMAGE="${BACKEND_IMAGE:-smart-patch-panel-backend:latest}"
-FRONTEND_IMAGE="${FRONTEND_IMAGE:-smart-patch-panel-frontend:latest}"
+services = json.load(sys.stdin)["services"]
+for name in ("backend", "frontend", "cad-converter"):
+    print(services[name]["image"])
+')"
+images=()
+while IFS= read -r image; do
+  images+=("$image")
+done <<< "$image_list"
 
-echo "Exporting business images:"
-echo "  ${BACKEND_IMAGE}"
-echo "  ${FRONTEND_IMAGE}"
-echo "Output: ${OUTPUT}"
-
-docker save "${BACKEND_IMAGE}" "${FRONTEND_IMAGE}" | gzip -9 > "${OUTPUT}"
-
-echo
-ls -lh "${OUTPUT}"
+temporary="$(mktemp "${output}.tmp.XXXXXX")"
+trap 'rm -f -- "$temporary"' EXIT
+docker save "${images[@]}" | gzip -9 > "$temporary"
+mv -f -- "$temporary" "$output"
+ls -lh "$output"

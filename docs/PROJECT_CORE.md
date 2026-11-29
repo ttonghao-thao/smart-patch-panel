@@ -2,9 +2,9 @@
 
 ## 系统是什么
 
-smart-patch-panel 是面向楼宇布线运维的浏览器平台：管理空间、设备与端口台账，登记信息点及规划链路，接收DTU的RFID/环境观测，结合交换机SNMP核验规划并提供告警、工单、受控LED、OTA和SSH VCT操作。
+smart-patch-panel 管理楼宇空间、资产、端口及规划链路。它接收 DTU 的 RFID 与环境数据，结合交换机 SNMP 核验规划，并提供告警、工单、受控 LED、OTA 和 SSH VCT。
 
-它解决“资源在哪里、计划怎样连接、现场有什么证据、操作是否得到结果”的问题。资产管理限于设备和布线资源，不含采购、折旧等财务生命周期。
+资产管理范围为设备和布线资源。
 
 ## 主要业务对象
 
@@ -17,11 +17,11 @@ smart-patch-panel 是面向楼宇布线运维的浏览器平台：管理空间�
 
 ## 系统边界
 
-仓库实现Frontend、Backend、cad-converter、数据库迁移和部署配置。DTU/配线架固件、RS485硬件及交换机操作系统是外部系统，平台实现不证明它们已经现场验收。
+仓库维护 Frontend、Backend、cad-converter、数据库迁移和部署配置。DTU 与配线架固件、RS485 硬件和交换机系统由外部提供。
 
-RFID与SNMP联合核验不证明精确实际跳线对。独立巡检、园区GIS/光缆、通用DWG/GeoJSON、桌面客户端不属于当前实现范围。未实现能力、暂缓事项和验收缺口统一见[TASK_BOARD](TASK_BOARD.md)。
+RFID 和 SNMP 联合核验用于验证规划端点条件。独立巡检、园区 GIS/光缆、通用 DWG/GeoJSON 与桌面客户端属于范围外能力。暂缓事项与验收缺口见 [TASK_BOARD](TASK_BOARD.md)。
 
-设备侧原始协议文件为 `docs/线架系统功能需求与MQTT协议设计.md`；平台当前契约和已知分歧由[INTERFACES](INTERFACES.md)集中说明，文档中的硬件“已实现”不作为固件证据。
+设备侧原始协议文件为 `docs/线架系统功能需求与MQTT协议设计.md`。平台当前契约与已知分歧见 [INTERFACES](INTERFACES.md)，固件与设备结果按现场证据确认。
 
 ## 技术栈
 
@@ -31,6 +31,6 @@ RFID与SNMP联合核验不证明精确实际跳线对。独立巡检、园区GIS
 | Backend | Java17编译目标、Spring Boot3.3.5、MyBatis-Plus/JdbcTemplate、Spring Security/JWT、Paho、SNMP4J、SSHJ |
 | CAD | Python标准库解析器；容器Python3.12 |
 | 数据/文件 | PostgreSQL16、Redis7、本地文件目录 |
-| 交付 | Nginx与Docker Compose；Mosquitto2可选或外部Broker；原生Windows生产交付尚未完成 |
+| 交付 | 云端 Linux Compose，Nginx 为浏览器入口，Broker 可用 Mosquitto 2 或外部实例 |
 
-运行组织与数据流见[ARCHITECTURE](ARCHITECTURE.md)，接口/配置见[INTERFACES](INTERFACES.md)，有效决定见[DECISIONS](DECISIONS.md)。
+运行拓扑见 [ARCHITECTURE](ARCHITECTURE.md)，操作见[云端容器部署](DEPLOYMENT.md)，有效决定见 [DECISIONS](DECISIONS.md)。

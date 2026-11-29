@@ -4,16 +4,25 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.springframework.boot.availability.ApplicationAvailabilityBean;
+import org.springframework.boot.availability.AvailabilityChangeEvent;
+import org.springframework.boot.availability.ReadinessState;
+import org.springframework.http.HttpStatus;
 
 class HealthControllerTest {
 
     @Test
-    void healthReturnsBuildVersion() {
-        HealthController controller = new HealthController("build-626");
+    void healthReturnsBuildVersionAndReportsStartupReadiness() {
+        ApplicationAvailabilityBean availability = new ApplicationAvailabilityBean();
+        HealthController controller = new HealthController("build-626", availability);
 
-        Map<String, String> health = controller.health();
+        var starting = controller.health();
+        assertEquals(HttpStatus.SERVICE_UNAVAILABLE, starting.getStatusCode());
+        assertEquals(Map.of("status", "DOWN", "buildVersion", "build-626"), starting.getBody());
 
-        assertEquals("UP", health.get("status"));
-        assertEquals("build-626", health.get("buildVersion"));
+        availability.onApplicationEvent(new AvailabilityChangeEvent<>(this, ReadinessState.ACCEPTING_TRAFFIC));
+        var ready = controller.health();
+        assertEquals(HttpStatus.OK, ready.getStatusCode());
+        assertEquals(Map.of("status", "UP", "buildVersion", "build-626"), ready.getBody());
     }
 }

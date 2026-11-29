@@ -28,7 +28,7 @@
 | 长期架构、数据模型或协作决定 | `docs/decisions/ADR-NNN-主题.md`，并更新 `docs/DECISIONS.md` 摘要 |
 | 高风险或反复修改点 | `docs/regression/` 对应回归清单 |
 | MQTT Topic、字段、状态机或 DTU 行为 | `docs/线架系统功能需求与MQTT协议设计.md` 和发布副本 |
-| 环境变量或运行方式 | `.env.example` 和 `docs/INTERFACES.md` 的运行配置；README仅维护入口 |
+| 环境变量或运行方式 | 样例 `.env.example`、[运行配置契约](docs/INTERFACES.md#config)或[部署步骤](docs/DEPLOYMENT.md)，按影响范围更新 |
 | 数据库结构 | 在`backend/src/main/resources/db/final-schema`新增Flyway migration，禁止修改已发布migration；`db/migration`仅为历史参考 |
 
 `TASK_BOARD.md`只保留NOW、NEXT、BLOCKED和KNOWN ISSUES，不展开已完成编号、历史测试结果或完整功能。旧features已归档，当前规则以核心文档和源码为准；每次变化写入changes，完成历史不重复抄回任务板。
@@ -63,20 +63,7 @@ Pull Request 必须说明：
 
 ## 完成与交接
 
-至少执行与改动匹配的验证：
-
-```bash
-# Windows PowerShell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/check-repository-governance.ps1
-
-# 已安装 PowerShell Core 的 Mac/Linux/Windows
-pwsh -NoProfile -File scripts/check-repository-governance.ps1
-cd backend && mvn test
-cd frontend && npm ci && npm test && npm run build
-python3 -m unittest discover -s cad-converter -p 'test_*.py'
-```
-
-Windows PowerShell 若因执行策略拦截 `npm.ps1`，使用 `npm.cmd ci`、`npm.cmd test` 和 `npm.cmd run build`，不需要为此放宽整机脚本执行策略。
+自动化命令集中在 [GitHub CI](.github/workflows/ci.yml)。交付前核对与改动匹配的检查结果，部署后按[云端验收](docs/DEPLOYMENT.md#云端验收)核对运行链路和实际响应。
 
 准备切换人员或终端前：
 

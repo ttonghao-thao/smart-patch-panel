@@ -7,6 +7,9 @@ dist
 .gitignore
 .DS_Store
 .npm-cache
+.env
+.env.*
+e2e
 coverage
 *.tmp
 *.tar

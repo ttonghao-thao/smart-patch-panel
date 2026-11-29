@@ -2,17 +2,18 @@
 
 ## NOW
 
-- MQTT 7.10 控制接口测试的结果区已支持查看关联上行报文的实际 Topic 和完整 JSON。本地实现与验证见[2026-11-28 变更记录](changes/2026-11-28-mqtt-control-test-responses.md)。
+- 云端部署已统一入口，目标环境待更新和验收。[部署步骤](DEPLOYMENT.md)
+- 前端五页原型已实现，待云端容器部署后确认。[前端 UI 设计与验收](FRONTEND_UI.md)
 
 ## NEXT
 
-- 暂无。新增能力必须先有明确需求、设备清单或部署目标，再进入开发。
+- 原型确认后，推广到 CAD 图纸识别、设备型号编辑及其余业务页面。
 
 <a id="blocked"></a>
 ## BLOCKED
 
-- P01 Windows原生生产部署：用户明确暂缓；不开发服务安装、启停、升级和恢复脚本。历史设计仅在恢复该需求时从[归档](archive/designs/superpowers/specs/2026-09-08-windows-native-deployment-design.md)读取。
-- 实环境验收：真实浏览器角色/WebSocket/CAD/导入/报表、Linux整栈重启与备份恢复、Broker断线、多层Topic、DTU/配线架RFID/LED/OTA及交换机SNMP/SSH/VCT仍需对应环境和设备；自动化测试不能替代这些证据。
+- P01 Windows 原生生产部署暂缓。[历史设计](archive/designs/superpowers/specs/2026-09-08-windows-native-deployment-design.md)
+- 现场验收待环境与设备。覆盖浏览器权限和实时通道、CAD/导入/报表、整栈重启和备份恢复、Broker 断线和多层 Topic、DTU/配线架及交换机。[回归清单](regression/README.md)
 
 ## KNOWN ISSUES
 

@@ -2,34 +2,33 @@
 
 ## 阅读入口
 
-首次进入先读[PROJECT_CORE](docs/PROJECT_CORE.md)；每项任务读精简的[TASK_BOARD](docs/TASK_BOARD.md)，再按任务选1～2份的相关章节。同一任务已读且未变化的文档不重复读取。
+首次读 [PROJECT_CORE](docs/PROJECT_CORE.md)。每项任务读 [TASK_BOARD](docs/TASK_BOARD.md)，再按需读下表 1～2 份的相关章节、对应源码与测试。同一任务跳过未变化的已读材料，历史记录和归档按问题查阅。
 
 | 任务 | 优先文档 |
 |---|---|
-| 页面/跨模块/部署 | [ARCHITECTURE](docs/ARCHITECTURE.md)、[INTERFACES](docs/INTERFACES.md) |
-| Schema/资产/端口/链路 | [DOMAIN_MODEL](docs/DOMAIN_MODEL.md)、[INTERFACES](docs/INTERFACES.md) |
-| MQTT/设备/导入 | [INTERFACES](docs/INTERFACES.md)、[DOMAIN_MODEL](docs/DOMAIN_MODEL.md) |
-| 设计边界或冲突 | 在相关文档外按需读[DECISIONS](docs/DECISIONS.md) |
-
-随后读对应源码、测试及必要的专题回归；链接是定位入口，不要求递归展开。不要默认扫描changes、全部ADR或archive中的旧features、plans、superpowers、CURRENT_STATE及审计报告。仅当前说明不足时扩大范围。
+| 页面 | [FRONTEND_UI](docs/FRONTEND_UI.md)、[ARCHITECTURE](docs/ARCHITECTURE.md) |
+| 跨模块 | [ARCHITECTURE](docs/ARCHITECTURE.md)、[INTERFACES](docs/INTERFACES.md) |
+| 部署 | [DEPLOYMENT](docs/DEPLOYMENT.md)、[运行配置](docs/INTERFACES.md#config) |
+| Schema、资产、端口和链路 | [DOMAIN_MODEL](docs/DOMAIN_MODEL.md)、[INTERFACES](docs/INTERFACES.md) |
+| MQTT、设备和导入 | [INTERFACES](docs/INTERFACES.md)、[DOMAIN_MODEL](docs/DOMAIN_MODEL.md) |
+| 设计冲突、重复问题 | [DECISIONS](docs/DECISIONS.md)、[LESSONS_LEARNED](docs/LESSONS_LEARNED.md) |
 
 ## 工作约束
 
-- 中文沟通。先检查工作区、当前实现、调用链/数据流；复杂任务列出计划，完成后报告变化、验证与未解决项。保留用户未提交改动。
-- 事实优先：源码/Schema/迁移/接口/配置→测试→有效决定→历史。发现冲突记录证据，不自行猜测最终设计；既定业务边界以DOMAIN_MODEL和DECISIONS为入口。
-- 模块存在、任务创建、MQTT发布或测试通过不等于设备执行/部署验收。P01 Windows原生生产部署暂缓，已完成C项不重新排期。
-- 先复用已有服务/适配器；Java包com.smartpatch.panel，沿用现有缩进/命名（Java4空格，TS/Vue2空格）。保留接口原有命名风格，不把业务规则移到前端。
-- 禁止假设备/假成功、凭缺失观测猜端口或真实跳线、硬编码业务种子、无关重构、静默改协议语义、删除历史依据、提交秘密或本地数据。
+- 中文沟通。先核对工作区、实现和调用链，保留用户改动。复杂任务列里程碑，逐项验证并同步文档。
+- 证据顺序依次为源码/Schema/接口/配置、测试、有效决定、历史。发现冲突时记录证据，沿用已定业务边界和模块职责。
+- 复用已有逻辑与适配器，业务规则留在后端。沿用命名与缩进，Java 包为 `com.smartpatch.panel`（4 空格），TS/Vue 用 2 空格。
+- 禁止虚构设备或成功结果、补猜端口或实际跳线、硬编码业务种子、无关重构、静默改协议及提交密钥或本地数据。
 
 ## Schema与接口修改
 
-- Schema先读当前唯一基线`final-schema/V1__final_schema.sql`及后续新增版本；已发布基线只追加新版本，不混用历史`db/migration`。变更前/合并前检查版本唯一性并验证约束影响。
-- REST变更同步INTERFACES、前后端类型/校验和相关测试；MQTT变更还同步协议源及frontend/public/docs发布副本，明确完成主题、身份和设备兼容影响，不发明字段。
-- 新菜单/页面/写按钮验证可见性、后端权限和真实结果；多SQL事务、失败反馈和外部副作用边界必须核查。
+- Schema 读取 `final-schema/V1__final_schema.sql` 及后续版本。发布后只追加版本，`db/migration` 供追溯。变更前及合并前核对版本与约束。
+- REST 变更同步 INTERFACES、类型、校验及测试。MQTT 还需同步协议源和发布副本，核对完成主题、身份和设备兼容。
+- 新页面或写操作验证可见性、后端权限、失败反馈和实际结果。核对事务和外部副作用边界。
 
 ## 验证与交付
 
-- Backend相关：在backend执行mvn -q test；Frontend相关：在frontend执行npm test与npm run build（含vue-tsc）；Converter相关：仓库根执行python3 -m unittest discover -s cad-converter -p 'test_*.py'。
-- 只改文档时核对事实、链接/锚点、相关文档消费者与git diff --check；不为低影响文字变化新增镜像测试。需要时执行对应业务回归，不把未运行步骤写成通过。
-- 按变更更新唯一负责的核心文档、TASK_BOARD及docs/changes记录；有新决定才更新DECISIONS。未来能力只在TASK_BOARD的NEXT或BLOCKED登记，历史不堆入任务板。
-- 换Mac/Windows前交付并推送本任务改动，另一端--ff-only同步后再编码；未要求本次提交/推送时不擅自发布，绝不覆盖用户未提交内容。
+- [GitHub CI](.github/workflows/ci.yml) 覆盖后端、前端构建与测试、转换器及空库容器启动。交付运行验收在目标云端容器部署后进行。分别报告自动化、现场结果与待验项，设备任务的完成以真实响应为据。
+- 文档变更核对事实、链接、消费者和 `git diff --check`。业务变更按影响核查[回归清单](docs/regression/README.md)。
+- 更新唯一负责的核心文档、TASK_BOARD 与 `docs/changes`。有效新决定写入 DECISIONS，反复出现的问题写入 LESSONS_LEARNED。每完成 3～5 项较大任务回看默认入口及过期材料，保留历史依据。
+- P01 Windows 原生生产部署继续暂缓，已完成 C 项保留历史。切换 Mac/Windows 前提交推送，另一端 `--ff-only` 同步。发布须有本次授权。

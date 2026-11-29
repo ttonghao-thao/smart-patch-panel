@@ -1,0 +1,50 @@
+# 云端容器部署
+
+## 首次部署
+
+在云端 Linux 主机执行。需要 Git、Bash、Python 3 和 Docker Compose 2.20 或更新版本。
+
+```bash
+git clone --branch main https://github.com/ttonghao-thao/smart-patch-panel.git
+cd smart-patch-panel
+test -e .env || cp .env.example .env
+chmod 600 .env
+python3 -c 'import secrets; print(secrets.token_hex(32))'
+${EDITOR:-vi} .env
+./scripts/build-and-redeploy.sh
+```
+
+将随机值填入 `JWT_SECRET`，设置单独的 `POSTGRES_PASSWORD` 和至少 8 字符的 `APP_BOOTSTRAP_ADMIN_PASSWORD`。新库创建 `admin`，默认首次登录必须改密。将浏览器访问的完整 Origin（协议、域名及非默认端口）加入 `APP_CORS_ALLOWED_ORIGINS`。配置键见 [.env.example](../.env.example) 和[运行配置契约](INTERFACES.md#config)。
+
+从云端实际域名或宿主 `NGINX_HTTP_PORT`（默认 `8088`）访问。只在受控网络中暴露匿名的内置 Mosquitto。使用外部 Broker 时清空 `COMPOSE_PROFILES`，填写对应的 `APP_MQTT_BROKER_URI` 与凭据。Broker 已经随旧部署启动时，是否停止它取决于现有 DTU 接入与迁移安排。
+
+## 现有部署更新
+
+```bash
+git pull --ff-only origin main
+./scripts/build-and-redeploy.sh
+```
+
+沿用当前 Compose 项目、`.env` 和宿主持久化目录。脚本接受位置参数指定环境文件，例如 `./scripts/build-and-redeploy.sh /etc/smart-patch-panel/.env`。同名 shell 环境变量优先于文件中的值。
+
+- 沿用已部署的数据库口令和 JWT 密钥。历史 Compose 自带默认值的部署须先落实自己的配置。已初始化 PostgreSQL 的登录口令由数据库角色决定，改 `.env` 不会改库内口令。切换 JWT 密钥后需要重新登录。
+- PostgreSQL、Redis 和 Backend 的宿主端口默认仅绑定 `127.0.0.1`。确有远程客户端时，在 `.env` 设置相应的 `*_BIND_ADDRESS` 并配置访问范围。Nginx 继续作为浏览器入口。
+- 镜像构建成功后才启动更新。脚本等待 Compose 状态，从 Nginx 核对 `/api/health` 与 `/build-info.json` 的版本。失败时查看 `docker compose --env-file .env ps -a` 和对应服务日志，保留数据库、上传文件及日志目录。
+- 启动前需要预建宿主目录时，可执行 `./scripts/prepare-host-volumes.sh [环境文件]`。它只创建配置所需目录。已有挂载若无法访问，按该服务运行用户修正具体目录的归属和可写权限。
+
+## 云端验收
+
+脚本返回成功后，用实际域名替换示例地址。核对两个端点的 `buildVersion` 一致，且健康状态为 `UP`，再打开登录页面。
+
+```bash
+APP_URL=https://spp.example.com
+curl --fail --silent --show-error "$APP_URL/api/health"
+curl --fail --silent --show-error "$APP_URL/build-info.json"
+```
+
+随后按变更范围核对角色操作、WebSocket/SSE、CAD 文件读写及设备链路。Broker 登录、上报、设备动作与备份恢复按各自的现场步骤记录结果。[浏览器回归](FRONTEND_UI.md#浏览器验证) · [设备与业务回归](regression/README.md)
+
+## 源码包和离线镜像
+
+- 联网构建的服务器也可用 `./scripts/package-deployment.sh` 从干净 Git 提交生成源码 ZIP。解压到目标目录，单独准备 `.env` 后使用同一部署入口。部署版本取自包内 `.deployment-commit`。
+- 离线服务器使用 `./scripts/export-business-images.sh [环境文件] [输出]` 导出 Backend、Frontend 和 CAD converter。另备 Compose 所需的 PostgreSQL、Redis 和启用时的 Mosquitto 镜像。目标主机 `docker load -i <归档>` 后运行 `docker compose --env-file .env up --no-build --pull never --wait --wait-timeout 300`，再按云端验收步骤核对版本与入口。

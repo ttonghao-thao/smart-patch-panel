@@ -100,6 +100,43 @@ jobs:
       - name: Build frontend
         run: npm run build
 
+  compose:
+    name: Container deployment smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check deployment script syntax
+        shell: bash
+        run: |
+          for script in scripts/{compose-env,build-and-redeploy,prepare-host-volumes,export-business-images}.sh; do
+            bash -n "$script"
+          done
+          sh -n backend/docker-entrypoint.sh
+      - name: Deploy to an empty environment and verify login
+        shell: bash
+        env:
+          MQTT_BIND_ADDRESS: 127.0.0.1
+        run: |
+          umask 077
+          env_file="$RUNNER_TEMP/smart-patch-panel.env"
+          cp .env.example "$env_file"
+          for name in POSTGRES_PASSWORD JWT_SECRET; do
+            value="$(openssl rand -hex 32)"
+            echo "::add-mask::$value"
+            printf '%s=%s\n' "$name" "$value" >> "$env_file"
+          done
+          password="$(openssl rand -hex 32)"
+          echo "::add-mask::$password"
+          printf 'APP_BOOTSTRAP_ADMIN_PASSWORD=%s\n' "$password" >> "$env_file"
+          trap 'docker compose --env-file "$env_file" logs --tail=100 || true' ERR
+          COMPOSE_PROFILES= docker compose --env-file "$env_file" config --quiet
+          ./scripts/build-and-redeploy.sh "$env_file"
+          jq -n --arg password "$password" '{username:"admin",password:$password}' |
+            curl --fail --silent --show-error --max-time 15 --json @- \
+              http://127.0.0.1:8088/api/auth/login |
+            jq -e '.token | type == "string" and length > 0' > /dev/null
+
   cad-converter:
     name: CAD converter tests
     runs-on: ubuntu-latest

@@ -32,3 +32,7 @@
 | Windows原生生产部署设计 | 已归档且P01保持暂缓；恢复需求时再读取 |
 
 `docs/FEATURES.md`、`docs/PLANNED.md`和feature模板等重复入口已删除；历史内容仍可由归档和Git恢复。AGENTS不要求默认读取本目录。
+
+## 2026-11-29 Windows 旧工作区
+
+[旧说明](reference/WINDOWS_SETUP.previous.md)保留原始内容，包含当时的工具、机器路径和权限处理。现行 Windows 开发说明见 [WINDOWS_SETUP](../WINDOWS_SETUP.md)。

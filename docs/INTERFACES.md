@@ -9,6 +9,7 @@
 - JWT无状态；BCrypt存密码；用户详情默认15秒进程内缓存，用户写入后失效。SUPER_ADMIN继承ADMIN/OPERATOR权限；当前账号管理主要维护ADMIN。
 - 当前由一个运维团队统一管理，customer_id用于MQTT路由和设备归属筛选，不是登录用户的数据隔离边界；REST不承诺按客户行级隔离。
 - `/api/auth/login`、`/api/health`、`/api/mobile/**`、`/uploads/**`、`/ws/**`在HTTP过滤链放行，另放行OPTIONS及ASYNC/ERROR分派；WebSocket握手另由一次性票据认证，其他请求至少登录。逐操作角色仍以方法/类注解为准，不能把页面按钮权限当作后端保护。[SecurityConfig.java](../backend/src/main/java/com/smartpatch/panel/config/SecurityConfig.java)、[WebSocketTicketHandshakeInterceptor.java](../backend/src/main/java/com/smartpatch/panel/security/WebSocketTicketHandshakeInterceptor.java)。
+- `GET /api/health` 在 Spring Boot 完成启动任务后返回 HTTP 200、`status=UP` 和 `buildVersion`。就绪前或停止接收流量时返回 HTTP 503、`status=DOWN` 及同一版本字段。[HealthController.java](../backend/src/main/java/com/smartpatch/panel/controller/HealthController.java)
 - A表示SUPER_ADMIN/ADMIN，O表示A加OPERATOR；该缩写仅用于本文件。通用phase2/phase3读要求登录，phase2可写资源只允许A；phase3当前注册资源只读。资源键只能从其注册的phase路由访问。
 - MyBatis分页IPage与通用Map均有records/total/current/size；还有List、聚合Map、文件响应，无统一data包装。通用分页size限制1～200；专用接口各自定义筛选。[BaseCrudController.java](../backend/src/main/java/com/smartpatch/panel/common/BaseCrudController.java)、[GenericCrudService.java](../backend/src/main/java/com/smartpatch/panel/resource/GenericCrudService.java)。
 - 实体常用camelCase，JdbcTemplate Map和部分DTO使用snake_case；前端有显式转换。字段可缺失与JSON null不同，机柜视图的SQL外连接可空字段已在TS声明为`| null`并由消费点归一化。不要全局改名或按视图ID猜数据库主键。
@@ -219,19 +220,20 @@ Backend→converter：POST /convert/building-dxf，JSON {sourcePath,outputDir,re
 <a id="config"></a>
 ## 运行配置契约
 
-以下是版本化默认值，未读取实际部署.env；完整变量声明只引用[application.yml](../backend/src/main/resources/application.yml)、[docker-compose.yml](../docker-compose.yml)、[.env.example](../.env.example)，不复制凭据默认字面量。
+以下为仓库默认值。实际部署用独立环境文件，Compose 解析文件并以同名 shell 变量优先。[application.yml](../backend/src/main/resources/application.yml) · [docker-compose.yml](../docker-compose.yml) · [.env.example](../.env.example) · [云端容器部署](DEPLOYMENT.md)
 
 | 边界 | 当前默认/行为 |
 |---|---|
-| HTTP入口 | 本地Vite5173→Backend8080；Compose宿主8088→Nginx80，Backend8080亦映射；converter8090仅容器网络 |
-| 数据/缓存 | PostgreSQL16、Redis7；宿主端口在Compose映射，非全部内网隔离；Flyway只扫描final-schema，当前只有V1基线且不支持旧库升级 |
-| MQTT | APP_MQTT_*启动同步默认配置；最多一条活动连接；可选mqtt-broker profile或外部Broker；根默认为线架系统，重试与重载由Gateway承担 |
-| 身份/时效 | JWT_SECRET至少32字节；用户缓存默认15s；WebSocket一次性票据默认30s且存于当前Backend进程；首次改密默认启用；APP_CORS_ALLOWED_ORIGINS按来源配置 |
+| HTTP入口 | Vite 开发服务默认 5173。Compose 宿主 8088 → Nginx 80，Backend 8080 默认映射到 `127.0.0.1`，converter 8090 仅在容器网络可用 |
+| 数据与缓存 | PostgreSQL 16、Redis 7 的宿主端口默认映射到 `127.0.0.1`。Compose 要求 `POSTGRES_PASSWORD`。Flyway 扫描 `final-schema`，当前为单一 V1 空库基线 |
+| MQTT | `APP_MQTT_*` 同步默认配置，Gateway 管理单一活动连接、重试和重载。可选 `mqtt-broker` profile 或外部 Broker。内置 Mosquitto 默认允许匿名接入，宿主绑定由 `MQTT_BIND_ADDRESS` 控制 |
+| 身份与时效 | `JWT_SECRET` 至少 32 字节。新库默认用 `APP_BOOTSTRAP_ADMIN_PASSWORD` 创建 `admin` 并要求首次改密。用户缓存默认 15s，WebSocket 一次性票据默认 30s，均在当前进程。按实际来源设置 `APP_CORS_ALLOWED_ORIGINS` |
 | 观测 | SNMP周期默认关闭、120s间隔；核验RFID/SNMP与端口概览新鲜度分别默认5m；DTU心跳超时180s、指标历史7天 |
 | VCT | APP_NMS_VCT_CREDENTIAL_KEY默认空，max-output-chars默认50000；存在代码不等于凭据已配置 |
 | 文件/CAD | 普通上传20MiB；CAD256MiB；Spring文件256MB/请求260MB，Nginx260m；转换参数64KiB、结果32MiB、执行600s、HTTP槽2 |
-| Excel预览 | APP_IMPORT_PREVIEW_TTL默认30m、MAX_ENTRIES默认100、MAX_ROWS默认50000、CLEANUP_DELAY_MS默认60000；均为单Backend进程范围 |
+| Excel预览 | Compose 将 `APP_IMPORT_PREVIEW_*` 传给 Backend，默认 TTL 30m、MAX_ENTRIES 100、MAX_ROWS 50000、CLEANUP_DELAY_MS 60000，作用域为当前进程 |
 | CAD运行 | 本地CAD_CONVERTER_URL=embedded，脚本依赖python3；Compose为HTTP共享卷，转换器默认2GiB/2CPU |
-| 日志/时间 | 业务包默认DEBUG会记MQTT完整Payload；BACKEND_LOG_LEVEL可调整；Compose默认Asia/Shanghai，协议时间戳仍Unix毫秒 |
+| 日志与时间 | Compose 业务包默认 INFO，可用 `BACKEND_LOG_LEVEL` 调整。非 Compose 应用默认 DEBUG，会记录完整 MQTT Payload。Compose 时区默认 Asia/Shanghai，协议时间戳为 Unix 毫秒 |
+| 镜像版本 | `APP_BUILD_VERSION` 在构建时写进 Backend 和 Frontend 镜像。部署脚本经 Nginx 核对 `/api/health` 和 `/build-info.json` |
 
-这些约束不是整栈验收结果；已知配置/治理缺口和外部环境验证见[TASK_BOARD](TASK_BOARD.md)。
+目标环境验收状态见 [TASK_BOARD](TASK_BOARD.md)。

@@ -60,10 +60,12 @@ flowchart LR
 
 当前侧栏4组19个主入口：工作台2、资源台账6、运维闭环3、系统8；SPP运维、服务中心、帮助等使用页内导航。完整菜单由AdminLayout定义，不从旧README的功能列表推导。
 
+全局主题在 [theme.css](../frontend/src/styles/theme.css) 定义。侧栏和工作台按账号与页面记忆浏览器内的布局。机柜、端口与楼层页面复用 [WorkbenchLayout](../frontend/src/components/WorkbenchLayout.vue) 分配导航、画布及详情空间。实施阶段、组件约定与浏览器回归入口统一见[前端 UI 设计与实施](FRONTEND_UI.md)。
+
 端口概览以认证SSE接收失效通知再重读REST；机柜/告警WebSocket先通过认证REST取得30秒一次性票据，再在握手时消费票据并建立用户Principal。票据存于Backend进程内，因此当前单实例拓扑下有效；若Backend改为多实例，必须先改为共享或可验证票据。DTU/CAD/扫描/VCT仍使用轮询。具体契约见[INTERFACES认证](INTERFACES.md#auth)。Three.js运营场景是程序构造的资源视图，不是实测BIM。
 
 ## 部署拓扑
 
-Compose由Frontend/Nginx提供同站页面、API、上传和实时通道；Backend与转换器共享上传目录。开发时Vite代理到本地Backend，CAD可切换embedded子进程。端口、限额和变量由[INTERFACES运行配置](INTERFACES.md#config)维护。
+云端 Compose 由 Frontend/Nginx 提供同站页面、API、上传和实时通道。Backend 等待 PostgreSQL、Redis、CAD converter 和启用时的内置 Broker。Nginx 等待 Backend 完成应用初始化，并在 Compose 更新 Backend 时重新启动以解析新实例。开发时 Vite 代理到 Backend，CAD 可用 embedded 子进程。[部署步骤](DEPLOYMENT.md) · [运行配置](INTERFACES.md#config)
 
 [LocalStorageService.java](../backend/src/main/java/com/smartpatch/panel/service/impl/LocalStorageService.java)是唯一实际文件实现，Compose挂载Backend与转换器共享的上传目录。单一V1基线已折叠旧NMS关系引擎与推断实际链路表的退役结果，SNMP后只触发当前规划核验。真实部署、备份恢复和设备验收边界见[TASK_BOARD](TASK_BOARD.md#blocked)。
