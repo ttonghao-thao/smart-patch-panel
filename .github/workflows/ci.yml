@@ -168,8 +168,13 @@ jobs:
           git archive "$BASE_SHA" frontend | tar -x -C "$baseline_dir"
           docker build --build-arg "APP_BUILD_VERSION=${BASE_SHA:0:12}" -t smart-patch-screen-baseline "$baseline_dir/frontend"
           network="$(docker inspect smart-patch-backend --format '{{range $name, $config := .NetworkSettings.Networks}}{{$name}}{{end}}')"
-          docker run --rm -d --network "$network" -p 127.0.0.1:8089:80 smart-patch-screen-baseline
-          curl --fail --silent --show-error --retry 8 --retry-connrefused http://127.0.0.1:8089/build-info.json
+          docker run -d --name screen-baseline --network "$network" -p 127.0.0.1:8089:80 smart-patch-screen-baseline
+          if ! curl --fail --silent --show-error --retry 8 --retry-all-errors --retry-delay 1 --max-time 5 \
+            http://127.0.0.1:8089/build-info.json |
+            jq -e --arg version "${BASE_SHA:0:12}" '.buildVersion == $version' > /dev/null; then
+            docker logs screen-baseline
+            exit 1
+          fi
           docker compose --env-file "$RUNNER_TEMP/smart-patch-panel.env" exec -T postgres \
             psql -v ON_ERROR_STOP=1 -U smart_patch -d smart_patch_panel < frontend/e2e/fixtures/operations-screen.sql
           mkdir -p build/operations-screen-ci
