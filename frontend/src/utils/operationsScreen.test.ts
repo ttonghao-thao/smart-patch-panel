@@ -1,10 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { readFileSync } from 'node:fs';
 import digitalTwinSource from '../components/OperationsDigitalTwin.vue?raw';
 import screenPageSource from '../pages/OperationsScreenPage.vue?raw';
 import routerSource from '../router/index.ts?raw';
-
-const screenStyles = readFileSync(new URL('../styles/operations-screen.css', import.meta.url), 'utf8');
 
 describe('comprehensive operations screen contract', () => {
   it('keeps the screen route behind the login guard', () => {
@@ -68,8 +65,6 @@ describe('comprehensive operations screen contract', () => {
     expect(screenPageSource).toContain('class="screen-column left-column"');
     expect(screenPageSource).toContain('class="screen-panel digital-twin-center"');
     expect(screenPageSource).toContain('class="screen-column right-column"');
-    expect(screenStyles).toContain('minmax(0, 24fr) minmax(0, 52fr) minmax(0, 24fr)');
-    expect(screenStyles).toContain('@media (max-width: 1120px)');
-    expect(screenStyles).toContain('@media (max-width: 700px)');
+    expect(screenPageSource).toContain('<style scoped src="../styles/operations-screen.css">');
   });
 });

@@ -88,12 +88,22 @@ test.describe('screen with spatial data', () => {
     await expect(events.getByText('端口', { exact: true })).toBeVisible();
     await expect(events.getByText('MAC', { exact: true })).toBeVisible();
     await expect(events.getByText('设备指令', { exact: true })).toBeVisible();
+    const columns = () => page.locator('.screen-layout').evaluate((element) =>
+      getComputedStyle(element).gridTemplateColumns.split(' ').length
+    );
+    expect(await columns()).toBe(3);
     await expectScreenFits(page);
     await screenshot(page, info, 'after');
     await page.getByRole('button', { name: '全屏', exact: true }).click();
     await expect(page.getByRole('button', { name: '退出全屏' })).toBeVisible();
     await page.getByRole('button', { name: '退出全屏' }).click();
     await expect(page.getByRole('button', { name: '全屏', exact: true })).toBeVisible();
+    if (info.project.name === '1920x1080') {
+      await page.setViewportSize({ width: 1100, height: 768 });
+      await expect.poll(columns).toBe(2);
+      await page.setViewportSize({ width: 640, height: 768 });
+      await expect.poll(columns).toBe(1);
+    }
   });
 
   test('locates a verified alert and preserves the scene across refresh and recovery', async ({ page }, info) => {
