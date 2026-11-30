@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Delete, Edit, Filter, Plus, Refresh, Search, Setting } from '@element-plus/icons-vue';
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import http, { listResource } from '../api/http';
 import { useAuthStore } from '../stores/auth';
@@ -22,6 +22,7 @@ type DtuGroup = {
 const auth = useAuthStore();
 const canOperate = computed(() => ['SUPER_ADMIN', 'ADMIN'].includes(String(auth.user?.role || '').toUpperCase()));
 const loading = ref(false);
+const hasOverview = ref(false);
 const saving = ref(false);
 const dialogVisible = ref(false);
 const modelDialogVisible = ref(false);
@@ -36,6 +37,7 @@ const models = ref<any[]>([]);
 const brands = ref<any[]>([]);
 const racks = ref<any[]>([]);
 const dtuGroups = ref<DtuGroup[]>([]);
+const collapsedDtuKeys = ref(new Set<string>());
 const switches = ref<DeviceAsset[]>([]);
 const cableManagers = ref<DeviceAsset[]>([]);
 const orphanPanels = ref<DeviceAsset[]>([]);
@@ -73,6 +75,8 @@ const dtuTreeRows = computed(() => dtuGroups.value.map((group) => ({
   group,
   children: group.panels.map((panel) => ({ ...panel, treeKey: `panel-${panel.id}`, rowKind: 'PANEL', group }))
 })));
+const expandedDtuKeys = computed(() => dtuTreeRows.value.map((row) => row.treeKey)
+  .filter((key) => !collapsedDtuKeys.value.has(key)));
 const rackGroups = computed(() => {
   const byRack = new Map<string, { key: string; label: string; rackId?: number; assets: DeviceAsset[] }>();
   for (const asset of allAssets.value) {
@@ -91,32 +95,70 @@ const rackGroups = computed(() => {
   }));
 });
 
-async function loadData() {
-  loading.value = true;
-  try {
-    const [overview, modelData, brandData, rackData] = await Promise.all([
-      http.get('/devices/management-overview', { params: {
-        keyword: keyword.value || undefined, customerId: customerFilter.value || undefined, rackId: rackFilter.value,
-        profileStatus: profileFilter.value || undefined, online: onlineFilter.value || undefined
-      } }),
-      listResource<any>('/phase2/device-models', 1, 500),
-      listResource<any>('/system/device-brands', 1, 500),
-      http.get('/racks/overview')
-    ]);
-    dtuGroups.value = overview.data.dtuGroups || [];
-    switches.value = overview.data.switches || [];
-    cableManagers.value = overview.data.cableManagers || [];
-    orphanPanels.value = overview.data.orphanPanels || [];
-    allAssets.value = overview.data.assets || [];
-    summary.value = overview.data.summary || {};
-    models.value = modelData.records || [];
-    brands.value = brandData.records || [];
-    racks.value = rackData.data.records || [];
-  } catch (error) {
-    ElMessage.error(readApiErrorMessage(error, '设备管理数据加载失败'));
-  } finally {
-    loading.value = false;
+let refreshTimer: number | undefined;
+let refreshRequest: AbortController | undefined;
+let appliedFilters = overviewFilters();
+
+function overviewFilters() {
+  return {
+    keyword: keyword.value || undefined,
+    customerId: customerFilter.value || undefined,
+    rackId: rackFilter.value,
+    profileStatus: profileFilter.value || undefined,
+    online: onlineFilter.value || undefined
+  };
+}
+
+async function loadOverview(signal: AbortSignal) {
+  const overview = await http.get('/devices/management-overview', { params: appliedFilters, signal });
+  if (signal.aborted) return;
+  dtuGroups.value = overview.data.dtuGroups || [];
+  switches.value = overview.data.switches || [];
+  cableManagers.value = overview.data.cableManagers || [];
+  orphanPanels.value = overview.data.orphanPanels || [];
+  allAssets.value = overview.data.assets || [];
+  summary.value = overview.data.summary || {};
+  hasOverview.value = true;
+}
+
+async function loadReferenceData(signal: AbortSignal) {
+  const [modelData, brandData, rackData] = await Promise.all([
+    listResource<any>('/phase2/device-models', 1, 500),
+    listResource<any>('/system/device-brands', 1, 500),
+    http.get('/racks/overview', { signal })
+  ]);
+  if (signal.aborted) return;
+  models.value = modelData.records || [];
+  brands.value = brandData.records || [];
+  racks.value = rackData.data.records || [];
+}
+
+async function refresh(background: boolean) {
+  if (refreshTimer === undefined || (background && refreshRequest)) return;
+  if (!background) {
+    appliedFilters = overviewFilters();
+    loading.value = true;
   }
+  refreshRequest?.abort();
+  const request = new AbortController();
+  refreshRequest = request;
+  const tasks = [loadOverview(request.signal)];
+  if (!background) tasks.push(loadReferenceData(request.signal));
+  const results = await Promise.allSettled(tasks);
+  if (request.signal.aborted) return;
+  refreshRequest = undefined;
+  loading.value = false;
+  const failure = results.find((result) => result.status === 'rejected');
+  if (!background && failure?.status === 'rejected') {
+    ElMessage.error(readApiErrorMessage(failure.reason, '设备管理数据加载失败'));
+  }
+}
+
+function loadData() { return refresh(false); }
+
+function onDtuExpandChange(row: { treeKey: string }, expanded: boolean) {
+  if (expanded) collapsedDtuKeys.value.delete(row.treeKey);
+  else collapsedDtuKeys.value.add(row.treeKey);
 }
 
 function typeLabel(type?: string) {
@@ -214,11 +256,19 @@ function goRack(asset: DeviceAsset) {
   if (asset.rackId) window.location.href = `/racks?rackId=${asset.rackId}`;
 }
 
-onMounted(loadData);
+onMounted(() => {
+  refreshTimer = window.setInterval(() => void refresh(true), 10_000);
+  void loadData();
+});
+onUnmounted(() => {
+  window.clearInterval(refreshTimer);
+  refreshTimer = undefined;
+  refreshRequest?.abort();
+});
 </script>
 
 <template>
-  <section class="device-page" v-loading="loading">
+  <section class="device-page" v-loading="loading && !hasOverview">
     <div class="ui-metric-grid asset-metrics">
       <div class="ui-metric"><span>DTU</span><strong>{{ summary.dtus || 0 }}</strong></div>
       <div class="ui-metric"><span>配线架</span><strong>{{ summary.panels || 0 }}</strong></div>
@@ -235,7 +285,7 @@ onMounted(loadData);
           <el-radio-button value="RACK">机柜位置</el-radio-button>
         </el-radio-group>
         <div class="ui-action-row">
-          <el-button :icon="Refresh" @click="loadData">刷新</el-button>
+          <el-button :icon="Refresh" :loading="loading" @click="loadData">刷新</el-button>
           <el-button v-if="canOperate" type="primary" :icon="Plus" @click="openCreate">新增设备</el-button>
         </div>
       </div>
@@ -275,7 +325,8 @@ onMounted(loadData);
       <template v-if="viewMode === 'RELATION'">
         <el-tabs v-model="relationTab" class="asset-tabs">
           <el-tab-pane label="DTU 与配线架" name="DTU">
-            <el-table class="asset-table ui-table" :data="dtuTreeRows" row-key="treeKey" table-layout="fixed" default-expand-all :tree-props="{ children: 'children' }">
+            <el-table class="asset-table ui-table" :data="dtuTreeRows" row-key="treeKey" table-layout="fixed"
+              :expand-row-keys="expandedDtuKeys" :tree-props="{ children: 'children' }" @expand-change="onDtuExpandChange">
               <el-table-column label="设备 / 归属" min-width="178" show-overflow-tooltip>
                 <template #default="{ row }">
                   <el-button v-if="row.id" link type="primary" class="asset-link" @click="detailAssetId = row.id">{{ row.deviceId }}</el-button>

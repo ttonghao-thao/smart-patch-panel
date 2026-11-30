@@ -49,6 +49,10 @@ UI_E2E_PRODUCTION=1 UI_VISUAL=1 npm run test:ui
 
 `/dev/ui-gallery` 由 Vite 开发环境注册。生产构建验证应检查路由和 Gallery 页面模块均已从产物移除。
 
+## 设备管理运行状态
+
+设备管理页打开后，每 10 秒按已应用的筛选条件查询设备概览。上一轮请求仍在处理时跳过本次轮询。点击“刷新”立即发起新查询，设备概览返回后更新在线、离线及筛选结果。离开页面后停止轮询。DTU 与配线架状态以服务端记录为准。[设备刷新验证](changes/2026-11-30-device-runtime-refresh.md)
+
 ## 综合运营大屏
 
 `/screen` 使用独立深蓝灰主题和六项全局指标。三栏保留楼栋与容量、楼宇数字孪生、活跃告警与最新事件。已登记资产在空间未建档时仍可查看。楼层和机柜操作沿用现有工作台，告警定位以明确的资产关联为据。[专项设计](https://chatgpt.com/s/t_6b0c490a37cc8191b9bcbaf4f757e1ba) · [容器浏览器验收](regression/operations-screen-digital-twin.md)
