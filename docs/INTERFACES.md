@@ -53,6 +53,8 @@
 
 注册表中的每个resource键、表、可写字段和搜索列集中在[ResourceRegistry.java](../backend/src/main/java/com/smartpatch/panel/resource/ResourceRegistry.java)；调用端必须查该定义，不臆造资源名。SNMP观测ID、统一设备/端口ID和MQTT业务ID的区别见[领域身份](DOMAIN_MODEL.md#ports)。
 
+`GET /api/devices/management-overview` 对同一 DTU、同一资产主键、同一 `panel_id` 的有地址与无地址关系使用有地址行，台账、筛选及汇总采用同一口径。其他已关联资产的历史关系仍可在台账查看，原始关系可通过只读资源 `dtu-panels` 查询。
+
 ### 关键REST写入契约
 
 | 操作 | 请求与结果 |
@@ -124,12 +126,14 @@ GET /api/port-overview/events为认证text/event-stream；只发变化标识，�
 | EVENT | panel_id、port_id、event_id、event_type及jumper_uid/previous_jumper_uid；CONNECT新有旧空、DISCONNECT新空旧有、MOVE新旧均有且不同 |
 | ALARM | panel_id、port_id、alarm_type、severity、expected_jumper_uid、actual_jumper_uid；ILLEGAL_CONNECT实际UID与期望不同，ILLEGAL_DISCONNECT实际为空；WARNING/CRITICAL |
 | Panel STATUS | panel_id/position/address/online/last_poll_time/ports；ports含port_id、status、jumper_uid等快照字段 |
-| Jumper STATUS | panels数组，逐面板panel_id/position/ports；代表配线架端观测，不能构造精确跳线对 |
+| Jumper STATUS | panels数组，逐面板panel_id/position/ports；保留端口观测，按已确认的活动配线架关系更新运行状态与核验；未知配线架等待带地址的REGISTER或Panel STATUS建档 |
 | ENV | temperature/humidity/sensor_update_time可缺；无采样时间只记日志，不写读数；有效湿度0～100 |
 | RESPONSE | original_msg_id、command、success、result、error_code、error_message；成功为0+对象result+null错误，失败为非0+null结果+非空错误字符串；错误码白名单见Validator |
 | 配置items | heartbeat_interval 10～3600、poll_interval_ms 100～10000、modbus_timeout_ms 200～5000、mqtt_keepalive 10～300、event_debounce_ms 0～5000、alarm_enabled布尔；其他键拒绝 |
 
 逻辑端口1～24；address 1～247，position 1～128；jumper_uid为16位大写hex。该表提炼主字段，完整字段以[协议源](线架系统功能需求与MQTT协议设计.md)对应消息章节为准，不因实现读取了额外字段而将其升级为协议要求。字段存在、null和必填条件的校验实现见[MqttProtocolValidator.java](../backend/src/main/java/com/smartpatch/panel/mqtt/MqttProtocolValidator.java)，Topic路由见[MqttTopicRouter.java](../backend/src/main/java/com/smartpatch/panel/mqtt/MqttTopicRouter.java)。
+
+跳线状态是配线架端观测，不能构造精确跳线对。
 
 ### 控制命令与完成主题
 

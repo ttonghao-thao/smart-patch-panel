@@ -7,6 +7,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -198,6 +199,10 @@ class MqttMessageProcessorTest {
         if (panel.has("ports")) {
             ((ObjectNode) panel.get("ports").get(0)).putObject("vendor_port").put("value", 1);
         }
+        if (topic.contains("/jumper/")) {
+            when(jdbcTemplate.queryForList(contains("returning device_id, address"), eq(1), eq(7L), eq("PANEL_001")))
+                .thenReturn(List.of(Map.of("device_id", 12L, "address", 1)));
+        }
 
         Map<String, Object> result = processor.process(topic, root.toString());
 
@@ -206,6 +211,45 @@ class MqttMessageProcessorTest {
         verify(jdbcTemplate).update(contains("insert into nms_dtu_rs485_nodes"), any(Object[].class));
         verify(jdbcTemplate, never()).update(contains("panel_uid"), any(Object[].class));
         verify(jdbcTemplate, never()).queryForObject(contains("panel_uid"), eq(Long.class), any(Object[].class));
+    }
+
+    @Test
+    void jumperStatusRefreshesOnlyConfirmedPanelBindingsAndRetainsAllPortObservations() {
+        when(jdbcTemplate.queryForList(contains("returning device_id, address"), eq(3), eq(7L), eq("PANEL_001")))
+            .thenReturn(List.of(Map.of("device_id", 12L, "address", 1)));
+
+        processor.process("线架系统/CUST_001/jumper/DTU_001/status", """
+            {
+              "msg_id":"jmp_001",
+              "timestamp":1718092800000,
+              "dtu_id":"DTU_001",
+              "type":"STATUS",
+              "payload":{"panels":[
+                {"panel_id":"PANEL_001","position":3,"address":99,
+                 "ports":[{"port_id":1,"status":"CONNECTED","jumper_uid":"32E59506090104E0"}]},
+                {"panel_id":"PANEL_002","position":4,
+                 "ports":[{"port_id":2,"status":"DISCONNECTED","jumper_uid":null}]}
+              ]}
+            }
+            """);
+
+        ArgumentCaptor<String> bindingSql = ArgumentCaptor.forClass(String.class);
+        verify(jdbcTemplate).queryForList(bindingSql.capture(), eq(3), eq(7L), eq("PANEL_001"));
+        assertThat(bindingSql.getValue()).contains("update dtu_panels", "where active = true and id = (",
+            "where dtu_id = ? and panel_id = ? and active = true", "address is not null and device_id is not null");
+        verify(jdbcTemplate, never()).update(contains("insert into dtu_panels"), any(Object[].class));
+        verify(jdbcTemplate, never()).update(contains("identity_key <>"), any(Object[].class));
+        verify(jdbcTemplate).queryForObject(contains("insert into nms_patch_panels"), eq(Long.class),
+            eq(null), eq("PANEL_001"), eq("PANEL_001"), eq(7L), eq(12L), eq(1), eq(3), eq("ONLINE"), eq(null), eq(null));
+        verify(jdbcTemplate).queryForObject(contains("insert into nms_patch_panels"), eq(Long.class), any(Object[].class));
+        verify(jdbcTemplate).update(contains("insert into nms_dtu_rs485_nodes"), any(Object[].class));
+        verify(jdbcTemplate, times(2)).update(contains("insert into nms_patch_panel_event_facts"), any(Object[].class));
+        verify(jdbcTemplate, times(2)).update(contains("insert into dtu_port_states"), any(Object[].class));
+        verify(jdbcTemplate).update(contains("insert into nms_patch_panel_ports"), any(Object[].class));
+        verify(plannedLinkVerificationService).verifyForPanelPort(7L, "PANEL_001", 1, "JUMPER_STATUS");
+        verify(plannedLinkVerificationService, never()).verifyForPanelPort(7L, "PANEL_002", 2, "JUMPER_STATUS");
+        verify(applicationEventPublisher).publishEvent(PortOverviewChanged.panel("JUMPER_STATUS", 7L, "PANEL_001", List.of(1), 1718092800000L));
+        verify(statusCommandTracker).complete(7L, MqttStatusCommandTracker.JUMPER_STATUS, null, "jmp_001");
     }
 
     private static Stream<Arguments> panelMessagesWithExtraFields() {

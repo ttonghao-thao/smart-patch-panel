@@ -5,6 +5,7 @@
 - 云端部署已统一入口，目标环境待更新和验收。[部署步骤](DEPLOYMENT.md)
 - 前端五页原型已实现，待云端容器部署后确认。[前端 UI 设计与验收](FRONTEND_UI.md)
 - 综合运营大屏已按深色三栏方案改造，目标云端需部署新版本并验收真实告警与机柜定位。[大屏变更](changes/2026-11-30-operations-screen.md)
+- 跳线汇总重复生成配线架关系已定位并修复，待云端部署后核对台账、MQTT 回包和同地址重注册。[现场证据和修复](changes/2026-11-30-jumper-status-panel-identity.md)
 
 ## NEXT
 

@@ -871,6 +871,8 @@ add 43 00 CRC_L CRC_H
 
 > 旧文档此处只包含单个 `panel_id`，但主题为 `jumper/{dtu_id}/status`，语义应为 DTU 下全部面板汇总。新版改为 `panels` 数组。
 
+平台按 DTU 和 `panel_id` 定位已确认 RS485 地址的活动配线架，沿用该关系刷新状态。面板身份由带地址的 REGISTER 或配线架 STATUS 建立。尚无已确认关系的跳线状态留存原始报文及端口观测，等待带地址的上报建立资产关系。
+
 ### 7.9 环境传感器（上行）
 
 **主题：** `线架系统/{customer_id}/env/{dtu_id}/sensor`
