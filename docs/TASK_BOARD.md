@@ -17,6 +17,7 @@
 <a id="blocked"></a>
 ## BLOCKED
 
+- CAD Recognition Engine V2 验收未通过。当前为旧 ASCII DXF 解析器，替代引擎、全局持久化调度和完整空间识别缺失。质量验收还缺少人工标注及多格式真实图纸。[验收矩阵与现有链路实测](changes/2026-11-30-cad-engine-verification.md)
 - P01 Windows 原生生产部署暂缓。[历史设计](archive/designs/superpowers/specs/2026-09-08-windows-native-deployment-design.md)
 - 现场验收待环境与设备。覆盖浏览器权限和实时通道、CAD/导入/报表、整栈重启和备份恢复、Broker 断线和多层 Topic、DTU/配线架及交换机。[回归清单](regression/README.md)
 

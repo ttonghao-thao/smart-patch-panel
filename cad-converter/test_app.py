@@ -132,6 +132,22 @@ class CadConverterTest(unittest.TestCase):
         self.assertEqual(10, point['xPercent'])
         self.assertEqual(80, point['yPercent'])
 
+    def test_sheet_crops_attribute_points_by_symbol_origin(self):
+        attributes = '\n'.join((
+            '0', 'INSERT', '2', 'socket', '66', '1', '10', '25', '20', '20',
+            '0', 'ATTRIB', '1', 'D2', '10', '125', '20', '20', '0', 'SEQEND',
+            '0', 'INSERT', '2', 'socket', '66', '1', '10', '125', '20', '20',
+            '0', 'ATTRIB', '1', 'D3', '10', '25', '20', '20', '0', 'SEQEND',
+        ))
+        drawing = MINIMAL_DXF.replace('  0\nENDSEC\n  0\nEOF', attributes + '\n  0\nENDSEC\n  0\nEOF')
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / 'sheet.dxf'
+            source.write_text(drawing, encoding='utf-8')
+            result = analyze(source, root / 'out')
+        self.assertEqual(['D1', 'D2'], [point['localId'] for point in result['sheets'][0]['points']])
+        self.assertEqual(25, result['sheets'][0]['points'][1]['sourceX'])
+
     def test_reused_block_expands_attributes_without_mutating_the_definition(self):
         attached = Entity("ATTRIB", [(1, "D1"), (10, "18"), (20, "28")])
         children = [

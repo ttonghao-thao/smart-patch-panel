@@ -7,16 +7,38 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.smartpatch.panel.config.CadImportProperties;
 import com.smartpatch.panel.config.StorageProperties;
 import com.smartpatch.panel.nms.NmsOperationAuditService;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.server.ResponseStatusException;
 
 class CadImportReviewTest {
     private final JdbcTemplate jdbc = mock(JdbcTemplate.class);
     private final CadImportService service = new CadImportService(jdbc, new ObjectMapper(), mock(StorageService.class), new StorageProperties(), new CadImportProperties(), mock(NmsOperationAuditService.class));
+
+    @Test void dxfUploadRequiresGroupCodesRatherThanASectionSubstring() {
+        var fake = new MockMultipartFile("file", "fake.dxf", "application/octet-stream",
+            "notes containing SECTION but no DXF group codes".getBytes(StandardCharsets.UTF_8));
+        assertThrows(ResponseStatusException.class, () -> ReflectionTestUtils.invokeMethod(service, "validateDxf", fake));
+        var valid = new MockMultipartFile("file", "drawing.DXF", "application/octet-stream",
+            "\uFEFF999\r\ncomment\r\n  0\r\nSECTION\r\n  2\r\nHEADER\r\n".getBytes(StandardCharsets.UTF_8));
+        assertDoesNotThrow(() -> ReflectionTestUtils.invokeMethod(service, "validateDxf", valid));
+    }
+
+    @Test void pointCandidateKeepsTheConverterEvidenceAndReviewInstructions() {
+        var point = Map.<String, Object>of("localId", "D1", "serviceType", "DATA", "issueMessage", "属性块位置");
+        ReflectionTestUtils.invokeMethod(service, "savePointCandidates", 1L, 2L,
+            Map.of("id", 3L, "floorCode", "F1", "points", List.of(point)), Map.of("buildingCode", "B1"));
+
+        verify(jdbc).update(contains("insert into cad_info_point_candidates"),
+            eq(1L), eq(2L), isNull(), isNull(), eq("D1"), eq("B1-F1-DATA-D1"), eq("DATA"),
+            isNull(), isNull(), any(), eq("属性块位置；须确认符号位置及房间；相同编号请合并或分别编号"),
+            eq(3L), isNull(), isNull(), eq(3L));
+    }
 
     @Test void absentCoordinateIsNotInventedAtOrigin() {
         assertNull(ReflectionTestUtils.invokeMethod(service, "coordinate", (Object) null));

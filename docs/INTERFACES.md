@@ -233,6 +233,8 @@ Backend→converter：POST /convert/building-dxf，JSON {sourcePath,outputDir,re
 
 每次解析最多执行 600 秒。HTTP 转换器在终止超时的子进程后返回 504 和 `message`，并记录最近的解析阶段。Backend 连接超时为 10 秒，响应读取超时为 660 秒，为转换器终止进程和回包预留时间。HTTP 和 embedded 解析失败均按当前 `parseToken` 保存为 `FAILED`，错误原因通过 CAD 任务的 `errorMessage` 返回。
 
+ASCII DXF 上传在创建任务前检查文件头的 `0/SECTION` 和后续 `2/段名` 组码，兼容 UTF-8 BOM 和前导 `999` 注释。信息点候选的 `issueMessage` 保留转换器给出的来源说明及人工复核提示。新解析批次写入该说明，历史候选沿用已保存的数据。
+
 <a id="config"></a>
 ## 运行配置契约
 

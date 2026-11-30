@@ -41,6 +41,10 @@ public class CadImportService {
 
     private static final DateTimeFormatter JOB_TIME = DateTimeFormatter.ofPattern("yyyyMMddHHmmss");
     private static final Pattern INFO_POINT_CODE = Pattern.compile("^[A-Za-z0-9-]+$");
+    private static final Pattern ASCII_DXF_HEADER = Pattern.compile(
+        "\\uFEFF?(?:[ \\t]*999[ \\t]*\\R[^\\r\\n]*\\R)*+[ \\t]*0[ \\t]*\\R[ \\t]*SECTION[ \\t]*\\R[ \\t]*2[ \\t]*\\R[ \\t]*\\w+",
+        Pattern.CASE_INSENSITIVE
+    );
     private static final Set<String> JOB_REVIEWABLE = Set.of("NEEDS_REVIEW", "READY_TO_PUBLISH");
     private static final Set<String> ACTIONS = Set.of("CREATE", "MATCH", "SKIP");
     private static final Set<String> SERVICE_TYPES = Set.of(
@@ -658,8 +662,11 @@ public class CadImportService {
             String localId = safe(point.get("localId"));
             String type = SERVICE_TYPES.contains(safe(point.get("serviceType"))) ? safe(point.get("serviceType")) : "OTHER";
             String proposed = normalizeCode(buildingCode + "-" + floorCode + "-" + typeCode(type) + "-" + localId);
-            Long roomCandidateId = null;
             String issue = "须确认符号位置及房间；相同编号请合并或分别编号";
+            String converterIssue = safe(point.get("issueMessage"));
+            if (StringUtils.hasText(converterIssue)) {
+                issue = abbreviate(converterIssue, 1000 - issue.length() - 1) + "；" + issue;
+            }
             jdbcTemplate.update(
                 """
                     insert into cad_info_point_candidates(
@@ -668,7 +675,7 @@ public class CadImportService {
                         confidence, issue_message, source_sheet_id, source_x, source_y, coordinate_sheet_id
                     ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
-                jobId, floorCandidateId, roomCandidateId, point.get("handle"), localId, proposed, type,
+                jobId, floorCandidateId, null, point.get("handle"), localId, proposed, type,
                 point.get("xPercent"), point.get("yPercent"), decimal(point.get("confidence")), issue,
                 sheet.get("id"), point.get("sourceX"), point.get("sourceY"), sheet.get("id")
             );
@@ -1109,17 +1116,15 @@ public class CadImportService {
         if (!properties.getAllowedExtensions().stream().map(value -> value.toLowerCase(Locale.ROOT)).toList().contains(normalized)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "当前仅支持 DXF 文件");
         }
-        byte[] head = new byte[256];
-        int read;
+        String signature;
         try (InputStream input = file.getInputStream()) {
-            read = input.read(head);
-        }
-        String signature = new String(head, 0, Math.max(read, 0), java.nio.charset.StandardCharsets.ISO_8859_1);
-        if (!signature.contains("SECTION") && !signature.startsWith("AutoCAD Binary DXF")) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "文件内容不是有效的 DXF");
+            signature = new String(input.readNBytes(4096), java.nio.charset.StandardCharsets.UTF_8);
         }
         if (signature.startsWith("AutoCAD Binary DXF")) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "暂不支持二进制 DXF，请另存为 ASCII DXF");
+        }
+        if (!ASCII_DXF_HEADER.matcher(signature).lookingAt()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "文件内容不是有效的 DXF");
         }
     }
 

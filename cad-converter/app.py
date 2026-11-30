@@ -612,6 +612,7 @@ def analyze(source: Path, output_dir: Path, regions: list[dict[str, Any]] | None
     frames_by_title_point = choose_frames(titles, frames) if not regions else {}
     LOGGER.info("render_sheets")
     item_points = [point_of(item) for item in expanded]
+    point_sources = [(item, item.get("symbolPoint", item["point"])) for item in texts]
     sheets: list[dict[str, Any]] = []
     output_dir.mkdir(parents=True, exist_ok=True)
     seen_sheet_keys: set[str] = set()
@@ -640,7 +641,10 @@ def analyze(source: Path, output_dir: Path, regions: list[dict[str, Any]] | None
         preview_name = f"{sheet_key.lower()}-{len(sheets) + 1}.svg"
         render_svg(sheet_items, frame, output_dir / preview_name)
         primary = professional_type == "WEAK_CURRENT"
-        points_value = [candidate for item in sheet_texts if (candidate := point_candidate(item, frame, compiled_rules))]
+        points_value = [
+            candidate for item, position in point_sources
+            if contains(frame, position, margin=1e-6) and (candidate := point_candidate(item, frame, compiled_rules))
+        ]
         rooms_value = room_candidates(sheet_texts, frame)
         sheets.append({
             "key": sheet_key,
