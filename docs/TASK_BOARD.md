@@ -8,6 +8,7 @@
 - 跳线汇总重复生成配线架关系已定位并修复，待云端部署后核对台账、MQTT 回包和同地址重注册。[现场证据和修复](changes/2026-11-30-jumper-status-panel-identity.md)
 - CAD 属性块展开、图框选择和超时回包已修复，待目标云端更新 Backend 与转换器后重试原 DXF。[本地验证和现场验收](changes/2026-11-30-cad-conversion-timeout.md)
 - 设备管理页已支持运行状态自动与手动刷新，待目标云端核对真实 DTU 和配线架状态变化。[刷新验证](changes/2026-11-30-device-runtime-refresh.md)
+- 设备管理已修复已有活动 DTU 关联的配线架首次上架失败，待目标云端更新 Backend 后复验。[上架修复与验证](changes/2026-11-30-device-panel-placement.md)
 
 ## NEXT
 

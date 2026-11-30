@@ -90,7 +90,8 @@ public class DeviceController extends BaseCrudController<Device> {
             if ("ELECTRONIC_PATCH_PANEL".equals(existing.getDeviceType())
                 && existing.getRackId() == null
                 && entity.getRackId() != null
-                && entity.getDtuControllerId() == null) {
+                && entity.getDtuControllerId() == null
+                && !hasActivePatchPanelController(existing)) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "配线架上架时必须选择控制 DTU");
             }
         } else {
@@ -279,6 +280,28 @@ public class DeviceController extends BaseCrudController<Device> {
             deviceId
         );
         jdbcTemplate.update("delete from ports where device_id = ?", deviceId);
+    }
+
+    private boolean hasActivePatchPanelController(Device panel) {
+        return Boolean.TRUE.equals(jdbcTemplate.queryForObject(
+            """
+                select exists (
+                    select 1
+                    from dtu_panels panel
+                    join dtu_controllers controller on controller.id = panel.dtu_id
+                    join devices dtu_device on dtu_device.id = controller.device_id
+                    where panel.device_id = ?
+                      and panel.active = true
+                      and controller.archived = false
+                      and controller.customer_id = coalesce(?, controller.customer_id)
+                      and dtu_device.device_type = 'DTU'
+                      and dtu_device.source_type = 'MQTT'
+                )
+                """,
+            Boolean.class,
+            panel.getId(),
+            panel.getCustomerId()
+        ));
     }
 
     private void syncOperationalTables(Device device) {

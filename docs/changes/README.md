@@ -4,6 +4,7 @@
 
 ## 索引
 
+- [设备管理配线架上架修复](2026-11-30-device-panel-placement.md)
 - [设备管理运行状态刷新](2026-11-30-device-runtime-refresh.md)
 - [CAD 图纸解析超时](2026-11-30-cad-conversion-timeout.md)
 - [综合运营大屏专项优化](2026-11-30-operations-screen.md)

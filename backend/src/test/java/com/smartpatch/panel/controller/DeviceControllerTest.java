@@ -1,12 +1,15 @@
 package com.smartpatch.panel.controller;
 
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
-import static org.mockito.ArgumentMatchers.isNull;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.smartpatch.panel.mapper.DeviceMapper;
 import com.smartpatch.panel.model.entity.Device;
@@ -126,29 +129,69 @@ class DeviceControllerTest {
     }
 
     @Test
-    void requiresControllerWhenMountingAnUnplacedPatchPanel() {
+    void mountsAnUnplacedPatchPanelUsingItsActiveController() {
+        DeviceMapper mapper = mock(DeviceMapper.class);
+        DevicePlacementService placement = mock(DevicePlacementService.class);
+        DevicePortProvisioningService ports = mock(DevicePortProvisioningService.class);
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        DeviceController controller = new DeviceController(
+            mapper, placement, ports, mock(DeviceManagementService.class), mock(SwitchSnmpBindingService.class), jdbc
+        );
+        Device existing = new Device();
+        existing.setId(10L);
+        existing.setDeviceType("ELECTRONIC_PATCH_PANEL");
+        existing.setDeviceId("PANEL_test_3");
+        existing.setSourceType("MQTT");
+        existing.setCustomerId("test-customer");
+        existing.setModelId(2L);
+        Device entity = new Device();
+        entity.setModelId(2L);
+        entity.setRackId(3L);
+        entity.setStartU(16);
+        when(mapper.selectById(10L)).thenReturn(existing, entity);
+        when(mapper.updateById(entity)).thenReturn(1);
+        when(jdbc.queryForObject(contains("from dtu_panels"), eq(Boolean.class), eq(10L), eq("test-customer")))
+            .thenReturn(true);
+
+        assertThat(controller.update(10L, entity)).isSameAs(entity);
+
+        verify(placement).validate(entity, 10L);
+        verify(ports).provisionMissingPorts(entity);
+        verify(jdbc).queryForObject(contains("from dtu_panels"), eq(Boolean.class), eq(10L), eq("test-customer"));
+        verify(jdbc).update(contains("update nms_patch_panels"), eq(2L), eq(2L), eq(3L), eq(16), eq(10L));
+        verifyNoMoreInteractions(jdbc);
+    }
+
+    @Test
+    void requiresControllerWhenMountingAnUnplacedPatchPanelWithoutAnActiveRelation() {
         DeviceMapper deviceMapper = mock(DeviceMapper.class);
+        DevicePlacementService placement = mock(DevicePlacementService.class);
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
         Device existing = new Device();
         existing.setId(10L);
         existing.setSourceType("MQTT");
         existing.setDeviceType("ELECTRONIC_PATCH_PANEL");
+        existing.setCustomerId("test-customer");
         existing.setModelId(2L);
         when(deviceMapper.selectById(10L)).thenReturn(existing);
+        when(jdbc.queryForObject(contains("from dtu_panels"), eq(Boolean.class), eq(10L), eq("test-customer")))
+            .thenReturn(false);
         Device entity = new Device();
         entity.setModelId(2L);
         entity.setRackId(3L);
         entity.setStartU(31);
         DeviceController controller = new DeviceController(
             deviceMapper,
-            mock(DevicePlacementService.class),
+            placement,
             mock(DevicePortProvisioningService.class),
             mock(DeviceManagementService.class),
             mock(SwitchSnmpBindingService.class),
-            mock(JdbcTemplate.class)
+            jdbc
         );
 
         assertThatThrownBy(() -> controller.update(10L, entity))
             .isInstanceOf(ResponseStatusException.class)
             .hasMessageContaining("必须选择控制 DTU");
+        verifyNoInteractions(placement);
     }
 }
