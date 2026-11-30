@@ -1,8 +1,17 @@
+import json
+import subprocess
 import tempfile
+import threading
 import unittest
+from http.client import HTTPConnection
+from http.server import ThreadingHTTPServer
 from pathlib import Path
+from unittest.mock import Mock, patch
 
-from app import analyze, chinese_number, clean_text, floor_info, TITLE_RE, primitive, Transform, Entity, expand, point_candidate, choose_frame, frame_candidates, compile_recognition_rules
+from app import (
+    TITLE_RE, Entity, Handler, Transform, analyze, chinese_number, choose_frames, clean_text,
+    compile_recognition_rules, expand, floor_info, frame_candidates, point_candidate, primitive,
+)
 
 
 MINIMAL_DXF = """  0
@@ -90,8 +99,12 @@ EOF
 
 class CadConverterTest(unittest.TestCase):
     def test_sheet_frame_wins_over_title_cell_and_whole_building(self):
-        titles = [{'point': (10,10)}, {'point': (210,10)}]
-        self.assertEqual((0,0,100,100), choose_frame(titles[0], [(0,0,500,500), (0,0,100,100), (5,5,15,15)], titles))
+        titles = [{"point": (10, 10)}, {"point": (10, 10)}, {"point": (210, 10)}, {"point": (600, 10)}]
+        outer, sheet, cell = (0, 0, 500, 500), (0, 0, 100, 100), (5, 5, 15, 15)
+        chosen = choose_frames(titles, [outer, sheet, cell])
+        self.assertEqual(sheet, chosen[(10, 10)])
+        self.assertEqual(outer, chosen[(210, 10)])
+        self.assertEqual(outer, chosen[(600, 10)])
 
     def test_four_lines_form_a_frame(self):
         points = [(0,0),(100,0),(100,60),(0,60)]
@@ -118,6 +131,25 @@ class CadConverterTest(unittest.TestCase):
         point = point_candidate(data[0], (0, 0, 100, 100))
         self.assertEqual(10, point['xPercent'])
         self.assertEqual(80, point['yPercent'])
+
+    def test_reused_block_expands_attributes_without_mutating_the_definition(self):
+        attached = Entity("ATTRIB", [(1, "D1"), (10, "18"), (20, "28")])
+        children = [
+            Entity("INSERT", [(2, "socket"), (66, "1"), (10, "10"), (20, "20")]),
+            attached,
+            Entity("ATTRIB", [(1, "D2")]),
+            Entity("SEQEND", []),
+            Entity("ATTRIB", [(1, "D3")]),
+        ]
+        original_pairs = attached.pairs.copy()
+        source = [Entity("INSERT", [(2, "module"), (10, x)]) for x in ("0", "100")]
+        expanded = expand(source, {"module": ((0, 0), children)})
+
+        self.assertEqual(original_pairs, attached.pairs)
+        self.assertEqual(
+            [(10, 20), (10, 20), None, (110, 20), (110, 20), None],
+            [item.get("symbolPoint") for item in expanded],
+        )
 
     def test_building_rule_recognizes_custom_numbered_symbol(self):
         rules = compile_recognition_rules([{"sourcePattern": "WL-#", "serviceType": "DATA"}])
@@ -185,6 +217,49 @@ class CadConverterTest(unittest.TestCase):
             self.assertEqual("会议室", result["sheets"][0]["rooms"][0]["name"])
             self.assertEqual("DATA", result["sheets"][0]["points"][0]["serviceType"])
             self.assertTrue((Path(directory) / result["sheets"][0]["previewFileName"]).is_file())
+
+
+class CadConverterHttpTest(unittest.TestCase):
+    def test_parser_timeout_returns_504_and_logs_last_stage(self):
+        def expire(command, *, stdout, stderr, timeout):
+            stderr.write(b"stage=read_entities\nstage=expand_blocks\n")
+            raise subprocess.TimeoutExpired(command, timeout)
+
+        with tempfile.TemporaryDirectory() as directory, ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+            source = Path(directory).resolve() / "drawing.dxf"
+            source.write_text(MINIMAL_DXF, encoding="utf-8")
+            body = json.dumps({"sourcePath": str(source), "outputDir": str(source.parent / "result")})
+            thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
+            thread.start()
+            connection = HTTPConnection(*server.server_address, timeout=5)
+            try:
+                with patch.dict("os.environ", {"CAD_UPLOAD_ROOT": directory}), \
+                     patch("app.subprocess.run", side_effect=expire), patch.object(Handler, "log_message") as log:
+                    connection.request("POST", "/convert/building-dxf", body, {"Content-Type": "application/json"})
+                    response = connection.getresponse()
+                    self.assertEqual(504, response.status)
+                    self.assertEqual(
+                        {"message": "CAD 解析超过 10 分钟，任务已终止。请按楼层或专业拆分 DXF 后重试。"},
+                        json.load(response),
+                    )
+                    log.assert_any_call("DXF parse timed out after %ds (%s/%s, %s)",
+                                        600, source.parent.name, source.name, "stage=expand_blocks")
+            finally:
+                connection.close()
+                server.shutdown()
+                thread.join()
+
+    def test_client_disconnect_is_logged_without_raising(self):
+        handler = Handler.__new__(Handler)
+        handler.request_version = "HTTP/1.1"
+        handler.requestline = "POST /convert/building-dxf HTTP/1.1"
+        handler.wfile = Mock()
+        handler.wfile.write.side_effect = [None, BrokenPipeError()]
+        handler.log_message = Mock()
+
+        handler.respond(504, {"message": "timed out"})
+
+        handler.log_message.assert_called_with("client disconnected while writing HTTP %d response", 504)
 
 
 if __name__ == "__main__":

@@ -4,6 +4,8 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.smartpatch.panel.config.CadImportProperties;
 import java.io.IOException;
+import java.net.SocketTimeoutException;
+import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
@@ -14,6 +16,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.scheduling.annotation.Async;
@@ -81,7 +84,7 @@ public class CadImportWorker {
         try {
             var result = reader.submit(() -> readLimited(process.getInputStream(), 32 * 1024 * 1024));
             if (!process.waitFor(10, TimeUnit.MINUTES)) {
-                throw new IllegalStateException("CAD 解析超过 10 分钟，任务已终止");
+                throw new IllegalStateException("CAD 解析超过 10 分钟，任务已终止。请按楼层或专业拆分 DXF 后重试。");
             }
             LimitedOutput captured;
             try { captured = result.get(5, TimeUnit.SECONDS); }
@@ -134,9 +137,15 @@ public class CadImportWorker {
     private String rootMessage(Throwable throwable) {
         Throwable current = throwable;
         while (current != null) {
+            if (current instanceof SocketTimeoutException || current instanceof HttpTimeoutException) {
+                return "连接 CAD 转换服务或等待响应超时，请稍后重试";
+            }
             if (current instanceof HttpStatusCodeException statusError) {
                 String converterMessage = converterMessage(statusError.getResponseBodyAsString());
                 if (converterMessage != null) {
+                    if (statusError.getStatusCode().isSameCodeAs(HttpStatus.GATEWAY_TIMEOUT)) {
+                        return converterMessage;
+                    }
                     return "CAD 转换服务拒绝请求：" + converterMessage;
                 }
             }

@@ -6,6 +6,7 @@
 - 前端五页原型已实现，待云端容器部署后确认。[前端 UI 设计与验收](FRONTEND_UI.md)
 - 综合运营大屏已按深色三栏方案改造，目标云端需部署新版本并验收真实告警与机柜定位。[大屏变更](changes/2026-11-30-operations-screen.md)
 - 跳线汇总重复生成配线架关系已定位并修复，待云端部署后核对台账、MQTT 回包和同地址重注册。[现场证据和修复](changes/2026-11-30-jumper-status-panel-identity.md)
+- CAD 属性块展开、图框选择和超时回包已修复，待目标云端更新 Backend 与转换器后重试原 DXF。[本地验证和现场验收](changes/2026-11-30-cad-conversion-timeout.md)
 
 ## NEXT
 

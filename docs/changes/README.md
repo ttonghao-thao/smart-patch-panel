@@ -4,6 +4,7 @@
 
 ## 索引
 
+- [CAD 图纸解析超时](2026-11-30-cad-conversion-timeout.md)
 - [综合运营大屏专项优化](2026-11-30-operations-screen.md)
 - [云端容器部署与项目整理](2026-11-29-cloud-deployment-and-governance.md)
 - [前端 UI 五页原型](2026-11-29-frontend-ui-prototype.md)

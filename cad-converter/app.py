@@ -10,14 +10,15 @@ from __future__ import annotations
 import argparse
 import html
 import json
+import logging
 import math
-import re
-import sys
-import traceback
-import subprocess
-import threading
 import os
+import re
+import subprocess
+import sys
 import tempfile
+import threading
+import traceback
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -25,6 +26,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 
+LOGGER = logging.getLogger(__name__)
 TITLE_RE = re.compile(
     r"(?P<floor>(?:地下|负)?[一二三四五六七八九十百0-9]+(?:[~～至\-][一二三四五六七八九十百0-9]+)?(?:层|F)|B\d+(?:层|F)?|屋面|屋顶|标准层).*?(?:平面图|布置图|图)$",
     re.IGNORECASE,
@@ -118,14 +120,15 @@ def entities(section_pairs: list[tuple[int, str]]) -> list[Entity]:
     result: list[Entity] = []
     current_kind: str | None = None
     current: list[tuple[int, str]] = []
-    for code, value in section_pairs:
+    for pair in section_pairs:
+        code, value = pair
         if code == 0:
             if current_kind is not None:
                 result.append(Entity(current_kind, current))
             current_kind = value.strip().upper()
             current = []
         elif current_kind is not None:
-            current.append((code, value))
+            current.append(pair)
     if current_kind is not None:
         result.append(Entity(current_kind, current))
     return result
@@ -136,17 +139,19 @@ def split_sections(all_pairs: list[tuple[int, str]]) -> dict[str, list[tuple[int
     current: str | None = None
     index = 0
     while index < len(all_pairs):
-        code, value = all_pairs[index]
+        pair = all_pairs[index]
+        code, value = pair
         if code == 0 and value.strip().upper() == "SECTION" and index + 1 < len(all_pairs):
             next_code, name = all_pairs[index + 1]
             if next_code == 2:
-                current = name.strip().upper()
+                name = name.strip().upper()
+                current = name if name in ("HEADER", "BLOCKS", "ENTITIES") else None
                 index += 2
                 continue
         if code == 0 and value.strip().upper() == "ENDSEC":
             current = None
         elif current:
-            sections[current].append((code, value))
+            sections[current].append(pair)
         index += 1
     return sections
 
@@ -249,7 +254,7 @@ def expand(
     if depth > 20:
         raise ValueError("块递归超过 20 层，请检查循环参照")
     result: list[dict[str, Any]] = []
-    source = list(source)
+    attribute_origin: tuple[float, float] | None = None
     for index, entity in enumerate(source):
         budget[0] += 1
         if budget[0] > 2_000_000:
@@ -263,22 +268,20 @@ def expand(
                 result.extend(expand(children, blocks, child_transform, depth + 1, path + (entity.handle or f"@{index}") + "/", budget))
             # ATTRIB coordinates are in the enclosing coordinate system. Only an
             # explicit INSERT/ATTRIB sequence establishes symbol-label identity.
-            if entity.first(66) == "1":
-                for attribute in source[index + 1:]:
-                    if attribute.kind != "ATTRIB":
-                        break
-                    attribute.pairs.append((-100, str(index)))
+            attribute_origin = (
+                transform.point(entity.number(10), entity.number(20)) if entity.first(66) == "1" else None
+            )
             continue
+        if entity.kind != "ATTRIB":
+            attribute_origin = None
         item = primitive(entity, transform)
-        if item:
-            if entity.kind == "ATTDEF":
-                continue
-            if entity.kind == "ATTRIB" and entity.first(-100):
-                insertion = source[int(entity.first(-100))]
-                item["symbolPoint"] = transform.point(insertion.number(10), insertion.number(20))
-                item["evidence"] = "INSERT_ATTRIB"
-            item["handle"] = path + (entity.handle or f"@{index}")
-            result.append(item)
+        if not item or entity.kind == "ATTDEF":
+            continue
+        if attribute_origin is not None:
+            item["symbolPoint"] = attribute_origin
+            item["evidence"] = "INSERT_ATTRIB"
+        item["handle"] = path + (entity.handle or f"@{index}")
+        result.append(item)
     return result
 
 
@@ -389,17 +392,26 @@ def profession(title: str) -> str:
     return "UNKNOWN"
 
 
-def choose_frame(title: dict[str, Any], frames: list[tuple[float, float, float, float]], titles: list[dict[str, Any]] | None = None) -> tuple[float, float, float, float] | None:
-    point = point_of(title)
-    containing = [frame for frame in frames if contains(frame, point)]
-    if containing:
-        # Exclude whole-building containers spanning multiple sheet titles, then
-        # prefer the outer sheet border rather than a tiny title-block cell.
-        isolated = [frame for frame in containing if len({point_of(t) for t in (titles or [title]) if contains(frame, point_of(t))}) == 1]
-        return max(isolated or containing, key=lambda value: (value[2] - value[0]) * (value[3] - value[1]))
-    if not frames:
-        return None
-    return min(frames, key=lambda value: math.dist(point, ((value[0] + value[2]) / 2, (value[1] + value[3]) / 2)))
+def choose_frames(
+    titles: list[dict[str, Any]], frames: list[tuple[float, float, float, float]],
+) -> dict[tuple[float, float], tuple[float, float, float, float] | None]:
+    title_points = {point_of(title) for title in titles}
+    isolated_frames = set()
+    for frame in frames:
+        contained = (point for point in title_points if contains(frame, point))
+        if next(contained, None) is not None and next(contained, None) is None:
+            isolated_frames.add(frame)
+
+    chosen = {}
+    for point in title_points:
+        containing = [frame for frame in frames if contains(frame, point)]
+        if containing:
+            # Prefer the outermost frame enclosing a single title position.
+            isolated = [frame for frame in containing if frame in isolated_frames]
+            chosen[point] = max(isolated or containing, key=lambda value: (value[2] - value[0]) * (value[3] - value[1]))
+        else:
+            chosen[point] = min(frames, key=lambda value: math.dist(point, ((value[0] + value[2]) / 2, (value[1] + value[3]) / 2)), default=None)
+    return chosen
 
 
 def percent(point: tuple[float, float], bounds: tuple[float, float, float, float]) -> tuple[float, float]:
@@ -530,20 +542,22 @@ def render_svg(items: list[dict[str, Any]], bounds: tuple[float, float, float, f
 def analyze(source: Path, output_dir: Path, regions: list[dict[str, Any]] | None = None, recognition_rules: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     if source.stat().st_size > 256 * 1024 * 1024:
         raise ValueError("DXF 超过 256 MiB")
-    all_pairs = pairs(decode_dxf(source))
-    sections = split_sections(all_pairs)
+    LOGGER.info("read_entities")
+    sections = split_sections(pairs(decode_dxf(source)))
     if "ENTITIES" not in sections:
         raise ValueError("DXF 缺少 ENTITIES 段")
     header = sections.get("HEADER", [])
     dxf_version = header_value(header, "$ACADVER") or "UNKNOWN"
     units_code = int(header_value(header, "$INSUNITS") or 0)
-    model_entities = [entity for entity in entities(sections["ENTITIES"]) if entity.first(67, "0") != "1"]
-    block_map = parse_blocks(sections.get("BLOCKS", []))
+    model_entities = [entity for entity in entities(sections.pop("ENTITIES")) if entity.first(67, "0") != "1"]
+    block_map = parse_blocks(sections.pop("BLOCKS", []))
+    LOGGER.info("expand_blocks")
     expanded = expand(model_entities, block_map)
     compiled_rules = compile_recognition_rules(recognition_rules)
     if not expanded:
         raise ValueError("DXF 模型空间没有可解析实体")
 
+    LOGGER.info("match_frames")
     layer_counts: dict[str, Counter[str]] = defaultdict(Counter)
     for item in expanded:
         layer_counts[item["layer"]][item["entityType"]] += 1
@@ -595,6 +609,9 @@ def analyze(source: Path, output_dir: Path, regions: list[dict[str, Any]] | None
             titles.append({"kind": "text", "text": str(region['title']), "floorOverride": label, "frameOverride": frame, "point": (frame[0], frame[1])})
         warnings.append("使用人工图框及楼层配置重新生成候选")
 
+    frames_by_title_point = choose_frames(titles, frames) if not regions else {}
+    LOGGER.info("render_sheets")
+    item_points = [point_of(item) for item in expanded]
     sheets: list[dict[str, Any]] = []
     output_dir.mkdir(parents=True, exist_ok=True)
     seen_sheet_keys: set[str] = set()
@@ -604,7 +621,7 @@ def analyze(source: Path, output_dir: Path, regions: list[dict[str, Any]] | None
         floor_label = title_item.get("floorOverride", match.group("floor") if match else "待指定")
         floor_key, floor_no, floor_name, display_order = floor_info(floor_label)
         professional_type = profession(title_item["text"])
-        frame = title_item.get("frameOverride") or choose_frame(title_item, frames, titles)
+        frame = title_item.get("frameOverride") or frames_by_title_point[point_of(title_item)]
         if frame is None:
             continue
         frame_identity = (floor_key, professional_type, frame)
@@ -618,7 +635,7 @@ def analyze(source: Path, output_dir: Path, regions: list[dict[str, Any]] | None
             sheet_key = f"{base_key}-{suffix}"
             suffix += 1
         seen_sheet_keys.add(sheet_key)
-        sheet_items = [item for item in expanded if contains(frame, point_of(item), margin=1e-6)]
+        sheet_items = [item for item, point in zip(expanded, item_points) if contains(frame, point, margin=1e-6)]
         sheet_texts = [item for item in sheet_items if item["kind"] == "text"]
         preview_name = f"{sheet_key.lower()}-{len(sheets) + 1}.svg"
         render_svg(sheet_items, frame, output_dir / preview_name)
@@ -673,6 +690,7 @@ def analyze(source: Path, output_dir: Path, regions: list[dict[str, Any]] | None
 
 
 CONVERSION_SLOTS = threading.BoundedSemaphore(2)
+PARSE_TIMEOUT_SECONDS = 600
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -705,10 +723,26 @@ class Handler(BaseHTTPRequestHandler):
                 return
             try:
                 with tempfile.SpooledTemporaryFile(max_size=1024 * 1024) as stdout, tempfile.SpooledTemporaryFile(max_size=1024 * 1024) as stderr:
-                    result = subprocess.run(
-                        [sys.executable, str(Path(__file__).resolve()), "--parse-file", str(source), "--output-dir", str(output), "--regions-json", json.dumps(payload.get("regions") or []), "--rules-json", json.dumps(payload.get("recognitionRules") or [])],
-                        stdout=stdout, stderr=stderr, timeout=600,
-                    )
+                    command = [
+                        sys.executable, str(Path(__file__).resolve()),
+                        "--parse-file", str(source), "--output-dir", str(output),
+                        "--regions-json", json.dumps(payload.get("regions") or []),
+                        "--rules-json", json.dumps(payload.get("recognitionRules") or []),
+                        "--log-stages",
+                    ]
+                    try:
+                        result = subprocess.run(command, stdout=stdout, stderr=stderr, timeout=PARSE_TIMEOUT_SECONDS)
+                    except subprocess.TimeoutExpired:
+                        stderr.seek(0)
+                        stages = [
+                            line for line in stderr.read(2048).decode("utf-8", errors="replace").splitlines()
+                            if line.startswith("stage=")
+                        ]
+                        self.log_message("DXF parse timed out after %ds (%s/%s, %s)",
+                                         PARSE_TIMEOUT_SECONDS, source.parent.name, source.name,
+                                         stages[-1] if stages else "stage=unknown")
+                        self.respond(504, {"message": "CAD 解析超过 10 分钟，任务已终止。请按楼层或专业拆分 DXF 后重试。"})
+                        return
                     stdout_size = stdout.tell()
                     stderr.seek(max(0, stderr.tell() - 2000))
                     error_text = stderr.read().decode("utf-8", errors="replace")
@@ -729,11 +763,14 @@ class Handler(BaseHTTPRequestHandler):
 
     def respond(self, status: int, payload: dict[str, Any]) -> None:
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-        self.send_response(status)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            self.log_message("client disconnected while writing HTTP %d response", status)
 
 
 def main() -> None:
@@ -742,14 +779,18 @@ def main() -> None:
     parser.add_argument("--output-dir")
     parser.add_argument("--regions-json", default="[]")
     parser.add_argument("--rules-json", default="[]")
+    parser.add_argument("--log-stages", action="store_true")
     parser.add_argument("--host", default="0.0.0.0")
     parser.add_argument("--port", type=int, default=8090)
     args = parser.parse_args()
     if args.parse_file:
         if not args.output_dir:
             parser.error("--output-dir is required with --parse-file")
+        if args.log_stages:
+            logging.basicConfig(format="stage=%(message)s", level=logging.INFO)
         try:
             result = analyze(Path(args.parse_file).resolve(), Path(args.output_dir).resolve(), json.loads(args.regions_json), json.loads(args.rules_json))
+            LOGGER.info("write_result")
             json.dump(result, sys.stdout, ensure_ascii=False)
         except Exception as exception:  # noqa: BLE001
             traceback.print_exc(file=sys.stderr)

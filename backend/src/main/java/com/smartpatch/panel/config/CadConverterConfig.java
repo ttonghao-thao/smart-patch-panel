@@ -15,7 +15,8 @@ public class CadConverterConfig {
     public RestOperations cadConverterRestOperations(RestTemplateBuilder builder) {
         return builder
             .setConnectTimeout(Duration.ofSeconds(10))
-            .setReadTimeout(Duration.ofMinutes(10))
+            // Allow the converter to stop its parser and report the 10-minute timeout.
+            .setReadTimeout(Duration.ofMinutes(11))
             .build();
     }
 

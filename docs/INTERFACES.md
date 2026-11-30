@@ -229,6 +229,8 @@ GET /api/cad/recognition-rules?buildingId列出楼栋规则；POST创建，PUT /
 
 Backend→converter：POST /convert/building-dxf，JSON {sourcePath,outputDir,regions,recognitionRules}及Content-Length；是共享路径参数，不是DXF文件体。返回dxfVersion/units/layers/sheets/symbolMappings/summary；rooms和points在各sheet内部，后端再生成楼层等候选，最终以[CadImportWorker.java](../backend/src/main/java/com/smartpatch/panel/service/CadImportWorker.java)和[app.py](../cad-converter/app.py)为准。转换器GET /health，embedded等价执行--parse-file、--regions-json和--rules-json；HTTP转换路径受CAD_UPLOAD_ROOT限制。
 
+每次解析最多执行 600 秒。HTTP 转换器在终止超时的子进程后返回 504 和 `message`，并记录最近的解析阶段。Backend 连接超时为 10 秒，响应读取超时为 660 秒，为转换器终止进程和回包预留时间。HTTP 和 embedded 解析失败均按当前 `parseToken` 保存为 `FAILED`，错误原因通过 CAD 任务的 `errorMessage` 返回。
+
 <a id="config"></a>
 ## 运行配置契约
 
@@ -242,7 +244,7 @@ Backend→converter：POST /convert/building-dxf，JSON {sourcePath,outputDir,re
 | 身份与时效 | `JWT_SECRET` 至少 32 字节。新库默认用 `APP_BOOTSTRAP_ADMIN_PASSWORD` 创建 `admin` 并要求首次改密。用户缓存默认 15s，WebSocket 一次性票据默认 30s，均在当前进程。按实际来源设置 `APP_CORS_ALLOWED_ORIGINS` |
 | 观测 | SNMP周期默认关闭、120s间隔；核验RFID/SNMP与端口概览新鲜度分别默认5m；DTU心跳超时180s、指标历史7天 |
 | VCT | APP_NMS_VCT_CREDENTIAL_KEY默认空，max-output-chars默认50000；存在代码不等于凭据已配置 |
-| 文件/CAD | 普通上传20MiB；CAD256MiB；Spring文件256MB/请求260MB，Nginx260m；转换参数64KiB、结果32MiB、执行600s、HTTP槽2 |
+| 文件/CAD | 普通上传 20 MiB、CAD 256 MiB。Spring 文件 256 MB、请求 260 MB，Nginx 260m。转换参数 64 KiB、结果 32 MiB、执行 600 秒、HTTP 槽 2。Backend 连接 10 秒、响应读取 660 秒 |
 | Excel预览 | Compose 将 `APP_IMPORT_PREVIEW_*` 传给 Backend，默认 TTL 30m、MAX_ENTRIES 100、MAX_ROWS 50000、CLEANUP_DELAY_MS 60000，作用域为当前进程 |
 | CAD运行 | 本地CAD_CONVERTER_URL=embedded，脚本依赖python3；Compose为HTTP共享卷，转换器默认2GiB/2CPU |
 | 日志与时间 | Compose 业务包默认 INFO，可用 `BACKEND_LOG_LEVEL` 调整。非 Compose 应用默认 DEBUG，会记录完整 MQTT Payload。Compose 时区默认 Asia/Shanghai，协议时间戳为 Unix 毫秒 |
