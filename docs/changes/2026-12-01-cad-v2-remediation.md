@@ -84,7 +84,7 @@ python -m cad_engine.evaluate /private/annotations.json /private/profile.json \
 | 项目 | 第二轮闭环及实际限制 |
 | --- | --- |
 | D01、D04、D05、D06、D13 | 延续首轮实测。当前转换器及 Java 回归覆盖探针契约、边界合法性、模板变换、T 接入与局部裁剪、并发入队与事务回滚 |
-| D02 | V3 持久化人工保护。整图和局部共用按稳定键、源图元、编号和位置的比较。支持房间/点位新增、保留 ID 的更新、标记跳过和保留冲突，新图框可连同楼层候选纳入。服务端重核最新版、当前差异和审计。未选范围不推断删除。现有完整资产/管线差异、多文件跨图匹配和未检出旧图框的自动版本切换仍开放。 [服务](../../backend/src/main/java/com/smartpatch/panel/service/CadImportService.java) · [真实数据库回归](../../backend/src/test/java/com/smartpatch/panel/service/CadUploadPostgresTest.java) |
+| D02 | V3 持久化人工保护。整图和局部共用按稳定键、源图元、编号和位置的比较。支持房间/点位新增、保留 ID 的更新、标记跳过和保留冲突，新图框可连同楼层候选纳入。服务端重核最新版、当前差异和审计。未选范围不推断删除。差异表分页，第 205 个新增点位可与未再检出的点位一并采纳。新版之前保存的截断报告需重新识别生成。现有完整资产/管线差异、多文件跨图匹配和未检出旧图框的自动版本切换仍开放。 [服务](../../backend/src/main/java/com/smartpatch/panel/service/CadImportService.java) · [真实数据库回归](../../backend/src/test/java/com/smartpatch/panel/service/CadUploadPostgresTest.java) |
 | D03 | 人工编辑锚点与原始 CAD 证据分开，主图切换和配准走正向或逆向转换。房间外环与孔洞一起投影。机柜、线路及路径发布用实际楼层图框，保留来源图。未配准或出界仍保留来源图坐标，房间边界须映射到主图后才能发布。不同楼层、电气图和目标环境未完成整套现场验收。 [投影](../../backend/src/main/java/com/smartpatch/panel/service/CadCoordinateProjection.java) · [发布](../../backend/src/main/java/com/smartpatch/panel/service/CadPlanPublication.java) |
 | D07、D08 | 原报告缺失，保留 UNVERIFIED，不能从编号推断原条目 |
 | D09 | 选区可直接裁剪尚未分类的原始几何，以 CAD 尺寸建立模板。附实体句柄、图层和布局，超出几何容量显式拒绝截断。跨文件批量学习、设计院/工程作用域、立面 U 位、竖井跨楼层连接及全类型多来源融合仍未闭环。 [提取](../../cad-converter/cad_engine/symbols.py) |

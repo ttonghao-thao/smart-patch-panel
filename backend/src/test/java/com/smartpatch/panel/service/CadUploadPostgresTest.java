@@ -119,10 +119,16 @@ class CadUploadPostgresTest {
         var newSheet = Map.ofEntries(Map.entry("key", "F2-WEAK"), Map.entry("floorKey", "F2"), Map.entry("title", "二层"),
             Map.entry("floorName", "二层"), Map.entry("floorLabel", "2F"), Map.entry("floorNo", 2), Map.entry("layout", "Model"),
             Map.entry("geometryFileName", "geometry-002.json"), Map.entry("previewFileName", "sheet-002.svg"), Map.entry("bounds", bounds));
-        var changed = Map.of("key", "point-key", "localId", "D1", "serviceType", "DATA", "handle", "31",
+        Map<String, Object> changed = Map.of("key", "point-key", "localId", "D1", "serviceType", "DATA", "handle", "31",
             "xPercent", 45, "yPercent", 70, "sourceX", 140, "sourceY", 220);
+        var proposals = new ArrayList<Map<String, Object>>();
+        proposals.add(changed);
+        for (int index = 0; index < 205; index++) {
+            proposals.add(Map.of("key", "new-point-" + index, "localId", "N" + index, "serviceType", "DATA",
+                "handle", "new-" + index, "xPercent", 60, "yPercent", 70, "sourceX", 170, "sourceY", 220));
+        }
         Files.writeString(directory.resolve("result.json"), mapper.writeValueAsString(Map.of("sheets", List.of(existing, newSheet))));
-        Files.writeString(directory.resolve("geometry-001.json"), mapper.writeValueAsString(Map.of("sheetKey", "F1-WEAK", "points", List.of(changed))));
+        Files.writeString(directory.resolve("geometry-001.json"), mapper.writeValueAsString(Map.of("sheetKey", "F1-WEAK", "points", proposals)));
         Files.writeString(directory.resolve("geometry-002.json"), "{\"sheetKey\":\"F2-WEAK\"}");
         Files.writeString(directory.resolve("sheet-002.svg"), "<svg xmlns=\"http://www.w3.org/2000/svg\"/>");
         jdbc.update("update cad_import_jobs set status = 'NEEDS_REVIEW' where id = ?", job);
@@ -136,6 +142,7 @@ class CadUploadPostgresTest {
         var choices = List.of(
             new CadRecognitionAdoption.Choice("F2-WEAK", CadRecognitionAdoption.Kind.SHEET, "F2-WEAK", CadRecognitionAdoption.Decision.ADD),
             new CadRecognitionAdoption.Choice("F1-WEAK", CadRecognitionAdoption.Kind.POINT, "point-key", CadRecognitionAdoption.Decision.UPDATE),
+            new CadRecognitionAdoption.Choice("F1-WEAK", CadRecognitionAdoption.Kind.POINT, "new-point-204", CadRecognitionAdoption.Decision.ADD),
             new CadRecognitionAdoption.Choice("F1-WEAK", CadRecognitionAdoption.Kind.POINT, "missing-key", CadRecognitionAdoption.Decision.REMOVE));
         assertThrows(ResponseStatusException.class, () -> tx.execute(status -> adopt(imports, job, new CadRecognitionAdoption(revision, token, choices))));
         assertEquals(1, jdbc.queryForObject("select count(*) from cad_import_sheets", Integer.class));
@@ -145,6 +152,7 @@ class CadUploadPostgresTest {
         assertEquals(2, jdbc.queryForObject("select count(*) from cad_import_sheets", Integer.class));
         assertEquals(2, jdbc.queryForObject("select count(*) from cad_floor_candidates", Integer.class));
         assertEquals(140.0, jdbc.queryForObject("select source_x from cad_info_point_candidates where id = ?", Double.class, point));
+        assertEquals(1, jdbc.queryForObject("select count(*) from cad_info_point_candidates where engine_key = 'new-point-204'", Integer.class));
         assertEquals("SKIP", jdbc.queryForObject("select action from cad_info_point_candidates where id = ?", String.class, removed));
         assertThrows(ResponseStatusException.class, () -> tx.execute(status -> adopt(imports, job, new CadRecognitionAdoption(revision, token, choices))));
     }

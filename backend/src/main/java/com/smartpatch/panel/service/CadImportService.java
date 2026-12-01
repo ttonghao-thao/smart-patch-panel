@@ -908,7 +908,7 @@ public class CadImportService {
     private void recordRecognitionDiff(Map<String, Integer> counts, List<Map<String, Object>> changes, String state,
                                        String key, String label, List<Map<String, Object>> related) {
         counts.merge(state, 1, Integer::sum);
-        if (!"UNCHANGED".equals(state) && changes.size() < 200) {
+        if (!"UNCHANGED".equals(state)) {
             changes.add(Map.of("state", state, "key", key, "label", label,
                 "candidateIds", related.stream().map(row -> row.get("id")).toList()));
         }

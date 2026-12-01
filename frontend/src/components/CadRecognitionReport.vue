@@ -16,6 +16,9 @@ const roomKeys = ref<string[]>([]);
 const pointKeys = ref<string[]>([]);
 const other = ref(false);
 const choices = ref<CadDiffChoice[]>([]);
+const pages = ref<Record<string, number>>({});
+const pageSize = 25;
+const maxChoices = 500;
 const family = { rooms: 'ROOM', points: 'POINT' } as const;
 const actions = { ADDED: 'ADD', MODIFIED: 'UPDATE', REMOVED: 'REMOVE', CONFLICT: 'KEEP' } as const;
 const actionLabels = { ADD: '纳入', UPDATE: '更新', REMOVE: '标记跳过', KEEP: '保留复核' };
@@ -29,6 +32,10 @@ function toggle(choice: CadDiffChoice) {
 function candidateChoice(sheetKey: string, kind: keyof typeof family, row: { key: string; state: keyof typeof actions }): CadDiffChoice {
   return { sheetKey, key: row.key, kind: family[kind], decision: actions[row.state] };
 }
+function visibleChanges<T>(changes: T[], page: number | undefined) {
+  const start = ((page ?? 1) - 1) * pageSize;
+  return changes.slice(start, start + pageSize);
+}
 function sheetChoice(key: string): CadDiffChoice { return { sheetKey: key, key, kind: 'SHEET', decision: 'ADD' }; }
 const totals: Record<string, string> = {
   rooms: '房间', points: '逻辑信息点', assets: '资产候选', symbols: '物理符号', routes: '规划管线', topologyCandidates: '连接候选'
@@ -39,7 +46,7 @@ const states: Record<string, string> = {
 watch(() => props.runs, runs => {
   if (!runs.some(run => run.parseToken === token.value)) token.value = runs[0]?.parseToken ?? '';
 }, { immediate: true });
-watch(token, () => { roomKeys.value = []; pointKeys.value = []; other.value = false; choices.value = []; });
+watch(token, () => { roomKeys.value = []; pointKeys.value = []; other.value = false; choices.value = []; pages.value = {}; });
 watch(() => report.value?.adoptions, () => { choices.value = choices.value.filter(choice => !made(choice)); });
 </script>
 
@@ -93,7 +100,7 @@ watch(() => report.value?.adoptions, () => { choices.value = choices.value.filte
             <template v-if="sheet[kind]">
               <strong>{{ totals[kind] }}</strong>
               <span v-for="(count, state) in sheet[kind]?.counts" :key="state" class="metric-item">{{ states[state] }} {{ count }}</span>
-              <el-table v-if="sheet[kind]?.changes.length" :data="sheet[kind]?.changes" max-height="260">
+              <el-table v-if="sheet[kind]?.changes.length" :data="visibleChanges(sheet[kind].changes, pages[`${kind}:${sheet.sheetKey}`])" max-height="260">
                 <el-table-column label="差异" width="115"><template #default="{ row }">{{ states[row.state] }}</template></el-table-column>
                 <el-table-column label="候选"><template #default="{ row }">{{ row.label || row.key }}</template></el-table-column>
                 <el-table-column label="复核编号"><template #default="{ row }">{{ row.candidateIds.join('、') }}</template></el-table-column>
@@ -103,12 +110,16 @@ watch(() => report.value?.adoptions, () => { choices.value = choices.value.filte
                     @change="toggle(candidateChoice(sheet.sheetKey, kind, row))">{{ made(candidateChoice(sheet.sheetKey, kind, row)) ? '已处理' : actionLabels[actions[row.state as keyof typeof actions]] }}</el-checkbox>
                 </template></el-table-column>
               </el-table>
+              <el-pagination v-if="(sheet[kind]?.changes.length ?? 0) > pageSize"
+                :current-page="pages[`${kind}:${sheet.sheetKey}`] ?? 1" :page-size="pageSize" :total="sheet[kind]?.changes.length"
+                layout="prev, pager, next" small @update:current-page="pages[`${kind}:${sheet.sheetKey}`] = $event" />
             </template>
           </div>
         </el-collapse-item>
       </el-collapse>
-      <el-button v-if="report?.reparseDiff && adoptable" class="metrics" type="primary" :disabled="!choices.length"
+      <el-button v-if="report?.reparseDiff && adoptable" class="metrics" type="primary" :disabled="!choices.length || choices.length > maxChoices"
         @click="emit('adopt', token, choices)">采纳选中的 {{ choices.length }} 项差异</el-button>
+      <span v-if="choices.length > maxChoices" class="metric-item">每次最多提交 {{ maxChoices }} 项，请分批采纳。</span>
       <el-table :data="issues" max-height="450" empty-text="当前成果没有识别问题记录" class="metrics">
         <el-table-column prop="code" label="类型" width="225" />
         <el-table-column prop="message" label="诊断" min-width="260" />
