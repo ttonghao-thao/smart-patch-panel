@@ -104,11 +104,13 @@ info_points及一对一info_point_profiles为同一信息点台账；code是全�
 
 类型使用DATA/VOICE/ACCESS_CONTROL/SURVEILLANCE/AP/PRINTER/OTHER。登记MAC是人工基线，SNMP不会自动覆盖。底图不是创建台账前提；地图上的信息点标记删除会删除同一台账，不是仅清坐标。二维码详情不等于巡检。
 
-cad_import_jobs/sheets和cad_*_candidates保存未发布候选；cad_publish_batches/cad_entity_bindings保存发布及来源。parseToken区分解析批次，reviewVersion控制复核并发。只有通过确认、图纸/坐标/归属/重复校验的保存版本才发布为楼层、房间、底图及信息点；原始坐标与人工复核坐标分开。
+cad_import_jobs/sheets和cad_*_candidates保存未发布候选；cad_publish_batches/cad_entity_bindings保存发布及来源。parseToken区分解析批次，reviewVersion控制复核并发。通过版本、确认、坐标、归属和重复校验的候选可发布为楼层、房间、底图、信息点、授权资产和规划图层。原始坐标、配准后的楼层坐标和展示百分比独立保存。
 
 楼栋 floor_count 是维护楼层数量上限，填写层数不会创建 floors。CAD 发布同样要求“已有楼层数 + 本次新建数”不超过设置；管理员可通过版本校验的专用操作明确调整楼栋层数，发布不再自动扩容。楼层按同楼栋同号、房间按同楼层唯一编号或唯一名称且同类型提供关联建议；歧义与重复保留人工处理。批量确认只产生建议，既有 review 接口保存接受后的草稿，所有写入仍以发布校验为准。
 
-CAD坐标是图框内百分比，当前交付用于定位房间和信息点；即使DXF声明了单位，也不作为现场测量长度。cad_recognition_rules按楼栋保存启用规则，source_pattern只允许一个#数字占位符，命中后决定信息点service_type；修改规则后必须明确重新识别任务，已有复核结果不会被静默改写。
+`cad_parse_runs` 保存单次执行、顺序、进度与入队快照。物理符号实例与逻辑信息点分别保存。同一符号的多个点位只有在属性、标注或已确认的模板提供端口数时才拆分，缺失编号由人工确认。房间子类型映射到现有普通房间/配线间约束。多边形、证据、资产及规划候选保存在对应 CAD 表，发布后的规划几何以图纸版本落入 `cad_floor_plan_features`。
+
+CAD 的百分比坐标用于楼层定位。声明单位保留在来源记录，校准后可计算规划长度估算。桥架连通只描述管线走向，业务规划链路需要明确两端端口，并走现有端口规划校验。运行设备身份和物理观测继续使用资产/MQTT/SNMP 的原有入口。楼栋编号规则的 `source_pattern` 仍使用一个 `#` 数字占位符，保存后在明确重新识别时生效。
 
 
 证据：[InfoPointController.java](../backend/src/main/java/com/smartpatch/panel/controller/InfoPointController.java)、[CadImportService.java](../backend/src/main/java/com/smartpatch/panel/service/CadImportService.java)。表头、DTO和事务结果见[导入契约](INTERFACES.md#import)。

@@ -217,23 +217,29 @@ GET `/api/reports/{type}`、`/{type}/export`和`/{type}/drilldown`使用相同�
 
 ### CAD
 
-POST /api/cad/imports上传已有buildingId及multipart file（ASCII DXF），GET列表/详情只读；POST /{id}/parse重解析；PUT /{id}/review保存reviewVersion及sheets/floors/rooms/points；POST candidates/registration/regions携带reviewVersion；POST publish把reviewVersion放query。候选confirmed、coordinateSheetId、xPercent/yPercent、mergedIntoId等按[CadImportController.java](../backend/src/main/java/com/smartpatch/panel/controller/CadImportController.java)与[CadImportService.java](../backend/src/main/java/com/smartpatch/panel/service/CadImportService.java)解析。parse允许UPLOADED/FAILED/NEEDS_REVIEW/READY_TO_PUBLISH；后两种会清除当前候选和复核并递增reviewVersion，页面必须先确认。
+CAD 任务上传使用 `POST /api/cad/imports`，multipart 参数为已有 `buildingId` 和 `file`。按文件头与扩展名验证 DWG、ASCII/Binary DXF。列表和详情保持原路径，上传与全量 `parse` 将任务持久化为 `QUEUED`。容量耗尽返回 503，已存的上传任务可重试。取消排队项后立即结束，运行项收到取消请求后待解析进程组退出。失败重试生成独立 `parseToken`。`PUBLISHED` 不可重新识别。
 
-CAD详情增加 existingFloors、existingRooms（仅目标楼栋，房间含 candidateRoomType）和 floorCapacity {configured,existing,creating,required}。候选下拉不再依赖全库分页截断的资源列表。
+| 路径 | 方法和参数 |
+|---|---|
+| `/api/cad/imports/{id}/progress` | GET。队列位置、阶段、心跳、取消状态、业务错误 |
+| `/api/cad/imports/{id}/cancel` | POST。取消排队或执行 |
+| `/api/cad/imports/{id}/report`、`/issues`、`/unknown-symbols` | GET。批次质量报告、当前成果异常和未知符号组 |
+| `/api/cad/imports/{id}/layers` | GET、PUT。PUT 提供 `reviewVersion` 和 `layers[{layerName,category,visible,selected}]` |
+| `/api/cad/imports/{id}/geometry?sheetId=` | GET。按图提供房间边界、符号实例、资产、管线及拓扑候选 |
+| `/api/cad/imports/{id}/recognize-region` | POST。提供 `reviewVersion`、`sheetKey` 和可选 `layers`、`bounds=[左,上,右,下]` 百分比范围 |
+| `/api/cad/imports/{id}/recognize-region/apply` | POST。提供 `reviewVersion`、`parseToken`、已选择的 `roomKeys`、`pointKeys` 和 `applyOther`，只纳入新增项 |
+| `/api/cad/imports/{id}/calibration` | PUT。提供 `reviewVersion`、`sheetId`、`x1/y1/x2/y2` 百分比和 `knownMeters` |
+| `/api/cad/imports/{id}/publish-preview` | GET。返回当前版本、变更统计、阻断项与待创建交换机身份 |
+| `/api/cad/symbol-templates`、`/symbol-templates/{id}` | GET、POST、PUT、DELETE。按 `buildingId` 查询适用模板。写入已有模板需要 `version`，DELETE 以 query 传版本 |
+| `/api/cad/layer-profiles` | GET、POST。保存 `buildingId`、`name`、`layers`。更新时提供 `id` 和 `version` |
+| `/api/cad/queue`、`/api/cad/engine/capabilities` | GET。队列与在线转换器已启用的格式能力 |
+| `/api/cad/floors/{id}/geometry` | GET。已发布空间及规划图层，按原图版本提供 |
 
-POST /{id}/assistance 为管理员只读辅助预览：{reviewVersion,draft,operation,floorCandidateId?,pointIds?,roomCandidateId?}。draft沿用review的sheets/floors/rooms/points；只接受本任务候选ID的可编辑字段，归属及原始来源由服务端读取。operation支持MATCH_FLOORS、MATCH_ROOMS、ASSIGN_ROOM、CONFIRM_ROOMS、CONFIRM_POINTS、CONFIRM_ALL。房间匹配/本层确认/分配需要floorCandidateId；点位确认和分配需要本层显式pointIds；分配另需有效roomCandidateId。返回{reviewVersion,operation,changes,skipped,unchanged}，changes每项含kind/id/label/reason/values，skipped含kind/id/label/reason。只生成建议、不落库；应用后仍通过review保存版本，发布不接受辅助预览代替复核。
+既有 `review`、`candidates`、`registration`、`regions`、`assistance`、`floor-capacity`、`publish` 保留。已保存的 `reviewVersion` 控制写入，`publish` 使用 query 传版本。复核可以附带 `roomGeometries` 和 `decisions`，分别保存房间边界和资产/规划对象的动作。新建交换机时，发布请求可在 JSON 中按设备候选 ID 提供 `version/community/ipAddress`，这些值随现有设备管理流程使用。DTU 和电子配线架继续按已登记资产关联。显式两端端口证据可经现有规划校验建立规划连接。发布和业务绑定在同一个数据库事务。所有读操作需登录，写操作限 ADMIN 或 SUPER_ADMIN。 [Controller 和权限](../backend/src/main/java/com/smartpatch/panel/controller/CadImportController.java)
 
-POST /{id}/floor-capacity 为管理员写操作：{reviewVersion,expectedFloorCount,floorCount}。锁定任务与楼栋，拒绝旧复核版本、旧楼栋层数、非整数及小于发布所需数量的新层数；立即更新楼栋设置、递增reviewVersion、重新计算阻断并写审计，返回任务详情。不创建楼层。发布前再次校验容量，不再自动扩大floor_count；旧客户端发布超容量任务同样会被阻止。无需Schema迁移，需前后端一起更新。
+详情继续提供 `existingFloors`、`existingRooms`、`floorCapacity`、候选及坐标。V2 增加 `sourceFormat`、`confidenceLevel`、`evidence`、`sourceX/sourceY`、`floorX/floorY`、`transformVersion`。原有候选数据和 SVG 可继续查看。编号规则入口 `/api/cad/recognition-rules` 保留楼栋作用域，`sourcePattern` 含唯一 `#` 数字占位符。
 
-GET /api/cad/recognition-rules?buildingId列出楼栋规则；POST创建，PUT /{id}修改，DELETE /{id}删除，写操作限A。sourcePattern必须包含且只包含一个#数字占位符，最长128字符；serviceType使用信息点类型枚举。启用规则在固定规则前匹配，可覆盖同格式分类；保存规则不自动改任务，明确重解析后生效。
-
-旧版本/已发布任务/未解决阻断拒绝写入，队列满503。三点配准、主图、位置和房间归属必须满足发布规则；仅复核通过的保存版本一次SQL事务发布，原文件/预览不随SQL回滚。单位未知仍允许发布图内百分比位置，页面明确其仅用于房间/信息点相对定位，不能声称真实长度。
-
-Backend→converter：POST /convert/building-dxf，JSON {sourcePath,outputDir,regions,recognitionRules}及Content-Length；是共享路径参数，不是DXF文件体。返回dxfVersion/units/layers/sheets/symbolMappings/summary；rooms和points在各sheet内部，后端再生成楼层等候选，最终以[CadImportWorker.java](../backend/src/main/java/com/smartpatch/panel/service/CadImportWorker.java)和[app.py](../cad-converter/app.py)为准。转换器GET /health，embedded等价执行--parse-file、--regions-json和--rules-json；HTTP转换路径受CAD_UPLOAD_ROOT限制。
-
-每次解析最多执行 600 秒。HTTP 转换器在终止超时的子进程后返回 504 和 `message`，并记录最近的解析阶段。Backend 连接超时为 10 秒，响应读取超时为 660 秒，为转换器终止进程和回包预留时间。HTTP 和 embedded 解析失败均按当前 `parseToken` 保存为 `FAILED`，错误原因通过 CAD 任务的 `errorMessage` 返回。
-
-ASCII DXF 上传在创建任务前检查文件头的 `0/SECTION` 和后续 `2/段名` 组码，兼容 UTF-8 BOM 和前导 `999` 注释。信息点候选的 `issueMessage` 保留转换器给出的来源说明及人工复核提示。新解析批次写入该说明，历史候选沿用已保存的数据。
+后端到转换器保留 `POST /convert/building-dxf` 和 `GET /health`。请求带 `schemaVersion=2.0`、任务 ID、`parseToken`、共享路径、区域、编号规则、图层配置、符号模板、识别选项及可选局部范围。JSON 结果含引擎版本、原图校验值、图层和图纸元数据、质量、阶段耗时及报告。大型候选证据和几何保存在执行专用目录。Backend 验证身份、校验值和文件引用后读取 JSON，发布 SVG 使用既有底图链接。进度、心跳和取消指令通过原子文件交接。 [转换服务](../cad-converter/app.py)
 
 <a id="config"></a>
 ## 运行配置契约
@@ -243,14 +249,14 @@ ASCII DXF 上传在创建任务前检查文件头的 `0/SECTION` 和后续 `2/�
 | 边界 | 当前默认/行为 |
 |---|---|
 | HTTP入口 | Vite 开发服务默认 5173。Compose 宿主 8088 → Nginx 80，Backend 8080 默认映射到 `127.0.0.1`，converter 8090 仅在容器网络可用 |
-| 数据与缓存 | PostgreSQL 16、Redis 7 的宿主端口默认映射到 `127.0.0.1`。Compose 要求 `POSTGRES_PASSWORD`。Flyway 扫描 `final-schema`，当前为单一 V1 空库基线 |
+| 数据与缓存 | PostgreSQL 16、Redis 7 的宿主端口默认映射到 `127.0.0.1`。Compose 要求 `POSTGRES_PASSWORD`。Flyway 扫描 `final-schema`，V1 空库基线及 V2 CAD 增量 |
 | MQTT | `APP_MQTT_*` 同步默认配置，Gateway 管理单一活动连接、重试和重载。可选 `mqtt-broker` profile 或外部 Broker。内置 Mosquitto 默认允许匿名接入，宿主绑定由 `MQTT_BIND_ADDRESS` 控制 |
 | 身份与时效 | `JWT_SECRET` 至少 32 字节。新库默认用 `APP_BOOTSTRAP_ADMIN_PASSWORD` 创建 `admin` 并要求首次改密。用户缓存默认 15s，WebSocket 一次性票据默认 30s，均在当前进程。按实际来源设置 `APP_CORS_ALLOWED_ORIGINS` |
 | 观测 | SNMP周期默认关闭、120s间隔；核验RFID/SNMP与端口概览新鲜度分别默认5m；DTU心跳超时180s、指标历史7天 |
 | VCT | APP_NMS_VCT_CREDENTIAL_KEY默认空，max-output-chars默认50000；存在代码不等于凭据已配置 |
-| 文件/CAD | 普通上传 20 MiB、CAD 256 MiB。Spring 文件 256 MB、请求 260 MB，Nginx 260m。转换参数 64 KiB、结果 32 MiB、执行 600 秒、HTTP 槽 2。Backend 连接 10 秒、响应读取 660 秒 |
+| 文件/CAD | 普通上传 20 MiB、CAD 256 MiB。Spring 文件 256 MB、请求 260 MB，Nginx 260m。转换参数 4 MiB、单文件结果 32 MiB、执行默认 600 秒。等待容量默认 20，计算并发为 1。Backend 连接 10 秒、响应读取 660 秒 |
 | Excel预览 | Compose 将 `APP_IMPORT_PREVIEW_*` 传给 Backend，默认 TTL 30m、MAX_ENTRIES 100、MAX_ROWS 50000、CLEANUP_DELAY_MS 60000，作用域为当前进程 |
-| CAD运行 | 本地CAD_CONVERTER_URL=embedded，脚本依赖python3；Compose为HTTP共享卷，转换器默认2GiB/2CPU |
+| CAD运行 | 本地及 Compose 都使用同一 CAD V2 HTTP 入口。Compose 默认 4 GiB / 2 CPU，单任务工作目录上限 2 GiB |
 | 日志与时间 | Compose 业务包默认 INFO，可用 `BACKEND_LOG_LEVEL` 调整。非 Compose 应用默认 DEBUG，会记录完整 MQTT Payload。Compose 时区默认 Asia/Shanghai，协议时间戳为 Unix 毫秒 |
 | 镜像版本 | `APP_BUILD_VERSION` 在构建时写进 Backend 和 Frontend 镜像。部署脚本经 Nginx 核对 `/api/health` 和 `/build-info.json` |
 

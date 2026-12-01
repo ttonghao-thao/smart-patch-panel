@@ -1,0 +1,10 @@
+ezdxf==1.4.5
+fastapi==0.135.1
+networkx==3.6.1
+numpy==2.4.2
+opencv-python-headless==4.13.0.92
+pydantic==2.12.5
+scipy==1.17.1
+shapely==2.1.2
+uvicorn==0.41.0
+pillow==12.1.1

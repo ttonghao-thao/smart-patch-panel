@@ -57,11 +57,13 @@ public class CadImportService {
     private final StorageProperties storageProperties;
     private final CadImportProperties properties;
     private final NmsOperationAuditService auditService;
+    private final CadRecognitionData recognitionData;
+    private final CadPlanPublication planPublication;
 
     @Transactional
     public Map<String, Object> create(Long buildingId, MultipartFile file, String operator) throws IOException {
         validateBuilding(buildingId);
-        validateDxf(file);
+        String format = validateDxf(file);
         String jobNo = "CAD-" + JOB_TIME.format(LocalDateTime.now()) + "-"
             + UUID.randomUUID().toString().substring(0, 8).toUpperCase(Locale.ROOT);
         String checksum = sha256(file);
@@ -70,8 +72,8 @@ public class CadImportService {
             """
                 insert into cad_import_jobs(
                     job_no, building_id, original_file_name, source_file_url, file_size,
-                    checksum_sha256, status, progress, uploaded_by
-                ) values (?, ?, ?, ?, ?, ?, 'UPLOADED', 5, ?)
+                    checksum_sha256, status, progress, uploaded_by, source_format
+                ) values (?, ?, ?, ?, ?, ?, 'UPLOADED', 5, ?, ?)
                 returning id
                 """,
             Long.class,
@@ -81,10 +83,10 @@ public class CadImportService {
             stored.url(),
             stored.size(),
             checksum,
-            safe(operator)
+            safe(operator), format
         );
         Map<String, Object> result = findJob(id);
-        auditService.log(operator, "CAD_IMPORT_UPLOAD", "CAD_IMPORT_JOB", id, result, "SUCCESS", "整栋 DXF 已上传，等待解析");
+        auditService.log(operator, "CAD_IMPORT_UPLOAD", "CAD_IMPORT_JOB", id, result, "SUCCESS", "CAD 原始图纸已上传，等待识别");
         return result;
     }
 
@@ -99,7 +101,7 @@ public class CadImportService {
             """
                 select job.id, job.job_no as "jobNo", job.building_id as "buildingId",
                        b.name as "buildingName", job.original_file_name as "originalFileName",
-                       job.file_size as "fileSize", job.status, job.progress,
+                       job.file_size as "fileSize", job.status, job.progress, job.source_format as "sourceFormat",
                        job.drawing_scope as "drawingScope", job.error_message as "errorMessage",
                        job.uploaded_by as "uploadedBy", job.reviewed_by as "reviewedBy",
                        job.published_by as "publishedBy", job.created_at as "createdAt",
@@ -131,7 +133,7 @@ public class CadImportService {
         result.put("layers", jdbcTemplate.queryForList(
             """
                 select id, layer_name as "layerName", entity_count as "entityCount",
-                       entity_types_json as "entityTypes", visible, selected
+                       entity_types_json::text as "entityTypes", visible, selected, category, classification_evidence as evidence
                 from cad_import_layers where job_id = ? order by id
                 """, id
         ));
@@ -140,11 +142,19 @@ public class CadImportService {
                 select id, sheet_key as "sheetKey", sheet_title as "sheetTitle",
                        floor_label as "floorLabel", professional_type as "professionalType",
                        bounds_json as bounds, preview_url as "previewUrl", entity_count as "entityCount",
-                       selected, primary_floor_plan as "primaryFloorPlan", confidence
+                       selected, primary_floor_plan as "primaryFloorPlan", confidence, layout_name as layout, plan_sheet as "planSheet",
+                       registration_json::text as registration, recognition_metadata::text as metadata, geometry_file is not null as "hasGeometry"
                 from cad_import_sheets where job_id = ? order by id
                 """, id
         ));
+        for (var layer : list(result.get("layers"))) {
+            layer.put("entityTypes", recognitionData.object(jsonValue(layer.get("entityTypes"))));
+        }
         for (var sheet : list(result.get("sheets"))) {
+            sheet.put("metadata", recognitionData.object(jsonValue(sheet.get("metadata"))));
+            if (sheet.get("registration") != null) {
+                sheet.put("registration", recognitionData.object(jsonValue(sheet.get("registration"))));
+            }
             try { sheet.put("bounds", objectMapper.readValue(jsonValue(sheet.get("bounds")), Map.class)); }
             catch (JsonProcessingException error) { throw new IllegalStateException("图框范围格式错误", error); }
         }
@@ -170,9 +180,13 @@ public class CadImportService {
                            rc.x_percent as "xPercent", rc.y_percent as "yPercent", rc.action,
                            rc.target_room_id as "targetRoomId", r.name as "targetRoomName",
                            rc.selected, rc.confidence, rc.issue_message as "issueMessage", rc.confirmed,
-                           rc.source_sheet_id as "sourceSheetId", rc.coordinate_sheet_id as "coordinateSheetId"
+                           rc.source_sheet_id as "sourceSheetId", rc.coordinate_sheet_id as "coordinateSheetId",
+                           rc.source_x as "sourceX", rc.source_y as "sourceY", rc.floor_x as "floorX", rc.floor_y as "floorY",
+                           rc.transform_version as "transformVersion", ev.confidence_level as "confidenceLevel",
+                           ev.evidence::text as evidence
                     from cad_room_candidates rc
                     left join rooms r on r.id = rc.target_room_id
+                    left join cad_candidate_evidence ev on ev.job_id = rc.job_id and ev.candidate_type = 'ROOM' and ev.candidate_id = rc.id
                     where rc.floor_candidate_id = ? order by rc.id
                     """, floorCandidateId
             ));
@@ -185,11 +199,21 @@ public class CadImportService {
                            pc.target_info_point_id as "targetInfoPointId", pc.selected,
                            pc.confidence, pc.issue_message as "issueMessage", pc.confirmed,
                            pc.source_sheet_id as "sourceSheetId", pc.coordinate_sheet_id as "coordinateSheetId",
-                           pc.merged_into_id as "mergedIntoId"
+                           pc.merged_into_id as "mergedIntoId", pc.symbol_key as "symbolKey",
+                           pc.source_x as "sourceX", pc.source_y as "sourceY", pc.floor_x as "floorX", pc.floor_y as "floorY",
+                           pc.transform_version as "transformVersion", ev.confidence_level as "confidenceLevel", ev.evidence::text as evidence
                     from cad_info_point_candidates pc
+                    left join cad_candidate_evidence ev on ev.job_id = pc.job_id and ev.candidate_type = 'POINT' and ev.candidate_id = pc.id
                     where pc.floor_candidate_id = ? order by pc.id
                     """, floorCandidateId
             ));
+            for (String kind : List.of("rooms", "points")) {
+                for (var candidate : list(floor.get(kind))) {
+                    if (candidate.get("evidence") != null) {
+                        candidate.put("evidence", recognitionData.object(safe(candidate.get("evidence"))));
+                    }
+                }
+            }
         }
         result.put("floors", floors);
         result.put("existingFloors", existingFloors(number(result.get("buildingId"))));
@@ -275,6 +299,8 @@ public class CadImportService {
         updateFloors(id, list(payload.get("floors")));
         updateRooms(id, list(payload.get("rooms")));
         updatePoints(id, list(payload.get("points")));
+        planPublication.review(id, payload.get("decisions"));
+        saveRoomGeometries(id, list(payload.get("roomGeometries")));
         List<String> issues = validatePublishReadiness(id, number(job.get("buildingId")));
         String status = issues.isEmpty() ? "READY_TO_PUBLISH" : "NEEDS_REVIEW";
         jdbcTemplate.update(
@@ -290,13 +316,14 @@ public class CadImportService {
 
     @Transactional
     @CacheEvict(value = "dashboard", allEntries = true)
-    public Map<String, Object> publish(Long id, Long reviewVersion, String operator) {
+    public Map<String, Object> publish(Long id, Long reviewVersion, String operator, Map<String, Object> credentials) {
         Map<String, Object> job = lockJob(id);
         if (!java.util.Objects.equals(number(job.get("reviewVersion")), reviewVersion)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "复核版本已变化，请刷新后确认发布");
         }
         requireStatus(job, Set.of("READY_TO_PUBLISH"), "任务尚未达到可发布状态，请先完成复核");
         Long buildingId = number(job.get("buildingId"));
+        jdbcTemplate.queryForList("select id from buildings where id = ? for update", buildingId);
         List<String> issues = validatePublishReadiness(id, buildingId);
         if (!issues.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, String.join("；", issues));
@@ -330,7 +357,7 @@ public class CadImportService {
                 floorId = jdbcTemplate.queryForObject(
                     "insert into floors(building_id, name, floor_no, remark) values (?, ?, ?, ?) returning id",
                     Long.class, buildingId, floor.get("proposed_name"), floor.get("proposed_floor_no"),
-                    "由 " + job.get("jobNo") + " DXF 识别发布创建"
+                    "由 " + job.get("jobNo") + " CAD 识别发布创建"
                 );
                 floorsCreated++;
             }
@@ -387,7 +414,7 @@ public class CadImportService {
                         """,
                     Long.class, floorId, room.get("proposed_code"), room.get("proposed_name"),
                     wiring ? "WIRING_ROOM" : "NORMAL_ROOM", !wiring, wiring,
-                    "由 " + job.get("jobNo") + " DXF 识别发布创建"
+                    "由 " + job.get("jobNo") + " CAD 识别发布创建"
                 );
                 roomsCreated++;
             }
@@ -398,6 +425,7 @@ public class CadImportService {
             }
             roomBindings.put(candidateId, roomId);
             bind(id, "ROOM", candidateId, "ROOM", roomId, (String) room.get("source_entity_handle"));
+            planPublication.roomGeometry(id, candidateId, floorId, roomId);
             if (room.get("x_percent") != null && room.get("y_percent") != null) {
                 Integer markerExists = jdbcTemplate.queryForObject(
                     "select count(*) from floor_plan_markers where floor_id = ? and target_type = 'ROOM' and target_id = ?",
@@ -463,7 +491,8 @@ public class CadImportService {
             "floorsCreated", floorsCreated,
             "roomsCreated", roomsCreated,
             "infoPointsCreated", pointsCreated,
-            "mapsCreated", mapsCreated
+            "mapsCreated", mapsCreated,
+            "planningFeatures", planPublication.publish(id, floorBindings, roomBindings, credentials)
         );
         jdbcTemplate.update(
             "update cad_publish_batches set status = 'PUBLISHED', result_json = ?::jsonb, updated_at = now() where id = ?",
@@ -484,130 +513,215 @@ public class CadImportService {
     }
 
     @Transactional
-    public String markParsing(Long id) {
-        String token = UUID.randomUUID().toString();
-        int updated = jdbcTemplate.update(
-            "update cad_import_jobs set status = 'PARSING', parse_token = ?, progress = 15, error_message = null, "
-                + "review_version = review_version + 1, reviewed_by = null, reviewed_at = null, updated_at = now() "
-                + "where id = ? and status in ('UPLOADED', 'FAILED', 'NEEDS_REVIEW', 'READY_TO_PUBLISH')", token, id
-        );
-        if (updated == 0) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "当前任务状态不能重新解析");
-        }
-        jdbcTemplate.update("delete from cad_import_layers where job_id = ?", id);
-        jdbcTemplate.update("delete from cad_floor_candidates where job_id = ?", id);
-        jdbcTemplate.update("delete from cad_import_sheets where job_id = ?", id);
-        jdbcTemplate.update("delete from cad_symbol_mappings where job_id = ?", id);
-        return token;
-    }
-
-    @org.springframework.scheduling.annotation.Scheduled(fixedDelay = 60000)
-    public void expireAbandonedParses() {
-        jdbcTemplate.update("update cad_import_jobs set status = 'FAILED', error_message = '解析任务超时或服务中断，请重新解析', updated_at = now() where status = 'PARSING' and updated_at < now() - interval '15 minutes'");
-    }
-
-    @Transactional
     public void saveParseResult(Long id, String token, Map<String, Object> parsed) {
         Map<String, Object> job = lockJob(id);
         if (!"PARSING".equals(job.get("status")) || !token.equals(job.get("parseToken"))) {
             return;
         }
+        jdbcTemplate.update("delete from cad_candidate_evidence where job_id = ?", id);
+        jdbcTemplate.update("delete from cad_import_layers where job_id = ?", id);
+        jdbcTemplate.update("delete from cad_floor_candidates where job_id = ?", id);
+        jdbcTemplate.update("delete from cad_import_sheets where job_id = ?", id);
+        jdbcTemplate.update("delete from cad_symbol_mappings where job_id = ?", id);
         for (Map<String, Object> layer : list(parsed.get("layers"))) {
-            jdbcTemplate.update(
-                "insert into cad_import_layers(job_id, layer_name, entity_count, entity_types_json) values (?, ?, ?, ?::jsonb)",
-                id, safe(layer.get("name")), integer(layer.get("entityCount")), json(layer.get("entityTypes"))
-            );
+            jdbcTemplate.update("""
+                insert into cad_import_layers(job_id, layer_name, entity_count, entity_types_json,
+                    category, classification_evidence, visible, selected)
+                    values (?, ?, ?, ?::jsonb, ?, ?, ?, ?)
+                """, id, layer.get("name"), integer(layer.get("entityCount")), json(layer.get("entityTypes")),
+                layer.get("category"), layer.get("evidence"), bool(layer.get("visible")), bool(layer.get("selected")));
         }
+        Map<String, Long> sheetIds = new LinkedHashMap<>();
         Map<String, Long> floorIds = new LinkedHashMap<>();
         Map<String, Long> primarySheetIds = new LinkedHashMap<>();
-        Set<String> floorsWithDeclaredPrimary = new HashSet<>();
-        for (Map<String, Object> sheet : list(parsed.get("sheets"))) {
+        List<Map<String, Object>> sheets = list(parsed.get("sheets"));
+        for (Map<String, Object> sheet : sheets) {
             String sheetKey = safe(sheet.get("key"));
             String floorKey = safe(sheet.get("floorKey"));
-            Long sheetId = jdbcTemplate.queryForObject(
-                """
-                    insert into cad_import_sheets(
-                        job_id, sheet_key, sheet_title, floor_label, professional_type,
-                        bounds_json, preview_url, entity_count, selected, primary_floor_plan, confidence
-                    ) values (?, ?, ?, ?, ?, ?::jsonb, ?, ?, true, ?, ?) returning id
-                    """,
-                Long.class, id, sheetKey, sheet.get("title"), sheet.get("floorLabel"),
+            boolean isPlan = !Boolean.FALSE.equals(sheet.get("isPlan"));
+            Map<String, Object> metadata = new LinkedHashMap<>();
+            for (String field : List.of("sheetEvidence", "viewportHandle", "floorRange", "topology")) {
+                if (sheet.get(field) != null) {
+                    metadata.put(field, sheet.get(field));
+                }
+            }
+            Long sheetId = jdbcTemplate.queryForObject("""
+                insert into cad_import_sheets(job_id, sheet_key, sheet_title, floor_label, professional_type,
+                    bounds_json, preview_url, entity_count, selected, primary_floor_plan, layout_name,
+                    plan_sheet, recognition_metadata, registration_json, geometry_file)
+                    values (?, ?, ?, ?, ?, ?::jsonb, ?, ?, true, ?, ?, ?, ?::jsonb, ?::jsonb, ?) returning id
+                """, Long.class, id, sheetKey, sheet.get("title"), sheet.get("floorLabel"),
                 safe(sheet.get("professionalType")), json(sheet.get("bounds")), sheet.get("previewUrl"),
-                integer(sheet.get("entityCount")), bool(sheet.get("primary")), decimal(sheet.get("confidence"))
-            );
-            if (bool(sheet.get("primary")) && floorsWithDeclaredPrimary.add(floorKey)) {
+                integer(sheet.get("entityCount")), bool(sheet.get("primary")), sheet.get("layout"), isPlan,
+                json(metadata), sheet.get("registration") == null ? null : json(sheet.get("registration")), sheet.get("geometryFileName"));
+            sheetIds.put(sheetKey, sheetId);
+            sheet.put("id", sheetId);
+            if (!isPlan) {
+                continue;
+            }
+            if (bool(sheet.get("primary"))) {
                 primarySheetIds.put(floorKey, sheetId);
             } else {
                 primarySheetIds.putIfAbsent(floorKey, sheetId);
             }
-            if (!floorIds.containsKey(floorKey)) {
-                Long floorId = jdbcTemplate.queryForObject(
-                    """
-                        insert into cad_floor_candidates(
-                            job_id, floor_key, detected_label, proposed_name, proposed_floor_no,
-                            display_order, confidence
-                        ) values (?, ?, ?, ?, ?, ?, ?) returning id
-                        """,
-                    Long.class, id, floorKey, sheet.get("floorLabel"), sheet.get("floorName"),
-                    integerOrNull(sheet.get("floorNo")), integer(sheet.get("displayOrder")),
-                    decimal(sheet.get("confidence"))
-                );
-                floorIds.put(floorKey, floorId);
-            }
-            Long floorId = floorIds.get(floorKey);
-            for (Map<String, Object> room : list(sheet.get("rooms"))) {
-                jdbcTemplate.update(
-                    """
-                        insert into cad_room_candidates(
-                            job_id, floor_candidate_id, source_entity_handle, source_text,
-                            proposed_code, proposed_name, proposed_room_type,
-                            x_percent, y_percent, confidence, issue_message, source_sheet_id, source_x, source_y, coordinate_sheet_id
-                        ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                        """,
-                    id, floorId, room.get("handle"), room.get("text"), "S" + sheetId + "-" + room.get("code"), room.get("name"),
-                    safe(room.get("roomType")), room.get("xPercent"), room.get("yPercent"),
-                    decimal(room.get("confidence")), room.get("issueMessage"), sheetId, room.get("sourceX"), room.get("sourceY"), sheetId
-                );
-            }
-            sheet.put("id", sheetId);
-            savePointCandidates(id, floorId, sheet, job);
+            floorIds.computeIfAbsent(floorKey, key -> jdbcTemplate.queryForObject("""
+                insert into cad_floor_candidates(job_id, floor_key, detected_label, proposed_name, proposed_floor_no, display_order)
+                    values (?, ?, ?, ?, ?, ?) returning id
+                """, Long.class, id, key, sheet.get("floorLabel"), sheet.get("floorName"),
+                integerOrNull(sheet.get("floorNo")), integer(sheet.get("displayOrder"))));
         }
-        for (Map.Entry<String, Long> entry : floorIds.entrySet()) {
-            Long primarySheetId = primarySheetIds.get(entry.getKey());
-            if (primarySheetId != null) {
-                jdbcTemplate.update("update cad_floor_candidates set primary_sheet_id = ? where id = ?", primarySheetId, entry.getValue());
+        floorIds.forEach((key, floorId) -> jdbcTemplate.update(
+            "update cad_floor_candidates set primary_sheet_id = ? where id = ?", primarySheetIds.get(key), floorId));
+        for (var sheet : sheets) {
+            Long sheetId = number(sheet.get("id"));
+            Long floorId = floorIds.get(safe(sheet.get("floorKey")));
+            if (floorId != null && !Boolean.FALSE.equals(sheet.get("isPlan"))) {
+                storeSheetCandidates(id, floorId, sheetId, sheet, job, sheetIds, false);
             }
+            recognitionData.storeExtras(sheetId, sheet);
         }
         for (Map<String, Object> mapping : list(parsed.get("symbolMappings"))) {
-            jdbcTemplate.update(
-                "insert into cad_symbol_mappings(job_id, source_pattern, service_type) values (?, ?, ?) on conflict do nothing",
-                id, mapping.get("sourcePattern"), mapping.get("serviceType")
-            );
+            jdbcTemplate.update("""
+                insert into cad_symbol_mappings(job_id, source_pattern, service_type) values (?, ?, ?) on conflict do nothing
+                """, id, mapping.get("sourcePattern"), mapping.get("serviceType"));
         }
-        int floorCount = floorIds.size();
         int roomCount = count("select count(*) from cad_room_candidates where job_id = ?", id);
         int pointCount = count("select count(*) from cad_info_point_candidates where job_id = ?", id);
-        jdbcTemplate.update(
-            """
-                update cad_import_jobs set status = 'NEEDS_REVIEW', progress = 65,
-                    dxf_version = ?, summary_json = ?::jsonb, error_message = null, updated_at = now()
-                where id = ?
-                """,
-            parsed.get("dxfVersion"), json(Map.of(
-                "floorCandidates", floorCount,
-                "roomCandidates", roomCount,
-                "infoPointCandidates", pointCount,
-                "units", safe(parsed.get("units")), "recognition", parsed.getOrDefault("summary", Map.of())
-            )), id
-        );
+        jdbcTemplate.update("""
+            update cad_import_jobs set status = 'NEEDS_REVIEW', progress = 65, dxf_version = ?, source_format = ?,
+                v2_result_token = ?::uuid, summary_json = ?::jsonb, error_message = null, updated_at = now(),
+                reviewed_by = null, reviewed_at = null where id = ?
+            """, parsed.get("dxfVersion"), parsed.get("sourceFormat"), token, json(Map.of(
+                "floorCandidates", floorIds.size(), "roomCandidates", roomCount, "infoPointCandidates", pointCount,
+                "units", safe(parsed.get("units")), "recognition", parsed.getOrDefault("summary", Map.of()),
+                "engineVersion", parsed.getOrDefault("engineVersion", "2.0.0")
+            )), id);
+    }
+
+    private void storeSheetCandidates(Long jobId, Long floorId, Long sheetId, Map<String, Object> sheet,
+                                      Map<String, Object> job, Map<String, Long> sheetIds, boolean addOnly) {
+        Map<String, Long> roomIds = new LinkedHashMap<>();
+        if (addOnly) {
+            jdbcTemplate.queryForList("select id, engine_key from cad_room_candidates where source_sheet_id = ?", sheetId)
+                .forEach(room -> roomIds.put(safe(room.get("engine_key")), number(room.get("id"))));
+        }
+        for (var room : list(sheet.get("rooms"))) {
+            String key = safe(room.get("key"));
+            if (addOnly && roomIds.containsKey(key)) {
+                continue;
+            }
+            Long coordinateSheet = sheetIds.getOrDefault(safe(room.get("coordinateSheetKey")), sheetId);
+            Long candidate = jdbcTemplate.queryForObject("""
+                insert into cad_room_candidates(job_id, floor_candidate_id, source_entity_handle, source_text,
+                    proposed_code, proposed_name, proposed_room_type, x_percent, y_percent, issue_message,
+                    source_sheet_id, source_x, source_y, coordinate_sheet_id, engine_key, floor_x, floor_y, transform_version)
+                    values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) returning id
+                """, Long.class, jobId, floorId, abbreviate(safe(room.get("handle")), 128),
+                abbreviate(safe(room.get("text")), 255), abbreviate("S" + sheetId + "-" + room.get("code"), 64),
+                abbreviate(safe(room.get("name")), 128), safe(room.get("roomType")),
+                room.getOrDefault("floorXPercent", room.get("xPercent")), room.getOrDefault("floorYPercent", room.get("yPercent")),
+                abbreviate(safe(room.get("issueMessage")), 1000), sheetId, room.get("sourceX"), room.get("sourceY"),
+                coordinateSheet, key, room.get("floorX"), room.get("floorY"), room.get("transformVersion"));
+            roomIds.put(key, candidate);
+            recognitionData.evidence(jobId, "ROOM", candidate, room);
+            jdbcTemplate.update("""
+                insert into cad_room_geometries(room_candidate_id, space_type, source_geometry, geometry, coordinate_sheet_id)
+                    values (?, ?, ?::jsonb, ?::jsonb, ?)
+                """, candidate, room.get("spaceType"),
+                room.get("sourceGeometry") == null ? null : json(room.get("sourceGeometry")),
+                room.get("geometry") == null ? null : json(room.get("geometry")), sheetId);
+        }
+        String buildingCode = safe(job.get("buildingCode"));
+        String floorCode = safe(sheet.get("floorKey"));
+        Set<String> existingPointKeys = addOnly ? new HashSet<>(jdbcTemplate.queryForList(
+            "select engine_key from cad_info_point_candidates where source_sheet_id = ?", String.class, sheetId)) : Set.of();
+        for (var point : list(sheet.get("points"))) {
+            String key = safe(point.get("key"));
+            if (existingPointKeys.contains(key)) {
+                continue;
+            }
+            String localId = safe(point.get("localId"));
+            String type = safe(point.get("serviceType"));
+            if (!SERVICE_TYPES.contains(type)) {
+                type = "OTHER";
+            }
+            String code = localId.isBlank() ? "" : normalizeCode(buildingCode + "-" + floorCode + "-" + typeCode(type) + "-" + localId);
+            String issue = safe(point.get("issueMessage"));
+            Long coordinateSheet = sheetIds.getOrDefault(safe(point.get("coordinateSheetKey")), sheetId);
+            long candidate = jdbcTemplate.queryForObject("""
+                insert into cad_info_point_candidates(job_id, floor_candidate_id, room_candidate_id, source_entity_handle,
+                    cad_local_id, proposed_code, service_type, x_percent, y_percent, issue_message, source_sheet_id,
+                    source_x, source_y, coordinate_sheet_id, engine_key, symbol_key, floor_x, floor_y, transform_version)
+                    values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) returning id
+                """, Long.class, jobId, floorId, roomIds.get(safe(point.get("roomKey"))), abbreviate(safe(point.get("handle")), 128),
+                localId.isBlank() ? null : abbreviate(localId, 128), code, type,
+                point.getOrDefault("floorXPercent", point.get("xPercent")), point.getOrDefault("floorYPercent", point.get("yPercent")),
+                abbreviate(issue.isBlank() ? "请确认符号、位置及房间" : issue, 950), sheetId, point.get("sourceX"), point.get("sourceY"),
+                coordinateSheet, key, point.get("symbolKey"), point.get("floorX"), point.get("floorY"), point.get("transformVersion"));
+            recognitionData.evidence(jobId, "POINT", candidate, point);
+        }
+    }
+
+    public Map<String, Object> diffCandidates(Long jobId, Map<String, Object> sheet, Map<String, Object> geometry) {
+        var existing = one("select id from cad_import_sheets where job_id = ? and sheet_key = ?", jobId, sheet.get("key"));
+        long sheetId = number(existing.get("id"));
+        Map<String, Object> diff = new LinkedHashMap<>();
+        for (String kind : List.of("rooms", "points")) {
+            String table = kind.equals("rooms") ? "cad_room_candidates" : "cad_info_point_candidates";
+            Set<String> keys = new HashSet<>(jdbcTemplate.queryForList("select engine_key from " + table
+                + " where source_sheet_id = ?", String.class, sheetId));
+            List<Map<String, Object>> proposals = list(geometry.get(kind));
+            var additions = proposals.stream().filter(row -> !keys.contains(safe(row.get("key")))).toList();
+            diff.put(kind, Map.of("newCount", additions.size(), "existingCount", proposals.size() - additions.size(),
+                "additions", additions.stream().limit(200).map(row -> Map.of(
+                    "key", safe(row.get("key")), "label", safe(row.getOrDefault("localId", row.get("name")))
+                )).toList()));
+        }
+        return diff;
     }
 
     @Transactional
-    public void markFailed(Long id, String token, String message) {
-        jdbcTemplate.update(
-            "update cad_import_jobs set status = 'FAILED', error_message = ?, updated_at = now() where id = ? and status = 'PARSING' and parse_token = ?",
-            abbreviate(message, 2000), id, token
-        );
+    public Map<String, Object> applyLocal(Long id, Map<String, Object> payload, String operator) throws IOException {
+        var job = lockJob(id);
+        requireStatus(job, JOB_REVIEWABLE, "当前任务不能应用局部识别结果");
+        checkReviewVersion(job, payload);
+        String token = safe(payload.get("parseToken"));
+        var run = one("""
+            select report::text from cad_parse_runs where job_id = ? and parse_token::text = ?
+                and status = 'SUCCEEDED' and jsonb_exists(snapshot, 'selection')
+                and id > (select max(id) from cad_parse_runs where job_id = ? and status = 'SUCCEEDED'
+                    and not jsonb_exists(snapshot, 'selection')) and finished_at is not null
+            """, id, token, id);
+        var files = list(recognitionData.object(safe(run.get("report"))).get("geometryFiles"));
+        if (files.size() != 1) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "局部识别结果已失效");
+        }
+        var file = files.get(0);
+        String key = safe(file.get("sheetKey"));
+        var sheet = one("""
+            select s.id, f.id as floor_id, f.floor_key from cad_import_sheets s join cad_floor_candidates f
+                on s.job_id = f.job_id and s.floor_label = f.detected_label
+                where s.job_id = ? and s.sheet_key = ? and s.plan_sheet
+            """, id, key);
+        long sheetId = number(sheet.get("id"));
+        var geometry = recognitionData.geometryFile(recognitionData.runDirectory(id, token),
+            Map.of("key", key, "geometryFileName", file.get("fileName")));
+        List<String> roomKeys = recognitionData.strings(payload.get("roomKeys"), 200);
+        List<String> pointKeys = recognitionData.strings(payload.get("pointKeys"), 200);
+        boolean applyOther = bool(payload.get("applyOther"));
+        if (roomKeys.isEmpty() && pointKeys.isEmpty() && !applyOther) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请选择要纳入复核的局部识别成果");
+        }
+        geometry.put("rooms", list(geometry.get("rooms")).stream().filter(row -> roomKeys.contains(safe(row.get("key")))).toList());
+        geometry.put("points", list(geometry.get("points")).stream().filter(row -> pointKeys.contains(safe(row.get("key")))).toList());
+        geometry.put("floorKey", sheet.get("floor_key"));
+        storeSheetCandidates(id, number(sheet.get("floor_id")), sheetId, geometry, job, Map.of(key, sheetId), true);
+        if (applyOther) {
+            recognitionData.storeExtras(sheetId, geometry);
+        }
+        jdbcTemplate.update("update cad_import_jobs set status = 'NEEDS_REVIEW', review_version = review_version + 1, updated_at = now() where id = ?", id);
+        auditService.log(operator, "CAD_APPLY_RECOGNITION_DIFF", "CAD_IMPORT_JOB", id, payload, "SUCCESS", "将选择的新增项纳入复核");
+        return detail(id);
     }
 
     public Path sourcePath(Long id) {
@@ -629,57 +743,47 @@ public class CadImportService {
         catch (JsonProcessingException error) { throw new IllegalStateException(error); }
     }
 
-    @Transactional
-    public String prepareRegions(Long id, Map<String, Object> payload, String operator) {
-        var job = lockJob(id);
-        requireStatus(job, Set.of("NEEDS_REVIEW", "READY_TO_PUBLISH", "FAILED"), "当前任务不能重新划分图纸");
-        if (!java.util.Objects.equals(number(job.get("reviewVersion")), number(payload.get("reviewVersion")))) throw new ResponseStatusException(HttpStatus.CONFLICT, "复核版本已变化，请刷新");
+    void storeRegions(Long id, Map<String, Object> job, Map<String, Object> payload, String operator) {
+        requireStatus(job, Set.of("NEEDS_REVIEW", "READY_TO_PUBLISH", "FAILED", "CANCELLED"), "当前任务不能重新划分图纸");
+        checkReviewVersion(job, payload);
         var regions = list(payload.get("regions"));
-        if (regions.isEmpty() || regions.size() > 80) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请提供 1 到 80 个图纸区域");
-        for (var region : regions) {
-            required(region.get("title"), "图纸标题不能为空");
-            if (integerOrNull(region.get("floorNo")) == null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请指定楼层号");
-            try {
-                double x = Double.parseDouble(safe(region.get("minX"))), y = Double.parseDouble(safe(region.get("minY"))), xx = Double.parseDouble(safe(region.get("maxX"))), yy = Double.parseDouble(safe(region.get("maxY")));
-                if (!Double.isFinite(x + y + xx + yy) || xx <= x || yy <= y) throw new NumberFormatException();
-            } catch (NumberFormatException error) { throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "图框范围不合法"); }
+        if (regions.isEmpty() || regions.size() > 80) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请提供 1 到 80 个图纸区域");
         }
-        jdbcTemplate.update("update cad_import_jobs set manual_regions = ?::jsonb, status = 'FAILED', review_version = review_version + 1 where id = ?", json(regions), id);
-        auditService.log(operator, "CAD_REGIONS_REPLACE", "CAD_IMPORT_JOB", id, payload, "SUCCESS", "人工划分图纸并重新生成候选");
-        return markParsing(id);
+        for (var region : regions) {
+            if (required(region.get("title"), "图纸标题不能为空").length() > 255 || integerOrNull(region.get("floorNo")) == null) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "图纸标题或楼层号无效");
+            }
+            try {
+                double x = Double.parseDouble(safe(region.get("minX")));
+                double y = Double.parseDouble(safe(region.get("minY")));
+                double xx = Double.parseDouble(safe(region.get("maxX")));
+                double yy = Double.parseDouble(safe(region.get("maxY")));
+                if (!Double.isFinite(x + y + xx + yy) || xx <= x || yy <= y) {
+                    throw new NumberFormatException();
+                }
+            } catch (NumberFormatException error) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "图框范围不合法");
+            }
+        }
+        jdbcTemplate.update("update cad_import_jobs set manual_regions = ?::jsonb where id = ?", json(regions), id);
+        auditService.log(operator, "CAD_REGIONS_REPLACE", "CAD_IMPORT_JOB", id, payload, "SUCCESS", "人工划分图纸并重新识别");
+    }
+
+    void checkReviewVersion(Map<String, Object> job, Map<String, Object> payload) {
+        if (!java.util.Objects.equals(number(job.get("reviewVersion")), number(payload.get("reviewVersion")))) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "复核版本已变化，请刷新");
+        }
+    }
+
+    public Map<String, Object> jobMetadata(Long id) {
+        return findJob(id);
     }
 
     public String publicOutputBase(Long id) {
         Map<String, Object> job = findJob(id);
         String source = safe(job.get("sourceFileUrl"));
         return source.substring(0, source.lastIndexOf('/') + 1);
-    }
-
-    private void savePointCandidates(Long jobId, Long floorCandidateId, Map<String, Object> sheet, Map<String, Object> job) {
-        String buildingCode = safe(job.get("buildingCode"));
-        String floorCode = safe(sheet.get("floorCode"));
-        for (Map<String, Object> point : list(sheet.get("points"))) {
-            String localId = safe(point.get("localId"));
-            String type = SERVICE_TYPES.contains(safe(point.get("serviceType"))) ? safe(point.get("serviceType")) : "OTHER";
-            String proposed = normalizeCode(buildingCode + "-" + floorCode + "-" + typeCode(type) + "-" + localId);
-            String issue = "须确认符号位置及房间；相同编号请合并或分别编号";
-            String converterIssue = safe(point.get("issueMessage"));
-            if (StringUtils.hasText(converterIssue)) {
-                issue = abbreviate(converterIssue, 1000 - issue.length() - 1) + "；" + issue;
-            }
-            jdbcTemplate.update(
-                """
-                    insert into cad_info_point_candidates(
-                        job_id, floor_candidate_id, room_candidate_id, source_entity_handle,
-                        cad_local_id, proposed_code, service_type, x_percent, y_percent,
-                        confidence, issue_message, source_sheet_id, source_x, source_y, coordinate_sheet_id
-                    ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                jobId, floorCandidateId, null, point.get("handle"), localId, proposed, type,
-                point.get("xPercent"), point.get("yPercent"), decimal(point.get("confidence")), issue,
-                sheet.get("id"), point.get("sourceX"), point.get("sourceY"), sheet.get("id")
-            );
-        }
     }
 
     private java.math.BigDecimal coordinate(Object value) {
@@ -707,6 +811,12 @@ public class CadImportService {
         try {
             double[][] anchors = list(payload.get("anchors")).stream().map(row -> new double[]{coordinate(row.get("sourceX")).doubleValue(), coordinate(row.get("sourceY")).doubleValue(), coordinate(row.get("targetX")).doubleValue(), coordinate(row.get("targetY")).doubleValue()}).toArray(double[][]::new);
             var transform = new CadAffineTransform(anchors);
+            var targetSheet = one("select sheet_key, bounds_json from cad_import_sheets where id = ?", target);
+            var targetBounds = parseBounds(targetSheet.get("bounds_json"));
+            jdbcTemplate.update("""
+                update cad_import_sheets set registration_json = ?::jsonb where id = ?
+                """, json(Map.of("method", "MANUAL_AFFINE", "anchors", payload.get("anchors"),
+                    "targetSheetKey", targetSheet.get("sheet_key"), "transformVersion", number(job.get("reviewVersion")) + 1)), source);
             Map<String, Object> sourceBounds = parseBounds(one(
                 "select bounds_json from cad_import_sheets where id = ? and job_id = ?", source, id
             ).get("bounds_json"));
@@ -714,7 +824,13 @@ public class CadImportService {
                 for (var row : jdbcTemplate.queryForList("select id, source_x, source_y from " + table + " where floor_candidate_id = ? and source_sheet_id = ? and source_x is not null and source_y is not null", floorId, source)) {
                     double[] sourcePercent = sourcePercent(row, sourceBounds);
                     double[] xy = transform.apply(sourcePercent[0], sourcePercent[1]);
-                    jdbcTemplate.update("update " + table + " set x_percent = ?, y_percent = ?, coordinate_sheet_id = ?, confirmed = false where id = ?", xy[0], xy[1], target, row.get("id"));
+                    double fx = decimal(targetBounds.get("minX")).doubleValue() + xy[0] / 100 *
+                        (decimal(targetBounds.get("maxX")).doubleValue() - decimal(targetBounds.get("minX")).doubleValue());
+                    double fy = decimal(targetBounds.get("maxY")).doubleValue() - xy[1] / 100 *
+                        (decimal(targetBounds.get("maxY")).doubleValue() - decimal(targetBounds.get("minY")).doubleValue());
+                    jdbcTemplate.update("update " + table + " set x_percent = ?, y_percent = ?, coordinate_sheet_id = ?, "
+                        + "floor_x = ?, floor_y = ?, transform_version = ?, confirmed = false where id = ?",
+                        xy[0], xy[1], target, fx, fy, number(job.get("reviewVersion")) + 1, row.get("id"));
                 }
             }
         } catch (IllegalArgumentException | NullPointerException error) {
@@ -749,6 +865,88 @@ public class CadImportService {
         jdbcTemplate.update("update cad_import_jobs set status = 'NEEDS_REVIEW', review_version = review_version + 1, updated_at = now() where id = ?", id);
         auditService.log(operator, "CAD_CANDIDATE_ADD", "CAD_IMPORT_JOB", id, payload, "SUCCESS", "人工补录候选");
         return detail(id);
+    }
+
+    private void saveRoomGeometries(long jobId, List<Map<String, Object>> rows) {
+        for (var row : rows) {
+            Long room = number(row.get("id"));
+            Long sheet = number(row.get("sheetId"));
+            if (!(row.get("geometry") instanceof Map<?, ?> geometry) || !"Polygon".equals(geometry.get("type"))) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "房间边界必须是多边形");
+            }
+            recognitionData.validatePaths(geometry.get("coordinates"), true);
+            one("""
+                select r.id from cad_room_candidates r join cad_floor_candidates f on f.id = r.floor_candidate_id
+                    join cad_import_sheets s on s.job_id = r.job_id and s.floor_label = f.detected_label
+                where r.job_id = ? and r.id = ? and s.id = ?
+                """, jobId, room, sheet);
+            jdbcTemplate.update("""
+                insert into cad_room_geometries(room_candidate_id, space_type, geometry, coordinate_sheet_id)
+                    values (?, 'UNKNOWN', ?::jsonb, ?)
+                on conflict(room_candidate_id) do update set geometry = excluded.geometry,
+                    coordinate_sheet_id = excluded.coordinate_sheet_id,
+                    transform_version = cad_room_geometries.transform_version + 1
+                """, room, json(geometry), sheet);
+        }
+    }
+
+    @Transactional
+    public Map<String, Object> updateLayers(Long jobId, Map<String, Object> payload) {
+        Map<String, Object> job = lockJob(jobId);
+        requireStatus(job, JOB_REVIEWABLE, "当前任务不能修改图层规则");
+        checkReviewVersion(job, payload);
+        for (var row : recognitionData.parseLayers(payload.get("layers"))) {
+            if (jdbcTemplate.update("""
+                update cad_import_layers set category = ?, visible = ?, selected = ?,
+                    classification_evidence = 'REVIEWER', updated_at = now()
+                    where job_id = ? and layer_name = ?
+                """, row.get("category"), row.get("visible"), row.get("selected"), jobId, row.get("layerName")) != 1) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "图层已经变化");
+            }
+        }
+        jdbcTemplate.update("update cad_import_jobs set review_version = review_version + 1, updated_at = now() where id = ?", jobId);
+        return detail(jobId);
+    }
+
+    @Transactional(readOnly = true)
+    public Map<String, Object> previewPublish(Long id) {
+        Map<String, Object> job = findJob(id);
+        requireStatus(job, JOB_REVIEWABLE, "当前任务不能预览发布");
+        return Map.of("reviewVersion", job.get("reviewVersion"), "changes", planPublication.preview(id), "switches", planPublication.switches(id),
+            "issues", validatePublishReadiness(id, number(job.get("buildingId"))));
+    }
+
+    @Transactional
+    public Map<String, Object> calibrateSheet(Long jobId, Map<String, Object> payload, String operator) {
+        var job = lockJob(jobId);
+        requireStatus(job, JOB_REVIEWABLE, "当前任务不能校准图纸");
+        checkReviewVersion(job, payload);
+        Long sheetId = number(payload.get("sheetId"));
+        var sheet = one("select bounds_json from cad_import_sheets where id = ? and job_id = ?", sheetId, jobId);
+        var bounds = parseBounds(sheet.get("bounds_json"));
+        for (String field : List.of("x1", "y1", "x2", "y2", "knownMeters")) {
+            if (!(payload.get(field) instanceof Number n) || !Double.isFinite(n.doubleValue())) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请输入校准点坐标和已知长度");
+            }
+        }
+        double dx = Math.abs(coordinate(payload.get("x1")).doubleValue() - coordinate(payload.get("x2")).doubleValue())
+            * (decimal(bounds.get("maxX")).doubleValue() - decimal(bounds.get("minX")).doubleValue()) / 100;
+        double dy = Math.abs(coordinate(payload.get("y1")).doubleValue() - coordinate(payload.get("y2")).doubleValue())
+            * (decimal(bounds.get("maxY")).doubleValue() - decimal(bounds.get("minY")).doubleValue()) / 100;
+        double distance = Math.hypot(dx, dy);
+        double meters = decimal(payload.get("knownMeters")).doubleValue();
+        if (!(distance > 0 && meters > 0 && meters < 1_000_000 && Double.isFinite(meters / distance))) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "已知尺寸和图纸参考点无效");
+        }
+        Map<String, Object> calibration = Map.of(
+            "metersPerDrawingUnit", meters / distance, "knownMeters", meters, "drawingUnits", distance, "reviewedBy", operator);
+        jdbcTemplate.update("""
+            update cad_import_sheets set recognition_metadata = jsonb_set(recognition_metadata, '{calibration}', ?::jsonb)
+                where id = ?
+            """, json(calibration), sheetId);
+        jdbcTemplate.update("update cad_import_jobs set review_version = review_version + 1, updated_at = now() where id = ?", jobId);
+        auditService.log(operator, "CAD_CALIBRATION", "CAD_IMPORT_JOB", jobId, calibration, "SUCCESS", "已保存规划长度校准");
+        return detail(jobId);
     }
 
     private void updateSheets(Long jobId, List<Map<String, Object>> rows) {
@@ -842,8 +1040,9 @@ public class CadImportService {
 
     private void updatePoints(Long jobId, List<Map<String, Object>> rows) {
         for (Map<String, Object> row : rows) {
-            String code = required(row.get("proposedCode"), "信息点ID不能为空");
-            if (!INFO_POINT_CODE.matcher(code).matches() || code.length() > 64) {
+            String code = safe(row.get("proposedCode"));
+            if ((!code.isBlank() && !INFO_POINT_CODE.matcher(code).matches()) || code.length() > 64
+                || code.isBlank() && bool(row.get("confirmed")) && !"SKIP".equals(row.get("action"))) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "信息点ID仅支持 64 位以内英文字母、数字和短横线");
             }
             String type = safe(row.get("serviceType"));
@@ -884,7 +1083,7 @@ public class CadImportService {
         for (Map<String, Object> floor : floors) {
             Long floorCandidateId = number(floor.get("id"));
             for (String table : List.of("cad_room_candidates", "cad_info_point_candidates")) {
-                int unresolved = count("select count(*) from " + table + " where floor_candidate_id = ? and selected = true and action <> 'SKIP' and (confirmed = false or coordinate_sheet_id is distinct from ? or x_percent is null or y_percent is null)", floorCandidateId, floor.get("primary_sheet_id"));
+                int unresolved = count("select count(*) from " + table + " where floor_candidate_id = ? and selected = true and action <> 'SKIP' and (confirmed = false or btrim(proposed_code) = '' or coordinate_sheet_id is distinct from ? or x_percent is null or y_percent is null)", floorCandidateId, floor.get("primary_sheet_id"));
                 if (unresolved > 0) {
                     issues.add(floor.get("proposed_name") + " 有 " + unresolved + " 个" + (table.equals("cad_room_candidates") ? "房间" : "信息点") + "未确认或未配准到主图");
                 }
@@ -924,7 +1123,7 @@ public class CadImportService {
             if (floor.get("primary_sheet_id") == null || count(
                 """
                     select count(*) from cad_import_sheets sheet
-                    where sheet.id = ? and sheet.job_id = ? and sheet.selected = true
+                    where sheet.id = ? and sheet.job_id = ? and sheet.selected = true and sheet.plan_sheet
                       and sheet.floor_label = ?
                     """,
                 floor.get("primary_sheet_id"), jobId, floor.get("detected_label")
@@ -1063,7 +1262,7 @@ public class CadImportService {
                        b.code as "buildingCode", b.name as "buildingName",
                        job.original_file_name as "originalFileName", job.source_file_url as "sourceFileUrl",
                        job.file_size as "fileSize", job.checksum_sha256 as "checksumSha256",
-                       job.dxf_version as "dxfVersion", job.drawing_scope as "drawingScope",
+                       job.dxf_version as "dxfVersion", job.source_format as "sourceFormat", job.drawing_scope as "drawingScope",
                        job.status, job.progress, job.review_version as "reviewVersion", job.summary_json as summary,
                        job.error_message as "errorMessage", job.uploaded_by as "uploadedBy",
                        job.reviewed_by as "reviewedBy", job.reviewed_at as "reviewedAt",
@@ -1079,14 +1278,14 @@ public class CadImportService {
         return rows.get(0);
     }
 
-    private Map<String, Object> lockJob(Long id) {
+    Map<String, Object> lockJob(Long id) {
         List<Map<String, Object>> rows = jdbcTemplate.queryForList(
             """
                 select job.id, job.job_no as "jobNo", job.building_id as "buildingId",
                        b.code as "buildingCode", job.checksum_sha256 as "checksumSha256",
                        job.source_file_url as "sourceFileUrl", job.status, job.parse_token as "parseToken", job.review_version as "reviewVersion"
                 from cad_import_jobs job join buildings b on b.id = job.building_id
-                where job.id = ? for update
+                where job.id = ? for update of job
                 """, id
         );
         if (rows.isEmpty()) {
@@ -1101,31 +1300,27 @@ public class CadImportService {
         }
     }
 
-    private void validateDxf(MultipartFile file) throws IOException {
-        if (file == null || file.isEmpty()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "DXF 文件不能为空");
+    private String validateDxf(MultipartFile file) throws IOException {
+        if (file == null || file.isEmpty() || file.getSize() > properties.getMaxFileSizeBytes()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "CAD 文件为空或超过上传大小限制");
         }
-        if (file.getSize() > properties.getMaxFileSizeBytes()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "DXF 文件超过 256 MiB 限制");
-        }
-        String extension = StringUtils.getFilenameExtension(file.getOriginalFilename());
-        String normalized = extension == null ? "" : extension.toLowerCase(Locale.ROOT);
-        if ("dwg".equals(normalized) && !properties.isEnableDwg()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "当前仅支持 DXF，DWG 请先另存为 DXF");
-        }
-        if (!properties.getAllowedExtensions().stream().map(value -> value.toLowerCase(Locale.ROOT)).toList().contains(normalized)) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "当前仅支持 DXF 文件");
-        }
+        String extension = safe(StringUtils.getFilenameExtension(file.getOriginalFilename())).toLowerCase(Locale.ROOT);
         String signature;
         try (InputStream input = file.getInputStream()) {
             signature = new String(input.readNBytes(4096), java.nio.charset.StandardCharsets.UTF_8);
         }
-        if (signature.startsWith("AutoCAD Binary DXF")) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "暂不支持二进制 DXF，请另存为 ASCII DXF");
+        if ("dwg".equals(extension) && Pattern.compile("^AC10[0-9]{2}").matcher(signature).find()) {
+            return "DWG";
         }
-        if (!ASCII_DXF_HEADER.matcher(signature).lookingAt()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "文件内容不是有效的 DXF");
+        if ("dxf".equals(extension)) {
+            if (signature.startsWith("AutoCAD Binary DXF\r\n" + (char) 26 + (char) 0)) {
+                return "BINARY_DXF";
+            }
+            if (ASCII_DXF_HEADER.matcher(signature).lookingAt()) {
+                return "ASCII_DXF";
+            }
         }
+        throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "文件内容与 DWG/DXF 扩展名不匹配");
     }
 
     private String sha256(MultipartFile file) throws IOException {

@@ -148,6 +148,7 @@ final class CadReviewAssistance {
             if ("MATCH".equals(floor.get("action")) && existing.stream().anyMatch(r -> Objects.equals(id(r.get("floorId")), id(floor.get("targetFloorId"))) && normalized(r.get("code")).equals(normalized(room.get("proposedCode"))))) return "房间编号已存在，请关联已有房间";
         }
         if (!Boolean.TRUE.equals(room.get("confirmed"))) {
+            if (requiresIndividualReview(room)) return "识别证据须逐项核对";
             if (string(room.get("sourceText")).matches(".*(引至|引自|设权限|排风|详见|说明|示意|注[:：]).*")) return "疑似说明文字，请对照原图逐项确认或跳过";
             if ("CREATE".equals(room.get("action")) && (rooms.stream().anyMatch(r -> active(r) && !Objects.equals(r.get("id"), room.get("id")) && normalized(r.get("proposedName")).equals(normalized(room.get("proposedName")))) || ("MATCH".equals(floor.get("action")) && existing.stream().anyMatch(r -> Objects.equals(id(r.get("floorId")), id(floor.get("targetFloorId"))) && normalized(r.get("name")).equals(normalized(room.get("proposedName"))))))) return "存在同名房间，请核对重复或关联后逐项确认";
         }
@@ -157,6 +158,7 @@ final class CadReviewAssistance {
     private static String pointIssue(Map<String, Object> point, Map<String, Object> floor, List<Map<String, Object>> rooms, List<Map<String, Object>> points, List<Map<String, Object>> floors, Set<String> existingCodes, List<Map<String, Object>> existingRooms) {
         String geometry = coordinateIssue(point, floor);
         if (geometry != null) return geometry;
+        if (requiresIndividualReview(point)) return "识别证据须逐项核对";
         String code = string(point.get("proposedCode"));
         if (!code.matches("[A-Za-z0-9-]{1,64}")) return "信息点ID格式无效";
         if (!Set.of("DATA", "VOICE", "ACCESS_CONTROL", "SURVEILLANCE", "AP", "PRINTER", "OTHER").contains(string(point.get("serviceType")))) return "信息点类型无效";
@@ -167,6 +169,11 @@ final class CadReviewAssistance {
         if (room == null || !active(room)) return "尚未分配有效的同楼层房间";
         if (!Boolean.TRUE.equals(room.get("confirmed")) || roomIssue(room, floor, rooms, existingRooms) != null) return "所属房间尚未完成有效复核";
         return null;
+    }
+
+    private static boolean requiresIndividualReview(Map<String, Object> row) {
+        return !Boolean.TRUE.equals(row.get("confirmed")) && row.get("confidenceLevel") instanceof String level
+            && !"HIGH".equals(level);
     }
 
     private static String coordinateIssue(Map<String, Object> row, Map<String, Object> floor) {

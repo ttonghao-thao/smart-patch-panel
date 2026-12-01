@@ -1,0 +1,219 @@
+from __future__ import annotations
+
+import json
+import os
+import resource
+import sys
+import time
+from collections import Counter
+from pathlib import Path
+
+import cv2
+import ezdxf
+
+from .contracts import ConvertRequest, Result
+from .entities import Drawing
+from .ingestion import load
+from .registration import align, anchors
+from .rendering import render
+from .sheets import NON_PLANS, SpatialSheetIndex, covers, discover, layer_inventory, size
+from .spaces import RoomIndex, detect_rooms
+from .symbols import (
+    builtin_templates, exclusions, gather, identifier_rules, match_glyphs, symbol_results,
+)
+from .topology import topology
+
+UNITS = {0: "UNITLESS", 1: "INCH", 2: "FOOT", 4: "MILLIMETER", 5: "CENTIMETER", 6: "METER"}
+MAX_RESULT = 32 * 1024 * 1024
+
+
+def dump(path, value):
+    temporary = path.with_name(path.name + ".tmp")
+    with temporary.open("w", encoding="utf-8") as stream:
+        json.dump(value, stream, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+    temporary.replace(path)
+
+
+def limits():
+    return (
+        int(os.environ.get("CAD_MAX_FILE_SIZE_MB", "256")) * 1024**2,
+        int(os.environ.get("CAD_MAX_BLOCK_DEPTH", "20")),
+        int(os.environ.get("CAD_MAX_EXPANDED_ENTITIES", "2000000")),
+    )
+
+
+def run(request: ConvertRequest, output: Path):
+    start = time.monotonic()
+    stages = {}
+    current = None
+    last = start
+
+    def stage(name, progress, message):
+        nonlocal current, last
+        now = time.monotonic()
+        if current:
+            stages[current] = stages.get(current, 0) + round((now - last) * 1000)
+        current, last = name, now
+        dump(output / "progress.json", {"stage": name, "progress": progress, "message": message,
+                                        "elapsedMs": round((now - start) * 1000)})
+
+    cv2.setNumThreads(1)
+    ezdxf.options.load_proxy_graphics = False
+    max_file_size, max_depth, max_entities = limits()
+    stage("VALIDATING", 8, "正在检查格式和原始文件")
+    doc, source_format, checksum, issues = load(Path(request.sourcePath), output, max_file_size, stage)
+    issues = issues[:125]
+    drawing = Drawing(doc, max_depth, max_entities)
+    stage("EXPANDING_BLOCKS", 27, "正在展开图块并保留属性和来源")
+    for layout in doc.layouts:
+        drawing.read(layout)
+    if not sum(len(items) for items in drawing.layouts.values()):
+        raise ValueError("图纸没有可解析实体")
+    stage("CLASSIFYING_SHEETS", 35, "正在识别布局、图框、楼层和专业")
+    indexes = {key: SpatialSheetIndex(rows) for key, rows in drawing.layouts.items()}
+    sheets = discover(drawing, request.regions, indexes)
+    layers = layer_inventory(drawing, request.layerProfiles)
+    metadata = {r["name"]: r for r in layers}
+
+    def layer(e):
+        return metadata[e.layer]["category"]
+
+    if request.selection:
+        sheets = [s for s in sheets if s.key == request.selection.sheetKey]
+        if not sheets:
+            raise ValueError("局部重识别的图纸区域已变化，请刷新后选择")
+    if sum(drawing.unsupported.values()):
+        issues.append({"code": "ENTITY_COVERAGE", "message": "部分 CAD 图元未参与几何分析，请查看覆盖率",
+                       "entityTypes": dict(drawing.unsupported)})
+
+    result, legend_rows, unknowns, geometry_files, reference = [], [], {}, [], {}
+    rules = identifier_rules(request.recognitionRules)
+    templates = request.symbolTemplates + builtin_templates()
+    unit_code = int(doc.units or 0)
+    option = request.recognitionOptions
+    block_cache = {}
+    overlay_count = Counter()
+    for i, sheet in enumerate(sheets):
+        pct = 39 + int(i / len(sheets) * 48)
+        stage("ANALYZING_SHEET", pct, f"正在分析 {i+1}/{len(sheets)} 张图纸")
+        sheet_rows = indexes[sheet.layout].query(sheet.bounds)
+        relevant = [e for e in sheet_rows if metadata[e.layer]["selected"]
+                    and (not e.point or covers(sheet.bounds, e.owner_point or e.point))]
+        # Preserve an attached label outside its visual crop when its physical symbol is inside.
+        by_entity = {e.entity_id for e in relevant}
+        if relevant:
+            for e in drawing.layouts[sheet.layout]:
+                if e.kind == "ATTRIB" and e.parent_id in by_entity and e.entity_id not in by_entity:
+                    relevant.append(e)
+        glyphs, children = gather(relevant, layer, size(sheet.bounds), block_cache)
+        sections, legends = exclusions(relevant, glyphs, sheet.bounds, layer, option.detectLegends)
+        recognition_rows = [e for e in relevant if layer(e) != "LEGEND"
+                            and (not (e.owner_point or e.point) or not any(covers(b, e.owner_point or e.point)
+                                                                         for b in sections))]
+        glyphs = [g for g in glyphs if layer(g.entity) != "LEGEND" and not any(covers(b, g.point) for b in sections)]
+        sheet_issues = []
+        if not sheet.floor_label:
+            sheet_issues.append({"code": "FLOOR_UNDETERMINED", "message": "缺少可信楼层标注，请人工指定图框及楼层"})
+        if sheet.floor_range:
+            sheet_issues.append({"code": "STANDARD_FLOOR_TEMPLATE", "message": "标准层范围作为复核模板，不展开已安装资源"})
+        rooms, room_index = detect_rooms(recognition_rows, sheet.bounds, layer, sheet_issues) if (
+            option.detectRooms and sheet.professional not in NON_PLANS
+        ) else ([], RoomIndex([], size(sheet.bounds)))
+        match_glyphs(glyphs, templates, option.enableImageMatching, sheet_issues)
+        symbols, points, assets, groups = symbol_results(glyphs, children, recognition_rows, rules, sheet.bounds,
+                                                         room_index, sheet, option, layer)
+        routes, links, topology_report = topology(
+            recognition_rows, glyphs, sheet.bounds, layer, "DECLARED_UNIT" if unit_code else "UNCALIBRATED", sheet_issues,
+        ) if option.detectRoutes else ([], [], {})
+        for items in (rooms, points, assets, routes, links, symbols):
+            for item in items:
+                item["sheetKey"] = sheet.key
+                if sheet.primary and "sourceX" in item:
+                    item.update(floorX=item["sourceX"], floorY=item["sourceY"], coordinateSheetKey=sheet.key,
+                                transformVersion=1)
+            overlay_count.update(item["confidenceLevel"] for item in items)
+        if request.selection:
+            selection = request.selection
+
+            def include(row):
+                if selection.layers and row.get("layer") not in selection.layers and not any(
+                    e.get("layer") in selection.layers for e in row.get("sourceEntities", ())
+                ):
+                    return False
+                if not selection.bounds:
+                    return True
+                if "xPercent" in row:
+                    return covers(selection.bounds, (row["xPercent"], row["yPercent"]))
+                if "position" in row:
+                    return covers(selection.bounds, row["position"])
+                geometry = row.get("geometry", {})
+                return any(covers(selection.bounds, p) for p in geometry.get("coordinates", ()) if len(p) == 2)
+
+            rooms, points, symbols, assets, routes, links = ([row for row in items if include(row)]
+                                                              for items in (rooms, points, symbols, assets, routes, links))
+            for group in groups:
+                group["members"] = [member for member in group["members"] if include(member)]
+                group["count"] = len(group["members"])
+            legends = [row for row in legends if include(row)]
+        result.append({
+            **sheet.result(), "entityCount": len(sheet_rows),
+            "rooms": rooms, "points": points, "assets": assets,
+            "symbols": symbols, "routes": routes, "topologyCandidates": links, "topology": topology_report,
+        })
+        if not request.selection:
+            reference[sheet.key] = (anchors(recognition_rows, layer), sheet.bounds)
+            stage("RENDERING_SHEET", pct + 2, f"正在渲染 {i+1}/{len(sheets)} 张图纸")
+            filename = f"sheet-{i+1:03}.svg"
+            render(doc, sheet.layout, sheet_rows, sheet.bounds, output / filename)
+            result[-1]["previewFileName"] = filename
+        for group in groups:
+            if not group["count"]:
+                continue
+            aggregate = unknowns.setdefault(group["key"], {**group, "members": [], "count": 0})
+            aggregate["members"].extend({**row, "sheetKey": sheet.key} for row in group["members"])
+            aggregate["count"] += group["count"]
+        legend_rows.extend({**row, "sheetKey": sheet.key} for row in legends)
+        issues.extend({**item, "sheetKey": sheet.key} for item in sheet_issues)
+    stage("FUSING_RESULTS", 90, "正在核对跨专业配准、重复编号和风险")
+    if not request.selection:
+        align(result, reference, issues)
+    risers = {}
+    for sheet in result:
+        for junction in sheet["topology"].get("junctions", []):
+            if junction["kind"] == "RISER" and junction.get("reference"):
+                risers.setdefault(junction["reference"], []).append({"sheetKey": sheet["key"],
+                                                                      "floorKey": sheet["floorKey"], **junction})
+    totals = {key: sum(len(row[key]) for row in result) for key in ("rooms", "points", "assets", "symbols", "routes", "topologyCandidates")}
+    for i, row in enumerate(result):
+        filename = f"geometry-{i+1:03}.json"
+        artifact = {"sheetKey": row["key"], "topology": row.pop("topology")}
+        for key in ("rooms", "points", "assets", "symbols", "routes", "topologyCandidates"):
+            artifact[key] = row.pop(key)
+        dump(output / filename, artifact)
+        if (output / filename).stat().st_size > MAX_RESULT:
+            raise ValueError("单图成果超过 32 MiB，请缩小图框或按专业拆分")
+        row["geometryFileName"] = filename
+        geometry_files.append({"sheetKey": row["key"], "fileName": filename})
+    stage("WRITING_RESULTS", 97, "正在保存候选、几何和识别证据")
+    end = time.monotonic()
+    stages[current] = stages.get(current, 0) + round((end - last) * 1000)
+    elapsed_ms = round((end - start) * 1000)
+    rss = max(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss, resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss)
+    memory = round(rss / (1024**2 if sys.platform == "darwin" else 1024), 2)
+    unit = UNITS.get(unit_code, f"DXF_UNIT_{unit_code}")
+    issue_counts = Counter(issue["code"] for issue in issues)
+    return Result(
+        sourceFormat=source_format, dxfVersion=doc.dxfversion, units=unit, layers=layers, sheets=result,
+        symbolMappings=[{"sourcePattern": pattern, "serviceType": kind} for _, kind, pattern in rules],
+        geometryFiles=geometry_files, legends=legend_rows, unknownSymbolGroups=list(unknowns.values()),
+        issues=issues[:1000], summary={"sheetCount": len(result), "units": unit, "checksumSha256": checksum, **totals},
+        qualityReport={
+            "totals": totals, "confidenceLevels": dict(overlay_count), "issueCounts": dict(issue_counts),
+            "recognizedEntities": dict(drawing.coverage), "unsupportedEntities": dict(drawing.unsupported),
+            "entityCoverage": round(sum(drawing.coverage.values()) /
+                                    max(1, sum(drawing.coverage.values()) + sum(drawing.unsupported.values())), 4),
+            "crossFloorRisers": {key: rows for key, rows in risers.items() if len({r["floorKey"] for r in rows}) > 1},
+            "stageElapsedMs": stages, "rollup": "CANDIDATE_EVIDENCE",
+        },
+        performance={"elapsedMs": elapsed_ms, "peakMemoryMb": memory, "expandedEntityCount": drawing.expanded},
+    )

@@ -46,6 +46,7 @@ public class SecurityConfig {
             .authorizeHttpRequests(auth -> auth
                 .dispatcherTypeMatchers(DispatcherType.ASYNC, DispatcherType.ERROR).permitAll()
                 .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
+                .requestMatchers("/uploads/.cad-runs/**").denyAll()
                 .requestMatchers("/api/auth/login", "/api/health", "/api/mobile/**", "/uploads/**", "/ws/**").permitAll()
                 .anyRequest().authenticated()
             )

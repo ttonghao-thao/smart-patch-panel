@@ -6,15 +6,93 @@ import Static from 'ol/source/ImageStatic';
 import View from 'ol/View';
 import Feature from 'ol/Feature';
 import Point from 'ol/geom/Point';
+import Polygon from 'ol/geom/Polygon';
+import LineString from 'ol/geom/LineString';
+import DragBox from 'ol/interaction/DragBox';
+import Draw from 'ol/interaction/Draw';
+import Modify from 'ol/interaction/Modify';
+import Translate from 'ol/interaction/Translate';
+import type { CadBounds, CadPosition, CadShape } from '../types/cadRecognition';
 import VectorLayer from 'ol/layer/Vector';
 import VectorSource from 'ol/source/Vector';
 import { Circle as CircleStyle, Fill, Stroke, Style, Text } from 'ol/style';
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 
-const props = defineProps<{ url?: string; markers?: { key: string; x: number; y: number; label: string; confirmed: boolean }[]; selectedKey?: string }>();
-const emit = defineEmits<{ select: [key: string]; pick: [x: number, y: number] }>();
+const props = defineProps<{ url?: string; markers?: { key: string; x: number; y: number; label: string; confirmed: boolean }[]; selectedKey?: string; shapes?: CadShape[];
+  interaction?: 'box' | 'draw-room' | 'edit-room' | 'move-marker'; interactionKey?: string }>();
+const emit = defineEmits<{
+  select: [key: string]; pick: [x: number, y: number]; box: [bounds: CadBounds];
+  polygon: [coordinates: CadPosition[][]]; move: [key: string, position: CadPosition]
+}>();
 let generation = 0;
 const vectors = new VectorSource();
+const shapes = new VectorSource<Feature<Polygon | LineString>>();
+let interaction: DragBox | Draw | Modify | Translate | undefined;
+
+function world(point: CadPosition): CadPosition {
+  return [point[0] / 100 * extent[2]!, (100 - point[1]) / 100 * extent[3]!];
+}
+
+function fromWorld(point: number[]): CadPosition {
+  return [Math.max(0, Math.min(100, point[0]! / extent[2]! * 100)),
+    Math.max(0, Math.min(100, 100 - point[1]! / extent[3]! * 100))];
+}
+
+function drawShapes() {
+  shapes.clear();
+  for (const row of props.shapes || []) {
+    const geometry = row.geometry.type === 'Polygon'
+      ? new Polygon(row.geometry.coordinates.map(ring => ring.map(world)))
+      : new LineString(row.geometry.coordinates.map(world));
+    const f = new Feature(geometry);
+    f.setId(row.key);
+    const color = row.kind === 'room' ? '#1d70c2' : '#087f75';
+    f.setStyle(new Style({
+      stroke: new Stroke({ color, width: row.kind === 'route' ? 3 : 2 }),
+      fill: row.kind === 'room' ? new Fill({ color: 'rgba(29,112,194,0.13)' }) : undefined
+    }));
+    shapes.addFeature(f);
+  }
+}
+
+function configureInteraction() {
+  if (!map) return;
+  if (interaction) map.removeInteraction(interaction);
+  if (props.interaction === 'box') {
+    const box = new DragBox({ condition: () => true });
+    box.on('boxend', () => {
+      const extent = box.getGeometry().getExtent();
+      const top = fromWorld([extent[0]!, extent[3]!]);
+      const bottom = fromWorld([extent[2]!, extent[1]!]);
+      if (bottom[0] > top[0] && bottom[1] > top[1]) emit('box', [...top, ...bottom]);
+    });
+    interaction = box;
+  } else if (props.interaction === 'draw-room') {
+    const draw = new Draw({ type: 'Polygon' });
+    draw.on('drawend', e => {
+      emit('polygon', (e.feature.getGeometry() as Polygon).getCoordinates().map(ring => ring.map(fromWorld)));
+    });
+    interaction = draw;
+  } else if (props.interaction === 'edit-room') {
+    const modify = new Modify({ source: shapes, filter: feature => feature.getId() === props.interactionKey });
+    modify.on('modifyend', e => {
+      const polygon = e.features.item(0)?.getGeometry();
+      if (polygon instanceof Polygon) emit('polygon', polygon.getCoordinates().map(ring => ring.map(fromWorld)));
+    });
+    interaction = modify;
+  } else if (props.interaction === 'move-marker') {
+    const move = new Translate({ filter: (feature) => feature.getId() === props.interactionKey });
+    move.on('translateend', e => {
+      const feature = e.features.item(0);
+      const point = feature?.getGeometry();
+      if (point instanceof Point) emit('move', String(feature.getId()), fromWorld(point.getCoordinates()));
+    });
+    interaction = move;
+  } else {
+    interaction = undefined;
+  }
+  if (interaction) map.addInteraction(interaction);
+}
 function drawMarkers() {
   vectors.clear();
   for (const marker of props.markers || []) {
@@ -49,11 +127,13 @@ async function buildMap() {
   source = new Static({ url, projection, imageExtent: extent });
   map = new OlMap({
     target: target.value,
-    layers: [new ImageLayer({ source }), new VectorLayer({ source: vectors })],
+    controls: [],
+    layers: [new ImageLayer({ source }), new VectorLayer({ source: shapes }), new VectorLayer({ source: vectors })],
     view: new View({ projection, center: [(extent[2] || 100) / 2, (extent[3] || 100) / 2], zoom: 2, minZoom: 1, maxZoom: 8 })
   });
   map.getView().fit(extent, { padding: [20, 20, 20, 20] });
   map.on('singleclick', (event) => {
+    if (props.interaction) return;
     const feature = map?.forEachFeatureAtPixel(event.pixel, (item) => item);
     if (feature) emit('select', String(feature.getId()));
     else {
@@ -63,6 +143,8 @@ async function buildMap() {
     }
   });
   drawMarkers();
+  drawShapes();
+  configureInteraction();
 }
 
 function reset() {
@@ -85,6 +167,8 @@ watch(() => props.url, async (url) => {
 });
 
 onMounted(() => void buildMap());
+watch(() => props.shapes, drawShapes, { deep: true });
+watch(() => [props.interaction, props.interactionKey], configureInteraction);
 watch(() => [props.markers, props.selectedKey], drawMarkers, { deep: true });
 watch(() => props.selectedKey, (key) => {
   const marker = props.markers?.find((item) => item.key === key);

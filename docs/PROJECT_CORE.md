@@ -11,7 +11,7 @@ smart-patch-panel 管理楼宇空间、资产、端口及规划链路。它接�
 - 空间：Building、Floor、Room、Cabinet及U位。
 - 资产：DeviceModel、Device、Port；设备包括DTU、PatchPanel、Switch、理线架。
 - 布线：InformationPoint、手工/静态规划Link及核验证据。
-- 运维：设备观测、命令、告警、工单、扫描/VCT任务；CAD候选经复核后发布为业务资源。
+- 运维：设备观测、命令、告警、工单、扫描/VCT任务；CAD 候选经复核后发布为业务资源和规划图层。
 
 字段、身份和关系只在[DOMAIN_MODEL](DOMAIN_MODEL.md)维护。
 
@@ -29,7 +29,7 @@ RFID 和 SNMP 联合核验用于验证规划端点条件。独立巡检、园区
 |---|---|
 | 浏览器 | Vue3、TypeScript、Vite、Element Plus、Pinia、Vue Router、Axios；ECharts、OpenLayers、Three.js |
 | Backend | Java17编译目标、Spring Boot3.3.5、MyBatis-Plus/JdbcTemplate、Spring Security/JWT、Paho、SNMP4J、SSHJ |
-| CAD | Python标准库解析器；容器Python3.12 |
+| CAD | Python 3.12、FastAPI、ezdxf、LibreDWG、Shapely、NumPy、SciPy、OpenCV Headless、NetworkX |
 | 数据/文件 | PostgreSQL16、Redis7、本地文件目录 |
 | 交付 | 云端 Linux Compose，Nginx 为浏览器入口，Broker 可用 Mosquitto 2 或外部实例 |
 

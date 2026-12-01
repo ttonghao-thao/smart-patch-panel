@@ -1,0 +1,235 @@
+package com.smartpatch.panel.service;
+
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.smartpatch.panel.config.CadImportProperties;
+import com.smartpatch.panel.nms.NmsOperationAuditService;
+import java.time.Instant;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.UUID;
+import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+
+@Service
+@RequiredArgsConstructor
+public class CadParseQueue {
+    private static final Set<String> REPARSEABLE = Set.of("UPLOADED", "FAILED", "CANCELLED", "NEEDS_REVIEW", "READY_TO_PUBLISH");
+    private static final Set<String> REVIEWABLE = Set.of("NEEDS_REVIEW", "READY_TO_PUBLISH");
+    private static final long QUEUE_LOCK = 0x535050434144L;
+
+    private final JdbcTemplate jdbc;
+    private final ObjectMapper mapper;
+    private final CadImportProperties properties;
+    private final CadImportService imports;
+    private final CadRecognitionData recognition;
+    private final NmsOperationAuditService audit;
+
+    public record Run(long id, long jobId, String token, String previousStatus, Map<String, Object> snapshot,
+                      boolean cancelled) {
+        public boolean local() {
+            return snapshot.get("selection") != null;
+        }
+    }
+
+    @Transactional
+    public void enqueue(Long id, Map<String, Object> regions, Map<String, Object> selection, String operator) {
+        jdbc.queryForList("select pg_advisory_xact_lock(?)", QUEUE_LOCK);
+        Map<String, Object> job = imports.lockJob(id);
+        String previousStatus = job.get("status").toString();
+        if (!REPARSEABLE.contains(previousStatus) || (selection != null && !REVIEWABLE.contains(previousStatus))) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "当前任务状态不能重新识别");
+        }
+        if (selection != null) {
+            imports.checkReviewVersion(job, selection);
+        }
+        int waiting = jdbc.queryForObject("select count(*) from cad_parse_runs where status = 'QUEUED'", Integer.class);
+        if (waiting >= properties.getQueueCapacity()) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "CAD 队列已满，请稍后重试此任务");
+        }
+        if (regions != null) {
+            imports.storeRegions(id, job, regions, operator);
+        }
+        long buildingId = ((Number) job.get("buildingId")).longValue();
+        Map<String, Object> snapshot = new LinkedHashMap<>();
+        snapshot.put("regions", imports.manualRegions(id));
+        snapshot.put("recognitionRules", imports.recognitionRules(id));
+        snapshot.put("symbolTemplates", recognition.symbolSnapshot(buildingId));
+        snapshot.put("layerProfiles", recognition.layerSnapshot(id, buildingId));
+        if (selection != null) {
+            snapshot.put("selection", recognition.validateSelection(id, selection));
+        }
+        String token = UUID.randomUUID().toString();
+        String json = recognition.json(snapshot);
+        if (json.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 4 * 1024 * 1024 - 4096) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "识别规则与模板快照超过可传输上限");
+        }
+        jdbc.update("""
+            insert into cad_parse_runs(job_id, parse_token, status, previous_status, snapshot)
+                values (?, ?::uuid, 'QUEUED', ?, ?::jsonb)
+            """, id, token, previousStatus, json);
+        jdbc.update("""
+            update cad_import_jobs set parse_token = ?, status = 'QUEUED', progress = 5,
+                review_version = review_version + 1, error_message = null, updated_at = now()
+                where id = ?
+            """, token, id);
+    }
+
+    @Transactional
+    public Run claimOrResume() {
+        if (!Boolean.TRUE.equals(jdbc.queryForObject("select pg_try_advisory_xact_lock(?)", Boolean.class, QUEUE_LOCK))) {
+            return null;
+        }
+        List<Run> active = running(false);
+        if (!active.isEmpty()) {
+            return active.get(0);
+        }
+        var waiting = jdbc.queryForList("""
+            select r.id, r.job_id from cad_parse_runs r join cad_import_jobs j on j.id = r.job_id
+                where r.status = 'QUEUED' order by r.queued_at, r.id limit 1 for update of j
+            """);
+        if (waiting.isEmpty()) {
+            return null;
+        }
+        var next = waiting.get(0);
+        int updated = jdbc.update("""
+            update cad_parse_runs set status = 'RUNNING', started_at = clock_timestamp()
+                where id = ? and status = 'QUEUED'
+            """, next.get("id"));
+        if (updated != 1) {
+            return null;
+        }
+        jdbc.update("update cad_import_jobs set status = 'PARSING', progress = 8, updated_at = now() where id = ?", next.get("job_id"));
+        return running(false).get(0);
+    }
+
+    public Run active() {
+        var rows = running(false);
+        return rows.isEmpty() ? null : rows.get(0);
+    }
+
+    private List<Run> running(boolean lock) {
+        return jdbc.query("""
+            select id, job_id, parse_token::text, previous_status, snapshot::text, cancel_requested
+                from cad_parse_runs where status = 'RUNNING'
+            """ + (lock ? " for update" : ""), (rs, index) -> new Run(
+            rs.getLong(1), rs.getLong(2), rs.getString(3), rs.getString(4), recognition.object(rs.getString(5)), rs.getBoolean(6)
+        ));
+    }
+
+    @Transactional
+    public void cancel(Long id, String operator) {
+        var job = imports.lockJob(id);
+        var current = jdbc.queryForList("""
+            select id, status, previous_status, jsonb_exists(snapshot, 'selection') as local_attempt
+                from cad_parse_runs where job_id = ? and status in ('QUEUED', 'RUNNING') for update
+            """, id);
+        if (current.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "此任务已结束或尚未入队");
+        }
+        var row = current.get(0);
+        boolean waiting = "QUEUED".equals(row.get("status"));
+        if (waiting) {
+            jdbc.update("update cad_parse_runs set status = 'CANCELLED', cancel_requested = true, finished_at = now() where id = ?", row.get("id"));
+            setEndStatus(id, Boolean.TRUE.equals(row.get("local_attempt")) ? row.get("previous_status").toString() : "CANCELLED", "识别任务已取消");
+        } else {
+            jdbc.update("update cad_parse_runs set cancel_requested = true where id = ?", row.get("id"));
+        }
+        audit.log(operator, "CAD_PARSE_CANCEL", "CAD_IMPORT_JOB", id, Map.of("status", job.get("status")), "SUCCESS", "管理员已请求取消");
+    }
+
+    @Transactional
+    public void progress(Run run, Map<String, Object> stage, Instant heartbeat) {
+        if (stage.isEmpty() && heartbeat == null) {
+            return;
+        }
+        imports.lockJob(run.jobId());
+        jdbc.update("""
+            update cad_parse_runs set stage = case when ? then stage else ?::jsonb end,
+                heartbeat_at = greatest(heartbeat_at, ?::timestamptz) where id = ? and status = 'RUNNING'
+            """, stage.isEmpty(), recognition.json(stage), heartbeat == null ? null : heartbeat.toString(), run.id());
+        if (stage.get("progress") instanceof Number n && n.intValue() >= 8 && n.intValue() <= 97) {
+            jdbc.update("""
+                update cad_import_jobs set progress = greatest(progress, ?)
+                    where id = ? and parse_token = ? and status = 'PARSING'
+                """, n.intValue(), run.jobId(), run.token());
+        }
+    }
+
+    @Transactional
+    public void complete(Run run, Map<String, Object> result) {
+        var job = imports.lockJob(run.jobId());
+        Run active = running(true).stream().filter(r -> r.id() == run.id()).findFirst().orElse(null);
+        if (active == null || !Objects.equals(job.get("parseToken"), active.token())) {
+            return;
+        }
+        if (active.cancelled()) {
+            finish(active, "CANCELLED", "识别任务已取消");
+            return;
+        }
+        if (run.local()) {
+            recognition.saveRunReport(run.id(), result);
+            setEndStatus(run.jobId(), run.previousStatus(), null);
+        } else {
+            imports.saveParseResult(run.jobId(), run.token(), result);
+            recognition.saveRunReport(run.id(), result);
+        }
+        jdbc.update("update cad_parse_runs set status = 'SUCCEEDED', finished_at = now() where id = ?", run.id());
+    }
+
+    @Transactional
+    public void fail(Run run, String message) {
+        imports.lockJob(run.jobId());
+        running(true).stream().filter(row -> row.id() == run.id()).findFirst().ifPresent(active ->
+            finish(active, active.cancelled() ? "CANCELLED" : "FAILED", active.cancelled() ? "识别任务已取消" : message)
+        );
+    }
+
+    private void finish(Run run, String status, String error) {
+        String message = error == null ? null : error.substring(0, Math.min(1800, error.length()));
+        jdbc.update("update cad_parse_runs set status = ?, error_message = ?, finished_at = now() where id = ?", status, message, run.id());
+        setEndStatus(run.jobId(), run.local() ? run.previousStatus() : status, message);
+    }
+
+    private void setEndStatus(long jobId, String status, String message) {
+        jdbc.update("""
+            update cad_import_jobs set status = ?, error_message = ?, progress =
+                case ? when 'READY_TO_PUBLISH' then 80 when 'NEEDS_REVIEW' then 65 else progress end, updated_at = now()
+                where id = ?
+            """, status, message, status, jobId);
+    }
+
+    public Map<String, Object> progress(long id) {
+        var result = jdbc.queryForList("""
+            select j.status, j.progress, r.status as "runStatus", r.parse_token::text as "parseToken",
+                r.queued_at as "queuedAt", r.started_at as "startedAt", r.heartbeat_at as "heartbeatAt",
+                r.finished_at as "finishedAt", r.cancel_requested as "cancelRequested",
+                r.error_message as "errorMessage", coalesce(r.stage, '{}'::jsonb)::text as stage,
+                case when r.status = 'QUEUED' then (select count(*) from cad_parse_runs q where q.status = 'QUEUED'
+                    and (q.queued_at, q.id) <= (r.queued_at, r.id)) end as "queuePosition"
+            from cad_import_jobs j left join cad_parse_runs r on r.job_id = j.id and r.parse_token::text = j.parse_token
+            where j.id = ?
+            """, id);
+        if (result.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "CAD 任务不存在");
+        }
+        var row = result.get(0);
+        row.put("stage", recognition.object(row.get("stage").toString()));
+        return row;
+    }
+
+    public List<Map<String, Object>> list() {
+        return jdbc.queryForList("""
+            select job_id as "jobId", status, queued_at as "queuedAt", started_at as "startedAt",
+                cancel_requested as "cancelRequested" from cad_parse_runs where status in ('RUNNING', 'QUEUED')
+                order by case status when 'RUNNING' then 0 else 1 end, queued_at, id
+            """);
+    }
+}

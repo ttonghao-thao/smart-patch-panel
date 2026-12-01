@@ -18,7 +18,9 @@ import org.springframework.web.server.ResponseStatusException;
 
 class CadImportReviewTest {
     private final JdbcTemplate jdbc = mock(JdbcTemplate.class);
-    private final CadImportService service = new CadImportService(jdbc, new ObjectMapper(), mock(StorageService.class), new StorageProperties(), new CadImportProperties(), mock(NmsOperationAuditService.class));
+    private final CadRecognitionData data = new CadRecognitionData(jdbc, new ObjectMapper(), new StorageProperties());
+    private final CadImportService service = new CadImportService(jdbc, new ObjectMapper(), mock(StorageService.class),
+        new StorageProperties(), new CadImportProperties(), mock(NmsOperationAuditService.class), data, mock(CadPlanPublication.class));
 
     @Test void dxfUploadRequiresGroupCodesRatherThanASectionSubstring() {
         var fake = new MockMultipartFile("file", "fake.dxf", "application/octet-stream",
@@ -29,15 +31,29 @@ class CadImportReviewTest {
         assertDoesNotThrow(() -> ReflectionTestUtils.invokeMethod(service, "validateDxf", valid));
     }
 
-    @Test void pointCandidateKeepsTheConverterEvidenceAndReviewInstructions() {
-        var point = Map.<String, Object>of("localId", "D1", "serviceType", "DATA", "issueMessage", "属性块位置");
-        ReflectionTestUtils.invokeMethod(service, "savePointCandidates", 1L, 2L,
-            Map.of("id", 3L, "floorCode", "F1", "points", List.of(point)), Map.of("buildingCode", "B1"));
+    @Test void pointCandidateKeepsConverterEvidenceWithoutInventingIdentifiers() {
+        var point = Map.<String, Object>of("key", "G-1", "serviceType", "DATA", "issueMessage", "缺少编号",
+            "confidenceLevel", "UNKNOWN", "evidence", Map.of("symbol", "BLOCK_TEMPLATE"));
+        when(jdbc.queryForObject(contains("insert into cad_info_point_candidates"), eq(Long.class), any(Object[].class)))
+            .thenReturn(23L);
+        ReflectionTestUtils.invokeMethod(service, "storeSheetCandidates", 1L, 2L, 3L,
+            Map.of("floorKey", "F1", "points", List.of(point)), Map.of("buildingCode", "B1"), Map.of(), false);
+        verify(jdbc).queryForObject(contains("insert into cad_info_point_candidates"), eq(Long.class),
+            eq(1L), eq(2L), isNull(), any(), isNull(), eq(""), eq("DATA"), isNull(), isNull(),
+            eq("缺少编号"), eq(3L), isNull(), isNull(), eq(3L), eq("G-1"), isNull(), isNull(), isNull(), isNull());
+        verify(jdbc).update(contains("insert into cad_candidate_evidence"), eq(1L), eq("POINT"), eq(23L),
+            eq("UNKNOWN"), contains("BLOCK_TEMPLATE"));
+    }
 
-        verify(jdbc).update(contains("insert into cad_info_point_candidates"),
-            eq(1L), eq(2L), isNull(), isNull(), eq("D1"), eq("B1-F1-DATA-D1"), eq("DATA"),
-            isNull(), isNull(), any(), eq("属性块位置；须确认符号位置及房间；相同编号请合并或分别编号"),
-            eq(3L), isNull(), isNull(), eq(3L));
+    @Test void uploadAcceptsBinaryDxfAndDwgContentMatchingTheirExtensions() {
+        var binary = new MockMultipartFile("file", "drawing.dxf", "application/octet-stream",
+            ("AutoCAD Binary DXF\r\n" + (char) 26 + (char) 0).getBytes(StandardCharsets.UTF_8));
+        var dwg = new MockMultipartFile("file", "drawing.dwg", "application/octet-stream",
+            "AC1032".getBytes(StandardCharsets.UTF_8));
+        assertEquals("BINARY_DXF", ReflectionTestUtils.invokeMethod(service, "validateDxf", binary));
+        assertEquals("DWG", ReflectionTestUtils.invokeMethod(service, "validateDxf", dwg));
+        assertThrows(ResponseStatusException.class, () -> ReflectionTestUtils.invokeMethod(service, "validateDxf",
+            new MockMultipartFile("file", "drawing.dxf", "application/octet-stream", dwg.getBytes())));
     }
 
     @Test void absentCoordinateIsNotInventedAtOrigin() {
@@ -60,7 +76,7 @@ class CadImportReviewTest {
 
     @Test void staleReviewCannotPublish() {
         when(jdbc.queryForList(anyString(), any(Object[].class))).thenReturn(List.of(Map.of("status", "READY_TO_PUBLISH", "reviewVersion", 4L)));
-        assertThrows(ResponseStatusException.class, () -> service.publish(1L, 3L, "admin"));
+        assertThrows(ResponseStatusException.class, () -> service.publish(1L, 3L, "admin", Map.of()));
         verify(jdbc, never()).update(anyString(), any(Object[].class));
     }
 
@@ -112,19 +128,6 @@ class CadImportReviewTest {
         verify(jdbc).update("update cad_floor_candidates set primary_sheet_id = ? where id = ?", 11L, 1L);
     }
 
-    @Test void rejectedStateDoesNotClearCandidates() {
-        when(jdbc.update(anyString(), any(Object[].class))).thenReturn(0);
-        assertThrows(ResponseStatusException.class, () -> service.markParsing(1L));
-        verify(jdbc, never()).update(startsWith("delete"), any(Object[].class));
-    }
-
-    @Test void parseFailureKeepsLastReachedProgress() {
-        service.markFailed(1L, "attempt", "converter failed");
-        verify(jdbc).update(
-            "update cad_import_jobs set status = 'FAILED', error_message = ?, updated_at = now() where id = ? and status = 'PARSING' and parse_token = ?",
-            "converter failed", 1L, "attempt"
-        );
-    }
     private void capacityCounts(int configured, int existing, int creating) {
         when(jdbc.queryForObject(anyString(), eq(Integer.class), any(Object[].class))).thenAnswer(invocation -> {
             String sql = invocation.getArgument(0);
@@ -144,7 +147,7 @@ class CadImportReviewTest {
             return List.of();
         });
         capacityCounts(3, 0, 5);
-        var error = assertThrows(ResponseStatusException.class, () -> service.publish(1L, 2L, "admin"));
+        var error = assertThrows(ResponseStatusException.class, () -> service.publish(1L, 2L, "admin", Map.of()));
         assertTrue(error.getReason().contains("楼栋设置 3 层，发布后将有 5 层"));
         verify(jdbc, never()).update(anyString(), any(Object[].class));
     }

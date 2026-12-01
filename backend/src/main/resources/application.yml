@@ -77,11 +77,9 @@ app:
       - webp
       - gif
   cad-import:
-    converter-url: ${CAD_CONVERTER_URL:embedded}
-    embedded-script: ${CAD_IMPORT_EMBEDDED_SCRIPT:../cad-converter/app.py}
+    queue-capacity: ${CAD_IMPORT_QUEUE_CAPACITY:20}
+    converter-url: ${CAD_CONVERTER_URL:http://127.0.0.1:8090}
     max-file-size-bytes: ${CAD_IMPORT_MAX_FILE_SIZE_BYTES:268435456}
-    allowed-extensions: ${CAD_IMPORT_ALLOWED_EXTENSIONS:dxf}
-    enable-dwg: ${CAD_IMPORT_ENABLE_DWG:false}
   mqtt:
     broker-uri: ${APP_MQTT_BROKER_URI:tcp://localhost:1883}
     client-id: ${APP_MQTT_CLIENT_ID:smart-patch-panel-nms}

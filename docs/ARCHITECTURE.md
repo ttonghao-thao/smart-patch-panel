@@ -23,8 +23,8 @@ flowchart LR
 |---|---|
 | Frontend | 页面、权限可见性、型号几何/机柜/楼层视图、异步任务反馈；业务页面按路由懒加载，ECharts、Three.js、OpenLayers只随对应页面进入；[AdminLayout.vue](../frontend/src/layout/AdminLayout.vue)、[index.ts](../frontend/src/router/index.ts) |
 | Backend | API、身份校验、业务事务、MQTT/SNMP/SSH适配、任务与审计；[pom.xml](../backend/pom.xml) |
-| cad-converter | 源文件解析、候选识别与SVG输出；不负责用户权限或数据库发布；[app.py](../cad-converter/app.py) |
-| PostgreSQL | 配置、设备投影、观测、任务和业务记录；新环境由Flyway执行单一final-schema V1 |
+| cad-converter | CPU 单任务进程组执行格式标准化、矢量优先识别和 SVG 渲染；业务权限、复核与发布由 Backend 执行；[app.py](../cad-converter/app.py) |
+| PostgreSQL | 配置、设备投影、观测、任务和业务记录；Flyway 执行 final-schema V1 和后续增量迁移 |
 | Redis | Spring缓存；用户详情短缓存使用Redis，Excel预览仍在Backend进程内并不共享 |
 | 文件目录 | LocalStorageService承接上传与公开下载；HTTP转换模式与Backend共享同一路径 |
 | Compose | 上述服务加可选Broker；[docker-compose.yml](../docker-compose.yml) |
@@ -51,7 +51,7 @@ flowchart LR
 3. 正式控制：业务服务 → 命令/等待集合/映射目标准备 → Gateway → 协议完成主题 → 状态或超时。旧通用commands/run、cancel已返回410，不能作为控制入口。[NmsCommandDispatchService.java](../backend/src/main/java/com/smartpatch/panel/service/NmsCommandDispatchService.java)、[CommandActionController.java](../backend/src/main/java/com/smartpatch/panel/controller/CommandActionController.java)。
 4. SNMP：已配置资产 → 采集接口/MAC → 唯一物理绑定 → MAC分析和规划核验。VCT另走SSHworker，不用SNMP模拟检测。[NmsSnmpPollingService.java](../backend/src/main/java/com/smartpatch/panel/service/NmsSnmpPollingService.java)、[NmsVctWorker.java](../backend/src/main/java/com/smartpatch/panel/service/vct/NmsVctWorker.java)。
 5. 规划：保存规划及PENDING → 提交后异步采集 → 合并RFID/SNMP证据 → 保存核验 → 推送变化。采集失败不回滚已保存的规划。[PlannedLinkVerificationWorker.java](../backend/src/main/java/com/smartpatch/panel/rack/PlannedLinkVerificationWorker.java)。
-6. Excel：预校验保存为有TTL和容量上限的进程内预览；提交先原子占用importId，再按行事务执行，整批可部分成功。CAD：Backend按任务楼栋读取启用识别规则并传给转换器；解析只产生候选/文件，人工复核后按版本一次数据库事务发布，文件系统不随SQL回滚。[TemplateExcelImportService.java](../backend/src/main/java/com/smartpatch/panel/service/TemplateExcelImportService.java)、[CadImportService.java](../backend/src/main/java/com/smartpatch/panel/service/CadImportService.java)。
+6. Excel：预校验保存为有TTL和容量上限的进程内预览；提交先原子占用importId，再按行事务执行，整批可部分成功。CAD：Backend 在 PostgreSQL 事务内保存任务和规则快照，按 FIFO 原子领取一个执行记录。FastAPI 以共享目录文件锁约束单任务进程组，并通过执行令牌隔离进度、心跳、原图和派生文件。识别只生成候选，管理员通过版本化复核和一个数据库事务完成发布。[TemplateExcelImportService.java](../backend/src/main/java/com/smartpatch/panel/service/TemplateExcelImportService.java)、[CadImportService.java](../backend/src/main/java/com/smartpatch/panel/service/CadImportService.java)。
 7. 报表：ReportController区分当前存量或期间事件语义；页面冻结最近成功请求的类型与筛选供展示、XLSX导出和分页下钻复用，并拒绝用已变更的输入解释旧结果。当前存量不接受日期；命令和端口告警使用各自事件时间。[ReportController.java](../backend/src/main/java/com/smartpatch/panel/controller/ReportController.java)、[ReportCenterPage.vue](../frontend/src/pages/ReportCenterPage.vue)。
 
 工单分配、处理、关闭及告警转工单由WorkOrderActionService在事务内更新状态与日志；告警转工单锁定告警行以避免并发重复。MQTT/SSH外部副作用不能靠数据库回滚撤回；正式控制入口分别定义失败与超时边界。完整缺口与处置入口见[TASK_BOARD](TASK_BOARD.md)。
@@ -66,6 +66,6 @@ flowchart LR
 
 ## 部署拓扑
 
-云端 Compose 由 Frontend/Nginx 提供同站页面、API、上传和实时通道。Backend 等待 PostgreSQL、Redis、CAD converter 和启用时的内置 Broker。Nginx 等待 Backend 完成应用初始化，并在 Compose 更新 Backend 时重新启动以解析新实例。开发时 Vite 代理到 Backend，CAD 可用 embedded 子进程。[部署步骤](DEPLOYMENT.md) · [运行配置](INTERFACES.md#config)
+云端 Compose 由 Frontend/Nginx 提供同站页面、API、上传和实时通道。Backend 等待 PostgreSQL、Redis、CAD converter 和启用时的内置 Broker。Nginx 等待 Backend 完成应用初始化，并在 Compose 更新 Backend 时重新启动以解析新实例。开发时 Vite 代理到 Backend，同时运行相同的 CAD HTTP 服务。[部署步骤](DEPLOYMENT.md) · [运行配置](INTERFACES.md#config)
 
 [LocalStorageService.java](../backend/src/main/java/com/smartpatch/panel/service/impl/LocalStorageService.java)是唯一实际文件实现，Compose挂载Backend与转换器共享的上传目录。单一V1基线已折叠旧NMS关系引擎与推断实际链路表的退役结果，SNMP后只触发当前规划核验。真实部署、备份恢复和设备验收边界见[TASK_BOARD](TASK_BOARD.md#blocked)。

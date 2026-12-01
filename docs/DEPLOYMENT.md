@@ -48,3 +48,20 @@ curl --fail --silent --show-error "$APP_URL/build-info.json"
 
 - 联网构建的服务器也可用 `./scripts/package-deployment.sh` 从干净 Git 提交生成源码 ZIP。解压到目标目录，单独准备 `.env` 后使用同一部署入口。部署版本取自包内 `.deployment-commit`。
 - 离线服务器使用 `./scripts/export-business-images.sh [环境文件] [输出]` 导出 Backend、Frontend 和 CAD converter。另备 Compose 所需的 PostgreSQL、Redis 和启用时的 Mosquitto 镜像。目标主机 `docker load -i <归档>` 后运行 `docker compose --env-file .env up --no-build --pull never --wait --wait-timeout 300`，再按云端验收步骤核对版本与入口。
+
+## CAD V2 升级
+
+升级前完成运行中的 CAD 任务，按现有备份步骤同时保留数据库和共享上传目录。停止接收旧版 CAD 请求后，用 [部署步骤](#云端验收) 中的同一版本重新构建并启动 Backend、Frontend 与 CAD 转换器。Flyway 会在 V1 后应用 V2，保留历史任务、复核和已发布资产。升级时遗留的旧版运行记录标记失败，可从原图重新识别。
+
+转换器默认 2 CPU、4 GiB 内存，和 Backend 使用相同的容器内上传路径。部署前从旧环境文件移除 `CAD_IMPORT_EMBEDDED_SCRIPT`、`CAD_IMPORT_ALLOWED_EXTENSIONS` 和 `CAD_IMPORT_ENABLE_DWG`，`CAD_CONVERTER_URL` 应指向 HTTP V2 转换服务。启动后通过登录态检查 `/api/cad/engine/capabilities` 显示 `schemaVersion=2.0` 和 DWG 能力，上传经标注的样本并按回归清单验收。GNU LibreDWG 可执行程序和构建对应源码、许可证随镜像提供。 [GNU LibreDWG](https://www.gnu.org/software/libredwg/) · [CAD 回归](regression/cad-building-import.md)
+
+回滚时使用升级前相同版本的镜像、数据库及上传目录备份启动隔离实例，核对已发布底图和资产，再切换入口。升级后的新增数据库写入需要单独保留供对账，旧版程序无法直接接管 V2 执行记录。
+
+本机开发可从仓库运行同一转换器。以下以已安装 Python 3.12、dwg2dxf，并从 Backend 目录使用默认 `uploads` 为例。
+
+```sh
+python3.12 -m venv /tmp/spp-cad-venv
+/tmp/spp-cad-venv/bin/pip install --require-hashes --only-binary=:all: -r cad-converter/requirements.lock
+mkdir -p backend/uploads
+CAD_UPLOAD_ROOT="$PWD/backend/uploads" CAD_HOST=127.0.0.1 /tmp/spp-cad-venv/bin/python cad-converter/app.py
+```

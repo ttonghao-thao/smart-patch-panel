@@ -69,12 +69,13 @@ jobs:
           distribution: temurin
           java-version: "17"
           cache: maven
-      - name: Execute the single V1 schema on empty PostgreSQL
+      - name: Execute V1 and the CAD V2 migration on PostgreSQL
         env:
           PGPASSWORD: smart_patch
         run: |
           psql -h localhost -U smart_patch -d smart_patch_panel -v ON_ERROR_STOP=1 \
-            -f src/main/resources/db/final-schema/V1__final_schema.sql
+            -f src/main/resources/db/final-schema/V1__final_schema.sql \
+            -f src/main/resources/db/final-schema/V2__cad_recognition_engine.sql
           test "$(psql -h localhost -U smart_patch -d smart_patch_panel -Atc \
             "select count(*) from information_schema.tables where table_schema = 'public' and table_type = 'BASE TABLE'")" -gt 0
       - name: Run backend tests
@@ -202,5 +203,7 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
+      - name: Install CAD converter dependencies
+        run: python -m pip install --require-hashes --only-binary=:all: -r cad-converter/requirements.lock
       - name: Run CAD converter tests
         run: python -m unittest discover -s cad-converter -p 'test_*.py'

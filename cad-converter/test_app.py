@@ -1,281 +1,310 @@
+from __future__ import annotations
+
 import json
-import subprocess
+import os
 import tempfile
 import threading
+import time
 import unittest
-from http.client import HTTPConnection
-from http.server import ThreadingHTTPServer
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
-from app import (
-    TITLE_RE, Entity, Handler, Transform, analyze, chinese_number, choose_frames, clean_text,
-    compile_recognition_rules, expand, floor_info, frame_candidates, point_candidate, primitive,
-)
+import ezdxf
 
-
-MINIMAL_DXF = """  0
-SECTION
-  2
-HEADER
-  9
-$ACADVER
-  1
-AC1021
-  9
-$INSUNITS
- 70
-4
-  0
-ENDSEC
-  0
-SECTION
-  2
-ENTITIES
-  0
-LWPOLYLINE
-  8
-图框
- 70
-1
- 10
-0
- 20
-0
- 10
-100
- 20
-0
- 10
-100
- 20
-60
- 10
-0
- 20
-60
-  0
-TEXT
-  8
-文字
- 10
-5
- 20
-55
- 40
-3
-  1
-一层弱电平面图
-  0
-TEXT
-  8
-文字
- 10
-20
- 20
-20
- 40
-2
-  1
-会议室
-  0
-TEXT
-  8
-点位
- 10
-25
- 20
-25
- 40
-2
-  1
-D1
-  0
-ENDSEC
-  0
-EOF
-"""
+import app
+from cad_engine.contracts import ConvertRequest, Region
+from cad_engine.entities import Drawing
+from cad_engine.pipeline import run
+from cad_engine.sheets import as_sheet
+from cad_engine.symbols import identifiers, identifier_rules
 
 
-class CadConverterTest(unittest.TestCase):
-    def test_sheet_frame_wins_over_title_cell_and_whole_building(self):
-        titles = [{"point": (10, 10)}, {"point": (10, 10)}, {"point": (210, 10)}, {"point": (600, 10)}]
-        outer, sheet, cell = (0, 0, 500, 500), (0, 0, 100, 100), (5, 5, 15, 15)
-        chosen = choose_frames(titles, [outer, sheet, cell])
-        self.assertEqual(sheet, chosen[(10, 10)])
-        self.assertEqual(outer, chosen[(210, 10)])
-        self.assertEqual(outer, chosen[(600, 10)])
+class RecognitionTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.directory = Path(self.temp.name)
+        self.source = self.directory / "fixture.dxf"
+        self.doc = ezdxf.new("R2013")
+        self.doc.units = 4
+        self.msp = self.doc.modelspace()
 
-    def test_four_lines_form_a_frame(self):
-        points = [(0,0),(100,0),(100,60),(0,60)]
-        lines = [{'kind':'line', 'points':[points[i],points[(i+1)%4]]} for i in range(4)]
-        self.assertEqual([(0,0,100,60)], frame_candidates(lines))
-    def test_basement_and_common_floor_titles(self):
-        for title, floor in [('地下二层弱电平面图', -2), ('B1层平面图', -1), ('1F弱电平面图', 1), ('一层平面图', 1)]:
-            self.assertEqual(floor, floor_info(TITLE_RE.search(title).group('floor'))[1])
-        self.assertIsNone(floor_info('三至五层')[1])
+    def text(self, label, point, layer="0", rotation=0):
+        return self.msp.add_text(label, dxfattribs={"insert": point, "height": 10, "layer": layer, "rotation": rotation})
 
-    def test_arc_is_not_a_circle_and_transform_is_applied(self):
-        arc = primitive(Entity('ARC', [(10, '0'), (20, '0'), (40, '10'), (50, '0'), (51, '90')]), Transform(a=0, b=2, c=-1, d=0))
-        self.assertFalse(arc['closed'])
-        self.assertAlmostEqual(20, arc['points'][0][1])
-        self.assertAlmostEqual(-10, arc['points'][-1][0])
+    def rect(self, x, y, xx, yy, layer="0", lines=False):
+        points = [(x, y), (xx, y), (xx, yy), (x, yy)]
+        if lines:
+            for a, b in zip(points, points[1:] + points[:1]):
+                self.msp.add_line(a, b, dxfattribs={"layer": layer})
+        else:
+            self.msp.add_lwpolyline(points, close=True, dxfattribs={"layer": layer})
 
-    def test_rotated_text_uses_transformed_height_axis(self):
-        text = primitive(Entity('TEXT', [(1, 'A'), (10, '0'), (20, '0'), (40, '2'), (50, '90')]), Transform(a=2, d=3))
-        self.assertAlmostEqual(4, text['height'])
-        self.assertAlmostEqual(90, text['rotation'])
+    def make_socket(self, name="DATA_SOCKET", second=False):
+        block = self.doc.blocks.new(name)
+        block.add_line((-10, 0), (10, 0))
+        block.add_line((-8, 0), (0, -10))
+        block.add_line((0, -10), (8, 0))
+        block.add_attdef("POINT_ID", (15, 0), height=5)
+        if second:
+            block.add_attdef("POINT_ID_2", (15, 10), height=5)
+        return block
 
-    def test_insert_attribute_uses_symbol_not_label_position(self):
-        data = expand([Entity('INSERT', [(5, 'A'), (2, 'socket'), (66, '1'), (10, '10'), (20, '20')]), Entity('ATTRIB', [(5, 'B'), (1, 'D1'), (10, '18'), (20, '28')])], {})
-        point = point_candidate(data[0], (0, 0, 100, 100))
-        self.assertEqual(10, point['xPercent'])
-        self.assertEqual(80, point['yPercent'])
+    def frame(self, title="一层弱电平面图", dx=0, lines=False):
+        self.rect(dx, 0, dx+1000, 800, lines=lines)
+        self.text(title, (dx+750, 50))
 
-    def test_sheet_crops_attribute_points_by_symbol_origin(self):
-        attributes = '\n'.join((
-            '0', 'INSERT', '2', 'socket', '66', '1', '10', '25', '20', '20',
-            '0', 'ATTRIB', '1', 'D2', '10', '125', '20', '20', '0', 'SEQEND',
-            '0', 'INSERT', '2', 'socket', '66', '1', '10', '125', '20', '20',
-            '0', 'ATTRIB', '1', 'D3', '10', '25', '20', '20', '0', 'SEQEND',
-        ))
-        drawing = MINIMAL_DXF.replace('  0\nENDSEC\n  0\nEOF', attributes + '\n  0\nENDSEC\n  0\nEOF')
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            source = root / 'sheet.dxf'
-            source.write_text(drawing, encoding='utf-8')
-            result = analyze(source, root / 'out')
-        self.assertEqual(['D1', 'D2'], [point['localId'] for point in result['sheets'][0]['points']])
-        self.assertEqual(25, result['sheets'][0]['points'][1]['sourceX'])
-
-    def test_reused_block_expands_attributes_without_mutating_the_definition(self):
-        attached = Entity("ATTRIB", [(1, "D1"), (10, "18"), (20, "28")])
-        children = [
-            Entity("INSERT", [(2, "socket"), (66, "1"), (10, "10"), (20, "20")]),
-            attached,
-            Entity("ATTRIB", [(1, "D2")]),
-            Entity("SEQEND", []),
-            Entity("ATTRIB", [(1, "D3")]),
-        ]
-        original_pairs = attached.pairs.copy()
-        source = [Entity("INSERT", [(2, "module"), (10, x)]) for x in ("0", "100")]
-        expanded = expand(source, {"module": ((0, 0), children)})
-
-        self.assertEqual(original_pairs, attached.pairs)
-        self.assertEqual(
-            [(10, 20), (10, 20), None, (110, 20), (110, 20), None],
-            [item.get("symbolPoint") for item in expanded],
+    def analyze(self, binary=False, **settings):
+        self.doc.saveas(self.source, fmt="bin" if binary else "asc")
+        output = self.directory / "result"
+        output.mkdir(exist_ok=True)
+        payload = ConvertRequest(
+            schemaVersion="2.0", jobId="1", parseToken="250689b9-e334-4b7e-9fa3-50da830449ed",
+            sourcePath=str(self.source), outputDir=str(output), **settings,
         )
+        response = run(payload, output).model_dump(mode="json")
+        for sheet in response["sheets"]:
+            sheet.update(json.loads((output / sheet["geometryFileName"]).read_text()))
+            if not settings.get("selection"):
+                svg = (output / sheet["previewFileName"]).read_text()
+                self.assertIn("<svg", svg)
+                self.assertNotIn("<script", svg)
+        return response
 
-    def test_building_rule_recognizes_custom_numbered_symbol(self):
-        rules = compile_recognition_rules([{"sourcePattern": "WL-#", "serviceType": "DATA"}])
-        point = point_candidate({"kind": "text", "text": "WL-023", "point": (25, 25)}, (0, 0, 100, 100), rules)
-        self.assertEqual("DATA", point["serviceType"])
-        self.assertIn("WL-#", point["issueMessage"])
+    def test_frame_wins_over_title_cell_and_both_formats_work(self):
+        self.frame(lines=True)
+        self.rect(700, 10, 990, 90)
+        self.text("D101", (250, 220))
+        for binary in (False, True):
+            with self.subTest(binary=binary):
+                result = self.analyze(binary)
+                self.assertEqual("BINARY_DXF" if binary else "ASCII_DXF", result["sourceFormat"])
+                self.assertEqual(1, len(result["sheets"]))
+                sheet = result["sheets"][0]
+                self.assertEqual(1000, sheet["bounds"]["maxX"])
+                self.assertEqual(25, sheet["points"][0]["xPercent"])
+                self.assertEqual("LOW", sheet["points"][0]["confidenceLevel"])
 
-    def test_building_rule_does_not_treat_hash_as_arbitrary_text(self):
-        rules = compile_recognition_rules([{"sourcePattern": "WL#", "serviceType": "DATA"}])
-        self.assertIsNone(point_candidate({"kind": "text", "text": "WLABC", "point": (25, 25)}, (0, 0, 100, 100), rules))
+    def test_rotated_nested_block_keeps_source_axes_and_handles(self):
+        self.frame()
+        self.make_socket()
+        parent = self.doc.blocks.new("REFERENCE")
+        parent.add_blockref("DATA_SOCKET", (20, 0)).add_auto_attribs({"POINT_ID": "D2"})
+        self.msp.add_blockref("REFERENCE", (400, 300), dxfattribs={"rotation": 90, "xscale": 2, "yscale": 2})
+        sheet = self.analyze()["sheets"][0]
+        point = next(p for p in sheet["points"] if p["localId"] == "D2")
+        self.assertAlmostEqual(400, point["sourceX"])
+        self.assertAlmostEqual(340, point["sourceY"])
+        self.assertEqual("INSERT_ATTRIB", point["evidence"]["identifier"])
+        self.assertGreaterEqual(len(point["sourceHandles"]), 2)
+        self.assertEqual(["reference", "data_socket"], point["sourceEntities"][0]["blockPath"])
 
-    def test_two_same_profession_sheets_are_preserved(self):
-        extra = MINIMAL_DXF.split('ENTITIES\n', 1)[1].split('  0\nENDSEC', 1)[0]
-        # Shift the complete second sheet, retaining its floor/profession title.
-        lines = extra.splitlines()
-        for i in range(0, len(lines) - 1, 2):
-            if lines[i].strip() == '10': lines[i + 1] = str(float(lines[i + 1]) + 200)
-        value = MINIMAL_DXF.replace('  0\nENDSEC\n  0\nEOF', '\n'.join(lines) + '\n  0\nENDSEC\n  0\nEOF')
-        with tempfile.TemporaryDirectory() as directory:
-            source = Path(directory) / 'two.dxf'
-            source.write_text(value)
-            result = analyze(source, Path(directory))
-            self.assertEqual(2, result['summary']['sheetCount'])
+    def test_attribute_labels_use_the_insert_for_crop_and_reuse(self):
+        self.frame()
+        self.make_socket()
+        for x, code in [(990, "D1"), (1010, "D2"), (400, "D3")]:
+            insert = self.msp.add_blockref("DATA_SOCKET", (x, 300))
+            insert.add_auto_attribs({"POINT_ID": code})
+        sheet = self.analyze()["sheets"][0]
+        self.assertEqual({"D1", "D3"}, {p["localId"] for p in sheet["points"]})
+        self.assertEqual({400., 990.}, {p["sourceX"] for p in sheet["points"]})
 
-    def test_missing_title_returns_manual_review_instead_of_failure(self):
-        with tempfile.TemporaryDirectory() as directory:
-            source = Path(directory) / 'untitled.dxf'
-            source.write_text(MINIMAL_DXF.replace('一层弱电平面图', '建筑图'))
-            result = analyze(source, Path(directory))
-            self.assertIsNone(result['sheets'][0]['floorNo'])
-            self.assertTrue(result['summary']['warnings'])
+    def test_matching_and_multi_port_preserve_evidence_and_do_not_invent_ids(self):
+        self.frame()
+        self.rect(80, 110, 890, 650, "ROOM-BOUNDARY")
+        self.text("办公室101", (300, 440), "ROOM-LABEL")
+        self.make_socket("CUSTOM_BLOCK", second=True)
+        self.msp.add_blockref("CUSTOM_BLOCK", (350, 330)).add_auto_attribs({"POINT_ID": "D1", "POINT_ID_2": ""})
+        template = {
+            "templateId": 17, "version": 2, "category": "INFORMATION_POINT", "portCount": 2,
+            "serviceType": "DATA", "blockAliases": ["CUSTOM_BLOCK"],
+        }
+        sheet = self.analyze(symbolTemplates=[template])["sheets"][0]
+        self.assertEqual(1, len(sheet["rooms"]))
+        self.assertEqual(1, len(sheet["symbols"]))
+        self.assertEqual({"D1", None}, {p["localId"] for p in sheet["points"]})
+        self.assertEqual({"HIGH", "UNKNOWN"}, {p["confidenceLevel"] for p in sheet["points"]})
+        self.assertTrue(all(p["templateVersion"] == 2 and p["evidence"]["room"] == "POINT_IN_POLYGON" for p in sheet["points"]))
 
-    def test_manual_regions_override_floor_and_crop(self):
-        with tempfile.TemporaryDirectory() as directory:
-            source = Path(directory) / 'manual.dxf'
-            source.write_text(MINIMAL_DXF)
-            result = analyze(source, Path(directory), [{'title': '地下平面', 'floorNo': -2, 'minX': 0, 'minY': 0, 'maxX': 50, 'maxY': 50}])
-            self.assertEqual(-2, result['sheets'][0]['floorNo'])
-            self.assertEqual(50, result['sheets'][0]['points'][0]['xPercent'])
+    def test_building_rules_are_literal_except_for_the_numeric_placeholder(self):
+        rules = identifier_rules([{"sourcePattern": "WL-#", "serviceType": "VOICE"}])
+        self.assertEqual([("WL-81", "VOICE", "WL-#")], identifiers("WL-81", rules))
+        self.assertFalse(identifiers("WL-ABC", rules))
+        self.assertFalse(identifiers("WL-81 extra", rules))
 
-    def test_explicit_standard_floor_range(self):
-        with tempfile.TemporaryDirectory() as directory:
-            source = Path(directory) / 'range.dxf'
-            source.write_text(MINIMAL_DXF.replace('一层弱电平面图', '三至五层弱电平面图'))
-            result = analyze(source, Path(directory))
-            self.assertEqual([3,4,5], [sheet['floorNo'] for sheet in result['sheets']])
+    def test_floor_types_duplicate_professions_and_unassigned_sheet(self):
+        self.frame("B2监控平面图", 0)
+        self.frame("B2监控平面图", 1300)
+        self.frame("3～10层综合布线标准层平面图", 2600)
+        self.frame("网络系统拓扑图", 3900)
+        result = self.analyze()
+        self.assertEqual(4, len(result["sheets"]))
+        self.assertEqual(2, sum(s["floorNo"] == -2 for s in result["sheets"]))
+        self.assertEqual([3, 10], next(s["floorRange"] for s in result["sheets"] if s["floorRange"]))
+        system = next(s for s in result["sheets"] if s["professionalType"] == "SYSTEM_DIAGRAM")
+        self.assertFalse(system["isPlan"])
+        self.assertFalse(system["rooms"])
+        self.assertEqual(1, as_sheet("1F平面图", "Model", (0, 0, 20, 10), "TITLE").floor_no)
 
-    def test_floor_labels_and_dxf_unicode_are_normalized(self):
-        self.assertEqual(5, chinese_number("五"))
-        self.assertEqual(-2, chinese_number("B2"))
-        self.assertEqual(("F3", 3, "3层", 3), floor_info("三"))
-        self.assertEqual("会议室", clean_text("会\\U+8BAE室"))
+    def test_missing_title_and_manual_region(self):
+        self.rect(0, 0, 1000, 500)
+        self.text("AP1", (900, 300))
+        result = self.analyze()
+        self.assertIsNone(result["sheets"][0]["floorNo"])
+        self.assertIn("FLOOR_UNDETERMINED", result["qualityReport"]["issueCounts"])
+        region = Region(title="三层架空层", floorNo=3, minX=200, minY=0, maxX=850, maxY=500)
+        sheet = self.analyze(regions=[region])["sheets"][0]
+        self.assertEqual(3, sheet["floorNo"])
+        self.assertEqual([], sheet["points"])
 
-    def test_minimal_building_sheet_creates_review_candidates_and_svg(self):
-        with tempfile.TemporaryDirectory() as directory:
-            source = Path(directory) / "building.dxf"
-            source.write_text(MINIMAL_DXF, encoding="utf-8")
+    def test_arc_and_rotated_label_remain_geometric(self):
+        self.frame()
+        arc = self.msp.add_arc((100, 100), 50, 0, 90)
+        label = self.text("D1", (250, 250), rotation=45)
+        drawing = Drawing(self.doc, 20, 100)
+        drawing.read(self.msp)
+        items = {e.handle: e for e in drawing.layouts["Model"]}
+        self.assertGreater(len(items[arc.dxf.handle].paths[0]), 2)
+        self.assertNotEqual(items[arc.dxf.handle].paths[0][0], items[arc.dxf.handle].paths[0][-1])
+        self.assertEqual(45, items[label.dxf.handle].rotation)
 
-            result = analyze(source, Path(directory))
+    def test_door_evidence_can_close_boundary(self):
+        self.frame()
+        for a, b in [((100, 100),(400, 100)), ((440,100),(800,100)), ((800,100),(800,600)),
+                     ((800,600),(100,600)), ((100,600),(100,100))]:
+            self.msp.add_line(a,b,dxfattribs={"layer":"WALL"})
+        self.msp.add_arc((400,100),40,0,90,dxfattribs={"layer":"DOOR"})
+        self.text("办公室1",(400,400),"ROOM-LABEL")
+        result = self.analyze()
+        self.assertIn("DOOR_BOUNDARY_BRIDGES", result["qualityReport"]["issueCounts"])
+        self.assertTrue(result["sheets"][0]["rooms"][0]["geometry"]["coordinates"])
 
-            self.assertEqual("AC1021", result["dxfVersion"])
-            self.assertEqual("MILLIMETER", result["units"])
-            self.assertEqual(1, result["summary"]["floorCount"])
-            self.assertEqual("F1", result["sheets"][0]["floorKey"])
-            self.assertEqual("会议室", result["sheets"][0]["rooms"][0]["name"])
-            self.assertEqual("DATA", result["sheets"][0]["points"][0]["serviceType"])
-            self.assertTrue((Path(directory) / result["sheets"][0]["previewFileName"]).is_file())
+    def test_legend_and_unknown_groups_only_use_geometry_seen_in_the_drawing(self):
+        self.frame()
+        self.make_socket("SPECIAL")
+        self.text("图例", (700, 720), "LEGEND")
+        self.msp.add_blockref("SPECIAL", (700,680), dxfattribs={"layer":"LEGEND"})
+        self.text("双口网络插座", (730,680), "LEGEND")
+        self.text("D900", (695,660), "LEGEND")
+        self.msp.add_blockref("SPECIAL", (250, 200))
+        self.msp.add_blockref("SPECIAL", (290, 200))
+        result = self.analyze()
+        self.assertEqual(2, result["legends"][0]["portCount"])
+        self.assertTrue(result["legends"][0]["geometry"])
+        self.assertTrue(result["legends"][0]["confirmationRequired"])
+        self.assertFalse(result["sheets"][0]["points"])
+        self.assertTrue(any(g["count"] == 2 for g in result["unknownSymbolGroups"]))
+
+    def test_routes_do_not_join_at_crossings_without_evidence(self):
+        self.frame()
+        self.msp.add_line((100, 250), (700, 250), dxfattribs={"layer":"CABLE-TRAY"})
+        self.msp.add_line((350, 100), (350, 600), dxfattribs={"layer":"CONDUIT"})
+        self.text("SW01:2 → PP01:7", (550, 500))
+        sheet = self.analyze()["sheets"][0]
+        self.assertEqual(2, sheet["topology"]["componentCount"])
+        self.assertEqual(1, sheet["topology"]["crossingCount"])
+        self.assertEqual("DECLARED_UNIT", sheet["routes"][0]["lengthState"])
+        self.assertEqual(1, len(sheet["topologyCandidates"]))
+        self.assertEqual(7, sheet["topologyCandidates"][0]["targetPort"])
+
+    def test_rotated_and_scaled_exploded_glyph_matches_confirmed_vector_template(self):
+        self.frame()
+        source = [
+            [(-10, 0), (10, 0)],
+            [(-8, 0), (0, -10)],
+            [(0, -10), (8, 0)],
+        ]
+        for first, second in source:
+            xy = tuple((-y*2+350, x*2+400) for x, y in (first, second))
+            self.msp.add_line(*xy, dxfattribs={"layer": "DATA-POINT"})
+        self.text("D3", (370, 400))
+        template = {
+            "templateId": 3, "version": 1, "category":"INFORMATION_POINT", "serviceType":"DATA",
+            "portCount":1, "geometry":source, "allowRotation":True, "allowScale":True,
+        }
+        result = self.analyze(symbolTemplates=[template])["sheets"][0]["points"]
+        self.assertTrue(any(p.get("templateId") == 3 and p["evidence"]["symbol"] == "VECTOR_TEMPLATE" for p in result))
+
+    def test_paper_viewport_has_priority_and_uses_model_coordinates(self):
+        self.frame("1F弱电图")
+        paper = self.doc.layouts.new("2F建筑图")
+        paper.add_text("2F建筑图", dxfattribs={"insert": (25, 10)})
+        paper.add_viewport(center=(25,25), size=(40,32), view_center_point=(500,400), view_height=800)
+        result = self.analyze()
+        self.assertEqual("PAPER_VIEWPORT", result["sheets"][0]["sheetEvidence"])
+        self.assertEqual(2, result["sheets"][0]["floorNo"])
+
+    def test_profile_exclusion_and_opt_in_region(self):
+        self.frame()
+        self.text("D1", (100, 150), "DROP")
+        self.text("D2", (350, 400), "STAY")
+        result = self.analyze(layerProfiles=[{"layerName": "DROP", "category": "IGNORE", "selected": False}])
+        sheet = result["sheets"][0]
+        self.assertEqual(["D2"], [p["localId"] for p in sheet["points"]])
+        result = self.analyze(selection={"sheetKey":sheet["key"], "layers":["STAY"], "bounds":[20,30,50,90]})
+        self.assertEqual(["D2"], [p["localId"] for p in result["sheets"][0]["points"]])
 
 
-class CadConverterHttpTest(unittest.TestCase):
-    def test_parser_timeout_returns_504_and_logs_last_stage(self):
-        def expire(command, *, stdout, stderr, timeout):
-            stderr.write(b"stage=read_entities\nstage=expand_blocks\n")
-            raise subprocess.TimeoutExpired(command, timeout)
+class RuntimeTest(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name).resolve()
+        self.source = self.root / "source.dxf"
+        self.source.write_text("0\nSECTION\n2\nENTITIES\n0\nENDSEC\n0\nEOF\n")
+        self.token = "250689b9-e334-4b7e-9fa3-50da830449ed"
+        self.out = self.root / ".cad-runs" / "1" / self.token
 
-        with tempfile.TemporaryDirectory() as directory, ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
-            source = Path(directory).resolve() / "drawing.dxf"
-            source.write_text(MINIMAL_DXF, encoding="utf-8")
-            body = json.dumps({"sourcePath": str(source), "outputDir": str(source.parent / "result")})
-            thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
+    def payload(self, target=None, token=None):
+        return ConvertRequest(schemaVersion="2.0", jobId="1", parseToken=token or self.token,
+                              sourcePath=str(self.source), outputDir=str(target or self.out))
+
+    def test_output_is_bound_to_run_and_no_artifacts_are_public(self):
+        with patch.dict(os.environ, {"CAD_UPLOAD_ROOT":str(self.root)}):
+            self.assertEqual(self.out, app.checked_paths(self.payload())[2])
+            with self.assertRaises(ValueError):
+                app.checked_paths(self.payload(self.root / "elsewhere"))
+            self.out.parent.mkdir(parents=True)
+            self.out.symlink_to(self.root, target_is_directory=True)
+            with self.assertRaises(ValueError):
+                app.checked_paths(self.payload())
+
+    def test_status_is_reused_on_repeat_request_and_cancel_is_terminal(self):
+        self.out.mkdir(parents=True)
+        (self.out/"cancel").touch()
+        self.assertEqual(409, app.supervise(self.payload(), self.root, self.source, self.out)["status"])
+        (self.out/"cancel").unlink()
+        self.assertEqual(409, app.supervise(self.payload(), self.root, self.source, self.out)["status"])
+
+    def test_global_lease_refuses_a_second_process_and_cancel_kills_first(self):
+        worker = self.root / "cad_engine"
+        worker.mkdir()
+        (worker/"worker.py").write_text("import time\ntime.sleep(30)\n")
+        with patch.object(app, "APP_ROOT", self.root):
+            answers = []
+            thread = threading.Thread(target=lambda: answers.append(app.supervise(self.payload(), self.root, self.source, self.out)))
             thread.start()
-            connection = HTTPConnection(*server.server_address, timeout=5)
             try:
-                with patch.dict("os.environ", {"CAD_UPLOAD_ROOT": directory}), \
-                     patch("app.subprocess.run", side_effect=expire), patch.object(Handler, "log_message") as log:
-                    connection.request("POST", "/convert/building-dxf", body, {"Content-Type": "application/json"})
-                    response = connection.getresponse()
-                    self.assertEqual(504, response.status)
-                    self.assertEqual(
-                        {"message": "CAD 解析超过 10 分钟，任务已终止。请按楼层或专业拆分 DXF 后重试。"},
-                        json.load(response),
-                    )
-                    log.assert_any_call("DXF parse timed out after %ds (%s/%s, %s)",
-                                        600, source.parent.name, source.name, "stage=expand_blocks")
+                time_limit = time.monotonic() + 5
+                while not (self.out / "heartbeat.json").exists() and time.monotonic() < time_limit:
+                    time.sleep(.05)
+                self.assertTrue((self.out / "heartbeat.json").exists())
+                second = "01a12345-0000-0000-0000-000000000000"
+                other = self.out.parent / second
+                self.assertEqual(503, app.supervise(self.payload(other, second), self.root, self.source, other)["status"])
             finally:
-                connection.close()
-                server.shutdown()
-                thread.join()
+                (self.out/"cancel").touch()
+                thread.join(6)
+            self.assertFalse(thread.is_alive())
+            self.assertEqual(409, answers[0]["status"])
 
-    def test_client_disconnect_is_logged_without_raising(self):
-        handler = Handler.__new__(Handler)
-        handler.request_version = "HTTP/1.1"
-        handler.requestline = "POST /convert/building-dxf HTTP/1.1"
-        handler.wfile = Mock()
-        handler.wfile.write.side_effect = [None, BrokenPipeError()]
-        handler.log_message = Mock()
-
-        handler.respond(504, {"message": "timed out"})
-
-        handler.log_message.assert_called_with("client disconnected while writing HTTP %d response", 504)
+    def test_timeout_returns_gateway_timeout_after_termination(self):
+        worker = self.root / "cad_engine"
+        worker.mkdir()
+        (worker/"worker.py").write_text("import time\ntime.sleep(30)\n")
+        with patch.object(app, "APP_ROOT", self.root), patch.dict(os.environ, {"CAD_PARSE_TIMEOUT_SECONDS":"1"}):
+            with self.assertLogs("uvicorn.error", level="WARNING"):
+                self.assertEqual(504, app.supervise(self.payload(), self.root, self.source, self.out)["status"])
 
 
 if __name__ == "__main__":

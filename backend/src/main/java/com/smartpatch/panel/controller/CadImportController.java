@@ -1,7 +1,8 @@
 package com.smartpatch.panel.controller;
 
 import com.smartpatch.panel.service.CadImportService;
-import com.smartpatch.panel.service.CadImportWorker;
+import com.smartpatch.panel.service.CadParseQueue;
+import com.smartpatch.panel.service.CadRecognitionData;
 import java.io.IOException;
 import java.security.Principal;
 import java.util.List;
@@ -27,7 +28,8 @@ import org.springframework.web.multipart.MultipartFile;
 public class CadImportController {
 
     private final CadImportService service;
-    private final CadImportWorker worker;
+    private final CadParseQueue queue;
+    private final CadRecognitionData recognition;
 
     @GetMapping
     public List<Map<String, Object>> list(@RequestParam(required = false) Long buildingId) {
@@ -47,14 +49,15 @@ public class CadImportController {
         Principal principal
     ) throws IOException {
         Map<String, Object> job = service.create(buildingId, file, operator(principal));
-        startParse(((Number) job.get("id")).longValue());
-        return job;
+        Long id = ((Number) job.get("id")).longValue();
+        queue.enqueue(id, null, null, operator(principal));
+        return service.jobMetadata(id);
     }
 
     @PostMapping("/{id}/parse")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
-    public Map<String, Object> retry(@PathVariable Long id) {
-        startParse(id);
+    public Map<String, Object> retry(@PathVariable Long id, Principal principal) {
+        queue.enqueue(id, null, null, operator(principal));
         return service.detail(id);
     }
 
@@ -95,28 +98,85 @@ public class CadImportController {
     @PostMapping("/{id}/regions")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     public Map<String, Object> regions(@PathVariable Long id, @RequestBody Map<String, Object> payload, Principal principal) {
-        String token = service.prepareRegions(id, payload, operator(principal));
-        dispatch(id, token);
+        queue.enqueue(id, payload, null, operator(principal));
         return service.detail(id);
     }
 
     @PostMapping("/{id}/publish")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
-    public Map<String, Object> publish(@PathVariable Long id, @RequestParam Long reviewVersion, Principal principal) {
-        return service.publish(id, reviewVersion, operator(principal));
+    public Map<String, Object> publish(@PathVariable Long id, @RequestParam Long reviewVersion,
+                                       @RequestBody(required = false) Map<String, Object> credentials, Principal principal) {
+        return service.publish(id, reviewVersion, operator(principal), credentials == null ? Map.of() : credentials);
     }
 
-    private void startParse(Long id) {
-        String token = service.markParsing(id);
-        dispatch(id, token);
+    @GetMapping("/{id}/publish-preview")
+    public Map<String, Object> publishPreview(@PathVariable Long id) {
+        return service.previewPublish(id);
     }
 
-    private void dispatch(Long id, String token) {
-        try { worker.parseAsync(id, token); }
-        catch (org.springframework.core.task.TaskRejectedException error) {
-            service.markFailed(id, token, "解析队列已满，请稍后重试");
-            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE, "解析队列已满，请稍后重试");
-        }
+    @PostMapping("/{id}/cancel")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
+    public Map<String, Object> cancel(@PathVariable Long id, Principal principal) {
+        queue.cancel(id, operator(principal));
+        return queue.progress(id);
+    }
+
+    @GetMapping("/{id}/progress")
+    public Map<String, Object> progress(@PathVariable Long id) {
+        return queue.progress(id);
+    }
+
+    @GetMapping("/{id}/report")
+    public Map<String, Object> report(@PathVariable Long id) {
+        service.jobMetadata(id);
+        return recognition.report(id);
+    }
+
+    @GetMapping("/{id}/issues")
+    public List<Map<String, Object>> issues(@PathVariable Long id) {
+        service.jobMetadata(id);
+        return recognition.diagnostics(id, false);
+    }
+
+    @GetMapping("/{id}/unknown-symbols")
+    public List<Map<String, Object>> unknownSymbols(@PathVariable Long id) {
+        service.jobMetadata(id);
+        return recognition.diagnostics(id, true);
+    }
+
+    @GetMapping("/{id}/layers")
+    public Object layers(@PathVariable Long id) {
+        return service.detail(id).get("layers");
+    }
+
+    @PutMapping("/{id}/layers")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
+    public Map<String, Object> updateLayers(@PathVariable Long id, @RequestBody Map<String, Object> payload) {
+        return service.updateLayers(id, payload);
+    }
+
+    @GetMapping("/{id}/geometry")
+    public Map<String, Object> geometry(@PathVariable Long id, @RequestParam Long sheetId) {
+        return recognition.geometry(id, sheetId);
+    }
+
+    @PostMapping("/{id}/recognize-region")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
+    public Map<String, Object> recognizeRegion(@PathVariable Long id, @RequestBody Map<String, Object> payload, Principal principal) {
+        queue.enqueue(id, null, payload, operator(principal));
+        return queue.progress(id);
+    }
+
+    @PostMapping("/{id}/recognize-region/apply")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
+    public Map<String, Object> applyRegion(@PathVariable Long id, @RequestBody Map<String, Object> payload, Principal principal) throws IOException {
+        return service.applyLocal(id, payload, operator(principal));
+    }
+
+    @PutMapping("/{id}/calibration")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
+    public Map<String, Object> calibrate(@PathVariable Long id, @RequestBody Map<String, Object> payload, Principal principal) {
+        return service.calibrateSheet(id, payload, operator(principal));
     }
 
     private String operator(Principal principal) {

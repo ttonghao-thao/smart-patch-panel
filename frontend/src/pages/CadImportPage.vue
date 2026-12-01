@@ -1,9 +1,17 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox, type UploadFile, type UploadFiles, type TableInstance } from 'element-plus';
 import http from '../api/http';
 import CadDrawingViewer from '../components/CadDrawingViewer.vue';
+import CadRecognitionAssets from '../components/CadRecognitionAssets.vue';
+import CadRecognitionTemplates from '../components/CadRecognitionTemplates.vue';
+import CadRecognitionReport from '../components/CadRecognitionReport.vue';
+import { compositeCadDrawing } from '../utils/cadGeometryView';
+import type {
+  CadAsset, CadBounds, CadDecision, CadEvidence, CadGeometryResult, CadLayer, CadPosition,
+  CadProgress, CadRegistration, CadRoomGeometry, CadRun, CadShape, CadTemplate, CadUnknownGroup
+} from '../types/cadRecognition';
 import { useAuthStore } from '../stores/auth';
 import { readApiErrorMessage } from '../utils/apiError';
 
@@ -12,15 +20,18 @@ interface FloorOption { id: number; buildingId: number; name: string; floorNo: n
 interface RoomOption { id: number; floorId: number; code: string; name: string; candidateRoomType: string }
 interface CadSheet {
   bounds: { minX: number; minY: number; maxX: number; maxY: number };
+  sheetKey: string; layout?: string; hasGeometry?: boolean; planSheet?: boolean; registration?: CadRegistration;
   id: number; sheetTitle: string; floorLabel: string; professionalType: string; previewUrl?: string;
   selected: boolean; primaryFloorPlan: boolean; entityCount: number; confidence: number;
 }
 interface RoomCandidate {
+  confidenceLevel?: string; evidence?: CadEvidence;
   id: number; sourceText: string; proposedCode: string; proposedName: string; proposedRoomType: string;
   action: string; targetRoomId?: number; selected: boolean; confidence: number; issueMessage?: string;
   xPercent?: number; yPercent?: number; sourceSheetId?: number; coordinateSheetId?: number; confirmed: boolean;
 }
 interface PointCandidate {
+  confidenceLevel?: string; evidence?: CadEvidence;
   id: number; cadLocalId: string; proposedCode: string; serviceType: string; roomCandidateId?: number;
   action: string; selected: boolean; confidence: number; issueMessage?: string;
   xPercent?: number; yPercent?: number; sourceSheetId?: number; coordinateSheetId?: number; confirmed: boolean; mergedIntoId?: number;
@@ -36,7 +47,7 @@ interface CadJob {
   floorCapacity: { configured: number; existing: number; creating: number; required: number };
   id: number; jobNo: string; buildingId: number; buildingName: string; originalFileName: string;
   fileSize: number; status: string; progress: number; errorMessage?: string; createdAt: string;
-  sheets?: CadSheet[]; floors?: FloorCandidate[]; summary?: Record<string, unknown>;
+  layers?: CadLayer[]; sheets?: CadSheet[]; floors?: FloorCandidate[]; summary?: Record<string, unknown>;
 }
 interface RecognitionRule { id: number; buildingId: number; sourcePattern: string; serviceType: string; enabled: boolean }
 
@@ -67,10 +78,18 @@ const editable = computed(() => canOperate.value && ['NEEDS_REVIEW', 'READY_TO_P
 const selectedCandidateKey = ref('');
 const candidateFilter = ref('ALL');
 const filteredPoints = computed(() => (currentFloor.value?.points || []).filter(p => candidateFilter.value === 'ALL' || (candidateFilter.value === 'UNCONFIRMED' && !p.confirmed) || (candidateFilter.value === 'ROOM' && !p.roomCandidateId) || (candidateFilter.value === 'COORDINATE' && p.coordinateSheetId !== currentFloor.value?.primarySheetId) || (candidateFilter.value === 'DUPLICATE' && currentFloor.value!.points.filter(q => q.proposedCode === p.proposedCode && q.selected && q.action === 'CREATE').length > 1)));
-const markers = computed(() => [
-  ...(currentFloor.value?.rooms || []).map(r => ({ key: `R${r.id}`, x: r.xPercent, y: r.yPercent, label: r.proposedName, confirmed: r.confirmed, sheet: r.coordinateSheetId })),
-  ...(currentFloor.value?.points || []).map(p => ({ key: `P${p.id}`, x: p.xPercent, y: p.yPercent, label: p.proposedCode, confirmed: p.confirmed, sheet: p.coordinateSheetId }))
-].filter(m => m.sheet === selectedSheetId.value && m.x != null && m.y != null).map(m => ({ ...m, x: Number(m.x), y: Number(m.y) })));
+const markers = computed(() => {
+  const current = [
+    ...(visibleFeatures.value.includes('room') ? currentFloor.value?.rooms || [] : []).map(r => ({ key: `R${r.id}`, x: r.xPercent, y: r.yPercent, label: r.proposedName, confirmed: r.confirmed, sheet: r.coordinateSheetId })),
+    ...(visibleFeatures.value.includes('point') ? currentFloor.value?.points || [] : []).map(p => ({ key: `P${p.id}`, x: p.xPercent, y: p.yPercent, label: p.proposedCode || '待编号信息点', confirmed: p.confirmed, sheet: p.coordinateSheetId })),
+    ...(visibleFeatures.value.includes('asset') ? assets.value.filter(row => row.kind !== 'ROUTE') : []).map(row => ({
+      key: assetKey(row), x: row.xPercent ?? row.position?.[0], y: row.yPercent ?? row.position?.[1],
+      label: row.label || row.category || row.kind, confirmed: !!row.decision, sheet: selectedSheetId.value
+    })),
+  ].filter(m => m.sheet === selectedSheetId.value && m.x != null && m.y != null).map(m => ({ ...m, x: Number(m.x), y: Number(m.y) }));
+  if (focusPoint.value?.key === selectedCandidateKey.value) current.push({ ...focusPoint.value, confirmed: false, sheet: selectedSheetId.value });
+  return current;
+});
 const picked = ref({ x: 50, y: 50 });
 const moving = ref(false);
 type AnchorSide = 'source' | 'target';
@@ -105,9 +124,9 @@ async function addCandidate() {
 }
 const registering = ref(false);
 const regionDialog = ref(false);
-const regions = ref<{ title: string; floorNo?: number; minX: number; minY: number; maxX: number; maxY: number }[]>([]);
+const regions = ref<{ title: string; layout?: string; floorNo?: number; minX: number; minY: number; maxX: number; maxY: number }[]>([]);
 function editRegions() {
-  regions.value = (detail.value?.sheets || []).map(s => ({ title: s.sheetTitle, floorNo: detail.value?.floors?.find(f => f.detectedLabel === s.floorLabel)?.proposedFloorNo, ...s.bounds }));
+  regions.value = (detail.value?.sheets || []).map(s => ({ title: s.sheetTitle, layout: s.layout || "Model", floorNo: detail.value?.floors?.find(f => f.detectedLabel === s.floorLabel)?.proposedFloorNo, ...s.bounds }));
   regionDialog.value = true;
 }
 async function replaceRegions() {
@@ -272,13 +291,307 @@ const reviewIssues = computed(() => (detail.value?.summary?.reviewIssues as stri
 const recognitionWarnings = computed(() => (detail.value?.summary?.recognition as { warnings?: string[] })?.warnings || []);
 const selectedSheet = computed(() => detail.value?.sheets?.find((sheet) => sheet.id === selectedSheetId.value));
 const statusLabels: Record<string, string> = {
-  UPLOADING: '上传中', UPLOADED: '已上传', PARSING: '解析中', NEEDS_REVIEW: '待复核',
+  UPLOADING: '上传中', UPLOADED: '已上传', QUEUED: '排队中', PARSING: '识别中', NEEDS_REVIEW: '待复核',
   READY_TO_PUBLISH: '待发布', PUBLISHING: '发布中', PUBLISHED: '已发布', FAILED: '失败', CANCELLED: '已取消'
 };
 const serviceLabels: Record<string, string> = {
   DATA: '数据', VOICE: '语音', ACCESS_CONTROL: '门禁', SURVEILLANCE: '监控', AP: 'AP', PRINTER: '打印机', OTHER: '其他'
 };
-const professionalLabels: Record<string, string> = { WEAK_CURRENT: '弱电/综合布线', SECURITY: '监控/门禁', UNKNOWN: '未分类' };
+const professionalLabels: Record<string, string> = {
+  WEAK_CURRENT: '弱电/综合布线', SECURITY: '监控/门禁', ARCHITECTURE: '建筑', STRUCTURE: '结构',
+  NETWORK: '网络', CABLE_TRAY: '桥架与管线', SERVER_ROOM: '机房', SYSTEM_DIAGRAM: '系统图', DETAIL: '详图', UNKNOWN: '未分类'
+};
+
+const tab = ref('tasks');
+const jobProgress = ref<CadProgress>();
+const runs = ref<CadRun[]>([]);
+const issues = ref<{ code: string; message: string; sheetKey?: string }[]>([]);
+const unknown = ref<CadUnknownGroup[]>([]);
+const legends = computed(() => runs.value.find(run => !run.local && run.status === 'SUCCEEDED')?.report.legends ?? []);
+const geometry = ref<CadGeometryResult>();
+const layerDraft = ref<CadLayer[]>([]);
+const layerCategory: Record<string, string> = {
+  WALL: '墙体', DOOR: '门', WINDOW: '窗', COLUMN: '柱体', ROOM_LABEL: '房间', DATA_POINT: '数据点', VOICE_POINT: '电话点',
+  AP: '无线', CAMERA: '监控', ACCESS_CONTROL: '门禁', CABINET: '机柜', CABLE_TRAY: '桥架', CONDUIT: '管线',
+  ANNOTATION: '标注', LEGEND: '图例及说明', DIMENSION: '尺寸', IGNORE: '无关', UNKNOWN: '未分类', AXIS: '轴网'
+};
+const visibleFeatures = ref(['room', 'point', 'asset', 'route']);
+const overlaySheets = ref<number[]>([]);
+const layerFilter = ref('');
+const displayLayers = computed(() => layerDraft.value.filter(row => !layerFilter.value || row.layerName.toLowerCase().includes(layerFilter.value.toLowerCase())));
+const hiddenLayers = ref<string[]>([]);
+const profileName = ref('');
+const profiles = ref<{ id: number; name: string; version: number; buildingId?: number | null; layers: CadLayer[] }[]>([]);
+const profileId = ref<number>();
+const sourceDiagramUrl = ref<string>();
+const overlayOptions = computed(() => (detail.value?.sheets || []).filter(s => s.registration?.targetSheetKey === selectedSheet.value?.sheetKey));
+const decisions = ref<Record<string, CadDecision>>({});
+const roomGeometries = ref<Record<number, CadRoomGeometry>>({});
+const assets = computed(() => geometry.value ? [
+  ...geometry.value.CABINET, ...geometry.value.DEVICE, ...geometry.value.ROUTE, ...geometry.value.TOPOLOGY
+] : []);
+const assetKey = (row: CadAsset) => `${row.kind}-${row.id}`;
+const focusPoint = ref<{ key: string; x: number; y: number; label: string }>();
+const shapeLayers = computed<CadShape[]>(() => {
+  const results: CadShape[] = [];
+  if (visibleFeatures.value.includes('room')) {
+    const source = new Map((geometry.value?.rooms || []).map(row => [row.id, row]));
+    Object.values(roomGeometries.value).filter(r => r.sheetId === selectedSheetId.value).forEach(r => source.set(r.id, r));
+    source.forEach(row => { if (row.geometry) results.push({ key: `R${row.id}`, geometry: row.geometry, kind: 'room' }); });
+  }
+  if (visibleFeatures.value.includes('route')) {
+    (geometry.value?.ROUTE || []).forEach(row => { if (row.geometry) results.push({ key: assetKey(row), geometry: row.geometry, kind: 'route' }); });
+  }
+  return results;
+});
+const interaction = ref<'box' | 'draw-room' | 'edit-room' | 'move-marker'>();
+const boxPurpose = ref<'region' | 'template' | 'select'>('region');
+const drawnBox = ref<CadBounds>();
+const localDialog = ref(false);
+const localLayers = ref<string[]>([]);
+const templateSelection = ref<Partial<CadTemplate>>();
+const templateSelectionRevision = ref(0);
+const calibrationOpen = ref(false);
+const calibration = ref({ x1: 0, y1: 0, x2: 100, y2: 100, knownMeters: 0 });
+const publishPreviewOpen = ref(false);
+const publishPlan = ref<Record<string, { action: string; count: number }[]>>({});
+const switchSetup = ref<{ id: number; label: string; version: string; community: string; ipAddress: string }[]>([]);
+const reportLoading = ref(false);
+const toolLoading = ref(false);
+const navError = ref('');
+const selectedEvidence = computed(() => {
+  const key = selectedCandidateKey.value;
+  if (/^R\d+$/.test(key)) return currentFloor.value?.rooms.find(row => `R${row.id}` === key);
+  if (/^P\d+$/.test(key)) return currentFloor.value?.points.find(row => `P${row.id}` === key);
+  return undefined;
+});
+
+async function updateProgress(id: number) {
+  const response = await http.get<CadProgress>(`/cad/imports/${id}/progress`);
+  if (detail.value?.id === id) jobProgress.value = response.data;
+}
+
+async function updateReports(id: number) {
+  reportLoading.value = true;
+  try {
+    const [report, warnings, groups] = await Promise.all([
+      http.get<{ runs: CadRun[] }>(`/cad/imports/${id}/report`),
+      http.get<typeof issues.value>(`/cad/imports/${id}/issues`),
+      http.get<CadUnknownGroup[]>(`/cad/imports/${id}/unknown-symbols`),
+    ]);
+    if (detail.value?.id !== id) return;
+    runs.value = report.data.runs;
+    issues.value = warnings.data;
+    unknown.value = groups.data;
+  } catch (error) { if (detail.value?.id === id) navError.value = readApiErrorMessage(error, '识别报告读取失败'); }
+  finally { reportLoading.value = false; }
+}
+
+async function updateGeometry() {
+  const job = detail.value?.id, sheet = selectedSheet.value;
+  geometry.value = undefined;
+  if (!job || !sheet?.hasGeometry) return;
+  try {
+    const { data } = await http.get<CadGeometryResult>(`/cad/imports/${job}/geometry`, { params: { sheetId: sheet.id } });
+    if (detail.value?.id === job && selectedSheetId.value === sheet.id) geometry.value = data;
+  } catch (error) {
+    if (detail.value?.id === job && selectedSheetId.value === sheet.id) navError.value = readApiErrorMessage(error, '几何图层读取失败');
+  }
+}
+
+function useJob(data: CadJob, resetLayers = false) {
+  detail.value = data;
+  decisions.value = {};
+  roomGeometries.value = {};
+  if (resetLayers) {
+    layerDraft.value = (data.layers || []).map(row => ({ ...row }));
+    hiddenLayers.value = layerDraft.value.filter(row => !row.visible).map(row => row.layerName);
+  }
+  savedPayload.value = JSON.stringify(buildReviewPayload());
+}
+
+function locateSheet(key: string, objectKey?: string) {
+  const sheet = detail.value?.sheets?.find(row => row.sheetKey === key);
+  if (!sheet) return;
+  activeFloorId.value = detail.value?.floors?.find(row => row.detectedLabel === sheet.floorLabel)?.id;
+  selectedSheetId.value = sheet.id;
+  tab.value = 'workbench';
+  if (!objectKey) return;
+  const item = unknown.value.flatMap(group => group.members).find(member => member.key === objectKey)
+    || legends.value.find(legend => legend.key === objectKey);
+  if (item && typeof item.xPercent === 'number' && typeof item.yPercent === 'number') {
+    focusPoint.value = { key: objectKey, x: item.xPercent, y: item.yPercent, label: '符号证据' };
+    selectedCandidateKey.value = objectKey;
+  }
+}
+
+function chooseBox(purpose: typeof boxPurpose.value) {
+  boxPurpose.value = purpose;
+  interaction.value = 'box';
+}
+
+function handleBox(bounds: CadBounds) {
+  interaction.value = undefined;
+  drawnBox.value = bounds;
+  const contains = (x: number, y: number) => x >= bounds[0] && x <= bounds[2] && y >= bounds[1] && y <= bounds[3];
+  if (boxPurpose.value === 'select') {
+    selectedPointIds.value = (currentFloor.value?.points || []).filter(row => row.coordinateSheetId === selectedSheetId.value
+      && row.xPercent != null && row.yPercent != null && contains(row.xPercent, row.yPercent)).map(row => row.id);
+    pointTable.value?.clearSelection();
+    for (const row of filteredPoints.value) {
+      if (row.xPercent != null && row.yPercent != null && row.coordinateSheetId === selectedSheetId.value
+        && contains(row.xPercent, row.yPercent)) pointTable.value?.toggleRowSelection(row, true);
+    }
+  } else if (boxPurpose.value === 'template') {
+    const symbols = (geometry.value?.symbols || []).filter(row => contains(row.xPercent, row.yPercent) && row.geometry?.length);
+    const groups = unknown.value.filter(group => group.members.some(row => row.sheetKey === selectedSheet.value?.sheetKey && contains(row.xPercent, row.yPercent)));
+    if (symbols.length + groups.length !== 1) { ElMessage.warning('请框选一个独立符号或同一未知符号组'); return; }
+    const symbol = symbols[0], group = groups[0];
+    templateSelection.value = symbol ? {
+      category: symbol.category, serviceType: symbol.serviceType, geometry: symbol.geometry || [],
+      blockAliases: symbol.blockName ? [symbol.blockName] : [], layerAliases: [symbol.layer]
+    } : group ? { blockAliases: group.blockAliases, layerAliases: group.layerAliases, geometry: group.geometry } : undefined;
+    tab.value = 'templates';
+    templateSelectionRevision.value++;
+  } else {
+    localDialog.value = true;
+  }
+}
+
+function savePolygon(coordinates: CadPosition[][]) {
+  const id = Number(selectedCandidateKey.value.substring(1));
+  const row = currentFloor.value?.rooms.find(room => room.id === id);
+  if (!row || !selectedSheetId.value || !editable.value) return;
+  row.confirmed = false;
+  roomGeometries.value = { ...roomGeometries.value,
+    [id]: { id, sheetId: selectedSheetId.value, geometry: { type: 'Polygon', coordinates } } };
+  interaction.value = undefined;
+}
+
+function moveMarker(key: string, position: CadPosition) {
+  if (!editable.value) return;
+  selectedCandidateKey.value = key;
+  moving.value = true;
+  pickPosition(...position);
+  interaction.value = undefined;
+}
+
+async function submitLocal() {
+  const job = detail.value, sheet = selectedSheet.value;
+  if (!job || !sheet || dirty.value || !editable.value) return;
+  toolLoading.value = true;
+  try {
+    const { data } = await http.post<CadProgress>(`/cad/imports/${job.id}/recognize-region`, {
+      reviewVersion: job.reviewVersion, sheetKey: sheet.sheetKey, layers: localLayers.value, bounds: drawnBox.value,
+    });
+    if (detail.value?.id !== job.id) return;
+    localDialog.value = false;
+    jobProgress.value = data;
+    await openJob(job.id, true);
+    ElMessage.success('局部识别已入队');
+  } catch (error) { ElMessage.error(readApiErrorMessage(error, '局部识别入队失败')); }
+  finally { toolLoading.value = false; }
+}
+
+function reprocessGroup(member: CadUnknownGroup['members'][number]) {
+  locateSheet(member.sheetKey, member.key);
+  localLayers.value = [member.layer];
+  drawnBox.value = undefined;
+  if (editable.value && !dirty.value) localDialog.value = true;
+}
+
+async function applyLocal(parseToken: string, roomKeys: string[], pointKeys: string[], applyOther: boolean) {
+  const job = detail.value;
+  if (!job || dirty.value || !editable.value) return;
+  try {
+    const { data } = await http.post<CadJob>(`/cad/imports/${job.id}/recognize-region/apply`, {
+      reviewVersion: job.reviewVersion, parseToken, roomKeys, pointKeys, applyOther
+    });
+    useJob(data, true);
+    await updateGeometry();
+    ElMessage.success('选中的新增成果已纳入复核');
+  } catch (error) { ElMessage.error(readApiErrorMessage(error, '应用局部识别结果失败')); }
+}
+
+async function cancelJob() {
+  const job = detail.value;
+  if (!job || !canOperate.value) return;
+  try {
+    await http.post(`/cad/imports/${job.id}/cancel`);
+    await Promise.all([openJob(job.id, true), loadJobs()]);
+  } catch (error) { ElMessage.error(readApiErrorMessage(error, '取消识别失败')); }
+}
+
+async function applyLayers() {
+  const job = detail.value;
+  if (!job || !editable.value || dirty.value) return;
+  try {
+    const { data } = await http.put<CadJob>(`/cad/imports/${job.id}/layers`, { reviewVersion: job.reviewVersion, layers: layerDraft.value });
+    useJob(data, true);
+    ElMessage.success('图层配置已保存，重新识别时生效');
+  } catch (error) { ElMessage.error(readApiErrorMessage(error, '图层配置保存失败')); }
+}
+
+async function loadProfiles() {
+  try {
+    const res = await http.get<typeof profiles.value>('/cad/layer-profiles', { params: { buildingId: selectedBuildingId.value } });
+    profiles.value = res.data;
+  } catch (error) { ElMessage.error(readApiErrorMessage(error, '图层模板加载失败')); }
+}
+
+function chooseProfile() {
+  const profile = profiles.value.find(item => item.id === profileId.value);
+  if (!profile) { profileName.value = ''; return; }
+  profileName.value = profile.name;
+  const rows = new Map(profile.layers.map(row => [row.layerName, row]));
+  layerDraft.value = layerDraft.value.map(layer => ({ ...layer, ...rows.get(layer.layerName) }));
+}
+
+async function saveProfile() {
+  if (!canOperate.value || !profileName.value.trim()) return;
+  const selected = profiles.value.find(item => item.id === profileId.value);
+  try {
+    await http.post('/cad/layer-profiles', {
+      id: selected?.id, version: selected?.version, name: profileName.value,
+      buildingId: selected ? selected.buildingId : selectedBuildingId.value, layers: layerDraft.value,
+    });
+    await loadProfiles();
+    ElMessage.success('图层模板已保存');
+  } catch (error) { ElMessage.error(readApiErrorMessage(error, '图层模板保存失败')); }
+}
+
+async function saveCalibration() {
+  const job = detail.value;
+  if (!job || !selectedSheetId.value || dirty.value || !editable.value) return;
+  try {
+    const { data } = await http.put<CadJob>(`/cad/imports/${job.id}/calibration`, {
+      ...calibration.value, reviewVersion: job.reviewVersion, sheetId: selectedSheetId.value
+    });
+    useJob(data);
+    calibrationOpen.value = false;
+    ElMessage.success('已保存规划长度校准');
+  } catch (error) { ElMessage.error(readApiErrorMessage(error, '图纸长度校准失败')); }
+}
+
+watch(() => [detail.value?.id, detail.value?.reviewVersion, selectedSheetId.value], () => void updateGeometry());
+watch([tab, selectedBuildingId], ([next]) => { if (next === 'rules') void loadProfiles(); });
+watch(selectedSheetId, () => { overlaySheets.value = []; drawnBox.value = undefined; interaction.value = undefined; });
+watch(() => [selectedSheet.value?.previewUrl, ...hiddenLayers.value, '|', ...overlaySheets.value], async (_, _previous, onCleanup) => {
+  const url = selectedSheet.value?.previewUrl;
+  const controller = new AbortController();
+  let blob: string | undefined;
+  onCleanup(() => { controller.abort(); if (blob) URL.revokeObjectURL(blob); });
+  sourceDiagramUrl.value = url;
+  if (!url || !selectedSheet.value?.hasGeometry || (!hiddenLayers.value.length && !overlaySheets.value.length)) return;
+  try {
+    blob = await compositeCadDrawing(url, new Set(hiddenLayers.value), overlayOptions.value.filter(s =>
+      overlaySheets.value.includes(s.id) && s.previewUrl && s.registration).map(s => ({ url: s.previewUrl!, registration: s.registration! })), controller.signal);
+    if (controller.signal.aborted) URL.revokeObjectURL(blob);
+    else sourceDiagramUrl.value = blob;
+  } catch (error) {
+    if (!controller.signal.aborted) navError.value = readApiErrorMessage(error, '图层叠加失败');
+  }
+}, { immediate: true });
 
 function statusType(status: string) {
   if (status === 'PUBLISHED') return 'success';
@@ -301,11 +614,13 @@ async function loadJobs() {
   jobs.value = data;
 }
 
+let jobGeneration = 0;
 async function openJob(id: number, quiet = false) {
   if (!quiet && dirty.value) {
     try { await ElMessageBox.confirm('当前复核修改尚未保存，是否放弃修改并打开任务？', '未保存修改', { type: 'warning' }); }
     catch { return; }
   }
+  const sequence = ++jobGeneration;
   if (!quiet) loading.value = true;
   try {
     if (!quiet) {
@@ -314,8 +629,19 @@ async function openJob(id: number, quiet = false) {
       anchors.value = Array.from({ length: 3 }, () => ({ sourceX: 0, sourceY: 0, targetX: 0, targetY: 0 }));
     }
     const { data } = await http.get<CadJob>(`/cad/imports/${id}`);
-    detail.value = data;
+    if (jobGeneration !== sequence) return;
+    useJob(data, !quiet || data.status !== detail.value?.status);
     selectedBuildingId.value = data.buildingId;
+    if (!quiet) {
+      tab.value = 'workbench';
+      jobProgress.value = undefined;
+      runs.value = [];
+      issues.value = [];
+      unknown.value = [];
+      navError.value = '';
+      focusPoint.value = undefined;
+      selectedCandidateKey.value = '';
+    }
     clearPointSelection(); batchRoomId.value = undefined;
     assistanceOpen.value = false; roomEditorOpen.value = false; pointEditorOpen.value = false;
     savedPayload.value = JSON.stringify(buildReviewPayload());
@@ -328,9 +654,13 @@ async function openJob(id: number, quiet = false) {
     if (!selectedSheetId.value || !data.sheets?.some((sheet) => sheet.id === selectedSheetId.value)) {
       selectedSheetId.value = preferredSheet?.id || data.sheets?.[0]?.id;
     }
+    void updateReports(id);
+    void updateProgress(id).catch(error => { if (detail.value?.id === id) navError.value = readApiErrorMessage(error, '识别状态读取失败'); });
     schedulePolling(data);
+  } catch (error) {
+    if (jobGeneration === sequence) ElMessage.error(readApiErrorMessage(error, '任务详情读取失败'));
   } finally {
-    loading.value = false;
+    if (jobGeneration === sequence) loading.value = false;
   }
 }
 
@@ -345,7 +675,9 @@ async function toggleJob(row: CadJob) {
   }
   if (pollTimer) window.clearTimeout(pollTimer);
   pollTimer = undefined;
+  jobGeneration++;
   detail.value = undefined;
+  tab.value = 'tasks';
   activeFloorId.value = undefined;
   selectedSheetId.value = undefined;
   selectedCandidateKey.value = '';
@@ -353,9 +685,20 @@ async function toggleJob(row: CadJob) {
 
 function schedulePolling(job: CadJob) {
   if (pollTimer) window.clearTimeout(pollTimer);
-  if (['UPLOADING', 'UPLOADED', 'PARSING', 'PUBLISHING'].includes(job.status)) {
+  if (['UPLOADING', 'QUEUED', 'PARSING', 'PUBLISHING'].includes(job.status)) {
     pollTimer = window.setTimeout(async () => {
-      await Promise.all([openJob(job.id, true), loadJobs()]);
+      if (detail.value?.id !== job.id) return;
+      try {
+        await updateProgress(job.id);
+        if (jobProgress.value?.status !== job.status) await openJob(job.id, true);
+        else schedulePolling(job);
+        await loadJobs();
+      } catch (error) {
+        if (detail.value?.id === job.id) {
+          navError.value = readApiErrorMessage(error, '识别状态读取失败');
+          schedulePolling(job);
+        }
+      }
     }, 2500);
   }
 }
@@ -367,7 +710,7 @@ function onFileChange(_file: UploadFile, files: UploadFiles) {
 async function upload() {
   const raw = uploadFiles.value[0]?.raw;
   if (!selectedBuildingId.value || !raw) {
-    ElMessage.warning('请选择目标楼栋和 DXF 文件');
+    ElMessage.warning('请选择目标楼栋和 CAD 文件');
     return;
   }
   const form = new FormData();
@@ -379,12 +722,12 @@ async function upload() {
       headers: { 'Content-Type': 'multipart/form-data' },
       timeout: 10 * 60 * 1000
     });
-    ElMessage.success('DXF 已上传，正在后台解析');
+    ElMessage.success('CAD 图纸已上传并入队');
     uploadFiles.value = [];
     await loadJobs();
     await openJob(data.id);
   } catch (error) {
-    ElMessage.error(readApiErrorMessage(error, 'DXF 上传失败'));
+    ElMessage.error(readApiErrorMessage(error, 'CAD 图纸上传失败'));
   } finally {
     uploading.value = false;
   }
@@ -421,6 +764,8 @@ function buildReviewPayload() {
   const floors = detail.value?.floors || [];
   return {
     reviewVersion: detail.value?.reviewVersion,
+    decisions: Object.values(decisions.value),
+    roomGeometries: Object.values(roomGeometries.value),
     sheets: (detail.value?.sheets || []).map((sheet) => ({
       id: sheet.id, selected: sheet.selected, primaryFloorPlan: sheet.primaryFloorPlan
     })),
@@ -446,8 +791,7 @@ async function saveReview() {
   saving.value = true;
   try {
     const { data } = await http.put<CadJob>(`/cad/imports/${detail.value.id}/review`, buildReviewPayload());
-    detail.value = data;
-    savedPayload.value = JSON.stringify(buildReviewPayload());
+    useJob(data);
     ElMessage.success(data.status === 'READY_TO_PUBLISH' ? '复核已保存，任务可以发布' : '复核已保存，仍有阻断项');
     await loadJobs();
   } catch (error) {
@@ -457,40 +801,51 @@ async function saveReview() {
   }
 }
 
+async function openPublishPreview() {
+  if (!detail.value || dirty.value) return;
+  try {
+    const { data } = await http.get<{
+      reviewVersion: number; changes: typeof publishPlan.value; issues: string[];
+      switches: { id: number; label: string }[];
+    }>(`/cad/imports/${detail.value.id}/publish-preview`);
+    if (data.issues.length) { ElMessage.warning(data.issues[0]); return; }
+    if (data.reviewVersion !== detail.value.reviewVersion) { ElMessage.warning('复核版本已变化，请刷新任务'); return; }
+    publishPlan.value = data.changes;
+    switchSetup.value = (data.switches || []).map(row => ({ ...row, version: 'v2c', community: '', ipAddress: '' }));
+    publishPreviewOpen.value = true;
+  } catch (error) { ElMessage.error(readApiErrorMessage(error, '发布预览失败')); }
+}
+
 async function publish() {
   if (!detail.value || dirty.value) return;
-  const floors = detail.value.floors?.filter(f => f.selected && f.action !== 'SKIP') || [];
-  await ElMessageBox.confirm(
-    `本次发布 ${floors.length} 层底图，新增 ${floors.filter(f => f.action === 'CREATE').length} 层、${floors.flatMap(f => f.rooms).filter(r => r.selected && r.action === 'CREATE').length} 个房间、${floors.flatMap(f => f.points).filter(p => p.selected && p.action === 'CREATE').length} 个信息点。请确认主图及所有位置已核对。`,
-    '发布 CAD 识别成果',
-    { type: 'warning', confirmButtonText: '确认发布', cancelButtonText: '取消' }
-  );
   publishing.value = true;
   try {
-    const { data } = await http.post<CadJob>(`/cad/imports/${detail.value.id}/publish`, undefined, { timeout: 2 * 60 * 1000, params: { reviewVersion: detail.value.reviewVersion } });
-    detail.value = data;
-    savedPayload.value = JSON.stringify(buildReviewPayload());
+    const credentials = Object.fromEntries(switchSetup.value.map(row => [row.id, {
+      version: row.version, community: row.community, ipAddress: row.ipAddress
+    }]));
+    const { data } = await http.post<CadJob>(`/cad/imports/${detail.value.id}/publish`, credentials,
+      { timeout: 2 * 60 * 1000, params: { reviewVersion: detail.value.reviewVersion } });
+    useJob(data);
+    publishPreviewOpen.value = false;
+    switchSetup.value = [];
     ElMessage.success('CAD 识别成果已发布到楼栋资源台账');
     await Promise.all([loadJobs(), loadBaseData()]);
-  } catch (error) {
-    ElMessage.error(readApiErrorMessage(error, '发布失败'));
-  } finally {
-    publishing.value = false;
-  }
+  } catch (error) { ElMessage.error(readApiErrorMessage(error, '发布失败')); }
+  finally { publishing.value = false; }
 }
 
 async function retryParse() {
   if (!detail.value) return;
   if (['NEEDS_REVIEW', 'READY_TO_PUBLISH'].includes(detail.value.status)) {
     try {
-      await ElMessageBox.confirm('将按楼栋当前识别规则重新解析，并清除该任务现有候选和未发布复核结果。', '按当前规则重新识别', { type: 'warning' });
+      await ElMessageBox.confirm('整图重新识别成功后，将替换现有候选及未发布复核。', '按当前规则重新识别', { type: 'warning' });
     } catch (error) { if (error === 'cancel' || error === 'close') return; throw error; }
   }
   retrying.value = true;
   try {
     const { data } = await http.post<CadJob>(`/cad/imports/${detail.value.id}/parse`);
-    detail.value = data;
-    savedPayload.value = JSON.stringify(buildReviewPayload());
+    useJob(data);
+    void updateProgress(data.id);
     schedulePolling(data);
     if (data.status === 'FAILED') {
       ElMessage.error(data.errorMessage || '重新解析已启动，但转换器立即返回失败');
@@ -521,7 +876,15 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
 
 <template>
   <div v-loading="loading" class="cad-import-page">
-    <el-card shadow="never" class="upload-card">
+    <el-tabs v-model="tab" class="cad-nav">
+      <el-tab-pane label="识别任务" name="tasks" />
+      <el-tab-pane label="图纸工作台" name="workbench" />
+      <el-tab-pane label="符号模板" name="templates" />
+      <el-tab-pane label="识别规则" name="rules" />
+      <el-tab-pane label="识别报告" name="report" />
+    </el-tabs>
+    <el-alert v-if="navError" :title="navError" type="warning" :closable="false" />
+    <el-card v-show="tab === 'tasks'" shadow="never" class="upload-card">
       <div class="upload-row">
         <template v-if="canOperate">
         <el-select v-model="selectedBuildingId" filterable placeholder="选择已有目标楼栋" style="width: 260px">
@@ -530,26 +893,26 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
         <el-upload
           v-model:file-list="uploadFiles"
           action="#"
-          accept=".dxf"
+          accept=".dxf,.dwg"
           :auto-upload="false"
           :limit="1"
           :on-change="onFileChange"
         >
-          <el-button>选择 DXF</el-button>
+          <el-button>选择 CAD 图纸</el-button>
         </el-upload>
         <el-button type="primary" :loading="uploading" @click="upload">上传并识别</el-button>
         <el-button @click="openRules">维护识别规则</el-button>
-        <span class="upload-tip">仅 ASCII DXF，最大 256 MiB</span>
+        <span class="upload-tip">DWG / DXF · 最大 256 MiB</span>
         </template>
         <el-button class="cad-help-link" link type="primary" @click="openHelp">CAD识别使用帮助</el-button>
       </div>
     </el-card>
 
-    <el-card shadow="never">
+    <el-card v-show="tab === 'tasks'" shadow="never">
       <el-table :data="jobs" max-height="300" @row-dblclick="(row: CadJob) => openJob(row.id)">
         <el-table-column prop="jobNo" label="任务号" min-width="210" />
         <el-table-column prop="buildingName" label="目标楼栋" min-width="150" />
-        <el-table-column prop="originalFileName" label="DXF 文件" min-width="220" show-overflow-tooltip />
+        <el-table-column prop="originalFileName" label="CAD 文件" min-width="220" show-overflow-tooltip />
         <el-table-column label="大小" width="110"><template #default="{ row }">{{ formatSize(row.fileSize) }}</template></el-table-column>
         <el-table-column label="状态" width="110"><template #default="{ row }"><el-tag :type="statusType(row.status)">{{ statusLabels[row.status] || row.status }}</el-tag></template></el-table-column>
         <el-table-column label="进度" width="160"><template #default="{ row }"><el-progress :percentage="row.progress" /></template></el-table-column>
@@ -557,7 +920,39 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
       </el-table>
     </el-card>
 
-    <template v-if="detail">
+    <CadRecognitionTemplates v-if="tab === 'templates'" :building-id="selectedBuildingId" :buildings="buildings"
+      :can-operate="canOperate" :legends="legends" :unknown="unknown" :selection="templateSelection"
+      :selection-revision="templateSelectionRevision" @locate="locateSheet" @reprocess="reprocessGroup" />
+    <CadRecognitionReport v-if="tab === 'report'" v-loading="reportLoading" :runs="runs" :issues="issues"
+      :editable="editable && !dirty" @locate="locateSheet" @apply="applyLocal" />
+    <el-card v-if="tab === 'rules'" shadow="never">
+      <div class="review-tools">
+        <el-select v-model="selectedBuildingId" filterable placeholder="目标楼栋" style="width: 220px">
+          <el-option v-for="building in buildings" :key="building.id" :label="building.name" :value="building.id" />
+        </el-select>
+        <el-button v-if="canOperate" @click="openRules">楼栋编号规则</el-button>
+        <el-select v-model="profileId" clearable filterable placeholder="应用图层模板" style="width: 220px" @change="chooseProfile">
+          <el-option v-for="profile in profiles" :key="profile.id" :value="profile.id" :label="`${profile.name} · V${profile.version}`" />
+        </el-select>
+      </div>
+      <el-table :data="displayLayers" max-height="560" empty-text="打开图纸任务后配置该图的 CAD 图层">
+        <el-table-column prop="layerName" label="源图层" min-width="160" />
+        <el-table-column prop="entityCount" label="图元数" width="87" />
+        <el-table-column label="分类" min-width="150"><template #default="{ row }">
+          <el-select v-model="row.category" :disabled="!editable"><el-option v-for="(label, value) in layerCategory" :key="value" :label="label" :value="value" /></el-select>
+        </template></el-table-column>
+        <el-table-column label="默认显示" width="100"><template #default="{ row }"><el-checkbox v-model="row.visible" :disabled="!editable" aria-label="默认显示此图层" /></template></el-table-column>
+        <el-table-column label="参与识别" width="100"><template #default="{ row }"><el-checkbox v-model="row.selected" :disabled="!editable" aria-label="此图层参与识别" /></template></el-table-column>
+      </el-table>
+      <div v-if="editable && layerDraft.length" class="review-tools">
+        <el-input v-model="layerFilter" placeholder="按图层名过滤" style="width: 210px" />
+        <el-button type="primary" :disabled="dirty" @click="applyLayers">保存图层配置</el-button>
+        <el-input v-model="profileName" placeholder="图层模板名称" style="width: 200px" />
+        <el-button :disabled="!profileName.trim()" @click="saveProfile">{{ profileId ? '更新图层模板' : '保存为楼栋模板' }}</el-button>
+      </div>
+    </el-card>
+    <el-empty v-if="tab === 'workbench' && !detail" description="从识别任务中打开一份图纸" />
+    <template v-if="detail && tab === 'workbench'">
       <el-card shadow="never" class="detail-card">
         <div class="detail-toolbar">
           <div>
@@ -566,11 +961,16 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
             <span>{{ detail.buildingName }} / {{ detail.originalFileName }}</span>
           </div>
           <div class="detail-actions">
-            <el-button v-if="['FAILED', 'NEEDS_REVIEW', 'READY_TO_PUBLISH'].includes(detail.status) && canOperate" :loading="retrying" @click="retryParse">{{ detail.status === 'FAILED' ? '重新解析' : '按当前规则重新识别' }}</el-button>
+            <el-button v-if="['UPLOADED', 'FAILED', 'CANCELLED', 'NEEDS_REVIEW', 'READY_TO_PUBLISH'].includes(detail.status) && canOperate" :loading="retrying" @click="retryParse">{{ ['FAILED', 'UPLOADED', 'CANCELLED'].includes(detail.status) ? '重新识别' : '按当前规则重新识别' }}</el-button>
             <el-button v-if="['NEEDS_REVIEW', 'READY_TO_PUBLISH'].includes(detail.status) && canOperate" :loading="saving" @click="saveReview">保存复核</el-button>
+            <el-button v-if="canOperate && ['QUEUED', 'PARSING'].includes(detail.status)" :disabled="jobProgress?.cancelRequested" @click="cancelJob">{{ jobProgress?.cancelRequested ? '取消中' : '取消识别' }}</el-button>
             <el-tag v-if="dirty" type="warning">有未保存修改</el-tag>
-            <el-button v-if="detail.status === 'READY_TO_PUBLISH' && canOperate" type="primary" :disabled="dirty" :loading="publishing" @click="publish">发布到楼栋</el-button>
+            <el-button v-if="detail.status === 'READY_TO_PUBLISH' && canOperate" type="primary" :disabled="dirty" :loading="publishing" @click="openPublishPreview">发布到楼栋</el-button>
           </div>
+        </div>
+        <div v-if="jobProgress && ['QUEUED', 'PARSING'].includes(jobProgress.status)" class="cad-progress">
+          <span>{{ jobProgress.status === 'QUEUED' ? `队列位置 ${jobProgress.queuePosition ?? '—'}` : jobProgress.stage?.message || '正在领取任务' }}</span>
+          <el-progress :percentage="jobProgress.progress" />
         </div>
         <el-alert v-if="detail.errorMessage" :title="detail.errorMessage" type="error" :closable="false" show-icon />
         <el-alert
@@ -599,10 +999,10 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
         </el-collapse>
       </el-card>
 
-      <div v-if="detail.floors?.length" class="review-layout">
+      <div v-if="detail.sheets?.length" class="review-layout">
         <el-card shadow="never" class="floor-list-card">
           <div
-            v-for="floor in detail.floors"
+            v-for="floor in detail.floors || []"
             :key="floor.id"
             class="floor-item"
             :class="{ active: floor.id === activeFloorId }"
@@ -611,10 +1011,25 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
             <el-checkbox v-model="floor.selected" :disabled="!editable" @click.stop />
             <div><strong>{{ floor.proposedName }}</strong><small>{{ floor.points.length }} 个点位 / {{ floor.rooms.length }} 个房间</small></div>
           </div>
+          <section class="cad-layer-tree">
+            <strong>CAD 图层</strong>
+            <el-input v-model="layerFilter" clearable size="small" placeholder="筛选图层" />
+            <el-scrollbar max-height="310px">
+              <div v-for="layer in displayLayers" :key="layer.id">
+                <el-checkbox :model-value="!hiddenLayers.includes(layer.layerName)" :title="layer.layerName"
+                  @change="(value: string | number | boolean) => hiddenLayers = value ? hiddenLayers.filter(name => name !== layer.layerName) : [...hiddenLayers, layer.layerName]">{{ layer.layerName }}</el-checkbox>
+              </div>
+            </el-scrollbar>
+          </section>
+          <div v-if="detail.sheets.some(sheet => !sheet.planSheet)" class="cad-layer-tree">
+            <strong>系统图和详图</strong>
+            <el-button v-for="sheet in detail.sheets.filter(item => !item.planSheet)" :key="sheet.id" link
+              @click="currentFloor && selectFloor(currentFloor); selectedSheetId = sheet.id">{{ sheet.sheetTitle }}</el-button>
+          </div>
         </el-card>
 
-        <div v-if="currentFloor" class="review-content" :class="{ 'review-readonly': !editable }">
-          <el-card shadow="never">
+        <div class="review-content" :class="{ 'review-readonly': !editable }">
+          <el-card v-if="currentFloor" shadow="never">
             <el-form inline label-width="88px" :disabled="!editable">
               <el-form-item label="处理方式">
                 <el-select v-model="currentFloor.action" @change="changeFloorTarget" style="width: 130px"><el-option label="新建" value="CREATE" /><el-option label="关联已有" value="MATCH" /><el-option label="跳过" value="SKIP" /></el-select>
@@ -626,7 +1041,7 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
               </el-form-item>
               <el-form-item label="主户型图">
                 <el-select v-model="currentFloor.primarySheetId" style="width: 230px" @change="changePrimarySheet">
-                  <el-option v-for="sheet in sheetsForFloor(currentFloor)" :key="sheet.id" :label="sheet.sheetTitle" :value="sheet.id" />
+                  <el-option v-for="sheet in sheetsForFloor(currentFloor).filter(item => item.planSheet !== false)" :key="sheet.id" :label="sheet.sheetTitle" :value="sheet.id" />
                 </el-select>
               </el-form-item>
             </el-form>
@@ -634,12 +1049,24 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
 
           <el-card shadow="never">
             <div class="sheet-tabs">
-              <el-button v-for="sheet in sheetsForFloor(currentFloor)" :key="sheet.id" :type="sheet.id === selectedSheetId ? 'primary' : 'default'" @click="selectedSheetId = sheet.id">
+              <el-button v-for="sheet in currentFloor ? sheetsForFloor(currentFloor) : detail.sheets" :key="sheet.id" :type="sheet.id === selectedSheetId ? 'primary' : 'default'" @click="selectedSheetId = sheet.id">
                 {{ professionalLabels[sheet.professionalType] || sheet.professionalType }}（{{ sheet.entityCount }}）
               </el-button>
             </div>
-            <CadDrawingViewer :url="selectedSheet?.previewUrl" :markers="markers" :selected-key="selectedCandidateKey" @select="selectedCandidateKey = $event" @pick="pickPosition" />
-            <div v-if="editable" class="detail-actions">
+            <div class="review-tools" v-if="selectedSheet?.hasGeometry">
+              <el-checkbox-group v-model="visibleFeatures">
+                <el-checkbox value="room">房间</el-checkbox><el-checkbox value="point">信息点</el-checkbox>
+                <el-checkbox value="asset">资产</el-checkbox><el-checkbox value="route">管线</el-checkbox>
+              </el-checkbox-group>
+              <el-select v-if="overlayOptions.length" v-model="overlaySheets" multiple collapse-tags placeholder="叠加已配准专业图" style="width: 235px">
+                <el-option v-for="sheet in overlayOptions" :key="sheet.id" :value="sheet.id" :label="sheet.sheetTitle" />
+              </el-select>
+              <el-tag v-if="selectedSheet.registration">已配准 <span v-if="selectedSheet.registration.residual !== undefined">· 残差 {{ selectedSheet.registration.residual.toFixed(2) }}</span></el-tag>
+            </div>
+            <CadDrawingViewer :url="sourceDiagramUrl" :markers="markers" :shapes="shapeLayers" :selected-key="selectedCandidateKey"
+              :interaction="interaction" :interaction-key="selectedCandidateKey" @select="selectedCandidateKey = $event"
+              @pick="pickPosition" @box="handleBox" @polygon="savePolygon" @move="moveMarker" />
+            <div v-if="editable && currentFloor" class="detail-actions">
               <el-button :disabled="!selectedCandidateKey" @click="moving = !moving">{{ moving ? '请点击图纸设置位置' : '调整选中标记位置' }}</el-button>
               <el-button :disabled="dirty || selectedSheetId !== currentFloor.primarySheetId" @click="supplement = true">补录房间/点位</el-button>
               <el-button :disabled="dirty" @click="registering = true">专业图配准到主图</el-button>
@@ -647,9 +1074,19 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
               <span v-if="pendingAnchor">请在{{ pendingAnchor.side === 'source' ? '来源图' : '主图' }}点击第 {{ pendingAnchor.index + 1 }} 个控制点</span>
               <span v-else>点击图纸读取坐标：{{ picked.x.toFixed(2) }}，{{ picked.y.toFixed(2) }}%</span>
             </div>
+            <div v-if="editable && selectedSheet?.hasGeometry" class="review-tools cad-wrap">
+              <el-button :disabled="dirty" @click="drawnBox = undefined; localLayers = []; localDialog = true">局部重新识别</el-button>
+              <el-button :disabled="dirty" @click="chooseBox('region')">框选识别区域</el-button>
+              <el-button @click="chooseBox('template')">框选学习符号</el-button>
+              <el-button v-if="currentFloor" @click="chooseBox('select')">框选候选点位</el-button>
+              <el-button v-if="/^R\d+$/.test(selectedCandidateKey)" @click="interaction = shapeLayers.some(row => row.key === selectedCandidateKey) ? 'edit-room' : 'draw-room'">编辑房间边界</el-button>
+              <el-button v-if="/^[RP]\d+$/.test(selectedCandidateKey)" @click="interaction = 'move-marker'">拖动选中标记</el-button>
+              <el-button :disabled="dirty" @click="calibrationOpen = true">规划长度校准</el-button>
+              <el-button v-if="interaction" link @click="interaction = undefined">取消画布操作</el-button>
+            </div>
           </el-card>
 
-          <el-card shadow="never">
+          <el-card v-if="currentFloor" shadow="never">
             <el-tabs>
               <el-tab-pane :label="`房间候选（${currentFloor.rooms.length}）`">
                 <div v-if="editable" class="review-tools">
@@ -679,8 +1116,8 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
                 <el-table ref="pointTable" :data="filteredPoints" max-height="520" row-key="id" @selection-change="(rows: PointCandidate[]) => selectedPointIds = rows.map(r => r.id)">
                   <el-table-column v-if="editable" type="selection" width="44" :selectable="(row: PointCandidate) => row.selected && row.action === 'CREATE'" />
                   <el-table-column label="纳入" width="60"><template #default="{ row }"><el-checkbox v-model="row.selected" aria-label="纳入发布" :disabled="!editable" @change="row.confirmed = false" /></template></el-table-column>
-                  <el-table-column label="确认" width="60"><template #default="{ row }"><el-checkbox v-model="row.confirmed" aria-label="信息点已确认" :disabled="!editable || !row.selected || row.action === 'SKIP' || !row.roomCandidateId || row.coordinateSheetId !== currentFloor.primarySheetId" /></template></el-table-column>
-                  <el-table-column label="信息点" min-width="180"><template #default="{ row }"><div>{{ row.cadLocalId }} · {{ serviceLabels[row.serviceType] }}</div><div class="candidate-code">{{ row.proposedCode }}</div></template></el-table-column>
+                  <el-table-column label="确认" width="60"><template #default="{ row }"><el-checkbox v-model="row.confirmed" aria-label="信息点已确认" :disabled="!editable || !row.selected || row.action === 'SKIP' || !row.roomCandidateId || !row.proposedCode || row.coordinateSheetId !== currentFloor.primarySheetId" /></template></el-table-column>
+                  <el-table-column label="信息点" min-width="180"><template #default="{ row }"><div>{{ row.cadLocalId || '待编号' }} · {{ serviceLabels[row.serviceType] }}</div><div class="candidate-code">{{ row.proposedCode }}</div></template></el-table-column>
                   <el-table-column label="所属房间" min-width="140"><template #default="{ row }">{{ currentFloor.rooms.find(r => r.id === row.roomCandidateId)?.proposedName || '未分配' }}<div v-if="row.coordinateSheetId !== currentFloor.primarySheetId" class="muted">待配准主图</div></template></el-table-column>
                   <el-table-column label="处理" width="80"><template #default="{ row }">{{ row.mergedIntoId ? '合并' : row.action === 'SKIP' ? '跳过' : '新建' }}</template></el-table-column>
                   <el-table-column label="操作" width="124"><template #default="{ row }"><div class="row-actions"><el-button link @click="locate('P', row)">定位</el-button><el-button link type="primary" :disabled="!editable" @click="editPoint(row)">编辑</el-button></div></template></el-table-column>
@@ -689,8 +1126,52 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
             </el-tabs>
           </el-card>
         </div>
+        <el-card v-if="selectedSheet" shadow="never" class="cad-evidence-card">
+          <template #header>证据与规划候选</template>
+          <section v-if="selectedEvidence" class="candidate-evidence">
+            <strong>{{ selectedEvidence.proposedCode || '待编号' }} · {{ selectedEvidence.confidenceLevel || '历史候选' }}</strong>
+            <p v-if="selectedEvidence.issueMessage">{{ selectedEvidence.issueMessage }}</p>
+            <div v-for="(value, field) in selectedEvidence.evidence?.evidence" :key="field">{{ field }} · {{ value }}</div>
+            <p v-if="selectedEvidence.evidence?.sourceHandles?.length">图元 {{ selectedEvidence.evidence.sourceHandles.join('、') }}</p>
+            <el-button v-if="selectedEvidence.evidence?.mergeSuggestions?.length" link @click="tab = 'report'">查看融合报告</el-button>
+          </section>
+          <CadRecognitionAssets :rows="assets" :editable="editable" :selected-key="selectedCandidateKey"
+            :decisions="decisions" :floors="detail.floors || []" :default-floor-id="currentFloor?.id"
+            @locate="selectedCandidateKey = $event" @save="decision => decisions[`${decision.kind}-${decision.id}`] = decision" />
+        </el-card>
       </div>
     </template>
+    <el-dialog v-model="localDialog" title="局部重新识别" width="570px">
+      <p>{{ selectedSheet?.sheetTitle }} · {{ drawnBox ? drawnBox.map(x => x.toFixed(2)).join(' / ') + '%' : '整张选中图纸' }}</p>
+      <el-select v-model="localLayers" multiple clearable filterable collapse-tags placeholder="选择识别图层，留空使用全部已启用图层" style="width: 100%">
+        <el-option v-for="layer in layerDraft.filter(row => row.selected)" :key="layer.id" :value="layer.layerName" :label="layer.layerName" />
+      </el-select>
+      <template #footer><el-button type="primary" :loading="toolLoading" :disabled="!editable || dirty" @click="submitLocal">提交识别</el-button></template>
+    </el-dialog>
+    <el-dialog v-model="calibrationOpen" title="规划长度校准" width="560px">
+      <p>填写同一已知线段的两个图纸百分比坐标及其实际设计尺寸。</p>
+      <el-form inline>
+        <el-form-item v-for="key in (['x1','y1','x2','y2'] as const)" :key="key" :label="key.toUpperCase()"><el-input-number v-model="calibration[key]" :min="0" :max="100" :controls="false" /></el-form-item>
+        <el-form-item label="已知长度（米）"><el-input-number v-model="calibration.knownMeters" :min="0" :controls="false" /></el-form-item>
+      </el-form>
+      <template #footer><el-button type="primary" :disabled="!calibration.knownMeters || dirty" @click="saveCalibration">保存校准</el-button></template>
+    </el-dialog>
+    <el-dialog v-model="publishPreviewOpen" title="发布差异预览" width="650px" @closed="switchSetup = []">
+      <el-descriptions :column="1" border>
+        <el-descriptions-item v-for="(counts, key) in publishPlan" :key="key" :label="({cad_floor_candidates:'楼层',cad_room_candidates:'房间',cad_info_point_candidates:'信息点',CABINET:'机柜',DEVICE:'设备',ROUTE:'管线',TOPOLOGY:'规划连接'} as Record<string, string>)[key] || key">
+          <span v-for="entry in counts" :key="entry.action" class="publish-count">{{ ({CREATE:'新建',MATCH:'关联已有',PLAN:'发布规划图层',SKIP:'跳过',PENDING:'留待复核'} as Record<string, string>)[entry.action] || entry.action }} {{ entry.count }}</span>
+        </el-descriptions-item>
+      </el-descriptions>
+      <el-form v-for="item in switchSetup" :key="item.id" label-width="120px" class="review-tools cad-wrap">
+        <strong>{{ item.label }}</strong>
+        <el-form-item label="SNMP 版本"><el-select v-model="item.version"><el-option label="v1" value="v1" /><el-option label="v2c" value="v2c" /></el-select></el-form-item>
+        <el-form-item label="SNMP 团体字"><el-input v-model="item.community" type="password" show-password autocomplete="off" /></el-form-item>
+        <el-form-item label="管理 IP"><el-input v-model="item.ipAddress" /></el-form-item>
+      </el-form>
+      <template #footer><el-button @click="publishPreviewOpen = false">返回复核</el-button>
+        <el-button type="primary" :loading="publishing" :disabled="switchSetup.some(item => !item.community.trim())" @click="publish">确认事务发布</el-button>
+      </template>
+    </el-dialog>
     <el-dialog v-model="roomEditorOpen" title="编辑房间候选" width="620px">
       <el-form v-if="editingRoom && currentFloor" label-width="100px" :disabled="!editable" @change="roomChanged">
         <el-form-item label="CAD文字">{{ editingRoom.sourceText }}</el-form-item>
@@ -792,7 +1273,7 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
 .upload-row :deep(.el-upload-list) { position: absolute; margin-top: 4px; }
 .upload-tip, .floor-item small { color: var(--el-text-color-secondary); font-size: 12px; }
 .detail-toolbar { justify-content: space-between; }
-.review-layout { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 14px; align-items: start; }
+.review-layout { display: grid; grid-template-columns: 170px minmax(0, 1fr) minmax(260px, 330px); gap: 14px; align-items: start; }
 .floor-list-card { position: sticky; top: 0; }
 .floor-item { display: flex; align-items: center; gap: 10px; padding: 12px 8px; border-bottom: 1px solid var(--el-border-color-lighter); cursor: pointer; }
 .floor-item.active { background: var(--el-color-primary-light-9); }
@@ -800,5 +1281,14 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
 .review-content { display: flex; min-width: 0; flex-direction: column; gap: 14px; }
 .sheet-tabs { margin-bottom: 12px; flex-wrap: wrap; }
 .sheet-tabs :deep(.el-button + .el-button) { margin-left: 0; }
-@media (max-width: 1250px) { .review-layout { grid-template-columns: 1fr; } .floor-list-card { position: static; } }
+.cad-nav :deep(.el-tabs__header) { margin-bottom: 0; }
+.cad-layer-tree { display: flex; flex-direction: column; min-width: 0; gap: 7px; margin-top: 15px; }
+.cad-layer-tree :deep(.el-checkbox__label) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 108px; }
+.cad-progress { margin: 10px 0; display: grid; grid-template-columns: minmax(180px, 330px) 1fr; gap: 18px; align-items: center; }
+.cad-wrap { flex-wrap: wrap; }
+.cad-evidence-card { min-width: 0; }
+.candidate-evidence { font-size: 13px; padding-bottom: 12px; overflow-wrap: anywhere; }
+.publish-count { margin-right: 13px; }
+@media (max-width: 1310px) { .review-layout { grid-template-columns: 150px minmax(0, 1fr); } .cad-evidence-card { grid-column: 2; } }
+@media (max-width: 960px) { .review-layout { grid-template-columns: 1fr; } .floor-list-card { position: static; } .cad-evidence-card { grid-column: 1; } }
 </style>

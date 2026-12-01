@@ -1,172 +1,213 @@
 package com.smartpatch.panel.service;
 
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.smartpatch.panel.config.CadImportProperties;
 import java.io.IOException;
-import java.net.SocketTimeoutException;
-import java.net.http.HttpTimeoutException;
-import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.time.Instant;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
-import java.util.concurrent.TimeUnit;
-import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
+import java.util.concurrent.Executor;
+import java.util.concurrent.atomic.AtomicBoolean;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
-import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
-import org.springframework.http.ResponseEntity;
-import org.springframework.scheduling.annotation.Async;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.HttpStatusCodeException;
+import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestOperations;
 
-@Slf4j
 @Service
-@RequiredArgsConstructor
 public class CadImportWorker {
+    private static final Logger LOG = LoggerFactory.getLogger(CadImportWorker.class);
 
-    private final CadImportService service;
+    private final CadImportService imports;
+    private final CadParseQueue queue;
+    private final CadRecognitionData data;
     private final CadImportProperties properties;
-    private final RestOperations cadConverterRestOperations;
-    private final ObjectMapper objectMapper;
+    private final RestOperations http;
+    private final Executor executor;
+    private final AtomicBoolean dispatching = new AtomicBoolean();
 
-    @Async("cadImportExecutor")
-    public void parseAsync(Long jobId, String token) {
-        try {
-            Path source = service.sourcePath(jobId);
-            Map<String, Object> parsed = parse(source, token, service.manualRegions(jobId), service.recognitionRules(jobId));
-            applyPublicUrls(parsed, service.publicOutputBase(jobId) + token + "/");
-            service.saveParseResult(jobId, token, parsed);
-        } catch (Exception exception) {
-            log.error("CAD import parse failed, jobId={}", jobId, exception);
-            service.markFailed(jobId, token, rootMessage(exception));
-        }
+    public CadImportWorker(CadImportService imports, CadParseQueue queue, CadRecognitionData data,
+                           CadImportProperties properties, RestOperations cadConverterRestOperations,
+                           @Qualifier("cadImportExecutor") Executor executor) {
+        this.imports = imports;
+        this.queue = queue;
+        this.data = data;
+        this.properties = properties;
+        this.http = cadConverterRestOperations;
+        this.executor = executor;
     }
 
-    private Map<String, Object> parse(Path source, String token, List<Map<String, Object>> regions, List<Map<String, Object>> rules) throws IOException, InterruptedException {
-        if ("embedded".equalsIgnoreCase(properties.getConverterUrl())) {
-            return parseEmbedded(source, token, regions, rules);
-        }
-        Map<String, Object> payload = Map.of(
-            "sourcePath", source.toString(),
-            "outputDir", source.getParent().resolve(token).toString(), "regions", regions, "recognitionRules", rules
-        );
-        byte[] requestBody = objectMapper.writeValueAsBytes(payload);
-        HttpHeaders headers = new HttpHeaders();
-        headers.setContentType(MediaType.APPLICATION_JSON);
-        headers.setContentLength(requestBody.length);
-        ResponseEntity<Map> response = cadConverterRestOperations.postForEntity(
-            properties.getConverterUrl().replaceAll("/$", "") + "/convert/building-dxf",
-            new HttpEntity<>(requestBody, headers),
-            Map.class
-        );
-        if (!response.getStatusCode().is2xxSuccessful() || response.getBody() == null) {
-            throw new IllegalStateException("CAD 转换服务未返回有效结果");
-        }
-        return objectMapper.convertValue(response.getBody(), new TypeReference<>() { });
-    }
-
-    private Map<String, Object> parseEmbedded(Path source, String token, List<Map<String, Object>> regions, List<Map<String, Object>> rules) throws IOException, InterruptedException {
-        Process process = new ProcessBuilder(
-            "python3",
-            properties.getEmbeddedScript(),
-            "--parse-file",
-            source.toString(),
-            "--output-dir",
-            source.getParent().resolve(token).toString(), "--regions-json", objectMapper.writeValueAsString(regions),
-            "--rules-json", objectMapper.writeValueAsString(rules)
-        ).redirectErrorStream(true).start();
-        var reader = java.util.concurrent.Executors.newSingleThreadExecutor();
-        try {
-            var result = reader.submit(() -> readLimited(process.getInputStream(), 32 * 1024 * 1024));
-            if (!process.waitFor(10, TimeUnit.MINUTES)) {
-                throw new IllegalStateException("CAD 解析超过 10 分钟，任务已终止。请按楼层或专业拆分 DXF 后重试。");
-            }
-            LimitedOutput captured;
-            try { captured = result.get(5, TimeUnit.SECONDS); }
-            catch (java.util.concurrent.ExecutionException | java.util.concurrent.TimeoutException error) {
-                throw new IOException("读取解析结果失败", error);
-            }
-            if (captured.overflow()) throw new IOException("解析结果超过 32 MiB");
-            String text = new String(captured.bytes(), StandardCharsets.UTF_8);
-            if (process.exitValue() != 0) throw new IllegalStateException(text.isBlank() ? "CAD 解析进程失败" : text);
-            return objectMapper.readValue(text, new TypeReference<>() { });
-        } finally {
-            process.destroyForcibly();
-            reader.shutdownNow();
-        }
-    }
-
-    private LimitedOutput readLimited(java.io.InputStream input, int limit) throws IOException {
-        var output = new java.io.ByteArrayOutputStream(Math.min(limit, 64 * 1024));
-        byte[] buffer = new byte[8192];
-        int read;
-        boolean overflow = false;
-        while ((read = input.read(buffer)) != -1) {
-            int remaining = limit - output.size();
-            if (remaining > 0) output.write(buffer, 0, Math.min(read, remaining));
-            if (read > remaining) overflow = true;
-        }
-        return new LimitedOutput(output.toByteArray(), overflow);
-    }
-
-    private record LimitedOutput(byte[] bytes, boolean overflow) { }
-
-    @SuppressWarnings("unchecked")
-    private void applyPublicUrls(Map<String, Object> parsed, String baseUrl) {
-        Object sheetsValue = parsed.get("sheets");
-        if (!(sheetsValue instanceof List<?> sheets)) {
+    @Scheduled(fixedDelay = 1000)
+    public void poll() {
+        CadParseQueue.Run run = dispatching.get() ? queue.active() : queue.claimOrResume();
+        if (run == null) {
             return;
         }
-        for (Object value : sheets) {
-            if (!(value instanceof Map<?, ?> raw)) {
-                continue;
+        try {
+            Path directory = data.runDirectory(run.jobId(), run.token());
+            if (run.cancelled() && !Files.exists(directory.resolve("cancel"))) {
+                Files.writeString(directory.resolve("cancel"), "cancel");
             }
-            Map<String, Object> sheet = (Map<String, Object>) raw;
-            Object fileName = sheet.remove("previewFileName");
-            if (fileName != null && !String.valueOf(fileName).isBlank()) {
-                sheet.put("previewUrl", baseUrl + fileName);
+            Map<String, Object> stage = readStatus(directory, "progress.json");
+            Map<String, Object> heartbeat = readStatus(directory, "heartbeat.json");
+            if (heartbeat.get("peakMemoryMb") instanceof Number peak && peak.doubleValue() > 0 && !stage.isEmpty()) {
+                stage.put("peakMemoryMb", peak);
             }
-        }
-    }
-
-    private String rootMessage(Throwable throwable) {
-        Throwable current = throwable;
-        while (current != null) {
-            if (current instanceof SocketTimeoutException || current instanceof HttpTimeoutException) {
-                return "连接 CAD 转换服务或等待响应超时，请稍后重试";
-            }
-            if (current instanceof HttpStatusCodeException statusError) {
-                String converterMessage = converterMessage(statusError.getResponseBodyAsString());
-                if (converterMessage != null) {
-                    if (statusError.getStatusCode().isSameCodeAs(HttpStatus.GATEWAY_TIMEOUT)) {
-                        return converterMessage;
-                    }
-                    return "CAD 转换服务拒绝请求：" + converterMessage;
+            queue.progress(run, stage, heartbeat.get("epochMs") instanceof Number n ? Instant.ofEpochMilli(n.longValue()) : null);
+            if (dispatching.compareAndSet(false, true)) {
+                try {
+                    executor.execute(() -> {
+                        try {
+                            execute(run, directory);
+                        } finally {
+                            dispatching.set(false);
+                        }
+                    });
+                } catch (java.util.concurrent.RejectedExecutionException closing) {
+                    dispatching.set(false);
                 }
             }
-            if (current.getCause() == null) {
-                break;
-            }
-            current = current.getCause();
+        } catch (IOException error) {
+            LOG.warn("Cannot access CAD run directory for job={}", run.jobId(), error);
         }
-        String message = current.getMessage();
-        return message == null || message.isBlank() ? current.getClass().getSimpleName() : message;
     }
 
-    private String converterMessage(String responseBody) {
-        if (responseBody == null || responseBody.isBlank()) {
-            return null;
-        }
+    void execute(CadParseQueue.Run run, Path directory) {
         try {
-            String message = objectMapper.readTree(responseBody).path("message").asText();
-            return message.isBlank() ? null : message;
-        } catch (Exception ignored) {
-            return null;
+            Map<String, Object> outcome = readStatus(directory, "outcome.json");
+            if (outcome.get("status") instanceof Number n) {
+                if (n.intValue() == 200) {
+                    saveResult(run, directory);
+                } else {
+                    queue.fail(run, CadRecognitionData.text(outcome.get("message")));
+                }
+                return;
+            }
+            if (run.cancelled() && !Files.exists(directory.resolve("cancel"))) {
+                Files.writeString(directory.resolve("cancel"), "cancel");
+            }
+            Path source = imports.sourcePath(run.jobId()).toRealPath();
+            Map<String, Object> payload = new LinkedHashMap<>(run.snapshot());
+            payload.put("schemaVersion", "2.0");
+            payload.put("jobId", Long.toString(run.jobId()));
+            payload.put("parseToken", run.token());
+            payload.put("sourcePath", source.toString());
+            payload.put("outputDir", directory.toString());
+            byte[] request = data.json(payload).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            HttpHeaders headers = new HttpHeaders();
+            headers.setContentType(MediaType.APPLICATION_JSON);
+            headers.setContentLength(request.length);
+            http.postForEntity(converter("/convert/building-dxf"), new HttpEntity<>(request, headers), Void.class);
+            saveResult(run, directory);
+        } catch (HttpStatusCodeException error) {
+            // A surviving converter (or another Backend) can still hold the run. Leave it claimed.
+            if (error.getStatusCode().value() == 503) {
+                return;
+            }
+            Map<String, Object> outcome = readStatus(directory, "outcome.json");
+            if (error.getStatusCode().is5xxServerError() && outcome.isEmpty()) {
+                unavailable(run, directory);
+                return;
+            }
+            String response = error.getResponseBodyAsString();
+            String message;
+            try {
+                message = CadRecognitionData.text(data.object(response).get("message"));
+            } catch (RuntimeException invalidBody) {
+                message = "";
+            }
+            queue.fail(run, message.isBlank() ? "转换器拒绝本次 CAD 识别" : message);
+        } catch (ResourceAccessException unavailable) {
+            // Request outcome is unknown. Reattach to the same token rather than advancing the FIFO.
+            unavailable(run, directory);
+        } catch (Exception error) {
+            LOG.warn("CAD run failed job={} token={}", run.jobId(), run.token(), error);
+            queue.fail(run, error.getMessage() == null ? "读取或保存 CAD 识别结果失败" : error.getMessage());
         }
+    }
+
+    private void unavailable(CadParseQueue.Run run, Path directory) {
+        Map<String, Object> stage = readStatus(directory, "progress.json");
+        stage = new LinkedHashMap<>(stage);
+        stage.putIfAbsent("stage", "WAITING_FOR_CONVERTER");
+        stage.putIfAbsent("message", "正在等待转换服务恢复，将继续使用同一执行记录");
+        queue.progress(run, stage, null);
+    }
+
+    private void saveResult(CadParseQueue.Run run, Path directory) throws IOException {
+        Path resultFile = data.resultArtifact(directory, "result.json", "result\\.json");
+        Map<String, Object> result = data.object(Files.readString(resultFile));
+        if (!"2.0".equals(result.get("schemaVersion"))) {
+            throw new IOException("CAD 转换器版本与 V2 协议不一致");
+        }
+        Map<String, Object> source = imports.jobMetadata(run.jobId());
+        if (!(result.get("summary") instanceof Map<?, ?> summary) || !source.get("checksumSha256").equals(summary.get("checksumSha256"))) {
+            throw new IOException("CAD 原始文件校验值已变化");
+        }
+        for (var sheet : CadRecognitionData.rows(result.get("sheets"))) {
+            Map<String, Object> geometry = data.geometryFile(directory, sheet);
+            if (run.local()) {
+                result.put("selection", run.snapshot().get("selection"));
+                result.put("candidateDiff", imports.diffCandidates(run.jobId(), sheet, geometry));
+                continue;
+            }
+            for (String key : java.util.List.of("rooms", "points", "assets", "symbols", "routes", "topologyCandidates", "topology")) {
+                sheet.put(key, geometry.get(key));
+            }
+            Path preview = data.resultArtifact(directory, sheet.get("previewFileName"), "sheet-[0-9]{3}\\.svg");
+            Path parent = imports.sourcePath(run.jobId()).toRealPath().getParent();
+            Path publicDirectory = parent.resolve(run.token());
+            Files.createDirectories(publicDirectory);
+            if (!publicDirectory.equals(publicDirectory.toRealPath())) {
+                throw new IOException("CAD 预览目录无效");
+            }
+            Path target = publicDirectory.resolve(preview.getFileName());
+            if (!Files.exists(target)) {
+                Path temporary = Files.createTempFile(publicDirectory, ".preview-", ".tmp");
+                try {
+                    Files.copy(preview, temporary, StandardCopyOption.REPLACE_EXISTING);
+                    Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+                } finally {
+                    Files.deleteIfExists(temporary);
+                }
+            }
+            sheet.put("previewUrl", imports.publicOutputBase(run.jobId()) + run.token() + "/" + preview.getFileName());
+        }
+        queue.progress(run, readStatus(directory, "progress.json"), null);
+        queue.complete(run, result);
+    }
+
+    private Map<String, Object> readStatus(Path directory, String name) {
+        Path path = directory.resolve(name);
+        try {
+            return Files.isRegularFile(path) && Files.size(path) < 128 * 1024 ? data.object(Files.readString(path)) : Map.of();
+        } catch (IOException | IllegalStateException notReady) {
+            return Map.of();
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> capabilities() {
+        try {
+            Map<String, Object> status = http.getForObject(converter("/health"), Map.class);
+            if (status == null || !"2.0".equals(status.get("schemaVersion"))) {
+                return Map.of("status", "unavailable");
+            }
+            return status;
+        } catch (org.springframework.web.client.RestClientException error) {
+            return Map.of("status", "unavailable");
+        }
+    }
+
+    private String converter(String route) {
+        return properties.getConverterUrl().replaceAll("/+$", "") + route;
     }
 }

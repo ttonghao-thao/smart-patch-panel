@@ -96,9 +96,8 @@ services:
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in the deployment env file}
       JWT_EXPIRATION_MS: ${JWT_EXPIRATION_MS:-604800000}
       CAD_CONVERTER_URL: ${CAD_CONVERTER_URL:-http://cad-converter:8090}
+      CAD_IMPORT_QUEUE_CAPACITY: ${CAD_IMPORT_QUEUE_CAPACITY:-20}
       CAD_IMPORT_MAX_FILE_SIZE_BYTES: ${CAD_IMPORT_MAX_FILE_SIZE_BYTES:-268435456}
-      CAD_IMPORT_ALLOWED_EXTENSIONS: ${CAD_IMPORT_ALLOWED_EXTENSIONS:-dxf}
-      CAD_IMPORT_ENABLE_DWG: ${CAD_IMPORT_ENABLE_DWG:-false}
       APP_MQTT_BROKER_URI: ${APP_MQTT_BROKER_URI:-tcp://mosquitto:1883}
       APP_MQTT_CLIENT_ID: ${APP_MQTT_CLIENT_ID:-smart-patch-panel-nms}
       APP_MQTT_USERNAME: ${APP_MQTT_USERNAME:-}
@@ -145,11 +144,16 @@ services:
       context: ./cad-converter
     container_name: smart-patch-cad-converter
     restart: unless-stopped
-    mem_limit: ${CAD_CONVERTER_MEMORY_LIMIT:-2g}
+    mem_limit: ${CAD_CONVERTER_MEMORY_LIMIT:-4g}
     cpus: ${CAD_CONVERTER_CPUS:-2}
     environment:
       TZ: ${APP_TIME_ZONE:-Asia/Shanghai}
       CAD_UPLOAD_ROOT: ${APP_UPLOAD_DIR:-/app/uploads}
+      CAD_MAX_CONCURRENT_JOBS: "1"
+      CAD_PARSE_TIMEOUT_SECONDS: ${CAD_PARSE_TIMEOUT_SECONDS:-600}
+      CAD_MAX_FILE_SIZE_MB: "256"
+      CAD_MAX_WORK_DIR_MB: ${CAD_MAX_WORK_DIR_MB:-2048}
+      CAD_MAX_PROCESS_MEMORY_MB: ${CAD_MAX_PROCESS_MEMORY_MB:-3584}
     volumes:
       - ${HOST_UPLOAD_DIR:-./data/uploads}:${APP_UPLOAD_DIR:-/app/uploads}
     healthcheck:

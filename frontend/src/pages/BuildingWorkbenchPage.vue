@@ -19,6 +19,8 @@ import { useRoute, useRouter } from 'vue-router';
 import http, { listResource } from '../api/http';
 import WorkbenchLayout from '../components/WorkbenchLayout.vue';
 import { useAuthStore } from '../stores/auth';
+import { cadTransform } from '../utils/cadGeometryView';
+import type { CadGeometry, CadPosition, CadRegistration } from '../types/cadRecognition';
 
 interface Building {
   id: number;
@@ -56,6 +58,7 @@ interface MapAsset {
   contentType?: string;
   assetType?: 'RASTER' | 'CAD_SVG' | 'CAD_RASTER';
   sourceType?: 'MANUAL_UPLOAD' | 'CAD_IMPORT';
+  sourceSheetId?: number;
   versionNo?: number;
 }
 
@@ -299,6 +302,48 @@ const treeProps = {
 const selectedBuilding = computed(() => buildings.value.find((item) => item.id === selectedBuildingId.value));
 const selectedFloor = computed(() => floors.value.find((item) => item.id === selectedFloorId.value));
 const selectedMap = computed(() => maps.value.find((item) => item.id === selectedMapId.value));
+type PublishedDrawingFeature = {
+  id: number; sheetId: number; targetSheetId?: number; registration?: CadRegistration; featureType: string;
+  geometry?: CadGeometry; plannedPath?: CadGeometry; xPercent?: number; yPercent?: number; label?: string;
+  estimatedMeters?: number;
+};
+const publishedDrawing = ref<PublishedDrawingFeature[]>([]);
+const showPlanning = ref(false);
+const planningWarning = ref('');
+const floorPlanning = computed(() => {
+  const sheet = selectedMap.value?.sourceSheetId;
+  if (!sheet) return [];
+  return publishedDrawing.value.flatMap(feature => {
+    const transform = feature.sheetId !== sheet && feature.targetSheetId === sheet && feature.registration
+      ? cadTransform(feature.registration) : undefined;
+    if (feature.sheetId !== sheet && !transform) return [];
+    const apply = transform?.apply || ((point: CadPosition) => point);
+    const geometry = feature.plannedPath || feature.geometry;
+    const asPath = (points: CadPosition[]) => points.map(apply).map(([x, y]) => `${x},${y}`).join(' L ');
+    const symbol = feature.featureType === 'CABINET' || feature.featureType === 'DEVICE';
+    return [{
+      ...feature,
+      path: geometry?.type === 'LineString' ? `M ${asPath(geometry.coordinates)}`
+        : geometry?.type === 'Polygon' ? geometry.coordinates.map(ring => `M ${asPath(ring)} Z`).join(' ') : undefined,
+      position: symbol && feature.xPercent != null && feature.yPercent != null
+        ? apply([feature.xPercent, feature.yPercent]) : undefined
+    }];
+  });
+});
+
+watch([selectedFloorId, () => selectedMap.value?.sourceSheetId, showPlanning], async ([floor, source, enabled], _old, onCleanup) => {
+  publishedDrawing.value = [];
+  planningWarning.value = '';
+  if (!floor || !source || !enabled) return;
+  const controller = new AbortController();
+  onCleanup(() => controller.abort());
+  try {
+    const result = await http.get<PublishedDrawingFeature[]>(`/cad/floors/${floor}/geometry`, { signal: controller.signal });
+    if (!controller.signal.aborted) publishedDrawing.value = result.data;
+  } catch {
+    if (!controller.signal.aborted) planningWarning.value = '规划图层读取失败';
+  }
+});
 const selectedMarker = computed(() => markers.value.find((item) => item.id === selectedMarkerId.value));
 const selectedInfoPoint = computed(() => infoPoints.value.find((item) => item.id === selectedInfoPointId.value));
 const visibleInfoPoints = computed(() => infoPoints.value.filter((item) => item.xPercent != null && item.yPercent != null));
@@ -1755,6 +1800,7 @@ function normalizeMapAsset(value: unknown): MapAsset {
     contentType: stringValue(item.contentType ?? item.content_type),
     assetType: stringValue(item.assetType ?? item.asset_type) as MapAsset['assetType'],
     sourceType: stringValue(item.sourceType ?? item.source_type) as MapAsset['sourceType'],
+    sourceSheetId: numberOrUndefined(item.sourceSheetId ?? item.source_sheet_id),
     versionNo: numberValue(item.versionNo ?? item.version_no)
   };
 }
@@ -2052,6 +2098,10 @@ onBeforeUnmount(() => {
             删除选中标记
           </el-button>
         </div>
+        <div v-if="selectedMap?.sourceSheetId" class="ui-action-row">
+          <el-checkbox v-model="showPlanning">显示已发布的 CAD 空间和规划</el-checkbox>
+          <span v-if="planningWarning" role="status">{{ planningWarning }}</span>
+        </div>
         <div class="plan-viewport" data-scroll-region="floor-plan">
           <div ref="planStage" class="plan-stage" :style="{ width: `${planZoom * 100}%` }" @click="addMarker">
             <img v-if="selectedMap && canUsePlanImage" class="plan-image" draggable="false" :src="selectedMap.fileUrl" :alt="selectedMap.fileName" />
@@ -2060,6 +2110,15 @@ onBeforeUnmount(() => {
               <strong>{{ selectedMap ? '当前文件不是可直接预览的图片' : '请选择或上传楼层图' }}</strong>
               <span>{{ selectedMap ? '请重新上传 JPG、JPEG、PNG，或通过 CAD 图纸识别发布 SVG 底图' : '上传失败或未选择底图时不能标记' }}</span>
             </div>
+            <svg v-if="showPlanning && floorPlanning.length" class="published-cad-geometry" viewBox="0 0 100 100"
+              preserveAspectRatio="none" role="img" aria-label="已发布的 CAD 空间和规划">
+              <template v-for="item in floorPlanning" :key="item.id">
+                <path v-if="item.path" :d="item.path" fill-rule="evenodd" vector-effect="non-scaling-stroke"
+                  :class="item.featureType === 'ROOM' ? 'room' : 'route'" />
+                <rect v-if="item.position" :x="item.position[0] - 0.65" :y="item.position[1] - 0.65"
+                  width="1.3" height="1.3" class="asset" vector-effect="non-scaling-stroke" />
+              </template>
+            </svg>
             <el-tooltip
               v-for="marker in markers"
               :key="marker.id"
@@ -2551,6 +2610,11 @@ onBeforeUnmount(() => {
   width: 100%;
   height: auto;
 }
+
+.published-cad-geometry { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.published-cad-geometry .room { fill: #3675ba24; stroke: #2490d0; stroke-width: 1.5; }
+.published-cad-geometry .route { fill: none; stroke: #087f75; stroke-width: 2; }
+.published-cad-geometry .asset { fill: #ffc266; stroke: #8a4c08; stroke-width: 1.5; }
 
 .plan-placeholder {
   display: grid;
