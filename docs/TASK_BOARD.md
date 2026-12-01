@@ -7,6 +7,7 @@
 - 综合运营大屏已按深色三栏方案改造，目标云端需部署新版本并验收真实告警与机柜定位。[大屏变更](changes/2026-11-30-operations-screen.md)
 - 跳线汇总重复生成配线架关系已定位并修复，待云端部署后核对台账、MQTT 回包和同地址重注册。[现场证据和修复](changes/2026-11-30-jumper-status-panel-identity.md)
 - CAD Recognition Engine V2 在现有识别入口替换旧解析链路。升级步骤、自动化及现场待验项见[替换与验证](changes/2026-12-01-cad-recognition-v2.md)。
+- CAD V2 已补资源限额、运行恢复和 Backend 启动隔离，DTU 心跳修复待目标云端用原图和真实设备复验。[现场取证与验证](changes/2026-12-01-cad-resource-dtu-recovery.md)
 - 设备管理页已支持运行状态自动与手动刷新，待目标云端核对真实 DTU 和配线架状态变化。[刷新验证](changes/2026-11-30-device-runtime-refresh.md)
 - 设备管理已修复已有活动 DTU 关联的配线架首次上架失败，待目标云端更新 Backend 后复验。[上架修复与验证](changes/2026-11-30-device-panel-placement.md)
 

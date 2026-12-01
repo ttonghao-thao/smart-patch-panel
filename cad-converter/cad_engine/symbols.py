@@ -419,7 +419,8 @@ def associate_labels(glyphs, children, entities, rules, bounds):
     glyph_tree = cKDTree([g.point for g in pending])
     label_tree = cKDTree([e.point for e, _ in external])
     radius = size(bounds) * .022
-    graph = nx.Graph()
+    label_offset = len(pending)
+    components = nx.utils.UnionFind()
     leaders = {}
     for e in entities:
         if e.kind != "LEADER" or not e.paths:
@@ -432,25 +433,31 @@ def associate_labels(glyphs, children, entities, rules, bounds):
     leads = defaultdict(set)
     for i, j in leaders:
         leads[i].add(j)
+    label_types = [{t for _, t, _ in values} for _, values in external]
+    glyph_types = [g.compatible_ids or {g.template["serviceType"]} for g in pending]
+
+    def linked(i, j):
+        return label_types[j] <= glyph_types[i] and (
+            (i, j) in leaders or math.dist(external[j][0].point, pending[i].point) < radius
+        )
+
+    # Keep connectivity without materializing every edge of dense label clusters.
+    # Small components can recover their exact edges when building the cost matrix.
     for i, glyph in enumerate(pending):
         candidates = set(label_tree.query_ball_point(glyph.point, radius))
-        candidates.update(leads[i])
+        candidates.update(leads.get(i, ()))
         for j in candidates:
-            e, values = external[j]
-            compatible = glyph.compatible_ids or {glyph.template["serviceType"]}
-            if any(t not in compatible for _, t, _ in values):
-                continue
-            if (i, j) in leaders or math.dist(e.point, glyph.point) < radius:
-                graph.add_edge(("g", i), ("l", j))
-    for cluster in nx.connected_components(graph):
-        gs = sorted(i for k, i in cluster if k == "g")
-        ls = sorted(i for k, i in cluster if k == "l")
+            if linked(i, j) and components[i] != components[label_offset + j]:
+                components.union(i, label_offset + j)
+    for cluster in components.to_sets():
+        gs = sorted(i for i in cluster if i < label_offset)
+        ls = sorted(i - label_offset for i in cluster if i >= label_offset)
         if max(len(gs), len(ls)) > 120:
             continue
         cost = np.ones((len(gs), len(ls) + len(gs)), dtype=float)
         for a, i in enumerate(gs):
             for b, j in enumerate(ls):
-                if graph.has_edge(("g", i), ("l", j)):
+                if linked(i, j):
                     cost[a, b] = .001 if (i, j) in leaders else min(.95, math.dist(pending[i].point, external[j][0].point)/radius)
         for a, b in zip(*linear_sum_assignment(cost)):
             if b >= len(ls) or cost[a, b] >= .92:

@@ -1,14 +1,13 @@
 from __future__ import annotations
 
-import json
 import os
 import resource
 import sys
 import traceback
 from pathlib import Path
 
-from .contracts import ConvertRequest
-from .pipeline import MAX_RESULT, dump, run
+from .contracts import MAX_RESULT_BYTES, MAX_RESULT_BUNDLE_BYTES, ConvertRequest
+from .pipeline import dump, run
 
 
 def main(path: Path):
@@ -18,12 +17,15 @@ def main(path: Path):
     resource.setrlimit(resource.RLIMIT_FSIZE, (limit, limit))
     try:
         result = run(request, output).model_dump(mode="json")
-        encoded = json.dumps(result, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
-        if len(encoded) > MAX_RESULT:
+        pending = output / "result.pending"
+        dump(pending, result)
+        result_bytes = pending.stat().st_size
+        if result_bytes > MAX_RESULT_BYTES:
             raise ValueError("识别报告超过 32 MiB，请按楼层或专业拆分")
-        temporary = output / "result.tmp"
-        temporary.write_bytes(encoded)
-        temporary.replace(output / "result.json")
+        geometry_bytes = sum((output / entry["fileName"]).stat().st_size for entry in result["geometryFiles"])
+        if result_bytes + geometry_bytes > MAX_RESULT_BUNDLE_BYTES:
+            raise ValueError("CAD 结构化成果合计超过 64 MiB，请按楼层或专业拆分")
+        pending.replace(output / "result.json")
     except ValueError as error:
         dump(output / "worker-error.json", {"message": str(error)[:900]})
         return 2

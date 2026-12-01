@@ -13,10 +13,10 @@ import ezdxf
 
 import app
 from cad_engine.contracts import ConvertRequest, Region
-from cad_engine.entities import Drawing
+from cad_engine.entities import Drawing, Entity
 from cad_engine.pipeline import run
 from cad_engine.sheets import as_sheet
-from cad_engine.symbols import identifiers, identifier_rules
+from cad_engine.symbols import Glyph, associate_labels, identifiers, identifier_rules
 
 
 class RecognitionTest(unittest.TestCase):
@@ -131,6 +131,20 @@ class RecognitionTest(unittest.TestCase):
         self.assertEqual([("WL-81", "VOICE", "WL-#")], identifiers("WL-81", rules))
         self.assertFalse(identifiers("WL-ABC", rules))
         self.assertFalse(identifiers("WL-81 extra", rules))
+
+    def test_oversized_label_cluster_does_not_affect_an_independent_match(self):
+        template = {"category": "INFORMATION_POINT", "serviceType": "DATA"}
+        glyphs = [Glyph(Entity(None, "INSERT", f"G{i}", f"G{i}", "0", "Model", (100, 100)), template=template)
+                  for i in range(121)]
+        labels = [Entity(None, "TEXT", f"L{i}", f"L{i}", "0", "Model", (101, 100), text=f"D{i+1}")
+                  for i in range(121)]
+        separate = Glyph(Entity(None, "INSERT", "G-separate", "G-separate", "0", "Model", (500, 500)),
+                         template=template)
+        glyphs.append(separate)
+        labels.append(Entity(None, "TEXT", "L-separate", "L-separate", "0", "Model", (501, 500), text="D900"))
+        _, consumed = associate_labels(glyphs, {}, labels, identifier_rules([]), (0, 0, 1000, 1000))
+        self.assertEqual({"L-separate"}, consumed)
+        self.assertEqual("LOCAL_OPTIMAL_MATCH", separate.label_method)
 
     def test_floor_types_duplicate_professions_and_unassigned_sheet(self):
         self.frame("B2监控平面图", 0)
@@ -275,6 +289,50 @@ class RuntimeTest(unittest.TestCase):
         self.assertEqual(409, app.supervise(self.payload(), self.root, self.source, self.out)["status"])
         (self.out/"cancel").unlink()
         self.assertEqual(409, app.supervise(self.payload(), self.root, self.source, self.out)["status"])
+
+    def test_memory_budget_is_clamped_to_the_container_with_headroom(self):
+        for version, path, limit, usage, inactive_file in (
+            (2, self.root, "memory.max", "memory.current", "inactive_file"),
+            (1, self.root / "memory", "memory.limit_in_bytes", "memory.usage_in_bytes", "total_inactive_file"),
+        ):
+            with self.subTest(version=version), patch.object(app, "CGROUP_ROOT", self.root):
+                path.mkdir(exist_ok=True)
+                (path / limit).write_text(str(2048 * app.MIB))
+                (path / usage).write_text(str(1900 * app.MIB))
+                (path / "memory.stat").write_text(f"{inactive_file} {200 * app.MIB}\n")
+                budget, cgroup = app.memory_budget(3584 * app.MIB)
+                self.assertEqual(1792 * app.MIB, budget)
+                self.assertEqual(1700 * app.MIB, app.container_working_set(cgroup))
+                (path / limit).unlink()
+
+    def test_memory_limit_kills_the_worker_and_releases_the_lease(self):
+        worker = self.root / "cad_engine"
+        worker.mkdir()
+        (worker / "worker.py").write_text("import time\ntime.sleep(30)\n")
+        with patch.object(app, "APP_ROOT", self.root), patch.object(app, "group_rss", return_value=1024 * app.MIB):
+            with patch.dict(os.environ, {"CAD_MAX_PROCESS_MEMORY_MB": "512"}):
+                with self.assertLogs("uvicorn.error", level="WARNING") as captured:
+                    outcome = app.supervise(self.payload(), self.root, self.source, self.out)
+            self.assertEqual(422, outcome["status"])
+            self.assertIn("内存预算", outcome["message"])
+            self.assertIn("peakMiB=1024.0 budgetMiB=512.0", "\n".join(captured.output))
+        with (self.root / ".cad-runs" / "converter.lock").open("a+b") as lease:
+            app.fcntl.flock(lease, app.fcntl.LOCK_EX | app.fcntl.LOCK_NB)
+
+    def test_recovery_allows_one_relaunch_and_stops_after_another_interruption(self):
+        self.out.mkdir(parents=True)
+        attempt = self.out / "attempt.json"
+        app.write_json(attempt, {"launches": 1})
+        (self.out / "process.log").write_text("first run log")
+        with patch.object(app.subprocess, "Popen", side_effect=OSError("interrupted launch")) as spawn:
+            with self.assertLogs("uvicorn.error", level="WARNING"):
+                with self.assertRaises(OSError):
+                    app.supervise(self.payload(), self.root, self.source, self.out)
+                outcome = app.supervise(self.payload(), self.root, self.source, self.out)
+            self.assertEqual(422, outcome["status"])
+            self.assertEqual(outcome, app.supervise(self.payload(), self.root, self.source, self.out))
+            spawn.assert_called_once()
+        self.assertEqual("first run log", (self.out / "process.previous.log").read_text())
 
     def test_global_lease_refuses_a_second_process_and_cancel_kills_first(self):
         worker = self.root / "cad_engine"

@@ -34,6 +34,7 @@ public class CadRecognitionData {
         "ROUTE", "cad_route_candidates", "TOPOLOGY", "cad_topology_candidates"
     );
     static final long RESULT_LIMIT = 32 * 1024L * 1024L;
+    static final long RESULT_BUNDLE_LIMIT = 64 * 1024L * 1024L;
 
     private final JdbcTemplate jdbc;
     private final ObjectMapper mapper;
@@ -53,6 +54,10 @@ public class CadRecognitionData {
         } catch (JsonProcessingException error) {
             throw new IllegalStateException("CAD 数据格式不合法", error);
         }
+    }
+
+    Map<String, Object> readResult(Path file) throws IOException {
+        return mapper.readValue(file.toFile(), new TypeReference<>() {});
     }
 
     @SuppressWarnings("unchecked")
@@ -111,8 +116,12 @@ public class CadRecognitionData {
 
     Map<String, Object> geometryFile(Path directory, Map<String, Object> sheet) throws IOException {
         Path path = resultArtifact(directory, sheet.get("geometryFileName"), "geometry-[0-9]{3}\\.json");
-        Map<String, Object> output = object(Files.readString(path));
-        if (!text(output.get("sheetKey")).equals(sheet.get("key"))) {
+        return readGeometry(path, sheet.get("key"));
+    }
+
+    Map<String, Object> readGeometry(Path path, Object sheetKey) throws IOException {
+        Map<String, Object> output = readResult(path);
+        if (!text(output.get("sheetKey")).equals(sheetKey)) {
             throw new IOException("CAD 图纸与几何文件身份不一致");
         }
         return output;

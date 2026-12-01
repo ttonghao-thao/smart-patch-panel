@@ -7,6 +7,7 @@ import static org.mockito.Mockito.*;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.smartpatch.panel.config.CadImportProperties;
 import com.smartpatch.panel.config.StorageProperties;
+import java.io.RandomAccessFile;
 import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -74,6 +75,24 @@ class CadImportWorkerTest {
         worker.execute(run, root);
 
         verify(queue).fail(run, "转换参数不合法");
+    }
+
+    @Test void recoveredResultOverAggregateBudgetIsRejectedBeforeReadingGeometry() throws Exception {
+        Files.writeString(root.resolve("outcome.json"), "{\"status\":200}");
+        Files.writeString(root.resolve("result.json"), data.json(Map.of("schemaVersion", "2.0",
+            "summary", Map.of("checksumSha256", "verified"), "sheets", List.of(
+                Map.of("key", "sheet-1", "geometryFileName", "geometry-001.json"),
+                Map.of("key", "sheet-2", "geometryFileName", "geometry-002.json")))));
+        for (String file : List.of("geometry-001.json", "geometry-002.json")) {
+            try (var geometry = new RandomAccessFile(root.resolve(file).toFile(), "rw")) {
+                geometry.setLength(CadRecognitionData.RESULT_LIMIT);
+            }
+        }
+        when(imports.jobMetadata(1L)).thenReturn(Map.of("checksumSha256", "verified"));
+        worker.execute(run, root);
+        verify(queue).fail(run, "CAD 结构化成果合计超过 64 MiB，请按楼层或专业拆分");
+        verify(queue, never()).complete(any(), anyMap());
+        verifyNoInteractions(rest);
     }
 
     @Test void completedConverterTimeoutReleasesRunAndTransportTimeoutKeepsItClaimed() throws Exception {

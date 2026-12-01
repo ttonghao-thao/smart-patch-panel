@@ -119,6 +119,8 @@ GET /api/port-overview/events为认证text/event-stream；只发变化标识，�
 
 通用信封为msg_id、timestamp（Unix毫秒）、dtu_id、type、payload；广播dtu_id为PLATFORM。LWT允许省略msg_id/timestamp。Topic、信封和panel载荷身份大小写精确匹配；绑定运行租户时拒绝其他租户，空配置租户表示当前Broker内不限制单一租户。
 
+无时间戳的 LWT 按接收顺序更新离线状态，保留最后一条带时间戳的设备状态顺序和心跳时间。后续有效 STATUS 以设备报文的时间戳比较先后，可恢复在线并清除离线原因。
+
 上行消息按协议定义处理字段；信封、payload及嵌套数组对象中的非规范新增字段一律忽略，不校验其类型、格式或值，不映射到业务字段，不影响规范字段的校验和处理。原始收件箱及消息审计仍完整保留报文。`panel_uid`只在设备侧RS485地址配置中定义，不属于REGISTER、Panel STATUS或Jumper STATUS的MQTT字段，携带时按新增字段忽略。
 
 | Payload分支 | 当前主字段与校验 |
@@ -254,9 +256,9 @@ CAD 任务上传使用 `POST /api/cad/imports`，multipart 参数为已有 `buil
 | 身份与时效 | `JWT_SECRET` 至少 32 字节。新库默认用 `APP_BOOTSTRAP_ADMIN_PASSWORD` 创建 `admin` 并要求首次改密。用户缓存默认 15s，WebSocket 一次性票据默认 30s，均在当前进程。按实际来源设置 `APP_CORS_ALLOWED_ORIGINS` |
 | 观测 | SNMP周期默认关闭、120s间隔；核验RFID/SNMP与端口概览新鲜度分别默认5m；DTU心跳超时180s、指标历史7天 |
 | VCT | APP_NMS_VCT_CREDENTIAL_KEY默认空，max-output-chars默认50000；存在代码不等于凭据已配置 |
-| 文件/CAD | 普通上传 20 MiB、CAD 256 MiB。Spring 文件 256 MB、请求 260 MB，Nginx 260m。转换参数 4 MiB、单文件结果 32 MiB、执行默认 600 秒。等待容量默认 20，计算并发为 1。Backend 连接 10 秒、响应读取 660 秒 |
+| 文件/CAD | 普通上传 20 MiB、CAD 256 MiB。Spring 文件 256 MB、请求 260 MB，Nginx 260m。转换参数 4 MiB、单个结果文件 32 MiB、报告与各图几何 JSON 合计 64 MiB。执行默认 600 秒，等待容量默认 20，计算并发为 1。Backend 连接 10 秒、响应读取 660 秒 |
 | Excel预览 | Compose 将 `APP_IMPORT_PREVIEW_*` 传给 Backend，默认 TTL 30m、MAX_ENTRIES 100、MAX_ROWS 50000、CLEANUP_DELAY_MS 60000，作用域为当前进程 |
-| CAD运行 | 本地及 Compose 都使用同一 CAD V2 HTTP 入口。Compose 默认 4 GiB / 2 CPU，单任务工作目录上限 2 GiB |
+| CAD运行 | 本地及 Compose 都使用同一 CAD V2 HTTP 入口。Compose 默认 4 GiB / 2 CPU，CAD 在 CPU 竞争时使用较低调度权重，内存加交换空间总上限等于内存上限。进程组内存阈值默认 3,584 MiB，按实际 cgroup 内存限额下调。单任务工作目录上限 2 GiB。异常中断最多按同一令牌恢复执行一次 |
 | 日志与时间 | Compose 业务包默认 INFO，可用 `BACKEND_LOG_LEVEL` 调整。非 Compose 应用默认 DEBUG，会记录完整 MQTT Payload。Compose 时区默认 Asia/Shanghai，协议时间戳为 Unix 毫秒 |
 | 镜像版本 | `APP_BUILD_VERSION` 在构建时写进 Backend 和 Frontend 镜像。部署脚本经 Nginx 核对 `/api/health` 和 `/build-info.json` |
 

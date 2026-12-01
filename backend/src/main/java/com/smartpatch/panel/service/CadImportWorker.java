@@ -6,7 +6,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -144,7 +146,7 @@ public class CadImportWorker {
 
     private void saveResult(CadParseQueue.Run run, Path directory) throws IOException {
         Path resultFile = data.resultArtifact(directory, "result.json", "result\\.json");
-        Map<String, Object> result = data.object(Files.readString(resultFile));
+        Map<String, Object> result = data.readResult(resultFile);
         if (!"2.0".equals(result.get("schemaVersion"))) {
             throw new IOException("CAD 转换器版本与 V2 协议不一致");
         }
@@ -152,14 +154,27 @@ public class CadImportWorker {
         if (!(result.get("summary") instanceof Map<?, ?> summary) || !source.get("checksumSha256").equals(summary.get("checksumSha256"))) {
             throw new IOException("CAD 原始文件校验值已变化");
         }
-        for (var sheet : CadRecognitionData.rows(result.get("sheets"))) {
-            Map<String, Object> geometry = data.geometryFile(directory, sheet);
+        var sheets = CadRecognitionData.rows(result.get("sheets"));
+        List<Path> geometryFiles = new ArrayList<>(sheets.size());
+        long resultBytes = Files.size(resultFile);
+        for (var sheet : sheets) {
+            Path geometry = data.resultArtifact(directory, sheet.get("geometryFileName"), "geometry-[0-9]{3}\\.json");
+            resultBytes += Files.size(geometry);
+            if (resultBytes > CadRecognitionData.RESULT_BUNDLE_LIMIT) {
+                queue.fail(run, "CAD 结构化成果合计超过 64 MiB，请按楼层或专业拆分");
+                return;
+            }
+            geometryFiles.add(geometry);
+        }
+        for (int i = 0; i < sheets.size(); i++) {
+            var sheet = sheets.get(i);
+            Map<String, Object> geometry = data.readGeometry(geometryFiles.get(i), sheet.get("key"));
             if (run.local()) {
                 result.put("selection", run.snapshot().get("selection"));
                 result.put("candidateDiff", imports.diffCandidates(run.jobId(), sheet, geometry));
                 continue;
             }
-            for (String key : java.util.List.of("rooms", "points", "assets", "symbols", "routes", "topologyCandidates", "topology")) {
+            for (String key : List.of("rooms", "points", "assets", "symbols", "routes", "topologyCandidates", "topology")) {
                 sheet.put(key, geometry.get(key));
             }
             Path preview = data.resultArtifact(directory, sheet.get("previewFileName"), "sheet-[0-9]{3}\\.svg");

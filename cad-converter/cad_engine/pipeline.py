@@ -11,7 +11,7 @@ from pathlib import Path
 import cv2
 import ezdxf
 
-from .contracts import ConvertRequest, Result
+from .contracts import MAX_RESULT_BYTES, MAX_RESULT_BUNDLE_BYTES, ConvertRequest, Result
 from .entities import Drawing
 from .ingestion import load
 from .registration import align, anchors
@@ -24,7 +24,6 @@ from .symbols import (
 from .topology import topology
 
 UNITS = {0: "UNITLESS", 1: "INCH", 2: "FOOT", 4: "MILLIMETER", 5: "CENTIMETER", 6: "METER"}
-MAX_RESULT = 32 * 1024 * 1024
 
 
 def dump(path, value):
@@ -184,14 +183,19 @@ def run(request: ConvertRequest, output: Path):
                 risers.setdefault(junction["reference"], []).append({"sheetKey": sheet["key"],
                                                                       "floorKey": sheet["floorKey"], **junction})
     totals = {key: sum(len(row[key]) for row in result) for key in ("rooms", "points", "assets", "symbols", "routes", "topologyCandidates")}
+    geometry_bytes = 0
     for i, row in enumerate(result):
         filename = f"geometry-{i+1:03}.json"
         artifact = {"sheetKey": row["key"], "topology": row.pop("topology")}
         for key in ("rooms", "points", "assets", "symbols", "routes", "topologyCandidates"):
             artifact[key] = row.pop(key)
         dump(output / filename, artifact)
-        if (output / filename).stat().st_size > MAX_RESULT:
+        artifact_bytes = (output / filename).stat().st_size
+        if artifact_bytes > MAX_RESULT_BYTES:
             raise ValueError("单图成果超过 32 MiB，请缩小图框或按专业拆分")
+        geometry_bytes += artifact_bytes
+        if geometry_bytes > MAX_RESULT_BUNDLE_BYTES:
+            raise ValueError("CAD 结构化成果合计超过 64 MiB，请按楼层或专业拆分")
         row["geometryFileName"] = filename
         geometry_files.append({"sheetKey": row["key"], "fileName": filename})
     stage("WRITING_RESULTS", 97, "正在保存候选、几何和识别证据")

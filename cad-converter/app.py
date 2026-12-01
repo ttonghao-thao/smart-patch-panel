@@ -18,11 +18,13 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import ValidationError
 from starlette.requests import ClientDisconnect
 
-from cad_engine.contracts import ConvertRequest
+from cad_engine.contracts import MAX_RESULT_BYTES, ConvertRequest
 
 LOGGER = logging.getLogger("uvicorn.error")
 MAX_REQUEST_BYTES = 4 * 1024**2
-MAX_RESULT_BYTES = 32 * 1024**2
+MIB = 1024**2
+CGROUP_ROOT = Path("/sys/fs/cgroup")
+MAX_LAUNCHES = 2
 APP_ROOT = Path(__file__).resolve().parent
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
@@ -72,20 +74,21 @@ def finish(output, status, message=None):
     return outcome
 
 
-def stop_group(process):
+def stop_group(process, force=False):
     try:
-        os.killpg(process.pid, signal.SIGTERM)
+        os.killpg(process.pid, signal.SIGKILL if force else signal.SIGTERM)
     except ProcessLookupError:
         pass
-    try:
-        process.wait(timeout=3)
-    except subprocess.TimeoutExpired:
-        pass
-    # The group can retain children after its leader exits.
-    try:
-        os.killpg(process.pid, signal.SIGKILL)
-    except ProcessLookupError:
-        pass
+    if not force:
+        try:
+            process.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            pass
+        # The group can retain children after its leader exits.
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
     process.wait()
 
 
@@ -104,6 +107,34 @@ def group_rss(group):
         except (OSError, IndexError, ValueError):
             continue
     return rss
+
+
+def memory_budget(configured):
+    for path, limit_name, usage_name, cache_name in (
+        (CGROUP_ROOT, "memory.max", "memory.current", "inactive_file"),
+        (CGROUP_ROOT / "memory", "memory.limit_in_bytes", "memory.usage_in_bytes", "total_inactive_file"),
+    ):
+        try:
+            hard_limit = int((path / limit_name).read_text())
+        except (OSError, ValueError):
+            continue
+        # A near-LONG_MAX v1 value means unlimited. Only measure scoped, limited cgroups.
+        if 0 < hard_limit < 2**60:
+            reserve = max(min(256 * MIB, hard_limit // 4), hard_limit // 8)
+            return min(configured, hard_limit - reserve), (path / usage_name, cache_name)
+    return configured, None
+
+
+def container_working_set(cgroup):
+    if cgroup is None:
+        return 0
+    usage, cache_name = cgroup
+    try:
+        current = int(usage.read_text())
+        stats = dict(line.split() for line in usage.with_name("memory.stat").read_text().splitlines())
+        return max(0, current - int(stats.get(cache_name, 0)))
+    except (OSError, ValueError):
+        return 0
 
 
 def working_size(output):
@@ -135,18 +166,34 @@ def supervise(payload: ConvertRequest, root: Path, source: Path, output: Path):
         result = output / "result.json"
         if result.is_file() and 0 < result.stat().st_size <= MAX_RESULT_BYTES:
             return finish(output, 200)
+        attempt = output / "attempt.json"
+        launches = read_json(attempt).get("launches", 0)
+        if launches >= MAX_LAUNCHES:
+            LOGGER.warning("CAD restart limit job=%s token=%s stage=%s", payload.jobId, payload.parseToken,
+                           read_json(output / "progress.json").get("stage"))
+            return finish(output, 422, "CAD 转换连续中断，已停止重跑。请查看容器资源和日志，拆分图纸后重试。")
         timeout = setting("CAD_PARSE_TIMEOUT_SECONDS", 600, 600)
-        work_limit = setting("CAD_MAX_WORK_DIR_MB", 2048, 2048) * 1024**2
-        memory_limit = setting("CAD_MAX_PROCESS_MEMORY_MB", 3584, 4096) * 1024**2
+        work_limit = setting("CAD_MAX_WORK_DIR_MB", 2048, 2048) * MIB
+        memory_limit, cgroup = memory_budget(setting("CAD_MAX_PROCESS_MEMORY_MB", 3584, 4096) * MIB)
         setting("CAD_MAX_CONCURRENT_JOBS", 1, 1)
         request = payload.model_copy(update={"sourcePath": str(source)})
         write_json(output / "request.json", request.model_dump(mode="json"))
+        if launches:
+            LOGGER.warning("CAD restarting interrupted run job=%s token=%s stage=%s", payload.jobId, payload.parseToken,
+                           read_json(output / "progress.json").get("stage"))
+            previous_log = output / "process.log"
+            if previous_log.exists():
+                previous_log.replace(output / "process.previous.log")
         (output / "worker-error.json").unlink(missing_ok=True)
         (output / "progress.json").unlink(missing_ok=True)
+        (output / "heartbeat.json").unlink(missing_ok=True)
         start = time.monotonic()
-        next_measurement = start
+        next_heartbeat = start
         peak = 0
+        failure = None
+        force_stop = False
         with (output / "process.log").open("wb") as log:
+            write_json(attempt, {"launches": launches + 1})
             process = subprocess.Popen(
                 [sys.executable, "-m", "cad_engine.worker", str(output / "request.json")],
                 cwd=APP_ROOT, stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True,
@@ -155,30 +202,40 @@ def supervise(payload: ConvertRequest, root: Path, source: Path, output: Path):
             try:
                 while process.poll() is None:
                     if (output / "cancel").exists():
-                        stop_group(process)
-                        return finish(output, 409, "识别任务已取消")
+                        failure = (409, "识别任务已取消")
+                        break
                     now = time.monotonic()
                     if now - start >= timeout:
-                        stop_group(process)
-                        LOGGER.warning("CAD task timeout job=%s stage=%s", payload.jobId,
-                                       read_json(output / "progress.json").get("stage"))
-                        return finish(output, 504, f"CAD 识别超过 {timeout} 秒，进程组已终止。请按楼层或专业拆分后重试。")
-                    if now >= next_measurement:
-                        peak = max(peak, group_rss(process.pid))
-                        work_size = working_size(output)
+                        failure = (504, f"CAD 识别超过 {timeout} 秒，进程组已终止。请按楼层或专业拆分后重试。")
+                        break
+                    peak = max(peak, group_rss(process.pid), container_working_set(cgroup))
+                    if peak >= memory_limit:
+                        failure = (422, "CAD 识别达到内存预算，请按楼层或专业拆分后重试。")
+                        force_stop = True
+                        break
+                    if now >= next_heartbeat:
                         write_json(output / "heartbeat.json", {"epochMs": int(time.time() * 1000),
-                                                               "peakMemoryMb": round(peak / 1024**2, 2)})
-                        if peak > memory_limit or work_size > work_limit:
-                            stop_group(process)
-                            return finish(output, 422, "CAD 识别超过内存或工作目录预算，请按楼层或专业拆分")
-                        next_measurement = now + 1.
+                                                               "peakMemoryMb": round(peak / MIB, 2)})
+                        if working_size(output) > work_limit:
+                            failure = (422, "CAD 识别超过工作目录预算，请按楼层或专业拆分后重试。")
+                            force_stop = True
+                            break
+                        next_heartbeat = now + 1.
                     time.sleep(.20)
             finally:
-                stop_group(process)
+                stop_group(process, force=force_stop)
         if (output / "cancel").exists():
             return finish(output, 409, "识别任务已取消")
+        stage = read_json(output / "progress.json").get("stage")
+        if failure:
+            LOGGER.warning("CAD run stopped job=%s token=%s stage=%s status=%s peakMiB=%.1f budgetMiB=%.1f reason=%s",
+                           payload.jobId, payload.parseToken, stage, failure[0], peak / MIB, memory_limit / MIB, failure[1])
+            return finish(output, *failure)
         if process.returncode != 0 or not result.is_file():
             error = read_json(output / "worker-error.json").get("message")
+            LOGGER.warning("CAD worker exited job=%s token=%s stage=%s exit=%s peakMiB=%.1f budgetMiB=%.1f%s",
+                           payload.jobId, payload.parseToken, stage, process.returncode, peak / MIB, memory_limit / MIB,
+                           " (see process.log)" if not error else "")
             return finish(output, 422, error or "CAD 识别进程异常退出，可能达到资源限制")
         if working_size(output) > work_limit:
             return finish(output, 422, "CAD 成果超过工作目录预算，请按楼层或专业拆分")

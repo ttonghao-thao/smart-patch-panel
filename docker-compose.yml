@@ -123,8 +123,6 @@ services:
       mosquitto:
         condition: service_healthy
         required: false
-      cad-converter:
-        condition: service_healthy
     ports:
       - "${BACKEND_BIND_ADDRESS:-127.0.0.1}:${BACKEND_HTTP_PORT:-8080}:8080"
     volumes:
@@ -144,8 +142,11 @@ services:
       context: ./cad-converter
     container_name: smart-patch-cad-converter
     restart: unless-stopped
+    init: true
     mem_limit: ${CAD_CONVERTER_MEMORY_LIMIT:-4g}
+    memswap_limit: ${CAD_CONVERTER_MEMORY_LIMIT:-4g}
     cpus: ${CAD_CONVERTER_CPUS:-2}
+    cpu_shares: 256
     environment:
       TZ: ${APP_TIME_ZONE:-Asia/Shanghai}
       CAD_UPLOAD_ROOT: ${APP_UPLOAD_DIR:-/app/uploads}
@@ -157,7 +158,7 @@ services:
     volumes:
       - ${HOST_UPLOAD_DIR:-./data/uploads}:${APP_UPLOAD_DIR:-/app/uploads}
     healthcheck:
-      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8090/health || exit 1"]
+      test: ["CMD", "python", "-c", "import json, urllib.request; data = json.load(urllib.request.urlopen('http://127.0.0.1:8090/health', timeout=3)); assert data['status'] == 'ok' and data['schemaVersion'] == '2.0' and 'DWG' in data['sourceFormats']"]
       interval: 10s
       timeout: 5s
       retries: 6

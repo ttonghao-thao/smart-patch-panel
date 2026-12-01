@@ -220,12 +220,13 @@ public class MqttMessageProcessor {
         Boolean mqttConnected = payload.hasNonNull("mqtt_connected")
             ? payload.get("mqtt_connected").asBoolean()
             : "ONLINE".equals(onlineStatus);
-        long statusTimestamp = envelope.timestamp() == null ? System.currentTimeMillis() : envelope.timestamp();
+        // A broker LWT without a timestamp applies in arrival order. Keep the device clock's watermark.
+        Long statusTimestamp = envelope.timestamp();
         boolean online = "ONLINE".equals(onlineStatus);
         // 7.4 dtu/{dtu_id}/status 即心跳通道：凡由 DTU 真实上报（信封携带 timestamp）均刷新“最后心跳”，
         // 与在线/离线状态无关；LWT 代理消息（无 timestamp）不视为 DTU 心跳。
-        boolean realStatusHeartbeat = envelope.timestamp() != null;
-        jdbcTemplate.update(
+        boolean realStatusHeartbeat = statusTimestamp != null;
+        int updated = jdbcTemplate.update(
             """
             update dtu_controllers
             set online_status = coalesce(?::varchar, online_status),
@@ -237,11 +238,11 @@ public class MqttMessageProcessor {
                 panel_offline = case when ?::boolean then coalesce(?::integer, panel_offline) else panel_count end,
                 offline_at = case when ?::boolean then null else now() end,
                 offline_reason = case when ?::boolean then null else coalesce(?::varchar, 'STATUS_OFFLINE') end,
-                last_status_timestamp = ?,
+                last_status_timestamp = coalesce(?::bigint, last_status_timestamp),
                 updated_at = now()
             where code = ?
               and customer_id = ?
-              and (last_status_timestamp is null or last_status_timestamp <= ?)
+              and (last_status_timestamp is null or last_status_timestamp <= coalesce(?::bigint, last_status_timestamp))
             """,
             onlineStatus,
             realStatusHeartbeat,
@@ -259,6 +260,10 @@ public class MqttMessageProcessor {
             topic.customerId(),
             statusTimestamp
         );
+        if (updated == 0) {
+            log.debug("DTU STATUS did not advance presence customerId={} dtuId={} msgId={} timestamp={}",
+                topic.customerId(), envelope.dtuId(), envelope.msgId(), statusTimestamp);
+        }
         if (hasDtuStatusMetric(payload) && envelope.timestamp() != null) {
             jdbcTemplate.update(
                 """

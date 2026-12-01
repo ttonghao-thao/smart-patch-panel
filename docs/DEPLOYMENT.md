@@ -55,6 +55,8 @@ curl --fail --silent --show-error "$APP_URL/build-info.json"
 
 转换器默认 2 CPU、4 GiB 内存，和 Backend 使用相同的容器内上传路径。部署前从旧环境文件移除 `CAD_IMPORT_EMBEDDED_SCRIPT`、`CAD_IMPORT_ALLOWED_EXTENSIONS` 和 `CAD_IMPORT_ENABLE_DWG`，`CAD_CONVERTER_URL` 应指向 HTTP V2 转换服务。启动后通过登录态检查 `/api/cad/engine/capabilities` 显示 `schemaVersion=2.0` 和 DWG 能力，上传经标注的样本并按回归清单验收。GNU LibreDWG 可执行程序和构建对应源码、许可证随镜像提供。 [GNU LibreDWG](https://www.gnu.org/software/libredwg/) · [CAD 回归](regression/cad-building-import.md)
 
+同一主机运行数据库、Broker 和 Backend 时，按持续负载给这些服务保留内存和 CPU，再设置 `CAD_CONVERTER_MEMORY_LIMIT`、`CAD_CONVERTER_CPUS`。转换器从 cgroup 读取已生效的内存上限并预留余量。例如 `CAD_CONVERTER_MEMORY_LIMIT=2g` 时，默认提前停止阈值为 1,792 MiB。超过阈值的任务会失败并提示拆分图纸。CAD 容器不可用时，Backend 仍可随基础服务独立启动并接收 MQTT，整栈部署脚本仍检查 CAD 健康。[故障取证](changes/2026-12-01-cad-resource-dtu-recovery.md#现场取证)
+
 回滚时使用升级前相同版本的镜像、数据库及上传目录备份启动隔离实例，核对已发布底图和资产，再切换入口。升级后的新增数据库写入需要单独保留供对账，旧版程序无法直接接管 V2 执行记录。
 
 本机开发可从仓库运行同一转换器。以下以已安装 Python 3.12、dwg2dxf，并从 Backend 目录使用默认 `uploads` 为例。

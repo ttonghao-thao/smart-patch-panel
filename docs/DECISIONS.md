@@ -24,6 +24,7 @@
 | 真实VCT | 只通过受控SSH厂商适配器执行并留原始结果，不用模拟正常结果或任意CLI | [ADR-025](decisions/ADR-025-vct-cli-ssh-execution.md) |
 | 配置端口与观测接口 | 稳定配置事实独立于SNMP接口，不用ifIndex推断物理端口；MAC策略和VCT依赖明确边界 | [ADR-027](decisions/ADR-027-switch-configured-observed-port-boundary.md) |
 | CAD 候选与引擎 | 选择已有楼栋。V2 是唯一识别引擎，PostgreSQL 单并发排队。CAD 候选与业务发布分开，保留来源、人工确认、事务和版本校验 | [ADR-028](decisions/ADR-028-building-multi-floor-dxf-review-publish.md)、[V2 替换](changes/2026-12-01-cad-recognition-v2.md) |
+| CAD 运行隔离 | CAD converter 可独立启动和恢复。单个执行令牌遇到异常中断时自动重跑最多一次。Backend 随数据库、缓存和启用时的内置 Broker 启动 | [运行隔离](changes/2026-12-01-cad-resource-dtu-recovery.md) |
 | 无端口理线架 | 理线架作为占位资产，不伪造端口、IP或在线检测 | [ADR-029](decisions/ADR-029-cable-manager-passive-rack-asset.md) |
 | 兼容入口与实时认证 | 协议事实/任务记录通用只读，旧命令与心跳旁路返回410；敏感字段不回显，动作审计取Principal，WebSocket使用短期一次性票据 | [ADR-030](decisions/ADR-030-constrain-compatibility-and-authenticate-realtime.md) |
 | 已确认基线业务边界 | DTU配置可选单台/多台/全部；device_id全局唯一；配线架以DTU+address识别；集中运维；旧关系模型删除；CAD 保留楼栋规则入口，坐标和规划长度边界见 DOMAIN_MODEL | [ADR-031](decisions/ADR-031-confirmed-baseline-domain-and-cad-rules.md) |
