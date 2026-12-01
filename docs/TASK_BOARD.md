@@ -18,7 +18,7 @@
 <a id="blocked"></a>
 ## BLOCKED
 
-- CAD V2 最终验收等待独立验收报告与 280 项原矩阵、参考工程图的人工标注、可强制执行 2 CPU/4 GiB 的目标 Linux Compose 环境。检查多版本现场 DWG、专用字体/XREF、非标准符号、房间边界、归属及规划连接。[回归清单](regression/cad-building-import.md)
+- CAD V2 最终验收等待独立验收报告与 280 项原矩阵、参考工程图的人工标注、可强制执行 4 CPU / 8 GiB 的目标 Linux Compose 环境及现网回滚备份。[待完成项与上线影响](changes/2026-12-01-cad-v2-remediation.md#生产切换待完成项) · [回归清单](regression/cad-building-import.md)
 - P01 Windows 原生生产部署暂缓。[历史设计](archive/designs/superpowers/specs/2026-09-08-windows-native-deployment-design.md)
 - 现场验收待环境与设备。覆盖浏览器权限和实时通道、CAD/导入/报表、整栈重启和备份恢复、Broker 断线和多层 Topic、DTU/配线架及交换机。[回归清单](regression/README.md)
 

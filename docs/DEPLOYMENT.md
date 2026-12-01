@@ -51,9 +51,22 @@ curl --fail --silent --show-error "$APP_URL/build-info.json"
 
 ## CAD V2 升级
 
-升级前完成运行中的 CAD 任务，按现有备份步骤同时保留数据库和共享上传目录。停止接收旧版 CAD 请求后，用 [部署步骤](#云端验收) 中的同一版本重新构建并启动 Backend、Frontend 与 CAD 转换器。Flyway 会在 V1 后应用 V2，保留历史任务、复核和已发布资产。升级时遗留的旧版运行记录标记失败，可从原图重新识别。
+升级前完成运行中的 CAD 任务，按现有备份步骤同时保留数据库和共享上传目录。停止接收旧版 CAD 请求后，用 [部署步骤](#云端验收) 中的同一版本重新构建并启动 Backend、Frontend 与 CAD 转换器。Flyway 按版本应用尚未执行的 V2、V3 迁移，保留历史任务、复核和已发布资产。升级时遗留的旧版运行记录标记失败，可从原图重新识别。
 
-转换器默认 2 CPU、4 GiB 内存，和 Backend 使用相同的容器内上传路径。部署前从旧环境文件移除 `CAD_IMPORT_EMBEDDED_SCRIPT`、`CAD_IMPORT_ALLOWED_EXTENSIONS` 和 `CAD_IMPORT_ENABLE_DWG`，`CAD_CONVERTER_URL` 应指向 HTTP V2 转换服务。启动后通过登录态检查 `/api/cad/engine/capabilities` 显示 `schemaVersion=2.0` 和 DWG 能力，上传经标注的样本并按回归清单验收。GNU LibreDWG 可执行程序和构建对应源码、许可证随镜像提供。 [GNU LibreDWG](https://www.gnu.org/software/libredwg/) · [CAD 回归](regression/cad-building-import.md)
+CAD 转换器默认运行上限为 4 CPU、8 GiB。启动和空闲时按需使用资源，内存预留为 0，CPU 无预留。旧 `.env` 或同名 shell 变量如果显式设置了旧值，更新为 `CAD_CONVERTER_CPUS=4` 和 `CAD_CONVERTER_MEMORY_LIMIT=8g`，或移除覆盖并使用 Compose 默认值。识别全局单并发，单次识别进程组的默认内存保护值为 3,584 MiB。整机容量需结合 Backend、PostgreSQL、Redis 和 Broker 的并行负载验收。
+
+转换器和 Backend 使用相同的容器内上传路径。部署前从旧环境文件移除 `CAD_IMPORT_EMBEDDED_SCRIPT`、`CAD_IMPORT_ALLOWED_EXTENSIONS` 和 `CAD_IMPORT_ENABLE_DWG`，`CAD_CONVERTER_URL` 应指向 HTTP V2 转换服务。启动后通过登录态检查 `/api/cad/engine/capabilities` 显示 `schemaVersion=2.0` 和 DWG 能力。GNU LibreDWG 可执行程序和构建对应源码、许可证随镜像提供。 [GNU LibreDWG](https://www.gnu.org/software/libredwg/)
+
+在目标 Linux 隔离实例执行资源验收。核对 Docker 有可用的 cgroup 驱动、容器 `NanoCpus=4000000000`、`Memory=8589934592`、`MemoryReservation=0`，并检查转换器与识别子进程实际读到的限制。以下命令适用于 cgroup v2，DWG 路径指向容器内可读的验收样本。
+
+```bash
+docker info --format 'driver={{.CgroupDriver}} cgroup={{.CgroupVersion}}'
+docker inspect --format 'NanoCpus={{.HostConfig.NanoCpus}} Memory={{.HostConfig.Memory}} MemoryReservation={{.HostConfig.MemoryReservation}}' \
+  "$(docker compose ps -q cad-converter)"
+docker compose exec -T cad-converter python -m cad_engine.runtime_check --require-resource-limits --dwg /app/uploads/qa.dwg
+```
+
+再按回归清单用标注图纸、识别并发及正常业务负载验证。 [CAD 回归](regression/cad-building-import.md) · [生产切换条件](changes/2026-12-01-cad-v2-remediation.md#生产切换待完成项)
 
 回滚时使用升级前相同版本的镜像、数据库及上传目录备份启动隔离实例，核对已发布底图和资产，再切换入口。升级后的新增数据库写入需要单独保留供对账，旧版程序无法直接接管 V2 执行记录。
 

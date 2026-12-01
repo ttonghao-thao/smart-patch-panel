@@ -144,8 +144,8 @@ services:
       context: ./cad-converter
     container_name: smart-patch-cad-converter
     restart: unless-stopped
-    mem_limit: ${CAD_CONVERTER_MEMORY_LIMIT:-4g}
-    cpus: ${CAD_CONVERTER_CPUS:-2}
+    mem_limit: ${CAD_CONVERTER_MEMORY_LIMIT:-8g}
+    cpus: ${CAD_CONVERTER_CPUS:-4}
     environment:
       TZ: ${APP_TIME_ZONE:-Asia/Shanghai}
       CAD_UPLOAD_ROOT: ${APP_UPLOAD_DIR:-/app/uploads}

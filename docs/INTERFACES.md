@@ -263,7 +263,7 @@ I29 内部契约已由用户批准。`jobId` 按正十进制 ASCII 字符串传�
 | VCT | APP_NMS_VCT_CREDENTIAL_KEY默认空，max-output-chars默认50000；存在代码不等于凭据已配置 |
 | 文件/CAD | 普通上传 20 MiB、CAD 256 MiB。Spring 文件 256 MB、请求 260 MB，Nginx 260m。转换参数 4 MiB、单文件结果 32 MiB、执行默认 600 秒。等待容量默认 20，计算并发为 1。Backend 连接 10 秒、响应读取 660 秒 |
 | Excel预览 | Compose 将 `APP_IMPORT_PREVIEW_*` 传给 Backend，默认 TTL 30m、MAX_ENTRIES 100、MAX_ROWS 50000、CLEANUP_DELAY_MS 60000，作用域为当前进程 |
-| CAD运行 | 本地及 Compose 都使用同一 CAD V2 HTTP 入口。Compose 默认 4 GiB / 2 CPU，单任务工作目录上限 2 GiB |
+| CAD运行 | 本地及 Compose 都使用同一 CAD V2 HTTP 入口。Compose 默认运行上限 4 CPU / 8 GiB，无启动资源预留。单任务进程组默认内存保护值 3,584 MiB，工作目录上限 2 GiB |
 | 日志与时间 | Compose 业务包默认 INFO，可用 `BACKEND_LOG_LEVEL` 调整。非 Compose 应用默认 DEBUG，会记录完整 MQTT Payload。Compose 时区默认 Asia/Shanghai，协议时间戳为 Unix 毫秒 |
 | 镜像版本 | `APP_BUILD_VERSION` 在构建时写进 Backend 和 Frontend 镜像。部署脚本经 Nginx 核对 `/api/health` 和 `/build-info.json` |
 
