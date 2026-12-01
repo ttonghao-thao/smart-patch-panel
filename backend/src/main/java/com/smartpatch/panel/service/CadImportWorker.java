@@ -159,7 +159,7 @@ public class CadImportWorker {
 
     private void saveResult(CadParseQueue.Run run, Path directory) throws IOException {
         Path resultFile = data.resultArtifact(directory, "result.json", "result\\.json");
-        Map<String, Object> result = data.object(Files.readString(resultFile));
+        Map<String, Object> result = data.readResult(resultFile);
         if (!"2.0".equals(result.get("schemaVersion"))) {
             throw new IOException("CAD 转换器版本与 V2 协议不一致");
         }

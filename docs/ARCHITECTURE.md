@@ -66,6 +66,6 @@ flowchart LR
 
 ## 部署拓扑
 
-云端 Compose 由 Frontend/Nginx 提供同站页面、API、上传和实时通道。Backend 等待 PostgreSQL、Redis、CAD converter 和启用时的内置 Broker。Nginx 等待 Backend 完成应用初始化，并在 Compose 更新 Backend 时重新启动以解析新实例。开发时 Vite 代理到 Backend，同时运行相同的 CAD HTTP 服务。[部署步骤](DEPLOYMENT.md) · [运行配置](INTERFACES.md#config)
+云端 Compose 由 Frontend/Nginx 提供同站页面、API、上传和实时通道。Backend 等待 PostgreSQL、Redis 和启用时的内置 Broker。CAD converter 独立启动和恢复，Backend 可先提供业务 API 并接收 MQTT。Nginx 等待 Backend 完成应用初始化，并在 Compose 更新 Backend 时重新启动以解析新实例。开发时 Vite 代理到 Backend，同时运行相同的 CAD HTTP 服务。[部署步骤](DEPLOYMENT.md) · [运行配置](INTERFACES.md#config)
 
 [LocalStorageService.java](../backend/src/main/java/com/smartpatch/panel/service/impl/LocalStorageService.java)是唯一实际文件实现，Compose挂载Backend与转换器共享的上传目录。单一V1基线已折叠旧NMS关系引擎与推断实际链路表的退役结果，SNMP后只触发当前规划核验。真实部署、备份恢复和设备验收边界见[TASK_BOARD](TASK_BOARD.md#blocked)。

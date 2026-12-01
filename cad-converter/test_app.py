@@ -13,13 +13,29 @@ import ezdxf
 
 import app
 from cad_engine.contracts import ConvertRequest, Region
-from cad_engine.entities import Drawing
+from cad_engine.entities import Drawing, Entity
 from cad_engine.pipeline import run
 from cad_engine.sheets import as_sheet
-from cad_engine.symbols import Glyph, identifiers, identifier_rules, match_glyphs
+from cad_engine.symbols import Glyph, associate_labels, identifiers, identifier_rules, match_glyphs
 
 
 class RecognitionTest(unittest.TestCase):
+    def test_oversized_label_cluster_does_not_affect_an_independent_match(self):
+        template = {"category": "INFORMATION_POINT", "serviceType": "DATA"}
+        glyphs = [Glyph(Entity(None, "INSERT", f"G{i}", f"G{i}", "0", "Model", (100, 100)), template=template)
+                  for i in range(121)]
+        labels = [Entity(None, "TEXT", f"L{i}", f"L{i}", "0", "Model", (101, 100), text=f"D{i+1}")
+                  for i in range(121)]
+        separate = Glyph(Entity(None, "INSERT", "G-separate", "G-separate", "0", "Model", (500, 500)),
+                         template=template)
+        glyphs.append(separate)
+        labels.append(Entity(None, "TEXT", "L-separate", "L-separate", "0", "Model", (501, 500), text="D900"))
+        trace = {}
+        _, consumed = associate_labels(glyphs, {}, labels, identifier_rules([]), (0, 0, 1000, 1000), [], trace)
+        self.assertEqual({"L-separate"}, consumed)
+        self.assertEqual("ADJACENT_TEXT", separate.label_method)
+        self.assertEqual(1, trace["rejected"]["cluster_limit"])
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
@@ -360,6 +376,33 @@ class RecognitionTest(unittest.TestCase):
 
 
 class RuntimeTest(unittest.TestCase):
+    def test_memory_budget_reserves_headroom_on_lower_cgroup_limits(self):
+        mib = 1024**2
+        paths = (self.root / "memory.max", self.root / "memory" / "memory.limit_in_bytes")
+        with patch.object(app, "CGROUP_ROOT", self.root):
+            for path in paths:
+                with self.subTest(path=path.name):
+                    path.parent.mkdir(exist_ok=True)
+                    path.write_text(str(2048 * mib))
+                    self.assertEqual(1792 * mib, app.memory_budget(3584 * mib))
+                    path.write_text(str(8192 * mib))
+                    self.assertEqual(3584 * mib, app.memory_budget(3584 * mib))
+                    path.unlink()
+
+    def test_memory_limit_terminates_worker_and_releases_lease(self):
+        worker = self.root / "cad_engine"
+        worker.mkdir()
+        (worker / "worker.py").write_text("import time\ntime.sleep(30)\n")
+        with patch.object(app, "APP_ROOT", self.root), patch.object(app, "group_rss", return_value=1024**3):
+            with patch.dict(os.environ, {"CAD_MAX_PROCESS_MEMORY_MB": "512"}):
+                with self.assertLogs("uvicorn.error", level="WARNING") as logged:
+                    result = app.supervise(self.payload(), self.root, self.source, self.out)
+            self.assertEqual(422, result["status"])
+            self.assertIn("内存预算", result["message"])
+            self.assertIn("peakMiB=1024.0 budgetMiB=512.0", "\n".join(logged.output))
+        with (self.root / ".cad-runs" / "converter.lock").open("a+b") as lease:
+            app.fcntl.flock(lease, app.fcntl.LOCK_EX | app.fcntl.LOCK_NB)
+
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)

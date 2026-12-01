@@ -26,6 +26,7 @@
 | CAD 候选与引擎 | 选择已有楼栋。V2 是唯一识别引擎，PostgreSQL 单并发排队。CAD 候选与业务发布分开，保留来源、人工确认、事务和版本校验 | [ADR-028](decisions/ADR-028-building-multi-floor-dxf-review-publish.md)、[V2 替换](changes/2026-12-01-cad-recognition-v2.md) |
 | CAD 内部身份和编号证据 | I29 正式采用严格任务 ID、UUID 和共享目录。F113 使用属性、直连引线、块内文字、邻近关系、局部最优和人工确认的优先顺序。有效冲突保留来源并逐项确认。T27 保留 V1 离线对照与回滚资料，V2 全验收后才切换生产 | 2026-12-01 用户确认 · [整改追溯](changes/2026-12-01-cad-v2-remediation.md#第二轮整改) |
 | CAD 容器资源 | 默认运行上限 4 CPU / 8 GiB，启动按需使用且无资源预留。部署设备为 4 CPU / 8 GiB 或以上，识别执行槽为 1 | 2026-12-01 用户确认 · [部署与验收](DEPLOYMENT.md#cad-v2-升级) |
+| CAD 运行隔离 | Backend 随数据库、缓存及启用时的内置 Broker 启动。CAD 独立启动，CPU 竞争采用较低权重，同一执行令牌最多启动三次 | [运行隔离](changes/2026-12-01-cad-resource-dtu-recovery.md#分支合并后的口径) |
 | 无端口理线架 | 理线架作为占位资产，不伪造端口、IP或在线检测 | [ADR-029](decisions/ADR-029-cable-manager-passive-rack-asset.md) |
 | 兼容入口与实时认证 | 协议事实/任务记录通用只读，旧命令与心跳旁路返回410；敏感字段不回显，动作审计取Principal，WebSocket使用短期一次性票据 | [ADR-030](decisions/ADR-030-constrain-compatibility-and-authenticate-realtime.md) |
 | 已确认基线业务边界 | DTU配置可选单台/多台/全部；device_id全局唯一；配线架以DTU+address识别；集中运维；旧关系模型删除；CAD 保留楼栋规则入口，坐标和规划长度边界见 DOMAIN_MODEL | [ADR-031](decisions/ADR-031-confirmed-baseline-domain-and-cad-rules.md) |

@@ -4,6 +4,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, StrictBool, StrictInt, field_validator, model_validator
 
+MAX_RESULT_BYTES = 32 * 1024**2
 SERVICE_TYPES = frozenset(("DATA", "VOICE", "AP", "SURVEILLANCE", "ACCESS_CONTROL", "PRINTER", "OTHER"))
 CATEGORIES = frozenset((
     "INFORMATION_POINT", "CAMERA", "ACCESS_DEVICE", "ACCESS_POINT", "CABINET", "WALL_CABINET",

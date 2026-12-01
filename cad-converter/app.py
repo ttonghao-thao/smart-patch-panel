@@ -19,14 +19,14 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import ValidationError
 from starlette.requests import ClientDisconnect
 
-from cad_engine.contracts import ConvertRequest
+from cad_engine.contracts import MAX_RESULT_BYTES, ConvertRequest
 
 LOGGER = logging.getLogger("uvicorn.error")
 MAX_REQUEST_BYTES = 4 * 1024**2
-MAX_RESULT_BYTES = 32 * 1024**2
+CGROUP_ROOT = Path("/sys/fs/cgroup")
 MAX_PROCESS_ATTEMPTS = 3
 MIN_FREE_WORK_BYTES = 256 * 1024**2
-TEMPORARY_FILES = re.compile(r"(?:request|attempts|outcome|heartbeat|progress|result)\.tmp|(?:progress|worker-error|geometry-[0-9]{3})\.json\.tmp")
+TEMPORARY_FILES = re.compile(r"(?:request|attempts|outcome|heartbeat|progress|result)\.tmp|result\.pending(?:\.tmp)?|(?:progress|worker-error|geometry-[0-9]{3})\.json\.tmp")
 APP_ROOT = Path(__file__).resolve().parent
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
@@ -119,6 +119,18 @@ def group_rss(group):
     return sum(pages for _, pages in group_processes(group)) * os.sysconf("SC_PAGE_SIZE")
 
 
+def memory_budget(configured):
+    for path in (CGROUP_ROOT / "memory.max", CGROUP_ROOT / "memory" / "memory.limit_in_bytes"):
+        try:
+            limit = int(path.read_text())
+        except (OSError, ValueError):
+            continue
+        if 0 < limit < 2**60:
+            reserve = max(min(256 * 1024**2, limit // 4), limit // 8)
+            return min(configured, limit - reserve)
+    return configured
+
+
 def prune_temporary_artifacts(runs, current, now):
     # Called only under converter.lock. The names below are never valid result or preview references.
     checkpoint = runs / "prune.json"
@@ -184,7 +196,7 @@ def supervise(payload: ConvertRequest, root: Path, source: Path, output: Path):
             return finish(output, 422, "CAD 工作目录剩余空间不足，请释放空间后人工重试")
         timeout = setting("CAD_PARSE_TIMEOUT_SECONDS", 600, 600)
         work_limit = setting("CAD_MAX_WORK_DIR_MB", 2048, 2048) * 1024**2
-        memory_limit = setting("CAD_MAX_PROCESS_MEMORY_MB", 3584, 4096) * 1024**2
+        memory_limit = memory_budget(setting("CAD_MAX_PROCESS_MEMORY_MB", 3584, 4096) * 1024**2)
         setting("CAD_MAX_CONCURRENT_JOBS", 1, 1)
         request = payload.model_copy(update={"sourcePath": str(source)})
         write_json(output / "request.json", request.model_dump(mode="json"))
@@ -212,14 +224,20 @@ def supervise(payload: ConvertRequest, root: Path, source: Path, output: Path):
                         LOGGER.warning("CAD task timeout job=%s stage=%s", payload.jobId,
                                        read_json(output / "progress.json").get("stage"))
                         return finish(output, 504, f"CAD 识别超过 {timeout} 秒，进程组已终止。请按楼层或专业拆分后重试。")
+                    peak = max(peak, group_rss(process.pid))
+                    if peak > memory_limit:
+                        stop_group(process)
+                        LOGGER.warning("CAD task memory budget job=%s stage=%s peakMiB=%.1f budgetMiB=%.1f",
+                                       payload.jobId, read_json(output / "progress.json").get("stage"),
+                                       peak / 1024**2, memory_limit / 1024**2)
+                        return finish(output, 422, "CAD 识别超过内存预算，请按楼层或专业拆分")
                     if now >= next_measurement:
-                        peak = max(peak, group_rss(process.pid))
                         work_size = working_size(output)
                         write_json(output / "heartbeat.json", {"epochMs": int(time.time() * 1000),
                                                                "peakMemoryMb": round(peak / 1024**2, 2)})
-                        if peak > memory_limit or work_size > work_limit:
+                        if work_size > work_limit:
                             stop_group(process)
-                            return finish(output, 422, "CAD 识别超过内存或工作目录预算，请按楼层或专业拆分")
+                            return finish(output, 422, "CAD 识别超过工作目录预算，请按楼层或专业拆分")
                         if shutil.disk_usage(output).free < MIN_FREE_WORK_BYTES:
                             stop_group(process)
                             return finish(output, 422, "CAD 工作目录剩余空间不足，进程组已终止")

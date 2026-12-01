@@ -341,7 +341,7 @@ class MqttMessageProcessorTest {
         Map<String, Object> result = processor.process("线架系统/CUST_001/dtu/DTU_001/status", json);
 
         assertThat(result.get("duplicate")).isEqualTo(false);
-        verify(jdbcTemplate).update(contains("offline_reason"), eq("OFFLINE"), eq(false), eq(false), eq(null), eq(false), eq(null), eq(false), eq(null), eq(false), eq(false), eq("CONNECTION_LOST"), any(Long.class), eq("DTU_001"), eq("CUST_001"), any(Long.class));
+        verify(jdbcTemplate).update(contains("last_status_timestamp = coalesce"), eq("OFFLINE"), eq(false), eq(false), eq(null), eq(false), eq(null), eq(false), eq(null), eq(false), eq(false), eq("CONNECTION_LOST"), eq(null), eq("DTU_001"), eq("CUST_001"), eq(null));
     }
 
     @Test

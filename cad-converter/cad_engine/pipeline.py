@@ -13,7 +13,7 @@ import ezdxf
 from shapely import box
 from shapely.geometry import shape
 
-from .contracts import ConvertRequest, Result
+from .contracts import MAX_RESULT_BYTES, ConvertRequest, Result
 from .entities import Drawing
 from .ingestion import load
 from .registration import align, anchors
@@ -26,7 +26,6 @@ from .symbols import (
 from .topology import topology
 
 UNITS = {0: "UNITLESS", 1: "INCH", 2: "FOOT", 4: "MILLIMETER", 5: "CENTIMETER", 6: "METER"}
-MAX_RESULT = 32 * 1024 * 1024
 
 
 def dump(path, value):
@@ -246,7 +245,7 @@ def run(request: ConvertRequest, output: Path, diagnostics=None):
         for key in ("rooms", "points", "assets", "symbols", "routes", "topologyCandidates"):
             artifact[key] = row.pop(key)
         dump(output / filename, artifact)
-        if (output / filename).stat().st_size > MAX_RESULT:
+        if (output / filename).stat().st_size > MAX_RESULT_BYTES:
             raise ValueError("单图成果超过 32 MiB，请缩小图框或按专业拆分")
         row["geometryFileName"] = filename
         geometry_files.append({"sheetKey": row["key"], "fileName": filename})

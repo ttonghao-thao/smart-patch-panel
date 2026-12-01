@@ -586,37 +586,38 @@ def associate_labels(glyphs, children, entities, rules, bounds, issues, trace=No
     if not pending or not external:
         return labels, consumed
     label_tree = cKDTree([e.point for e, _ in external])
-    graph = nx.Graph()
+    label_offset = len(pending)
+    components = nx.utils.UnionFind()
+    label_types = [{t for _, t, _ in values} for _, values in external]
+    glyph_types = [g.compatible_ids or {g.template["serviceType"]} for g in pending]
     for i, glyph in enumerate(pending):
         for j in label_tree.query_ball_point(glyph.point, radius):
-            e, values = external[j]
-            compatible = glyph.compatible_ids or {glyph.template["serviceType"]}
-            if any(t not in compatible for _, t, _ in values):
-                reject("incompatible_service", glyph, e)
+            if not label_types[j] <= glyph_types[i]:
+                reject("incompatible_service", glyph, external[j][0])
                 continue
-            graph.add_edge(("g", i), ("l", j), distance=math.dist(e.point, glyph.point)/radius)
+            if components[i] != components[label_offset + j]:
+                components.union(i, label_offset + j)
 
-    # A unique, close label has direct spatial evidence. Ambiguous groups still use the assignment solver.
-    paired = []
-    for left, right, values in graph.edges(data=True):
-        if graph.degree[left] == graph.degree[right] == 1 and values["distance"] <= .25:
-            g, l = (left, right) if left[0] == "g" else (right, left)
-            entity, numbers = external[l[1]]
-            select_identifier_evidence(pending[g[1]], [("ADJACENT_TEXT", entity, numbers, None, None)], consumed, issues)
-            paired.extend((g, l))
-    graph.remove_nodes_from(paired)
-
-    for cluster in nx.connected_components(graph):
-        gs = sorted(i for k, i in cluster if k == "g")
-        ls = sorted(i for k, i in cluster if k == "l")
+    # Store connectivity without retaining each edge of dense groups.
+    for cluster in sorted(components.to_sets(), key=min):
+        gs = sorted(i for i in cluster if i < label_offset)
+        ls = sorted(i - label_offset for i in cluster if i >= label_offset)
         if max(len(gs), len(ls)) > 120:
             reject("cluster_limit")
             continue
+        if len(gs) == len(ls) == 1:
+            entity, numbers = external[ls[0]]
+            glyph = pending[gs[0]]
+            if math.dist(entity.point, glyph.point) <= radius * .25:
+                select_identifier_evidence(glyph, [("ADJACENT_TEXT", entity, numbers, None, None)], consumed, issues)
+                continue
         cost = np.ones((len(gs), len(ls) + len(gs)), dtype=float)
         for a, i in enumerate(gs):
             for b, j in enumerate(ls):
-                if graph.has_edge(("g", i), ("l", j)):
-                    cost[a, b] = graph[("g", i)][("l", j)]["distance"]
+                if label_types[j] <= glyph_types[i]:
+                    distance = math.dist(pending[i].point, external[j][0].point)
+                    if distance <= radius:
+                        cost[a, b] = distance / radius
         for a, b in zip(*linear_sum_assignment(cost)):
             if b >= len(ls) or cost[a, b] >= .92:
                 reject("unassigned_or_distance", pending[gs[a]], external[ls[b]][0] if b < len(ls) else None)

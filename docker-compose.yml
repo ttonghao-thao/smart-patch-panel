@@ -123,8 +123,6 @@ services:
       mosquitto:
         condition: service_healthy
         required: false
-      cad-converter:
-        condition: service_healthy
     ports:
       - "${BACKEND_BIND_ADDRESS:-127.0.0.1}:${BACKEND_HTTP_PORT:-8080}:8080"
     volumes:
@@ -144,8 +142,11 @@ services:
       context: ./cad-converter
     container_name: smart-patch-cad-converter
     restart: unless-stopped
+    init: true
     mem_limit: ${CAD_CONVERTER_MEMORY_LIMIT:-8g}
+    memswap_limit: ${CAD_CONVERTER_MEMORY_LIMIT:-8g}
     cpus: ${CAD_CONVERTER_CPUS:-4}
+    cpu_shares: 256
     environment:
       TZ: ${APP_TIME_ZONE:-Asia/Shanghai}
       CAD_UPLOAD_ROOT: ${APP_UPLOAD_DIR:-/app/uploads}

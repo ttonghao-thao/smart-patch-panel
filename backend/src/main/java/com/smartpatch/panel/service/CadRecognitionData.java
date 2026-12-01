@@ -57,6 +57,10 @@ public class CadRecognitionData {
         }
     }
 
+    Map<String, Object> readResult(Path file) throws IOException {
+        return mapper.readValue(file.toFile(), new TypeReference<>() {});
+    }
+
     @SuppressWarnings("unchecked")
     static List<Map<String, Object>> rows(Object value) {
         if (!(value instanceof List<?> items) || !items.stream().allMatch(Map.class::isInstance)) {
@@ -113,7 +117,7 @@ public class CadRecognitionData {
 
     Map<String, Object> geometryFile(Path directory, Map<String, Object> sheet) throws IOException {
         Path path = resultArtifact(directory, sheet.get("geometryFileName"), "geometry-[0-9]{3}\\.json");
-        Map<String, Object> output = object(Files.readString(path));
+        Map<String, Object> output = readResult(path);
         if (!text(output.get("sheetKey")).equals(sheet.get("key"))) {
             throw new IOException("CAD 图纸与几何文件身份不一致");
         }
