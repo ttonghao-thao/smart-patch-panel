@@ -7,6 +7,7 @@
 - 综合运营大屏已按深色三栏方案改造，目标云端需部署新版本并验收真实告警与机柜定位。[大屏变更](changes/2026-11-30-operations-screen.md)
 - 跳线汇总重复生成配线架关系已定位并修复，待云端部署后核对台账、MQTT 回包和同地址重注册。[现场证据和修复](changes/2026-11-30-jumper-status-panel-identity.md)
 - CAD Recognition Engine V2 在现有识别入口替换旧解析链路。升级步骤、自动化及现场待验项见[替换与验证](changes/2026-12-01-cad-recognition-v2.md)。
+- CAD V2 验收整改已完成首批可复现缺陷和离线诊断工具，逐项状态及证据见[验收整改追溯](changes/2026-12-01-cad-v2-remediation.md)。
 - 设备管理页已支持运行状态自动与手动刷新，待目标云端核对真实 DTU 和配线架状态变化。[刷新验证](changes/2026-11-30-device-runtime-refresh.md)
 - 设备管理已修复已有活动 DTU 关联的配线架首次上架失败，待目标云端更新 Backend 后复验。[上架修复与验证](changes/2026-11-30-device-panel-placement.md)
 
@@ -17,7 +18,7 @@
 <a id="blocked"></a>
 ## BLOCKED
 
-- CAD V2 现场质量和资源验收待标注样本及目标 Linux Compose 环境。检查多版本现场 DWG、专用字体/XREF、非标准符号、房间边界、归属及规划连接。[回归清单](regression/cad-building-import.md)
+- CAD V2 最终验收等待独立验收报告与 280 项原矩阵、参考工程原图及人工标注、可强制执行 2 CPU/4 GiB 的目标 Linux Compose 环境。检查多版本现场 DWG、专用字体/XREF、非标准符号、房间边界、归属及规划连接。[回归清单](regression/cad-building-import.md)
 - P01 Windows 原生生产部署暂缓。[历史设计](archive/designs/superpowers/specs/2026-09-08-windows-native-deployment-design.md)
 - 现场验收待环境与设备。覆盖浏览器权限和实时通道、CAD/导入/报表、整栈重启和备份恢复、Broker 断线和多层 Topic、DTU/配线架及交换机。[回归清单](regression/README.md)
 

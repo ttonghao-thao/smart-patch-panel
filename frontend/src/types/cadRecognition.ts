@@ -42,6 +42,7 @@ export type CadUnknownGroup = {
 };
 export type CadRegistrationAnchor = { sourceX: number; sourceY: number; targetX: number; targetY: number };
 export type CadRegistration = { targetSheetKey: string; method: string; residual?: number; anchors: CadRegistrationAnchor[] };
+type CadRecognitionDiff = { counts: Record<string, number>; changes: { state: string; key: string; label: string; candidateIds: number[] }[] };
 export type CadRun = {
   parseToken: string; status: string; local: boolean;
   report: {
@@ -50,5 +51,6 @@ export type CadRun = {
       issueCounts: Record<string, number>; stageElapsedMs: Record<string, number>; entityCoverage: number };
     performance?: { elapsedMs: number; peakMemoryMb: number; expandedEntityCount: number };
     candidateDiff?: Record<'rooms' | 'points', { newCount: number; existingCount: number; additions: { key: string; label: string }[] }>;
+    reparseDiff?: { sheets: { sheetKey: string; state: string; rooms?: CadRecognitionDiff; points?: CadRecognitionDiff }[] };
   };
 };

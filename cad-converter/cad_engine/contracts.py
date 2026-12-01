@@ -62,7 +62,7 @@ class Options(Contract):
 class ConvertRequest(Contract):
     schemaVersion: Literal["2.0"]
     jobId: str = Field(pattern=r"^[1-9][0-9]{0,18}$")
-    parseToken: str = Field(pattern=r"^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$")
+    parseToken: str = Field(pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
     sourcePath: str = Field(min_length=1, max_length=2048)
     outputDir: str = Field(min_length=1, max_length=2048)
     regions: list[Region] = Field(default_factory=list, max_length=80)

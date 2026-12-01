@@ -16,6 +16,9 @@ const other = ref(false);
 const totals: Record<string, string> = {
   rooms: '房间', points: '逻辑信息点', assets: '资产候选', symbols: '物理符号', routes: '规划管线', topologyCandidates: '连接候选'
 };
+const states: Record<string, string> = {
+  MATCHED: '已有图纸', ADDED: '新增', REMOVED: '本次未检出', MODIFIED: '有变化', CONFLICT: '冲突', UNCHANGED: '不变'
+};
 watch(() => props.runs, runs => {
   if (!runs.some(run => run.parseToken === token.value)) token.value = runs[0]?.parseToken ?? '';
 }, { immediate: true });
@@ -58,6 +61,22 @@ watch(token, () => { roomKeys.value = []; pointKeys.value = []; other.value = fa
         <el-button v-if="editable" :disabled="!roomKeys.length && !pointKeys.length && !other" type="primary"
           @click="emit('apply', token, roomKeys, pointKeys, other)">纳入复核</el-button>
       </section>
+      <el-collapse v-if="report?.reparseDiff" class="metrics">
+        <el-collapse-item v-for="sheet in report.reparseDiff.sheets" :key="sheet.sheetKey" :title="`${sheet.sheetKey} · ${states[sheet.state]}`">
+          <el-button v-if="sheet.state === 'MATCHED'" link @click="emit('locate', sheet.sheetKey)">定位当前图纸</el-button>
+          <div v-for="kind in (['rooms', 'points'] as const)" :key="kind">
+            <template v-if="sheet[kind]">
+              <strong>{{ totals[kind] }}</strong>
+              <span v-for="(count, state) in sheet[kind]?.counts" :key="state" class="metric-item">{{ states[state] }} {{ count }}</span>
+              <el-table v-if="sheet[kind]?.changes.length" :data="sheet[kind]?.changes" max-height="260">
+                <el-table-column label="差异" width="115"><template #default="{ row }">{{ states[row.state] }}</template></el-table-column>
+                <el-table-column label="候选"><template #default="{ row }">{{ row.label || row.key }}</template></el-table-column>
+                <el-table-column label="复核编号"><template #default="{ row }">{{ row.candidateIds.join('、') }}</template></el-table-column>
+              </el-table>
+            </template>
+          </div>
+        </el-collapse-item>
+      </el-collapse>
       <el-table :data="issues" max-height="450" empty-text="当前成果没有识别问题记录" class="metrics">
         <el-table-column prop="code" label="类型" width="225" />
         <el-table-column prop="message" label="诊断" min-width="260" />

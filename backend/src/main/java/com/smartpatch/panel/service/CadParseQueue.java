@@ -1,5 +1,6 @@
 package com.smartpatch.panel.service;
 
+import java.io.IOException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.smartpatch.panel.config.CadImportProperties;
@@ -17,6 +18,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
+import org.springframework.web.multipart.MultipartFile;
 
 @Service
 @RequiredArgsConstructor
@@ -41,7 +43,27 @@ public class CadParseQueue {
 
     @Transactional
     public void enqueue(Long id, Map<String, Object> regions, Map<String, Object> selection, String operator) {
+        reserveCapacity();
+        enqueueReserved(id, regions, selection, operator);
+    }
+
+    @Transactional(rollbackFor = IOException.class)
+    public Map<String, Object> upload(Long buildingId, MultipartFile file, String operator) throws IOException {
+        reserveCapacity();
+        long id = ((Number) imports.create(buildingId, file, operator).get("id")).longValue();
+        enqueueReserved(id, null, null, operator);
+        return imports.jobMetadata(id);
+    }
+
+    private void reserveCapacity() {
         jdbc.queryForList("select pg_advisory_xact_lock(?)", QUEUE_LOCK);
+        int waiting = jdbc.queryForObject("select count(*) from cad_parse_runs where status = 'QUEUED'", Integer.class);
+        if (waiting >= properties.getQueueCapacity()) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "CAD 队列已满，请稍后重试");
+        }
+    }
+
+    private void enqueueReserved(Long id, Map<String, Object> regions, Map<String, Object> selection, String operator) {
         Map<String, Object> job = imports.lockJob(id);
         String previousStatus = job.get("status").toString();
         if (!REPARSEABLE.contains(previousStatus) || (selection != null && !REVIEWABLE.contains(previousStatus))) {
@@ -50,16 +72,9 @@ public class CadParseQueue {
         if (selection != null) {
             imports.checkReviewVersion(job, selection);
         }
-        int waiting = jdbc.queryForObject("select count(*) from cad_parse_runs where status = 'QUEUED'", Integer.class);
-        if (waiting >= properties.getQueueCapacity()) {
-            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "CAD 队列已满，请稍后重试此任务");
-        }
-        if (regions != null) {
-            imports.storeRegions(id, job, regions, operator);
-        }
         long buildingId = ((Number) job.get("buildingId")).longValue();
         Map<String, Object> snapshot = new LinkedHashMap<>();
-        snapshot.put("regions", imports.manualRegions(id));
+        snapshot.put("regions", regions == null ? imports.manualRegions(id) : imports.prepareRegions(id, job, regions, operator));
         snapshot.put("recognitionRules", imports.recognitionRules(id));
         snapshot.put("symbolTemplates", recognition.symbolSnapshot(buildingId));
         snapshot.put("layerProfiles", recognition.layerSnapshot(id, buildingId));
@@ -113,6 +128,13 @@ public class CadParseQueue {
     public Run active() {
         var rows = running(false);
         return rows.isEmpty() ? null : rows.get(0);
+    }
+
+    boolean leaseExpired(Run run) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+            select exists(select 1 from cad_parse_runs where id = ? and status = 'RUNNING'
+                and greatest(started_at, heartbeat_at) < clock_timestamp() - interval '11 minutes')
+            """, Boolean.class, run.id()));
     }
 
     private List<Run> running(boolean lock) {
@@ -178,6 +200,7 @@ public class CadParseQueue {
             recognition.saveRunReport(run.id(), result);
             setEndStatus(run.jobId(), run.previousStatus(), null);
         } else {
+            result.put("recognitionRegions", run.snapshot().getOrDefault("regions", List.of()));
             imports.saveParseResult(run.jobId(), run.token(), result);
             recognition.saveRunReport(run.id(), result);
         }

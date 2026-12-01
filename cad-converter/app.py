@@ -23,6 +23,8 @@ from cad_engine.contracts import ConvertRequest
 LOGGER = logging.getLogger("uvicorn.error")
 MAX_REQUEST_BYTES = 4 * 1024**2
 MAX_RESULT_BYTES = 32 * 1024**2
+MAX_PROCESS_ATTEMPTS = 3
+MIN_FREE_WORK_BYTES = 256 * 1024**2
 APP_ROOT = Path(__file__).resolve().parent
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
@@ -135,6 +137,12 @@ def supervise(payload: ConvertRequest, root: Path, source: Path, output: Path):
         result = output / "result.json"
         if result.is_file() and 0 < result.stat().st_size <= MAX_RESULT_BYTES:
             return finish(output, 200)
+        attempts_path = output / "attempts.json"
+        attempts = int(read_json(attempts_path).get("started", 0))
+        if attempts >= MAX_PROCESS_ATTEMPTS:
+            return finish(output, 422, "CAD 识别进程多次中断，已停止自动恢复，请人工重试")
+        if shutil.disk_usage(output).free < MIN_FREE_WORK_BYTES:
+            return finish(output, 422, "CAD 工作目录剩余空间不足，请释放空间后人工重试")
         timeout = setting("CAD_PARSE_TIMEOUT_SECONDS", 600, 600)
         work_limit = setting("CAD_MAX_WORK_DIR_MB", 2048, 2048) * 1024**2
         memory_limit = setting("CAD_MAX_PROCESS_MEMORY_MB", 3584, 4096) * 1024**2
@@ -143,6 +151,7 @@ def supervise(payload: ConvertRequest, root: Path, source: Path, output: Path):
         write_json(output / "request.json", request.model_dump(mode="json"))
         (output / "worker-error.json").unlink(missing_ok=True)
         (output / "progress.json").unlink(missing_ok=True)
+        write_json(attempts_path, {"started": attempts + 1})
         start = time.monotonic()
         next_measurement = start
         peak = 0
@@ -150,7 +159,8 @@ def supervise(payload: ConvertRequest, root: Path, source: Path, output: Path):
             process = subprocess.Popen(
                 [sys.executable, "-m", "cad_engine.worker", str(output / "request.json")],
                 cwd=APP_ROOT, stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True,
-                pass_fds=(lease.fileno(),), env={**os.environ, "CAD_RUN_LEASE_FD": str(lease.fileno())},
+                pass_fds=(lease.fileno(),), env={**os.environ, "CAD_RUN_LEASE_FD": str(lease.fileno()),
+                                               "CAD_RUN_SUPERVISOR_PID": str(os.getpid())},
             )
             try:
                 while process.poll() is None:
@@ -171,6 +181,9 @@ def supervise(payload: ConvertRequest, root: Path, source: Path, output: Path):
                         if peak > memory_limit or work_size > work_limit:
                             stop_group(process)
                             return finish(output, 422, "CAD 识别超过内存或工作目录预算，请按楼层或专业拆分")
+                        if shutil.disk_usage(output).free < MIN_FREE_WORK_BYTES:
+                            stop_group(process)
+                            return finish(output, 422, "CAD 工作目录剩余空间不足，进程组已终止")
                         next_measurement = now + 1.
                     time.sleep(.20)
             finally:

@@ -91,4 +91,15 @@ class CadImportWorkerTest {
         verify(queue).fail(run, "CAD 进程组已终止");
         verify(queue, never()).complete(any(), anyMap());
     }
+
+    @Test void expiredConverterLeaseFencesLateLaunchesBeforeAnotherJobCanRun() throws Exception {
+        when(imports.sourcePath(1L)).thenReturn(Files.createFile(root.resolve("source.dxf")));
+        when(rest.postForEntity(anyString(), any(), eq(Void.class))).thenThrow(new ResourceAccessException("offline"));
+        when(queue.leaseExpired(run)).thenReturn(true);
+
+        worker.execute(run, root);
+
+        assertTrue(Files.isRegularFile(root.resolve("cancel")));
+        verify(queue).fail(eq(run), contains("心跳"));
+    }
 }

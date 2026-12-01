@@ -96,7 +96,7 @@ def door_bridges(segments, doors, tolerance, diagonal):
     return bridges
 
 
-def detect_rooms(entities: list[Entity], bounds, layer, issues):
+def detect_rooms(entities: list[Entity], bounds, layer, issues, trace=None):
     clip = box(*bounds)
     diagonal = size(bounds)
     labels = [
@@ -123,6 +123,7 @@ def detect_rooms(entities: list[Entity], bounds, layer, issues):
     if not network.is_empty:
         network = network.intersection(clip)
     cells, cuts, dangles, invalid = polygonize_full([network])
+    excluded = Counter()
     if bridges:
         issues.append({"code": "DOOR_BOUNDARY_BRIDGES", "message": f"依据门图元修复 {len(bridges)} 处房间边界"})
     if len(dangles.geoms) or len(invalid.geoms):
@@ -136,10 +137,13 @@ def detect_rooms(entities: list[Entity], bounds, layer, issues):
         labeled = sorted(label_index.query(polygon, predicate="covers"))
         min_area = clip.area * (.000012 if labeled else .00012)
         if not clip.covers(polygon) or not min_area <= polygon.area < clip.area * .80:
+            excluded["outside_frame_or_area"] += 1
             continue
         if min(xx - x, yy - y) < max(tolerance * 3, math.sqrt(polygon.area) * .05):
+            excluded["too_narrow"] += 1
             continue
         if source is None and not labeled and polygon.area / ((xx-x) * (yy-y)) < .25:
+            excluded["low_compactness"] += 1
             continue
         polygons.append((polygon, source, labeled))
     polygon_index = STRtree([p[0] for p in polygons])
@@ -160,6 +164,7 @@ def detect_rooms(entities: list[Entity], bounds, layer, issues):
             if shared > .30 * min(other.area, polygon.area):
                 conflicts.append("房间边界重叠")
         if duplicate:
+            excluded["overlapping_duplicate"] += 1
             continue
         ents = [labels[j] for j in local]
         names = list(dict.fromkeys(e.text.strip() for e in ents))
@@ -190,6 +195,10 @@ def detect_rooms(entities: list[Entity], bounds, layer, issues):
         if i not in assigned and key not in seen:
             rooms.append(room_row(label, label.point, bounds, len(rooms), "LABEL_ONLY", ["尚无可校验的闭合边界"]))
             seen.add(key)
+    if trace is not None:
+        trace.update(wallSegments=segments, doorBridges=bridges, rejectedPolygons=dict(excluded),
+                     polygonize={"cells": len(cells.geoms), "cuts": len(cuts.geoms),
+                                 "dangles": len(dangles.geoms), "invalidRings": len(invalid.geoms)})
     return rooms, RoomIndex(geometry, diagonal)
 
 

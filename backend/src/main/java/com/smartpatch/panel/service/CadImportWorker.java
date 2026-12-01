@@ -110,6 +110,7 @@ public class CadImportWorker {
         } catch (HttpStatusCodeException error) {
             // A surviving converter (or another Backend) can still hold the run. Leave it claimed.
             if (error.getStatusCode().value() == 503) {
+                unavailable(run, directory);
                 return;
             }
             Map<String, Object> outcome = readStatus(directory, "outcome.json");
@@ -135,6 +136,20 @@ public class CadImportWorker {
     }
 
     private void unavailable(CadParseQueue.Run run, Path directory) {
+        if (queue.leaseExpired(run)) {
+            Map<String, Object> heartbeat = readStatus(directory, "heartbeat.json");
+            if (!(heartbeat.get("epochMs") instanceof Number n) || n.longValue() < System.currentTimeMillis() - 5000) {
+                try {
+                    // Fence late HTTP requests before ending the database run. The shared converter
+                    // lease prevents another group from starting until the fenced process releases it.
+                    Files.writeString(directory.resolve("cancel"), "expired lease");
+                    queue.fail(run, "CAD 转换服务心跳长期失联，已停止恢复，请检查转换服务后重试");
+                    return;
+                } catch (IOException error) {
+                    LOG.warn("无法阻止失联的 CAD 运行重新启动，保留运行槽 job={}", run.jobId(), error);
+                }
+            }
+        }
         Map<String, Object> stage = readStatus(directory, "progress.json");
         stage = new LinkedHashMap<>(stage);
         stage.putIfAbsent("stage", "WAITING_FOR_CONVERTER");

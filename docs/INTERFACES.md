@@ -217,7 +217,7 @@ GET `/api/reports/{type}`、`/{type}/export`和`/{type}/drilldown`使用相同�
 
 ### CAD
 
-CAD 任务上传使用 `POST /api/cad/imports`，multipart 参数为已有 `buildingId` 和 `file`。按文件头与扩展名验证 DWG、ASCII/Binary DXF。列表和详情保持原路径，上传与全量 `parse` 将任务持久化为 `QUEUED`。容量耗尽返回 503，已存的上传任务可重试。取消排队项后立即结束，运行项收到取消请求后待解析进程组退出。失败重试生成独立 `parseToken`。`PUBLISHED` 不可重新识别。
+CAD 任务上传使用 `POST /api/cad/imports`，multipart 参数为已有 `buildingId` 和 `file`。按文件头与扩展名验证 DWG、ASCII/Binary DXF。列表和详情保持原路径，上传与全量 `parse` 将任务持久化为 `QUEUED`。新上传在同一事务预留队列容量、创建任务和入队，容量耗尽返回 503 且不创建任务或持久化原图。确认回滚时删除此次上传专用目录，存量任务仍可使用重试接口。取消排队项后立即结束，运行项收到取消请求后待解析进程组退出。失败重试生成独立 `parseToken`。`PUBLISHED` 不可重新识别。
 
 | 路径 | 方法和参数 |
 |---|---|
@@ -240,6 +240,10 @@ CAD 任务上传使用 `POST /api/cad/imports`，multipart 参数为已有 `buil
 详情继续提供 `existingFloors`、`existingRooms`、`floorCapacity`、候选及坐标。V2 增加 `sourceFormat`、`confidenceLevel`、`evidence`、`sourceX/sourceY`、`floorX/floorY`、`transformVersion`。原有候选数据和 SVG 可继续查看。编号规则入口 `/api/cad/recognition-rules` 保留楼栋作用域，`sourcePattern` 含唯一 `#` 数字占位符。
 
 后端到转换器保留 `POST /convert/building-dxf` 和 `GET /health`。请求带 `schemaVersion=2.0`、任务 ID、`parseToken`、共享路径、区域、编号规则、图层配置、符号模板、识别选项及可选局部范围。JSON 结果含引擎版本、原图校验值、图层和图纸元数据、质量、阶段耗时及报告。大型候选证据和几何保存在执行专用目录。Backend 验证身份、校验值和文件引用后读取 JSON，发布 SVG 使用既有底图链接。进度、心跳和取消指令通过原子文件交接。 [转换服务](../cad-converter/app.py)
+
+I29 内部契约补记。`jobId` 按正十进制 ASCII 字符串传输，长度 1 至 19。`parseToken` 由 Backend 生成 UUID，HTTP 契约要求小写 ASCII 十六进制及标准连字符位置。源文件须为共享根内且不在运行目录中的真实文件，输出目录须为同一根下 `.cad-runs/<jobId>/<parseToken>` 的规范路径，路径或身份不匹配返回 400。后端 REST 任务 ID 接口保持原样。 [请求定义](../cad-converter/cad_engine/contracts.py) · [路径校验](../cad-converter/app.py)
+
+整图重复识别的每次执行保留自己的报告与解析产物。有存量图纸时，`report.runs[].report.reparseDiff.sheets` 按图列出房间和点位差异，现有候选继续作为复核工作区。局部申请纳入前再核对候选身份与冲突。房间边界的复核保存和事务发布均校验外环、自相交及孔洞拓扑。
 
 <a id="config"></a>
 ## 运行配置契约

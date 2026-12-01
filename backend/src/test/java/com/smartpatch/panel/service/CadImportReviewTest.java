@@ -62,6 +62,21 @@ class CadImportReviewTest {
         assertThrows(ResponseStatusException.class, () -> ReflectionTestUtils.invokeMethod(service, "coordinate", Double.NaN));
     }
 
+    @Test void roomPolygonRejectsInvalidHolesAndKeepsValidGeometry() {
+        var outer = ring(10, 10, 70, 70);
+        var hole = ring(20, 20, 30, 30);
+        assertDoesNotThrow(() -> data.validatePaths(List.of(outer, hole, ring(40, 40, 50, 50)), true));
+        assertThrows(ResponseStatusException.class, () -> data.validatePaths(List.of(outer, ring(80, 80, 90, 90)), true));
+        assertThrows(ResponseStatusException.class, () -> data.validatePaths(List.of(outer, ring(60, 60, 80, 80)), true));
+        assertThrows(ResponseStatusException.class, () -> data.validatePaths(List.of(outer, ring(10, 20, 20, 30)), true));
+        assertThrows(ResponseStatusException.class, () -> data.validatePaths(List.of(outer, hole, ring(25, 25, 35, 35)), true));
+        assertThrows(ResponseStatusException.class, () -> data.validatePaths(List.of(outer, hole, ring(22, 22, 25, 25)), true));
+    }
+
+    private List<List<Integer>> ring(int x, int y, int xx, int yy) {
+        return List.of(List.of(x, y), List.of(xx, y), List.of(xx, yy), List.of(x, yy), List.of(x, y));
+    }
+
     @Test void registrationStartsFromOriginalCadCoordinates() {
         double[] xy = ReflectionTestUtils.invokeMethod(service, "sourcePercent",
             Map.of("source_x", 25.0, "source_y", 150.0),
@@ -99,6 +114,18 @@ class CadImportReviewTest {
         when(jdbc.queryForList(anyString(), any(Object[].class))).thenReturn(List.of(Map.of("status", "PARSING", "parseToken", "new")));
         service.saveParseResult(1L, "old", Map.of("sheets", List.of()));
         verify(jdbc, never()).update(anyString(), any(Object[].class));
+    }
+
+    @Test void reRecognitionDoesNotDeleteTheReviewedWorkspace() {
+        when(jdbc.queryForList(contains("for update of job"), any(Object[].class))).thenReturn(List.of(Map.of(
+            "status", "PARSING", "parseToken", "attempt", "buildingId", 3L
+        )));
+        when(jdbc.queryForObject(contains("exists(select 1 from cad_import_sheets"), eq(Boolean.class), eq(1L)))
+            .thenReturn(true);
+        var result = new java.util.LinkedHashMap<String, Object>(Map.of("sheets", List.of()));
+        service.saveParseResult(1L, "attempt", result);
+        verify(jdbc, never()).update(startsWith("delete from cad_"), any(Object[].class));
+        assertTrue(result.containsKey("reparseDiff"));
     }
 
     @Test void declaredWeakCurrentSheetWinsOverEarlierFallbackPrimary() {

@@ -10,6 +10,8 @@ from pathlib import Path
 
 import cv2
 import ezdxf
+from shapely import box
+from shapely.geometry import shape
 
 from .contracts import ConvertRequest, Result
 from .entities import Drawing
@@ -42,7 +44,7 @@ def limits():
     )
 
 
-def run(request: ConvertRequest, output: Path):
+def run(request: ConvertRequest, output: Path, diagnostics=None):
     start = time.monotonic()
     stages = {}
     current = None
@@ -73,6 +75,8 @@ def run(request: ConvertRequest, output: Path):
     indexes = {key: SpatialSheetIndex(rows) for key, rows in drawing.layouts.items()}
     sheets = discover(drawing, request.regions, indexes)
     layers = layer_inventory(drawing, request.layerProfiles)
+    if diagnostics is not None:
+        diagnostics.inventory(drawing, layers)
     metadata = {r["name"]: r for r in layers}
 
     def layer(e):
@@ -94,6 +98,10 @@ def run(request: ConvertRequest, output: Path):
     block_cache = {}
     overlay_count = Counter()
     for i, sheet in enumerate(sheets):
+        sheet_start = time.monotonic()
+        space_trace = {} if diagnostics is not None else None
+        identifier_trace = {} if diagnostics is not None else None
+        topology_trace = {} if diagnostics is not None else None
         pct = 39 + int(i / len(sheets) * 48)
         stage("ANALYZING_SHEET", pct, f"正在分析 {i+1}/{len(sheets)} 张图纸")
         sheet_rows = indexes[sheet.layout].query(sheet.bounds)
@@ -116,14 +124,30 @@ def run(request: ConvertRequest, output: Path):
             sheet_issues.append({"code": "FLOOR_UNDETERMINED", "message": "缺少可信楼层标注，请人工指定图框及楼层"})
         if sheet.floor_range:
             sheet_issues.append({"code": "STANDARD_FLOOR_TEMPLATE", "message": "标准层范围作为复核模板，不展开已安装资源"})
-        rooms, room_index = detect_rooms(recognition_rows, sheet.bounds, layer, sheet_issues) if (
+        rooms, room_index = detect_rooms(recognition_rows, sheet.bounds, layer, sheet_issues, space_trace) if (
             option.detectRooms and sheet.professional not in NON_PLANS
         ) else ([], RoomIndex([], size(sheet.bounds)))
         match_glyphs(glyphs, templates, option.enableImageMatching, sheet_issues)
         symbols, points, assets, groups = symbol_results(glyphs, children, recognition_rows, rules, sheet.bounds,
-                                                         room_index, sheet, option, layer)
+                                                         room_index, sheet, option, layer, identifier_trace)
+        selection = request.selection
+        selection_box = box(*selection.bounds) if selection and selection.bounds else None
+        route_bounds = None
+        route_rows, route_glyphs = recognition_rows, glyphs
+        if selection:
+            selected_layers = set(selection.layers)
+            if selection_box is not None:
+                left, bottom, right, top = sheet.bounds
+                x0, y0, x1, y1 = selection.bounds
+                route_bounds = (left + (right-left)*x0/100, top - (top-bottom)*y1/100,
+                                left + (right-left)*x1/100, top - (top-bottom)*y0/100)
+            route_rows = [e for e in recognition_rows if (not selected_layers or e.layer in selected_layers)
+                          and (not route_bounds or e.point is None or covers(route_bounds, e.point))]
+            route_glyphs = [g for g in glyphs if (not selected_layers or g.entity.layer in selected_layers)
+                            and (not route_bounds or covers(route_bounds, g.point))]
         routes, links, topology_report = topology(
-            recognition_rows, glyphs, sheet.bounds, layer, "DECLARED_UNIT" if unit_code else "UNCALIBRATED", sheet_issues,
+            route_rows, route_glyphs, sheet.bounds, layer, "DECLARED_UNIT" if unit_code else "UNCALIBRATED", sheet_issues,
+            clip_bounds=route_bounds, trace=topology_trace,
         ) if option.detectRoutes else ([], [], {})
         for items in (rooms, points, assets, routes, links, symbols):
             for item in items:
@@ -131,10 +155,7 @@ def run(request: ConvertRequest, output: Path):
                 if sheet.primary and "sourceX" in item:
                     item.update(floorX=item["sourceX"], floorY=item["sourceY"], coordinateSheetKey=sheet.key,
                                 transformVersion=1)
-            overlay_count.update(item["confidenceLevel"] for item in items)
-        if request.selection:
-            selection = request.selection
-
+        if selection:
             def include(row):
                 if selection.layers and row.get("layer") not in selection.layers and not any(
                     e.get("layer") in selection.layers for e in row.get("sourceEntities", ())
@@ -142,15 +163,17 @@ def run(request: ConvertRequest, output: Path):
                     return False
                 if not selection.bounds:
                     return True
+                geometry = row.get("geometry")
+                if isinstance(geometry, dict) and geometry.get("type") in {"Polygon", "LineString"}:
+                    return selection_box.intersects(shape(geometry))
                 if "xPercent" in row:
                     return covers(selection.bounds, (row["xPercent"], row["yPercent"]))
                 if "position" in row:
                     return covers(selection.bounds, row["position"])
-                geometry = row.get("geometry", {})
-                return any(covers(selection.bounds, p) for p in geometry.get("coordinates", ()) if len(p) == 2)
+                return False
 
-            rooms, points, symbols, assets, routes, links = ([row for row in items if include(row)]
-                                                              for items in (rooms, points, symbols, assets, routes, links))
+            rooms, points, symbols, assets = ([row for row in items if include(row)]
+                                              for items in (rooms, points, symbols, assets))
             for group in groups:
                 group["members"] = [member for member in group["members"] if include(member)]
                 group["count"] = len(group["members"])
@@ -160,6 +183,12 @@ def run(request: ConvertRequest, output: Path):
             "rooms": rooms, "points": points, "assets": assets,
             "symbols": symbols, "routes": routes, "topologyCandidates": links, "topology": topology_report,
         })
+        for items in (rooms, points, assets, routes, links, symbols):
+            overlay_count.update(item["confidenceLevel"] for item in items)
+        if diagnostics is not None:
+            diagnostics.sheet(i+1, sheet, sheet_rows, relevant, recognition_rows, glyphs, sections, legends, groups,
+                              result[-1], space_trace, identifier_trace, topology_trace, sheet_issues,
+                              round((time.monotonic() - sheet_start)*1000))
         if not request.selection:
             reference[sheet.key] = (anchors(recognition_rows, layer), sheet.bounds)
             stage("RENDERING_SHEET", pct + 2, f"正在渲染 {i+1}/{len(sheets)} 张图纸")

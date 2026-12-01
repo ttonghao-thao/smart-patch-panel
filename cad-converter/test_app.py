@@ -16,7 +16,7 @@ from cad_engine.contracts import ConvertRequest, Region
 from cad_engine.entities import Drawing
 from cad_engine.pipeline import run
 from cad_engine.sheets import as_sheet
-from cad_engine.symbols import identifiers, identifier_rules
+from cad_engine.symbols import Glyph, identifiers, identifier_rules, match_glyphs
 
 
 class RecognitionTest(unittest.TestCase):
@@ -126,6 +126,19 @@ class RecognitionTest(unittest.TestCase):
         self.assertEqual({"HIGH", "UNKNOWN"}, {p["confidenceLevel"] for p in sheet["points"]})
         self.assertTrue(all(p["templateVersion"] == 2 and p["evidence"]["room"] == "POINT_IN_POLYGON" for p in sheet["points"]))
 
+    def test_conflicting_attribute_block_text_and_leader_keep_current_numbering_evidence(self):
+        self.frame()
+        block = self.make_socket()
+        block.add_text("D2", dxfattribs={"insert": (0, 5), "height": 5})
+        self.msp.add_blockref(block.name, (250, 250)).add_auto_attribs({"POINT_ID": "D1"})
+        self.msp.add_leader([(250, 250), (435, 300)])
+        self.text("D3", (435, 300))
+        points = {p["localId"]: p for p in self.analyze()["sheets"][0]["points"]}
+        self.assertEqual({"D1", "D2", "D3"}, points.keys())
+        self.assertEqual(points["D1"]["symbolKey"], points["D2"]["symbolKey"])
+        self.assertEqual("INSERT_ATTRIB", points["D1"]["evidence"]["identifier"])
+        self.assertEqual("LABEL_ONLY", points["D3"]["evidence"]["identifier"])
+
     def test_building_rules_are_literal_except_for_the_numeric_placeholder(self):
         rules = identifier_rules([{"sourcePattern": "WL-#", "serviceType": "VOICE"}])
         self.assertEqual([("WL-81", "VOICE", "WL-#")], identifiers("WL-81", rules))
@@ -207,6 +220,58 @@ class RecognitionTest(unittest.TestCase):
         self.assertEqual(1, len(sheet["topologyCandidates"]))
         self.assertEqual(7, sheet["topologyCandidates"][0]["targetPort"])
 
+    def test_route_endpoint_on_main_line_forms_a_t_and_connects_explicit_ports(self):
+        self.frame()
+        self.msp.add_line((100, 250), (700, 250), dxfattribs={"layer": "CABLE-TRAY"})
+        self.msp.add_line((350, 250), (350, 600), dxfattribs={"layer": "CONDUIT"})
+        block = self.doc.blocks.new("ROUTE-ENDPOINT")
+        block.add_attdef("DEVICE_ID", (0, 0), height=5)
+        block.add_attdef("PORT_ID", (0, 5), height=5)
+        for position, device, port in [((100, 250), "SW01", "2"), ((350, 600), "PP01", "7")]:
+            self.msp.add_blockref(block.name, position).add_auto_attribs({"DEVICE_ID": device, "PORT_ID": port})
+        self.text("SW01:2 → PP01:7", (550, 500))
+        sheet = self.analyze()["sheets"][0]
+        self.assertEqual(1, sheet["topology"]["componentCount"])
+        self.assertIn({"coordinate": [35, 68.75], "degree": 3}, sheet["topology"]["nodes"])
+        self.assertEqual([[10, 68.75], [35, 68.75], [35, 25]],
+                         sheet["topologyCandidates"][0]["plannedPath"]["coordinates"])
+
+    def test_local_range_intersects_room_and_clips_through_routes_with_external_vertices(self):
+        self.frame()
+        self.rect(80, 110, 890, 650, "ROOM-BOUNDARY")
+        self.text("办公室101", (300, 440), "ROOM-LABEL")
+        self.msp.add_line((100, 400), (700, 400), dxfattribs={"layer": "CABLE-TRAY"})
+        self.msp.add_line((100, 500), (700, 500), dxfattribs={"layer": "CONDUIT"})
+        full = self.analyze()["sheets"][0]
+        local = self.analyze(selection={"sheetKey": full["key"], "bounds": [45, 40, 55, 60]})["sheets"][0]
+        self.assertEqual(full["rooms"][0]["geometry"], local["rooms"][0]["geometry"])
+        self.assertEqual(1, local["topology"]["edgeCount"])
+        self.assertEqual([[45, 50], [55, 50]], local["routes"][0]["geometry"]["coordinates"])
+        self.assertEqual([[450, 400], [550, 400]], local["routes"][0]["sourceGeometry"]["coordinates"])
+
+    def test_symbol_transform_constraints_apply_to_alias_vector_and_image_matching(self):
+        from cad_engine.entities import Entity
+
+        paths = (((0, 0), (22, 0)), ((0, 0), (0, 8)), ((5, 0), (5, 5)))
+        line = self.msp.add_line((0, 0), (22, 0))
+        template = {"templateId": 31, "category": "INFORMATION_POINT", "geometry": paths,
+                    "allowScale": False, "allowRotation": False, "allowMirror": False}
+        variants = {
+            "allowScale": (lambda x, y: (x * 1.5, y * 1.5), 0, (1.5, 1.5, 1)),
+            "allowRotation": (lambda x, y: (-y, x), 90, (1, 1, 1)),
+            "allowMirror": (lambda x, y: (-x, y), 0, (-1, 1, 1)),
+        }
+        for alias in (False, True):
+            for flag, (change, rotation, scale) in variants.items():
+                for allowed in (False, True):
+                    with self.subTest(alias=alias, flag=flag, allowed=allowed):
+                        glyph = Glyph(Entity(line, "INSERT" if alias else "EXPLODED_SYMBOL", "E", "E", "0", "Model",
+                                             (0, 0), block="CUSTOM" if alias else "", rotation=rotation, scale=scale),
+                                      tuple(tuple(change(*p) for p in path) for path in paths))
+                        candidate = {**template, flag: allowed, "blockAliases": ["CUSTOM"] if alias else []}
+                        match_glyphs([glyph], [candidate], True, [])
+                        self.assertEqual(candidate if allowed else None, glyph.template)
+
     def test_rotated_and_scaled_exploded_glyph_matches_confirmed_vector_template(self):
         self.frame()
         source = [
@@ -269,12 +334,26 @@ class RuntimeTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 app.checked_paths(self.payload())
 
+    def test_converter_rejects_non_ascii_digits_in_run_token(self):
+        from pydantic import ValidationError
+
+        with self.assertRaises(ValidationError):
+            self.payload(token=self.token.replace("2", "２", 1))
+
     def test_status_is_reused_on_repeat_request_and_cancel_is_terminal(self):
         self.out.mkdir(parents=True)
         (self.out/"cancel").touch()
         self.assertEqual(409, app.supervise(self.payload(), self.root, self.source, self.out)["status"])
         (self.out/"cancel").unlink()
         self.assertEqual(409, app.supervise(self.payload(), self.root, self.source, self.out)["status"])
+
+    def test_attempts_exhausted_after_repeated_supervisor_interruption(self):
+        self.out.mkdir(parents=True)
+        (self.out / "attempts.json").write_text('{"started":3}')
+        with patch("app.subprocess.Popen", side_effect=AssertionError("expired run started another process")):
+            outcome = app.supervise(self.payload(), self.root, self.source, self.out)
+        self.assertEqual(422, outcome["status"])
+        self.assertEqual(outcome, json.loads((self.out / "outcome.json").read_text()))
 
     def test_global_lease_refuses_a_second_process_and_cancel_kills_first(self):
         worker = self.root / "cad_engine"

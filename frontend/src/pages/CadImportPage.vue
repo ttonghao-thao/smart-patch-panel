@@ -132,7 +132,7 @@ function editRegions() {
 async function replaceRegions() {
   if (!detail.value || dirty.value) return;
   try {
-    await ElMessageBox.confirm('将按完整区域清单重新解析，并清除本任务当前候选及复核。请确认保留了所有需要的图纸区域。', '重新划分图纸', { type: 'warning' });
+    await ElMessageBox.confirm('将按完整区域清单重新识别。现有候选和复核保留，识别报告会显示本次图纸与候选差异。', '重新划分图纸', { type: 'warning' });
     const { data } = await http.post<CadJob>(`/cad/imports/${detail.value.id}/regions`, { reviewVersion: detail.value.reviewVersion, regions: regions.value });
     detail.value = data; savedPayload.value = JSON.stringify(buildReviewPayload()); regionDialog.value = false; schedulePolling(data);
   } catch (e) { if (e !== 'cancel' && e !== 'close') ElMessage.error(readApiErrorMessage(e, '图纸划分失败')); }

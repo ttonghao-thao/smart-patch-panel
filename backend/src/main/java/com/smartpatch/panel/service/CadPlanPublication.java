@@ -101,6 +101,7 @@ class CadPlanPublication {
             """, (rs, index) -> Map.<String, Object>of("sheet", rs.getLong(1), "geometry", data.object(rs.getString(2)),
                                                         "spaceType", rs.getString(3)), candidate);
         for (var row : rows) {
+            data.validateRoomPolygon(row.get("geometry"));
             feature(jobId, floor, id(row.get("sheet")), "ROOM", candidate, target,
                 Map.of("geometry", row.get("geometry"), "spaceType", row.get("spaceType")));
         }

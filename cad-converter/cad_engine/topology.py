@@ -16,10 +16,11 @@ PORT_PAIR = re.compile(r"^([A-Z0-9_.-]{1,32})[:：](\d{1,5})\s*(?:→|->|↔)\s*
 MAX_EDGES = 24_000
 
 
-def topology(entities, glyphs, bounds, layer, unit_state, issues):
+def topology(entities, glyphs, bounds, layer, unit_state, issues, clip_bounds=None, trace=None):
     diagonal = size(bounds)
     segments = []
-    clip = box(*bounds)
+    clip = box(*(clip_bounds or bounds))
+    route_endpoints = set()
     busy_nodes = []
     crowded = []
     routes = []
@@ -30,6 +31,7 @@ def topology(entities, glyphs, bounds, layer, unit_state, issues):
         for path_index, path in enumerate(e.paths):
             if len(path) < 2:
                 continue
+            route_endpoints.update((path[0], path[-1]))
             clipped = LineString(path).intersection(clip)
             parts = (clipped,) if clipped.geom_type == "LineString" else [
                 line for line in getattr(clipped, "geoms", ()) if line.geom_type == "LineString"
@@ -58,6 +60,17 @@ def topology(entities, glyphs, bounds, layer, unit_state, issues):
         tree = STRtree(geom)
         markers = [g for g in glyphs if g.template and g.template.get("category") in {"JUNCTION", "RISER"}]
         splits = {}
+        # A drawn endpoint on the interior of another route is evidence of a T joint.
+        # An interior/interior crossing still requires a separate junction marker.
+        epsilon = diagonal * 1e-10
+        for (a, b, _), (x, y) in zip(segments, snapped):
+            for original, endpoint in ((a, x), (b, y)):
+                if original not in route_endpoints:
+                    continue
+                point = Point(endpoint)
+                for i in tree.query(point, predicate="dwithin", distance=epsilon):
+                    if endpoint not in snapped[i]:
+                        splits.setdefault(i, []).append(endpoint)
         for glyph in markers:
             point = Point(glyph.point)
             members = tree.query(point, predicate="dwithin", distance=tolerance)
@@ -78,7 +91,8 @@ def topology(entities, glyphs, bounds, layer, unit_state, issues):
                 p = geom[i].intersection(geom[j])
                 if not p.is_empty and not any(math.dist((p.x, p.y), marker) <= tolerance for marker in explicit):
                     crowded.append(percent((p.x, p.y), bounds))
-            points = [a, *sorted(splits.get(i, ()), key=lambda point: math.dist(a, point)), b]
+            interior = set(splits.get(i, ())) - {a, b}
+            points = [a, *sorted(interior, key=lambda point: geom[i].project(Point(point))), b]
             for x, y in pairwise(points):
                 key = tuple(sorted((x, y)))
                 if x == y or key in seen_pairs:
@@ -119,6 +133,9 @@ def topology(entities, glyphs, bounds, layer, unit_state, issues):
             item["plannedPath"] = {"type": "LineString", "coordinates": [percent(p, bounds) for p in path]}
             item["evidence"]["path"] = "LABELED_ROUTE_ENDPOINTS"
         candidates.append(item)
+    if trace is not None:
+        trace.update(edges=[{"from": a, "to": b, **values} for a, b, values in graph.edges(data=True)],
+                     crossings=crowded)
     return routes, candidates, {
         "nodes": nodes, "junctions": busy_nodes, "componentCount": nx.number_connected_components(graph),
         "edgeCount": graph.number_of_edges(), "crossingCount": len(crowded), "lengthState": unit_state,

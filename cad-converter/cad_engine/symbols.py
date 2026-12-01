@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import math
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from itertools import islice, pairwise
 
@@ -122,7 +122,7 @@ def sample(paths):
     return array - array.mean(axis=0)
 
 
-def normal_paths(paths):
+def normal_paths(paths, *, keep_size=False):
     cloud = sample(paths)
     if cloud is None:
         return []
@@ -131,7 +131,7 @@ def normal_paths(paths):
     if not span > 0:
         return []
     center = (data.max(axis=0) + data.min(axis=0)) / 2
-    return [np.round((np.asarray(line) - center) / span, 5).tolist()
+    return [np.round((np.asarray(line) - center) / (1 if keep_size else span), 5).tolist()
             for line in paths[:32] if 2 <= len(line) <= 256]
 
 
@@ -167,12 +167,12 @@ def shape_distance(source, reference, template):
     second, expected = normalized(reference)
     if not template.get("allowScale", True) and not .90 < magnitude / max(expected, 1e-9) < 1.10:
         return float("inf")
-    delta = rotators(second) - rotators(first)
-    angles = (0., delta, delta + math.pi, delta + math.pi / 2, delta - math.pi / 2) if template.get("allowRotation", True) else (0.,)
     tree = cKDTree(second)
     best = float("inf")
     for flipped in (False, True) if template.get("allowMirror", False) else (False,):
         candidate = first * [-1, 1] if flipped else first
+        delta = rotators(second) - rotators(candidate)
+        angles = (0., delta, delta + math.pi, delta + math.pi / 2, delta - math.pi / 2) if template.get("allowRotation", True) else (0.,)
         for angle in angles:
             fit = rotate(candidate, angle)
             forward = tree.query(fit)[0].mean()
@@ -198,17 +198,37 @@ def builtin_templates():
     ]
 
 
-def block_template(glyph, templates):
+def allows_native_transform(glyph, template, has_geometry):
+    if not glyph.entity.block:
+        return True
+    sx, sy, _ = glyph.entity.scale
+    if sx * sy < 0 and not template.get("allowMirror", False):
+        return False
+    if not has_geometry and not template.get("allowScale", True) and not all(.90 < abs(s) < 1.10 for s in (sx, sy)):
+        return False
+    angle = glyph.entity.rotation + (180 if sx < 0 and sy < 0 else 0)
+    return template.get("allowRotation", True) or abs(math.remainder(angle, 360)) < 1e-6
+
+
+def block_template(glyph, templates, cloud):
     name = glyph.entity.block
     if not name:
         return None
-    for template in templates:
-        if name.casefold() in {a.casefold() for a in template.get("blockAliases", [])}:
+    aliases = [ts for ts in templates if name.casefold() in {a.casefold() for a in ts.get("blockAliases", [])}]
+    for template in aliases:
+        reference = sample(template.get("geometry", []))
+        if not allows_native_transform(glyph, template, reference is not None):
+            continue
+        if reference is None or (cloud is not None and shape_distance(cloud, reference, template) < .09):
             return template
+    if aliases:
+        return None
     detected = classification(name)
     if detected:
         kind, service, ports = detected
-        return {"category": kind, "serviceType": service, "portCount": ports, "blockAliases": [name]}
+        template = {"category": kind, "serviceType": service, "portCount": ports, "blockAliases": [name]}
+        if allows_native_transform(glyph, template, False):
+            return template
 
 
 def gather(entities, layer, diagonal, block_cache):
@@ -326,7 +346,7 @@ def exclusions(entities, glyphs, bounds, layer, enabled):
                 legends.append({
                     "key": glyph.key, "label": label.text[:255], "category": kind, "serviceType": service,
                     "portCount": ports, "blockAliases": [glyph.entity.block] if glyph.entity.block else [],
-                    "layerAliases": [], "geometry": normal_paths(glyph.paths), "confirmationRequired": True,
+                    "layerAliases": [], "geometry": normal_paths(glyph.paths, keep_size=True), "confirmationRequired": True,
                     "sourceHandles": [glyph.entity.handle, label.handle], **position(glyph.point, bounds),
                 })
     return sections, legends
@@ -340,32 +360,35 @@ def match_glyphs(glyphs, templates, image_enabled, issues):
     prepared = {}
     matching_cache = {}
     for glyph in glyphs:
-        template = block_template(glyph, templates)
+        cloud = sample(glyph.paths)
+        template = block_template(glyph, templates, cloud)
         if template:
             glyph.template, glyph.method = template, "BLOCK_TEMPLATE" if template.get("templateId") else "NAMED_BLOCK"
             continue
-        cloud = sample(glyph.paths)
         if cloud is None:
             continue
-        paths = normal_paths(glyph.paths)
-        fingerprint = str(paths) if glyph.entity.block else None
-        cache_key = (fingerprint, glyph.entity.layer)
-        if fingerprint and cache_key in matching_cache:
-            glyph.template, glyph.method = matching_cache[cache_key]
-            continue
+        cache_key = None
+        if glyph.entity.block:
+            cache_key = (str(normal_paths(glyph.paths, keep_size=True)), glyph.entity.layer, glyph.entity.scale[:2])
+            if cache_key in matching_cache:
+                glyph.template, glyph.method = matching_cache[cache_key]
+                continue
         ranked = []
         for candidate, reference in choices:
+            if not allows_native_transform(glyph, candidate, True):
+                continue
             if candidate.get("layerAliases") and glyph.entity.layer.casefold() not in {a.casefold() for a in candidate["layerAliases"]}:
                 continue
             if vector_budget <= 0:
                 break
             vector_budget -= 1
             distance = shape_distance(cloud, reference, candidate)
-            ranked.append((distance, candidate))
+            if math.isfinite(distance):  # A rejected physical size must never reach normalized image matching.
+                ranked.append((distance, candidate))
         ranked.sort(key=lambda value: value[0])
         if ranked and ranked[0][0] < .09 and (len(ranked) == 1 or ranked[1][0] - ranked[0][0] > .021):
             glyph.template, glyph.method = ranked[0][1], "VECTOR_TEMPLATE"
-        elif image_enabled and paths:
+        elif image_enabled and (paths := normal_paths(glyph.paths)):
             best = []
             for _, candidate in ranked[:8]:
                 for flip in (False, True) if candidate.get("allowMirror", False) else (False,):
@@ -392,13 +415,13 @@ def match_glyphs(glyphs, templates, image_enabled, issues):
             rank = sorted(by_match.values(), key=lambda item: item[0], reverse=True)
             if rank and rank[0][0] > .79 and (len(rank) == 1 or rank[0][0] - rank[1][0] > .05):
                 glyph.template, glyph.method = rank[0][1], "IMAGE_TEMPLATE"
-        if fingerprint:
+        if cache_key is not None:
             matching_cache[cache_key] = glyph.template, glyph.method
     if image_budget <= 0 or vector_budget <= 0:
         issues.append({"code": "SYMBOL_MATCH_BUDGET", "message": "符号匹配已达到计算预算，剩余候选保留待复核"})
 
 
-def associate_labels(glyphs, children, entities, rules, bounds):
+def associate_labels(glyphs, children, entities, rules, bounds, trace=None):
     labels = [(e, identifiers(e.text, rules)) for e in entities if e.kind in TEXT and e.point and e.text]
     labels = [(e, values) for e, values in labels if values]
     consumed = set()
@@ -413,6 +436,18 @@ def associate_labels(glyphs, children, entities, rules, bounds):
             consumed.update(e.entity_id for e, _ in own)
     external = [(e, v) for e, v in labels if e.entity_id not in consumed and e.kind != "ATTRIB"]
     pending = [g for g in glyphs if not g.linked_labels and g.template and g.template.get("category") == "INFORMATION_POINT"]
+    rejected = Counter()
+
+    def reject(reason, glyph=None, label=None):
+        if trace is not None:
+            rejected[reason] += 1
+            if len(trace["rejectedExamples"]) < 1000:
+                trace["rejectedExamples"].append({"reason": reason, "glyphKey": glyph.key if glyph else None,
+                                                  "labelHandle": label.handle if label else None})
+
+    if trace is not None:
+        trace.update(labelCount=len(labels), externalCount=len(external), pendingGlyphCount=len(pending),
+                     rejected=rejected, rejectedExamples=[])
     if not pending or not external:
         return labels, consumed
     num_labels = len(external)
@@ -439,6 +474,7 @@ def associate_labels(glyphs, children, entities, rules, bounds):
             e, values = external[j]
             compatible = glyph.compatible_ids or {glyph.template["serviceType"]}
             if any(t not in compatible for _, t, _ in values):
+                reject("incompatible_service", glyph, e)
                 continue
             if (i, j) in leaders or math.dist(e.point, glyph.point) < radius:
                 graph.add_edge(("g", i), ("l", j))
@@ -446,6 +482,7 @@ def associate_labels(glyphs, children, entities, rules, bounds):
         gs = sorted(i for k, i in cluster if k == "g")
         ls = sorted(i for k, i in cluster if k == "l")
         if max(len(gs), len(ls)) > 120:
+            reject("cluster_limit")
             continue
         cost = np.ones((len(gs), len(ls) + len(gs)), dtype=float)
         for a, i in enumerate(gs):
@@ -454,6 +491,7 @@ def associate_labels(glyphs, children, entities, rules, bounds):
                     cost[a, b] = .001 if (i, j) in leaders else min(.95, math.dist(pending[i].point, external[j][0].point)/radius)
         for a, b in zip(*linear_sum_assignment(cost)):
             if b >= len(ls) or cost[a, b] >= .92:
+                reject("unassigned_or_distance", pending[gs[a]], external[ls[b]][0] if b < len(ls) else None)
                 continue
             i, j = gs[a], ls[b]
             is_leader = (i, j) in leaders
@@ -461,6 +499,7 @@ def associate_labels(glyphs, children, entities, rules, bounds):
                 alternatives = np.delete(cost[a, :len(ls)], b)
                 competitors = np.delete(cost[:, b], a)
                 if min(alternatives.min(initial=1.), competitors.min(initial=1.)) < cost[a, b] + .10:
+                    reject("ambiguous_alternative", pending[i], external[j][0])
                     continue
             glyph = pending[i]
             glyph.label_entity, glyph.linked_labels = external[j]
@@ -472,7 +511,7 @@ def associate_labels(glyphs, children, entities, rules, bounds):
     return labels, consumed
 
 
-def symbol_results(glyphs, children, entities, rules, bounds, room_index, sheet, options, layer):
+def symbol_results(glyphs, children, entities, rules, bounds, room_index, sheet, options, layer, trace=None):
     # Independent geometry on a dedicated socket layer may anchor a nearby ID.
     # These tentative symbols become point candidates only with a matching label.
     existing = {g.entity.entity_id for g in glyphs if g.template}
@@ -488,7 +527,7 @@ def symbol_results(glyphs, children, entities, rules, bounds, room_index, sheet,
             glyph.template = {"category": "INFORMATION_POINT", "serviceType": service, "portCount": 1}
             glyph.compatible_ids = frozenset({"DATA", "AP", "PRINTER"} if service == "DATA" else {"VOICE"})
             glyph.method = "LAYER_GLYPH"
-    labels, consumed = associate_labels(glyphs, children, entities, rules, bounds)
+    labels, consumed = associate_labels(glyphs, children, entities, rules, bounds, trace)
     instances, points, assets = [], [], []
     groups = {}
     for glyph in glyphs:
@@ -512,7 +551,7 @@ def symbol_results(glyphs, children, entities, rules, bounds, room_index, sheet,
             signature = f"{len(geometry)}:{','.join(str(int(v)) for v in hist)}:{row.block.casefold()}"
             key = "U-" + hashlib.sha256(signature.encode()).hexdigest()[:16]
             group = groups.setdefault(key, {
-                "key": key, "count": 0, "members": [], "geometry": geometry,
+                "key": key, "count": 0, "members": [], "geometry": normal_paths(glyph.paths, keep_size=True),
                 "blockAliases": [row.block] if row.block else [], "layerAliases": [row.layer],
             })
             group["count"] += 1

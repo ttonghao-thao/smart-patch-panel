@@ -48,10 +48,7 @@ public class CadImportController {
         @RequestPart("file") MultipartFile file,
         Principal principal
     ) throws IOException {
-        Map<String, Object> job = service.create(buildingId, file, operator(principal));
-        Long id = ((Number) job.get("id")).longValue();
-        queue.enqueue(id, null, null, operator(principal));
-        return service.jobMetadata(id);
+        return queue.upload(buildingId, file, operator(principal));
     }
 
     @PostMapping("/{id}/parse")

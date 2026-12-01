@@ -30,36 +30,32 @@ class CadImportControllerTest {
     }
 
     @Test
-    void fullQueueKeepsStoredUploadRetryable() throws Exception {
+    void fullQueueRejectsUploadBeforeStoringAnUntrackedJob() throws Exception {
         CadImportService service = mock(CadImportService.class);
         CadParseQueue queue = mock(CadParseQueue.class);
         var file = new MockMultipartFile("file", "building.dxf", "application/dxf", "0\nSECTION\n".getBytes());
-        when(service.create(3L, file, "admin")).thenReturn(Map.of("id", 9L, "status", "UPLOADED"));
         org.mockito.Mockito.doThrow(new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE))
-            .when(queue).enqueue(9L, null, null, "admin");
+            .when(queue).upload(3L, file, "admin");
         var controller = new CadImportController(service, queue, mock(CadRecognitionData.class));
         var error = org.junit.jupiter.api.Assertions.assertThrows(org.springframework.web.server.ResponseStatusException.class,
             () -> controller.upload(3L, file, () -> "admin"));
         assertEquals(503, error.getStatusCode().value());
-        verify(service).create(3L, file, "admin");
-        org.mockito.Mockito.verifyNoMoreInteractions(service);
+        org.mockito.Mockito.verifyNoInteractions(service);
     }
 
     @Test
-    void uploadCreatesBuildingScopedJobBeforeEnqueue() throws Exception {
+    void uploadReturnsBuildingScopedJobFromAtomicQueueAdmission() throws Exception {
         CadImportService service = mock(CadImportService.class);
         CadParseQueue queue = mock(CadParseQueue.class);
         var controller = new CadImportController(service, queue, mock(CadRecognitionData.class));
         var file = new MockMultipartFile("file", "building.dxf", "application/dxf", "0\nSECTION\n".getBytes());
-        when(service.create(3L, file, "admin")).thenReturn(Map.of("id", 9L, "status", "UPLOADED"));
-        when(service.jobMetadata(9L)).thenReturn(Map.of("id", 9L, "buildingId", 3L, "status", "QUEUED"));
+        when(queue.upload(3L, file, "admin")).thenReturn(Map.of("id", 9L, "buildingId", 3L, "status", "QUEUED"));
 
         Map<String, Object> result = controller.upload(3L, file, () -> "admin");
 
         assertEquals("QUEUED", result.get("status"));
-        var order = org.mockito.Mockito.inOrder(service, queue);
-        order.verify(service).create(3L, file, "admin");
-        order.verify(queue).enqueue(9L, null, null, "admin");
+        assertEquals(3L, result.get("buildingId"));
+        verify(queue).upload(3L, file, "admin");
     }
 
     @Test

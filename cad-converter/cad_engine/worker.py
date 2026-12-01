@@ -3,7 +3,10 @@ from __future__ import annotations
 import json
 import os
 import resource
+import signal
 import sys
+import threading
+import time
 import traceback
 from pathlib import Path
 
@@ -11,7 +14,16 @@ from .contracts import ConvertRequest
 from .pipeline import MAX_RESULT, dump, run
 
 
+def watch_supervisor(parent):
+    # The converter starts this worker in a private process group. LibreDWG shares it and holds the same lease.
+    while os.getppid() == parent:
+        time.sleep(.2)
+    os.killpg(os.getpgrp(), signal.SIGKILL)
+
+
 def main(path: Path):
+    if (parent := os.environ.get("CAD_RUN_SUPERVISOR_PID")) and os.getpid() == os.getpgrp():
+        threading.Thread(target=watch_supervisor, args=(int(parent),), daemon=True).start()
     request = ConvertRequest.model_validate_json(path.read_bytes())
     output = Path(request.outputDir)
     limit = int(os.environ.get("CAD_MAX_WORK_DIR_MB", "2048")) * 1024**2

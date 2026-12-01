@@ -4,6 +4,8 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.smartpatch.panel.config.StorageProperties;
+import java.awt.geom.Line2D;
+import java.awt.geom.Path2D;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -293,6 +295,7 @@ public class CadRecognitionData {
         if (!(value instanceof List<?> paths) || paths.size() > 32 || polygon && paths.isEmpty()) {
             throw bad("图形路径数量不合法");
         }
+        List<List<Line2D.Double>> rings = new ArrayList<>();
         for (Object item : paths) {
             if (!(item instanceof List<?> path) || path.size() > 256 || path.size() < (polygon ? 4 : 2)) {
                 throw bad("图形顶点数量不合法");
@@ -305,12 +308,22 @@ public class CadRecognitionData {
                 }
             }
             if (polygon) {
-                validateRing(path);
+                rings.add(validateRing(path));
             }
+        }
+        if (!rings.isEmpty()) {
+            validateHoles(rings);
         }
     }
 
-    private void validateRing(List<?> path) {
+    void validateRoomPolygon(Object value) {
+        if (!(value instanceof Map<?, ?> geometry) || !"Polygon".equals(geometry.get("type"))) {
+            throw bad("房间边界必须是多边形");
+        }
+        validatePaths(geometry.get("coordinates"), true);
+    }
+
+    private List<Line2D.Double> validateRing(List<?> path) {
         double area = 0;
         double[][] points = path.stream().map(value -> {
             List<?> xy = (List<?>) value;
@@ -320,11 +333,22 @@ public class CadRecognitionData {
         if (!java.util.Arrays.equals(points[0], points[edges])) {
             throw bad("房间多边形必须闭合");
         }
+        List<Line2D.Double> segments = new ArrayList<>(edges);
         for (int i = 0; i < edges; i++) {
             double[] a = points[i], b = points[i + 1];
+            double[] next = points[(i + 2) % edges];
+            if (a[0] == b[0] && a[1] == b[1]) {
+                throw bad("房间多边形包含零长度边");
+            }
+            double dx = b[0] - a[0], dy = b[1] - a[1];
+            double nx = next[0] - b[0], ny = next[1] - b[1];
+            if (dx * ny == dy * nx && dx * nx + dy * ny < 0) {
+                throw bad("房间多边形存在重叠边");
+            }
+            segments.add(new Line2D.Double(a[0], a[1], b[0], b[1]));
             area += a[0] * b[1] - b[0] * a[1];
             for (int j = i + 2; j < edges; j++) {
-                if ((i != 0 || j != edges - 1) && java.awt.geom.Line2D.linesIntersect(
+                if ((i != 0 || j != edges - 1) && Line2D.linesIntersect(
                     a[0], a[1], b[0], b[1], points[j][0], points[j][1], points[j+1][0], points[j+1][1])) {
                     throw bad("房间多边形存在自相交");
                 }
@@ -332,6 +356,34 @@ public class CadRecognitionData {
         }
         if (Math.abs(area) < 0.0001) {
             throw bad("房间多边形面积过小");
+        }
+        return segments;
+    }
+
+    private void validateHoles(List<List<Line2D.Double>> rings) {
+        List<Path2D.Double> paths = rings.stream().map(ring -> {
+            Path2D.Double path = new Path2D.Double();
+            path.moveTo(ring.get(0).x1, ring.get(0).y1);
+            ring.forEach(edge -> path.lineTo(edge.x2, edge.y2));
+            path.closePath();
+            return path;
+        }).toList();
+        for (int i = 1; i < rings.size(); i++) {
+            List<Line2D.Double> hole = rings.get(i);
+            Line2D.Double first = hole.get(0);
+            if (!paths.get(0).contains(first.x1, first.y1)) {
+                throw bad("房间孔洞必须严格位于外环内部");
+            }
+            for (int j = 0; j < i; j++) {
+                List<Line2D.Double> other = rings.get(j);
+                if (hole.stream().anyMatch(edge -> other.stream().anyMatch(edge::intersectsLine))) {
+                    throw bad("房间外环或孔洞之间不得相交或接触");
+                }
+                if (j > 0 && (paths.get(j).contains(first.x1, first.y1)
+                    || paths.get(i).contains(other.get(0).x1, other.get(0).y1))) {
+                    throw bad("房间孔洞不得彼此包含");
+                }
+            }
         }
     }
 
@@ -362,7 +414,7 @@ public class CadRecognitionData {
     void saveRunReport(long runId, Map<String, Object> result) {
         Map<String, Object> report = new LinkedHashMap<>();
         for (String key : List.of("schemaVersion", "engineVersion", "sourceFormat", "qualityReport", "performance",
-                                 "legends", "geometryFiles", "summary", "selection", "candidateDiff")) {
+                                 "legends", "geometryFiles", "summary", "selection", "candidateDiff", "reparseDiff")) {
             if (result.containsKey(key)) {
                 report.put(key, result.get(key));
             }
