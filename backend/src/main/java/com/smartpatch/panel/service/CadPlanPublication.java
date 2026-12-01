@@ -96,19 +96,27 @@ class CadPlanPublication {
 
     void roomGeometry(long jobId, long candidate, long floor, long target) {
         var rows = jdbc.query("""
-            select g.coordinate_sheet_id, g.geometry::text, g.space_type from cad_room_geometries g
+            select g.coordinate_sheet_id, g.geometry::text, g.space_type, g.source_geometry::text, g.transform_version from cad_room_geometries g
                 where g.room_candidate_id = ? and g.geometry is not null
-            """, (rs, index) -> Map.<String, Object>of("sheet", rs.getLong(1), "geometry", data.object(rs.getString(2)),
-                                                        "spaceType", rs.getString(3)), candidate);
+            """, (rs, index) -> {
+                Map<String, Object> entry = new LinkedHashMap<>();
+                entry.put("sheet", rs.getLong(1));
+                entry.put("geometry", data.object(rs.getString(2)));
+                entry.put("spaceType", rs.getString(3));
+                if (rs.getString(4) != null) entry.put("sourceGeometry", data.object(rs.getString(4)));
+                entry.put("transformVersion", rs.getInt(5));
+                return entry;
+            }, candidate);
         for (var row : rows) {
             data.validateRoomPolygon(row.get("geometry"));
-            feature(jobId, floor, id(row.get("sheet")), "ROOM", candidate, target,
-                Map.of("geometry", row.get("geometry"), "spaceType", row.get("spaceType")));
+            long sheet = id(row.remove("sheet"));
+            feature(jobId, floor, sheet, "ROOM", candidate, target, row);
         }
     }
 
     Map<String, Integer> publish(long jobId, Map<Long, Long> floors, Map<Long, Long> rooms, Map<String, Object> credentials) {
         Map<String, Integer> totals = new LinkedHashMap<>();
+        Map<Long, PlanCoordinates> geometryFrames = new LinkedHashMap<>();
         for (String kind : List.of("CABINET", "DEVICE", "ROUTE", "TOPOLOGY")) {
             String table = CANDIDATE_TABLES.get(kind);
             var rows = jdbc.query("""
@@ -143,7 +151,9 @@ class CadPlanPublication {
                     estimate(payload, row.calibration());
                 }
                 payload.put("review", row.decision());
-                feature(jobId, floor, row.sheet(), kind, row.id(), target, payload);
+                long displaySheet = geometryFrames.computeIfAbsent(fc, candidate -> planCoordinates(jobId, candidate))
+                    .project(row.sheet(), payload);
+                feature(jobId, floor, displaySheet, kind, row.id(), target, payload);
                 if (target != null) {
                     String targetType = kind.equals("CABINET") ? "RACK" : kind.equals("TOPOLOGY") ? "PLANNED_LINK" : kind;
                     jdbc.update("""
@@ -155,6 +165,59 @@ class CadPlanPublication {
             }
         }
         return totals;
+    }
+
+    private PlanCoordinates planCoordinates(long jobId, long floor) {
+        var frames = jdbc.queryForList("""
+            select s.id, s.sheet_key, s.bounds_json::text as bounds, s.registration_json::text as registration, f.primary_sheet_id
+                from cad_import_sheets s join cad_floor_candidates f on f.job_id = s.job_id and f.detected_label = s.floor_label
+                where f.job_id = ? and f.id = ? order by (s.registration_json->>'transformVersion')::bigint desc nulls last, s.id
+            """, jobId, floor);
+        Long main = frames.isEmpty() ? null : id(frames.get(0).get("primary_sheet_id"));
+        Map<String, Object> bounds = frames.stream().filter(frame -> id(frame.get("id")).equals(main)).findFirst()
+            .map(frame -> data.object(text(frame.get("bounds")))).orElse(Map.of());
+        return new PlanCoordinates(main, bounds, data.projection(frames));
+    }
+
+    private record PlanCoordinates(Long main, Map<String, Object> bounds, CadCoordinateProjection projection) {
+        @SuppressWarnings("unchecked")
+        long project(long source, Map<String, Object> payload) {
+            payload.put("sourceSheetId", source);
+            var transform = main == null ? null : projection.between(source, main);
+            if (transform == null) {
+                payload.put("coordinateStatus", "SOURCE_ONLY");
+                return source;
+            }
+            Map<String, Object> display = new LinkedHashMap<>();
+            try {
+                for (String key : List.of("geometry", "plannedPath")) {
+                    if (payload.get(key) instanceof Map<?, ?> geometry) {
+                        display.put(key, CadCoordinateProjection.geometry((Map<String, Object>) geometry, transform));
+                    }
+                }
+                if (payload.get("xPercent") instanceof Number x && payload.get("yPercent") instanceof Number y) {
+                    double[] point = transform.apply(new double[]{x.doubleValue(), y.doubleValue()});
+                    display.put("xPercent", point[0]);
+                    display.put("yPercent", point[1]);
+                    if (bounds.get("minX") instanceof Number minX && bounds.get("maxX") instanceof Number maxX
+                        && bounds.get("minY") instanceof Number minY && bounds.get("maxY") instanceof Number maxY) {
+                        display.put("floorX", minX.doubleValue() + point[0] / 100 * (maxX.doubleValue() - minX.doubleValue()));
+                        display.put("floorY", maxY.doubleValue() - point[1] / 100 * (maxY.doubleValue() - minY.doubleValue()));
+                    }
+                }
+                if (payload.get("position") instanceof List<?> point && point.size() == 2
+                    && point.get(0) instanceof Number x && point.get(1) instanceof Number y) {
+                    double[] position = transform.apply(new double[]{x.doubleValue(), y.doubleValue()});
+                    display.put("position", List.of(position[0], position[1]));
+                }
+            } catch (IllegalArgumentException outside) {
+                payload.put("coordinateStatus", "SOURCE_ONLY");
+                return source;
+            }
+            payload.putAll(display);
+            payload.put("coordinateStatus", "PRIMARY");
+            return main;
+        }
     }
 
     private Long cabinet(long jobId, long floor, PublicationRow row, Map<Long, Long> rooms, String action) {

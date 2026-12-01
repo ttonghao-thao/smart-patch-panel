@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import type { CadRun } from '../types/cadRecognition';
+import type { CadDiffChoice, CadPosition, CadRun } from '../types/cadRecognition';
 
 const props = defineProps<{ runs: CadRun[]; issues: { code: string; message: string; sheetKey?: string }[]; editable: boolean }>();
 const emit = defineEmits<{
   apply: [parseToken: string, roomKeys: string[], pointKeys: string[], other: boolean];
+  adopt: [parseToken: string, choices: CadDiffChoice[]];
+  learn: [geometry: CadPosition[][]];
   locate: [sheetKey: string];
 }>();
 const token = ref('');
@@ -13,6 +15,21 @@ const report = computed(() => active.value?.report);
 const roomKeys = ref<string[]>([]);
 const pointKeys = ref<string[]>([]);
 const other = ref(false);
+const choices = ref<CadDiffChoice[]>([]);
+const family = { rooms: 'ROOM', points: 'POINT' } as const;
+const actions = { ADDED: 'ADD', MODIFIED: 'UPDATE', REMOVED: 'REMOVE', CONFLICT: 'KEEP' } as const;
+const actionLabels = { ADD: '纳入', UPDATE: '更新', REMOVE: '标记跳过', KEEP: '保留复核' };
+const adoptable = computed(() => props.editable && props.runs.find(run => run.status === 'SUCCEEDED')?.parseToken === token.value);
+function sameChoice(a: CadDiffChoice, b: CadDiffChoice) { return a.sheetKey === b.sheetKey && a.kind === b.kind && a.key === b.key; }
+function made(choice: CadDiffChoice) { return report.value?.adoptions?.some(item => sameChoice(item, choice)) ?? false; }
+function chosen(choice: CadDiffChoice) { return choices.value.some(item => sameChoice(item, choice)); }
+function toggle(choice: CadDiffChoice) {
+  choices.value = chosen(choice) ? choices.value.filter(item => !sameChoice(item, choice)) : [...choices.value, choice];
+}
+function candidateChoice(sheetKey: string, kind: keyof typeof family, row: { key: string; state: keyof typeof actions }): CadDiffChoice {
+  return { sheetKey, key: row.key, kind: family[kind], decision: actions[row.state] };
+}
+function sheetChoice(key: string): CadDiffChoice { return { sheetKey: key, key, kind: 'SHEET', decision: 'ADD' }; }
 const totals: Record<string, string> = {
   rooms: '房间', points: '逻辑信息点', assets: '资产候选', symbols: '物理符号', routes: '规划管线', topologyCandidates: '连接候选'
 };
@@ -22,7 +39,8 @@ const states: Record<string, string> = {
 watch(() => props.runs, runs => {
   if (!runs.some(run => run.parseToken === token.value)) token.value = runs[0]?.parseToken ?? '';
 }, { immediate: true });
-watch(token, () => { roomKeys.value = []; pointKeys.value = []; other.value = false; });
+watch(token, () => { roomKeys.value = []; pointKeys.value = []; other.value = false; choices.value = []; });
+watch(() => report.value?.adoptions, () => { choices.value = choices.value.filter(choice => !made(choice)); });
 </script>
 
 <template>
@@ -49,12 +67,16 @@ watch(token, () => { roomKeys.value = []; pointKeys.value = []; other.value = fa
           <div v-for="(ms, stage) in report.qualityReport.stageElapsedMs" :key="stage">{{ stage }} · {{ ms }} ms</div>
         </el-collapse-item>
       </el-collapse>
+      <div v-if="report?.selectionGeometry" class="metrics">
+        <el-button v-if="editable && report.selectionGeometry.geometry?.length" @click="emit('learn', report.selectionGeometry.geometry)">用框内原始图元创建符号模板</el-button>
+        <p v-if="report.selectionGeometry.message">{{ report.selectionGeometry.message }}</p>
+      </div>
       <section v-if="report?.candidateDiff" class="metrics">
         <p>已识别对象的复核保留。选择需要新增到当前草稿的候选。</p>
-        <el-select v-model="roomKeys" multiple filterable collapse-tags placeholder="新增房间" style="width: 230px">
+        <el-select v-if="!report.reparseDiff" v-model="roomKeys" multiple filterable collapse-tags placeholder="新增房间" style="width: 230px">
           <el-option v-for="row in report.candidateDiff.rooms.additions" :key="row.key" :label="row.label || row.key" :value="row.key" />
         </el-select>
-        <el-select v-model="pointKeys" multiple filterable collapse-tags placeholder="新增信息点" style="width: 230px">
+        <el-select v-if="!report.reparseDiff" v-model="pointKeys" multiple filterable collapse-tags placeholder="新增信息点" style="width: 230px">
           <el-option v-for="row in report.candidateDiff.points.additions" :key="row.key" :label="row.label || row.key" :value="row.key" />
         </el-select>
         <el-checkbox v-model="other">纳入新增资产、管线及连接候选</el-checkbox>
@@ -64,6 +86,9 @@ watch(token, () => { roomKeys.value = []; pointKeys.value = []; other.value = fa
       <el-collapse v-if="report?.reparseDiff" class="metrics">
         <el-collapse-item v-for="sheet in report.reparseDiff.sheets" :key="sheet.sheetKey" :title="`${sheet.sheetKey} · ${states[sheet.state]}`">
           <el-button v-if="sheet.state === 'MATCHED'" link @click="emit('locate', sheet.sheetKey)">定位当前图纸</el-button>
+          <el-checkbox v-if="sheet.state === 'ADDED' && (adoptable || made(sheetChoice(sheet.sheetKey)))"
+            :model-value="made(sheetChoice(sheet.sheetKey)) || chosen(sheetChoice(sheet.sheetKey))"
+            :disabled="!adoptable || made(sheetChoice(sheet.sheetKey))" @change="toggle(sheetChoice(sheet.sheetKey))">纳入图纸及其候选</el-checkbox>
           <div v-for="kind in (['rooms', 'points'] as const)" :key="kind">
             <template v-if="sheet[kind]">
               <strong>{{ totals[kind] }}</strong>
@@ -72,11 +97,18 @@ watch(token, () => { roomKeys.value = []; pointKeys.value = []; other.value = fa
                 <el-table-column label="差异" width="115"><template #default="{ row }">{{ states[row.state] }}</template></el-table-column>
                 <el-table-column label="候选"><template #default="{ row }">{{ row.label || row.key }}</template></el-table-column>
                 <el-table-column label="复核编号"><template #default="{ row }">{{ row.candidateIds.join('、') }}</template></el-table-column>
+                <el-table-column label="选择" width="150" v-if="adoptable || report.adoptions?.length"><template #default="{ row }">
+                  <el-checkbox :model-value="made(candidateChoice(sheet.sheetKey, kind, row)) || chosen(candidateChoice(sheet.sheetKey, kind, row))"
+                    :disabled="!adoptable || made(candidateChoice(sheet.sheetKey, kind, row))"
+                    @change="toggle(candidateChoice(sheet.sheetKey, kind, row))">{{ made(candidateChoice(sheet.sheetKey, kind, row)) ? '已处理' : actionLabels[actions[row.state as keyof typeof actions]] }}</el-checkbox>
+                </template></el-table-column>
               </el-table>
             </template>
           </div>
         </el-collapse-item>
       </el-collapse>
+      <el-button v-if="report?.reparseDiff && adoptable" class="metrics" type="primary" :disabled="!choices.length"
+        @click="emit('adopt', token, choices)">采纳选中的 {{ choices.length }} 项差异</el-button>
       <el-table :data="issues" max-height="450" empty-text="当前成果没有识别问题记录" class="metrics">
         <el-table-column prop="code" label="类型" width="225" />
         <el-table-column prop="message" label="诊断" min-width="260" />

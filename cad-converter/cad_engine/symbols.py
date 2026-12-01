@@ -12,7 +12,7 @@ import networkx as nx
 import numpy as np
 from scipy.optimize import linear_sum_assignment
 from scipy.spatial import cKDTree
-from shapely import LineString, Point, STRtree
+from shapely import LineString, Point, STRtree, box
 
 from .contracts import CATEGORIES, SERVICE_TYPES
 from .entities import Entity, TEXT
@@ -93,6 +93,8 @@ class Glyph:
     linked_labels: list = field(default_factory=list)
     leader_probe: tuple | None = None
     compatible_ids: frozenset[str] = frozenset()
+    identifier_evidence: list[dict] = field(default_factory=list)
+    identifier_conflict: bool = False
 
     @property
     def point(self):
@@ -133,6 +135,34 @@ def normal_paths(paths, *, keep_size=False):
     center = (data.max(axis=0) + data.min(axis=0)) / 2
     return [np.round((np.asarray(line) - center) / (1 if keep_size else span), 5).tolist()
             for line in paths[:32] if 2 <= len(line) <= 256]
+
+
+def capture_selection(entities, bounds, layers):
+    clip = box(*bounds)
+    paths, sources = [], []
+    for entity in entities:
+        if not entity.paths or layers and entity.layer not in layers:
+            continue
+        contributed = False
+        for path in entity.paths:
+            if len(path) < 2:
+                continue
+            part = LineString(path).intersection(clip)
+            segments = [part] if part.geom_type == "LineString" else getattr(part, "geoms", ())
+            for segment in segments:
+                if segment.geom_type != "LineString" or segment.length == 0:
+                    continue
+                if len(paths) == 32 or len(segment.coords) > 256:
+                    return {"state": "TOO_COMPLEX", "message": "框内图元超出模板容量，请缩小区域或指定图层"}
+                paths.append(tuple(segment.coords))
+                contributed = True
+        if contributed:
+            sources.append(entity.reference())
+    geometry = normal_paths(paths, keep_size=True)
+    if not geometry:
+        return {"state": "EMPTY", "message": "框内没有可作为符号模板的几何图元"}
+    return {"state": "READY", "geometry": geometry, "sourceEntities": sources,
+            "layerAliases": sorted({entity["layer"] for entity in sources})}
 
 
 def normalized(cloud):
@@ -421,21 +451,126 @@ def match_glyphs(glyphs, templates, image_enabled, issues):
         issues.append({"code": "SYMBOL_MATCH_BUDGET", "message": "符号匹配已达到计算预算，剩余候选保留待复核"})
 
 
-def associate_labels(glyphs, children, entities, rules, bounds, trace=None):
-    labels = [(e, identifiers(e.text, rules)) for e in entities if e.kind in TEXT and e.point and e.text]
+IDENTIFIER_PRIORITY = ("INSERT_ATTRIB", "LEADER", "BLOCK_TEXT", "ADJACENT_TEXT", "LOCAL_OPTIMAL_MATCH")
+IDENTIFIER_TAG = re.compile(
+    r"(?:INFO(?:RMATION)?_?POINT|POINT|SOCKET|OUTLET|PORT)[_.-]?(?:ID|NO|NUMBER|CODE)(?:[_.-]?([1-9]|1[0-6]))?",
+    re.I,
+)
+
+
+def attribute_slot(entity):
+    if entity.kind != "ATTRIB":
+        return None
+    match = IDENTIFIER_TAG.fullmatch(entity.raw.dxf.tag)
+    return int(match[1] or 1) if match else None
+
+
+def connected_leaders(entities, glyphs, labels, radius):
+    if not labels or not glyphs:
+        return
+    glyph_tree = cKDTree([g.point for g in glyphs])
+    label_tree = cKDTree([e.point for e, _ in labels])
+    handles = defaultdict(list)
+    for index, (label, _) in enumerate(labels):
+        handles[label.handle].append(index)
+    for leader in entities:
+        if leader.kind != "LEADER" or not leader.paths:
+            continue
+        tip, tail = leader.paths[0][0], leader.paths[0][-1]
+        direct = []
+        for index in glyph_tree.query_ball_point(tip, radius * .25):
+            glyph = glyphs[index]
+            tolerance = max(radius * .008, 1e-7)
+            point = Point(tip)
+            if math.dist(glyph.point, tip) <= tolerance or any(
+                LineString(path).distance(point) <= tolerance for path in glyph.paths if len(path) >= 2
+            ):
+                direct.append(index)
+        if len(direct) != 1:
+            continue
+        known = handles.get(leader.raw.dxf.get("annotation_handle"), [])
+        if len(known) > 1:
+            continue
+        if known:
+            index = known[0]
+        else:
+            candidates = label_tree.query_ball_point(tail, radius * .5)
+            if not candidates:
+                continue
+            ordered = sorted((math.dist(tail, labels[i][0].point), i) for i in candidates)
+            if len(ordered) > 1 and ordered[1][0] - ordered[0][0] < radius * .04:
+                continue
+            index = ordered[0][1]
+        label, values = labels[index]
+        yield direct[0], label, values, leader, tail
+
+
+def select_identifier_evidence(glyph, items, consumed, issues):
+    if not items:
+        return
+    items.sort(key=lambda item: (IDENTIFIER_PRIORITY.index(item[0]), attribute_slot(item[1]) or 0,
+                                 item[1].entity_id, item[3].entity_id if item[3] else ""))
+    method, label, values, leader, tail = items[0]
+    selected = list(values)
+    if method == "INSERT_ATTRIB":
+        slots = {attribute_slot(label)}
+        for source, attr, numbers, _, _ in items[1:]:
+            slot = attribute_slot(attr)
+            if source == method and slot not in slots:
+                selected.extend(numbers)
+                slots.add(slot)
+    glyph.label_method, glyph.label_entity = method, label
+    glyph.linked_labels = list(dict.fromkeys(selected))[:16]
+    glyph.leader_probe = tail if leader else None
+    primary = {(value, service) for value, service, _ in glyph.linked_labels}
+    for source, entity, numbers, connection, _ in items:
+        consumed.add(entity.entity_id)
+        glyph.evidence_entities.append(entity)
+        evidence = {
+            "method": source, "entityId": entity.entity_id, "sourceHandle": entity.handle,
+            "values": [{"identifier": value, "serviceType": service, "rule": rule}
+                       for value, service, rule in numbers],
+        }
+        if source == "INSERT_ATTRIB":
+            evidence["attributeTag"] = entity.raw.dxf.tag
+        if connection:
+            evidence["leaderHandle"] = connection.handle
+            glyph.evidence_entities.append(connection)
+        glyph.identifier_evidence.append(evidence)
+        if any((value, service) not in primary for value, service, _ in numbers):
+            glyph.identifier_conflict = True
+    if glyph.identifier_conflict:
+        issues.append({"code": "IDENTIFIER_CONFLICT", "message": "编号证据冲突，请逐项核对后确认",
+                       "symbolKey": glyph.key, "sourceHandle": glyph.entity.handle,
+                       "requiresManualConfirmation": True, "identifierEvidence": glyph.identifier_evidence})
+
+
+def associate_labels(glyphs, children, entities, rules, bounds, issues, trace=None):
+    labels = [(e, identifiers(e.text, rules)) for e in entities
+              if e.kind in TEXT and e.point and e.text and (e.kind != "ATTRIB" or attribute_slot(e))]
     labels = [(e, values) for e, values in labels if values]
     consumed = set()
     by_entity = {e.entity_id: (e, values) for e, values in labels}
-    for glyph in glyphs:
-        own = [by_entity[e.entity_id] for e in children.get(glyph.entity.entity_id, ()) if e.entity_id in by_entity]
-        if own:
-            own.sort(key=lambda pair: pair[0].kind != "ATTRIB")
-            glyph.label_entity = own[0][0]
-            glyph.label_method = "INSERT_ATTRIB" if glyph.label_entity.kind == "ATTRIB" else "BLOCK_TEXT"
-            glyph.linked_labels = list(dict.fromkeys(value for _, values in own for value in values))
-            consumed.update(e.entity_id for e, _ in own)
-    external = [(e, v) for e, v in labels if e.entity_id not in consumed and e.kind != "ATTRIB"]
-    pending = [g for g in glyphs if not g.linked_labels and g.template and g.template.get("category") == "INFORMATION_POINT"]
+    targets = [g for g in glyphs if not g.template or g.template.get("category") == "INFORMATION_POINT"]
+    evidence = defaultdict(list)
+    owned = set()
+    for i, glyph in enumerate(targets):
+        for child in children.get(glyph.entity.entity_id, ()):
+            if child.entity_id not in by_entity:
+                continue
+            label, values = by_entity[child.entity_id]
+            method = "INSERT_ATTRIB" if label.kind == "ATTRIB" else "BLOCK_TEXT"
+            evidence[i].append((method, label, values, None, None))
+            owned.add(label.entity_id)
+    external = [(e, v) for e, v in labels if e.entity_id not in owned and e.kind != "ATTRIB"]
+    radius = size(bounds) * .022
+    for i, label, values, leader, tail in connected_leaders(entities, targets, external, radius):
+        evidence[i].append(("LEADER", label, values, leader, tail))
+    for i, items in evidence.items():
+        select_identifier_evidence(targets[i], items, consumed, issues)
+
+    external = [(e, v) for e, v in external if e.entity_id not in consumed]
+    pending = [g for g in targets if not g.linked_labels and g.template]
     rejected = Counter()
 
     def reject(reason, glyph=None, label=None):
@@ -450,34 +585,27 @@ def associate_labels(glyphs, children, entities, rules, bounds, trace=None):
                      rejected=rejected, rejectedExamples=[])
     if not pending or not external:
         return labels, consumed
-    num_labels = len(external)
-    glyph_tree = cKDTree([g.point for g in pending])
     label_tree = cKDTree([e.point for e, _ in external])
-    radius = size(bounds) * .022
     graph = nx.Graph()
-    leaders = {}
-    for e in entities:
-        if e.kind != "LEADER" or not e.paths:
-            continue
-        a, b = e.paths[0][0], e.paths[0][-1]
-        head = glyph_tree.query(a, distance_upper_bound=radius*.25)[1]
-        tail = label_tree.query(b, distance_upper_bound=radius*.5)[1]
-        if head < len(pending) and tail < num_labels:
-            leaders[(int(head), int(tail))] = e, b
-    leads = defaultdict(set)
-    for i, j in leaders:
-        leads[i].add(j)
     for i, glyph in enumerate(pending):
-        candidates = set(label_tree.query_ball_point(glyph.point, radius))
-        candidates.update(leads[i])
-        for j in candidates:
+        for j in label_tree.query_ball_point(glyph.point, radius):
             e, values = external[j]
             compatible = glyph.compatible_ids or {glyph.template["serviceType"]}
             if any(t not in compatible for _, t, _ in values):
                 reject("incompatible_service", glyph, e)
                 continue
-            if (i, j) in leaders or math.dist(e.point, glyph.point) < radius:
-                graph.add_edge(("g", i), ("l", j))
+            graph.add_edge(("g", i), ("l", j), distance=math.dist(e.point, glyph.point)/radius)
+
+    # A unique, close label has direct spatial evidence. Ambiguous groups still use the assignment solver.
+    paired = []
+    for left, right, values in graph.edges(data=True):
+        if graph.degree[left] == graph.degree[right] == 1 and values["distance"] <= .25:
+            g, l = (left, right) if left[0] == "g" else (right, left)
+            entity, numbers = external[l[1]]
+            select_identifier_evidence(pending[g[1]], [("ADJACENT_TEXT", entity, numbers, None, None)], consumed, issues)
+            paired.extend((g, l))
+    graph.remove_nodes_from(paired)
+
     for cluster in nx.connected_components(graph):
         gs = sorted(i for k, i in cluster if k == "g")
         ls = sorted(i for k, i in cluster if k == "l")
@@ -488,30 +616,23 @@ def associate_labels(glyphs, children, entities, rules, bounds, trace=None):
         for a, i in enumerate(gs):
             for b, j in enumerate(ls):
                 if graph.has_edge(("g", i), ("l", j)):
-                    cost[a, b] = .001 if (i, j) in leaders else min(.95, math.dist(pending[i].point, external[j][0].point)/radius)
+                    cost[a, b] = graph[("g", i)][("l", j)]["distance"]
         for a, b in zip(*linear_sum_assignment(cost)):
             if b >= len(ls) or cost[a, b] >= .92:
                 reject("unassigned_or_distance", pending[gs[a]], external[ls[b]][0] if b < len(ls) else None)
                 continue
-            i, j = gs[a], ls[b]
-            is_leader = (i, j) in leaders
-            if not is_leader:
-                alternatives = np.delete(cost[a, :len(ls)], b)
-                competitors = np.delete(cost[:, b], a)
-                if min(alternatives.min(initial=1.), competitors.min(initial=1.)) < cost[a, b] + .10:
-                    reject("ambiguous_alternative", pending[i], external[j][0])
-                    continue
-            glyph = pending[i]
-            glyph.label_entity, glyph.linked_labels = external[j]
-            glyph.label_method = "LEADER" if is_leader else "LOCAL_OPTIMAL_MATCH"
-            if is_leader:
-                glyph.evidence_entities.append(leaders[i, j][0])
-                glyph.leader_probe = leaders[i, j][1]
-            consumed.add(glyph.label_entity.entity_id)
+            alternatives = np.delete(cost[a, :len(ls)], b)
+            competitors = np.delete(cost[:, b], a)
+            if min(alternatives.min(initial=1.), competitors.min(initial=1.)) < cost[a, b] + .10:
+                reject("ambiguous_alternative", pending[gs[a]], external[ls[b]][0])
+                continue
+            entity, numbers = external[ls[b]]
+            select_identifier_evidence(pending[gs[a]], [("LOCAL_OPTIMAL_MATCH", entity, numbers, None, None)],
+                                       consumed, issues)
     return labels, consumed
 
 
-def symbol_results(glyphs, children, entities, rules, bounds, room_index, sheet, options, layer, trace=None):
+def symbol_results(glyphs, children, entities, rules, bounds, room_index, sheet, options, layer, issues, trace=None):
     # Independent geometry on a dedicated socket layer may anchor a nearby ID.
     # These tentative symbols become point candidates only with a matching label.
     existing = {g.entity.entity_id for g in glyphs if g.template}
@@ -527,12 +648,12 @@ def symbol_results(glyphs, children, entities, rules, bounds, room_index, sheet,
             glyph.template = {"category": "INFORMATION_POINT", "serviceType": service, "portCount": 1}
             glyph.compatible_ids = frozenset({"DATA", "AP", "PRINTER"} if service == "DATA" else {"VOICE"})
             glyph.method = "LAYER_GLYPH"
-    labels, consumed = associate_labels(glyphs, children, entities, rules, bounds, trace)
+    labels, consumed = associate_labels(glyphs, children, entities, rules, bounds, issues, trace)
     instances, points, assets = [], [], []
     groups = {}
     for glyph in glyphs:
         row = glyph.entity
-        source = [*glyph.evidence_entities, *([glyph.label_entity] if glyph.label_entity else [])]
+        source = list({e.entity_id: e for e in glyph.evidence_entities}.values())
         template = glyph.template
         if glyph.method == "LAYER_GLYPH" and not glyph.linked_labels:
             template = None
@@ -572,6 +693,9 @@ def symbol_results(glyphs, children, entities, rules, bounds, room_index, sheet,
         else:
             level = "HIGH" if glyph.method == "BLOCK_TEMPLATE" and glyph.label_method == "INSERT_ATTRIB" and room else "MEDIUM"
             warnings = []
+        if glyph.identifier_conflict:
+            level = "LOW"
+            warnings.append("编号证据冲突，须逐项人工确认")
         if not room:
             warnings.append("房间归属待确认")
         attrs = row.attributes
@@ -580,7 +704,8 @@ def symbol_results(glyphs, children, entities, rules, bounds, room_index, sheet,
             "blockName": row.block, "handle": row.handle, "layer": row.layer, "roomKey": room,
             "geometry": normal_paths(glyph.paths), **position(glyph.point, bounds),
             **proof(level, {"symbol": glyph.method, "identifier": glyph.label_method or "MISSING",
-                            "position": "INSERT_ORIGIN" if row.block else "GLYPH_GEOMETRY", "room": room_method},
+                            "position": "INSERT_ORIGIN" if row.block else "GLYPH_GEOMETRY", "room": room_method,
+                            "identifierEvidence": glyph.identifier_evidence, "identifierConflict": glyph.identifier_conflict},
                     source, warnings, template),
         }
         instances.append(instance)

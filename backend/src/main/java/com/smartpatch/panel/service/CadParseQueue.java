@@ -78,6 +78,8 @@ public class CadParseQueue {
         snapshot.put("recognitionRules", imports.recognitionRules(id));
         snapshot.put("symbolTemplates", recognition.symbolSnapshot(buildingId));
         snapshot.put("layerProfiles", recognition.layerSnapshot(id, buildingId));
+        snapshot.put("recognitionOptions", Map.of("detectRooms", true, "detectInformationPoints", true,
+            "detectCabinets", true, "detectRoutes", true, "detectLegends", true, "enableImageMatching", true));
         if (selection != null) {
             snapshot.put("selection", recognition.validateSelection(id, selection));
         }

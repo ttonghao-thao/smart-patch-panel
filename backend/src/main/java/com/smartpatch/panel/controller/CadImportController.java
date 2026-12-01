@@ -3,6 +3,8 @@ package com.smartpatch.panel.controller;
 import com.smartpatch.panel.service.CadImportService;
 import com.smartpatch.panel.service.CadParseQueue;
 import com.smartpatch.panel.service.CadRecognitionData;
+import com.smartpatch.panel.model.dto.CadRecognitionAdoption;
+import jakarta.validation.Valid;
 import java.io.IOException;
 import java.security.Principal;
 import java.util.List;
@@ -168,6 +170,13 @@ public class CadImportController {
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     public Map<String, Object> applyRegion(@PathVariable Long id, @RequestBody Map<String, Object> payload, Principal principal) throws IOException {
         return service.applyLocal(id, payload, operator(principal));
+    }
+
+    @PostMapping("/{id}/recognition-diff/apply")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
+    public Map<String, Object> adoptRecognition(@PathVariable Long id, @Valid @RequestBody CadRecognitionAdoption request,
+                                               Principal principal) throws IOException {
+        return service.adoptRecognition(id, request, operator(principal));
     }
 
     @PutMapping("/{id}/calibration")

@@ -80,7 +80,8 @@ class FinalSchemaBaselineTest {
         try (var migrations = Files.list(Path.of("src/main/resources/db/final-schema"))) {
             assertThat(migrations.filter(path -> path.getFileName().toString().endsWith(".sql")).toList())
                 .extracting(path -> path.getFileName().toString())
-                .containsExactlyInAnyOrder("V1__final_schema.sql", "V2__cad_recognition_engine.sql");
+                .containsExactlyInAnyOrder("V1__final_schema.sql", "V2__cad_recognition_engine.sql",
+                    "V3__cad_recognition_review_protection.sql");
         }
     }
 

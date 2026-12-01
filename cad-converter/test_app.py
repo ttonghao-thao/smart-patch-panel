@@ -126,17 +126,53 @@ class RecognitionTest(unittest.TestCase):
         self.assertEqual({"HIGH", "UNKNOWN"}, {p["confidenceLevel"] for p in sheet["points"]})
         self.assertTrue(all(p["templateVersion"] == 2 and p["evidence"]["room"] == "POINT_IN_POLYGON" for p in sheet["points"]))
 
-    def test_conflicting_attribute_block_text_and_leader_keep_current_numbering_evidence(self):
+    def test_identifier_priority_retains_all_evidence_without_creating_extra_ports(self):
+        self.frame()
+        cases = [
+            ("D1", "D1", "D1", "INSERT_ATTRIB", False),
+            ("D2", "D2", "D22", "INSERT_ATTRIB", True),
+            ("D3", "D33", "D333", "INSERT_ATTRIB", True),
+            (None, "D4", "D44", "LEADER", True),
+            (None, None, "D5", "BLOCK_TEXT", False),
+            (None, None, None, "MISSING", False),
+        ]
+        for index, (attr, leader, block_text, _, _) in enumerate(cases):
+            x = 100 + index * 140
+            block = self.make_socket(f"DATA_SOCKET_{index}")
+            if block_text:
+                block.add_text(block_text, dxfattribs={"insert": (0, 5), "height": 5})
+            blockref = self.msp.add_blockref(block.name, (x, 250))
+            if attr:
+                blockref.add_auto_attribs({"POINT_ID": attr})
+            if leader:
+                self.msp.add_leader([(x, 250), (x + 26, 310), (x + 38, 310)])
+                self.text(leader, (x + 38, 310))
+        result = self.analyze()
+        points = sorted(result["sheets"][0]["points"], key=lambda p: p["sourceX"])
+        self.assertEqual(len(cases), len(points))
+        for point, (attr, leader, inner, method, conflict) in zip(points, cases):
+            evidence = point["evidence"]
+            self.assertEqual(attr or leader or inner, point["localId"])
+            self.assertEqual(method, evidence["identifier"])
+            self.assertEqual(conflict, evidence.get("identifierConflict", False))
+            self.assertEqual([value for value in (attr, leader, inner) if value],
+                             [item["values"][0]["identifier"] for item in evidence.get("identifierEvidence", [])])
+        issues = [issue for issue in result["issues"] if issue["code"] == "IDENTIFIER_CONFLICT"]
+        self.assertEqual(3, len(issues))
+        self.assertTrue(all(issue["requiresManualConfirmation"] for issue in issues))
+
+    def test_unqualified_attribute_and_disconnected_leader_do_not_override_block_number(self):
         self.frame()
         block = self.make_socket()
-        block.add_text("D2", dxfattribs={"insert": (0, 5), "height": 5})
-        self.msp.add_blockref(block.name, (250, 250)).add_auto_attribs({"POINT_ID": "D1"})
-        self.msp.add_leader([(250, 250), (435, 300)])
-        self.text("D3", (435, 300))
-        points = {p["localId"]: p for p in self.analyze()["sheets"][0]["points"]}
-        self.assertEqual({"D1", "D2", "D3"}, points.keys())
-        self.assertEqual(points["D1"]["symbolKey"], points["D2"]["symbolKey"])
-        self.assertEqual("INSERT_ATTRIB", points["D1"]["evidence"]["identifier"])
+        block.add_attdef("MODEL", (0, 10), height=5)
+        block.add_text("D1", dxfattribs={"insert": (0, 5), "height": 5})
+        self.msp.add_blockref(block.name, (250, 250)).add_auto_attribs({"POINT_ID": "", "MODEL": "D2"})
+        self.msp.add_leader([(280, 250), (330, 300)])
+        self.text("D3", (330, 300))
+        result = self.analyze()
+        points = {p["localId"]: p for p in result["sheets"][0]["points"]}
+        self.assertEqual({"D1", "D3"}, points.keys())
+        self.assertEqual("BLOCK_TEXT", points["D1"]["evidence"]["identifier"])
         self.assertEqual("LABEL_ONLY", points["D3"]["evidence"]["identifier"])
 
     def test_building_rules_are_literal_except_for_the_numeric_placeholder(self):
@@ -309,6 +345,19 @@ class RecognitionTest(unittest.TestCase):
         result = self.analyze(selection={"sheetKey":sheet["key"], "layers":["STAY"], "bounds":[20,30,50,90]})
         self.assertEqual(["D2"], [p["localId"] for p in result["sheets"][0]["points"]])
 
+    def test_raw_selection_extracts_unclassified_primitives_at_their_cad_scale(self):
+        self.frame()
+        line = self.msp.add_line((340, 390), (460, 390), dxfattribs={"layer": "CUSTOM-GRAPHICS"})
+        self.msp.add_line((395, 390), (395, 430), dxfattribs={"layer": "CUSTOM-GRAPHICS"})
+        self.msp.add_line((385, 395), (415, 395), dxfattribs={"layer": "IGNORE-THIS"})
+        key = self.analyze()["sheets"][0]["key"]
+        result = self.analyze(selection={"sheetKey": key, "layers": ["CUSTOM-GRAPHICS"], "bounds": [38, 45, 42, 55]})
+        captured = result["selectionGeometry"]
+        self.assertEqual("READY", captured["state"])
+        self.assertEqual(2, len(captured["geometry"]))
+        self.assertIn(line.dxf.handle, [source["sourceHandle"] for source in captured["sourceEntities"]])
+        self.assertEqual(40.0, abs(captured["geometry"][0][1][0] - captured["geometry"][0][0][0]))
+
 
 class RuntimeTest(unittest.TestCase):
     def setUp(self):
@@ -323,6 +372,34 @@ class RuntimeTest(unittest.TestCase):
     def payload(self, target=None, token=None):
         return ConvertRequest(schemaVersion="2.0", jobId="1", parseToken=token or self.token,
                               sourcePath=str(self.source), outputDir=str(target or self.out))
+
+    def test_nested_configuration_rejects_strings_or_unrecognized_categories(self):
+        from pydantic import ValidationError
+
+        defaults = self.payload().model_dump(mode="json")
+        for field, value in (
+            ("recognitionOptions", {"detectRooms": "false"}),
+            ("recognitionRules", [{"sourcePattern": "D##", "serviceType": "DATA"}]),
+            ("layerProfiles", [{"layerName": "A", "category": "FLOOR"}]),
+            ("symbolTemplates", [{"category": "INFORMATION_POINT", "geometry": [[["1", 2], [3, 4]]]}]),
+        ):
+            with self.subTest(field=field), self.assertRaises(ValidationError):
+                ConvertRequest.model_validate({**defaults, field: value})
+
+    def test_retention_removes_only_expired_unreferenceable_temporary_files(self):
+        self.out.mkdir(parents=True)
+        filenames = ("outcome.json", "result.json", "result.tmp", "geometry-001.json", "geometry-001.json.tmp", "process.log", "normalized.dxf")
+        now = time.time()
+        for name in filenames:
+            path = self.out / name
+            path.write_text("{}")
+            os.utime(path, (now - 2 * 86400, now - 2 * 86400))
+        active = self.out.with_name("00000000-0000-4000-8000-000000000000")
+        active.mkdir()
+        (active / "result.tmp").touch()
+        app.prune_temporary_artifacts(self.root / ".cad-runs", active, now)
+        self.assertEqual(set(filenames) - {"result.tmp", "geometry-001.json.tmp"}, {path.name for path in self.out.iterdir()})
+        self.assertTrue((active / "result.tmp").is_file())
 
     def test_output_is_bound_to_run_and_no_artifacts_are_public(self):
         with patch.dict(os.environ, {"CAD_UPLOAD_ROOT":str(self.root)}):

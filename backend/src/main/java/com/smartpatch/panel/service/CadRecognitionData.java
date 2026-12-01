@@ -120,6 +120,29 @@ public class CadRecognitionData {
         return output;
     }
 
+    CadCoordinateProjection projection(List<Map<String, Object>> sheets) {
+        var result = new CadCoordinateProjection();
+        Map<String, Long> byKey = new LinkedHashMap<>();
+        for (var sheet : sheets) byKey.put(text(sheet.get("sheet_key")), id(sheet.get("id")));
+        for (var source : sheets) {
+            if (source.get("registration") == null) continue;
+            var registration = object(text(source.get("registration")));
+            Long target = byKey.get(text(registration.get("targetSheetKey")));
+            Long origin = id(source.get("id"));
+            if (target == null || origin == null || target.equals(origin)) continue;
+            double[][] anchors = rows(registration.get("anchors")).stream().map(row -> new double[]{
+                anchorAxis(row.get("sourceX")), anchorAxis(row.get("sourceY")),
+                anchorAxis(row.get("targetX")), anchorAxis(row.get("targetY"))
+            }).toArray(double[][]::new);
+            result.register(origin, target, new CadAffineTransform(anchors, "MANUAL_AFFINE".equals(registration.get("method"))));
+        }
+        return result;
+    }
+
+    private double anchorAxis(Object value) {
+        return value instanceof Number number ? number.doubleValue() : Double.NaN;
+    }
+
     public List<Map<String, Object>> symbolSnapshot(long buildingId) {
         return jdbc.query("""
             select id, version, template_name, definition::text, source_kind, building_id
@@ -389,14 +412,26 @@ public class CadRecognitionData {
 
     Map<String, Object> validateSelection(long jobId, Map<String, Object> input) {
         String key = required(input.get("sheetKey"), 128, "请选择识别图纸");
-        if (!Boolean.TRUE.equals(jdbc.queryForObject("""
-            select exists(select 1 from cad_import_sheets where job_id = ? and sheet_key = ? and geometry_file is not null)
-            """, Boolean.class, jobId, key))) {
+        var sheets = jdbc.queryForList("""
+            select s.sheet_title, s.layout_name, s.bounds_json::text as bounds,
+                exists(select 1 from cad_floor_candidates f where f.job_id = s.job_id and f.primary_sheet_id = s.id) as primary_floor_plan,
+                (select f.proposed_floor_no from cad_floor_candidates f where f.job_id = s.job_id
+                    and f.detected_label = s.floor_label order by f.id limit 1) as floor_no
+            from cad_import_sheets s where s.job_id = ? and s.sheet_key = ? and s.geometry_file is not null
+            """, jobId, key);
+        if (sheets.isEmpty()) {
             throw bad("请选择本任务的 V2 图纸");
         }
+        var sheet = sheets.get(0);
+        var region = object(text(sheet.get("bounds")));
+        region.put("layout", text(sheet.get("layout_name")).isBlank() ? "Model" : text(sheet.get("layout_name")));
+        region.put("title", text(sheet.get("sheet_title")).isBlank() ? "待补图名" : text(sheet.get("sheet_title")));
+        region.put("floorNo", sheet.get("floor_no"));
         Map<String, Object> selection = new LinkedHashMap<>();
         selection.put("sheetKey", key);
         selection.put("layers", strings(input.get("layers"), 200));
+        selection.put("sheetRegion", region);
+        selection.put("primary", Boolean.TRUE.equals(sheet.get("primary_floor_plan")));
         if (input.get("bounds") != null) {
             if (!(input.get("bounds") instanceof List<?> list) || list.size() != 4
                 || list.stream().anyMatch(value -> !(value instanceof Number n) || !Double.isFinite(n.doubleValue()) || n.doubleValue() < 0 || n.doubleValue() > 100)) {
@@ -414,7 +449,7 @@ public class CadRecognitionData {
     void saveRunReport(long runId, Map<String, Object> result) {
         Map<String, Object> report = new LinkedHashMap<>();
         for (String key : List.of("schemaVersion", "engineVersion", "sourceFormat", "qualityReport", "performance",
-                                 "legends", "geometryFiles", "summary", "selection", "candidateDiff", "reparseDiff")) {
+                                 "legends", "geometryFiles", "summary", "selection", "candidateDiff", "reparseDiff", "selectionGeometry")) {
             if (result.containsKey(key)) {
                 report.put(key, result.get(key));
             }

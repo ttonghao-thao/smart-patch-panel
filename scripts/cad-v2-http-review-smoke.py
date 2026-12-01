@@ -71,11 +71,37 @@ def publish_fixture(base, path, token, job, room, geometry):
     return published["status"]
 
 
+def adopt_fixture(base, path, token, job, room):
+    sheet = next(item for item in job["sheets"] if item["id"] == job["floors"][0]["primarySheetId"])
+    frame = {**sheet["bounds"], "title": "二层弱电平面图", "layout": "Model", "floorNo": 2}
+    check(exchange(base, path + "/regions", "POST", {"reviewVersion": job["reviewVersion"], "regions": [frame]}, token=token), 200)
+    fresh = reviewable(base, path, token)
+    run = check(exchange(base, path + "/report", token=token), 200)["runs"][0]
+    added = next(row for row in run["report"]["reparseDiff"]["sheets"] if row["state"] == "ADDED")["sheetKey"]
+    choice = {"sheetKey": added, "kind": "SHEET", "key": added, "decision": "ADD"}
+    body = {"reviewVersion": fresh["reviewVersion"], "parseToken": run["parseToken"], "choices": [choice]}
+    result = check(exchange(base, path + "/recognition-diff/apply", "POST", body, token=token), 200)
+    check(exchange(base, path + "/recognition-diff/apply", "POST", body, token=token), 409)
+    if not any(r["id"] == room["id"] for f in result["floors"] for r in f["rooms"]):
+        raise AssertionError("Adoption lost the manually reviewed room")
+    if len(result["floors"]) != len(job["floors"]) + 1:
+        raise AssertionError("Adoption did not create the selected floor")
+    check(exchange(base, path + "/recognize-region", "POST", {"reviewVersion": result["reviewVersion"],
+                   "sheetKey": added, "layers": [], "bounds": [15, 15, 55, 85]}, token=token), 200)
+    reviewable(base, path, token)
+    local = check(exchange(base, path + "/report", token=token), 200)["runs"][0]
+    if not local["local"] or local["report"]["selection"]["sheetKey"] != added:
+        raise AssertionError("The accepted sheet cannot participate in scoped recognition")
+    return {"sheetKey": added, "localStatus": local["status"], "staleRequestStatus": 409}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=18080)
     parser.add_argument("--building", type=int, required=True, help="Fixture building in the disposable database")
-    parser.add_argument("--verify-publication", action="store_true", help="Publish this controlled fixture in the test building")
+    checks = parser.add_mutually_exclusive_group()
+    checks.add_argument("--verify-publication", action="store_true", help="Publish this controlled fixture in the test building")
+    checks.add_argument("--verify-adoption", action="store_true", help="Accept a new sheet and use it for local recognition")
     parser.add_argument("drawing", type=Path, help="Controlled DXF with at least one floor and one point")
     args = parser.parse_args()
     base = f"http://127.0.0.1:{args.port}"
@@ -113,6 +139,8 @@ def main():
                 "reparseDiff": report["reparseDiff"], "invalidPolygonHttpStatus": rejected}
     if args.verify_publication:
         evidence["publicationStatus"] = publish_fixture(base, path, token, latest, room, geometry)
+    if args.verify_adoption:
+        evidence["recognitionAdoption"] = adopt_fixture(base, path, token, latest, room)
     print(json.dumps(evidence, ensure_ascii=False))
 
 

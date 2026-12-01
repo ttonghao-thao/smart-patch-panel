@@ -172,6 +172,7 @@ public class CadImportWorker {
             if (run.local()) {
                 result.put("selection", run.snapshot().get("selection"));
                 result.put("candidateDiff", imports.diffCandidates(run.jobId(), sheet, geometry));
+                result.put("reparseDiff", imports.localRecognitionDiff(run.jobId(), sheet, geometry, run.snapshot().get("selection")));
                 continue;
             }
             for (String key : java.util.List.of("rooms", "points", "assets", "symbols", "routes", "topologyCandidates", "topology")) {

@@ -6,6 +6,7 @@ import fcntl
 import json
 import logging
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -25,6 +26,7 @@ MAX_REQUEST_BYTES = 4 * 1024**2
 MAX_RESULT_BYTES = 32 * 1024**2
 MAX_PROCESS_ATTEMPTS = 3
 MIN_FREE_WORK_BYTES = 256 * 1024**2
+TEMPORARY_FILES = re.compile(r"(?:request|attempts|outcome|heartbeat|progress|result)\.tmp|(?:progress|worker-error|geometry-[0-9]{3})\.json\.tmp")
 APP_ROOT = Path(__file__).resolve().parent
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
@@ -88,24 +90,57 @@ def stop_group(process):
         os.killpg(process.pid, signal.SIGKILL)
     except ProcessLookupError:
         pass
-    process.wait()
+    process.wait(timeout=3)
+    if not Path("/proc/self/stat").is_file():
+        return
+    deadline = time.monotonic() + 2
+    while any(state != "Z" for state, _ in group_processes(process.pid)):
+        if time.monotonic() >= deadline:
+            raise OSError("CAD 识别进程组尚未确认退出")
+        time.sleep(.05)
 
 
-def group_rss(group):
+def group_processes(group):
     proc = Path("/proc")
     if not proc.is_dir():
-        return 0
-    rss = 0
+        return
     for pid in proc.iterdir():
         if not pid.name.isdigit():
             continue
         try:
             tail = (pid / "stat").read_text().rsplit(")", 1)[1].split()
             if int(tail[2]) == group:
-                rss += max(0, int(tail[21])) * os.sysconf("SC_PAGE_SIZE")
+                yield tail[0], max(0, int(tail[21]))
         except (OSError, IndexError, ValueError):
             continue
-    return rss
+
+
+def group_rss(group):
+    return sum(pages for _, pages in group_processes(group)) * os.sysconf("SC_PAGE_SIZE")
+
+
+def prune_temporary_artifacts(runs, current, now):
+    # Called only under converter.lock. The names below are never valid result or preview references.
+    checkpoint = runs / "prune.json"
+    if now - read_json(checkpoint).get("epoch", 0) < 3600:
+        return
+    cutoff = now - 24 * 3600
+    for job in runs.iterdir():
+        if not re.fullmatch(r"[1-9][0-9]{0,18}", job.name) or job.is_symlink() or not job.is_dir():
+            continue
+        for run in job.iterdir():
+            if run == current or run.is_symlink() or not run.is_dir() or not re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", run.name):
+                continue
+            terminal = run / "outcome.json"
+            if not terminal.is_file() or terminal.is_symlink() or terminal.stat().st_mtime >= cutoff:
+                continue
+            for path in run.iterdir():
+                try:
+                    if TEMPORARY_FILES.fullmatch(path.name) and not path.is_symlink() and path.is_file() and path.stat().st_mtime < cutoff:
+                        path.unlink()
+                except FileNotFoundError:
+                    continue
+    write_json(checkpoint, {"epoch": now})
 
 
 def working_size(output):
@@ -128,6 +163,10 @@ def supervise(payload: ConvertRequest, root: Path, source: Path, output: Path):
             fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             return {"status": 503, "message": "CAD 转换器正在执行任务，请稍后重试"}
+        try:
+            prune_temporary_artifacts(runs, output, time.time())
+        except OSError:
+            LOGGER.warning("无法清理 CAD 暂存文件，保留现有识别产物", exc_info=True)
         output.mkdir(parents=True, exist_ok=True, mode=0o700)
         outcome = read_json(output / "outcome.json")
         if outcome:

@@ -9,7 +9,7 @@ import CadRecognitionTemplates from '../components/CadRecognitionTemplates.vue';
 import CadRecognitionReport from '../components/CadRecognitionReport.vue';
 import { compositeCadDrawing } from '../utils/cadGeometryView';
 import type {
-  CadAsset, CadBounds, CadDecision, CadEvidence, CadGeometryResult, CadLayer, CadPosition,
+  CadAsset, CadBounds, CadDecision, CadDiffChoice, CadEvidence, CadGeometryResult, CadLayer, CadPosition,
   CadProgress, CadRegistration, CadRoomGeometry, CadRun, CadShape, CadTemplate, CadUnknownGroup
 } from '../types/cadRecognition';
 import { useAuthStore } from '../stores/auth';
@@ -443,19 +443,18 @@ function handleBox(bounds: CadBounds) {
         && contains(row.xPercent, row.yPercent)) pointTable.value?.toggleRowSelection(row, true);
     }
   } else if (boxPurpose.value === 'template') {
-    const symbols = (geometry.value?.symbols || []).filter(row => contains(row.xPercent, row.yPercent) && row.geometry?.length);
-    const groups = unknown.value.filter(group => group.members.some(row => row.sheetKey === selectedSheet.value?.sheetKey && contains(row.xPercent, row.yPercent)));
-    if (symbols.length + groups.length !== 1) { ElMessage.warning('请框选一个独立符号或同一未知符号组'); return; }
-    const symbol = symbols[0], group = groups[0];
-    templateSelection.value = symbol ? {
-      category: symbol.category, serviceType: symbol.serviceType, geometry: symbol.geometry || [],
-      blockAliases: symbol.blockName ? [symbol.blockName] : [], layerAliases: [symbol.layer]
-    } : group ? { blockAliases: group.blockAliases, layerAliases: group.layerAliases, geometry: group.geometry } : undefined;
-    tab.value = 'templates';
-    templateSelectionRevision.value++;
+    localLayers.value = [];
+    localDialog.value = true;
   } else {
     localDialog.value = true;
   }
+}
+
+function learnRawTemplate(geometry: CadPosition[][]) {
+  if (!editable.value || dirty.value) return;
+  templateSelection.value = { geometry };
+  tab.value = 'templates';
+  templateSelectionRevision.value++;
 }
 
 function savePolygon(coordinates: CadPosition[][]) {
@@ -511,6 +510,21 @@ async function applyLocal(parseToken: string, roomKeys: string[], pointKeys: str
     await updateGeometry();
     ElMessage.success('选中的新增成果已纳入复核');
   } catch (error) { ElMessage.error(readApiErrorMessage(error, '应用局部识别结果失败')); }
+}
+
+async function adoptRecognition(parseToken: string, choices: CadDiffChoice[]) {
+  const job = detail.value;
+  if (!job || dirty.value || !editable.value || toolLoading.value || !choices.length) return;
+  toolLoading.value = true;
+  try {
+    const { data } = await http.post<CadJob>(`/cad/imports/${job.id}/recognition-diff/apply`, {
+      parseToken, choices, reviewVersion: job.reviewVersion
+    });
+    useJob(data, true);
+    await Promise.all([updateGeometry(), updateReports(job.id)]);
+    ElMessage.success('已采纳选中的识别差异');
+  } catch (error) { ElMessage.error(readApiErrorMessage(error, '采纳识别差异失败')); }
+  finally { toolLoading.value = false; }
 }
 
 async function cancelJob() {
@@ -924,7 +938,7 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
       :can-operate="canOperate" :legends="legends" :unknown="unknown" :selection="templateSelection"
       :selection-revision="templateSelectionRevision" @locate="locateSheet" @reprocess="reprocessGroup" />
     <CadRecognitionReport v-if="tab === 'report'" v-loading="reportLoading" :runs="runs" :issues="issues"
-      :editable="editable && !dirty" @locate="locateSheet" @apply="applyLocal" />
+      :editable="editable && !dirty && !toolLoading" @locate="locateSheet" @apply="applyLocal" @adopt="adoptRecognition" @learn="learnRawTemplate" />
     <el-card v-if="tab === 'rules'" shadow="never">
       <div class="review-tools">
         <el-select v-model="selectedBuildingId" filterable placeholder="目标楼栋" style="width: 220px">
@@ -1075,7 +1089,7 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
               <span v-else>点击图纸读取坐标：{{ picked.x.toFixed(2) }}，{{ picked.y.toFixed(2) }}%</span>
             </div>
             <div v-if="editable && selectedSheet?.hasGeometry" class="review-tools cad-wrap">
-              <el-button :disabled="dirty" @click="drawnBox = undefined; localLayers = []; localDialog = true">局部重新识别</el-button>
+              <el-button :disabled="dirty" @click="boxPurpose = 'region'; drawnBox = undefined; localLayers = []; localDialog = true">局部重新识别</el-button>
               <el-button :disabled="dirty" @click="chooseBox('region')">框选识别区域</el-button>
               <el-button @click="chooseBox('template')">框选学习符号</el-button>
               <el-button v-if="currentFloor" @click="chooseBox('select')">框选候选点位</el-button>
@@ -1131,7 +1145,7 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
           <section v-if="selectedEvidence" class="candidate-evidence">
             <strong>{{ selectedEvidence.proposedCode || '待编号' }} · {{ selectedEvidence.confidenceLevel || '历史候选' }}</strong>
             <p v-if="selectedEvidence.issueMessage">{{ selectedEvidence.issueMessage }}</p>
-            <div v-for="(value, field) in selectedEvidence.evidence?.evidence" :key="field">{{ field }} · {{ value }}</div>
+            <template v-for="(value, field) in selectedEvidence.evidence?.evidence" :key="field"><div v-if="typeof value === 'string'">{{ field }} · {{ value }}</div></template>
             <p v-if="selectedEvidence.evidence?.sourceHandles?.length">图元 {{ selectedEvidence.evidence.sourceHandles.join('、') }}</p>
             <el-button v-if="selectedEvidence.evidence?.mergeSuggestions?.length" link @click="tab = 'report'">查看融合报告</el-button>
           </section>
@@ -1141,7 +1155,7 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
         </el-card>
       </div>
     </template>
-    <el-dialog v-model="localDialog" title="局部重新识别" width="570px">
+    <el-dialog v-model="localDialog" :title="boxPurpose === 'template' ? '提取框内 CAD 图元' : '局部重新识别'" width="570px">
       <p>{{ selectedSheet?.sheetTitle }} · {{ drawnBox ? drawnBox.map(x => x.toFixed(2)).join(' / ') + '%' : '整张选中图纸' }}</p>
       <el-select v-model="localLayers" multiple clearable filterable collapse-tags placeholder="选择识别图层，留空使用全部已启用图层" style="width: 100%">
         <el-option v-for="layer in layerDraft.filter(row => row.selected)" :key="layer.id" :value="layer.layerName" :label="layer.layerName" />
@@ -1186,6 +1200,14 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
     <el-dialog v-model="pointEditorOpen" title="编辑信息点候选" width="660px">
       <el-form v-if="editingPoint && currentFloor" label-width="120px" :disabled="!editable" @change="editingPoint.confirmed = false">
         <el-form-item label="CAD原始ID">{{ editingPoint.cadLocalId }}</el-form-item>
+        <el-form-item v-if="editingPoint.evidence?.evidence?.identifierConflict" label="编号证据冲突">
+          <div>
+            <div v-for="(item, index) in editingPoint.evidence.evidence.identifierEvidence" :key="index">
+              {{ item.values.map(value => value.identifier).join('、') }} · {{ item.attributeTag || item.method }} · 图元 {{ item.sourceHandle }}<template v-if="item.leaderHandle"> · 引线 {{ item.leaderHandle }}</template>
+            </div>
+            <div>核对证据后，保存编号并逐项确认。</div>
+          </div>
+        </el-form-item>
         <el-form-item label="系统信息点ID"><el-input v-model="editingPoint.proposedCode" maxlength="64" /></el-form-item>
         <el-form-item label="类型"><el-select v-model="editingPoint.serviceType" @change="editingPoint.confirmed = false"><el-option v-for="(label, value) in serviceLabels" :key="value" :label="label" :value="value" /></el-select></el-form-item>
         <el-form-item label="所属房间"><el-select v-model="editingPoint.roomCandidateId" filterable clearable @change="editingPoint.confirmed = false"><el-option v-for="room in currentFloor.rooms.filter(r => r.selected && r.action !== 'SKIP')" :key="room.id" :label="`${room.proposedName}（${room.proposedCode}）`" :value="room.id" /></el-select></el-form-item>

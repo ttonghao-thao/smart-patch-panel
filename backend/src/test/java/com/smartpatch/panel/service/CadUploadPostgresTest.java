@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.smartpatch.panel.config.CadImportProperties;
 import com.smartpatch.panel.config.StorageProperties;
+import com.smartpatch.panel.model.dto.CadRecognitionAdoption;
 import com.smartpatch.panel.nms.NmsOperationAuditService;
 import com.smartpatch.panel.service.impl.LocalStorageService;
 import java.io.IOException;
@@ -13,6 +14,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
@@ -44,6 +46,7 @@ class CadUploadPostgresTest {
             var jdbc = new JdbcTemplate(connection);
             migrate(jdbc, "V1__final_schema.sql");
             migrate(jdbc, "V2__cad_recognition_engine.sql");
+            migrate(jdbc, "V3__cad_recognition_review_protection.sql");
             long building = jdbc.queryForObject("insert into buildings (code,name) values ('QA','CAD QA') returning id", Long.class);
             var mapper = new ObjectMapper();
             var storage = new StorageProperties();
@@ -95,10 +98,104 @@ class CadUploadPostgresTest {
                 assertEquals(1, paths.count());
             }
             verifyWorkingCoordinates(jdbc, imports);
+            verifyRecognitionAdoption(jdbc, imports, transactions, mapper);
+            verifyAnchoredGeometry(jdbc, imports);
         } finally {
             connection.setSchema(null);
             server.execute("drop schema " + schema + " cascade");
         }
+    }
+
+    private void verifyRecognitionAdoption(JdbcTemplate jdbc, CadImportService imports, TransactionTemplate tx,
+                                           ObjectMapper mapper) throws IOException {
+        long job = jdbc.queryForObject("select id from cad_import_jobs", Long.class);
+        long floor = jdbc.queryForObject("select id from cad_floor_candidates", Long.class);
+        long point = jdbc.queryForObject("select id from cad_info_point_candidates", Long.class);
+        long originalSheet = jdbc.queryForObject("select id from cad_import_sheets", Long.class);
+        UUID token = UUID.fromString(jdbc.queryForObject("select parse_token::text from cad_parse_runs", String.class));
+        var directory = Files.createDirectories(root.resolve(".cad-runs").resolve(Long.toString(job)).resolve(token.toString()));
+        var bounds = Map.of("minX", 50, "maxX", 250, "minY", 100, "maxY", 500);
+        var existing = Map.of("key", "F1-WEAK", "floorKey", "F1", "geometryFileName", "geometry-001.json");
+        var newSheet = Map.ofEntries(Map.entry("key", "F2-WEAK"), Map.entry("floorKey", "F2"), Map.entry("title", "二层"),
+            Map.entry("floorName", "二层"), Map.entry("floorLabel", "2F"), Map.entry("floorNo", 2), Map.entry("layout", "Model"),
+            Map.entry("geometryFileName", "geometry-002.json"), Map.entry("previewFileName", "sheet-002.svg"), Map.entry("bounds", bounds));
+        var changed = Map.of("key", "point-key", "localId", "D1", "serviceType", "DATA", "handle", "31",
+            "xPercent", 45, "yPercent", 70, "sourceX", 140, "sourceY", 220);
+        Files.writeString(directory.resolve("result.json"), mapper.writeValueAsString(Map.of("sheets", List.of(existing, newSheet))));
+        Files.writeString(directory.resolve("geometry-001.json"), mapper.writeValueAsString(Map.of("sheetKey", "F1-WEAK", "points", List.of(changed))));
+        Files.writeString(directory.resolve("geometry-002.json"), "{\"sheetKey\":\"F2-WEAK\"}");
+        Files.writeString(directory.resolve("sheet-002.svg"), "<svg xmlns=\"http://www.w3.org/2000/svg\"/>");
+        jdbc.update("update cad_import_jobs set status = 'NEEDS_REVIEW' where id = ?", job);
+        jdbc.update("update cad_parse_runs set status = 'SUCCEEDED',report = '{\"reparseDiff\":{}}'::jsonb");
+        jdbc.update("update cad_info_point_candidates set engine_key='point-key', source_entity_handle='31',cad_local_id='D1',review_protected=true where id=?", point);
+        long removed = jdbc.queryForObject("""
+            insert into cad_info_point_candidates(job_id,floor_candidate_id,source_sheet_id,engine_key,proposed_code)
+                values (?, ?, ?, 'missing-key', 'D2') returning id
+            """, Long.class, job, floor, originalSheet);
+        long revision = jdbc.queryForObject("select review_version from cad_import_jobs where id = ?", Long.class, job);
+        var choices = List.of(
+            new CadRecognitionAdoption.Choice("F2-WEAK", CadRecognitionAdoption.Kind.SHEET, "F2-WEAK", CadRecognitionAdoption.Decision.ADD),
+            new CadRecognitionAdoption.Choice("F1-WEAK", CadRecognitionAdoption.Kind.POINT, "point-key", CadRecognitionAdoption.Decision.UPDATE),
+            new CadRecognitionAdoption.Choice("F1-WEAK", CadRecognitionAdoption.Kind.POINT, "missing-key", CadRecognitionAdoption.Decision.REMOVE));
+        assertThrows(ResponseStatusException.class, () -> tx.execute(status -> adopt(imports, job, new CadRecognitionAdoption(revision, token, choices))));
+        assertEquals(1, jdbc.queryForObject("select count(*) from cad_import_sheets", Integer.class));
+        assertEquals(55.0, jdbc.queryForObject("select source_x from cad_info_point_candidates where id = ?", Double.class, point));
+        jdbc.update("update cad_info_point_candidates set review_protected=false where id=?", point);
+        tx.execute(status -> adopt(imports, job, new CadRecognitionAdoption(revision, token, choices)));
+        assertEquals(2, jdbc.queryForObject("select count(*) from cad_import_sheets", Integer.class));
+        assertEquals(2, jdbc.queryForObject("select count(*) from cad_floor_candidates", Integer.class));
+        assertEquals(140.0, jdbc.queryForObject("select source_x from cad_info_point_candidates where id = ?", Double.class, point));
+        assertEquals("SKIP", jdbc.queryForObject("select action from cad_info_point_candidates where id = ?", String.class, removed));
+        assertThrows(ResponseStatusException.class, () -> tx.execute(status -> adopt(imports, job, new CadRecognitionAdoption(revision, token, choices))));
+    }
+
+    private Map<String, Object> adopt(CadImportService imports, long job, CadRecognitionAdoption request) {
+        try {
+            return imports.adoptRecognition(job, request, "fixture-reviewer");
+        } catch (IOException error) {
+            throw new java.io.UncheckedIOException(error);
+        }
+    }
+
+    private void verifyAnchoredGeometry(JdbcTemplate jdbc, CadImportService imports) {
+        long job = jdbc.queryForObject("select id from cad_import_jobs", Long.class);
+        long floor = jdbc.queryForObject("select id from cad_floor_candidates where floor_key='F1'", Long.class);
+        long main = jdbc.queryForObject("select id from cad_import_sheets where sheet_key='F1-WEAK'", Long.class);
+        long aux = jdbc.queryForObject("""
+            insert into cad_import_sheets(job_id,sheet_key,floor_label,bounds_json,registration_json)
+                values (?, 'F1-AUX', '1F', '{"minX":0,"maxX":300,"minY":0,"maxY":600}',
+                    '{"method":"MANUAL_AFFINE","targetSheetKey":"F1-WEAK","transformVersion":8,"anchors":[
+                       {"sourceX":0,"sourceY":0,"targetX":10,"targetY":10},
+                       {"sourceX":100,"sourceY":0,"targetX":90,"targetY":10},
+                       {"sourceX":0,"sourceY":100,"targetX":10,"targetY":90}]}'::jsonb) returning id
+            """, Long.class, job);
+        long point = jdbc.queryForObject("select id from cad_info_point_candidates where engine_key='point-key'", Long.class);
+        jdbc.update("""
+            update cad_info_point_candidates set coordinate_sheet_id = ?, x_percent = 30, y_percent = 40,
+                anchor_sheet_id = ?, anchor_x_percent = 30, anchor_y_percent = 40, review_protected=true where id=?
+            """, aux, aux, point);
+        long room = jdbc.queryForObject("""
+            insert into cad_room_candidates(job_id,floor_candidate_id,source_text,proposed_name,proposed_code,coordinate_sheet_id)
+                values (?, ?, 'fixture', 'Room', 'R1', ?) returning id
+            """, Long.class, job, floor, aux);
+        String rings = "{\"type\":\"Polygon\",\"coordinates\":[[[10,10],[70,10],[70,70],[10,70],[10,10]],[[20,20],[30,20],[30,30],[20,30],[20,20]]]}";
+        jdbc.update("""
+            insert into cad_room_geometries(room_candidate_id,space_type,source_geometry,geometry,coordinate_sheet_id,anchor_geometry,anchor_sheet_id)
+                values (?, 'UNKNOWN', ?::jsonb, ?::jsonb, ?, ?::jsonb, ?)
+            """, room, rings, rings, aux, rings, aux);
+        imports.projectWorkingCoordinates(job, 8);
+        imports.synchronizeWorkingCoordinates(job, 8);
+        assertEquals(main, jdbc.queryForObject("select coordinate_sheet_id from cad_info_point_candidates where id=?", Long.class, point));
+        assertEquals(List.of(140.0, 34.0, 42.0, 118.0, 332.0), jdbc.queryForObject("""
+            select source_x,x_percent,y_percent,floor_x,floor_y from cad_info_point_candidates where id=?
+            """, (rs, i) -> List.of(rs.getDouble(1),rs.getDouble(2),rs.getDouble(3),rs.getDouble(4),rs.getDouble(5)), point));
+        assertEquals(main, jdbc.queryForObject("select coordinate_sheet_id from cad_room_geometries where room_candidate_id=?", Long.class, room));
+        assertEquals(2, jdbc.queryForObject("select jsonb_array_length(geometry->'coordinates') from cad_room_geometries where room_candidate_id=?", Integer.class, room));
+        jdbc.update("update cad_floor_candidates set primary_sheet_id=? where id=?", aux, floor);
+        imports.projectWorkingCoordinates(job, 9);
+        assertEquals(aux, jdbc.queryForObject("select coordinate_sheet_id from cad_room_geometries where room_candidate_id=?", Long.class, room));
+        assertEquals(30.0, jdbc.queryForObject("select x_percent::float8 from cad_info_point_candidates where id=?", Double.class, point));
+        assertEquals(Boolean.TRUE, jdbc.queryForObject("select anchor_geometry=geometry and source_geometry=geometry from cad_room_geometries where room_candidate_id=?", Boolean.class, room));
     }
 
     private void verifyWorkingCoordinates(JdbcTemplate jdbc, CadImportService imports) {

@@ -6,10 +6,14 @@ public final class CadAffineTransform {
     private final double[] y;
 
     public CadAffineTransform(double[][] anchors) {
+        this(anchors, true);
+    }
+
+    CadAffineTransform(double[][] anchors, boolean manual) {
         if (anchors.length != 3) throw new IllegalArgumentException("请提供三组配准控制点");
         for (double[] row : anchors) {
             if (row.length != 4) throw new IllegalArgumentException("每组控制点需要源 X/Y 和主图 X/Y");
-            for (double n : row) if (!Double.isFinite(n) || n < 0 || n > 100) throw new IllegalArgumentException("控制点必须在图纸内");
+            for (double n : row) if (!Double.isFinite(n) || manual && (n < 0 || n > 100)) throw new IllegalArgumentException("控制点必须在图纸内");
         }
         x = solve(anchors, 2);
         y = solve(anchors, 3);
@@ -35,8 +39,21 @@ public final class CadAffineTransform {
     }
 
     public double[] apply(double sourceX, double sourceY) {
-        double a = x[0] * sourceX + x[1] * sourceY + x[2];
-        double b = y[0] * sourceX + y[1] * sourceY + y[2];
+        return inSheet(project(sourceX, sourceY));
+    }
+
+    double[] project(double sourceX, double sourceY) {
+        return new double[]{x[0] * sourceX + x[1] * sourceY + x[2], y[0] * sourceX + y[1] * sourceY + y[2]};
+    }
+
+    double[] inverse(double targetX, double targetY) {
+        double a = targetX - x[2], b = targetY - y[2];
+        double determinant = x[0] * y[1] - x[1] * y[0];
+        return new double[]{(y[1] * a - x[1] * b) / determinant, (x[0] * b - y[0] * a) / determinant};
+    }
+
+    static double[] inSheet(double[] coordinate) {
+        double a = coordinate[0], b = coordinate[1];
         if (!Double.isFinite(a) || !Double.isFinite(b) || a < -1e-6 || b < -1e-6 || a > 100.000001 || b > 100.000001) {
             throw new IllegalArgumentException("配准结果超出主图，请检查控制点或逐点调整");
         }

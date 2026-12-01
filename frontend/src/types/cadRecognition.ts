@@ -6,8 +6,13 @@ export type CadLayer = {
   id: number; layerName: string; category: string; visible: boolean; selected: boolean; evidence?: string; entityCount: number;
 };
 export type CadEvidence = {
-  evidence?: Record<string, string>; sourceHandles?: string[]; warnings?: string[]; mergeSuggestions?: unknown[];
+  evidence?: Record<string, unknown> & { identifierConflict?: boolean; identifierEvidence?: CadIdentifierEvidence[] };
+  sourceHandles?: string[]; warnings?: string[]; mergeSuggestions?: unknown[];
   sourceEntities?: { entityId: string; blockName?: string; layer: string }[];
+};
+export type CadIdentifierEvidence = {
+  method: string; sourceHandle: string; leaderHandle?: string; attributeTag?: string;
+  values: { identifier: string; serviceType: string; rule: string }[];
 };
 export type CadProgress = {
   status: string; progress: number; queuePosition?: number; cancelRequested?: boolean;
@@ -43,6 +48,7 @@ export type CadUnknownGroup = {
 export type CadRegistrationAnchor = { sourceX: number; sourceY: number; targetX: number; targetY: number };
 export type CadRegistration = { targetSheetKey: string; method: string; residual?: number; anchors: CadRegistrationAnchor[] };
 type CadRecognitionDiff = { counts: Record<string, number>; changes: { state: string; key: string; label: string; candidateIds: number[] }[] };
+export type CadDiffChoice = { sheetKey: string; key: string; kind: 'SHEET' | 'ROOM' | 'POINT'; decision: 'ADD' | 'UPDATE' | 'REMOVE' | 'KEEP' };
 export type CadRun = {
   parseToken: string; status: string; local: boolean;
   report: {
@@ -52,5 +58,7 @@ export type CadRun = {
     performance?: { elapsedMs: number; peakMemoryMb: number; expandedEntityCount: number };
     candidateDiff?: Record<'rooms' | 'points', { newCount: number; existingCount: number; additions: { key: string; label: string }[] }>;
     reparseDiff?: { sheets: { sheetKey: string; state: string; rooms?: CadRecognitionDiff; points?: CadRecognitionDiff }[] };
+    adoptions?: CadDiffChoice[];
+    selectionGeometry?: { state: 'READY' | 'EMPTY' | 'TOO_COMPLEX'; geometry?: CadPosition[][]; message?: string };
   };
 };

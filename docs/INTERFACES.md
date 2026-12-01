@@ -228,6 +228,7 @@ CAD 任务上传使用 `POST /api/cad/imports`，multipart 参数为已有 `buil
 | `/api/cad/imports/{id}/geometry?sheetId=` | GET。按图提供房间边界、符号实例、资产、管线及拓扑候选 |
 | `/api/cad/imports/{id}/recognize-region` | POST。提供 `reviewVersion`、`sheetKey` 和可选 `layers`、`bounds=[左,上,右,下]` 百分比范围 |
 | `/api/cad/imports/{id}/recognize-region/apply` | POST。提供 `reviewVersion`、`parseToken`、已选择的 `roomKeys`、`pointKeys` 和 `applyOther`，只纳入新增项 |
+| `/api/cad/imports/{id}/recognition-diff/apply` | POST。实体 `{reviewVersion, parseToken, choices:[{sheetKey,kind,key,decision}]}`。最多 500 项，`kind` 为 `SHEET/ROOM/POINT`，`decision` 为 `ADD/UPDATE/REMOVE/KEEP`。只处理最新成功批次，事务中重核差异与人工保护。移除标记跳过并保留来源，冲突可记为保留人工结果 |
 | `/api/cad/imports/{id}/calibration` | PUT。提供 `reviewVersion`、`sheetId`、`x1/y1/x2/y2` 百分比和 `knownMeters` |
 | `/api/cad/imports/{id}/publish-preview` | GET。返回当前版本、变更统计、阻断项与待创建交换机身份 |
 | `/api/cad/symbol-templates`、`/symbol-templates/{id}` | GET、POST、PUT、DELETE。按 `buildingId` 查询适用模板。写入已有模板需要 `version`，DELETE 以 query 传版本 |
@@ -241,9 +242,11 @@ CAD 任务上传使用 `POST /api/cad/imports`，multipart 参数为已有 `buil
 
 后端到转换器保留 `POST /convert/building-dxf` 和 `GET /health`。请求带 `schemaVersion=2.0`、任务 ID、`parseToken`、共享路径、区域、编号规则、图层配置、符号模板、识别选项及可选局部范围。JSON 结果含引擎版本、原图校验值、图层和图纸元数据、质量、阶段耗时及报告。大型候选证据和几何保存在执行专用目录。Backend 验证身份、校验值和文件引用后读取 JSON，发布 SVG 使用既有底图链接。进度、心跳和取消指令通过原子文件交接。 [转换服务](../cad-converter/app.py)
 
-I29 内部契约补记。`jobId` 按正十进制 ASCII 字符串传输，长度 1 至 19。`parseToken` 由 Backend 生成 UUID，HTTP 契约要求小写 ASCII 十六进制及标准连字符位置。源文件须为共享根内且不在运行目录中的真实文件，输出目录须为同一根下 `.cad-runs/<jobId>/<parseToken>` 的规范路径，路径或身份不匹配返回 400。后端 REST 任务 ID 接口保持原样。 [请求定义](../cad-converter/cad_engine/contracts.py) · [路径校验](../cad-converter/app.py)
+I29 内部契约已由用户批准。`jobId` 按正十进制 ASCII 字符串传输，长度 1 至 19。`parseToken` 由 Backend 生成 UUID，HTTP 契约要求小写 ASCII 十六进制及标准连字符位置。源文件须为共享根内且不在运行目录中的真实文件，输出目录须为同一根下 `.cad-runs/<jobId>/<parseToken>` 的规范路径，路径或身份不匹配返回 400。后端 REST 任务 ID 接口保持原样。 [请求定义](../cad-converter/cad_engine/contracts.py) · [路径校验](../cad-converter/app.py)
 
 整图重复识别的每次执行保留自己的报告与解析产物。有存量图纸时，`report.runs[].report.reparseDiff.sheets` 按图列出房间和点位差异，现有候选继续作为复核工作区。局部申请纳入前再核对候选身份与冲突。房间边界的复核保存和事务发布均校验外环、自相交及孔洞拓扑。
+
+局部执行的快照包含已保存的图框、图层及范围。图框内原始几何可由 `selectionGeometry` 用于创建模板，尺寸为 CAD 绘图单位。F113 识别冲突为 `IDENTIFIER_CONFLICT`，候选 `evidence.evidence.identifierEvidence` 保留编号、属性标签、实体和引线句柄。存在冲突时须逐项人工确认。候选几何保存编辑图的锚点及主图投影，原始 CAD 证据保留。图元或几何未能映射时保持来源图语义。
 
 <a id="config"></a>
 ## 运行配置契约

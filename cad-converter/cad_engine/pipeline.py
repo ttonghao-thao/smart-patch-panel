@@ -18,10 +18,10 @@ from .entities import Drawing
 from .ingestion import load
 from .registration import align, anchors
 from .rendering import render
-from .sheets import NON_PLANS, SpatialSheetIndex, covers, discover, layer_inventory, size
+from .sheets import NON_PLANS, SpatialSheetIndex, as_sheet, covers, discover, layer_inventory, size
 from .spaces import RoomIndex, detect_rooms
 from .symbols import (
-    builtin_templates, exclusions, gather, identifier_rules, match_glyphs, symbol_results,
+    builtin_templates, capture_selection, exclusions, gather, identifier_rules, match_glyphs, symbol_results,
 )
 from .topology import topology
 
@@ -42,6 +42,23 @@ def limits():
         int(os.environ.get("CAD_MAX_BLOCK_DEPTH", "20")),
         int(os.environ.get("CAD_MAX_EXPANDED_ENTITIES", "2000000")),
     )
+
+
+def runtime_evidence():
+    snapshot = {"configured": {
+        "maxConcurrentJobs": int(os.environ.get("CAD_MAX_CONCURRENT_JOBS", "1")),
+        "timeoutSeconds": int(os.environ.get("CAD_PARSE_TIMEOUT_SECONDS", "600")),
+        "processMemoryMiB": int(os.environ.get("CAD_MAX_PROCESS_MEMORY_MB", "3584")),
+        "workDirectoryMiB": int(os.environ.get("CAD_MAX_WORK_DIR_MB", "2048")),
+    }}
+    paths = {"membership": Path("/proc/self/cgroup"), "cpuMax": Path("/sys/fs/cgroup/cpu.max"),
+             "memoryMax": Path("/sys/fs/cgroup/memory.max"), "memoryPeak": Path("/sys/fs/cgroup/memory.peak")}
+    for key, path in paths.items():
+        try:
+            snapshot[key] = path.read_text().strip()
+        except OSError:
+            continue
+    return snapshot
 
 
 def run(request: ConvertRequest, output: Path, diagnostics=None):
@@ -74,7 +91,7 @@ def run(request: ConvertRequest, output: Path, diagnostics=None):
     stage("CLASSIFYING_SHEETS", 35, "正在识别布局、图框、楼层和专业")
     indexes = {key: SpatialSheetIndex(rows) for key, rows in drawing.layouts.items()}
     sheets = discover(drawing, request.regions, indexes)
-    layers = layer_inventory(drawing, request.layerProfiles)
+    layers = layer_inventory(drawing, [profile.model_dump() for profile in request.layerProfiles])
     if diagnostics is not None:
         diagnostics.inventory(drawing, layers)
     metadata = {r["name"]: r for r in layers}
@@ -84,6 +101,12 @@ def run(request: ConvertRequest, output: Path, diagnostics=None):
 
     if request.selection:
         sheets = [s for s in sheets if s.key == request.selection.sheetKey]
+        if not sheets and (region := request.selection.sheetRegion) and region.layout in indexes:
+            chosen = as_sheet(region.title, region.layout, (region.minX, region.minY, region.maxX, region.maxY),
+                              "REVIEWED_REGION", region.floorNo)
+            chosen.key = request.selection.sheetKey
+            chosen.primary = request.selection.primary
+            sheets = [chosen]
         if not sheets:
             raise ValueError("局部重识别的图纸区域已变化，请刷新后选择")
     if sum(drawing.unsupported.values()):
@@ -91,12 +114,13 @@ def run(request: ConvertRequest, output: Path, diagnostics=None):
                        "entityTypes": dict(drawing.unsupported)})
 
     result, legend_rows, unknowns, geometry_files, reference = [], [], {}, [], {}
-    rules = identifier_rules(request.recognitionRules)
-    templates = request.symbolTemplates + builtin_templates()
+    rules = identifier_rules([rule.model_dump() for rule in request.recognitionRules])
+    templates = [template.model_dump(exclude_none=True) for template in request.symbolTemplates] + builtin_templates()
     unit_code = int(doc.units or 0)
     option = request.recognitionOptions
     block_cache = {}
     overlay_count = Counter()
+    selection_geometry = None
     for i, sheet in enumerate(sheets):
         sheet_start = time.monotonic()
         space_trace = {} if diagnostics is not None else None
@@ -129,7 +153,7 @@ def run(request: ConvertRequest, output: Path, diagnostics=None):
         ) else ([], RoomIndex([], size(sheet.bounds)))
         match_glyphs(glyphs, templates, option.enableImageMatching, sheet_issues)
         symbols, points, assets, groups = symbol_results(glyphs, children, recognition_rows, rules, sheet.bounds,
-                                                         room_index, sheet, option, layer, identifier_trace)
+                                                         room_index, sheet, option, layer, sheet_issues, identifier_trace)
         selection = request.selection
         selection_box = box(*selection.bounds) if selection and selection.bounds else None
         route_bounds = None
@@ -141,6 +165,7 @@ def run(request: ConvertRequest, output: Path, diagnostics=None):
                 x0, y0, x1, y1 = selection.bounds
                 route_bounds = (left + (right-left)*x0/100, top - (top-bottom)*y1/100,
                                 left + (right-left)*x1/100, top - (top-bottom)*y0/100)
+                selection_geometry = capture_selection(relevant, route_bounds, selected_layers)
             route_rows = [e for e in recognition_rows if (not selected_layers or e.layer in selected_layers)
                           and (not route_bounds or e.point is None or covers(route_bounds, e.point))]
             route_glyphs = [g for g in glyphs if (not selected_layers or g.entity.layer in selected_layers)
@@ -213,6 +238,8 @@ def run(request: ConvertRequest, output: Path, diagnostics=None):
                 risers.setdefault(junction["reference"], []).append({"sheetKey": sheet["key"],
                                                                       "floorKey": sheet["floorKey"], **junction})
     totals = {key: sum(len(row[key]) for row in result) for key in ("rooms", "points", "assets", "symbols", "routes", "topologyCandidates")}
+    point_methods = Counter(point["evidence"]["identifier"] for sheet in result for point in sheet["points"])
+    point_conflicts = sum(bool(point["evidence"].get("identifierConflict")) for sheet in result for point in sheet["points"])
     for i, row in enumerate(result):
         filename = f"geometry-{i+1:03}.json"
         artifact = {"sheetKey": row["key"], "topology": row.pop("topology")}
@@ -234,15 +261,17 @@ def run(request: ConvertRequest, output: Path, diagnostics=None):
     return Result(
         sourceFormat=source_format, dxfVersion=doc.dxfversion, units=unit, layers=layers, sheets=result,
         symbolMappings=[{"sourcePattern": pattern, "serviceType": kind} for _, kind, pattern in rules],
-        geometryFiles=geometry_files, legends=legend_rows, unknownSymbolGroups=list(unknowns.values()),
+        geometryFiles=geometry_files, legends=legend_rows, unknownSymbolGroups=list(unknowns.values()), selectionGeometry=selection_geometry,
         issues=issues[:1000], summary={"sheetCount": len(result), "units": unit, "checksumSha256": checksum, **totals},
         qualityReport={
             "totals": totals, "confidenceLevels": dict(overlay_count), "issueCounts": dict(issue_counts),
+            "pointIdentifierCounts": dict(point_methods), "pointsWithIdentifierConflict": point_conflicts,
             "recognizedEntities": dict(drawing.coverage), "unsupportedEntities": dict(drawing.unsupported),
             "entityCoverage": round(sum(drawing.coverage.values()) /
                                     max(1, sum(drawing.coverage.values()) + sum(drawing.unsupported.values())), 4),
             "crossFloorRisers": {key: rows for key, rows in risers.items() if len({r["floorKey"] for r in rows}) > 1},
             "stageElapsedMs": stages, "rollup": "CANDIDATE_EVIDENCE",
         },
-        performance={"elapsedMs": elapsed_ms, "peakMemoryMb": memory, "expandedEntityCount": drawing.expanded},
+        performance={"elapsedMs": elapsed_ms, "peakMemoryMb": memory, "expandedEntityCount": drawing.expanded,
+                     "runtime": runtime_evidence()},
     )

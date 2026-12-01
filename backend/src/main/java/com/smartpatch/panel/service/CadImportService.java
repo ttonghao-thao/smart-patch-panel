@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.smartpatch.panel.config.CadImportProperties;
 import com.smartpatch.panel.config.StorageProperties;
+import com.smartpatch.panel.model.dto.CadRecognitionAdoption;
 import com.smartpatch.panel.model.dto.StoredFile;
 import com.smartpatch.panel.nms.NmsOperationAuditService;
 import java.io.IOException;
@@ -330,9 +331,10 @@ public class CadImportService {
         updateRooms(id, list(payload.get("rooms")));
         updatePoints(id, list(payload.get("points")));
         updateFloors(id, list(payload.get("floors")));
-        synchronizeWorkingCoordinates(id, number(job.get("reviewVersion")) + 1);
         planPublication.review(id, payload.get("decisions"));
         saveRoomGeometries(id, list(payload.get("roomGeometries")));
+        projectWorkingCoordinates(id, number(job.get("reviewVersion")) + 1);
+        synchronizeWorkingCoordinates(id, number(job.get("reviewVersion")) + 1);
         List<String> issues = validatePublishReadiness(id, number(job.get("buildingId")));
         String status = issues.isEmpty() ? "READY_TO_PUBLISH" : "NEEDS_REVIEW";
         jdbcTemplate.update(
@@ -574,21 +576,7 @@ public class CadImportService {
             String sheetKey = safe(sheet.get("key"));
             String floorKey = safe(sheet.get("floorKey"));
             boolean isPlan = !Boolean.FALSE.equals(sheet.get("isPlan"));
-            Map<String, Object> metadata = new LinkedHashMap<>();
-            for (String field : List.of("sheetEvidence", "viewportHandle", "floorRange", "topology")) {
-                if (sheet.get(field) != null) {
-                    metadata.put(field, sheet.get(field));
-                }
-            }
-            Long sheetId = jdbcTemplate.queryForObject("""
-                insert into cad_import_sheets(job_id, sheet_key, sheet_title, floor_label, professional_type,
-                    bounds_json, preview_url, entity_count, selected, primary_floor_plan, layout_name,
-                    plan_sheet, recognition_metadata, registration_json, geometry_file)
-                    values (?, ?, ?, ?, ?, ?::jsonb, ?, ?, true, ?, ?, ?, ?::jsonb, ?::jsonb, ?) returning id
-                """, Long.class, id, sheetKey, sheet.get("title"), sheet.get("floorLabel"),
-                safe(sheet.get("professionalType")), json(sheet.get("bounds")), sheet.get("previewUrl"),
-                integer(sheet.get("entityCount")), bool(sheet.get("primary")), sheet.get("layout"), isPlan,
-                json(metadata), sheet.get("registration") == null ? null : json(sheet.get("registration")), sheet.get("geometryFileName"));
+            Long sheetId = insertRecognizedSheet(id, sheet, isPlan);
             sheetIds.put(sheetKey, sheetId);
             sheet.put("id", sheetId);
             if (!isPlan) {
@@ -635,6 +623,25 @@ public class CadImportService {
                 "units", safe(parsed.get("units")), "recognition", parsed.getOrDefault("summary", Map.of()),
                 "engineVersion", parsed.getOrDefault("engineVersion", "2.0.0")
             )), id);
+    }
+
+    private Long insertRecognizedSheet(long id, Map<String, Object> sheet, boolean isPlan) {
+        String sheetKey = safe(sheet.get("key"));
+        Map<String, Object> metadata = new LinkedHashMap<>();
+        for (String field : List.of("sheetEvidence", "viewportHandle", "floorRange", "topology")) {
+            if (sheet.get(field) != null) {
+                metadata.put(field, sheet.get(field));
+            }
+        }
+        return jdbcTemplate.queryForObject("""
+            insert into cad_import_sheets(job_id, sheet_key, sheet_title, floor_label, professional_type,
+                bounds_json, preview_url, entity_count, selected, primary_floor_plan, layout_name,
+                plan_sheet, recognition_metadata, registration_json, geometry_file)
+                values (?, ?, ?, ?, ?, ?::jsonb, ?, ?, true, ?, ?, ?, ?::jsonb, ?::jsonb, ?) returning id
+            """, Long.class, id, sheetKey, sheet.get("title"), sheet.get("floorLabel"),
+            safe(sheet.get("professionalType")), json(sheet.get("bounds")), sheet.get("previewUrl"),
+            integer(sheet.get("entityCount")), bool(sheet.get("primary")), sheet.get("layout"), isPlan,
+            json(metadata), sheet.get("registration") == null ? null : json(sheet.get("registration")), sheet.get("geometryFileName"));
     }
 
     private void setReviewStatusAfterPreview(long id, Long buildingId) {
@@ -771,28 +778,64 @@ public class CadImportService {
                 sheets.add(Map.of("sheetKey", key, "state", current == null ? "REMOVED" : "ADDED"));
                 continue;
             }
-            long sheetId = number(original.get("id"));
-            var rooms = jdbcTemplate.queryForList("""
-                select r.id, r.engine_key, r.source_entity_handle, r.source_text as source_label,
-                    r.source_x, r.source_y, g.source_geometry::text as source_geometry, r.action, r.confirmed,
-                    r.target_room_id as binding
-                from cad_room_candidates r left join cad_room_geometries g on g.room_candidate_id = r.id
-                where r.source_sheet_id = ? order by r.id
-                """, sheetId);
-            var points = jdbcTemplate.queryForList("""
-                select id, engine_key, source_entity_handle, cad_local_id as source_label, source_x, source_y,
-                    action, confirmed, target_info_point_id as binding
-                from cad_info_point_candidates where source_sheet_id = ? order by id
-                """, sheetId);
-            sheets.add(Map.of("sheetKey", key, "state", "MATCHED",
-                "rooms", compareRecognition(rooms, list(current.get("rooms")), true),
-                "points", compareRecognition(points, list(current.get("points")), false)));
+            sheets.add(sheetRecognitionDiff(number(original.get("id")), key, current, null));
         }
         return Map.of("sheets", sheets);
     }
 
+    Map<String, Object> localRecognitionDiff(long jobId, Map<String, Object> sheet,
+                                             Map<String, Object> geometry, Object selection) {
+        String key = safe(sheet.get("key"));
+        long sheetId = number(one("select id from cad_import_sheets where job_id = ? and sheet_key = ?", jobId, key).get("id"));
+        var candidateSheet = new LinkedHashMap<>(sheet);
+        candidateSheet.putAll(geometry);
+        return Map.of("sheets", List.of(sheetRecognitionDiff(sheetId, key, candidateSheet, selection)));
+    }
+
+    private Map<String, Object> sheetRecognitionDiff(long sheetId, String key, Map<String, Object> current, Object selection) {
+        var scope = removalScope(current, selection);
+        var rooms = jdbcTemplate.queryForList("""
+            select r.id, r.engine_key, r.source_entity_handle, r.source_text as source_label,
+                r.source_x, r.source_y, g.source_geometry::text as source_geometry, r.action, r.confirmed,
+                r.target_room_id as binding, r.review_protected, r.selected, (ev.evidence->'evidence')::text as evidence_json,
+                ev.evidence->'sourceEntities'->0->>'layer' as source_layer
+            from cad_room_candidates r left join cad_room_geometries g on g.room_candidate_id = r.id
+            left join cad_candidate_evidence ev on ev.job_id = r.job_id and ev.candidate_type = 'ROOM' and ev.candidate_id = r.id
+            where r.source_sheet_id = ? order by r.id
+            """, sheetId);
+        var points = jdbcTemplate.queryForList("""
+            select p.id, p.engine_key, p.source_entity_handle, p.cad_local_id as source_label, p.source_x, p.source_y,
+                p.action, p.confirmed, p.target_info_point_id as binding, p.review_protected, p.selected,
+                (ev.evidence->'evidence')::text as evidence_json, ev.evidence->'sourceEntities'->0->>'layer' as source_layer
+            from cad_info_point_candidates p left join cad_candidate_evidence ev
+                on ev.job_id = p.job_id and ev.candidate_type = 'POINT' and ev.candidate_id = p.id
+            where p.source_sheet_id = ? order by p.id
+            """, sheetId);
+        return Map.of("sheetKey", key, "state", "MATCHED",
+            "rooms", compareRecognition(rooms, list(current.get("rooms")), true, scope),
+            "points", compareRecognition(points, list(current.get("points")), false, scope));
+    }
+
+    private java.util.function.Predicate<Map<String, Object>> removalScope(Map<String, Object> sheet, Object selection) {
+        if (!(selection instanceof Map<?, ?> scope)) return row -> true;
+        List<?> layers = scope.get("layers") instanceof List<?> values ? values : List.of();
+        if (!(scope.get("bounds") instanceof List<?> bounds) || !(sheet.get("bounds") instanceof Map<?, ?> frame)) {
+            return row -> scope.get("bounds") == null && (layers.isEmpty() || layers.contains(row.get("source_layer")));
+        }
+        double minX = ((Number) frame.get("minX")).doubleValue(), maxX = ((Number) frame.get("maxX")).doubleValue();
+        double minY = ((Number) frame.get("minY")).doubleValue(), maxY = ((Number) frame.get("maxY")).doubleValue();
+        double left = minX + (maxX - minX) * ((Number) bounds.get(0)).doubleValue() / 100;
+        double right = minX + (maxX - minX) * ((Number) bounds.get(2)).doubleValue() / 100;
+        double top = maxY - (maxY - minY) * ((Number) bounds.get(1)).doubleValue() / 100;
+        double bottom = maxY - (maxY - minY) * ((Number) bounds.get(3)).doubleValue() / 100;
+        return row -> (layers.isEmpty() || layers.contains(row.get("source_layer")))
+            && row.get("source_x") instanceof Number x && row.get("source_y") instanceof Number y
+            && x.doubleValue() >= left && x.doubleValue() <= right && y.doubleValue() >= bottom && y.doubleValue() <= top
+            && row.get("source_geometry") == null; // A partly intersecting room boundary cannot establish absence.
+    }
+
     private Map<String, Object> compareRecognition(List<Map<String, Object>> previous, List<Map<String, Object>> proposals,
-                                                    boolean rooms) {
+                                                    boolean rooms, java.util.function.Predicate<Map<String, Object>> removalScope) {
         Map<String, Map<String, Object>> byKey = new LinkedHashMap<>();
         Map<String, List<Map<String, Object>>> byHandle = new LinkedHashMap<>();
         Map<String, List<Map<String, Object>>> byLabel = new LinkedHashMap<>();
@@ -804,6 +847,8 @@ public class CadImportService {
             if (!label.isBlank()) byLabel.computeIfAbsent(label, ignored -> new ArrayList<>()).add(row);
         }
         Set<Object> seen = new HashSet<>();
+        Set<String> proposedKeys = new HashSet<>();
+        proposals.forEach(row -> proposedKeys.add(safe(row.get("key"))));
         Map<String, Integer> counts = new LinkedHashMap<>();
         List<Map<String, Object>> changes = new ArrayList<>();
         for (var proposal : proposals) {
@@ -812,26 +857,47 @@ public class CadImportService {
             if (exact == null) {
                 var overlaps = new ArrayList<>(byHandle.getOrDefault(safe(proposal.get("handle")), List.of()));
                 byLabel.getOrDefault(label, List.of()).stream().filter(row -> !overlaps.contains(row)).forEach(overlaps::add);
-                overlaps.forEach(row -> seen.add(row.get("id")));
-                recordRecognitionDiff(counts, changes, overlaps.isEmpty() ? "ADDED" : "CONFLICT", key, label, overlaps);
-                continue;
+                if (overlaps.size() != 1 || seen.contains(overlaps.get(0).get("id"))
+                    || !sameRecognitionOrigin(overlaps.get(0), proposal, label)
+                    || proposedKeys.contains(safe(overlaps.get(0).get("engine_key")))) {
+                    overlaps.forEach(row -> seen.add(row.get("id")));
+                    recordRecognitionDiff(counts, changes, overlaps.isEmpty() ? "ADDED" : "CONFLICT", key, label, overlaps);
+                    continue;
+                }
+                exact = overlaps.get(0);
             }
             seen.add(exact.get("id"));
-            boolean changed = !label.equals(safe(exact.get("source_label")))
+            boolean changed = !key.equals(safe(exact.get("engine_key"))) || !label.equals(safe(exact.get("source_label")))
                 || !sameSourceCoordinate(exact.get("source_x"), proposal.get("sourceX"))
                 || !sameSourceCoordinate(exact.get("source_y"), proposal.get("sourceY"))
+                || !objectMapper.valueToTree(proposal.get("evidence")).equals(objectMapper.valueToTree(
+                    exact.get("evidence_json") == null ? null : recognitionData.object(safe(exact.get("evidence_json")))))
                 || rooms && !objectMapper.valueToTree(proposal.get("sourceGeometry")).equals(
                     objectMapper.valueToTree(exact.get("source_geometry") == null ? null : recognitionData.object(safe(exact.get("source_geometry")))));
-            String state = !changed ? "UNCHANGED" : "SKIP".equals(exact.get("action")) || bool(exact.get("confirmed"))
-                || exact.get("binding") != null ? "CONFLICT" : "MODIFIED";
+            String state = !changed ? "UNCHANGED" : protectedRecognition(exact) ? "CONFLICT" : "MODIFIED";
             recordRecognitionDiff(counts, changes, state, key, label, List.of(exact));
         }
         for (var row : previous) {
-            if (!seen.contains(row.get("id")) && row.get("engine_key") != null) {
-                recordRecognitionDiff(counts, changes, "REMOVED", safe(row.get("engine_key")), safe(row.get("source_label")), List.of(row));
+            if (removalScope.test(row) && !seen.contains(row.get("id")) && row.get("engine_key") != null
+                && !"SKIP".equals(row.get("action"))) {
+                recordRecognitionDiff(counts, changes, protectedRecognition(row) ? "CONFLICT" : "REMOVED",
+                    safe(row.get("engine_key")), safe(row.get("source_label")), List.of(row));
             }
         }
         return Map.of("counts", counts, "changes", changes);
+    }
+
+    private boolean sameRecognitionOrigin(Map<String, Object> existing, Map<String, Object> proposal, String label) {
+        String handle = safe(proposal.get("handle"));
+        return !handle.isBlank() && !label.isBlank() && handle.equals(safe(existing.get("source_entity_handle")))
+            && label.equals(safe(existing.get("source_label")))
+            && sameSourceCoordinate(existing.get("source_x"), proposal.get("sourceX"))
+            && sameSourceCoordinate(existing.get("source_y"), proposal.get("sourceY"));
+    }
+
+    private boolean protectedRecognition(Map<String, Object> row) {
+        return bool(row.get("review_protected")) || bool(row.get("confirmed")) || !bool(row.get("selected"))
+            || !"CREATE".equals(row.get("action")) || row.get("binding") != null || row.get("engine_key") == null;
     }
 
     private boolean sameSourceCoordinate(Object left, Object right) {
@@ -846,6 +912,186 @@ public class CadImportService {
             changes.add(Map.of("state", state, "key", key, "label", label,
                 "candidateIds", related.stream().map(row -> row.get("id")).toList()));
         }
+    }
+
+    @Transactional(rollbackFor = IOException.class)
+    public Map<String, Object> adoptRecognition(Long id, CadRecognitionAdoption request, String operator) throws IOException {
+        var job = lockJob(id);
+        requireStatus(job, JOB_REVIEWABLE, "当前任务不能采纳识别差异");
+        checkReviewVersion(job, Map.of("reviewVersion", request.reviewVersion()));
+        String token = request.parseToken().toString();
+        var run = one("""
+            select id, report::text from cad_parse_runs where job_id = ? and parse_token = ?::uuid
+                and status = 'SUCCEEDED' and id = (select max(id) from cad_parse_runs where job_id = ? and status = 'SUCCEEDED')
+            """, id, token, id);
+        var report = recognitionData.object(safe(run.get("report")));
+        if (!report.containsKey("reparseDiff")) {
+            throw CadRecognitionData.conflict("本批次没有可采纳的识别差异");
+        }
+        var destination = recognitionData.runDirectory(id, token);
+        var result = recognitionData.object(Files.readString(recognitionData.resultArtifact(destination, "result.json", "result\\.json")));
+        Set<String> requestedSheets = new HashSet<>();
+        Set<List<Object>> choices = new HashSet<>();
+        for (var choice : request.choices()) {
+            requestedSheets.add(choice.sheetKey());
+            if (!choices.add(List.of(choice.sheetKey(), choice.kind().name(), choice.key()))) {
+                throw CadRecognitionData.bad("同一个差异只能选择一次");
+            }
+        }
+        var adoptionRecords = new ArrayList<Map<String, Object>>(list(report.get("adoptions")));
+        for (var previous : adoptionRecords) {
+            if (choices.contains(List.of(previous.get("sheetKey"), previous.get("kind"), previous.get("key")))) {
+                throw CadRecognitionData.conflict("所选差异已经处理，请刷新识别报告");
+            }
+        }
+
+        Map<String, Map<String, Object>> fresh = new LinkedHashMap<>();
+        Map<String, Map<String, Object>> changes = new LinkedHashMap<>();
+        Map<String, Long> sheetIds = new LinkedHashMap<>();
+        jdbcTemplate.queryForList("select id, sheet_key from cad_import_sheets where job_id = ?", id)
+            .forEach(row -> sheetIds.put(safe(row.get("sheet_key")), number(row.get("id"))));
+        Object selection = report.get("selection");
+        for (var sheet : list(result.get("sheets"))) {
+            String key = safe(sheet.get("key"));
+            if (!requestedSheets.contains(key)) continue;
+            var geometry = recognitionData.geometryFile(destination, sheet);
+            sheet.putAll(geometry);
+            fresh.put(key, sheet);
+            if (sheetIds.containsKey(key)) {
+                changes.put(key, sheetRecognitionDiff(sheetIds.get(key), key, sheet, selection));
+            }
+        }
+
+        var ordered = request.choices().stream().sorted(java.util.Comparator.comparingInt(choice -> {
+            if (choice.kind() == CadRecognitionAdoption.Kind.SHEET) return 0;
+            int order = choice.kind() == CadRecognitionAdoption.Kind.ROOM ? 1 : 2;
+            return choice.decision() == CadRecognitionAdoption.Decision.REMOVE ? 5 - order : order;
+        })).toList();
+        for (var choice : ordered) {
+            var sheet = fresh.get(choice.sheetKey());
+            if (choice.kind() == CadRecognitionAdoption.Kind.SHEET) {
+                if (selection != null || !choice.key().equals(choice.sheetKey()) || choice.decision() != CadRecognitionAdoption.Decision.ADD
+                    || sheet == null || sheetIds.containsKey(choice.sheetKey())) {
+                    throw CadRecognitionData.conflict("该图框不能作为新增图纸采纳");
+                }
+                Path preview = recognitionData.resultArtifact(destination, sheet.get("previewFileName"), "sheet-[0-9]{3}\\.svg");
+                sheet.put("previewUrl", publicOutputBase(id) + token + "/" + preview.getFileName());
+                adoptNewSheet(id, job, sheet, sheetIds);
+            } else {
+                adoptCandidate(id, job, choice, sheet, changes.get(choice.sheetKey()), sheetIds);
+            }
+            adoptionRecords.add(Map.of("sheetKey", choice.sheetKey(), "kind", choice.kind().name(),
+                "key", choice.key(), "decision", choice.decision().name()));
+        }
+        jdbcTemplate.update("update cad_parse_runs set report = jsonb_set(report, '{adoptions}', ?::jsonb) where id = ?",
+            json(adoptionRecords), run.get("id"));
+        setReviewStatusAfterPreview(id, number(job.get("buildingId")));
+        jdbcTemplate.update("update cad_import_jobs set review_version = review_version + 1 where id = ?", id);
+        auditService.log(operator, "CAD_ADOPT_RECOGNITION_DIFF", "CAD_IMPORT_JOB", id, request, "SUCCESS", "采纳指定识别差异");
+        return detail(id);
+    }
+
+    private void adoptNewSheet(long jobId, Map<String, Object> job, Map<String, Object> sheet, Map<String, Long> sheetIds) {
+        String key = safe(sheet.get("key"));
+        boolean isPlan = !Boolean.FALSE.equals(sheet.get("isPlan"));
+        String floorKey = safe(sheet.get("floorKey"));
+        Long floor = jdbcTemplate.query("select id from cad_floor_candidates where job_id = ? and floor_key = ?",
+            (rs, index) -> rs.getLong(1), jobId, floorKey).stream().findFirst().orElse(null);
+        boolean primary = isPlan && floor == null;
+        sheet.put("primary", primary);
+        long sheetId = insertRecognizedSheet(jobId, sheet, isPlan);
+        sheetIds.put(key, sheetId);
+        if (primary) {
+            floor = jdbcTemplate.queryForObject("""
+                insert into cad_floor_candidates(job_id, floor_key, detected_label, proposed_name, proposed_floor_no,
+                    display_order, primary_sheet_id) values (?, ?, ?, ?, ?, ?, ?) returning id
+                """, Long.class, jobId, floorKey, sheet.get("floorLabel"), sheet.get("floorName"),
+                integerOrNull(sheet.get("floorNo")), integer(sheet.get("displayOrder")), sheetId);
+        }
+        if (isPlan) storeSheetCandidates(jobId, floor, sheetId, sheet, job, sheetIds, false);
+        recognitionData.storeExtras(sheetId, sheet);
+    }
+
+    private void adoptCandidate(long jobId, Map<String, Object> job, CadRecognitionAdoption.Choice choice,
+                                Map<String, Object> sheet, Map<String, Object> diff, Map<String, Long> sheetIds) {
+        boolean room = choice.kind() == CadRecognitionAdoption.Kind.ROOM;
+        String family = room ? "rooms" : "points";
+        if (diff == null || !(diff.get(family) instanceof Map<?, ?> group)) {
+            throw CadRecognitionData.conflict("所选图纸或候选已变化");
+        }
+        String requiredState = switch (choice.decision()) {
+            case ADD -> "ADDED";
+            case UPDATE -> "MODIFIED";
+            case REMOVE -> "REMOVED";
+            case KEEP -> "CONFLICT";
+        };
+        var change = list(group.get("changes")).stream()
+            .filter(item -> choice.key().equals(item.get("key")) && requiredState.equals(item.get("state")))
+            .findFirst().orElseThrow(() -> CadRecognitionData.conflict("所选差异已变化，或现有人工复核需要保留"));
+        if (choice.decision() == CadRecognitionAdoption.Decision.KEEP) return;
+        long sheetId = sheetIds.get(choice.sheetKey());
+        String table = room ? "cad_room_candidates" : "cad_info_point_candidates";
+        if (choice.decision() == CadRecognitionAdoption.Decision.REMOVE) {
+            long candidate = ((Number) ((List<?>) change.get("candidateIds")).get(0)).longValue();
+            if (room && count("select count(*) from cad_info_point_candidates where room_candidate_id = ? and selected and action <> 'SKIP'", candidate) > 0) {
+                throw CadRecognitionData.conflict("房间仍有启用点位，请先处理点位归属");
+            }
+            jdbcTemplate.update("update " + table + " set action = 'SKIP', selected = false, review_protected = true, updated_at = now() where id = ? and job_id = ?",
+                candidate, jobId);
+            return;
+        }
+        var proposed = list(sheet.get(family)).stream().filter(row -> choice.key().equals(row.get("key")))
+            .findFirst().orElseThrow(() -> CadRecognitionData.conflict("所选候选已变化"));
+        long floor = number(one("select id from cad_floor_candidates where job_id = ? and floor_key = ?", jobId, sheet.get("floorKey")).get("id"));
+        if (choice.decision() == CadRecognitionAdoption.Decision.ADD) {
+            if (eligibleLocalAdditions(sheetId, family, List.of(proposed)).isEmpty()) {
+                throw CadRecognitionData.conflict("新增候选与已有复核或补录记录冲突");
+            }
+            storeSheetCandidates(jobId, floor, sheetId,
+                Map.of("floorKey", sheet.get("floorKey"), family, List.of(proposed)), job, sheetIds, true);
+        } else {
+            long candidate = ((Number) ((List<?>) change.get("candidateIds")).get(0)).longValue();
+            updateRecognizedCandidate(jobId, job, table, room, floor, sheetId, sheetIds, candidate, sheet, proposed);
+        }
+    }
+
+    private void updateRecognizedCandidate(long jobId, Map<String, Object> job, String table, boolean room, long floor,
+                                           long sheetId, Map<String, Long> sheetIds, long candidate,
+                                           Map<String, Object> sheet, Map<String, Object> proposed) {
+        Long coordinateSheet = sheetIds.getOrDefault(safe(proposed.get("coordinateSheetKey")), sheetId);
+        jdbcTemplate.update("""
+            update %s set engine_key = ?, source_entity_handle = ?, source_x = ?, source_y = ?,
+                x_percent = ?, y_percent = ?, floor_x = ?, floor_y = ?, coordinate_sheet_id = ?, transform_version = ?,
+                issue_message = ?, confirmed = false, anchor_sheet_id = null, anchor_x_percent = null, anchor_y_percent = null,
+                updated_at = now() where id = ? and job_id = ?
+            """.formatted(table), proposed.get("key"), abbreviate(safe(proposed.get("handle")), 128), proposed.get("sourceX"), proposed.get("sourceY"),
+            proposed.getOrDefault("floorXPercent", proposed.get("xPercent")), proposed.getOrDefault("floorYPercent", proposed.get("yPercent")),
+            proposed.get("floorX"), proposed.get("floorY"), coordinateSheet, proposed.get("transformVersion"),
+            abbreviate(safe(proposed.get("issueMessage")), 950), candidate, jobId);
+        if (room) {
+            jdbcTemplate.update("update cad_room_candidates set source_text = ?, proposed_name = ?, proposed_room_type = ? where id = ?",
+                abbreviate(safe(proposed.get("text")), 255), abbreviate(safe(proposed.get("name")), 128), safe(proposed.get("roomType")), candidate);
+            jdbcTemplate.update("""
+                insert into cad_room_geometries(room_candidate_id, space_type, source_geometry, geometry, coordinate_sheet_id)
+                    values (?, ?, ?::jsonb, ?::jsonb, ?) on conflict(room_candidate_id) do update set
+                    space_type = excluded.space_type, source_geometry = excluded.source_geometry,
+                    geometry = excluded.geometry, coordinate_sheet_id = excluded.coordinate_sheet_id, anchor_sheet_id = null, anchor_geometry = null
+                """, candidate, proposed.get("spaceType"), proposed.get("sourceGeometry") == null ? null : json(proposed.get("sourceGeometry")),
+                proposed.get("geometry") == null ? null : json(proposed.get("geometry")), sheetId);
+        } else {
+            String type = safe(proposed.get("serviceType"));
+            if (!SERVICE_TYPES.contains(type)) type = "OTHER";
+            String label = safe(proposed.get("localId"));
+            String code = label.isBlank() ? "" : normalizeCode(safe(job.get("buildingCode")) + "-" + sheet.get("floorKey") + "-" + typeCode(type) + "-" + label);
+            jdbcTemplate.update("""
+                update cad_info_point_candidates set cad_local_id = ?, proposed_code = ?, service_type = ?, symbol_key = ?,
+                    room_candidate_id = (select id from cad_room_candidates where floor_candidate_id = ? and source_sheet_id = ?
+                        and engine_key = ? and selected and action <> 'SKIP' order by id limit 1) where id = ?
+                """, label.isBlank() ? null : abbreviate(label, 128), code, type, proposed.get("symbolKey"), floor, sheetId, proposed.get("roomKey"), candidate);
+        }
+        String kind = room ? "ROOM" : "POINT";
+        jdbcTemplate.update("delete from cad_candidate_evidence where job_id = ? and candidate_type = ? and candidate_id = ?", jobId, kind, candidate);
+        recognitionData.evidence(jobId, kind, candidate, proposed);
     }
 
     @Transactional
@@ -984,30 +1230,17 @@ public class CadImportService {
         Long target = number(floor.get("primary_sheet_id"));
         if (target == null || java.util.Objects.equals(source, target) || count("select count(*) from cad_import_sheets where id = ? and job_id = ? and floor_label = ? and selected = true", source, id, floor.get("detected_label")) != 1) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请选择同楼层已启用的来源专业图和主图");
         try {
-            double[][] anchors = list(payload.get("anchors")).stream().map(row -> new double[]{coordinate(row.get("sourceX")).doubleValue(), coordinate(row.get("sourceY")).doubleValue(), coordinate(row.get("targetX")).doubleValue(), coordinate(row.get("targetY")).doubleValue()}).toArray(double[][]::new);
-            var transform = new CadAffineTransform(anchors);
-            var targetSheet = one("select sheet_key, bounds_json from cad_import_sheets where id = ?", target);
-            var targetBounds = parseBounds(targetSheet.get("bounds_json"));
+            affine(payload.get("anchors"));
+            // Materialize existing anchors before a registration is replaced. Prior manual changes stay in their own sheet space.
+            long version = number(job.get("reviewVersion")) + 1;
+            projectWorkingCoordinates(id, version);
+            var targetSheet = one("select sheet_key from cad_import_sheets where id = ? and job_id = ?", target, id);
             jdbcTemplate.update("""
                 update cad_import_sheets set registration_json = ?::jsonb where id = ?
                 """, json(Map.of("method", "MANUAL_AFFINE", "anchors", payload.get("anchors"),
-                    "targetSheetKey", targetSheet.get("sheet_key"), "transformVersion", number(job.get("reviewVersion")) + 1)), source);
-            Map<String, Object> sourceBounds = parseBounds(one(
-                "select bounds_json from cad_import_sheets where id = ? and job_id = ?", source, id
-            ).get("bounds_json"));
-            for (String table : List.of("cad_room_candidates", "cad_info_point_candidates")) {
-                for (var row : jdbcTemplate.queryForList("select id, source_x, source_y from " + table + " where floor_candidate_id = ? and source_sheet_id = ? and source_x is not null and source_y is not null", floorId, source)) {
-                    double[] sourcePercent = sourcePercent(row, sourceBounds);
-                    double[] xy = transform.apply(sourcePercent[0], sourcePercent[1]);
-                    double fx = decimal(targetBounds.get("minX")).doubleValue() + xy[0] / 100 *
-                        (decimal(targetBounds.get("maxX")).doubleValue() - decimal(targetBounds.get("minX")).doubleValue());
-                    double fy = decimal(targetBounds.get("maxY")).doubleValue() - xy[1] / 100 *
-                        (decimal(targetBounds.get("maxY")).doubleValue() - decimal(targetBounds.get("minY")).doubleValue());
-                    jdbcTemplate.update("update " + table + " set x_percent = ?, y_percent = ?, coordinate_sheet_id = ?, "
-                        + "floor_x = ?, floor_y = ?, transform_version = ?, confirmed = false where id = ?",
-                        xy[0], xy[1], target, fx, fy, number(job.get("reviewVersion")) + 1, row.get("id"));
-                }
-            }
+                    "targetSheetKey", targetSheet.get("sheet_key"), "transformVersion", version)), source);
+            projectWorkingCoordinates(id, version);
+            synchronizeWorkingCoordinates(id, version);
         } catch (IllegalArgumentException | NullPointerException error) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, error.getMessage() == null ? "配准控制点不完整" : error.getMessage());
         }
@@ -1055,12 +1288,13 @@ public class CadImportService {
                 where r.job_id = ? and r.id = ? and s.id = ?
                 """, jobId, room, sheet);
             jdbcTemplate.update("""
-                insert into cad_room_geometries(room_candidate_id, space_type, geometry, coordinate_sheet_id)
-                    values (?, 'UNKNOWN', ?::jsonb, ?)
+                insert into cad_room_geometries(room_candidate_id, space_type, geometry, coordinate_sheet_id, anchor_geometry, anchor_sheet_id)
+                    values (?, 'UNKNOWN', ?::jsonb, ?, ?::jsonb, ?)
                 on conflict(room_candidate_id) do update set geometry = excluded.geometry,
-                    coordinate_sheet_id = excluded.coordinate_sheet_id,
-                    transform_version = cad_room_geometries.transform_version + 1
-                """, room, json(geometry), sheet);
+                    coordinate_sheet_id = excluded.coordinate_sheet_id, anchor_geometry = excluded.anchor_geometry,
+                    anchor_sheet_id = excluded.anchor_sheet_id, transform_version = cad_room_geometries.transform_version + 1
+                """, room, json(geometry), sheet, json(geometry), sheet);
+            jdbcTemplate.update("update cad_room_candidates set review_protected = true where id = ? and job_id = ?", room, jobId);
         }
     }
 
@@ -1136,9 +1370,6 @@ public class CadImportService {
         for (Map<String, Object> row : rows) {
             String action = action(row.get("action"));
             Long candidateId = number(row.get("id"));
-            Long previousPrimary = number(one(
-                "select primary_sheet_id from cad_floor_candidates where id = ? and job_id = ?", candidateId, jobId
-            ).get("primary_sheet_id"));
             Long nextPrimary = number(row.get("primarySheetId"));
             jdbcTemplate.update(
                 """
@@ -1149,28 +1380,122 @@ public class CadImportService {
                 required(row.get("proposedName"), "楼层名称不能为空"), integerOrNull(row.get("proposedFloorNo")), action,
                 number(row.get("targetFloorId")), nextPrimary, bool(row.get("selected")), candidateId, jobId
             );
-            if (!java.util.Objects.equals(previousPrimary, nextPrimary) && nextPrimary != null) {
-                restoreNativeCoordinates(jobId, candidateId, nextPrimary);
-            }
         }
     }
 
-    private void restoreNativeCoordinates(Long jobId, Long floorCandidateId, Long sheetId) {
-        Map<String, Object> bounds = parseBounds(one(
-            "select bounds_json from cad_import_sheets where id = ? and job_id = ?", sheetId, jobId
-        ).get("bounds_json"));
-        for (String table : List.of("cad_room_candidates", "cad_info_point_candidates")) {
-            for (Map<String, Object> row : jdbcTemplate.queryForList(
-                "select id, source_x, source_y from " + table + " where floor_candidate_id = ? and source_sheet_id = ?"
-                    + " and coordinate_sheet_id is distinct from source_sheet_id and transform_version = 1"
-                    + " and source_x is not null and source_y is not null",
-                floorCandidateId, sheetId
-            )) {
-                double[] xy = sourcePercent(row, bounds);
-                jdbcTemplate.update(
-                    "update " + table + " set x_percent = ?, y_percent = ?, coordinate_sheet_id = ?, confirmed = false where id = ?",
-                    xy[0], xy[1], sheetId, row.get("id")
-                );
+    private CadAffineTransform affine(Object raw) {
+        double[][] anchors = list(raw).stream().map(row -> new double[]{
+            coordinate(row.get("sourceX")).doubleValue(), coordinate(row.get("sourceY")).doubleValue(),
+            coordinate(row.get("targetX")).doubleValue(), coordinate(row.get("targetY")).doubleValue()
+        }).toArray(double[][]::new);
+        return new CadAffineTransform(anchors);
+    }
+
+    void projectWorkingCoordinates(long jobId, long version) {
+        var floors = jdbcTemplate.queryForList("""
+            select f.id, f.detected_label, f.primary_sheet_id from cad_floor_candidates f join cad_import_sheets s
+                on s.id = f.primary_sheet_id and s.job_id = f.job_id and s.floor_label = f.detected_label
+                where f.job_id = ? and s.selected
+            """, jobId);
+        for (var floor : floors) {
+            long floorId = number(floor.get("id"));
+            long primary = number(floor.get("primary_sheet_id"));
+            var sheets = jdbcTemplate.queryForList("""
+                select id, sheet_key, bounds_json, registration_json::text as registration from cad_import_sheets
+                    where job_id = ? and floor_label = ?
+                    order by (registration_json->>'transformVersion')::bigint desc nulls last, id
+                """, jobId, floor.get("detected_label"));
+            var byId = new LinkedHashMap<Long, Map<String, Object>>();
+            for (var sheet : sheets) byId.put(number(sheet.get("id")), sheet);
+            var projection = recognitionData.projection(sheets);
+            for (String table : List.of("cad_room_candidates", "cad_info_point_candidates")) {
+                projectCandidatePositions(table, floorId, primary, byId, projection, version);
+            }
+            projectRoomBoundaries(floorId, primary, projection, version);
+        }
+    }
+
+    private void projectCandidatePositions(String table, long floor, long primary, Map<Long, Map<String, Object>> sheets,
+                                            CadCoordinateProjection projection, long version) {
+        var rows = jdbcTemplate.queryForList("""
+            select id, source_sheet_id, source_x, source_y, coordinate_sheet_id, x_percent, y_percent, transform_version,
+                review_protected, anchor_sheet_id, anchor_x_percent, anchor_y_percent
+                from %s where floor_candidate_id = ? and coordinate_sheet_id is not null
+                    and x_percent is not null and y_percent is not null order by id
+            """.formatted(table), floor);
+        for (var row : rows) {
+            Long anchor = number(row.get("anchor_sheet_id"));
+            double[] original;
+            if (anchor != null && row.get("anchor_x_percent") instanceof Number x && row.get("anchor_y_percent") instanceof Number y) {
+                original = new double[]{x.doubleValue(), y.doubleValue()};
+            } else {
+                anchor = number(row.get("coordinate_sheet_id"));
+                Long source = number(row.get("source_sheet_id"));
+                if (!bool(row.get("review_protected")) && Integer.valueOf(1).equals(row.get("transform_version"))
+                    && source != null && sheets.containsKey(source) && row.get("source_x") != null && row.get("source_y") != null) {
+                    anchor = source;
+                    original = sourcePercent(row, parseBounds(sheets.get(source).get("bounds_json")));
+                } else {
+                    original = new double[]{decimal(row.get("x_percent")).doubleValue(), decimal(row.get("y_percent")).doubleValue()};
+                }
+                jdbcTemplate.update("update " + table + " set anchor_sheet_id = ?, anchor_x_percent = ?, anchor_y_percent = ? where id = ?",
+                    anchor, original[0], original[1], row.get("id"));
+            }
+            if (!sheets.containsKey(anchor)) continue;
+            var transform = projection.between(anchor, primary);
+            double[] position = original;
+            long coordinateSheet = anchor;
+            if (transform != null) {
+                try {
+                    position = transform.apply(original);
+                    coordinateSheet = primary;
+                } catch (IllegalArgumentException outside) {
+                    // The anchor remains on the original sheet. Readiness requires a valid main-sheet position.
+                }
+            }
+            jdbcTemplate.update("""
+                update %1$s set coordinate_sheet_id = ?, x_percent = ?, y_percent = ?, transform_version = ?, confirmed = false
+                    where id = ? and (coordinate_sheet_id, x_percent, y_percent) is distinct from
+                    (?::bigint, ?::numeric(8,4), ?::numeric(8,4))
+                """.formatted(table), coordinateSheet, position[0], position[1], version, row.get("id"),
+                coordinateSheet, position[0], position[1]);
+        }
+    }
+
+    private void projectRoomBoundaries(long floor, long primary, CadCoordinateProjection projection, long version) {
+        var rows = jdbcTemplate.queryForList("""
+            select g.room_candidate_id, g.geometry::text, g.coordinate_sheet_id, g.anchor_geometry::text, g.anchor_sheet_id
+                from cad_room_geometries g join cad_room_candidates r on r.id = g.room_candidate_id
+                where r.floor_candidate_id = ? and g.geometry is not null
+            """, floor);
+        for (var row : rows) {
+            long id = number(row.get("room_candidate_id"));
+            Long anchor = number(row.get("anchor_sheet_id"));
+            Object anchorGeometry = row.get("anchor_geometry");
+            if (anchor == null) {
+                anchor = number(row.get("coordinate_sheet_id"));
+                anchorGeometry = row.get("geometry");
+                jdbcTemplate.update("update cad_room_geometries set anchor_sheet_id = ?, anchor_geometry = ?::jsonb where room_candidate_id = ?",
+                    anchor, anchorGeometry, id);
+            }
+            String geometry = safe(anchorGeometry);
+            long sheet = anchor;
+            var transform = projection.between(anchor, primary);
+            if (transform != null && anchor != primary) {
+                try {
+                    var projected = CadCoordinateProjection.geometry(recognitionData.object(geometry), transform);
+                    recognitionData.validateRoomPolygon(projected);
+                    geometry = json(projected);
+                    sheet = primary;
+                } catch (IllegalArgumentException | ResponseStatusException outside) {
+                    // An unprojectable boundary stays on its anchor sheet and requires manual resolution.
+                }
+            }
+            if (jdbcTemplate.update("""
+                update cad_room_geometries set geometry = ?::jsonb, coordinate_sheet_id = ?, transform_version = ?
+                    where room_candidate_id = ? and (geometry, coordinate_sheet_id) is distinct from (?::jsonb, ?::bigint)
+                """, geometry, sheet, version, id, geometry, sheet) > 0) {
+                jdbcTemplate.update("update cad_room_candidates set confirmed = false where id = ?", id);
             }
         }
     }
@@ -1226,9 +1551,19 @@ public class CadImportService {
             String type = "WIRING".equals(safe(row.get("proposedRoomType"))) ? "WIRING" : "NORMAL";
             jdbcTemplate.update(
                 """
-                    update cad_room_candidates set proposed_code = ?, proposed_name = ?, proposed_room_type = ?,
-                        action = ?, target_room_id = ?, selected = ?, confirmed = ?, x_percent = ?, y_percent = ?, coordinate_sheet_id = ?, updated_at = now()
-                    where id = ? and job_id = ?
+                    update cad_room_candidates c set proposed_code = v.code, proposed_name = v.name, proposed_room_type = v.type,
+                        action = v.action, target_room_id = v.target, selected = v.selected, confirmed = v.confirmed,
+                        x_percent = v.x, y_percent = v.y, coordinate_sheet_id = v.sheet, updated_at = now(),
+                        anchor_sheet_id = case when (c.coordinate_sheet_id,c.x_percent,c.y_percent) is distinct from (v.sheet,v.x,v.y) then v.sheet else c.anchor_sheet_id end,
+                        anchor_x_percent = case when (c.coordinate_sheet_id,c.x_percent,c.y_percent) is distinct from (v.sheet,v.x,v.y) then v.x else c.anchor_x_percent end,
+                        anchor_y_percent = case when (c.coordinate_sheet_id,c.x_percent,c.y_percent) is distinct from (v.sheet,v.x,v.y) then v.y else c.anchor_y_percent end,
+                        review_protected = c.review_protected or
+                            (c.proposed_code, c.proposed_name, c.proposed_room_type, c.action, c.target_room_id, c.selected,
+                             c.confirmed, c.x_percent, c.y_percent, c.coordinate_sheet_id) is distinct from
+                            (v.code, v.name, v.type, v.action, v.target, v.selected, v.confirmed, v.x, v.y, v.sheet)
+                    from (select ?::text code, ?::text name, ?::text type, ?::text action, ?::bigint target,
+                        ?::boolean selected, ?::boolean confirmed, ?::numeric(8,4) x, ?::numeric(8,4) y, ?::bigint sheet) v
+                    where c.id = ? and c.job_id = ?
                     """,
                 required(row.get("proposedCode"), "房间编号不能为空"), required(row.get("proposedName"), "房间名称不能为空"),
                 type, action, number(row.get("targetRoomId")), bool(row.get("selected")), bool(row.get("confirmed")),
@@ -1254,9 +1589,20 @@ public class CadImportService {
             }
             jdbcTemplate.update(
                 """
-                    update cad_info_point_candidates set proposed_code = ?, service_type = ?, room_candidate_id = ?,
-                        action = ?, target_info_point_id = ?, selected = ?, confirmed = ?, x_percent = ?, y_percent = ?, coordinate_sheet_id = ?, merged_into_id = ?, updated_at = now()
-                    where id = ? and job_id = ?
+                    update cad_info_point_candidates c set proposed_code = v.code, service_type = v.type, room_candidate_id = v.room,
+                        action = v.action, target_info_point_id = v.target, selected = v.selected, confirmed = v.confirmed,
+                        x_percent = v.x, y_percent = v.y, coordinate_sheet_id = v.sheet, merged_into_id = v.merged, updated_at = now(),
+                        anchor_sheet_id = case when (c.coordinate_sheet_id,c.x_percent,c.y_percent) is distinct from (v.sheet,v.x,v.y) then v.sheet else c.anchor_sheet_id end,
+                        anchor_x_percent = case when (c.coordinate_sheet_id,c.x_percent,c.y_percent) is distinct from (v.sheet,v.x,v.y) then v.x else c.anchor_x_percent end,
+                        anchor_y_percent = case when (c.coordinate_sheet_id,c.x_percent,c.y_percent) is distinct from (v.sheet,v.x,v.y) then v.y else c.anchor_y_percent end,
+                        review_protected = c.review_protected or
+                            (c.proposed_code, c.service_type, c.room_candidate_id, c.action, c.target_info_point_id, c.selected,
+                             c.confirmed, c.x_percent, c.y_percent, c.coordinate_sheet_id, c.merged_into_id) is distinct from
+                            (v.code, v.type, v.room, v.action, v.target, v.selected, v.confirmed, v.x, v.y, v.sheet, v.merged)
+                    from (select ?::text code, ?::text type, ?::bigint room, ?::text action, ?::bigint target,
+                        ?::boolean selected, ?::boolean confirmed, ?::numeric(8,4) x, ?::numeric(8,4) y,
+                        ?::bigint sheet, ?::bigint merged) v
+                    where c.id = ? and c.job_id = ?
                     """,
                 code, type, number(row.get("roomCandidateId")), pointAction,
                 number(row.get("targetInfoPointId")), bool(row.get("selected")), bool(row.get("confirmed")),
@@ -1286,6 +1632,13 @@ public class CadImportService {
                 if (unresolved > 0) {
                     issues.add(floor.get("proposed_name") + " 有 " + unresolved + " 个" + (table.equals("cad_room_candidates") ? "房间" : "信息点") + "未确认或未配准到主图");
                 }
+            }
+            if (count("""
+                select count(*) from cad_room_geometries g join cad_room_candidates r on r.id = g.room_candidate_id
+                  where r.floor_candidate_id = ? and r.selected and r.action <> 'SKIP' and g.geometry is not null
+                    and g.coordinate_sheet_id is distinct from ?
+                """, floorCandidateId, floor.get("primary_sheet_id")) > 0) {
+                issues.add(floor.get("proposed_name") + " 有未配准到主图的房间边界");
             }
             if (count("select count(*) from cad_info_point_candidates p left join cad_info_point_candidates t on t.id = p.merged_into_id where p.floor_candidate_id = ? and p.merged_into_id is not null and (p.id = t.id or p.action <> 'SKIP' or t.floor_candidate_id <> p.floor_candidate_id or t.action <> 'CREATE' or t.selected = false or t.merged_into_id is not null)", floorCandidateId) > 0) {
                 issues.add("合并目标必须是同楼层保留的新建点位，合并来源必须跳过");
