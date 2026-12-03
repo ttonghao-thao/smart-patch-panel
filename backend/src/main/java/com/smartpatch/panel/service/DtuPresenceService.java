@@ -21,7 +21,7 @@ public class DtuPresenceService {
             set online_status = 'OFFLINE',
                 mqtt_connected = false,
                 panel_online = 0,
-                panel_offline = panel_count,
+                panel_offline = coalesce(panel_count, (select count(*) from dtu_panels p where p.dtu_id = dtu_controllers.id and p.active)),
                 offline_at = now(),
                 offline_reason = 'HEARTBEAT_TIMEOUT',
                 updated_at = now()

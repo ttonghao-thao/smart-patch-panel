@@ -64,13 +64,15 @@
 | 型号配置 | PUT /api/device-model-management/models/{id}/configuration；panel-configuration为受限样张/端口保存；removed_port_ids必须与服务端差集一致；字段由DeviceModelManagementService解析 |
 | 规划创建/预检 | POST /api/racks/{rackId}/planned-links及/precheck；portAId/portBId（亦接受snake_case），创建可带infoPointId/label；都是配置端口主键 |
 | 移动/信息点 | PATCH .../planned-links/{linkId}/endpoint：movingEnd、targetPortId、expectedVersion、可选traceId（接受snake_case）；PUT .../info-point：infoPointId可空 |
-| 核验/映射 | POST .../{linkId}/verify返回PENDING；mapping-sync接mode（默认CURRENT）/jumperUid；DTU all发送前GET all/preview，范围跨整个DTU；GET mapping-sync/commands/{commandId}读结果 |
+| 核验/映射 | POST .../{linkId}/verify 向目标 panel_id 发送 READ_PANEL_STATUS，发布成功返回 PENDING；无有效目标、离线或同类查询在途返回 409，缺少规划返回 404；7.7 完成查询，目标端口缺失、旧回包及超时记 UNKNOWN；mapping-sync接mode（默认CURRENT）/jumperUid；DTU all发送前GET all/preview，范围跨整个DTU；GET mapping-sync/commands/{commandId}读结果 |
 | 控制测试 | POST /api/system/control-interface-test/commands：{dtuId,command,target,params}，dtuId为DTU台账主键；options/topology提供真实选择；GET commands/{commandId}读取结果和关联的MQTT回包 |
 | MQTT配置 | POST/PUT /api/system/mqtt-configs：client_id/broker_uri/username/password/root_topic/customer_id/enabled；client_id由环境约束；专用响应脱敏；root_topic支持多层并统一规范化 |
 | 发现/配置下发 | POST /api/mqtt/broadcast/discover可带customerId/customer_id。POST /config含customer_id、scope=ALL或SELECTED、SELECTED时含非空dtu_ids、config_version、可选force_apply及items；ALL走租户广播并由GET config/{messageId}跟踪，SELECTED逐台创建APPLY_DTU_CONFIG命令并返回commands及PUBLISHED/PARTIAL_FAILED/FAILED |
 | SNMP扫描 | POST /api/scan-jobs选择起止IPv4范围，只筛选已有合规交换机；GET /{id}和/{id}/results读取持久化进度/结果 |
 | VCT | POST /api/nms-vct/manual使用query devicePortId优先、兼容switchPortId、impactConfirmed；202返回异步任务，GET /jobs/{jobId}读取，非同步检测值 |
 | 服务中心 | GET /api/service/commands聚合查询，位置来自当前资产；广播无单台位置；不提供生产页运行/取消入口 |
+
+机柜 planned-links 和 visualization 的 plannedLinks 共用读模型。verification_state、verification_reason_code 和 verification_level 表示配线架 RFID 核验。switch_diagnostic_status 为 OBSERVED / UNBOUND / OFFLINE / STALE，最近采集的管理状态、运行状态、时间与最近有效变化独立展示。mapping_version、applied_mapping_version、mapping_applied_jumper_uid、mapping_last_error_code/message 分别展示平台请求、设备确认及交付错误。
 
 表内请求例子为字段结构说明，不是可直接使用的现场参数。服务端详细校验来源：[DeviceModelManagementService.java](../backend/src/main/java/com/smartpatch/panel/service/DeviceModelManagementService.java)、[RackTopologyController.java](../backend/src/main/java/com/smartpatch/panel/controller/RackTopologyController.java)、[ControlInterfaceTestService.java](../backend/src/main/java/com/smartpatch/panel/service/ControlInterfaceTestService.java)、[SystemMqttConfigController.java](../backend/src/main/java/com/smartpatch/panel/controller/SystemMqttConfigController.java)、[MqttBroadcastService.java](../backend/src/main/java/com/smartpatch/panel/mqtt/MqttBroadcastService.java)、[ScanController.java](../backend/src/main/java/com/smartpatch/panel/controller/ScanController.java)、[NmsVctController.java](../backend/src/main/java/com/smartpatch/panel/controller/NmsVctController.java)。
 
@@ -256,10 +258,10 @@ I29 内部契约已由用户批准。`jobId` 按正十进制 ASCII 字符串传�
 | 边界 | 当前默认/行为 |
 |---|---|
 | HTTP入口 | Vite 开发服务默认 5173。Compose 宿主 8088 → Nginx 80，Backend 8080 默认映射到 `127.0.0.1`，converter 8090 仅在容器网络可用 |
-| 数据与缓存 | PostgreSQL 16、Redis 7 的宿主端口默认映射到 `127.0.0.1`。Compose 要求 `POSTGRES_PASSWORD`。Flyway 扫描 `final-schema`，V1 空库基线及 V2 CAD 增量 |
+| 数据与缓存 | PostgreSQL 16、Redis 7 的宿主端口默认映射到 `127.0.0.1`。Compose 要求 `POSTGRES_PASSWORD`。Flyway 扫描 `final-schema`，V1 空库基线及 V2/V3 CAD、V4 配线架核验增量 |
 | MQTT | `APP_MQTT_*` 同步默认配置，Gateway 管理单一活动连接、重试和重载。可选 `mqtt-broker` profile 或外部 Broker。内置 Mosquitto 默认允许匿名接入，宿主绑定由 `MQTT_BIND_ADDRESS` 控制 |
 | 身份与时效 | `JWT_SECRET` 至少 32 字节。新库默认用 `APP_BOOTSTRAP_ADMIN_PASSWORD` 创建 `admin` 并要求首次改密。用户缓存默认 15s，WebSocket 一次性票据默认 30s，均在当前进程。按实际来源设置 `APP_CORS_ALLOWED_ORIGINS` |
-| 观测 | SNMP周期默认关闭、120s间隔；核验RFID/SNMP与端口概览新鲜度分别默认5m；DTU心跳超时180s、指标历史7天 |
+| 观测 | SNMP周期默认关闭、120s间隔；RFID 核验与独立 SNMP 诊断新鲜度分别默认 5m，后台每 10 秒检查失效或待重算的台账；DTU心跳超时180s、指标历史7天 |
 | VCT | APP_NMS_VCT_CREDENTIAL_KEY默认空，max-output-chars默认50000；存在代码不等于凭据已配置 |
 | 文件/CAD | 普通上传 20 MiB、CAD 256 MiB。Spring 文件 256 MB、请求 260 MB，Nginx 260m。转换参数 4 MiB、单文件结果 32 MiB、执行默认 600 秒。等待容量默认 20，计算并发为 1。Backend 连接 10 秒、响应读取 660 秒 |
 | Excel预览 | Compose 将 `APP_IMPORT_PREVIEW_*` 传给 Backend，默认 TTL 30m、MAX_ENTRIES 100、MAX_ROWS 50000、CLEANUP_DELAY_MS 60000，作用域为当前进程 |

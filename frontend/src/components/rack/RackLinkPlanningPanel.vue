@@ -4,6 +4,7 @@ import { computed, onUnmounted, ref, watch } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import http from '../../api/http';
 import { readApiErrorMessage } from '../../utils/apiError';
+import { formatDateTime } from '../../utils/opsMonitor';
 import { portStateMeta, verificationReasonText } from '../../utils/portOverview';
 import type { DeviceDetail, PortLink, RackPort, RackVisualizationSnapshot } from '../../types/rackVisualization';
 
@@ -318,7 +319,7 @@ async function reverifyLink(link: PortLink) {
   verifyingLinkId.value = Number(link.id);
   try {
     await http.post(`/racks/${props.rackId}/planned-links/${link.id}/verify`);
-    ElMessage.success('已提交联合核验，正在采集交换机 SNMP');
+    ElMessage.success('已发送配线架状态查询，正在等待目标端口的 RFID 读数');
     emit('refresh');
   } catch (error) {
     ElMessage.error(readApiErrorMessage(error, '重新核验失败'));
@@ -441,6 +442,13 @@ async function syncAllMappings(link: PortLink) {
     ElMessage.error(readApiErrorMessage(error, '全量映射同步失败'));
   }
 }
+
+const switchDiagnosticLabel = {
+  UNBOUND: 'SNMP 端口未绑定',
+  OFFLINE: '交换机离线',
+  STALE: 'SNMP 观测已过期',
+  OBSERVED: '已采集绑定端口状态'
+};
 
 function mappingStatusLabel(status?: string) {
   return ({ PENDING: '待发布', PUBLISHED: '已发布待确认', APPLIED: 'DTU 已确认', FAILED: '下发失败' } as Record<string, string>)[String(status || '').toUpperCase()] || '未配置';
@@ -598,7 +606,7 @@ async function removeLink(link: PortLink) {
         <el-input v-model="linkKeyword" clearable placeholder="搜索设备、端口、信息点或 DTU" />
         <el-select v-model="linkStateFilter" clearable placeholder="全部核验状态">
           <el-option label="待核验" value="PENDING" />
-          <el-option label="正确" value="CORRECT" />
+          <el-option label="配线架 UID 匹配" value="CORRECT" />
           <el-option label="异常" value="ERROR" />
           <el-option label="未知" value="UNKNOWN" />
         </el-select>
@@ -630,7 +638,7 @@ async function removeLink(link: PortLink) {
           <strong>链路 #{{ selectedLink.id }}</strong>
           <div class="selected-link-tags">
             <el-tag size="small" :type="selectedLink.source === 'STATIC' ? 'warning' : 'success'">{{ selectedLink.source === 'STATIC' ? '静态导入' : '手动创建' }}</el-tag>
-            <el-tag size="small" :type="mappingStatusType(selectedLink.mapping_sync_status)">{{ mappingStatusLabel(selectedLink.mapping_sync_status) }}</el-tag>
+            <el-tag size="small" :type="selectedLink.mapping_version ? mappingStatusType(selectedLink.mapping_sync_status) : 'info'">{{ selectedLink.mapping_version ? mappingStatusLabel(selectedLink.mapping_sync_status) : '未配置' }}</el-tag>
           </div>
         </div>
         <dl>
@@ -640,13 +648,27 @@ async function removeLink(link: PortLink) {
           <dd>{{ selectedLink.panel_device_id }} · 端口ID {{ selectedLink.panel_port_id }} · {{ selectedLink.panel_port_name }} · {{ linkUPosition(selectedLink.panel_start_u ?? undefined, selectedLink.panel_u_height ?? undefined) }}</dd>
           <dt>信息点</dt>
           <dd>{{ selectedLink.info_point_code || '-' }} · {{ [selectedLink.info_point_building_name, selectedLink.info_point_floor_name, selectedLink.info_point_room_name].filter(Boolean).join(' / ') || '-' }}</dd>
-          <dt>核验原因</dt>
+          <dt>配线架 RFID 核验</dt>
           <dd>{{ verificationReasonText(selectedLink.verification_reason_code) }}（{{ selectedLink.verification_reason_code || 'AWAITING_EVIDENCE' }}）</dd>
           <dt>RFID 映射</dt>
           <dd class="mapping-status-cell">
-            <span>当前：{{ selectedLink.mapping_actual_jumper_uid || '—' }}</span>
-            <span>期望：{{ selectedLink.mapping_expected_jumper_uid || 'null' }}</span>
-            <span>版本：v{{ selectedLink.pending_mapping_version ?? selectedLink.mapping_version ?? 0 }}</span>
+            <span>实测：{{ selectedLink.mapping_actual_jumper_uid || '—' }}</span>
+            <span>平台期望：{{ selectedLink.mapping_expected_jumper_uid || '未设置' }}</span>
+            <span>观测时间：{{ formatDateTime(selectedLink.panel_observed_at) }}</span>
+            <span v-if="selectedLink.raw_dtu_status === 'ILLEGAL' || selectedLink.alarm_active">设备上报：{{ selectedLink.active_alarm_type || selectedLink.raw_dtu_status }}</span>
+          </dd>
+          <dt>DTU 映射下发</dt>
+          <dd class="mapping-status-cell">
+            <span v-if="selectedLink.mapping_version">请求版本：v{{ selectedLink.mapping_version }}</span>
+            <span v-if="selectedLink.applied_mapping_version">最近确认：v{{ selectedLink.applied_mapping_version }} · {{ selectedLink.mapping_applied_jumper_uid || '已清除约束' }}</span>
+            <span v-else>尚无设备确认记录</span>
+            <span v-if="selectedLink.mapping_sync_status === 'FAILED'">失败原因：{{ selectedLink.mapping_last_error_message || '未记录' }}{{ selectedLink.mapping_last_error_code != null ? '（' + selectedLink.mapping_last_error_code + '）' : '' }}</span>
+          </dd>
+          <dt>交换机 SNMP 诊断</dt>
+          <dd class="mapping-status-cell">
+            <span>{{ switchDiagnosticLabel[selectedLink.switch_diagnostic_status || 'UNBOUND'] }}</span>
+            <span v-if="selectedLink.switch_observed_at">最近采样：管理 {{ selectedLink.switch_admin_status }} · 链路 {{ selectedLink.switch_oper_status }} · {{ formatDateTime(selectedLink.switch_observed_at) }}</span>
+            <span v-if="selectedLink.switch_changed_at">最近观测变化：管理 {{ selectedLink.previous_admin_status }} → {{ selectedLink.changed_admin_status }}，链路 {{ selectedLink.previous_oper_status }} → {{ selectedLink.changed_oper_status }} · {{ formatDateTime(selectedLink.switch_changed_at) }}</span>
           </dd>
         </dl>
         <span v-if="mappingCommand?.commandId" class="mapping-command-hint">最近命令 {{ mappingCommand.commandNo || mappingCommand.commandId }}：{{ mappingCommand.status }}</span>

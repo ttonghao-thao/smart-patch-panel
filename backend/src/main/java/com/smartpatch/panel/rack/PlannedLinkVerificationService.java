@@ -9,23 +9,19 @@ import java.time.ZoneId;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationEventPublisher;
-import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.web.server.ResponseStatusException;
 
-/**
- * Verifies an expected switch-to-panel link from two independent signals.
- * RFID proves the panel endpoint is occupied; SNMP proves the planned switch
- * port is operational. It deliberately does not claim a precise actual pair.
- */
 @Service
 @RequiredArgsConstructor
 public class PlannedLinkVerificationService {
+
+    private static final Pattern UID = Pattern.compile("[0-9A-F]{16}");
 
     private final JdbcTemplate jdbcTemplate;
     private final RackEventPublisher rackEventPublisher;
@@ -34,24 +30,31 @@ public class PlannedLinkVerificationService {
     @Value("${app.link-verification.panel-stale-after:5m}")
     private Duration panelStaleAfter = Duration.ofMinutes(5);
 
-    @Value("${app.link-verification.snmp-stale-after:5m}")
-    private Duration snmpStaleAfter = Duration.ofMinutes(5);
-
     @Transactional
     public void request(Long linkId, String triggerSource) {
+        markPending(linkId, triggerSource, null);
+        applicationEventPublisher.publishEvent(new PlannedLinkVerificationRequested(linkId));
+    }
+
+    public void awaitPanelStatus(Long linkId, Long commandId) {
+        markPending(linkId, "MANUAL_REVERIFY", commandId);
+    }
+
+    private void markPending(Long linkId, String triggerSource, Long commandId) {
         jdbcTemplate.update(
             """
                 insert into planned_link_verifications(
                     planned_link_id, rack_id, state, reason_code, verification_level,
-                    trigger_source, requested_at, verified_at, attempt_count, last_error, updated_at
+                    trigger_source, query_command_id, requested_at, verified_at, attempt_count, last_error, updated_at
                 )
-                select id, rack_id, 'PENDING', 'AWAITING_EVIDENCE', 'NONE', ?, now(), null, 0, null, now()
+                select id, rack_id, 'PENDING', 'AWAITING_EVIDENCE', 'NONE', ?, ?, now(), null, 0, null, now()
                 from planned_port_links where id = ? and status = 'ACTIVE'
                 on conflict (planned_link_id) do update set
                     rack_id = excluded.rack_id,
                     state = 'PENDING',
                     reason_code = 'AWAITING_EVIDENCE',
                     verification_level = 'NONE',
+                    query_command_id = excluded.query_command_id,
                     trigger_source = excluded.trigger_source,
                     requested_at = now(),
                     verified_at = null,
@@ -59,67 +62,67 @@ public class PlannedLinkVerificationService {
                     last_error = null,
                     updated_at = now()
                 """,
-            normalizeTrigger(triggerSource),
+            normalizeTrigger(triggerSource), commandId,
             linkId
         );
-        applicationEventPublisher.publishEvent(new PlannedLinkVerificationRequested(linkId));
         applicationEventPublisher.publishEvent(PortOverviewChanged.link("LINK_VERIFICATION_PENDING", linkId));
     }
 
     @Transactional
-    public void requestForRack(Long rackId, Long linkId, String triggerSource) {
-        Integer count = jdbcTemplate.queryForObject(
-            "select count(*) from planned_port_links where id = ? and rack_id = ? and status = 'ACTIVE'",
-            Integer.class,
-            linkId,
-            rackId
-        );
-        if (count == null || count != 1) {
-            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "规划链路不存在");
-        }
-        request(linkId, triggerSource);
+    public void verify(Long linkId, String triggerSource) {
+        evaluate(linkId, triggerSource, null, null);
     }
 
     @Transactional
-    public Map<String, Object> verify(Long linkId, String triggerSource) {
+    public void completeQuery(Long commandId, List<Integer> reportedPorts, Long sampleTimestamp) {
+        List<Long> links = jdbcTemplate.queryForList(
+            "select planned_link_id from planned_link_verifications where query_command_id = ?",
+            Long.class, commandId);
+        for (Long linkId : links) {
+            evaluate(linkId, "PANEL_STATUS", commandId, new PanelReply(reportedPorts, sampleTimestamp));
+        }
+    }
+
+    private void evaluate(Long linkId, String triggerSource, Long completedCommand, PanelReply reply) {
+        // Serialize MQTT, mapping edits, manual reads and expiry before taking a fresh snapshot.
+        if (jdbcTemplate.queryForList(
+            "select planned_link_id from planned_link_verifications where planned_link_id = ? for update",
+            Long.class, linkId).isEmpty()) {
+            return;
+        }
         List<Map<String, Object>> rows = evidenceRows(linkId);
         if (rows.isEmpty()) {
-            return Map.of("plannedLinkId", linkId, "state", "UNKNOWN", "reasonCode", "LINK_OR_ENDPOINT_MAPPING_INVALID");
+            return;
         }
         Map<String, Object> row = rows.get(0);
         Decision decision = rows.size() == 1
             ? decide(row)
             : new Decision("UNKNOWN", "LINK_OR_ENDPOINT_MAPPING_INVALID", "NONE");
+        if (row.get("query_command_id") != null) {
+            if (completedCommand != null && completedCommand.equals(row.get("query_command_id"))) {
+                if (!reply.ports().contains(row.get("port_id"))) {
+                    decision = new Decision("UNKNOWN", "PANEL_QUERY_PORT_MISSING", "NONE");
+                } else if (!reply.timestamp().equals(row.get("physical_payload_timestamp"))
+                    || reply.timestamp() < instant(row.get("published_at")).toEpochMilli()) {
+                    decision = new Decision("UNKNOWN", "PANEL_QUERY_STALE_REPLY", "NONE");
+                }
+            } else if ("timeout".equals(row.get("query_status"))) {
+                decision = new Decision("UNKNOWN", "PANEL_QUERY_TIMEOUT", "NONE");
+            } else {
+                return;
+            }
+        } else if (completedCommand != null || awaitingNewObservation(row, decision)) {
+            return;
+        }
         jdbcTemplate.update(
             """
-                insert into planned_link_verifications(
-                    planned_link_id, rack_id, state, reason_code, verification_level,
-                    panel_status, panel_jumper_uid, panel_online, panel_observed_at,
-                    switch_admin_status, switch_oper_status, switch_speed_mbps, switch_mac_count, switch_observed_at,
-                    trigger_source, requested_at, verified_at, attempt_count, last_error, updated_at
-                ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, now(), now(), 1, null, now())
-                on conflict (planned_link_id) do update set
-                    rack_id = excluded.rack_id,
-                    state = excluded.state,
-                    reason_code = excluded.reason_code,
-                    verification_level = excluded.verification_level,
-                    panel_status = excluded.panel_status,
-                    panel_jumper_uid = excluded.panel_jumper_uid,
-                    panel_online = excluded.panel_online,
-                    panel_observed_at = excluded.panel_observed_at,
-                    switch_admin_status = excluded.switch_admin_status,
-                    switch_oper_status = excluded.switch_oper_status,
-                    switch_speed_mbps = excluded.switch_speed_mbps,
-                    switch_mac_count = excluded.switch_mac_count,
-                    switch_observed_at = excluded.switch_observed_at,
-                    trigger_source = excluded.trigger_source,
-                    verified_at = now(),
-                    attempt_count = planned_link_verifications.attempt_count + 1,
-                    last_error = null,
-                    updated_at = now()
+                update planned_link_verifications
+                set state = ?, reason_code = ?, verification_level = ?,
+                    panel_status = ?, panel_jumper_uid = ?, panel_online = ?, panel_observed_at = ?,
+                    query_command_id = null, trigger_source = ?, verified_at = now(),
+                    attempt_count = attempt_count + 1, last_error = null, updated_at = now()
+                where planned_link_id = ?
                 """,
-            linkId,
-            number(row.get("rack_id")),
             decision.state(),
             decision.reasonCode(),
             decision.level(),
@@ -127,12 +130,7 @@ public class PlannedLinkVerificationService {
             text(row.get("panel_jumper_uid")),
             bool(row.get("panel_online")),
             row.get("panel_observed_at"),
-            text(row.get("switch_admin_status")),
-            text(row.get("switch_oper_status")),
-            row.get("switch_speed_mbps"),
-            row.get("switch_mac_count"),
-            row.get("switch_observed_at"),
-            normalizeTrigger(triggerSource)
+            normalizeTrigger(triggerSource), linkId
         );
         long rackId = number(row.get("rack_id"));
         Map<String, Object> result = new LinkedHashMap<>();
@@ -141,11 +139,23 @@ public class PlannedLinkVerificationService {
         result.put("state", decision.state());
         result.put("reasonCode", decision.reasonCode());
         result.put("verificationLevel", decision.level());
-        rackEventPublisher.publish(rackId, "LINK_VERIFICATION_CHANGED", result);
+        rackEventPublisher.publishAfterCommit(rackId, "LINK_VERIFICATION_CHANGED", result);
         applicationEventPublisher.publishEvent(PortOverviewChanged.link("LINK_VERIFICATION_CHANGED", linkId));
-        return result;
     }
 
+    private boolean awaitingNewObservation(Map<String, Object> row, Decision decision) {
+        // A mapping edit or delayed event must not reuse a sample rejected by a manual read.
+        if (!"PANEL_ONLY".equals(decision.level())
+            || !String.valueOf(row.get("previous_reason")).startsWith("PANEL_QUERY_")) {
+            return false;
+        }
+        Instant sample = instant(row.get("panel_observed_at"));
+        Instant previous = instant(row.get("previous_observed_at"));
+        return !sample.isAfter(instant(row.get("requested_at")))
+            || (previous != null && !sample.isAfter(previous));
+    }
+
+    @Transactional
     public void verifyForPanelPort(Long dtuId, String panelId, Integer panelPortId, String triggerSource) {
         if (dtuId == null || panelId == null || panelPortId == null) {
             return;
@@ -166,45 +176,22 @@ public class PlannedLinkVerificationService {
         linkIds.forEach(id -> verify(id, triggerSource));
     }
 
-    public void verifyForNmsSwitch(Long nmsSwitchId, String triggerSource) {
-        List<Long> linkIds = jdbcTemplate.queryForList(
+    public List<Long> linksNeedingRefresh() {
+        return jdbcTemplate.queryForList(
             """
-                select link.id
-                from planned_port_links link
-                join ports switch_port on switch_port.id = link.port_a_id
-                join nms_switches nms_switch on nms_switch.device_id = switch_port.device_id
-                where link.status = 'ACTIVE' and nms_switch.id = ?
-                """,
-            Long.class,
-            nmsSwitchId
-        );
-        linkIds.forEach(id -> verify(id, triggerSource));
-    }
-
-    @Transactional
-    public void recordFailure(Long linkId, RuntimeException error) {
-        List<Map<String, Object>> rows = jdbcTemplate.queryForList(
-            """
-                update planned_link_verifications
-                set state = 'UNKNOWN', reason_code = 'SNMP_POLL_FAILED', verification_level = 'NONE',
-                    attempt_count = attempt_count + 1, verified_at = now(), last_error = left(?, 500), updated_at = now()
-                where planned_link_id = ?
-                returning rack_id
-                """,
-            error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage(),
-            linkId
-        );
-        if (rows.size() == 1) {
-            long rackId = number(rows.get(0).get("rack_id"));
-            rackEventPublisher.publish(rackId, "LINK_VERIFICATION_CHANGED", Map.of(
-                "plannedLinkId", linkId,
-                "rackId", rackId,
-                "state", "UNKNOWN",
-                "reasonCode", "SNMP_POLL_FAILED",
-                "verificationLevel", "NONE"
-            ));
-            applicationEventPublisher.publishEvent(PortOverviewChanged.link("LINK_VERIFICATION_CHANGED", linkId));
-        }
+            select distinct v.planned_link_id
+            from planned_link_verifications v
+            join planned_port_links link on link.id = v.planned_link_id and link.status = 'ACTIVE'
+            join ports p on p.id = link.port_b_id
+            left join dtu_panels panel on panel.device_id = p.device_id and panel.active
+            left join dtu_controllers dtu on dtu.id = panel.dtu_id
+            left join commands cmd on cmd.id = v.query_command_id
+            where (v.state = 'PENDING' and (v.query_command_id is null or cmd.status = 'timeout'))
+               or (v.state <> 'PENDING' and v.reason_code <> 'LINK_OR_ENDPOINT_MAPPING_INVALID'
+                   and v.panel_online is distinct from coalesce(panel.online and dtu.online_status = 'ONLINE' and not dtu.archived, false))
+               or (v.verification_level = 'PANEL_ONLY' and v.panel_observed_at < now() - (? * interval '1 millisecond'))
+            order by v.planned_link_id
+            """, Long.class, panelStaleAfter.toMillis());
     }
 
     private List<Map<String, Object>> evidenceRows(Long linkId) {
@@ -213,26 +200,22 @@ public class PlannedLinkVerificationService {
                 select link.id, link.rack_id,
                        panel_state.physical_status as panel_status,
                        panel_state.jumper_uid as panel_jumper_uid,
-                       panel.online as panel_online,
-                       panel_state.last_seen_at as panel_observed_at,
-                       nms_switch.id as nms_switch_id,
-                       nms_switch.online_status as switch_online_status,
-                       switch_state.admin_status as switch_admin_status,
-                       switch_state.oper_status as switch_oper_status,
-                       switch_state.speed_mbps as switch_speed_mbps,
-                       switch_state.mac_count as switch_mac_count,
-                       switch_state.last_poll_time as switch_observed_at,
-                       switch_state.device_port_id as bound_switch_port_id
+                       (panel.online and dtu.online_status = 'ONLINE' and not dtu.archived) as panel_online,
+                       panel.id as panel_binding_id, panel_port.port_id,
+                       panel_state.physical_payload_timestamp,
+                       to_timestamp(panel_state.physical_payload_timestamp / 1000.0) as panel_observed_at,
+                       nms.expected_jumper_uid, v.query_command_id, v.reason_code as previous_reason,
+                       v.panel_observed_at as previous_observed_at, v.requested_at, cmd.status as query_status, cmd.published_at
                 from planned_port_links link
-                join ports switch_port on switch_port.id = link.port_a_id
+                join planned_link_verifications v on v.planned_link_id = link.id
+                left join commands cmd on cmd.id = v.query_command_id
                 join ports panel_port on panel_port.id = link.port_b_id
                 left join dtu_panels panel on panel.device_id = panel_port.device_id and panel.active = true
-                left join dtu_port_states panel_state
-                  on panel_state.dtu_id = panel.dtu_id and panel_state.panel_id = panel.panel_id
-                 and panel_state.port_id = panel_port.port_id
-                left join nms_switches nms_switch on nms_switch.device_id = switch_port.device_id
-                left join nms_switch_ports switch_state
-                  on switch_state.switch_id = nms_switch.id and switch_state.device_port_id = switch_port.id
+                left join dtu_controllers dtu on dtu.id = panel.dtu_id
+                left join dtu_port_states panel_state on panel_state.dtu_id = panel.dtu_id
+                    and panel_state.panel_id = panel.panel_id and panel_state.port_id = panel_port.port_id
+                left join nms_patch_panel_ports nms on nms.dtu_id = panel.dtu_id
+                    and nms.panel_id = panel.panel_id and nms.port_no = panel_port.port_id
                 where link.id = ? and link.status = 'ACTIVE'
                 """,
             linkId
@@ -244,23 +227,17 @@ public class PlannedLinkVerificationService {
         boolean panelPresent = row.get("panel_observed_at") != null;
         boolean panelFresh = fresh(row.get("panel_observed_at"), panelStaleAfter);
         boolean panelOnline = bool(row.get("panel_online"));
-        String switchAdmin = upper(row.get("switch_admin_status"));
-        String switchOper = upper(row.get("switch_oper_status"));
-        boolean switchBound = row.get("bound_switch_port_id") != null;
-        boolean switchFresh = fresh(row.get("switch_observed_at"), snmpStaleAfter);
-        boolean switchOnline = "ONLINE".equals(upper(row.get("switch_online_status")));
-
+        if (row.get("panel_binding_id") == null) {
+            return new Decision("UNKNOWN", "LINK_OR_ENDPOINT_MAPPING_INVALID", "NONE");
+        }
         if (!panelPresent) {
-            return new Decision("UNKNOWN", "PANEL_EVIDENCE_MISSING", switchFresh ? "SWITCH_ONLY" : "NONE");
+            return new Decision("UNKNOWN", "PANEL_EVIDENCE_MISSING", "NONE");
         }
         if (!panelOnline) {
-            return new Decision("UNKNOWN", "PANEL_OFFLINE", switchFresh ? "SWITCH_ONLY" : "NONE");
+            return new Decision("UNKNOWN", "PANEL_OFFLINE", "NONE");
         }
         if (!panelFresh) {
-            return new Decision("UNKNOWN", "PANEL_EVIDENCE_STALE", switchFresh ? "SWITCH_ONLY" : "NONE");
-        }
-        if ("ILLEGAL".equals(panelStatus)) {
-            return new Decision("ERROR", "PANEL_ILLEGAL", "PANEL_ONLY");
+            return new Decision("UNKNOWN", "PANEL_EVIDENCE_STALE", "NONE");
         }
         if ("DISCONNECTED".equals(panelStatus)) {
             return new Decision("ERROR", "PANEL_DISCONNECTED", "PANEL_ONLY");
@@ -268,33 +245,29 @@ public class PlannedLinkVerificationService {
         if (!"CONNECTED".equals(panelStatus)) {
             return new Decision("UNKNOWN", "PANEL_STATUS_UNKNOWN", "PANEL_ONLY");
         }
-        if (text(row.get("panel_jumper_uid")) == null) {
+        String observed = text(row.get("panel_jumper_uid"));
+        if (!validUid(observed)) {
             return new Decision("UNKNOWN", "PANEL_JUMPER_UID_MISSING", "PANEL_ONLY");
         }
-        if (!switchBound) {
-            return new Decision("UNKNOWN", "SWITCH_PORT_UNBOUND", "PANEL_ONLY");
+        String expected = text(row.get("expected_jumper_uid"));
+        if (!validUid(expected)) {
+            return new Decision("UNKNOWN", "PANEL_EXPECTED_UID_MISSING", "PANEL_ONLY");
         }
-        if (!switchOnline) {
-            return new Decision("UNKNOWN", "SNMP_UNAVAILABLE", "PANEL_ONLY");
-        }
-        if (!switchFresh) {
-            return new Decision("UNKNOWN", "SNMP_EVIDENCE_STALE", "PANEL_ONLY");
-        }
-        if ("DOWN".equals(switchAdmin)) {
-            return new Decision("ERROR", "SWITCH_ADMIN_DOWN", "DUAL_SIGNAL");
-        }
-        if ("UP".equals(switchOper)) {
-            return new Decision("CORRECT", "DUAL_SIGNAL_ACTIVE", "DUAL_SIGNAL");
-        }
-        if ("DOWN".equals(switchOper)) {
-            return new Decision("UNKNOWN", "SWITCH_LINK_DOWN_UNCONFIRMED", "DUAL_SIGNAL");
-        }
-        return new Decision("UNKNOWN", "SWITCH_STATUS_UNKNOWN", "DUAL_SIGNAL");
+        return observed.equals(expected)
+            ? new Decision("CORRECT", "PANEL_UID_MATCH", "PANEL_ONLY")
+            : new Decision("ERROR", "PANEL_UID_MISMATCH", "PANEL_ONLY");
     }
+
+    private boolean validUid(String uid) {
+        return uid != null && UID.matcher(uid).matches() && !"0000000000000000".equals(uid);
+    }
+
+    private record PanelReply(List<Integer> ports, Long timestamp) {}
 
     private boolean fresh(Object value, Duration maxAge) {
         Instant observed = instant(value);
-        return observed != null && !observed.isBefore(Instant.now().minus(maxAge));
+        Instant now = Instant.now();
+        return observed != null && !observed.isAfter(now) && !observed.isBefore(now.minus(maxAge));
     }
 
     private Instant instant(Object value) {

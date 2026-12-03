@@ -7,7 +7,7 @@ import com.smartpatch.panel.service.snmp.SnmpMacEntry;
 import com.smartpatch.panel.service.snmp.SnmpPortSnapshot;
 import com.smartpatch.panel.nms.NmsOperationAuditService;
 import com.smartpatch.panel.nms.NmsServiceHealthService;
-import com.smartpatch.panel.rack.PlannedLinkVerificationService;
+import com.smartpatch.panel.rack.RackEventPublisher;
 import java.util.List;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
@@ -25,15 +25,15 @@ public class NmsSnmpPollingService {
     private final NmsSnmpSwitchCollector collector;
     private final NmsServiceHealthService healthService;
     private final NmsOperationAuditService auditService;
-    private final PlannedLinkVerificationService verificationService;
     private final NmsSwitchPortBindingService portBindingService;
+    private final RackEventPublisher rackEvents;
 
     @Value("${app.nms.snmp.enabled:false}")
     private boolean enabled;
 
     @Transactional
     public Map<String, Object> pollSwitch(Long switchId) {
-        return pollSwitch(switchId, null, true);
+        return collectSwitch(switchId, null);
     }
 
     @Transactional
@@ -41,10 +41,10 @@ public class NmsSnmpPollingService {
         if (scanJobId == null) {
             throw new IllegalArgumentException("scanJobId is required");
         }
-        return pollSwitch(switchId, scanJobId, false);
+        return collectSwitch(switchId, scanJobId);
     }
 
-    private Map<String, Object> pollSwitch(Long switchId, Long scanJobId, boolean verifyPlannedLinks) {
+    private Map<String, Object> collectSwitch(Long switchId, Long scanJobId) {
         Map<String, Object> switchRow = jdbcTemplate.queryForMap("select * from nms_switches where id = ?", switchId);
         NmsSnmpSnapshot snapshot = collector.collect(target(switchRow));
         jdbcTemplate.update(
@@ -75,13 +75,14 @@ public class NmsSnmpPollingService {
             ports++;
         }
         int boundPorts = portBindingService.rebuildBindings(switchId);
+        recordPortChanges(switchId);
         int macs = 0;
         for (SnmpMacEntry mac : snapshot.macEntries()) {
             insertMacSnapshot(customerId, switchId, mac, scanJobId, switchRow);
             macs++;
         }
-        if (verifyPlannedLinks) {
-            verificationService.verifyForNmsSwitch(switchId, "SNMP_POLL");
+        if (switchRow.get("rack_id") instanceof Number rackId) {
+            rackEvents.publishAfterCommit(rackId.longValue(), "SWITCH_DIAGNOSTICS_CHANGED", Map.of("switchId", switchId));
         }
         return Map.of(
             "switchId", switchId,
@@ -91,6 +92,22 @@ public class NmsSnmpPollingService {
             "macs", macs,
             "status", "ONLINE"
         );
+    }
+
+    private void recordPortChanges(Long switchId) {
+        jdbcTemplate.update(
+            """
+            insert into switch_port_state_changes as history(device_port_id, admin_status, oper_status, observed_at)
+            select device_port_id, admin_status, oper_status, last_poll_time from nms_switch_ports
+            where switch_id = ? and device_port_id is not null and status <> 'STALE'
+              and admin_status in ('UP','DOWN') and oper_status in ('UP','DOWN')
+            on conflict (device_port_id) do update set
+                previous_admin_status = history.admin_status, previous_oper_status = history.oper_status,
+                admin_status = excluded.admin_status, oper_status = excluded.oper_status,
+                changed_at = excluded.observed_at, observed_at = excluded.observed_at
+            where (history.admin_status, history.oper_status) <> (excluded.admin_status, excluded.oper_status)
+              and excluded.observed_at >= history.observed_at
+            """, switchId);
     }
 
     @Transactional

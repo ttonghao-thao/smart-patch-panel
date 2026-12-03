@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.smartpatch.panel.mqtt.CommandMqttService;
 import com.smartpatch.panel.mqtt.MqttClientConfigService;
 import com.smartpatch.panel.mqtt.MqttStatusCommandTracker;
+import com.smartpatch.panel.rack.PlannedLinkVerificationService;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -29,12 +30,17 @@ public class NmsCommandDispatchService {
     private final MqttClientConfigService mqttClientConfigService;
     private final MqttStatusCommandTracker statusCommandTracker;
 
+    private final PlannedLinkVerificationService verification;
+
     @Transactional
     public Map<String, Object> dispatchDtuCommand(Long dtuId, String commandType, String target, ObjectNode params, String operator) {
         if (dtuId == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "DTU id is required");
         }
         Map<String, Object> dtu = jdbcTemplate.queryForMap("select id, code, customer_id from dtu_controllers where id = ?", dtuId);
+        if (statusCommandTracker.isStatusTopicCommand(commandType)) {
+            statusCommandTracker.lockDtu(dtuId);
+        }
         String commandNo = "NMS-" + System.currentTimeMillis() + "-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase();
         ObjectNode payload = objectMapper.createObjectNode();
         payload.put("dtu_id", String.valueOf(dtu.get("code")));
@@ -177,6 +183,7 @@ public class NmsCommandDispatchService {
             expectedJumperUid,
             mappingVersion
         );
+        verification.verifyForPanelPort(dtuId, panelId, portNo, "MAPPING_CHANGED");
     }
 
     private void markMappingPublished(Long commandId) {

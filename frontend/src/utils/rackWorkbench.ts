@@ -207,7 +207,7 @@ export function toRackLinks(snapshot: RackVisualizationSnapshot): RackLink[] {
   return snapshot.plannedLinks.map((link) => ({
       id: `planned-${link.id}`,
       kind: 'planned' as const,
-      status: mapLinkStatus(link, snapshot),
+      status: mapLinkStatus(link),
       raw: link
     }));
 }
@@ -328,21 +328,11 @@ function clampRatio(value: number) {
   return Math.max(0, Math.min(1, value));
 }
 
-function mapLinkStatus(link: PortLink, snapshot: RackVisualizationSnapshot): PortStatus {
-  if (link.verification_state === 'PENDING') {
-    return 'pending';
+function mapLinkStatus(link: PortLink): PortStatus {
+  switch (link.verification_state) {
+    case 'CORRECT': return 'normal';
+    case 'ERROR': return 'error';
+    case 'PENDING': return 'pending';
+    default: return 'unknown';
   }
-  if ((link.status || '').toUpperCase().includes('ERROR')) {
-    return 'error';
-  }
-  const ports = snapshot.deviceDetails.flatMap((detail) => detail.ports);
-  const a = ports.find((port) => Number(port.id) === Number(link.port_a_id));
-  const b = ports.find((port) => Number(port.id) === Number(link.port_b_id));
-  if (a?.link_state === 'ERROR' || b?.link_state === 'ERROR') {
-    return 'error';
-  }
-  if (a?.link_state === 'UNKNOWN' || b?.link_state === 'UNKNOWN') {
-    return 'unknown';
-  }
-  return 'normal';
 }

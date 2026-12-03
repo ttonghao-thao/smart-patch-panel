@@ -83,11 +83,11 @@ static_links/static_link_nodes/static_link_segments保存导入的“交换机�
 |---|---|
 | IDLE | 视图端口无活动规划 |
 | PENDING | 已请求核验，等待证据 |
-| CORRECT | 配线架在线、RFID新鲜CONNECTED且有UID；唯一绑定的规划交换机端口SNMP新鲜且operStatus=UP |
-| ERROR | 按服务判定顺序，物理DISCONNECTED/ILLEGAL或交换机adminStatus=DOWN |
-| UNKNOWN | 离线、证据缺失/过期/未绑定、缺UID或operStatus=DOWN等不足确认情形 |
+| CORRECT | 活动端口唯一、DTU 与面板在线、物理观测新鲜且 CONNECTED，实测与平台期望均为有效的同一个 16 位大写十六进制 UID |
+| ERROR | 在线且新鲜的观测明确断开，或有效实测 UID 与有效期望不同 |
+| UNKNOWN | 活动端口归属异常、端口/状态缺失、离线、过期、读数或期望无效，或人工查询超时、缺口、返回旧读数 |
 
-以上按PlannedLinkVerificationService中的条件顺序执行。CORRECT只能证明两个规划端点分别满足观测条件，不能证明是同一根跳线，交叉接错可能无法识别。compliance_status与此状态独立。
+UID 全零无效。平台按设备物理观测时间判断新鲜度。原始 ILLEGAL 保留在设备状态和告警中，物理占用须结合实测 UID 和平台期望解释。交换机端按规划展示，SNMP 诊断独立记录唯一绑定端口的管理/链路状态及最近一次已知变化。交换机侧交叉接线仍须现场确认。
 
 期望映射、待交付值和已确认值分开，交付状态为PENDING/PUBLISHED/APPLIED/FAILED；发布不等于APPLIED。SYNC_ALL_MAPPING作用于整个DTU；移除规划可以保留设备侧映射，或先清除并等待成功响应。
 

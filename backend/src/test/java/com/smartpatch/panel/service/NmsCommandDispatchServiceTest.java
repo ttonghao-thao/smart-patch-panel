@@ -34,7 +34,7 @@ class NmsCommandDispatchServiceTest {
         objectMapper,
         commandMqttService,
         mqttClientConfigService,
-        statusCommandTracker
+        statusCommandTracker, org.mockito.Mockito.mock(com.smartpatch.panel.rack.PlannedLinkVerificationService.class)
     );
 
     @Test

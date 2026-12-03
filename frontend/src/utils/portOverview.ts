@@ -3,7 +3,7 @@ import type { TagProps } from 'element-plus';
 export type PortState = 'CORRECT' | 'ERROR' | 'UNKNOWN' | 'PENDING' | 'IDLE';
 
 const STATE_META: Record<PortState, { label: string; type: TagProps['type'] }> = {
-  CORRECT: { label: '核验通过', type: 'success' },
+  CORRECT: { label: '配线架 UID 匹配', type: 'success' },
   ERROR: { label: '错误', type: 'danger' },
   UNKNOWN: { label: '未知', type: 'warning' },
   PENDING: { label: '核验中', type: 'primary' },
@@ -57,7 +57,13 @@ export function mappingVersionSuffix(port: Record<string, any> | null | undefine
 }
 
 const VERIFICATION_REASON: Record<string, string> = {
-  AWAITING_EVIDENCE: '等待 RFID 与 SNMP 证据',
+  AWAITING_EVIDENCE: '等待配线架 RFID 观测',
+  PANEL_UID_MATCH: '实测 UID 与平台期望一致',
+  PANEL_UID_MISMATCH: '实测 UID 与平台期望不同',
+  PANEL_EXPECTED_UID_MISSING: '已检测到跳线，待设置有效期望 UID',
+  PANEL_QUERY_PORT_MISSING: '配线架回包缺少目标端口',
+  PANEL_QUERY_STALE_REPLY: '配线架回包未提供本次查询的新读数',
+  PANEL_QUERY_TIMEOUT: '等待配线架状态回包超时',
   DUAL_SIGNAL_ACTIVE: 'RFID 已连接且交换机端口 UP',
   PANEL_DISCONNECTED: '规划配线架端口未检测到跳线',
   PANEL_ILLEGAL: '配线架上报非法跳线',

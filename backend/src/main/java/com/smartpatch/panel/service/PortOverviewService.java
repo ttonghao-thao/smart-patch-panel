@@ -26,8 +26,8 @@ import org.springframework.web.server.ResponseStatusException;
 
 /**
  * Read model for concrete device ports. Device-model ports only provide visual
- * position metadata. A planned switch-to-panel link is verified from RFID and
- * SNMP evidence without inventing a precise actual endpoint pair.
+ * position metadata. RFID verifies the planned panel endpoint; SNMP describes
+ * the independently observed switch interface.
  */
 @Slf4j
 @Service
@@ -98,7 +98,7 @@ public class PortOverviewService {
             Map.of("value", "SWITCH", "label", "交换机")
         ));
         result.put("states", List.of(
-            Map.of("value", "CORRECT", "label", "核验通过"),
+            Map.of("value", "CORRECT", "label", "配线架 UID 匹配"),
             Map.of("value", "ERROR", "label", "错误"),
             Map.of("value", "UNKNOWN", "label", "未知"),
             Map.of("value", "PENDING", "label", "核验中"),

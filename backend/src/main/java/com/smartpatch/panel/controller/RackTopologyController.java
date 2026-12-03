@@ -2,7 +2,7 @@ package com.smartpatch.panel.controller;
 
 import com.smartpatch.panel.rack.PortLinkStatusService;
 import com.smartpatch.panel.rack.PortTopologyService;
-import com.smartpatch.panel.rack.PlannedLinkVerificationService;
+import com.smartpatch.panel.rack.PlannedLinkVerificationWorker;
 import com.smartpatch.panel.service.NmsMappingSyncService;
 import java.util.List;
 import java.util.Map;
@@ -29,7 +29,7 @@ public class RackTopologyController {
 
     private final PortTopologyService topologyService;
     private final PortLinkStatusService statusService;
-    private final PlannedLinkVerificationService verificationService;
+    private final PlannedLinkVerificationWorker verificationService;
     private final NmsMappingSyncService mappingSyncService;
 
     @GetMapping("/planned-links")
@@ -127,8 +127,8 @@ public class RackTopologyController {
 
     @PostMapping("/planned-links/{linkId}/verify")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
-    public Map<String, Object> verifyPlannedLink(@PathVariable Long rackId, @PathVariable Long linkId) {
-        verificationService.requestForRack(rackId, linkId, "MANUAL_REVERIFY");
+    public Map<String, Object> verifyPlannedLink(@PathVariable Long rackId, @PathVariable Long linkId, Principal principal) {
+        verificationService.requestForRack(rackId, linkId, principal.getName());
         return Map.of("rackId", rackId, "plannedLinkId", linkId, "state", "PENDING");
     }
 

@@ -29,6 +29,11 @@ public class MqttStatusCommandTracker {
         return responseKind(commandType) != null;
     }
 
+    // A status reply can reach the inbox before the publishing transaction commits.
+    public void lockDtu(Long dtuId) {
+        jdbcTemplate.queryForObject("select id from dtu_controllers where id = ? for no key update", Long.class, dtuId);
+    }
+
     public void register(Long commandId, Long dtuId, String commandType, String target) {
         String kind = responseKind(commandType);
         if (kind == null) {
@@ -64,7 +69,7 @@ public class MqttStatusCommandTracker {
         }
     }
 
-    public void complete(Long dtuId, String kind, String panelId, String mqttMsgId) {
+    public Long complete(Long dtuId, String kind, String panelId, String mqttMsgId) {
         List<Map<String, Object>> matches = jdbcTemplate.queryForList(
             """
                 select expectation.id as expectation_id, expectation.command_id
@@ -74,6 +79,7 @@ public class MqttStatusCommandTracker {
                   and command.target_id = ?
                   and command.status = 'running'
                   and command.published_at <= now()
+                  and (command.deadline_at is null or command.deadline_at >= now())
                   and expectation.response_kind = ?
                   and expectation.panel_id is not distinct from ?
                   and expectation.fulfilled_at is null
@@ -85,7 +91,7 @@ public class MqttStatusCommandTracker {
             panelId
         );
         if (matches.isEmpty()) {
-            return;
+            return null;
         }
         Map<String, Object> match = matches.get(0);
         Long expectationId = ((Number) match.get("expectation_id")).longValue();
@@ -96,7 +102,7 @@ public class MqttStatusCommandTracker {
             expectationId
         );
         if (fulfilled == 0) {
-            return;
+            return null;
         }
         Integer remaining = jdbcTemplate.queryForObject(
             "select count(*) from command_status_expectations where command_id = ? and fulfilled_at is null",
@@ -121,6 +127,7 @@ public class MqttStatusCommandTracker {
         } else {
             jdbcTemplate.update("update commands set result_message = ?, updated_at = now() where id = ?", message, commandId);
         }
+        return commandId;
     }
 
     public void timeoutIfExpired(Long commandId) {

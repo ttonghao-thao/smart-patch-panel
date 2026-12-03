@@ -209,7 +209,7 @@ class PortTopologyServiceTest {
         when(jdbcTemplate.queryForList(contains("select port_id"), eq(Long.class), eq(55L), eq(55L), eq(55L), eq(55L))).thenReturn(List.of());
         when(jdbcTemplate.queryForMap(contains("update planned_port_links"), eq(11L), eq(23L), eq(55L), eq(7L), eq(0L)))
             .thenReturn(Map.of("id", 55L, "rack_id", 7L));
-        when(jdbcTemplate.queryForList(contains("from planned_port_links link"), eq(7L))).thenReturn(List.of(
+        when(jdbcTemplate.queryForList(contains("from planned_port_links link"), eq(300000L), eq(7L))).thenReturn(List.of(
             Map.of("id", 55L, "rack_id", 7L, "port_a_id", 11L, "port_b_id", 23L, "info_point_id", 33L, "version", 1L)
         ));
 

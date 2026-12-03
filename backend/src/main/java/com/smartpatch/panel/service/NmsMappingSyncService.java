@@ -246,7 +246,7 @@ public class NmsMappingSyncService {
                 """
                 select link.id, dtu.id as dtu_id, dtu_panels.panel_id as dtu_panel_id,
                        panel_port.port_id as panel_port_id,
-                       coalesce(nms_port.actual_jumper_uid, panel_state.jumper_uid) as mapping_actual_jumper_uid
+                       panel_state.jumper_uid as mapping_actual_jumper_uid
                 from planned_port_links link
                 join ports panel_port on panel_port.id = link.port_b_id
                 join devices panel_device on panel_device.id = panel_port.device_id
@@ -256,10 +256,6 @@ public class NmsMappingSyncService {
                   on panel_state.dtu_id = dtu_panels.dtu_id
                  and panel_state.panel_id = dtu_panels.panel_id
                  and panel_state.port_id = panel_port.port_id
-                left join nms_patch_panel_ports nms_port
-                  on nms_port.dtu_id = dtu_panels.dtu_id
-                 and nms_port.panel_id = dtu_panels.panel_id
-                 and nms_port.port_no = panel_port.port_id
                 where link.id = ? and link.rack_id = ? and link.status = 'ACTIVE'
                 """,
                 linkId,
@@ -329,8 +325,8 @@ public class NmsMappingSyncService {
             }
             throw badRequest("jumper_uid 不能为空");
         }
-        if (!JUMPER_UID.matcher(normalized).matches()) {
-            throw badRequest("jumper_uid 必须是 16 位大写十六进制字符串");
+        if (!JUMPER_UID.matcher(normalized).matches() || "0000000000000000".equals(normalized)) {
+            throw badRequest("jumper_uid 必须是有效的非全零 16 位大写十六进制字符串");
         }
         return normalized;
     }

@@ -530,11 +530,12 @@ public class InfoPointController extends BaseCrudController<InfoPoint> {
                        verification.panel_status as "panelStatus",
                        verification.panel_jumper_uid as "panelJumperUid",
                        verification.panel_observed_at as "panelObservedAt",
-                       verification.switch_admin_status as "switchAdminStatus",
-                       verification.switch_oper_status as "switchOperStatus",
-                       verification.switch_observed_at as "switchObservedAt",
+                       sw_port.admin_status as "switchAdminStatus",
+                       sw_port.oper_status as "switchOperStatus",
+                       sw_port.last_poll_time as "switchObservedAt",
                        verification.verified_at as "verifiedAt"
                 from planned_port_links link
+                left join nms_switch_ports sw_port on sw_port.device_port_id = link.port_a_id
                 left join planned_link_verifications verification on verification.planned_link_id = link.id
                 where link.status = 'ACTIVE'
                   and ((link.port_a_id = ? and link.port_b_id = ?)

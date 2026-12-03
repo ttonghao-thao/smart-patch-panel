@@ -1658,9 +1658,9 @@ function relationStatusText(value?: string) {
     UNBOUND: '未绑定',
     UNKNOWN: '未知',
     ERROR: '异常',
-    MATCHED: '联合核验通过',
-    NOT_CONNECTED: '尚未开始联合核验',
-    MISMATCH: '联合核验发现错误',
+    MATCHED: '配线架 UID 匹配',
+    NOT_CONNECTED: '尚未开始配线架 RFID 核验',
+    MISMATCH: '配线架 RFID 核验异常',
     NO_STATIC: '未配置静态链路',
     STATIC_INVALID: '静态链路数据异常'
   }[status] || status || '未知';
@@ -2360,7 +2360,7 @@ onBeforeUnmount(() => {
             </div>
             <div class="topology-line" :class="topologyLineClass">
               <span v-if="showTopologyCross" class="topology-cross">×</span>
-              <span class="topology-line-label">RFID + SNMP 联合核验</span>
+              <span class="topology-line-label">配线架 RFID 核验</span>
             </div>
             <div class="topology-node" :class="{ missing: !hasTopologyPatchPanel }">
               <strong>{{ hasTopologyPatchPanel ? activeInfoPointTopology.patchPanelName : '配线架' }}</strong>

@@ -1,5 +1,8 @@
 # ADR-016：RFID + SNMP 规划链路联合核验
 
+> 2026-12-03 台账核验口径已由 [ADR-034](ADR-034-panel-rfid-ledger.md) 更新。
+
+
 ## 状态
 
 已接受，替代 ADR-013 中“由两个配线架 RFID 端口推导 `actual_port_links`”及 ADR-014 中“静态链路与精确实际端口对比”的结论。

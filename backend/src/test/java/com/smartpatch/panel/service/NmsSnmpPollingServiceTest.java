@@ -8,7 +8,6 @@ import static org.mockito.Mockito.when;
 
 import com.smartpatch.panel.nms.NmsOperationAuditService;
 import com.smartpatch.panel.nms.NmsServiceHealthService;
-import com.smartpatch.panel.rack.PlannedLinkVerificationService;
 import com.smartpatch.panel.service.snmp.NmsSnmpSnapshot;
 import com.smartpatch.panel.service.snmp.NmsSnmpSwitchCollector;
 import com.smartpatch.panel.service.snmp.SnmpMacEntry;
@@ -24,10 +23,9 @@ class NmsSnmpPollingServiceTest {
     private final NmsSnmpSwitchCollector collector = org.mockito.Mockito.mock(NmsSnmpSwitchCollector.class);
     private final NmsServiceHealthService healthService = org.mockito.Mockito.mock(NmsServiceHealthService.class);
     private final NmsOperationAuditService auditService = org.mockito.Mockito.mock(NmsOperationAuditService.class);
-    private final PlannedLinkVerificationService verificationService = org.mockito.Mockito.mock(PlannedLinkVerificationService.class);
     private final NmsSwitchPortBindingService portBindingService = org.mockito.Mockito.mock(NmsSwitchPortBindingService.class);
     private final NmsSnmpPollingService service = new NmsSnmpPollingService(
-        jdbcTemplate, collector, healthService, auditService, verificationService, portBindingService
+        jdbcTemplate, collector, healthService, auditService, portBindingService, org.mockito.Mockito.mock(com.smartpatch.panel.rack.RackEventPublisher.class)
     );
 
     @Test
@@ -54,7 +52,6 @@ class NmsSnmpPollingServiceTest {
         verify(jdbcTemplate).update(startsWith("insert into nms_switch_ports"), eq(1L), eq(3L), eq(8), eq("GE0/0/8"), eq("GigabitEthernet0/0/8"), eq("UP"), eq("UP"), eq(1000L), eq("ACTIVE"), eq(6), eq(true));
         verify(portBindingService).rebuildBindings(3L);
         verify(jdbcTemplate).update(startsWith("insert into nms_mac_snapshots"), eq(1L), eq(3L), eq(3L), eq(8), eq("AA:BB:CC:DD:EE:FF"), eq(10), eq(null));
-        verify(verificationService).verifyForNmsSwitch(3L, "SNMP_POLL");
     }
 
     @Test
@@ -79,6 +76,5 @@ class NmsSnmpPollingServiceTest {
         verify(jdbcTemplate).update(startsWith("insert into scan_results"),
             eq(99L), eq(3L), eq(3L), eq(8), eq(8), eq("192.168.1.2"), eq("AA:BB:CC:DD:EE:FF"),
             eq("core-sw"), eq(3L), eq(8), eq("10"), eq("v2c"));
-        verify(verificationService, org.mockito.Mockito.never()).verifyForNmsSwitch(eq(3L), eq("SNMP_POLL"));
     }
 }

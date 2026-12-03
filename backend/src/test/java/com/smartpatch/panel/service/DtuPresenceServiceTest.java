@@ -20,6 +20,6 @@ class DtuPresenceServiceTest {
 
         assertThat(updated).isEqualTo(2);
         verify(jdbcTemplate).update(contains("offline_reason = 'HEARTBEAT_TIMEOUT'"));
-        verify(jdbcTemplate).update(contains("panel_offline = panel_count"));
+        verify(jdbcTemplate).update(contains("panel_offline = coalesce(panel_count,"));
     }
 }

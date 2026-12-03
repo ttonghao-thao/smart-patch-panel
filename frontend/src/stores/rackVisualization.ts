@@ -102,7 +102,7 @@ export const useRackVisualizationStore = defineStore('rack-visualization', {
         this.mergeStatuses([event.data as PortStatus]);
       } else if (event.type === 'RACK_STATUS_SNAPSHOT') {
         void this.load(event.rackId);
-      } else if (event.type === 'LINK_CHANGED' || event.type === 'LINK_VERIFICATION_CHANGED') {
+      } else if (event.type === 'LINK_CHANGED' || event.type === 'LINK_VERIFICATION_CHANGED' || event.type === 'SWITCH_DIAGNOSTICS_CHANGED') {
         void this.load(event.rackId);
       }
     },

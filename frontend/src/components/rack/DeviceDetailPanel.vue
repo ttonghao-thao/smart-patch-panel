@@ -68,7 +68,7 @@ function linkText(link: PortLink) {
       <p v-if="selectedDevice.type === 'cableManager'">仅占用机柜U位，无端口。</p>
       <div v-else-if="summary" class="detail-summary">
         <span><i class="port-dot idle"></i>空闲 {{ summary.idle }}</span>
-        <span><i class="port-dot correct"></i>核验通过 {{ summary.normal }}</span>
+        <span><i class="port-dot correct"></i>配线架 UID 匹配 {{ summary.normal }}</span>
         <span><i class="port-dot error"></i>错误 {{ summary.error }}</span>
         <span><i class="port-dot unknown"></i>未知 {{ summary.unknown }}</span>
         <span><i class="port-dot pending"></i>核验中 {{ summary.pending }}</span>

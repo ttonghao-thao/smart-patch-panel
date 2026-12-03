@@ -1093,11 +1093,11 @@ function readError(error: unknown) {
       <template #status>
         <div v-if="snapshot" class="rack-state-strip">
           <span><i class="port-dot idle"></i>空闲端口 {{ statusCounts.IDLE }}</span>
-          <span><i class="port-dot correct"></i>核验通过 {{ statusCounts.CORRECT }}</span>
+          <span><i class="port-dot correct"></i>配线架 UID 匹配 {{ statusCounts.CORRECT }}</span>
           <span><i class="port-dot error"></i>错误 {{ statusCounts.ERROR }}</span>
           <span><i class="port-dot unknown"></i>未知 {{ statusCounts.UNKNOWN }}</span>
           <span><i class="port-dot pending"></i>核验中 {{ statusCounts.PENDING }}</span>
-          <span title="未选线路弱化，颜色表示联合核验状态">规划链路 {{ snapshot.plannedLinks.length }}</span>
+          <span title="未选线路弱化，颜色表示配线架 RFID 核验状态">规划链路 {{ snapshot.plannedLinks.length }}</span>
           <span v-if="workspaceMode === 'planning'" class="quick-planning-hint">
             <el-icon><Connection /></el-icon>
             {{ quickFirstPortId ? '步骤 2/2：请选择另一类高亮空闲端口' : '步骤 1/2：请选择交换机或配线架空闲端口' }}

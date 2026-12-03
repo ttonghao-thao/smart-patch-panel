@@ -2,7 +2,7 @@
 
 ## 系统是什么
 
-smart-patch-panel 管理楼宇空间、资产、端口及规划链路。它接收 DTU 的 RFID 与环境数据，结合交换机 SNMP 核验规划，并提供告警、工单、受控 LED、OTA 和 SSH VCT。
+smart-patch-panel 管理楼宇空间、资产、端口及规划链路。它接收 DTU 的 RFID 与环境数据，按配线架实测 UID 核验端口期望，独立采集交换机 SNMP，并提供告警、工单、受控 LED、OTA 和 SSH VCT。
 
 资产管理范围为设备和布线资源。
 
@@ -19,7 +19,7 @@ smart-patch-panel 管理楼宇空间、资产、端口及规划链路。它接�
 
 仓库维护 Frontend、Backend、cad-converter、数据库迁移和部署配置。DTU 与配线架固件、RS485 硬件和交换机系统由外部提供。
 
-RFID 和 SNMP 联合核验用于验证规划端点条件。独立巡检、园区 GIS/光缆、通用 DWG/GeoJSON 与桌面客户端属于范围外能力。暂缓事项与验收缺口见 [TASK_BOARD](TASK_BOARD.md)。
+台账核验配线架端的 RFID，交换机侧展示规划与独立的端口诊断。独立巡检、园区 GIS/光缆、通用 DWG/GeoJSON 与桌面客户端属于范围外能力。暂缓事项与验收缺口见 [TASK_BOARD](TASK_BOARD.md)。
 
 设备侧原始协议文件为 `docs/线架系统功能需求与MQTT协议设计.md`。平台当前契约与已知分歧见 [INTERFACES](INTERFACES.md)，固件与设备结果按现场证据确认。
 

@@ -235,7 +235,8 @@ public class MqttMessageProcessor {
                 mqtt_connected = coalesce(?::boolean, mqtt_connected),
                 rs485_status = coalesce(?::varchar, rs485_status),
                 panel_online = case when ?::boolean then coalesce(?::integer, panel_online) else 0 end,
-                panel_offline = case when ?::boolean then coalesce(?::integer, panel_offline) else panel_count end,
+                panel_offline = case when ?::boolean then coalesce(?::integer, panel_offline)
+                    else coalesce(panel_count, (select count(*) from dtu_panels p where p.dtu_id = dtu_controllers.id and p.active)) end,
                 offline_at = case when ?::boolean then null else now() end,
                 offline_reason = case when ?::boolean then null else coalesce(?::varchar, 'STATUS_OFFLINE') end,
                 last_status_timestamp = coalesce(?::bigint, last_status_timestamp),
@@ -410,6 +411,7 @@ public class MqttMessageProcessor {
     }
 
     private void handlePanelStatus(MqttTopic topic, MqttEnvelope envelope, Long dtuId) {
+        statusCommandTracker.lockDtu(dtuId);
         JsonNode payload = envelope.payload();
         String panelId = requiredText(payload, "panel_id");
         Integer address = intValue(payload, "address");
@@ -432,7 +434,7 @@ public class MqttMessageProcessor {
                 String jumperUid = nullableJumperUid(port, "jumper_uid");
                 recordPanelFact(topic, envelope, dtuId, panelId, portId, "STATUS", status, null,
                     null, jumperUid, null, null, null, port);
-                upsertPortState(dtuId, panelId, portId, status, jumperUid, null, null, envelope.timestamp());
+                upsertPortState(dtuId, panelId, portId, status, jumperUid, null, null, lastPollTime);
                 upsertNmsPhysicalPortState(
                     topic.customerId(),
                     dtuId,
@@ -442,13 +444,16 @@ public class MqttMessageProcessor {
                     status,
                     "STATUS",
                     null,
-                    envelope.timestamp()
+                    lastPollTime
                 );
-                recoverAlarmIfCompliant(topic.customerId(), dtuId, panelId, portId, jumperUid, envelope.timestamp());
+                recoverAlarmIfCompliant(topic.customerId(), dtuId, panelId, portId, jumperUid, lastPollTime);
                 plannedLinkVerificationService.verifyForPanelPort(dtuId, panelId, portId, "PANEL_STATUS");
             }
         }
-        statusCommandTracker.complete(dtuId, MqttStatusCommandTracker.PANEL_STATUS, panelId, envelope.msgId());
+        Long commandId = statusCommandTracker.complete(dtuId, MqttStatusCommandTracker.PANEL_STATUS, panelId, envelope.msgId());
+        if (commandId != null) {
+            plannedLinkVerificationService.completeQuery(commandId, changedPortIds, lastPollTime);
+        }
         applicationEventPublisher.publishEvent(PortOverviewChanged.panel(
             "PANEL_STATUS", dtuId, panelId, changedPortIds, envelope.timestamp()
         ));
@@ -680,12 +685,13 @@ public class MqttMessageProcessor {
                     applied_mapping_version = target.mapping_version,
                     mapping_applied_at = now(),
                     mapping_sync_status = case when port.pending_mapping_version = target.mapping_version then 'APPLIED' else port.mapping_sync_status end,
-                    mapping_last_error_code = null,
-                    mapping_last_error_message = null,
+                    mapping_last_error_code = case when port.pending_mapping_version = target.mapping_version then null else port.mapping_last_error_code end,
+                    mapping_last_error_message = case when port.pending_mapping_version = target.mapping_version then null else port.mapping_last_error_message end,
                     updated_at = now()
                 from nms_mapping_sync_targets target
                 where target.command_id = ?
                   and target.patch_panel_port_id = port.id
+                  and (port.applied_mapping_version is null or port.applied_mapping_version <= target.mapping_version)
                 """,
                 commandId
             );
@@ -973,9 +979,10 @@ public class MqttMessageProcessor {
                 set compliance_status = 'CORRECT', active_alarm_type = null, alarm_active = false,
                     compliance_payload_timestamp = greatest(compliance_payload_timestamp, ?),
                     alarm_payload_timestamp = greatest(alarm_payload_timestamp, ?), updated_at = now()
-                where id = ? and alarm_active = true
+                where id = ? and alarm_active = true and physical_payload_timestamp = ?
+                  and (alarm_payload_timestamp is null or alarm_payload_timestamp <= ?)
                 """,
-                payloadTimestamp, payloadTimestamp, portPk
+                payloadTimestamp, payloadTimestamp, portPk, payloadTimestamp, payloadTimestamp
             );
             if (changed == 0) continue;
             List<Map<String, Object>> alerts = jdbcTemplate.queryForList(

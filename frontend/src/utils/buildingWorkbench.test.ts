@@ -74,9 +74,9 @@ describe('building management workbench', () => {
     expect(buildingWorkbenchSource).toContain("'信息点'");
     expect(buildingWorkbenchSource).toContain('activeInfoPointTopology.patchPanelName');
     expect(buildingWorkbenchSource).toContain('activeInfoPointTopology.switchName');
-    expect(buildingWorkbenchSource).toContain("MATCHED: '联合核验通过'");
-    expect(buildingWorkbenchSource).toContain("MISMATCH: '联合核验发现错误'");
-    expect(buildingWorkbenchSource).toContain('RFID + SNMP 联合核验');
+    expect(buildingWorkbenchSource).toContain("MATCHED: '配线架 UID 匹配'");
+    expect(buildingWorkbenchSource).toContain("MISMATCH: '配线架 RFID 核验异常'");
+    expect(buildingWorkbenchSource).toContain('配线架 RFID 核验');
     expect(buildingWorkbenchSource).toContain('固定布线');
     expect(buildingWorkbenchSource).toContain("topologyComparisonStatus.value === 'MATCHED'");
     expect(buildingWorkbenchSource).toContain("['MISMATCH', 'STATIC_INVALID']");

@@ -7,6 +7,8 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 @Service
 @RequiredArgsConstructor
@@ -14,6 +16,19 @@ public class RackEventPublisher {
 
     private final RackEventWebSocketHandler handler;
     private final ObjectMapper objectMapper;
+
+    public void publishAfterCommit(Long rackId, String type, Object data) {
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            publish(rackId, type, data);
+            return;
+        }
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                publish(rackId, type, data);
+            }
+        });
+    }
 
     public void publish(Long rackId, String type, Object data) {
         Map<String, Object> message = new LinkedHashMap<>();

@@ -8,7 +8,7 @@ describe('port overview', () => {
   it('maps device and aggregate states for the front-panel view', () => {
     expect(deviceTypeLabel('ELECTRONIC_PATCH_PANEL')).toBe('配线架');
     expect(deviceTypeLabel('SWITCH')).toBe('交换机');
-    expect(portStateMeta('CORRECT')).toMatchObject({ label: '核验通过', type: 'success' });
+    expect(portStateMeta('CORRECT')).toMatchObject({ label: '配线架 UID 匹配', type: 'success' });
     expect(portStateMeta('ERROR')).toMatchObject({ label: '错误', type: 'danger' });
     expect(verificationReasonText('SWITCH_LINK_DOWN_UNCONFIRMED')).toContain('终端关机');
   });
@@ -76,7 +76,7 @@ describe('port overview', () => {
     expect(pageSource).toContain('/port-overview/ports/${portId}/led');
     expect(pageSource).not.toContain('新增端口');
     expect(pageSource).not.toContain('删除端口');
-    expect(pageSource).toContain('不能视为精确实际链路');
+    expect(pageSource).toContain('交换机对端按规划展示');
   });
 
   it('uses location cascade and device instance model filters without a template filter', () => {

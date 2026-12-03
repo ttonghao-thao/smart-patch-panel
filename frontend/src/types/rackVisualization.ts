@@ -140,6 +140,15 @@ export interface PortLink {
   switch_admin_status?: string | null;
   switch_oper_status?: string | null;
   switch_observed_at?: string | null;
+  switch_diagnostic_status?: 'UNBOUND' | 'OFFLINE' | 'STALE' | 'OBSERVED';
+  previous_admin_status?: string | null;
+  previous_oper_status?: string | null;
+  changed_admin_status?: string | null;
+  changed_oper_status?: string | null;
+  switch_changed_at?: string | null;
+  raw_dtu_status?: string | null;
+  active_alarm_type?: string | null;
+  alarm_active?: boolean | null;
   verified_at?: string | null;
   status?: string;
   version?: number;

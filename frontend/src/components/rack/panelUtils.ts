@@ -16,7 +16,7 @@ export function statusLabel(status?: PortStatus) {
   return {
     idle: '空闲',
     pending: '核验中',
-    normal: '核验通过',
+    normal: '配线架 UID 匹配',
     error: '错误',
     unknown: '未知'
   }[status || 'unknown'];

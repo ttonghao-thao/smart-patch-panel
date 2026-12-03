@@ -37,3 +37,5 @@ ADR（Architecture Decision Record）记录长期有效、会影响后续实现�
 
 - [ADR-029：理线架作为无端口机柜占位资产](ADR-029-cable-manager-passive-rack-asset.md)
 - [ADR-030：限制兼容入口并认证实时连接](ADR-030-constrain-compatibility-and-authenticate-realtime.md)
+
+- [ADR-034 配线架 RFID 核验与交换机端口诊断](ADR-034-panel-rfid-ledger.md)

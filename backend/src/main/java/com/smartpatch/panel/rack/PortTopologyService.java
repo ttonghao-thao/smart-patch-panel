@@ -1,6 +1,7 @@
 package com.smartpatch.panel.rack;
 
 import com.smartpatch.panel.nms.NmsOperationAuditService;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -8,6 +9,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -23,6 +25,9 @@ public class PortTopologyService {
     private final RackEventPublisher eventPublisher;
     private final NmsOperationAuditService auditService;
     private final PlannedLinkVerificationService verificationService;
+
+    @Value("${app.port-overview.snmp-stale-after:5m}")
+    private Duration snmpStaleAfter = Duration.ofMinutes(5);
 
     public List<Map<String, Object>> plannedLinks(Long rackId) {
         return jdbcTemplate.queryForList(
@@ -41,7 +46,7 @@ public class PortTopologyService {
                        dtu.id as dtu_id,
                        dtu.code as dtu_code,
                        dtu_panels.panel_id as dtu_panel_id,
-                       coalesce(nms_port.actual_jumper_uid, panel_state.jumper_uid) as mapping_actual_jumper_uid,
+                       panel_state.jumper_uid as mapping_actual_jumper_uid,
                        nms_port.expected_jumper_uid as mapping_expected_jumper_uid,
                        nms_port.pending_expected_jumper_uid as mapping_pending_jumper_uid,
                        nms_port.applied_expected_jumper_uid as mapping_applied_jumper_uid,
@@ -63,15 +68,25 @@ public class PortTopologyService {
                        verification.panel_status,
                        verification.panel_jumper_uid,
                        verification.panel_observed_at,
-                       verification.switch_admin_status,
-                       verification.switch_oper_status,
-                       verification.switch_observed_at,
+                       panel_state.raw_dtu_status, nms_port.active_alarm_type, nms_port.alarm_active,
+                       sw_port.admin_status as switch_admin_status, sw_port.oper_status as switch_oper_status,
+                       sw_port.last_poll_time as switch_observed_at,
+                       case when sw_port.id is null then 'UNBOUND'
+                            when sw.online_status <> 'ONLINE' then 'OFFLINE'
+                            when sw_port.last_poll_time is null or sw_port.last_poll_time < now() - (? * interval '1 millisecond') then 'STALE'
+                            else 'OBSERVED' end as switch_diagnostic_status,
+                       changes.previous_admin_status, changes.previous_oper_status,
+                       changes.admin_status as changed_admin_status, changes.oper_status as changed_oper_status,
+                       changes.changed_at as switch_changed_at,
                        verification.verified_at
                 from planned_port_links link
                 join ports switch_port on switch_port.id = link.port_a_id
                 join ports panel_port on panel_port.id = link.port_b_id
                 join devices switch_device on switch_device.id = switch_port.device_id
                 join devices panel_device on panel_device.id = panel_port.device_id
+                left join nms_switches sw on sw.device_id = switch_device.id
+                left join nms_switch_ports sw_port on sw_port.switch_id = sw.id and sw_port.device_port_id = switch_port.id
+                left join switch_port_state_changes changes on changes.device_port_id = sw_port.device_port_id
                 left join dtu_panels on dtu_panels.device_id = panel_port.device_id and dtu_panels.active = true
                 left join dtu_controllers dtu on dtu.id = dtu_panels.dtu_id and dtu.archived = false
                 left join dtu_port_states panel_state
@@ -90,7 +105,7 @@ public class PortTopologyService {
                 where link.rack_id = ? and link.status = 'ACTIVE'
                 order by link.id
                 """,
-            rackId
+            snmpStaleAfter.toMillis(), rackId
         );
     }
 

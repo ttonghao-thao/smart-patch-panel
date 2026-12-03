@@ -562,7 +562,7 @@ onUnmounted(() => {
       <div class="ui-metric"><span>配线架</span><strong>{{ summary.patchPanels || 0 }}</strong></div>
       <div class="ui-metric"><span>交换机</span><strong>{{ summary.switches || 0 }}</strong></div>
       <div class="ui-metric"><span>端口总数</span><strong>{{ summary.ports || 0 }}</strong></div>
-      <div class="ui-metric state-correct"><span>核验通过</span><strong>{{ summary.correct || 0 }}</strong></div>
+      <div class="ui-metric state-correct"><span>配线架 UID 匹配</span><strong>{{ summary.correct || 0 }}</strong></div>
       <div class="ui-metric state-error"><span>错误</span><strong>{{ summary.error || 0 }}</strong></div>
       <div class="ui-metric state-unknown"><span>未知</span><strong>{{ summary.unknown || 0 }}</strong></div>
       <div class="ui-metric state-pending"><span>核验中</span><strong>{{ summary.pending || 0 }}</strong></div>
@@ -573,7 +573,7 @@ onUnmounted(() => {
       <div class="filter-row ui-action-row">
         <el-input v-model="filters.keyword" clearable :prefix-icon="Search" placeholder="设备ID / 端口 / 信息点" @keyup.enter="queryOverview" />
         <el-select v-model="filters.deviceType" clearable placeholder="设备类型" @change="onDeviceTypeChange"><el-option label="配线架" value="ELECTRONIC_PATCH_PANEL" /><el-option label="交换机" value="SWITCH" /></el-select>
-        <el-select v-model="filters.state" clearable placeholder="综合状态"><el-option label="核验通过" value="CORRECT" /><el-option label="错误" value="ERROR" /><el-option label="未知" value="UNKNOWN" /><el-option label="核验中" value="PENDING" /><el-option label="空闲" value="IDLE" /></el-select>
+        <el-select v-model="filters.state" clearable placeholder="综合状态"><el-option label="配线架 UID 匹配" value="CORRECT" /><el-option label="错误" value="ERROR" /><el-option label="未知" value="UNKNOWN" /><el-option label="核验中" value="PENDING" /><el-option label="空闲" value="IDLE" /></el-select>
         <el-popover trigger="click" placement="bottom-start" :width="244">
           <template #reference>
             <el-button :icon="Filter" :type="advancedFilterCount ? 'primary' : 'default'" :plain="advancedFilterCount > 0">
@@ -699,7 +699,7 @@ onUnmounted(() => {
             </div>
           </div>
           <footer class="state-legend ui-action-row">
-            <span class="state-correct">● 核验通过</span>
+            <span class="state-correct">● 配线架 UID 匹配</span>
             <span class="state-error">● 错误</span>
             <span class="state-unknown">● 未知</span>
             <span class="state-pending">● 核验中</span>
@@ -719,7 +719,7 @@ onUnmounted(() => {
 
           <section class="detail-section"><h3>基本信息</h3><dl class="detail-list"><div><dt>设备类型</dt><dd>{{ deviceTypeLabel(selectedPort.deviceType) }}</dd></div><div><dt>设备型号</dt><dd>{{ selectedPort.modelCode || '—' }}</dd></div><div><dt>端口类型 / 速率</dt><dd>{{ selectedPort.portType || '—' }} / {{ selectedPort.speed || selectedPort.speedMbps || '—' }}</dd></div><div><dt>完整位置</dt><dd>{{ locationLabel(selectedPort) }}</dd></div><div><dt>模板位置</dt><dd>第 {{ selectedPort.rowNo || '—' }} 行 / 第 {{ selectedPort.colNo || '—' }} 列</dd></div></dl><p class="section-note">端口位置来自【系统 > 设备端口管理】中的型号模板，本页不能修改。</p></section>
 
-          <section class="detail-section"><h3>规划与核验证据</h3><div class="relation-grid"><div><strong>规划关系 · {{ selectedPort.plannedStatus }}</strong><span>来源：{{ selectedPort.plannedSource || '—' }}</span><span>对端：{{ peerLabel(selectedPort) }}</span><span>信息点：{{ selectedPort.infoPointCode || '—' }}</span></div><div><strong>联合核验 · {{ portStateMeta(selectedPort.state).label }}</strong><span>原因：{{ verificationReasonText(selectedPort.verificationReasonCode) }}</span><span>原因码：{{ selectedPort.verificationReasonCode || '—' }}</span><span>证据级别：{{ selectedPort.verificationLevel || '—' }}</span><span>jumper_uid：{{ selectedPort.jumperUid || '—' }}</span><span>核验时间：{{ formatDateTime(selectedPort.verifiedAt) }}</span></div></div><p class="section-note">“核验通过”表示规划配线架端口检测到有效 RFID，且规划交换机端口的 SNMP operStatus=UP；交换机不识别跳线 UID，因此两条跳线交叉时仍可能同时通过，不能视为精确实际链路。</p></section>
+          <section class="detail-section"><h3>规划与核验证据</h3><div class="relation-grid"><div><strong>规划关系 · {{ selectedPort.plannedStatus }}</strong><span>来源：{{ selectedPort.plannedSource || '—' }}</span><span>对端：{{ peerLabel(selectedPort) }}</span><span>信息点：{{ selectedPort.infoPointCode || '—' }}</span></div><div><strong>配线架 RFID 核验 · {{ portStateMeta(selectedPort.state).label }}</strong><span>原因：{{ verificationReasonText(selectedPort.verificationReasonCode) }}</span><span>原因码：{{ selectedPort.verificationReasonCode || '—' }}</span><span>证据级别：{{ selectedPort.verificationLevel || '—' }}</span><span>jumper_uid：{{ selectedPort.jumperUid || '—' }}</span><span>核验时间：{{ formatDateTime(selectedPort.verifiedAt) }}</span></div></div><p class="section-note">配线架 UID 匹配表示该端口的新鲜读数符合平台期望。交换机对端按规划展示，端口运行状态见 SNMP 诊断。</p></section>
 
           <section class="detail-section"><h3>原始状态</h3><dl class="detail-list"><div><dt>MQTT 原始状态</dt><dd>{{ selectedPort.mqttStatus || '—' }}</dd></div><div><dt>物理状态</dt><dd>{{ selectedPort.physicalStatus || '—' }}</dd></div><div><dt>合规状态</dt><dd>{{ selectedPort.complianceStatus || '—' }}</dd></div><div><dt>活动端口告警</dt><dd>{{ selectedPort.activeAlarmType || '—' }}</dd></div><div><dt>SNMP admin / oper</dt><dd>{{ selectedPort.adminStatus || '—' }} / {{ selectedPort.operStatus || '—' }}</dd></div><div><dt>最后 MQTT</dt><dd>{{ formatDateTime(selectedPort.mqttLastSeenAt) }}</dd></div><div><dt>最后 SNMP</dt><dd>{{ formatDateTime(selectedPort.portLastPollTime || selectedPort.switchLastPollTime) }}</dd></div></dl></section>
 

@@ -124,7 +124,7 @@ function selectPort(port: DevicePort) {
         <template #planned-links>
           <el-descriptions :column="1" border size="small">
             <el-descriptions-item label="规划">GE1 → P1</el-descriptions-item>
-            <el-descriptions-item label="核验">核验通过</el-descriptions-item>
+            <el-descriptions-item label="核验">配线架 UID 匹配</el-descriptions-item>
           </el-descriptions>
         </template>
       </RackWorkbench>

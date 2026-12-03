@@ -16,58 +16,53 @@ class PlannedLinkVerificationServiceTest {
     private final PlannedLinkVerificationService service = new PlannedLinkVerificationService(
         mock(JdbcTemplate.class), mock(RackEventPublisher.class), mock(ApplicationEventPublisher.class)
     );
+    private final String uid = "65C3893F751F5301";
 
     @Test
-    void acceptsOnlyFreshPanelRfidAndFreshSwitchOperUp() {
-        PlannedLinkVerificationService.Decision decision = service.decide(evidence("CONNECTED", "UID-1", "UP", "UP"));
-
-        assertEquals("CORRECT", decision.state());
-        assertEquals("DUAL_SIGNAL_ACTIVE", decision.reasonCode());
-        assertEquals("DUAL_SIGNAL", decision.level());
+    void platformMatchNeedsNeitherSwitchTelemetryNorDeviceDelivery() {
+        var row = evidence();
+        row.put("mapping_sync_status", "FAILED");
+        assertDecision(row, "CORRECT", "PANEL_UID_MATCH");
+        row.put("switch_admin_status", "DOWN");
+        assertDecision(row, "CORRECT", "PANEL_UID_MATCH");
+        row.put("expected_jumper_uid", "65C3893F751F5302");
+        assertDecision(row, "ERROR", "PANEL_UID_MISMATCH");
+        row.remove("expected_jumper_uid");
+        assertDecision(row, "UNKNOWN", "PANEL_EXPECTED_UID_MISSING");
     }
 
     @Test
-    void treatsSwitchOperDownAsUnknownBecauseEndpointMayBePoweredOff() {
-        PlannedLinkVerificationService.Decision decision = service.decide(evidence("CONNECTED", "UID-1", "UP", "DOWN"));
-
-        assertEquals("UNKNOWN", decision.state());
-        assertEquals("SWITCH_LINK_DOWN_UNCONFIRMED", decision.reasonCode());
+    void checksPortIdentityFreshnessAndPhysicalEvidenceBeforeComparingUid() {
+        var row = evidence();
+        row.put("panel_status", "DISCONNECTED");
+        assertDecision(row, "ERROR", "PANEL_DISCONNECTED");
+        row.put("panel_observed_at", Timestamp.from(Instant.now().minusSeconds(301)));
+        assertDecision(row, "UNKNOWN", "PANEL_EVIDENCE_STALE");
+        row.put("panel_online", false);
+        assertDecision(row, "UNKNOWN", "PANEL_OFFLINE");
+        row.remove("panel_binding_id");
+        assertDecision(row, "UNKNOWN", "LINK_OR_ENDPOINT_MAPPING_INVALID");
     }
 
     @Test
-    void treatsExplicitPanelDisconnectAsErrorEvenWhenSwitchEvidenceIsUnavailable() {
-        Map<String, Object> evidence = evidence("DISCONNECTED", null, null, null);
-        evidence.put("switch_online_status", "OFFLINE");
-
-        PlannedLinkVerificationService.Decision decision = service.decide(evidence);
-
-        assertEquals("ERROR", decision.state());
-        assertEquals("PANEL_DISCONNECTED", decision.reasonCode());
+    void malformedOrAbsentTagCannotMatchEvenIfSavedAsExpected() {
+        var row = evidence();
+        for (String invalid : new String[] {null, "", "UNKNOWN", "0000000000000000", "65c3893f751f5301"}) {
+            row.put("panel_jumper_uid", invalid);
+            row.put("expected_jumper_uid", invalid);
+            assertDecision(row, "UNKNOWN", "PANEL_JUMPER_UID_MISSING");
+        }
     }
 
-    @Test
-    void neverPassesAnUnboundSwitchPort() {
-        Map<String, Object> evidence = evidence("CONNECTED", "UID-1", "UP", "UP");
-        evidence.put("bound_switch_port_id", null);
-
-        PlannedLinkVerificationService.Decision decision = service.decide(evidence);
-
-        assertEquals("UNKNOWN", decision.state());
-        assertEquals("SWITCH_PORT_UNBOUND", decision.reasonCode());
+    private void assertDecision(Map<String, Object> row, String state, String reason) {
+        var decision = service.decide(row);
+        assertEquals(state, decision.state());
+        assertEquals(reason, decision.reasonCode());
     }
 
-    private Map<String, Object> evidence(String panelStatus, String uid, String admin, String oper) {
-        Timestamp now = Timestamp.from(Instant.now());
-        Map<String, Object> row = new HashMap<>();
-        row.put("panel_status", panelStatus);
-        row.put("panel_jumper_uid", uid);
-        row.put("panel_online", true);
-        row.put("panel_observed_at", now);
-        row.put("switch_online_status", "ONLINE");
-        row.put("switch_admin_status", admin);
-        row.put("switch_oper_status", oper);
-        row.put("switch_observed_at", now);
-        row.put("bound_switch_port_id", 11L);
-        return row;
+    private Map<String, Object> evidence() {
+        return new HashMap<>(Map.of("panel_status", "CONNECTED", "panel_binding_id", 1L,
+            "panel_online", true, "panel_observed_at", Timestamp.from(Instant.now()),
+            "panel_jumper_uid", uid, "expected_jumper_uid", uid));
     }
 }
