@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { PortLink, RackVisualizationSnapshot } from '../types/rackVisualization';
 import rackCanvasSource from '../components/rack/RackCanvas.vue?raw';
-import rackFrameSource from '../components/rack/RackFrame.vue?raw';
 import rackDeviceItemSource from '../components/rack/RackDeviceItem.vue?raw';
 import rackWorkbenchSource from '../components/rack/RackWorkbench.vue?raw';
 import deviceTemplatePanelSource from '../components/rack/DeviceTemplatePanel.vue?raw';
@@ -12,11 +11,15 @@ import rackPageSource from '../pages/RackPage.vue?raw';
 import rackLinkPlanningPanelSource from '../components/rack/RackLinkPlanningPanel.vue?raw';
 import appCssSource from '../styles/app.css?raw';
 import {
+  DEFAULT_UNIT_HEIGHT,
+  UNIT_HEIGHT_PRESETS,
+  compactRackDeviceStyle,
   isRackRangeAvailable,
   linkVisibleForMode,
   mapPortStatus,
   occupiedUnitNumbers,
   occupiedRackUnits,
+  rackDeviceStyle,
   rackUnitRange,
   toRackWorkbenchModel
 } from './rackWorkbench';
@@ -71,21 +74,47 @@ describe('rack workbench model', () => {
     expect(isRackRangeAvailable(42, rack.devices, 10 + height, 1)).toBe(true);
   });
 
+  it('places devices from bottom-based U coordinates', () => {
+    expect(rackDeviceStyle({ uStart: 38, uHeight: 2 }, 42, 30)).toEqual({
+      top: 90,
+      height: 60
+    });
+  });
+
+  it('defaults to the standard 60px 1U height and retains the large preset', () => {
+    expect(UNIT_HEIGHT_PRESETS).toEqual({ normal: 60, large: 72 });
+    expect(DEFAULT_UNIT_HEIGHT).toBe(60);
+    expect(rackDeviceStyle({ uStart: 38, uHeight: 1 }, 42, DEFAULT_UNIT_HEIGHT).height).toBe(60);
+    expect(rackWorkbenchSource).toContain("const unitHeightPreset = ref<UnitHeightPreset>('normal')");
+    expect(rackWorkbenchSource).not.toContain('value="overview"');
+    expect(rackWorkbenchSource).not.toContain('适应高度');
+  });
+
   it('renders rack devices as installed front panels without right-side device labels', () => {
     expect(rackDeviceItemSource).toContain('rack-device-front-image');
     expect(rackDeviceItemSource).toContain('rack-device-port-overlay');
     expect(rackDeviceItemSource).toContain('rack-port-hotspot');
     expect(rackDeviceItemSource).toContain('rack-device-image-box');
     expect(rackDeviceItemSource).toContain('object-fit: contain');
+    expect(rackDeviceItemSource).toContain('object-position: left center');
     expect(rackDeviceItemSource).toContain('left: `${port.xRatio * 100}%`');
     expect(rackDeviceItemSource).toContain('top: `${port.yRatio * 100}%`');
     expect(rackDeviceItemSource).toContain('width: `${port.widthRatio * 100}%`');
     expect(rackDeviceItemSource).toContain('height: `${port.heightRatio * 100}%`');
+    expect(rackDeviceItemSource).toContain('--device-image-height');
+    expect(rackDeviceItemSource).toContain('--device-image-width');
     expect(rackDeviceItemSource).not.toContain('rack-device-name-badge');
     expect(rackDeviceItemSource).not.toContain('rack-device-header');
     expect(rackDeviceItemSource).not.toContain('rack-device-panel');
     expect(rackDeviceItemSource).not.toContain('rack-device-summary');
     expect(rackCanvasSource).toContain('rack-frame');
+    expect(rackCanvasSource).toContain('const rackFrameWidth = computed(() => Math.round(unitHeight.value * 1000 / 120))');
+    expect(rackCanvasSource).toContain('width: var(--rack-frame-width)');
+    expect(rackCanvasSource).toContain('--rack-frame-width');
+    expect(rackCanvasSource).toContain('--rack-stage-min-width');
+    expect(rackCanvasSource).toContain('min-width: var(--rack-stage-min-width)');
+    expect(rackCanvasSource).not.toContain('--rack-frame-min-width');
+    expect(rackCanvasSource).toContain('rack-u-label-badge');
     expect(rackCanvasSource).not.toContain('rack-device-label');
     expect(rackCanvasSource).not.toContain('availableHeight');
     expect(deviceTemplatePageSource).not.toContain('object-fit: fill');
@@ -97,6 +126,9 @@ describe('rack workbench model', () => {
     expect(rackWorkbenchSource).toContain('data-scroll-region="rack-canvas"');
     expect(rackWorkbenchSource).toContain('class="rack-right-panel"');
     expect(rackWorkbenchSource).not.toContain('height: calc(100vh');
+    expect(rackDeviceItemSource).toContain('const imageHeight = computed(() => props.device.uHeight * props.unitHeight)');
+    expect(rackDeviceItemSource).toContain('const imageWidth = computed(() => imageHeight.value * (frontWidth.value / frontHeight.value))');
+    expect(rackDeviceItemSource).toContain('max-width: 100%');
     expect(rackDeviceItemSource).toContain('overflow: hidden');
     expect(rackDeviceItemSource).not.toContain('object-fit: fill');
   });
@@ -112,6 +144,7 @@ describe('rack workbench model', () => {
     expect(rackWorkbenchSource).not.toContain("unitHeightPreset.value === 'overview'");
     expect(rackWorkbenchSource).not.toContain('Math.floor((availableHeight - 12) / capacityU)');
     expect(rackWorkbenchSource).not.toContain('1U {{ Math.round(actualUnitHeight) }}px');
+    expect(rackCanvasSource).toContain('Math.max(1, height)');
   });
 
   it('renders planned links with combined-verification state colors', () => {
@@ -165,9 +198,10 @@ describe('rack workbench model', () => {
   it('opens add dialogs from empty rack units but not from U labels', () => {
     expect(rackCanvasSource).toContain('rack-unit-hit');
     expect(rackCanvasSource).toContain('@click.stop="emit(\'unitClick\', unit)"');
-    expect(rackFrameSource).toContain('class="rack-u-label"');
-    expect(rackFrameSource).toContain('pointer-events: none');
-    expect(rackFrameSource).not.toContain('@click');
+    expect(rackCanvasSource).toContain('<div');
+    expect(rackCanvasSource).toContain('class="rack-u-label"');
+    expect(rackCanvasSource).not.toContain('class="rack-u-label" @click');
+    expect(rackCanvasSource).not.toContain('@click.stop="emit(\'unitClick\', unit)"\n      >\n        <span class="rack-u-label-badge"');
   });
 
   it('selects installed rack devices and allows editing outside planning mode', () => {
@@ -413,8 +447,10 @@ describe('rack workbench model', () => {
     ];
 
     expect(occupiedUnitNumbers(devices, 42)).toEqual([41, 39, 38, 7]);
+    expect(compactRackDeviceStyle(devices[1], [41, 39, 38, 7], 60)).toEqual({ top: 60, height: 120 });
     expect(rackCanvasSource).toContain("props.workspaceMode === 'layout'");
     expect(rackCanvasSource).toContain('当前机柜暂无已上架设备');
+    expect(rackCanvasSource).toContain("canOperate && workspaceMode === 'rack'");
     expect(rackPageSource).toContain("canOperate && workspaceMode !== 'planning'");
   });
 

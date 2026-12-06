@@ -8,6 +8,15 @@ import type {
 } from '../types/rackVisualization';
 import type { DevicePort, LinkMode, PortStatus, PortType, Rack, RackDevice, RackDeviceType, RackLink } from '../types/rackWorkbench';
 
+export const UNIT_HEIGHT_PRESETS = {
+  normal: 60,
+  large: 72
+} as const;
+
+export type UnitHeightPreset = keyof typeof UNIT_HEIGHT_PRESETS;
+
+export const DEFAULT_UNIT_HEIGHT = UNIT_HEIGHT_PRESETS.normal;
+
 export function toRackWorkbenchModel(snapshot: RackVisualizationSnapshot, roomName?: string): Rack {
   const deviceByPortId = new Map<number, SnapshotDevice>();
   snapshot.deviceDetails.forEach((detail) => {
@@ -30,6 +39,15 @@ export function toRackWorkbenchModel(snapshot: RackVisualizationSnapshot, roomNa
   };
 }
 
+export function rackDeviceStyle(device: Pick<RackDevice, 'uStart' | 'uHeight'>, capacityU: number, unitHeight: number) {
+  const uStart = Math.max(1, Number(device.uStart || 1));
+  const uHeight = Math.max(1, Number(device.uHeight || 1));
+  return {
+    top: (capacityU - uStart - uHeight + 1) * unitHeight,
+    height: uHeight * unitHeight
+  };
+}
+
 export function occupiedUnitNumbers(
   devices: Array<Pick<RackDevice, 'uStart' | 'uHeight'>>,
   capacityU: number
@@ -42,6 +60,21 @@ export function occupiedUnitNumbers(
     });
   });
   return [...occupied].sort((a, b) => b - a);
+}
+
+export function compactRackDeviceStyle(
+  device: Pick<RackDevice, 'uStart' | 'uHeight'>,
+  visibleUnits: number[],
+  unitHeight: number
+) {
+  const uStart = Math.max(1, Number(device.uStart || 1));
+  const uHeight = Math.max(1, Number(device.uHeight || 1));
+  const highestUnit = uStart + uHeight - 1;
+  const rowIndex = visibleUnits.indexOf(highestUnit);
+  return {
+    top: Math.max(0, rowIndex) * unitHeight,
+    height: uHeight * unitHeight
+  };
 }
 
 export function isRackRangeAvailable(
@@ -83,6 +116,37 @@ export function occupiedRackUnits(
     rackUnitRange(occupiedStart, device.uHeight).forEach((unit) => occupied.add(unit));
   });
   return requestedUnits.filter((unit) => occupied.has(unit));
+}
+
+export function fittedPanelRect(
+  container: { x: number; y: number; width: number; height: number },
+  imageWidth = 1,
+  imageHeight = 1
+) {
+  const safeWidth = Math.max(1, Number(imageWidth) || 1);
+  const safeHeight = Math.max(1, Number(imageHeight) || 1);
+  const panelRatio = safeWidth / safeHeight;
+  const containerRatio = container.width / Math.max(1, container.height);
+
+  if (containerRatio > panelRatio) {
+    const height = container.height;
+    const width = height * panelRatio;
+    return {
+      x: container.x + (container.width - width) / 2,
+      y: container.y,
+      width,
+      height
+    };
+  }
+
+  const width = container.width;
+  const height = width / panelRatio;
+  return {
+    x: container.x,
+    y: container.y + (container.height - height) / 2,
+    width,
+    height
+  };
 }
 
 export function mapPortStatus(state?: PortLinkState | string): PortStatus {
