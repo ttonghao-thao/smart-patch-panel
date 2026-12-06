@@ -14,6 +14,7 @@
 
 - 全局视觉取紧凑导航、低对比度分隔和清晰的状态层次，参考厂商的 Devices 截图。[UniFi Switch 8 Datasheet，第 3 页](https://dl.ui.com/datasheets/unifi/UniFi_Switch_8_DS.pdf#page=3)
 - 机柜和布线场景采用资源、正视图和属性联动，参考按资源定位的机柜与布线视图。[NetBox Visual Explorer](https://netboxlabs.com/docs/visual-explorer/)
+- 机柜立面使用参数化 SVG 柜体和独立的设备、端口、链路图层。尺寸、示例截图和验收步骤见[机柜可视化方案](rack-visualization-redesign.md#实施与验收记录)。
 - 工程上把主题集中在样式入口，业务页复用 Element Plus 和现有 API。[vue-element-plus-admin 源码目录](https://github.com/kailong321200875/vue-element-plus-admin)
 - 空间工作台将图纸工具放在画布相邻区域，支持折叠资源面板释放画布空间。[AutoCAD Web 界面说明](https://help.autodesk.com/view/ACADWEB/ENU/?caas=caas%2Fsfdcarticles%2Fsfdcarticles%2FIs-it-possible-to-customize-the-AutoCAD-Web-App-interface.html)
 

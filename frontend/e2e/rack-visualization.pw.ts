@@ -1,0 +1,420 @@
+import { expect, test, type Page, type TestInfo } from '@playwright/test';
+import { resolve } from 'node:path';
+import type { DeviceDetail, RackRecord, RackVisualizationSnapshot } from '../src/types/rackVisualization';
+
+const baseline = process.env.UI_E2E_RACK_BASELINE;
+const evidence = process.env.UI_E2E_RACK_EVIDENCE;
+const panelType = 'ELECTRONIC_PATCH_PANEL';
+const models = [
+  { id: 1, device_category: 'SWITCH', model_code: 'SW-1U', u_height: 1, panel_image_url: '/device-panels/SWITCH-1U-24.png' },
+  { id: 2, device_category: panelType, model_code: 'PP-1U', u_height: 1, panel_image_url: '/device-panels/PANEL-1U-24.png' },
+  { id: 3, device_category: 'SWITCH', model_code: 'SW-2U', u_height: 2, panel_image_url: '/device-panels/SWITCH-2U-48.png' },
+  { id: 4, device_category: 'CABLE_MANAGER', model_code: 'CM-1U', u_height: 1, panel_image_url: '/device-panels/CABLE-1U.png' }
+];
+
+function device(id: number, rackId: number, startU: number, modelIndex: number, uHeight?: number): DeviceDetail {
+  const model = models[modelIndex];
+  const isPanel = model.device_category === panelType;
+  return {
+    device: {
+      id, rackId, startU, uHeight: uHeight ?? model.u_height,
+      deviceId: model.model_code + '-' + id, deviceType: model.device_category,
+      modelId: model.id, model: model.model_code, status: 'ACTIVE', snmpVersion: 'v2c', snmpCommunity: 'public'
+    },
+    model: { ...model, standard_width: 1000, standard_height: 120 * (uHeight ?? model.u_height) },
+    modelPorts: [],
+    ports: modelIndex > 1 ? [] : [1, 2, 3].map((number) => ({
+      id: id * 100 + number, device_id: id, port_id: number, port_name: (isPanel ? 'P' : 'GE') + number,
+      status: 'ACTIVE', port_type: 'RJ45', link_state: number === 1 ? 'CORRECT' : 'IDLE',
+      xRatio: (isPanel ? 0.13725 : 0.027) + (number - 1) * (isPanel ? 0.0275 : 0.033),
+      yRatio: isPanel ? 0.497 : 0.424, widthRatio: isPanel ? 0.0295 : 0.033, heightRatio: 0.13
+    }))
+  };
+}
+
+async function installRackApi(page: Page, role = 'ADMIN') {
+  const user = { id: 1, username: 'rack-review', name: '机柜验收', role, active: true };
+  const racks: RackRecord[] = [
+    { id: 22, code: 'EMPTY-22', name: '空机柜', capacityU: 22 },
+    { id: 37, code: 'EMPTY-37', name: '空机柜', capacityU: 37 },
+    { id: 42, code: 'EMPTY-42', name: '空机柜', capacityU: 42 },
+    { id: 43, code: 'PARTIAL-42', name: '部分上架', capacityU: 42 },
+    { id: 44, code: 'DENSE-22', name: '高占用率', capacityU: 22 }
+  ];
+  racks.forEach((rack) => Object.assign(rack, {
+    buildingName: '验收楼栋', floorName: '一层', roomCode: 'TR-01', roomName: '配线间'
+  }));
+  const details = [
+    device(11, 43, 40, 0), device(12, 43, 35, 2), device(13, 43, 30, 2, 3),
+    device(14, 43, 28, 1), device(15, 43, 1, 3)
+  ];
+  const dense = Array.from({ length: 10 }, (_, index) => device(30 + index, 44, index * 2 + 2, 2));
+  const manual = { id: 1, rack_id: 43, port_a_id: 1101, port_b_id: 1401, source: 'MANUAL' as const,
+    verification_state: 'CORRECT' as const, switch_device_id: 'SW-1U-11', panel_device_id: 'PP-1U-14',
+    switch_port_name: 'GE1', panel_port_name: 'P1', switch_port_id: 1, panel_port_id: 1,
+    switch_start_u: 40, panel_start_u: 28, version: 3 };
+  const staticLink = { ...manual, id: 2, source: 'STATIC' as const, port_a_id: 1103, port_b_id: 1403,
+    switch_port_name: 'GE3', panel_port_name: 'P3', switch_port_id: 3, panel_port_id: 3,
+    verification_state: 'UNKNOWN' as const };
+  const links = [manual, staticLink];
+  const writes: { path: string; data: Record<string, unknown> }[] = [];
+  const available = device(16, 43, 0, 3);
+  await page.addInitScript((profile) => {
+    localStorage.setItem('smart_patch_token', 'rack-visualization-test');
+    localStorage.setItem('smart_patch_user', JSON.stringify(profile));
+  }, user);
+  await page.route((url) => url.pathname.startsWith('/api/'), async (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (path === '/api/auth/me') return route.fulfill({ json: user });
+    if (path === '/api/alerts/summary') return route.fulfill({ json: { unhandled: 0 } });
+    if (path === '/api/realtime/tickets') return route.fulfill({ status: 503 });
+    if (path === '/api/phase2/device-models') return route.fulfill({ json: { records: models } });
+    if (path === '/api/devices/available-for-rack') {
+      const records = details.includes(available) ? [] : [
+        { id: 16, device_id: available.device.deviceId, device_type: 'CABLE_MANAGER', model_id: 4 }
+      ];
+      return route.fulfill({ json: { records } });
+    }
+    if (path === '/api/racks/overview') return route.fulfill({ json: { records: racks.map((rack) => {
+      const installed = rack.id === 43 ? details : rack.id === 44 ? dense : [];
+      return { ...rack, deviceCount: installed.length, occupiedU: installed.reduce((sum, detail) => sum + detail.device.uHeight, 0),
+        plannedLinkCount: rack.id === 43 ? links.length : 0, unknownLinkCount: rack.id === 43 ? 1 : 0 };
+    }) } });
+    const match = path.match(/^\/api\/racks\/(\d+)\/visualization$/);
+    if (match) {
+      const id = Number(match[1]);
+      const rack = racks.find((item) => item.id === id)!;
+      const activeLinks = id === 43 ? links : [];
+      const installed = id === 43 ? details : id === 44 ? dense : [];
+      const deviceDetails: DeviceDetail[] = installed.map((detail) => ({
+        ...detail, ports: detail.ports.map((port) => ({
+          ...port, link_state: activeLinks.find((link) => [link.port_a_id, link.port_b_id].includes(port.id))?.verification_state ?? 'IDLE'
+        }))
+      }));
+      const snapshot: RackVisualizationSnapshot = {
+        rack, devices: deviceDetails.map((item) => item.device), deviceDetails,
+        plannedLinks: activeLinks, alerts: [],
+        portStatuses: deviceDetails.flatMap((item) => item.ports.map((port) => ({ portId: port.id, state: port.link_state! })))
+      };
+      return route.fulfill({ json: snapshot });
+    }
+    if (path.endsWith('/available-info-points')) return route.fulfill({ json: [] });
+    if (['PUT', 'PATCH', 'POST'].includes(request.method())) {
+      const data = request.postDataJSON();
+      writes.push({ path, data });
+      if (path === '/api/devices/11') {
+        details[0].device.startU = data.startU;
+        links.forEach((link) => { link.switch_start_u = data.startU; });
+      }
+      if (path === '/api/devices/16') {
+        available.device.startU = data.startU;
+        details.push(available);
+        return route.fulfill({ json: available.device });
+      }
+      if (path === '/api/devices/16/rack-placement') details.splice(details.indexOf(available), 1);
+      if (path.endsWith('/endpoint')) manual.port_a_id = data.targetPortId;
+      if (path === '/api/racks/43/planned-links') links.push({
+        ...manual, id: 3, port_a_id: data.portAId, port_b_id: data.portBId
+      });
+      if (path === '/api/devices/11') return route.fulfill({ json: details[0].device });
+      return route.fulfill({ json: {} });
+    }
+    return route.fulfill({ json: { records: [] } });
+  });
+  return writes;
+}
+
+const stage = (page: Page) => page.locator('.rack-stage');
+const useMode = (page: Page, mode: string) => page.getByText(mode, { exact: true }).click();
+const pickRack = (page: Page, code: string) => page.locator('.rack-navigator-item').filter({ hasText: code }).click();
+const port = (page: Page, id: number) => page.locator(`[data-rack-port-id="${id}"]`);
+
+async function openRack(page: Page, id: number, origin?: string) {
+  const path = '/racks?rackId=' + id;
+  await page.goto(origin ? new URL(path, origin).href : path);
+  await expect(page.locator('.rack-navigator-item.is-active')).toBeVisible();
+}
+
+async function readyImages(page: Page, count: number) {
+  const images = stage(page).locator('img');
+  await expect(images).toHaveCount(count);
+  await expect.poll(() => images.evaluateAll((elements: HTMLImageElement[]) =>
+    elements.every((image) => image.complete && image.naturalWidth > 0)
+  )).toBe(true);
+}
+
+function capture(page: Page, info: TestInfo, name: string, frame = false) {
+  const path = evidence ? resolve(evidence, name + '.png') : info.outputPath(name + '.png');
+  const options = { path, animations: 'disabled' as const, caret: 'hide' as const };
+  return frame ? stage(page).screenshot(options) : page.screenshot(options);
+}
+
+test('captures the original rack with the same resource fixture', async ({ page }, info) => {
+  test.skip(!baseline || info.project.name !== '1440x900');
+  await installRackApi(page);
+  await openRack(page, 43, baseline);
+  await readyImages(page, 5);
+  await capture(page, info, 'before-compact');
+  await useMode(page, '显示机柜');
+  await capture(page, info, 'before-42-partial');
+  await pickRack(page, 'EMPTY-42');
+  await readyImages(page, 0);
+  await capture(page, info, 'before-42-empty');
+});
+
+const structure = (page: Page) => stage(page).locator('.rack-structure');
+const canvas = (page: Page) => page.locator('[data-scroll-region="rack-canvas"]');
+
+async function expectRack(page: Page, units: number[], unitHeight: number) {
+  await expect(structure(page).locator('[data-rack-unit]')).toHaveCount(units.length);
+  await expect(structure(page).locator('.rack-u-label')).toHaveText(units.map((unit) => 'U' + unit));
+  const groups = await structure(page).locator('[data-rack-rail]').evaluateAll((rails) =>
+    rails.map((rail) => Array.from(rail.querySelectorAll('rect'), (hole) => ({
+      y: Number(hole.getAttribute('y')), x: Number(hole.getAttribute('x')), width: Number(hole.getAttribute('width'))
+    })))
+  );
+  const { width } = (await structure(page).boundingBox())!;
+  expect(groups).toHaveLength(units.length * 2);
+  for (let i = 0; i < groups.length; i += 2) {
+    const left = groups[i];
+    const right = groups[i + 1];
+    expect(left).toHaveLength(3);
+    expect(right).toHaveLength(3);
+    for (let j = 0; j < 3; j += 1) {
+      expect(left[j].y).toBe(right[j].y);
+      expect(left[j].x + right[j].x + left[j].width).toBeCloseTo(width, 1);
+      if (i > 0) expect(left[j].y - groups[i - 2][j].y).toBeCloseTo(unitHeight);
+    }
+  }
+  await expect(page.locator('.rack-frame')).toHaveCSS('height', units.length * unitHeight + 'px');
+}
+
+const descending = (count: number) => Array.from({ length: count }, (_, index) => count - index);
+
+async function expectEndpoints(page: Page, pairs: number[][]) {
+  await expect(page.locator('.link-overlay .link-group')).toHaveCount(pairs.length);
+  const errors = async () => page.locator('.link-overlay .link-group').evaluateAll((groups, links) => groups.flatMap((group, i) => {
+    const path = group.querySelector<SVGPathElement>('.link-path')!;
+    return links[i].map((id, side) => {
+      const hotspot = document.querySelector<HTMLElement>('[data-rack-port-id="' + id + '"]')!.getBoundingClientRect();
+      const end = path.getPointAtLength(side ? path.getTotalLength() : 0).matrixTransform(path.getScreenCTM()!);
+      return Math.hypot(end.x - hotspot.left - hotspot.width / 2, end.y - hotspot.top - hotspot.height / 2);
+    });
+  }), pairs);
+  await expect.poll(async () => Math.max(...await errors())).toBeLessThanOrEqual(2);
+  return Math.max(...await errors());
+}
+
+async function captureFullRack(page: Page, info: TestInfo, name: string) {
+  const viewport = page.viewportSize()!;
+  const { height, width } = (await stage(page).boundingBox())!;
+  await page.setViewportSize({ width: Math.max(viewport.width, Math.ceil(width) + 960), height: Math.ceil(height) + 480 });
+  await canvas(page).evaluate((element) => element.scrollTo(0, 0));
+  await expect(stage(page)).toBeInViewport({ ratio: 1 });
+  await capture(page, info, name, true);
+  await page.setViewportSize(viewport);
+}
+
+test('renders rack capacities, preset scaling, folded rows and existing panel artwork', async ({ page }, info) => {
+  await installRackApi(page);
+  await openRack(page, 22);
+  await expect(page.getByText('当前机柜暂无已上架设备')).toBeVisible();
+  await useMode(page, '显示机柜');
+  const recordVisuals = info.project.name === '1440x900';
+  for (const capacity of [22, 37, 42]) {
+    await pickRack(page, 'EMPTY-' + capacity);
+    await expectRack(page, descending(capacity), 60);
+    if (recordVisuals) {
+      if (capacity === 42) await capture(page, info, 'after-42-empty');
+      await captureFullRack(page, info, 'empty-' + capacity + 'u');
+    }
+  }
+  await pickRack(page, 'PARTIAL-42');
+  await readyImages(page, 5);
+  await expectRack(page, descending(42), 60);
+  await expect(page.locator('.rack-frame')).toHaveCSS('width', '500px');
+  await expectEndpoints(page, [[1101, 1401], [1103, 1403]]);
+  const dimensions = await stage(page).locator('.rack-device-item').evaluateAll((devices) => devices.map((device) => {
+    const height = device.getBoundingClientRect().height;
+    const image = device.querySelector('img')!;
+    const rect = image.getBoundingClientRect();
+    return [height, rect.width, rect.height, Math.abs(rect.width / rect.height - image.naturalWidth / image.naturalHeight)];
+  }));
+  expect(dimensions.map(([height, width, imageHeight]) => [height, width, imageHeight])).toEqual([
+    [60, 500, 60], [120, 500, 120], [180, 500, 120], [60, 500, 60], [60, 500, 60]
+  ]);
+  expect(dimensions.every(([, , , error]) => error < 0.01)).toBe(true);
+  const hotspotOffset = await port(page, 1101).evaluate((hotspot) => {
+    const imageBox = hotspot.closest('.rack-device-image-box')!;
+    const image = imageBox.querySelector('img')!.getBoundingClientRect();
+    const rect = hotspot.getBoundingClientRect();
+    return { x: rect.x - image.x, y: rect.y - image.y };
+  });
+  expect(hotspotOffset.x).toBeCloseTo(500 * 0.027, 1);
+  expect(hotspotOffset.y).toBeCloseTo(60 * 0.424, 1);
+  if (recordVisuals) {
+    await capture(page, info, 'after-42-partial');
+    await captureFullRack(page, info, 'standard-42u');
+    const visibility = page.locator('.link-mode-select .el-select__wrapper');
+    await visibility.click();
+    await page.getByRole('option', { name: '不显示链路' }).click();
+    await expect(page.locator('.link-path')).toHaveCount(0);
+    const box = (await stage(page).boundingBox())!;
+    await page.screenshot({ path: evidence ? resolve(evidence, 'rail-detail.png') : info.outputPath('rail-detail.png'),
+      clip: { x: box.x, y: box.y, width: box.width, height: 395 }, animations: 'disabled' });
+    await visibility.click();
+    await page.getByRole('option', { name: '全部链路' }).click();
+  }
+  await useMode(page, '放大');
+  await expectRack(page, descending(42), 72);
+  await expect(page.locator('.rack-frame')).toHaveCSS('width', '600px');
+  await expectEndpoints(page, [[1101, 1401], [1103, 1403]]);
+  if (recordVisuals) await captureFullRack(page, info, 'large-42u');
+  await useMode(page, '标准');
+  await useMode(page, '设备布局');
+  await expectRack(page, [40, 36, 35, 32, 31, 30, 28, 1], 60);
+  await expect(structure(page).locator('.rack-fold-mark')).toHaveCount(4);
+  await expectEndpoints(page, [[1101, 1401], [1103, 1403]]);
+  if (recordVisuals) await capture(page, info, 'after-compact');
+  await useMode(page, '显示机柜');
+  await pickRack(page, 'DENSE-22');
+  await readyImages(page, 10);
+  await expectRack(page, descending(22), 60);
+  if (recordVisuals) await captureFullRack(page, info, 'dense-22u');
+});
+
+async function chooseDialogOption(page: Page, label: string, name: string | RegExp) {
+  await page.getByRole('dialog').locator('.el-form-item').filter({ has: page.getByText(label, { exact: true }) })
+    .locator('.el-select__wrapper').click();
+  await page.getByRole('option', { name, exact: typeof name === 'string' }).click();
+}
+
+test('keeps links and port actions aligned through scroll, rack switches, and device movement', async ({ page }, info) => {
+  const writes = await installRackApi(page);
+  await openRack(page, 43);
+  await readyImages(page, 5);
+  await useMode(page, '显示机柜');
+  const measurements = [await expectEndpoints(page, [[1101, 1401], [1103, 1403]])];
+  await expect(port(page, 1101)).toHaveClass(/normal/);
+  await expect(port(page, 1101)).toHaveAttribute('title', /GE1/);
+  await port(page, 1101).hover();
+  await port(page, 1101).dblclick();
+  await expect(page).toHaveURL(/portId=1101/);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await useMode(page, '放大');
+  measurements.push(await expectEndpoints(page, [[1101, 1401], [1103, 1403]]));
+  await canvas(page).evaluate((element) => element.scrollTo(120, 390));
+  await expect.poll(() => canvas(page).evaluate((element) => element.scrollTop)).toBe(390);
+  measurements.push(await expectEndpoints(page, [[1101, 1401], [1103, 1403]]));
+  await pickRack(page, 'EMPTY-37');
+  await expectRack(page, descending(37), 72);
+  await expect(page.locator('.link-path')).toHaveCount(0);
+  await pickRack(page, 'PARTIAL-42');
+  await readyImages(page, 5);
+  measurements.push(await expectEndpoints(page, [[1101, 1401], [1103, 1403]]));
+  await useMode(page, '标准');
+  await canvas(page).evaluate((element) => element.scrollTo(0, 0));
+
+  const switchImage = page.getByAltText('SW-1U-11', { exact: true });
+  await switchImage.locator('..').click({ position: { x: 240, y: 8 } });
+  await expect(page).toHaveURL(/deviceId=11/);
+  await switchImage.locator('..').dblclick({ position: { x: 240, y: 8 } });
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await chooseDialogOption(page, '安装 U 位', 'U39');
+  await page.getByRole('dialog').getByRole('button', { name: '保存', exact: true }).click();
+  await expect.poll(() => writes.find((write) => write.path === '/api/devices/11')?.data.startU).toBe(39);
+  await expect(switchImage.locator('../..')).toHaveCSS('top', '180px');
+  measurements.push(await expectEndpoints(page, [[1101, 1401], [1103, 1403]]));
+  console.log(info.project.name + ' max port-to-link error (CSS px): ' + Math.max(...measurements).toFixed(3));
+
+  await page.getByRole('button', { name: '新增设备到 U42', exact: true }).click();
+  await chooseDialogOption(page, '设备类型', '理线架');
+  await chooseDialogOption(page, '设备型号', /CM-1U/);
+  await chooseDialogOption(page, '选择设备', /CM-1U-16/);
+  await page.getByRole('dialog').getByRole('button', { name: '保存', exact: true }).click();
+  await expect.poll(() => writes.find((write) => write.path === '/api/devices/16')?.data.startU).toBe(42);
+  await expect(page.getByAltText('CM-1U-16')).toBeVisible();
+  await page.getByRole('button', { name: '从机柜移除', exact: true }).click();
+  await page.getByRole('button', { name: '确认移除', exact: true }).click();
+  await expect.poll(() => writes.find((write) => write.path === '/api/devices/16/rack-placement')?.data)
+    .toEqual({ rackId: null, startU: null });
+  await expect(page.getByAltText('CM-1U-16')).toHaveCount(0);
+});
+
+test('selects, hides, creates and drags planning links with existing permissions and endpoints', async ({ page }, info) => {
+  const writes = await installRackApi(page);
+  await openRack(page, 43);
+  await readyImages(page, 5);
+  await useMode(page, '链路规划');
+  await expectEndpoints(page, [[1101, 1401], [1103, 1403]]);
+  const toggle = page.locator('.link-mode-select .el-select__wrapper');
+  await toggle.click();
+  await page.getByRole('option', { name: '不显示链路' }).click();
+  await expect(page.locator('.link-path')).toHaveCount(0);
+  await toggle.click();
+  await page.getByRole('option', { name: '全部链路' }).click();
+  await expectEndpoints(page, [[1101, 1401], [1103, 1403]]);
+  const groups = page.locator('.link-overlay .link-group');
+  for (const index of [1, 0]) {
+    await canvas(page).evaluate((element) => element.scrollTo(0, 255));
+    const point = await groups.nth(index).locator('.link-path').evaluate((element: SVGPathElement) => {
+      const p = element.getPointAtLength(element.getTotalLength() * 0.43).matrixTransform(element.getScreenCTM()!);
+      return { x: p.x, y: p.y };
+    });
+    await expect.poll(() => page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.getAttribute('class'), point))
+      .toMatch(/link-(path|halo)/);
+    await page.mouse.click(point.x, point.y);
+    await expect(groups.nth(index).locator('.link-path')).toHaveClass(/selected/);
+    await expect(groups.nth(1 - index)).toHaveClass(/is-muted/);
+    await expect(page.locator('.drag-handle')).toHaveCount(index === 0 ? 2 : 0);
+  }
+  if (info.project.name === '1440x900') {
+    const viewport = page.viewportSize()!;
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    await canvas(page).evaluate((element) => element.scrollTo(0, 110));
+    await expect(page.locator('.el-message')).toHaveCount(0);
+    await capture(page, info, 'planning');
+    await page.setViewportSize(viewport);
+    await captureFullRack(page, info, 'planning-rack');
+  }
+  await page.locator('.drag-handle').first().scrollIntoViewIfNeeded();
+  const handle = (await page.locator('.drag-handle').first().boundingBox())!;
+  const target = (await port(page, 1102).boundingBox())!;
+  await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 5 });
+  await page.mouse.up();
+  await page.getByRole('button', { name: '确认移动', exact: true }).click();
+  await expect.poll(() => writes.find((write) => write.path.endsWith('/endpoint'))?.data)
+    .toEqual({ movingEnd: 'SWITCH', targetPortId: 1102, expectedVersion: 3 });
+  await expectEndpoints(page, [[1102, 1401], [1103, 1403]]);
+  await port(page, 1101).click();
+  await expect(port(page, 1402)).toHaveClass(/planning-eligible/);
+  await port(page, 1402).click();
+  await expect(page.getByRole('dialog', { name: '创建规划' })).toBeVisible();
+  await page.getByRole('button', { name: '创建端口链路' }).click();
+  await expect.poll(() => writes.find((write) => write.path === '/api/racks/43/planned-links')?.data)
+    .toMatchObject({ portAId: 1101, portBId: 1402 });
+  await expectEndpoints(page, [[1102, 1401], [1103, 1403], [1101, 1402]]);
+});
+
+test('keeps rack inspection read-only for a viewer, including at narrow viewport', async ({ page }) => {
+  const writes = await installRackApi(page, 'VIEWER');
+  await openRack(page, 43);
+  await readyImages(page, 5);
+  await useMode(page, '显示机柜');
+  await expect(page.getByText('链路规划', { exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /^新增设备到 U/ })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '从机柜移除' })).toHaveCount(0);
+  await page.getByAltText('SW-1U-11', { exact: true }).locator('..').dblclick({ position: { x: 240, y: 8 } });
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await page.setViewportSize({ width: 1000, height: 768 });
+  await useMode(page, '放大');
+  await expect(page.locator('.rack-frame')).toHaveCSS('width', '600px');
+  await expect.poll(() => canvas(page).evaluate((element) => element.scrollWidth - element.clientWidth)).toBeGreaterThan(0);
+  await canvas(page).evaluate((element) => element.scrollTo(470, 200));
+  await expect.poll(() => canvas(page).evaluate((element) => element.scrollLeft)).toBeGreaterThan(0);
+  await expectEndpoints(page, [[1101, 1401], [1103, 1403]]);
+  expect(writes).toEqual([]);
+});

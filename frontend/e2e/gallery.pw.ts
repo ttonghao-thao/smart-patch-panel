@@ -16,6 +16,7 @@ test('the shared component gallery is available in development only', async ({ p
   await expect(page.getByRole('dialog', { name: '详情样例' })).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog', { name: '详情样例' })).toBeHidden();
+  await expect(page.locator('.rack-structure .rack-mount-hole')).toHaveCount(18);
   await expect(page.locator('.rack-frame [data-rack-port-id]').first()).toBeVisible();
 });
 

@@ -2,14 +2,11 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import type { DevicePort, LinkMode, Rack, RackDevice, RackWorkspaceMode } from '../../types/rackWorkbench';
 import type { RackVisualizationSnapshot } from '../../types/rackVisualization';
-import {
-  DEFAULT_UNIT_HEIGHT,
-  compactRackDeviceStyle,
-  occupiedUnitNumbers,
-  rackDeviceStyle
-} from '../../utils/rackWorkbench';
+import { createRackGeometry, DEFAULT_UNIT_HEIGHT, getDeviceRect } from '../../utils/rackGeometry';
+import { occupiedUnitNumbers } from '../../utils/rackWorkbench';
 import LinkOverlay from './LinkOverlay.vue';
 import RackDeviceItem from './RackDeviceItem.vue';
+import RackFrame from './RackFrame.vue';
 
 const props = withDefaults(defineProps<{
   rack: Rack;
@@ -37,18 +34,27 @@ const emit = defineEmits<{
   unitClick: [unit: number];
 }>();
 
-const unitHeight = computed(() => {
-  const height = Number(props.unitHeight || DEFAULT_UNIT_HEIGHT);
-  return Math.max(1, height);
-});
 const compactLayout = computed(() => props.workspaceMode === 'layout');
-const units = computed(() => compactLayout.value
-  ? occupiedUnitNumbers(props.rack.devices, props.rack.capacityU)
-  : Array.from({ length: props.rack.capacityU }, (_, index) => props.rack.capacityU - index)
-);
-const rackHeight = computed(() => unitHeight.value * units.value.length);
-const rackFrameWidth = computed(() => Math.round(unitHeight.value * 1000 / 120));
-const unitLines = computed(() => Array.from({ length: units.value.length + 1 }, (_, index) => index));
+const capacity = computed(() => props.rack.capacityU);
+const occupiedUnits = computed<number[]>((previous) => {
+  const units = occupiedUnitNumbers(props.rack.devices, capacity.value);
+  return previous?.length === units.length && previous.every((unit, index) => unit === units[index]) ? previous : units;
+});
+const geometry = computed(() => createRackGeometry(
+  capacity.value, props.unitHeight, compactLayout.value ? occupiedUnits.value : undefined
+));
+const installedDevices = computed(() => props.rack.devices.map((device) => ({
+  device, rect: getDeviceRect(geometry.value, device)
+})));
+const emptyRows = computed(() => {
+  if (!(props.canOperate && props.workspaceMode === 'rack')) return [];
+  const occupied = new Set(occupiedUnits.value);
+  return geometry.value.rows.filter(({ unit }) => !occupied.has(unit));
+});
+const portLayoutKey = computed(() => JSON.stringify(installedDevices.value.map(({ device, rect }) => [
+  device.id, rect.y, rect.height, device.frontImageUrl, device.originalWidth, device.originalHeight,
+  device.ports.map(({ id, xRatio, yRatio, widthRatio, heightRatio }) => [id, xRatio, yRatio, widthRatio, heightRatio])
+])));
 const frameRef = ref<HTMLElement>();
 const portCenters = ref<Record<string, { x: number; y: number }>>({});
 const overlaySize = ref({ width: 1, height: 1 });
@@ -70,21 +76,8 @@ watch(frameRef, (frame, previous) => {
   }
 });
 
-function deviceStyle(device: RackDevice) {
-  const rect = compactLayout.value
-    ? compactRackDeviceStyle(device, units.value, unitHeight.value)
-    : rackDeviceStyle(device, props.rack.capacityU, unitHeight.value);
-  return {
-    top: `${rect.top}px`,
-    height: `${rect.height}px`
-  };
-}
-
 function schedulePortGeometryUpdate() {
-  if (geometryFrame) {
-    cancelAnimationFrame(geometryFrame);
-  }
-  geometryFrame = requestAnimationFrame(updatePortGeometry);
+  if (!geometryFrame) geometryFrame = requestAnimationFrame(updatePortGeometry);
 }
 
 function updatePortGeometry() {
@@ -118,11 +111,7 @@ function editDevice(device: RackDevice) {
   if (props.canOperate && props.workspaceMode !== 'planning') emit('deviceEdit', device);
 }
 
-watch(
-  () => [props.rack, props.selectedDeviceId, props.selectedPortId, props.linkMode, props.workspaceMode, unitHeight.value],
-  () => nextTick(schedulePortGeometryUpdate),
-  { deep: true }
-);
+watch([geometry, portLayoutKey], schedulePortGeometryUpdate, { flush: 'post' });
 
 onMounted(() => {
   nextTick(() => {
@@ -143,53 +132,39 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="rack-visual-container" @click="emit('rackClick')" @scroll="schedulePortGeometryUpdate">
-    <div v-if="compactLayout && !units.length" class="rack-occupied-empty">
+  <div class="rack-visual-container" @click="emit('rackClick')">
+    <div v-if="compactLayout && !geometry.rows.length" class="rack-occupied-empty">
       当前机柜暂无已上架设备
     </div>
     <div
       v-else
       class="rack-stage"
-      :style="{
-        height: `${rackHeight}px`,
-        '--unit-height': `${unitHeight}px`,
-        '--rack-frame-width': `${rackFrameWidth}px`,
-        '--rack-stage-min-width': `${rackFrameWidth + 64}px`
-      }"
+      :style="{ width: `${geometry.outerWidth}px`, height: `${geometry.outerHeight}px` }"
     >
+      <RackFrame :geometry="geometry" />
       <div
-        v-for="unit in units"
-        :key="unit"
-        class="rack-u-label"
-        :style="{ top: `${units.indexOf(unit) * unitHeight}px`, height: `${unitHeight}px` }"
+        ref="frameRef"
+        class="rack-frame"
+        :style="{
+          left: `${geometry.installation.x}px`,
+          top: `${geometry.installation.y}px`,
+          width: `${geometry.installation.width}px`,
+          height: `${geometry.installation.height}px`
+        }"
       >
-        <span class="rack-u-label-badge">{{ unit }}</span>
-      </div>
-
-      <div ref="frameRef" class="rack-frame">
         <button
-          v-for="unit in units"
-          :key="`hit-${unit}`"
+          v-for="{ unit, top } in emptyRows"
+          :key="unit"
           type="button"
           class="rack-unit-hit"
-          :class="{ 'is-enabled': canOperate && workspaceMode === 'rack' }"
-          :disabled="!canOperate || workspaceMode !== 'rack'"
-          :style="{ top: `${units.indexOf(unit) * unitHeight}px`, height: `${unitHeight}px` }"
+          :style="{ top: `${top}px`, height: `${geometry.unitHeight}px` }"
           :aria-label="`新增设备到 U${unit}`"
           @click.stop="emit('unitClick', unit)"
         />
-        <div
-          v-for="line in unitLines"
-          :key="line"
-          class="rack-u-line"
-          :style="{ top: `${line * unitHeight}px` }"
-        />
         <LinkOverlay
-          :rack="rack"
           :snapshot="snapshot"
           :port-centers="portCenters"
           :overlay-size="overlaySize"
-          :unit-height="unitHeight"
           :link-mode="linkMode"
           :can-operate="canOperate && workspaceMode === 'planning'"
           :selected-link-id="selectedLinkId"
@@ -197,17 +172,18 @@ onUnmounted(() => {
           @link-select="emit('linkSelect', $event)"
         />
         <RackDeviceItem
-          v-for="device in rack.devices"
+          v-for="{ device, rect } in installedDevices"
           :key="device.id"
-          class="rack-device-position"
-          :style="deviceStyle(device)"
+          :style="{ top: `${rect.y}px` }"
+          :width="rect.width"
+          :height="rect.height"
           :device="device"
           :selected-device-id="selectedDeviceId"
           :selected-port-id="selectedPortId"
-          :unit-height="unitHeight"
           :planning-mode="workspaceMode === 'planning'"
           :planning-target-type="planningTargetType"
           :allow-edit="canOperate && workspaceMode !== 'planning'"
+          @image-load="schedulePortGeometryUpdate"
           @device-click="emit('deviceClick', $event)"
           @device-edit="editDevice"
           @port-click="emit('portClick', $event)"
@@ -236,62 +212,12 @@ onUnmounted(() => {
 
 .rack-stage {
   position: relative;
-  width: var(--rack-stage-min-width);
-  min-width: var(--rack-stage-min-width);
   margin-inline: auto;
 }
 
 .rack-frame {
   position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 48px;
-  width: var(--rack-frame-width);
   overflow: hidden;
-  background: #020617;
-  border-left: 8px solid #111827;
-  border-right: 8px solid #111827;
-  box-shadow: inset 12px 0 20px rgba(0, 0, 0, 0.52), inset -12px 0 20px rgba(0, 0, 0, 0.52);
-}
-
-.rack-u-label {
-  position: absolute;
-  left: 0;
-  width: 40px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  pointer-events: none;
-  z-index: 6;
-}
-
-.rack-u-label-badge {
-  display: inline-flex;
-  width: 32px;
-  height: 32px;
-  align-items: center;
-  justify-content: center;
-  border-radius: 999px;
-  background: var(--spp-surface);
-  color: var(--spp-text-secondary);
-  border: 1px solid var(--spp-border);
-  font-size: 13px;
-  font-weight: 700;
-  line-height: 1;
-}
-
-.rack-u-line {
-  position: absolute;
-  left: 0;
-  right: 0;
-  height: 1px;
-  background: linear-gradient(to right, #475569, #cbd5e1, #475569);
-  opacity: 0.78;
-  z-index: 2;
-  pointer-events: none;
 }
 
 .rack-unit-hit {
@@ -299,25 +225,14 @@ onUnmounted(() => {
   left: 0;
   right: 0;
   z-index: 1;
-  display: block;
   padding: 0;
   border: 0;
   background: transparent;
-  cursor: default;
-}
-
-.rack-unit-hit.is-enabled {
   cursor: pointer;
 }
 
-.rack-unit-hit.is-enabled:hover {
+.rack-unit-hit:hover,
+.rack-unit-hit:focus-visible {
   background: rgba(59, 130, 246, 0.08);
-}
-
-.rack-device-position {
-  position: absolute;
-  z-index: 4;
-  left: 0;
-  right: 0;
 }
 </style>
