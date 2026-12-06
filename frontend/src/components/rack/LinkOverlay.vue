@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue';
-import type { LinkMode, Rack } from '../../types/rackWorkbench';
+import type { LinkMode } from '../../types/rackWorkbench';
 import type { RackVisualizationSnapshot, PortLink } from '../../types/rackVisualization';
 import { linkVisibleForMode, toRackLinks } from '../../utils/rackWorkbench';
 import { PORT_STATUS_COLOR } from './panelUtils';
@@ -8,11 +8,9 @@ import { PORT_STATUS_COLOR } from './panelUtils';
 const PLANNED_LINK_COLOR = '#3b82f6';
 
 const props = withDefaults(defineProps<{
-  rack: Rack;
   snapshot: RackVisualizationSnapshot;
   portCenters: Record<string, { x: number; y: number }>;
   overlaySize: { width: number; height: number };
-  unitHeight: number;
   linkMode: LinkMode;
   canOperate?: boolean;
   selectedLinkId?: number;

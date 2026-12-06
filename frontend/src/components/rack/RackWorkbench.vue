@@ -2,7 +2,8 @@
 import { computed, ref, watch } from 'vue';
 import type { DevicePort, LinkMode, RackDevice, RackWorkspaceMode } from '../../types/rackWorkbench';
 import type { RackVisualizationSnapshot } from '../../types/rackVisualization';
-import { UNIT_HEIGHT_PRESETS, type UnitHeightPreset, toRackWorkbenchModel } from '../../utils/rackWorkbench';
+import { UNIT_HEIGHT_PRESETS, type UnitHeightPreset } from '../../utils/rackGeometry';
+import { toRackWorkbenchModel } from '../../utils/rackWorkbench';
 import WorkbenchLayout from '../WorkbenchLayout.vue';
 import DeviceDetailPanel from './DeviceDetailPanel.vue';
 import RackCanvas from './RackCanvas.vue';

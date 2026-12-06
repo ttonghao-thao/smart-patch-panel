@@ -4,6 +4,7 @@
 
 ## 索引
 
+- [二维机柜可视化](2026-12-06-rack-visualization.md)
 - [配线架 RFID 核验与交换机端口诊断](2026-12-03-panel-rfid-ledger.md)
 - [CAD V2 验收整改追溯](2026-12-01-cad-v2-remediation.md)
 - [设备管理配线架上架修复](2026-11-30-device-panel-placement.md)

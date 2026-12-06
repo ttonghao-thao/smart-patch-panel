@@ -1,21 +1,22 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, shallowRef } from 'vue';
 import type { DevicePort, RackDevice } from '../../types/rackWorkbench';
+import { fittedPanelSize } from '../../utils/rackGeometry';
 import { portTooltip } from './panelUtils';
 
-const props = withDefaults(defineProps<{
+const props = defineProps<{
   device: RackDevice;
   selectedDeviceId?: string;
   selectedPortId?: string;
-  unitHeight?: number;
+  width: number;
+  height: number;
   planningMode?: boolean;
   planningTargetType?: 'switch' | 'patchPanel';
   allowEdit?: boolean;
-}>(), {
-  unitHeight: 60
-});
+}>();
 
 const emit = defineEmits<{
+  imageLoad: [];
   deviceClick: [device: RackDevice];
   deviceEdit: [device: RackDevice];
   portClick: [port: DevicePort];
@@ -23,15 +24,30 @@ const emit = defineEmits<{
 
 const hasErrorPort = computed(() => props.device.ports.some((port) => port.status === 'error'));
 const selected = computed(() => props.selectedDeviceId === props.device.id);
-const frontWidth = computed(() => Math.max(1, Number(props.device.originalWidth || 1000)));
-const frontHeight = computed(() => Math.max(1, Number(props.device.originalHeight || 120)));
-const imageHeight = computed(() => props.device.uHeight * props.unitHeight);
-const imageWidth = computed(() => imageHeight.value * (frontWidth.value / frontHeight.value));
-const deviceVars = computed(() => ({
-  '--device-height': `${imageHeight.value}px`,
-  '--device-image-height': `${imageHeight.value}px`,
-  '--device-image-width': `${imageWidth.value}px`
-}));
+const loadedImage = shallowRef<{ url: string; width: number; height: number }>();
+const imageSize = computed(() => {
+  if (!props.device.frontImageUrl) return { width: props.width, height: props.height };
+  const loaded = loadedImage.value;
+  if (loaded && loaded.url === props.device.frontImageUrl) {
+    return fittedPanelSize(props.width, props.height, loaded.width, loaded.height);
+  }
+  return fittedPanelSize(
+    props.width, props.height,
+    Math.max(1, Number(props.device.originalWidth) || 1),
+    Math.max(1, Number(props.device.originalHeight) || 1)
+  );
+});
+
+function measureImage(event: Event) {
+  const image = event.currentTarget as HTMLImageElement;
+  if (!image.naturalWidth || !image.naturalHeight) return;
+  loadedImage.value = {
+    url: image.getAttribute('src') || '',
+    width: image.naturalWidth,
+    height: image.naturalHeight
+  };
+  emit('imageLoad');
+}
 
 function planningPortClass(port: DevicePort) {
   if (!props.planningMode) return '';
@@ -64,7 +80,7 @@ function portStyle(port: DevicePort) {
   <div
     class="rack-device-item"
     :class="{ 'is-selected': selected, 'is-abnormal': hasErrorPort }"
-    :style="deviceVars"
+    :style="{ height: `${height}px` }"
     role="button"
     tabindex="0"
     @click.stop="emit('deviceClick', device)"
@@ -72,13 +88,14 @@ function portStyle(port: DevicePort) {
     @keydown.enter.prevent.stop="emit('deviceClick', device)"
     @keydown.space.prevent.stop="emit('deviceClick', device)"
   >
-    <div class="rack-device-image-box">
+    <div class="rack-device-image-box" :style="{ width: `${imageSize.width}px`, height: `${imageSize.height}px` }">
       <img
         v-if="device.frontImageUrl"
         class="rack-device-front-image"
         :src="device.frontImageUrl"
         :alt="device.deviceId"
         draggable="false"
+        @load="measureImage"
       />
       <div v-else class="rack-device-front-image rack-device-front-fallback" aria-hidden="true">
         <span>{{ device.model || device.deviceId }}</span>
@@ -94,6 +111,7 @@ function portStyle(port: DevicePort) {
           :data-rack-port-id="port.id"
           :title="hotspotTitle(port)"
           @click.stop="emit('portClick', port)"
+          @dblclick.stop
         />
       </div>
     </div>
@@ -105,10 +123,9 @@ function portStyle(port: DevicePort) {
   position: absolute;
   left: 0;
   right: 0;
-  height: var(--device-height);
   display: flex;
   align-items: center;
-  justify-content: flex-start;
+  justify-content: center;
   padding: 0;
   border: none;
   border-radius: 0;
@@ -131,9 +148,6 @@ function portStyle(port: DevicePort) {
 
 .rack-device-image-box {
   position: relative;
-  height: var(--device-image-height);
-  width: var(--device-image-width);
-  max-width: 100%;
   overflow: hidden;
   flex: 0 0 auto;
 }
@@ -143,7 +157,6 @@ function portStyle(port: DevicePort) {
   width: 100%;
   height: 100%;
   object-fit: contain;
-  object-position: left center;
   user-select: none;
   pointer-events: none;
 }
