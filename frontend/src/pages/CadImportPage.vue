@@ -41,6 +41,7 @@ interface FloorCandidate {
   targetFloorId?: number; primarySheetId?: number; selected: boolean; confidence: number; issueMessage?: string;
   rooms: RoomCandidate[]; points: PointCandidate[];
 }
+type FloorReview = Pick<FloorCandidate, 'action' | 'proposedName' | 'proposedFloorNo' | 'targetFloorId' | 'primarySheetId'>;
 interface CadJob {
   reviewVersion: number;
   existingFloors: FloorOption[]; existingRooms: RoomOption[];
@@ -75,6 +76,26 @@ let pollTimer: number | undefined;
 const savedPayload = ref('');
 const dirty = computed(() => !!detail.value && JSON.stringify(buildReviewPayload()) !== savedPayload.value);
 const editable = computed(() => canOperate.value && ['NEEDS_REVIEW', 'READY_TO_PUBLISH'].includes(detail.value?.status || ''));
+const floorReviewOpen = ref(false);
+const floorReview = ref<FloorReview>();
+const floorReviewTarget = computed(() => floorsForBuilding().find(floor => floor.id === floorReview.value?.targetFloorId));
+const floorReviewSheets = computed(() => currentFloor.value
+  ? sheetsForFloor(currentFloor.value).filter(sheet => sheet.selected && sheet.planSheet !== false)
+  : []);
+const floorReviewIssue = computed(() => {
+  const draft = floorReview.value;
+  if (!draft || draft.action === 'SKIP') return '';
+  if (draft.action === 'MATCH' && !floorReviewTarget.value) return '请选择已有楼层';
+  if (draft.action === 'CREATE') {
+    if (!draft.proposedName.trim()) return '请输入楼层名称';
+    if (!Number.isInteger(draft.proposedFloorNo) || draft.proposedFloorNo === 0) return '请输入非零整数楼层号';
+    if (floorsForBuilding().some(floor => floor.floorNo === draft.proposedFloorNo)) return '该楼层号已存在，请选择“关联已有楼层”';
+    if (detail.value?.floors?.some(floor => floor.id !== currentFloor.value?.id && floor.selected && floor.action === 'CREATE'
+        && floor.proposedFloorNo === draft.proposedFloorNo)) return '该楼层号已用于本任务的另一楼层';
+  }
+  if (!floorReviewSheets.value.some(sheet => sheet.id === draft.primarySheetId)) return '请选择已启用的主户型图';
+  return '';
+});
 const selectedCandidateKey = ref('');
 const candidateFilter = ref('ALL');
 const filteredPoints = computed(() => (currentFloor.value?.points || []).filter(p => candidateFilter.value === 'ALL' || (candidateFilter.value === 'UNCONFIRMED' && !p.confirmed) || (candidateFilter.value === 'ROOM' && !p.roomCandidateId) || (candidateFilter.value === 'COORDINATE' && p.coordinateSheetId !== currentFloor.value?.primarySheetId) || (candidateFilter.value === 'DUPLICATE' && currentFloor.value!.points.filter(q => q.proposedCode === p.proposedCode && q.selected && q.action === 'CREATE').length > 1)));
@@ -226,18 +247,52 @@ function roomChanged() {
 }
 function editRoom(row: RoomCandidate) { editingRoom.value = row; roomEditorOpen.value = true; }
 function editPoint(row: PointCandidate) { editingPoint.value = row; pointEditorOpen.value = true; }
-function changeFloorTarget() {
-  if (!currentFloor.value) return;
+function openFloorReview() {
   const floor = currentFloor.value;
-  const target = detail.value?.existingFloors.find(f => f.id === floor.targetFloorId);
-  if (floor.action === 'MATCH' && target) floor.proposedFloorNo = target.floorNo;
-  for (const room of floor.rooms) { room.confirmed = false; room.targetRoomId = undefined; if (room.action === 'MATCH') room.action = 'CREATE'; }
-  for (const point of floor.points) point.confirmed = false;
+  if (!editable.value || !floor) return;
+  const { action, proposedName, proposedFloorNo, targetFloorId, primarySheetId } = floor;
+  floorReview.value = { action, proposedName, proposedFloorNo, targetFloorId, primarySheetId };
+  floorReviewOpen.value = true;
 }
-function changePrimarySheet() {
-  selectedSheetId.value = currentFloor.value?.primarySheetId;
-  currentFloor.value?.rooms.forEach(r => { r.confirmed = false; });
-  currentFloor.value?.points.forEach(p => { p.confirmed = false; });
+
+function defaultFloorName(number?: number) {
+  if (number == null || number === 0) return '待补楼层';
+  return number < 0 ? `地下${-number}层` : `${number}层`;
+}
+
+function changeDraftFloorNumber(number?: number, previous?: number) {
+  const draft = floorReview.value;
+  if (draft && draft.proposedName === defaultFloorName(previous)) draft.proposedName = defaultFloorName(number);
+}
+
+function applyFloorReview() {
+  const floor = currentFloor.value;
+  const draft = floorReview.value;
+  if (!editable.value || !floor || !draft || floorReviewIssue.value) return;
+  const target = draft.action === 'MATCH' ? floorReviewTarget.value : undefined;
+  const targetChanged = targetFloorId(floor) !== target?.id;
+  const mainSheetChanged = floor.primarySheetId !== draft.primarySheetId;
+  Object.assign(floor, {
+    ...draft,
+    targetFloorId: target?.id,
+    proposedName: target?.name ?? (draft.proposedName.trim() || floor.proposedName),
+    proposedFloorNo: target?.floorNo ?? draft.proposedFloorNo
+  });
+  if (mainSheetChanged) {
+    selectedSheetId.value = floor.primarySheetId;
+    for (const sheet of sheetsForFloor(floor)) sheet.primaryFloorPlan = sheet.id === floor.primarySheetId;
+  }
+  if (targetChanged || mainSheetChanged) {
+    for (const room of floor.rooms) {
+      room.confirmed = false;
+      if (targetChanged) {
+        room.targetRoomId = undefined;
+        if (room.action === 'MATCH') room.action = 'CREATE';
+      }
+    }
+    for (const point of floor.points) point.confirmed = false;
+  }
+  floorReviewOpen.value = false;
 }
 async function previewAssistance(operation: AssistanceOperation) {
   if (!detail.value || !editable.value) return;
@@ -657,7 +712,7 @@ async function openJob(id: number, quiet = false) {
       selectedCandidateKey.value = '';
     }
     clearPointSelection(); batchRoomId.value = undefined;
-    assistanceOpen.value = false; roomEditorOpen.value = false; pointEditorOpen.value = false;
+    assistanceOpen.value = false; roomEditorOpen.value = false; pointEditorOpen.value = false; floorReviewOpen.value = false;
     savedPayload.value = JSON.stringify(buildReviewPayload());
     const firstFloor = data.floors?.[0];
     if (!activeFloorId.value || !data.floors?.some((floor) => floor.id === activeFloorId.value)) {
@@ -753,6 +808,19 @@ function floorsForBuilding() {
 
 function targetFloorId(floor: FloorCandidate) {
   return floor.action === 'MATCH' ? floor.targetFloorId : undefined;
+}
+
+function floorDestination(floor: FloorCandidate) {
+  if (!floor.selected || floor.action === 'SKIP') return '跳过';
+  const target = floorsForBuilding().find(option => option.id === targetFloorId(floor));
+  if (floor.action === 'MATCH' && !target) return '待选已有楼层';
+  const name = target?.name ?? floor.proposedName;
+  const number = target?.floorNo ?? floor.proposedFloorNo;
+  return `${target ? '关联' : '新建'} ${name}${number == null ? '（待填楼层号）' : `（楼层号 ${number}）`}`;
+}
+
+function mainSheetTitle(floor: FloorCandidate) {
+  return sheetsForFloor(floor).find(sheet => sheet.id === floor.primarySheetId)?.sheetTitle || '待选择';
 }
 
 function roomsForCandidate(floor: FloorCandidate) {
@@ -852,7 +920,7 @@ async function retryParse() {
   if (!detail.value) return;
   if (['NEEDS_REVIEW', 'READY_TO_PUBLISH'].includes(detail.value.status)) {
     try {
-      await ElMessageBox.confirm('整图重新识别成功后，将替换现有候选及未发布复核。', '按当前规则重新识别', { type: 'warning' });
+      await ElMessageBox.confirm('整图重新识别完成后，可在识别报告中查看候选差异并选择采纳。', '按当前规则重新识别', { type: 'warning' });
     } catch (error) { if (error === 'cancel' || error === 'close') return; throw error; }
   }
   retrying.value = true;
@@ -1044,26 +1112,19 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
 
         <div class="review-content" :class="{ 'review-readonly': !editable }">
           <el-card v-if="currentFloor" shadow="never">
-            <el-form inline label-width="88px" :disabled="!editable">
-              <el-form-item label="处理方式">
-                <el-select v-model="currentFloor.action" @change="changeFloorTarget" style="width: 130px"><el-option label="新建" value="CREATE" /><el-option label="关联已有" value="MATCH" /><el-option label="跳过" value="SKIP" /></el-select>
-              </el-form-item>
-              <el-form-item label="楼层名称"><el-input v-model="currentFloor.proposedName" style="width: 150px" /></el-form-item>
-              <el-form-item label="楼层号"><el-input-number v-model="currentFloor.proposedFloorNo" :controls="false" style="width: 110px" /></el-form-item>
-              <el-form-item v-if="currentFloor.action === 'MATCH'" label="已有楼层">
-                <el-select v-model="currentFloor.targetFloorId" @change="changeFloorTarget" style="width: 180px"><el-option v-for="floor in floorsForBuilding()" :key="floor.id" :label="`${floor.name}（${floor.floorNo}）`" :value="floor.id" /></el-select>
-              </el-form-item>
-              <el-form-item label="主户型图">
-                <el-select v-model="currentFloor.primarySheetId" style="width: 230px" @change="changePrimarySheet">
-                  <el-option v-for="sheet in sheetsForFloor(currentFloor).filter(item => item.planSheet !== false)" :key="sheet.id" :label="sheet.sheetTitle" :value="sheet.id" />
-                </el-select>
-              </el-form-item>
-            </el-form>
+            <div class="floor-review-summary">
+              <el-descriptions :column="1" size="small">
+                <el-descriptions-item label="识别楼层">{{ currentFloor.detectedLabel || '未识别' }}</el-descriptions-item>
+                <el-descriptions-item label="发布楼层">{{ floorDestination(currentFloor) }}</el-descriptions-item>
+                <el-descriptions-item label="主户型图">{{ mainSheetTitle(currentFloor) }}</el-descriptions-item>
+              </el-descriptions>
+              <el-button v-if="editable" type="primary" plain @click="openFloorReview">调整楼层与户型</el-button>
+            </div>
           </el-card>
 
           <el-card shadow="never">
             <div class="sheet-tabs">
-              <el-button v-for="sheet in currentFloor ? sheetsForFloor(currentFloor) : detail.sheets" :key="sheet.id" :type="sheet.id === selectedSheetId ? 'primary' : 'default'" @click="selectedSheetId = sheet.id">
+              <el-button v-for="sheet in currentFloor ? sheetsForFloor(currentFloor) : detail.sheets" :key="sheet.id" :title="sheet.sheetTitle" :type="sheet.id === selectedSheetId ? 'primary' : 'default'" @click="selectedSheetId = sheet.id">
                 {{ professionalLabels[sheet.professionalType] || sheet.professionalType }}（{{ sheet.entityCount }}）
               </el-button>
             </div>
@@ -1080,13 +1141,15 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
             <CadDrawingViewer :url="sourceDiagramUrl" :markers="markers" :shapes="shapeLayers" :selected-key="selectedCandidateKey"
               :interaction="interaction" :interaction-key="selectedCandidateKey" @select="selectedCandidateKey = $event"
               @pick="pickPosition" @box="handleBox" @polygon="savePolygon" @move="moveMarker" />
-            <div v-if="editable && currentFloor" class="detail-actions">
-              <el-button :disabled="!selectedCandidateKey" @click="moving = !moving">{{ moving ? '请点击图纸设置位置' : '调整选中标记位置' }}</el-button>
-              <el-button :disabled="dirty || selectedSheetId !== currentFloor.primarySheetId" @click="supplement = true">补录房间/点位</el-button>
-              <el-button :disabled="dirty" @click="registering = true">专业图配准到主图</el-button>
+            <div v-if="editable" class="detail-actions cad-wrap">
+              <template v-if="currentFloor">
+                <el-button :disabled="!selectedCandidateKey" @click="moving = !moving">{{ moving ? '请点击图纸设置位置' : '调整选中标记位置' }}</el-button>
+                <el-button :disabled="dirty || selectedSheetId !== currentFloor.primarySheetId" @click="supplement = true">补录房间/点位</el-button>
+                <el-button :disabled="dirty" @click="registering = true">专业图配准到主图</el-button>
+              </template>
               <el-button :disabled="dirty" @click="editRegions">划分图框与楼层</el-button>
               <span v-if="pendingAnchor">请在{{ pendingAnchor.side === 'source' ? '来源图' : '主图' }}点击第 {{ pendingAnchor.index + 1 }} 个控制点</span>
-              <span v-else>点击图纸读取坐标：{{ picked.x.toFixed(2) }}，{{ picked.y.toFixed(2) }}%</span>
+              <span v-else-if="currentFloor">点击图纸读取坐标：{{ picked.x.toFixed(2) }}，{{ picked.y.toFixed(2) }}%</span>
             </div>
             <div v-if="editable && selectedSheet?.hasGeometry" class="review-tools cad-wrap">
               <el-button :disabled="dirty" @click="boxPurpose = 'region'; drawnBox = undefined; localLayers = []; localDialog = true">局部重新识别</el-button>
@@ -1155,6 +1218,42 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
         </el-card>
       </div>
     </template>
+    <el-dialog v-model="floorReviewOpen" title="调整楼层与户型" width="min(560px, 94vw)" @closed="floorReview = undefined">
+      <el-form v-if="floorReview && currentFloor" :model="floorReview" label-width="96px">
+        <el-form-item label="识别楼层">{{ currentFloor.detectedLabel || '未识别' }}</el-form-item>
+        <el-form-item label="发布方式">
+          <el-radio-group v-model="floorReview.action">
+            <el-radio-button value="CREATE">新建楼层</el-radio-button>
+            <el-radio-button value="MATCH">关联已有楼层</el-radio-button>
+            <el-radio-button value="SKIP">跳过</el-radio-button>
+          </el-radio-group>
+        </el-form-item>
+        <template v-if="floorReview.action === 'CREATE'">
+          <el-form-item label="楼层号" required>
+            <el-input-number v-model="floorReview.proposedFloorNo" :min="-2147483648" :max="2147483647" :controls="false" :precision="0" @change="changeDraftFloorNumber" />
+          </el-form-item>
+          <el-form-item label="楼层名称" required>
+            <el-input v-model="floorReview.proposedName" maxlength="128" />
+          </el-form-item>
+        </template>
+        <el-form-item v-if="floorReview.action === 'MATCH'" label="已有楼层" required>
+          <el-select v-model="floorReview.targetFloorId" filterable placeholder="请选择">
+            <el-option v-for="floor in floorsForBuilding()" :key="floor.id" :label="`${floor.name}（楼层号 ${floor.floorNo}）`" :value="floor.id" />
+          </el-select>
+        </el-form-item>
+        <el-form-item v-if="floorReview.action !== 'SKIP'" label="主户型图" required>
+          <el-select v-model="floorReview.primarySheetId" filterable placeholder="选择作为楼层底图发布的图纸">
+            <el-option v-for="sheet in floorReviewSheets" :key="sheet.id" :label="sheet.sheetTitle" :value="sheet.id" />
+          </el-select>
+        </el-form-item>
+      </el-form>
+      <el-alert v-if="floorReviewIssue" :title="floorReviewIssue" type="warning" :closable="false" show-icon />
+      <p v-else class="muted">应用后点击“保存复核”，再预览发布。</p>
+      <template #footer>
+        <el-button @click="floorReviewOpen = false">取消</el-button>
+        <el-button type="primary" :disabled="!editable || !!floorReviewIssue" @click="applyFloorReview">应用到复核</el-button>
+      </template>
+    </el-dialog>
     <el-dialog v-model="localDialog" :title="boxPurpose === 'template' ? '提取框内 CAD 图元' : '局部重新识别'" width="570px">
       <p>{{ selectedSheet?.sheetTitle }} · {{ drawnBox ? drawnBox.map(x => x.toFixed(2)).join(' / ') + '%' : '整张选中图纸' }}</p>
       <el-select v-model="localLayers" multiple clearable filterable collapse-tags placeholder="选择识别图层，留空使用全部已启用图层" style="width: 100%">
@@ -1171,6 +1270,12 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
       <template #footer><el-button type="primary" :disabled="!calibration.knownMeters || dirty" @click="saveCalibration">保存校准</el-button></template>
     </el-dialog>
     <el-dialog v-model="publishPreviewOpen" title="发布差异预览" width="650px" @closed="switchSetup = []">
+      <div class="floor-publication-list">
+        <div v-for="floor in detail?.floors?.filter(item => item.selected && item.action !== 'SKIP')" :key="floor.id" class="floor-publication-item">
+          <strong>{{ floorDestination(floor) }}</strong>
+          <span>{{ mainSheetTitle(floor) }}</span>
+        </div>
+      </div>
       <el-descriptions :column="1" border>
         <el-descriptions-item v-for="(counts, key) in publishPlan" :key="key" :label="({cad_floor_candidates:'楼层',cad_room_candidates:'房间',cad_info_point_candidates:'信息点',CABINET:'机柜',DEVICE:'设备',ROUTE:'管线',TOPOLOGY:'规划连接'} as Record<string, string>)[key] || key">
           <span v-for="entry in counts" :key="entry.action" class="publish-count">{{ ({CREATE:'新建',MATCH:'关联已有',PLAN:'发布规划图层',SKIP:'跳过',PENDING:'留待复核'} as Record<string, string>)[entry.action] || entry.action }} {{ entry.count }}</span>
@@ -1247,7 +1352,7 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
       <template #footer><el-button :disabled="!editable || dirty || !sourceSheetId" @click="registerSheet">应用配准并复核</el-button></template>
     </el-dialog>
     <el-dialog v-model="regionDialog" title="人工划分图框与楼层" width="1050px">
-      <p>以下范围使用 CAD 原始坐标。可修改图框范围、复制区域拆分图纸、删除不需要的区域、指定楼层号。重新解析会替换全部候选，请保留完整区域清单。</p>
+      <p>以下范围使用 CAD 原始坐标。可修改图框、拆分图纸及指定楼层号。识别完成后，在识别报告中选择要采纳的图纸和候选。</p>
       <el-table :data="regions">
         <el-table-column label="图纸标题" min-width="180"><template #default="{ row }"><el-input v-model="row.title" /></template></el-table-column>
         <el-table-column label="楼层号" width="100"><template #default="{ row }"><el-input-number v-model="row.floorNo" :controls="false" style="width: 80px" /></template></el-table-column>
@@ -1300,6 +1405,9 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
 .floor-item { display: flex; align-items: center; gap: 10px; padding: 12px 8px; border-bottom: 1px solid var(--el-border-color-lighter); cursor: pointer; }
 .floor-item.active { background: var(--el-color-primary-light-9); }
 .floor-item div { display: flex; min-width: 0; flex-direction: column; gap: 4px; }
+.floor-review-summary { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 8px 16px; overflow-wrap: anywhere; }
+.floor-publication-list { margin-bottom: 12px; }
+.floor-publication-item { display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 6px 0; overflow-wrap: anywhere; }
 .review-content { display: flex; min-width: 0; flex-direction: column; gap: 14px; }
 .sheet-tabs { margin-bottom: 12px; flex-wrap: wrap; }
 .sheet-tabs :deep(.el-button + .el-button) { margin-left: 0; }

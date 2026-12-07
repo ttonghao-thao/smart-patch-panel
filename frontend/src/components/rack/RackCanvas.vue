@@ -88,6 +88,7 @@ function updatePortGeometry() {
     return;
   }
   const frameRect = frame.getBoundingClientRect();
+  const scale = Math.min(1, props.unitHeight / DEFAULT_UNIT_HEIGHT);
   const centers: Record<string, { x: number; y: number }> = {};
   frame.querySelectorAll<HTMLElement>('[data-rack-port-id]').forEach((element) => {
     const portId = element.dataset.rackPortId;
@@ -96,14 +97,14 @@ function updatePortGeometry() {
     }
     const rect = element.getBoundingClientRect();
     centers[portId] = {
-      x: rect.left - frameRect.left + rect.width / 2,
-      y: rect.top - frameRect.top + rect.height / 2
+      x: (rect.left - frameRect.left + rect.width / 2) / scale,
+      y: (rect.top - frameRect.top + rect.height / 2) / scale
     };
   });
   portCenters.value = centers;
   overlaySize.value = {
-    width: Math.max(1, frameRect.width),
-    height: Math.max(1, frameRect.height)
+    width: Math.max(1, frameRect.width / scale),
+    height: Math.max(1, frameRect.height / scale)
   };
 }
 

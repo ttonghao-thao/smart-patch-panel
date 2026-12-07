@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue';
 import type { DevicePort, LinkMode, RackDevice, RackWorkspaceMode } from '../../types/rackWorkbench';
 import type { RackVisualizationSnapshot } from '../../types/rackVisualization';
-import { UNIT_HEIGHT_PRESETS, type UnitHeightPreset } from '../../utils/rackGeometry';
+import { fittedRackUnitHeight, UNIT_HEIGHT_PRESETS, type UnitHeightPreset } from '../../utils/rackGeometry';
 import { toRackWorkbenchModel } from '../../utils/rackWorkbench';
 import WorkbenchLayout from '../WorkbenchLayout.vue';
 import DeviceDetailPanel from './DeviceDetailPanel.vue';
@@ -33,21 +33,40 @@ const emit = defineEmits<{
 }>();
 
 const linkMode = ref<LinkMode>('all');
-const unitHeightPreset = ref<UnitHeightPreset>('normal');
+const unitHeightPreset = ref<UnitHeightPreset | 'fit'>(props.workspaceMode === 'rack' ? 'fit' : 'normal');
 const inspectorTab = ref<'object' | 'links'>('object');
+const canvas = ref<HTMLElement>();
+const canvasSize = ref({ width: 0, height: 0 });
 const rack = computed(() => props.snapshot ? toRackWorkbenchModel(props.snapshot, props.roomName) : undefined);
 const selectedDevice = computed(() => rack.value?.devices.find((device) => device.id === props.selectedDeviceId));
 const selectedPort = computed(() => selectedDevice.value?.ports.find((port) => port.id === props.selectedPortId));
-const actualUnitHeight = computed(() => UNIT_HEIGHT_PRESETS[unitHeightPreset.value]);
+const actualUnitHeight = computed(() => {
+  if (unitHeightPreset.value !== 'fit') return UNIT_HEIGHT_PRESETS[unitHeightPreset.value];
+  const { width, height } = canvasSize.value;
+  return rack.value && width > 0 && height > 16
+    ? fittedRackUnitHeight(rack.value.capacityU, width, height - 16)
+    : UNIT_HEIGHT_PRESETS.normal;
+});
 const linkCount = computed(() => props.snapshot?.plannedLinks.length ?? 0);
 const hasLinks = computed(() => linkCount.value > 0);
 
 watch(() => props.workspaceMode, (mode) => {
+  if (mode === 'rack') unitHeightPreset.value = 'fit';
+  else if (unitHeightPreset.value === 'fit') unitHeightPreset.value = 'normal';
   if (mode === 'planning') {
     inspectorTab.value = 'links';
   } else {
     inspectorTab.value = 'object';
   }
+});
+
+watch(canvas, (element, _, onCleanup) => {
+  if (!element) return;
+  const updateSize = () => { canvasSize.value = { width: element.clientWidth, height: element.clientHeight }; };
+  const observer = new ResizeObserver(updateSize);
+  observer.observe(element);
+  updateSize();
+  onCleanup(() => observer.disconnect());
 });
 
 function changeWorkspaceMode(mode: string | number | boolean | undefined) {
@@ -96,6 +115,7 @@ function selectLink(link: import('../../types/rackVisualization').PortLink) {
         <div class="unit-height-actions">
           <span class="toolbar-label">视图比例</span>
           <el-radio-group v-model="unitHeightPreset">
+            <el-radio-button v-if="workspaceMode === 'rack'" value="fit">全柜</el-radio-button>
             <el-radio-button value="normal">标准</el-radio-button>
             <el-radio-button value="large">放大</el-radio-button>
           </el-radio-group>
@@ -105,7 +125,7 @@ function selectLink(link: import('../../types/rackVisualization').PortLink) {
 
     <div v-loading="loading" class="rack-canvas-pane">
       <slot name="status" />
-      <div v-if="rack && snapshot" class="rack-left-panel" data-scroll-region="rack-canvas">
+      <div v-if="rack && snapshot" ref="canvas" class="rack-left-panel" data-scroll-region="rack-canvas">
         <RackCanvas
           :rack="rack"
           :snapshot="snapshot"

@@ -192,6 +192,12 @@ async function expectRack(page: Page, units: number[], unitHeight: number) {
 
 const descending = (count: number) => Array.from({ length: count }, (_, index) => count - index);
 
+async function expectFullRackInViewport(page: Page, capacity: number) {
+  await expect(stage(page)).toBeInViewport({ ratio: 1 });
+  await expect(structure(page).locator('.rack-u-label')).toHaveText(descending(capacity).map(unit => 'U' + unit));
+  await expect.poll(() => canvas(page).evaluate(element => element.scrollHeight === element.clientHeight)).toBe(true);
+}
+
 async function expectEndpoints(page: Page, pairs: number[][]) {
   await expect(page.locator('.link-overlay .link-group')).toHaveCount(pairs.length);
   const errors = async () => page.locator('.link-overlay .link-group').evaluateAll((groups, links) => groups.flatMap((group, i) => {
@@ -224,6 +230,15 @@ test('renders rack capacities, preset scaling, folded rows and existing panel ar
   const recordVisuals = info.project.name === '1440x900';
   for (const capacity of [22, 37, 42]) {
     await pickRack(page, 'EMPTY-' + capacity);
+    await useMode(page, '全柜');
+    await expectFullRackInViewport(page, capacity);
+    if (capacity === 42) {
+      await page.getByRole('button', { name: '新增设备到 U1', exact: true }).click();
+      const placement = page.getByRole('dialog', { name: '上架设备' });
+      await expect(placement.getByText('U1', { exact: true })).toBeVisible();
+      await placement.getByRole('button', { name: '取消' }).click();
+    }
+    await useMode(page, '标准');
     await expectRack(page, descending(capacity), 60);
     if (recordVisuals) {
       if (capacity === 42) await capture(page, info, 'after-42-empty');
@@ -232,6 +247,10 @@ test('renders rack capacities, preset scaling, folded rows and existing panel ar
   }
   await pickRack(page, 'PARTIAL-42');
   await readyImages(page, 5);
+  await useMode(page, '全柜');
+  await expectFullRackInViewport(page, 42);
+  await expectEndpoints(page, [[1101, 1401], [1103, 1403]]);
+  await useMode(page, '标准');
   await expectRack(page, descending(42), 60);
   await expect(page.locator('.rack-frame')).toHaveCSS('width', '500px');
   await expectEndpoints(page, [[1101, 1401], [1103, 1403]]);
@@ -280,6 +299,8 @@ test('renders rack capacities, preset scaling, folded rows and existing panel ar
   await useMode(page, '显示机柜');
   await pickRack(page, 'DENSE-22');
   await readyImages(page, 10);
+  await expectFullRackInViewport(page, 22);
+  await useMode(page, '标准');
   await expectRack(page, descending(22), 60);
   if (recordVisuals) await captureFullRack(page, info, 'dense-22u');
 });
@@ -295,7 +316,9 @@ test('keeps links and port actions aligned through scroll, rack switches, and de
   await openRack(page, 43);
   await readyImages(page, 5);
   await useMode(page, '显示机柜');
+  await expectFullRackInViewport(page, 42);
   const measurements = [await expectEndpoints(page, [[1101, 1401], [1103, 1403]])];
+  await useMode(page, '标准');
   await expect(port(page, 1101)).toHaveClass(/normal/);
   await expect(port(page, 1101)).toHaveAttribute('title', /GE1/);
   await port(page, 1101).hover();
@@ -407,9 +430,11 @@ test('keeps rack inspection read-only for a viewer, including at narrow viewport
   await expect(page.getByText('链路规划', { exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: /^新增设备到 U/ })).toHaveCount(0);
   await expect(page.getByRole('button', { name: '从机柜移除' })).toHaveCount(0);
-  await page.getByAltText('SW-1U-11', { exact: true }).locator('..').dblclick({ position: { x: 240, y: 8 } });
+  await expectFullRackInViewport(page, 42);
+  await page.getByAltText('SW-1U-11', { exact: true }).locator('..').dblclick();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await page.setViewportSize({ width: 1000, height: 768 });
+  await expectFullRackInViewport(page, 42);
   await useMode(page, '放大');
   await expect(page.locator('.rack-frame')).toHaveCSS('width', '600px');
   await expect.poll(() => canvas(page).evaluate((element) => element.scrollWidth - element.clientWidth)).toBeGreaterThan(0);

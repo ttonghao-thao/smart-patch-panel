@@ -21,10 +21,19 @@ const STANDARD = {
   edgeWidth: 3,
   labelSize: 11
 } as const;
+const MIN_FRAME_WIDTH = 24;
+
+export function fittedRackUnitHeight(capacityU: number, width: number, height: number) {
+  const openingWidth = STANDARD.installationWidth + 2 * (STANDARD.railWidth - STANDARD.railOverlap);
+  const fullWidth = openingWidth + 2 * STANDARD.frameWidth;
+  const fullHeight = capacityU * DEFAULT_UNIT_HEIGHT + 2 * STANDARD.capHeight;
+  const scale = Math.min(1, width / fullWidth, (width - 2 * MIN_FRAME_WIDTH) / openingWidth, height / fullHeight);
+  return Math.max(1, DEFAULT_UNIT_HEIGHT * scale);
+}
 
 export function createRackGeometry(capacityU: number, unitHeight: number, compactUnits?: readonly number[]) {
   const scale = unitHeight / DEFAULT_UNIT_HEIGHT;
-  const frameWidth = STANDARD.frameWidth * scale;
+  const frameWidth = Math.max(MIN_FRAME_WIDTH, STANDARD.frameWidth * scale);
   const railWidth = STANDARD.railWidth * scale;
   const capHeight = STANDARD.capHeight * scale;
   const installationX = frameWidth + railWidth - STANDARD.railOverlap * scale;
@@ -52,7 +61,7 @@ export function createRackGeometry(capacityU: number, unitHeight: number, compac
     perspectiveInset: STANDARD.perspectiveInset * scale,
     perspectiveDepth: Math.min(STANDARD.perspectiveDepth * scale, installationHeight / 3),
     edgeWidth: STANDARD.edgeWidth * scale,
-    labelSize: STANDARD.labelSize * scale,
+    labelSize: Math.min(unitHeight, Math.max(10, STANDARD.labelSize * scale)),
     rows: unitNumbers.map((unit, index) => ({
       unit,
       top: index * unitHeight,

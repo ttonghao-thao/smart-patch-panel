@@ -2,6 +2,8 @@
 
 ## NOW
 
+- 部署反馈整改见[全柜显示与 CAD 发布归属复核](changes/2026-12-07-rack-fit-cad-floor-review.md)。
+
 - 机柜二维正视图按参考样张重构，实施与验收见[机柜可视化方案](rack-visualization-redesign.md#实施与验收记录)。
 
 - 规划链路已改为配线架 RFID 核验，交换机 SNMP 独立诊断。目标云端待验真实状态回包和交换机端口变化。[变更与验收](changes/2026-12-03-panel-rfid-ledger.md)
