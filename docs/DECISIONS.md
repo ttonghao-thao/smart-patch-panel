@@ -15,6 +15,7 @@
 | 时间口径 | 容器/JVM使用配置时区；协议仍Unix毫秒，不手工加八小时 | [ADR-007](decisions/ADR-007-compose-runtime-timezone.md) |
 | 容器交付与运行验收 | 生产交付使用云端 Linux Compose。GitHub CI 记录空环境启动结果，目标服务器部署后记录浏览器与现场结果 | 2026-11-29 用户确认 · [部署步骤](DEPLOYMENT.md#云端验收) |
 | 型号/实例边界 | 型号与现场资产分离，确认端口原子保存并稳定绑定；具体身份与型号限制只见DOMAIN_MODEL | [ADR-008](decisions/ADR-008-device-model-rack-instance-boundary.md)、[ADR-017](decisions/ADR-017-device-model-port-atomic-configuration.md)、[ADR-026](decisions/ADR-026-device-panel-sample-height-and-operator-boundary.md) |
+| 型号背面与机柜显示 | 背面样张按型号管理，机柜背面只读；规划操作使用正面端口和链路台账 | [机柜正背面与端口实时刷新](changes/2026-12-08-rack-rear-and-port-refresh.md) |
 | MQTT资产来源 | DTU/配线架由上报建档；资产资料与协议身份分离。通用事实写入及HTTP heartbeat旁路已按ADR-030关闭 | [ADR-010](decisions/ADR-010-mqtt-managed-device-assets.md)、[ADR-012](decisions/ADR-012-dtu-panel-model-policy-and-device-views.md) |
 | 新环境Schema | 项目重新开局，运行目录只有合并后的V1；仅支持空库，不提供旧库升级。V1本次发布后结构变化从V2追加 | [ADR-011](decisions/ADR-011-final-schema-baseline.md)、[ADR-033](decisions/ADR-033-reset-to-single-final-schema.md) |
 | 规划与核验证据 | 手工与静态来源分开，配线架实测 RFID 对比平台期望，交换机 SNMP 独立诊断，不构造精确实际跳线。详细规则只见DOMAIN_MODEL | [ADR-034](decisions/ADR-034-panel-rfid-ledger.md)、[ADR-014](decisions/ADR-014-manual-planning-static-actual-boundary.md)、[ADR-016](decisions/ADR-016-rfid-snmp-planned-link-verification.md) |

@@ -1,9 +1,11 @@
 package com.smartpatch.panel.controller;
 
 import com.smartpatch.panel.service.DeviceModelManagementService;
+import java.io.IOException;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.springframework.cache.annotation.CacheEvict;
+import org.springframework.http.MediaType;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -12,7 +14,9 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
 
 @RestController
 @RequestMapping("/api/device-model-management")
@@ -52,6 +56,16 @@ public class DeviceModelManagementController {
         @RequestBody Map<String, Object> payload
     ) {
         return service.savePanelConfiguration(id, payload);
+    }
+
+    @PutMapping(value = "/models/{id}/rear-image", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')")
+    public Map<String, Object> replaceRearImage(
+        @PathVariable Long id,
+        @RequestParam int expectedVersion,
+        @RequestParam MultipartFile file
+    ) throws IOException {
+        return service.replaceRearImage(id, expectedVersion, file);
     }
 
     @DeleteMapping("/models/{id}")

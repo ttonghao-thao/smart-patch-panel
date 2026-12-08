@@ -17,7 +17,7 @@ import org.springframework.web.server.ResponseStatusException;
 class CableManagerModelTest {
     private final JdbcTemplate jdbc = mock(JdbcTemplate.class);
     private final DevicePortProvisioningService provisioning = mock(DevicePortProvisioningService.class);
-    private final DeviceModelManagementService service = new DeviceModelManagementService(jdbc, provisioning);
+    private final DeviceModelManagementService service = new DeviceModelManagementService(jdbc, provisioning, null, null);
 
     private Map<String, Object> payload(int height) {
         Map<String, Object> values = new LinkedHashMap<>(Map.of(

@@ -43,6 +43,16 @@ const occupiedUnits = computed<number[]>((previous) => {
 const geometry = computed(() => createRackGeometry(
   capacity.value, props.unitHeight, compactLayout.value ? occupiedUnits.value : undefined
 ));
+const stageStyle = computed(() => ({
+  width: `${geometry.value.outerWidth}px`,
+  height: `${geometry.value.outerHeight}px`
+}));
+const frameStyle = computed(() => ({
+  left: `${geometry.value.installation.x}px`,
+  top: `${geometry.value.installation.y}px`,
+  width: `${geometry.value.installation.width}px`,
+  height: `${geometry.value.installation.height}px`
+}));
 const installedDevices = computed(() => props.rack.devices.map((device) => ({
   device, rect: getDeviceRect(geometry.value, device)
 })));
@@ -109,7 +119,7 @@ function updatePortGeometry() {
 }
 
 function editDevice(device: RackDevice) {
-  if (props.canOperate && props.workspaceMode !== 'planning') emit('deviceEdit', device);
+  if (props.canOperate) emit('deviceEdit', device);
 }
 
 watch([geometry, portLayoutKey], schedulePortGeometryUpdate, { flush: 'post' });
@@ -133,64 +143,73 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="rack-visual-container" @click="emit('rackClick')">
+  <div class="rack-visual-container" :class="{ 'rack-visual-container--dual': !compactLayout }" @click="emit('rackClick')">
     <div v-if="compactLayout && !geometry.rows.length" class="rack-occupied-empty">
       当前机柜暂无已上架设备
     </div>
-    <div
-      v-else
-      class="rack-stage"
-      :style="{ width: `${geometry.outerWidth}px`, height: `${geometry.outerHeight}px` }"
-    >
-      <RackFrame :geometry="geometry" />
-      <div
-        ref="frameRef"
-        class="rack-frame"
-        :style="{
-          left: `${geometry.installation.x}px`,
-          top: `${geometry.installation.y}px`,
-          width: `${geometry.installation.width}px`,
-          height: `${geometry.installation.height}px`
-        }"
-      >
-        <button
-          v-for="{ unit, top } in emptyRows"
-          :key="unit"
-          type="button"
-          class="rack-unit-hit"
-          :style="{ top: `${top}px`, height: `${geometry.unitHeight}px` }"
-          :aria-label="`新增设备到 U${unit}`"
-          @click.stop="emit('unitClick', unit)"
-        />
-        <LinkOverlay
-          :snapshot="snapshot"
-          :port-centers="portCenters"
-          :overlay-size="overlaySize"
-          :link-mode="linkMode"
-          :can-operate="canOperate && workspaceMode === 'planning'"
-          :selected-link-id="selectedLinkId"
-          @endpoint-move="emit('linkEndpointMove', $event)"
-          @link-select="emit('linkSelect', $event)"
-        />
-        <RackDeviceItem
-          v-for="{ device, rect } in installedDevices"
-          :key="device.id"
-          :style="{ top: `${rect.y}px` }"
-          :width="rect.width"
-          :height="rect.height"
-          :device="device"
-          :selected-device-id="selectedDeviceId"
-          :selected-port-id="selectedPortId"
-          :planning-mode="workspaceMode === 'planning'"
-          :planning-target-type="planningTargetType"
-          :allow-edit="canOperate && workspaceMode !== 'planning'"
-          @image-load="schedulePortGeometryUpdate"
-          @device-click="emit('deviceClick', $event)"
-          @device-edit="editDevice"
-          @port-click="emit('portClick', $event)"
-        />
+    <template v-else>
+      <div class="rack-face">
+        <h3 v-if="!compactLayout" class="rack-face-label">正面</h3>
+        <div class="rack-stage" :style="stageStyle">
+          <RackFrame :geometry="geometry" />
+          <div ref="frameRef" class="rack-frame" :style="frameStyle">
+            <button
+              v-for="{ unit, top } in emptyRows"
+              :key="unit"
+              type="button"
+              class="rack-unit-hit"
+              :style="{ top: `${top}px`, height: `${geometry.unitHeight}px` }"
+              :aria-label="`新增设备到 U${unit}`"
+              @click.stop="emit('unitClick', unit)"
+            />
+            <LinkOverlay
+              :snapshot="snapshot"
+              :port-centers="portCenters"
+              :overlay-size="overlaySize"
+              :link-mode="linkMode"
+              :can-operate="canOperate"
+              :selected-link-id="selectedLinkId"
+              @endpoint-move="emit('linkEndpointMove', $event)"
+              @link-select="emit('linkSelect', $event)"
+            />
+            <RackDeviceItem
+              v-for="{ device, rect } in installedDevices"
+              :key="device.id"
+              :style="{ top: `${rect.y}px` }"
+              :width="rect.width"
+              :height="rect.height"
+              :device="device"
+              :selected-device-id="selectedDeviceId"
+              :selected-port-id="selectedPortId"
+              :planning-mode="Boolean(planningFirstPortId)"
+              :planning-target-type="planningTargetType"
+              :allow-edit="canOperate"
+              @image-load="schedulePortGeometryUpdate"
+              @device-click="emit('deviceClick', $event)"
+              @device-edit="editDevice"
+              @port-click="emit('portClick', $event)"
+            />
+          </div>
+        </div>
       </div>
-    </div>
+      <div v-if="!compactLayout" class="rack-face rack-rear-face" @click.stop>
+        <h3 class="rack-face-label">背面</h3>
+        <div class="rack-rear-stage" :style="stageStyle">
+          <RackFrame :geometry="geometry" />
+          <div class="rack-rear-frame" :style="frameStyle">
+            <div
+              v-for="{ device, rect } in installedDevices"
+              :key="device.id"
+              class="rack-rear-device"
+              :style="{ top: `${rect.y}px`, height: `${rect.height}px` }"
+            >
+              <img v-if="device.rearImageUrl" :src="device.rearImageUrl" :alt="`${device.deviceId} 背面`" draggable="false" />
+              <span v-else>{{ device.deviceId }}</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </template>
   </div>
 </template>
 
@@ -216,7 +235,52 @@ onUnmounted(() => {
   margin-inline: auto;
 }
 
-.rack-frame {
+.rack-visual-container--dual {
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  gap: var(--rack-face-gap);
+  width: max-content;
+  min-width: 100%;
+  height: auto;
+  min-height: 100%;
+  /* Keep room to pan around the pointer even when the pair initially fits. */
+  padding:
+    calc(var(--rack-canvas-padding) + var(--rack-pan-block))
+    calc(var(--rack-canvas-padding) + var(--rack-pan-inline));
+}
+
+.rack-face-label {
+  height: var(--rack-face-label-height);
+  margin: 0;
+  color: var(--spp-text-muted);
+  font-size: var(--spp-caption-size);
+  text-align: center;
+}
+
+.rack-rear-stage {
+  position: relative;
+}
+
+.rack-rear-device {
+  position: absolute;
+  inset-inline: 0;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  background: #34363a;
+  color: #e5e7eb;
+}
+
+.rack-rear-device img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.rack-frame,
+.rack-rear-frame {
   position: absolute;
   overflow: hidden;
 }

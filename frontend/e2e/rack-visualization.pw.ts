@@ -357,19 +357,20 @@ test('keeps links and port actions aligned through scroll, rack switches, and de
   await chooseDialogOption(page, '选择设备', /CM-1U-16/);
   await page.getByRole('dialog').getByRole('button', { name: '保存', exact: true }).click();
   await expect.poll(() => writes.find((write) => write.path === '/api/devices/16')?.data.startU).toBe(42);
-  await expect(page.getByAltText('CM-1U-16')).toBeVisible();
+  await expect(page.getByAltText('CM-1U-16', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: '从机柜移除', exact: true }).click();
   await page.getByRole('button', { name: '确认移除', exact: true }).click();
   await expect.poll(() => writes.find((write) => write.path === '/api/devices/16/rack-placement')?.data)
     .toEqual({ rackId: null, startU: null });
-  await expect(page.getByAltText('CM-1U-16')).toHaveCount(0);
+  await expect(page.getByAltText('CM-1U-16', { exact: true })).toHaveCount(0);
 });
 
 test('selects, hides, creates and drags planning links with existing permissions and endpoints', async ({ page }, info) => {
   const writes = await installRackApi(page);
   await openRack(page, 43);
   await readyImages(page, 5);
-  await useMode(page, '链路规划');
+  await expect(page.getByText('链路规划', { exact: true })).toHaveCount(0);
+  await expect(page.getByRole('tab', { name: '链路台账 2' })).toBeVisible();
   await expectEndpoints(page, [[1101, 1401], [1103, 1403]]);
   const toggle = page.locator('.link-mode-select .el-select__wrapper');
   await toggle.click();
@@ -441,5 +442,66 @@ test('keeps rack inspection read-only for a viewer, including at narrow viewport
   await canvas(page).evaluate((element) => element.scrollTo(470, 200));
   await expect.poll(() => canvas(page).evaluate((element) => element.scrollLeft)).toBeGreaterThan(0);
   await expectEndpoints(page, [[1101, 1401], [1103, 1403]]);
+  expect(writes).toEqual([]);
+});
+
+test('fits both rack faces and preserves the wheel anchor, panning and read-only rear', async ({ page }, info) => {
+  const writes = await installRackApi(page);
+  await openRack(page, 43);
+  await expect(page.locator('.rack-rear-stage')).toHaveCount(0);
+  await useMode(page, '显示机柜');
+  await expectFullRackInViewport(page, 42);
+  const rear = page.locator('.rack-rear-stage');
+  await expect(rear).toBeInViewport({ ratio: 1 });
+  await expect(rear.getByAltText('SW-1U-11 背面')).toHaveAttribute('src', '/device-panels/s-default-rear.png');
+  await expect(rear.getByAltText('PP-1U-14 背面')).toHaveAttribute('src', '/device-panels/panel-rear.png');
+  await expect(rear.getByAltText('CM-1U-15 背面')).toHaveAttribute('src', '/device-panels/panel-rear.png');
+  await expect(rear.locator('button, [role="button"], [data-rack-port-id], .link-path')).toHaveCount(0);
+  await expect.poll(() => rear.locator('img').evaluateAll((images: HTMLImageElement[]) =>
+    images.every((image) => image.complete && image.naturalWidth > 0))).toBe(true);
+  const frontBox = (await stage(page).boundingBox())!;
+  const rearBox = (await rear.boundingBox())!;
+  expect(rearBox.x).toBeGreaterThan(frontBox.x + frontBox.width);
+  expect(rearBox.y).toBeCloseTo(frontBox.y, 1);
+  expect(rearBox.height).toBeCloseTo(frontBox.height, 1);
+  const frontDevice = (await stage(page).getByAltText('SW-1U-11', { exact: true }).locator('../..').boundingBox())!;
+  const rearDevice = rear.getByAltText('SW-1U-11 背面').locator('..');
+  expect((await rearDevice.boundingBox())!.y).toBeCloseTo(frontDevice.y, 1);
+  expect((await rearDevice.boundingBox())!.height).toBeCloseTo(frontDevice.height, 1);
+  await port(page, 1402).click();
+  await expect(page).toHaveURL(/portId=1402/);
+  const selectedUrl = page.url();
+  await rearDevice.dblclick();
+  await expect(page).toHaveURL(selectedUrl);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  if (info.project.name === '1440x900') await capture(page, info, 'rack-front-and-rear');
+
+  const viewport = (await canvas(page).boundingBox())!;
+  const beforeZoom = (await rear.boundingBox())!;
+  const x = beforeZoom.x + beforeZoom.width * 0.6;
+  const y = beforeZoom.y + beforeZoom.height * 0.6;
+  await page.mouse.move(x, y);
+  await page.mouse.wheel(0, -500);
+  await expect.poll(async () => (await rear.boundingBox())!.height).toBeGreaterThan(beforeZoom.height * 1.5);
+  const anchored = (await rear.boundingBox())!;
+  expect(Math.abs(anchored.x + anchored.width * 0.6 - x)).toBeLessThan(2);
+  expect(Math.abs(anchored.y + anchored.height * 0.6 - y)).toBeLessThan(2);
+  await expectEndpoints(page, [[1101, 1401], [1103, 1403]]);
+
+  await page.mouse.wheel(0, -4000);
+  await expect.poll(async () => (await page.locator('.rack-frame').boundingBox())!.height).toBe(42 * 72);
+  await canvas(page).evaluate((element) => element.scrollTo(0, 0));
+  const dragX = viewport.x + viewport.width * 0.4;
+  const dragY = viewport.y + viewport.height * 0.6;
+  await page.mouse.move(dragX, dragY);
+  await page.mouse.down({ button: 'middle' });
+  await page.mouse.move(dragX - 90, dragY - 110, { steps: 6 });
+  await page.mouse.up({ button: 'middle' });
+  await expect.poll(() => canvas(page).evaluate((element) => [element.scrollLeft, element.scrollTop]))
+    .toEqual([90, 110]);
+
+  await page.mouse.wheel(0, 5000);
+  await expectFullRackInViewport(page, 42);
+  await expect(rear).toBeInViewport({ ratio: 1 });
   expect(writes).toEqual([]);
 });

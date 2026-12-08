@@ -4,6 +4,7 @@ import { Delete, MagicStick, Plus, Refresh, Select, UploadFilled } from '@elemen
 import { ElMessage, ElMessageBox } from 'element-plus';
 import http, { listResource } from '../api/http';
 import DevicePortImage from '../components/DevicePortImage.vue';
+import { deviceRearImageUrl } from '../utils/devicePanelImages';
 import { useAuthStore } from '../stores/auth';
 import { readApiErrorMessage } from '../utils/apiError';
 
@@ -16,6 +17,7 @@ interface DeviceModel {
   model_code?: string;
   device_category?: DeviceType | string;
   panel_image_url?: string;
+  panel_rear_image_url?: string | null;
   originalImageUrl?: string;
   rackFrontImageUrl?: string;
   port_count?: number;
@@ -97,6 +99,8 @@ const editingPortName = ref('');
 const portNameInput = ref<any>();
 const portsSaving = ref(false);
 const uploading = ref(false);
+const rearUploading = ref(false);
+const panelSide = ref<'front' | 'rear'>('front');
 const detecting = ref(false);
 const createDialogVisible = ref(false);
 const createSaving = ref(false);
@@ -129,6 +133,7 @@ const canOperate = canConfigurePanel;
 const isCableManager = computed(() => form.device_category === 'CABLE_MANAGER');
 const selectedType = computed(() => deviceTypes.find((type) => type.value === form.device_category));
 const uploadDisabled = computed(() => !canConfigurePanel.value || !form.id || uploading.value);
+const rearImageUrl = computed(() => deviceRearImageUrl(form.device_category, form.panel_rear_image_url));
 const editablePanelImageUrl = computed(() => form.originalImageUrl || form.panel_image_url || '');
 const frontImageWidth = computed(() => Math.max(1, Number(form.standard_width || selectedModel.value?.standard_width || templatePorts.value[0]?.originalWidth || templatePorts.value[0]?.image_width || RACK_FRONT_WIDTH)));
 const frontImageHeight = computed(() => Math.max(1, Number(form.standard_height || selectedModel.value?.standard_height || templatePorts.value[0]?.originalHeight || templatePorts.value[0]?.image_height || RACK_FRONT_HEIGHT * Number(form.u_height || 1))));
@@ -145,6 +150,7 @@ function resetForm(type: DeviceType = 'SWITCH') {
     model_code: '',
     device_category: meta.value,
     panel_image_url: '',
+    panel_rear_image_url: null,
     originalImageUrl: '',
     rackFrontImageUrl: '',
     port_count: meta.portCount,
@@ -169,6 +175,7 @@ function syncForm(model: DeviceModel) {
     model_code: model.model_code || '',
     device_category: model.device_category || 'SWITCH',
     panel_image_url: model.panel_image_url || '',
+    panel_rear_image_url: model.panel_rear_image_url,
     originalImageUrl: model.originalImageUrl || model.panel_image_url || '',
     rackFrontImageUrl: model.rackFrontImageUrl || model.panel_image_url || '',
     port_count: Number(model.port_count ?? 24),
@@ -212,10 +219,10 @@ async function loadDefaultPanelSamples() {
 }
 
 async function loadEditor() {
-  if (!selectedModelId.value) {
-    return;
-  }
-  const { data } = await http.get(`/device-models/${selectedModelId.value}/visual-editor`);
+  const modelId = selectedModelId.value;
+  if (!modelId) return;
+  const { data } = await http.get(`/device-models/${modelId}/visual-editor`);
+  if (modelId !== selectedModelId.value) return;
   selectedModel.value = data.model;
   templatePorts.value = data.ports || [];
   removedPortIds.value = [];
@@ -400,6 +407,29 @@ async function uploadPanelImage(options: any) {
     ElMessage.error(resolveOperationError(error, '设备样张上传失败'));
   } finally {
     uploading.value = false;
+  }
+}
+
+async function uploadRearImage({ file }: { file: File }) {
+  const modelId = form.id;
+  if (!modelId || modelId !== selectedModelId.value || !canConfigurePanel.value || portsSaving.value || rearUploading.value) return;
+  rearUploading.value = true;
+  try {
+    const body = new FormData();
+    body.append('file', file);
+    body.append('expectedVersion', String(form.version || 0));
+    const { data } = await http.put(`/device-model-management/models/${modelId}/rear-image`, body);
+    const model = models.value.find((item) => item.id === modelId);
+    if (model) Object.assign(model, data);
+    if (form.id === modelId && selectedModelId.value === modelId) {
+      form.panel_rear_image_url = data.panel_rear_image_url;
+      form.version = data.version;
+    }
+    ElMessage.success('背面样张已更新');
+  } catch (error) {
+    ElMessage.error(resolveOperationError(error, '背面样张上传失败'));
+  } finally {
+    rearUploading.value = false;
   }
 }
 
@@ -795,7 +825,7 @@ onMounted(async () => {
     <div class="page-toolbar">
       <div>
         <h2>设备型号列表</h2>
-        <p>统一维护品牌归属、设备类型、型号资料、正面样张和型号端口</p>
+        <p>维护设备型号、正背面样张和正面端口</p>
       </div>
       <div class="toolbar-actions">
         <el-button :icon="Refresh" @click="loadModels()">刷新</el-button>
@@ -869,8 +899,8 @@ onMounted(async () => {
                 </el-tag>
               </el-form-item>
             </el-col>
-            <el-col :span="16">
-              <el-form-item label="设备样张" required>
+            <el-col v-show="panelSide === 'front'" :span="16">
+              <el-form-item label="正面样张" required>
                 <div class="template-upload-line">
                   <el-input v-model="form.panel_image_url" placeholder="上传后自动生成路径" readonly />
                   <el-select
@@ -902,6 +932,27 @@ onMounted(async () => {
 
   <section class="page-block">
     <div class="page-toolbar">
+      <el-radio-group v-model="panelSide" aria-label="设备面板">
+        <el-radio-button value="front">正面</el-radio-button>
+        <el-radio-button value="rear">背面</el-radio-button>
+      </el-radio-group>
+      <el-upload
+        v-if="panelSide === 'rear' && canConfigurePanel"
+        :show-file-list="false"
+        :http-request="uploadRearImage"
+        accept=".png,.jpg,.jpeg"
+        :disabled="!form.id || portsSaving || rearUploading"
+      >
+        <el-button :icon="UploadFilled" :loading="rearUploading" :disabled="!form.id || portsSaving || rearUploading">
+          上传背面样张
+        </el-button>
+      </el-upload>
+    </div>
+    <div v-if="panelSide === 'rear'" class="rear-panel-preview">
+      <img v-if="form.id && rearImageUrl" :src="rearImageUrl" alt="设备背面样张" />
+      <el-empty v-else description="请选择设备型号" />
+    </div>
+    <div v-show="panelSide === 'front'" class="page-toolbar">
       <div>
         <h2 v-if="isCableManager">理线架样张</h2>
         <h2 v-else>端口识别</h2>
@@ -911,11 +962,11 @@ onMounted(async () => {
       <div class="toolbar-actions">
         <el-button v-if="canOperate && !isCableManager" :icon="MagicStick" :loading="detecting" :disabled="!form.id || !editablePanelImageUrl" @click="detectCurrentPanelImage">识别端口</el-button>
         <el-button v-if="canOperate && !isCableManager" :icon="Plus" :disabled="!form.id" @click="addTemplatePort">新增端口</el-button>
-        <el-button v-if="canOperate" type="primary" :icon="Select" :loading="portsSaving" :disabled="!form.id || portsSaving" @click="savePorts">保存并完成型号</el-button>
+        <el-button v-if="canOperate" type="primary" :icon="Select" :loading="portsSaving" :disabled="!form.id || portsSaving || rearUploading" @click="savePorts">保存并完成型号</el-button>
       </div>
     </div>
 
-    <div class="template-editor-layout template-editor-layout--stacked">
+    <div v-show="panelSide === 'front'" class="template-editor-layout template-editor-layout--stacked">
       <DevicePortImage
         class="template-panel-editor"
         :image-url="editablePanelImageUrl"
@@ -1042,6 +1093,20 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+.rear-panel-preview {
+  padding: 16px;
+  border-radius: var(--el-border-radius-base);
+  background: var(--spp-canvas);
+}
+
+.rear-panel-preview img {
+  display: block;
+  max-width: 100%;
+  max-height: 280px;
+  margin-inline: auto;
+  object-fit: contain;
+}
+
 .field-tip {
   margin-top: 5px;
   color: var(--el-text-color-secondary);

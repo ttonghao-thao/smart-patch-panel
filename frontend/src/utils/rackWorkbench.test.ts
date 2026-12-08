@@ -170,10 +170,10 @@ describe('rack workbench model', () => {
     expect(rackFrameSource).not.toContain('@click');
   });
 
-  it('selects installed rack devices and allows editing outside planning mode', () => {
+  it('selects installed rack devices and allows administrator editing from the front', () => {
     expect(rackDeviceItemSource).toContain('@click.stop="emit(\'deviceClick\', device)"');
     expect(rackDeviceItemSource).toContain("@dblclick.stop=\"allowEdit && emit('deviceEdit', device)\"");
-    expect(rackCanvasSource).toContain(':allow-edit="canOperate && workspaceMode !== \'planning\'"');
+    expect(rackCanvasSource).toContain(':allow-edit="canOperate"');
     expect(rackCanvasSource).toContain('@device-edit="editDevice"');
     expect(rackWorkbenchSource).toContain('@device-edit="emit(\'deviceEdit\', $event)"');
     expect(rackPageSource).toContain('function onDeviceClick');
@@ -312,15 +312,16 @@ describe('rack workbench model', () => {
     expect(rackLinkPlanningPanelSource).not.toContain('包含静态导入和手动创建的规划');
   });
 
-  it('supports visual planning mode from either free rack endpoint and moves manual endpoints only', () => {
+  it('supports planning from either free front endpoint and moves manual endpoints only', () => {
     expect(rackPageSource).toContain("workspaceMode = ref<RackWorkspaceMode>('layout')");
     expect(rackWorkbenchSource).not.toContain('value="view"');
     expect(rackWorkbenchSource).toContain('value="layout">设备布局');
     expect(rackWorkbenchSource).toContain('value="rack">显示机柜');
     expect(rackWorkbenchSource).not.toContain('只显示有设备 U 位');
     expect(rackWorkbenchSource).not.toContain('空 U 位已折叠，U 位编号保持真实位置');
-    expect(rackPageSource).toContain("workspaceMode.value !== 'planning'");
-    expect(rackPageSource).toContain(':planning-mode="workspaceMode === \'planning\'"');
+    expect(rackWorkbenchSource).not.toContain('value="planning"');
+    expect(rackPageSource).toContain('!canOperate.value || !snapshot.value');
+    expect(rackCanvasSource).toContain(':planning-mode="Boolean(planningFirstPortId)"');
     expect(rackPageSource).toContain('/planned-links/precheck');
     expect(rackPageSource).toContain('planningPanelRef.value?.openForPorts');
     expect(rackPageSource).toContain('/endpoint`');
@@ -415,7 +416,7 @@ describe('rack workbench model', () => {
     expect(occupiedUnitNumbers(devices, 42)).toEqual([41, 39, 38, 7]);
     expect(rackCanvasSource).toContain("props.workspaceMode === 'layout'");
     expect(rackCanvasSource).toContain('当前机柜暂无已上架设备');
-    expect(rackPageSource).toContain("canOperate && workspaceMode !== 'planning'");
+    expect(rackPageSource).toContain('v-if="canOperate" #device-actions');
   });
 
   it('keeps only all and none link visibility modes', () => {
@@ -427,7 +428,7 @@ describe('rack workbench model', () => {
   });
 
   it('keeps rack-ledger filters, actions, and mapping copy fully visible', () => {
-    expect(rackWorkbenchSource).toContain(':inspector-width="workspaceMode === \'planning\' ? 408 : 302"');
+    expect(rackWorkbenchSource).toContain(':inspector-width="302"');
     expect(rackLinkPlanningPanelSource).toContain('@container rack-planning');
     expect(rackLinkPlanningPanelSource).toContain('grid-template-columns: repeat(2, minmax(0, 1fr))');
     expect(rackLinkPlanningPanelSource).toContain('.link-ledger-filters > *');

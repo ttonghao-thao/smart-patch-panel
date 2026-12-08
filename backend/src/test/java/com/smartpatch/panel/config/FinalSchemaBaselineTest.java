@@ -81,7 +81,8 @@ class FinalSchemaBaselineTest {
             assertThat(migrations.filter(path -> path.getFileName().toString().endsWith(".sql")).toList())
                 .extracting(path -> path.getFileName().toString())
                 .containsExactlyInAnyOrder("V1__final_schema.sql", "V2__cad_recognition_engine.sql",
-                    "V3__cad_recognition_review_protection.sql", "V4__panel_rfid_verification.sql");
+                    "V3__cad_recognition_review_protection.sql", "V4__panel_rfid_verification.sql",
+                    "V5__device_model_rear_image.sql");
         }
     }
 

@@ -9,21 +9,63 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.smartpatch.panel.config.StorageProperties;
 import com.smartpatch.panel.rack.DevicePortProvisioningService;
+import com.smartpatch.panel.service.impl.LocalStorageService;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import javax.imageio.ImageIO;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.web.server.ResponseStatusException;
 
 class DeviceModelManagementServiceTest {
 
     @Test
+    void replacesOnlyRearImageAndKeepsConcurrentWritesVersioned(@TempDir Path directory) throws Exception {
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        DevicePortProvisioningService ports = mock(DevicePortProvisioningService.class);
+        StorageProperties storage = new StorageProperties();
+        storage.setLocalPath(directory.toString());
+        DeviceModelManagementService service = new DeviceModelManagementService(
+            jdbc, ports, new LocalStorageService(storage), storage);
+        when(jdbc.queryForList("select * from device_models where id = ? for update", 7L))
+            .thenReturn(List.of(Map.of("version", 2, "configuration_status", "DRAFT")));
+        ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+        ImageIO.write(new BufferedImage(80, 12, BufferedImage.TYPE_INT_RGB), "png", buffer);
+        MockMultipartFile image = new MockMultipartFile("file", "rear.png", "image/png", buffer.toByteArray());
+
+        assertThatThrownBy(() -> service.replaceRearImage(7L, 1, image))
+            .isInstanceOfSatisfying(ResponseStatusException.class,
+                error -> assertThat(error.getStatusCode()).isEqualTo(HttpStatus.CONFLICT));
+        MockMultipartFile unreadable = new MockMultipartFile("file", "rear.png", "image/png", new byte[]{1, 2, 3});
+        assertThatThrownBy(() -> service.replaceRearImage(7L, 2, unreadable))
+            .isInstanceOfSatisfying(ResponseStatusException.class,
+                error -> assertThat(error.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST));
+        assertThat(directory.resolve("device-panel-rears")).doesNotExist();
+
+        Map<String, Object> saved = service.replaceRearImage(7L, 2, image);
+        String url = (String) saved.get("panel_rear_image_url");
+        assertThat(saved).containsEntry("version", 3);
+        assertThat(url).startsWith("/uploads/device-panel-rears/").endsWith(".png");
+        assertThat(Files.readAllBytes(directory.resolve(url.substring("/uploads/".length()))))
+            .isEqualTo(buffer.toByteArray());
+        verify(jdbc).update(contains("set panel_rear_image_url = ?, version = version + 1"), eq(url), eq(7L));
+        verify(ports, never()).provisionPortsForModel(7L);
+    }
+
+    @Test
     void createsDraftModelBeforePortRecognition() {
         JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
         DevicePortProvisioningService provisioningService = mock(DevicePortProvisioningService.class);
-        DeviceModelManagementService service = new DeviceModelManagementService(jdbcTemplate, provisioningService);
+        DeviceModelManagementService service = new DeviceModelManagementService(jdbcTemplate, provisioningService, null, null);
         when(jdbcTemplate.queryForObject("select count(*) from device_brands where id = ?", Long.class, 3L)).thenReturn(1L);
         when(jdbcTemplate.queryForObject(
             "select count(*) from device_models where lower(model_code) = lower(?)", Long.class, "SW-48"))
@@ -50,7 +92,7 @@ class DeviceModelManagementServiceTest {
     void completionUpdatesPresetPortCountFromConfirmedPorts() {
         JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
         DevicePortProvisioningService provisioningService = mock(DevicePortProvisioningService.class);
-        DeviceModelManagementService service = new DeviceModelManagementService(jdbcTemplate, provisioningService);
+        DeviceModelManagementService service = new DeviceModelManagementService(jdbcTemplate, provisioningService, null, null);
         when(jdbcTemplate.queryForList("select * from device_models where id = ? for update", 7L))
             .thenReturn(List.of(Map.of("id", 7L, "version", 2, "device_category", "SWITCH", "u_height", 1)));
         when(jdbcTemplate.queryForObject("select count(*) from device_brands where id = ?", Long.class, 3L)).thenReturn(1L);
@@ -96,7 +138,7 @@ class DeviceModelManagementServiceTest {
     void completionPreservesModelPortIdentityAndProvisionsInstances() {
         JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
         DevicePortProvisioningService provisioningService = mock(DevicePortProvisioningService.class);
-        DeviceModelManagementService service = new DeviceModelManagementService(jdbcTemplate, provisioningService);
+        DeviceModelManagementService service = new DeviceModelManagementService(jdbcTemplate, provisioningService, null, null);
         when(jdbcTemplate.queryForList("select * from device_models where id = ? for update", 7L))
             .thenReturn(List.of(Map.of("id", 7L, "version", 2, "device_category", "SWITCH", "u_height", 1)));
         when(jdbcTemplate.queryForObject("select count(*) from device_brands where id = ?", Long.class, 3L)).thenReturn(1L);
@@ -145,7 +187,7 @@ class DeviceModelManagementServiceTest {
     void deleteRejectsModelUsedByDeviceInstances() {
         JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
         DevicePortProvisioningService provisioningService = mock(DevicePortProvisioningService.class);
-        DeviceModelManagementService service = new DeviceModelManagementService(jdbcTemplate, provisioningService);
+        DeviceModelManagementService service = new DeviceModelManagementService(jdbcTemplate, provisioningService, null, null);
         when(jdbcTemplate.queryForList("select * from device_models where id = ? for update", 7L))
             .thenReturn(List.of(Map.of("id", 7L, "system_default", false)));
         when(jdbcTemplate.queryForObject("select count(*) from devices where model_id = ?", Long.class, 7L)).thenReturn(2L);
@@ -161,7 +203,7 @@ class DeviceModelManagementServiceTest {
     void operatorPanelConfigurationKeepsMasterDataAndDeletesOnlyTheExplicitlyRequestedPort() {
         JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
         DevicePortProvisioningService provisioningService = mock(DevicePortProvisioningService.class);
-        DeviceModelManagementService service = new DeviceModelManagementService(jdbcTemplate, provisioningService);
+        DeviceModelManagementService service = new DeviceModelManagementService(jdbcTemplate, provisioningService, null, null);
         when(jdbcTemplate.queryForList("select * from device_models where id = ? for update", 7L))
             .thenReturn(List.of(Map.of(
                 "id", 7L, "version", 2, "brand_id", 3L, "model_code", "SW-48",

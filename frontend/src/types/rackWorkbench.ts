@@ -14,7 +14,7 @@ export type RackDeviceType = 'switch' | 'patchPanel' | 'dtu' | 'cableManager' | 
 export type PortType = 'RJ45' | 'SFP' | 'SFP+' | 'Console' | 'Mgmt' | 'RS485';
 export type PortStatus = 'idle' | 'pending' | 'normal' | 'error' | 'unknown';
 export type LinkMode = 'none' | 'all';
-export type RackWorkspaceMode = 'layout' | 'rack' | 'planning';
+export type RackWorkspaceMode = 'layout' | 'rack';
 
 export interface RackDevice {
   id: string;
@@ -22,6 +22,7 @@ export interface RackDevice {
   deviceId: string;
   model?: string;
   frontImageUrl?: string;
+  rearImageUrl?: string;
   originalWidth: number;
   originalHeight: number;
   type: RackDeviceType;

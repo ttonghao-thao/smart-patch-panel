@@ -69,7 +69,7 @@ jobs:
           distribution: temurin
           java-version: "17"
           cache: maven
-      - name: Execute the schema and CAD migrations on PostgreSQL
+      - name: Execute the schema migrations on PostgreSQL
         env:
           PGPASSWORD: smart_patch
         run: |
@@ -77,7 +77,8 @@ jobs:
             -f src/main/resources/db/final-schema/V1__final_schema.sql \
             -f src/main/resources/db/final-schema/V2__cad_recognition_engine.sql \
             -f src/main/resources/db/final-schema/V3__cad_recognition_review_protection.sql \
-            -f src/main/resources/db/final-schema/V4__panel_rfid_verification.sql
+            -f src/main/resources/db/final-schema/V4__panel_rfid_verification.sql \
+            -f src/main/resources/db/final-schema/V5__device_model_rear_image.sql
           test "$(psql -h localhost -U smart_patch -d smart_patch_panel -Atc \
             "select count(*) from information_schema.tables where table_schema = 'public' and table_type = 'BASE TABLE'")" -gt 0
       - name: Run backend tests

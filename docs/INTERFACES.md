@@ -27,7 +27,7 @@
 | `/api/racks` | 机柜CRUD、overview、visualization、delete-impact；写入A | [RackController.java](../backend/src/main/java/com/smartpatch/panel/controller/RackController.java) |
 | `/api/racks/{rackId}/planned-links、/mapping-sync` | 规划/核验/期望映射；写入A，预检与命令状态读取 | [RackTopologyController.java](../backend/src/main/java/com/smartpatch/panel/controller/RackTopologyController.java) |
 | `/api/devices` | 资产/上架、available-for-rack、dtu-options-for-rack、management-overview、DTU组级panel-model；写入A | [DeviceController.java](../backend/src/main/java/com/smartpatch/panel/controller/DeviceController.java) |
-| `/api/system/device-brands、/api/device-model-management` | 品牌与型号生命周期；全量configuration为A、受限panel-configuration为O | [DeviceBrandController.java](../backend/src/main/java/com/smartpatch/panel/controller/DeviceBrandController.java)、[DeviceModelManagementController.java](../backend/src/main/java/com/smartpatch/panel/controller/DeviceModelManagementController.java) |
+| `/api/system/device-brands、/api/device-model-management` | 品牌与型号生命周期；全量configuration为A、受限panel-configuration及rear-image为O | [DeviceBrandController.java](../backend/src/main/java/com/smartpatch/panel/controller/DeviceBrandController.java)、[DeviceModelManagementController.java](../backend/src/main/java/com/smartpatch/panel/controller/DeviceModelManagementController.java) |
 | `/api/device-models` | visual-editor、supported-types、templates、panel-image、ports识别/生成/保存、apply-to-device等仍有处理器；不是均已退役的URL | [DeviceTemplateActionController.java](../backend/src/main/java/com/smartpatch/panel/controller/DeviceTemplateActionController.java) |
 | `/api/ports、/api/port-overview` | 配置端口查询、导航/详情、受控LED与命令状态；/api/ports写为denyAll | [PortController.java](../backend/src/main/java/com/smartpatch/panel/controller/PortController.java)、[PortOverviewController.java](../backend/src/main/java/com/smartpatch/panel/controller/PortOverviewController.java)、[PortOverviewRealtimeController.java](../backend/src/main/java/com/smartpatch/panel/controller/PortOverviewRealtimeController.java) |
 | `/api/info-points` | 台账、map-marker(s)、position、operation、room-summary/operation-detail | [InfoPointController.java](../backend/src/main/java/com/smartpatch/panel/controller/InfoPointController.java) |
@@ -72,6 +72,8 @@
 | VCT | POST /api/nms-vct/manual使用query devicePortId优先、兼容switchPortId、impactConfirmed；202返回异步任务，GET /jobs/{jobId}读取，非同步检测值 |
 | 服务中心 | GET /api/service/commands聚合查询，位置来自当前资产；广播无单台位置；不提供生产页运行/取消入口 |
 
+`PUT /api/device-model-management/models/{id}/rear-image` 接收 multipart `file` 与 `expectedVersion`。仅允许 PNG、JPG、JPEG，大小上限取 `APP_UPLOAD_MAX_FILE_SIZE_BYTES`。成功返回 `id`、`panel_rear_image_url` 和更新后的 `version`，与正面配置共用版本校验，冲突返回 409。上传即更新型号背面地址、版本和更新时间。型号目录、型号编辑和机柜可视化的型号对象返回可空字段 `panel_rear_image_url`。上传文件跟随现有持久化目录。
+
 机柜 planned-links 和 visualization 的 plannedLinks 共用读模型。verification_state、verification_reason_code 和 verification_level 表示配线架 RFID 核验。switch_diagnostic_status 为 OBSERVED / UNBOUND / OFFLINE / STALE，最近采集的管理状态、运行状态、时间与最近有效变化独立展示。mapping_version、applied_mapping_version、mapping_applied_jumper_uid、mapping_last_error_code/message 分别展示平台请求、设备确认及交付错误。
 
 表内请求例子为字段结构说明，不是可直接使用的现场参数。服务端详细校验来源：[DeviceModelManagementService.java](../backend/src/main/java/com/smartpatch/panel/service/DeviceModelManagementService.java)、[RackTopologyController.java](../backend/src/main/java/com/smartpatch/panel/controller/RackTopologyController.java)、[ControlInterfaceTestService.java](../backend/src/main/java/com/smartpatch/panel/service/ControlInterfaceTestService.java)、[SystemMqttConfigController.java](../backend/src/main/java/com/smartpatch/panel/controller/SystemMqttConfigController.java)、[MqttBroadcastService.java](../backend/src/main/java/com/smartpatch/panel/mqtt/MqttBroadcastService.java)、[ScanController.java](../backend/src/main/java/com/smartpatch/panel/controller/ScanController.java)、[NmsVctController.java](../backend/src/main/java/com/smartpatch/panel/controller/NmsVctController.java)。
@@ -97,7 +99,7 @@
 
 ## 实时通道与文件
 
-GET /api/port-overview/events为认证text/event-stream；只发变化标识，客户端合并通知后重读REST，不能当原始MQTT数据流。Nginx关闭此路径缓冲并透传Authorization。
+GET /api/port-overview/events为认证text/event-stream；只发变化标识，客户端合并通知后静默重读 REST，保留当前面板与交互状态。事件只用于刷新客户端数据。Nginx关闭此路径缓冲并透传Authorization。
 
 /ws/racks按rackId订阅，/ws/alerts广播告警。浏览器先以Bearer JWT调用POST /api/realtime/tickets，再将返回ticket作为WebSocket query参数；服务端在握手时一次性消费，缺失、过期或复用均返回401，并将登录用户设为WebSocket Principal。默认有效期30秒，票据保存在单Backend进程内。公开/uploads由Backend本地文件服务提供；它与mobile公开详情一起属于明确可见范围，不是统一私有下载服务。证据：[WebSocketConfig.java](../backend/src/main/java/com/smartpatch/panel/config/WebSocketConfig.java)、[WebSocketTicketService.java](../backend/src/main/java/com/smartpatch/panel/security/WebSocketTicketService.java)、[realtime.ts](../frontend/src/utils/realtime.ts)、[nginx.conf](../frontend/nginx.conf)。
 
@@ -258,7 +260,7 @@ I29 内部契约已由用户批准。`jobId` 按正十进制 ASCII 字符串传�
 | 边界 | 当前默认/行为 |
 |---|---|
 | HTTP入口 | Vite 开发服务默认 5173。Compose 宿主 8088 → Nginx 80，Backend 8080 默认映射到 `127.0.0.1`，converter 8090 仅在容器网络可用 |
-| 数据与缓存 | PostgreSQL 16、Redis 7 的宿主端口默认映射到 `127.0.0.1`。Compose 要求 `POSTGRES_PASSWORD`。Flyway 扫描 `final-schema`，V1 空库基线及 V2/V3 CAD、V4 配线架核验增量 |
+| 数据与缓存 | PostgreSQL 16、Redis 7 的宿主端口默认映射到 `127.0.0.1`。Compose 要求 `POSTGRES_PASSWORD`。Flyway 扫描 `final-schema`，V1 空库基线及 V2/V3 CAD、V4 配线架核验及 V5 型号背面样张增量 |
 | MQTT | `APP_MQTT_*` 同步默认配置，Gateway 管理单一活动连接、重试和重载。可选 `mqtt-broker` profile 或外部 Broker。内置 Mosquitto 默认允许匿名接入，宿主绑定由 `MQTT_BIND_ADDRESS` 控制 |
 | 身份与时效 | `JWT_SECRET` 至少 32 字节。新库默认用 `APP_BOOTSTRAP_ADMIN_PASSWORD` 创建 `admin` 并要求首次改密。用户缓存默认 15s，WebSocket 一次性票据默认 30s，均在当前进程。按实际来源设置 `APP_CORS_ALLOWED_ORIGINS` |
 | 观测 | SNMP周期默认关闭、120s间隔；RFID 核验与独立 SNMP 诊断新鲜度分别默认 5m，后台每 10 秒检查失效或待重算的台账；DTU心跳超时180s、指标历史7天 |

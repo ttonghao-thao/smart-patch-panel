@@ -1,6 +1,10 @@
 package com.smartpatch.panel.service;
 
+import com.smartpatch.panel.config.StorageProperties;
 import com.smartpatch.panel.rack.DevicePortProvisioningService;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -10,20 +14,27 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import javax.imageio.ImageIO;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.util.StringUtils;
+import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.server.ResponseStatusException;
 
 @Service
+@Slf4j
 @RequiredArgsConstructor
 public class DeviceModelManagementService {
 
     private static final Set<String> SUPPORTED_DEVICE_TYPES = Set.of("SWITCH", "ELECTRONIC_PATCH_PANEL", "DTU", "CABLE_MANAGER");
+    private static final String REAR_IMAGE_FOLDER = "device-panel-rears";
     private static final int MAX_PORT_COUNT = 256;
     private static final int RACK_FRONT_WIDTH = 1000;
     private static final int RACK_UNIT_PIXEL_HEIGHT = 120;
@@ -31,6 +42,8 @@ public class DeviceModelManagementService {
 
     private final JdbcTemplate jdbcTemplate;
     private final DevicePortProvisioningService devicePortProvisioningService;
+    private final StorageService storageService;
+    private final StorageProperties storageProperties;
 
     public Map<String, Object> catalog() {
         List<Map<String, Object>> records = jdbcTemplate.queryForList("""
@@ -79,10 +92,7 @@ public class DeviceModelManagementService {
     private Map<String, Object> saveConfiguration(Long id, Map<String, Object> payload, boolean allowMasterChanges) {
         Map<String, Object> existing = lockModel(id);
         int expectedVersion = requiredInt(payload.get("expectedVersion"), "缺少型号版本，请刷新后重试");
-        int currentVersion = integer(existing.get("version"), 0);
-        if (expectedVersion != currentVersion) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "设备型号已被其他操作更新，请刷新后重试");
-        }
+        assertVersion(existing, expectedVersion);
 
         Map<String, Object> effectivePayload = new LinkedHashMap<>(payload);
         if (!allowMasterChanges) {
@@ -129,6 +139,78 @@ public class DeviceModelManagementService {
             devicePortProvisioningService.provisionPortsForModel(id);
         }
         return requireModel(id);
+    }
+
+    @Transactional(rollbackFor = IOException.class)
+    public Map<String, Object> replaceRearImage(Long id, int expectedVersion, MultipartFile file) throws IOException {
+        assertVersion(lockModel(id), expectedVersion);
+        validateRearImage(file);
+        String url = storageService.store(file, REAR_IMAGE_FOLDER).url();
+        removeRearImageAfterRollback(url);
+        jdbcTemplate.update("""
+            update device_models
+            set panel_rear_image_url = ?, version = version + 1, updated_at = now()
+            where id = ?
+            """, url, id);
+        return Map.of("id", id, "panel_rear_image_url", url, "version", expectedVersion + 1);
+    }
+
+    private void assertVersion(Map<String, Object> model, int expectedVersion) {
+        if (expectedVersion != integer(model.get("version"), 0)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "设备型号已被其他操作更新，请刷新后重试");
+        }
+    }
+
+    private void validateRearImage(MultipartFile file) {
+        if (file.getSize() > storageProperties.getMaxFileSizeBytes()) {
+            throw badRequest("背面样张超过文件大小限制");
+        }
+        String filename = text(file.getOriginalFilename()).toLowerCase(Locale.ROOT);
+        String mimeType = text(file.getContentType()).toLowerCase(Locale.ROOT);
+        boolean png = filename.endsWith(".png") && "image/png".equals(mimeType);
+        boolean jpeg = (filename.endsWith(".jpg") || filename.endsWith(".jpeg"))
+            && Set.of("image/jpeg", "image/jpg").contains(mimeType);
+        if ((!png && !jpeg) || file.isEmpty()) {
+            throw badRequest("背面样张仅支持 PNG、JPG 或 JPEG 图片");
+        }
+        try (var stream = file.getInputStream(); var input = ImageIO.createImageInputStream(stream)) {
+            var readers = ImageIO.getImageReaders(input);
+            if (!readers.hasNext()) {
+                throw badRequest("背面样张无法读取");
+            }
+            var reader = readers.next();
+            try {
+                if (!(png ? "png" : "jpeg").equalsIgnoreCase(reader.getFormatName())) {
+                    throw badRequest("背面样张内容与文件格式不一致");
+                }
+                reader.setInput(input);
+                reader.read(0);
+            } finally {
+                reader.dispose();
+            }
+        } catch (IOException error) {
+            throw badRequest("背面样张无法读取");
+        }
+    }
+
+    private void removeRearImageAfterRollback(String url) {
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            return;
+        }
+        String filename = url.substring(url.lastIndexOf('/') + 1);
+        Path target = Path.of(storageProperties.getLocalPath(), REAR_IMAGE_FOLDER, filename);
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCompletion(int status) {
+                if (status == STATUS_ROLLED_BACK) {
+                    try {
+                        Files.deleteIfExists(target);
+                    } catch (IOException error) {
+                        log.warn("无法清理已回滚的背面样张 {}", filename, error);
+                    }
+                }
+            }
+        });
     }
 
     @Transactional

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Connection, Delete, Download, Edit, Plus, Refresh, Upload } from '@element-plus/icons-vue';
+import { Delete, Download, Edit, Plus, Refresh, Upload } from '@element-plus/icons-vue';
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
@@ -24,6 +24,7 @@ interface PlanningPanelExpose {
 const planningPanelRef = ref<PlanningPanelExpose>();
 const workspaceMode = ref<RackWorkspaceMode>('layout');
 const quickFirstPortId = ref<number>();
+const checkingQuickLink = ref(false);
 const selectedLinkId = ref<number>();
 const racks = ref<RackRecord[]>([]);
 const buildings = ref<BuildingOption[]>([]);
@@ -473,6 +474,7 @@ async function deleteRack() {
 }
 
 watch(selectedRackId, async (rackId, previous) => {
+  quickFirstPortId.value = undefined;
   if (rackId && rackId !== previous) {
     rackStore.selectPort();
     rackStore.selectDevice();
@@ -503,7 +505,7 @@ watch(() => route.query.roomId, async (roomId, previous) => {
 });
 
 function onRackKeydown(event: KeyboardEvent) {
-  if (event.key !== 'Escape' || workspaceMode.value !== 'planning') return;
+  if (event.key !== 'Escape' || !quickFirstPortId.value) return;
   quickFirstPortId.value = undefined;
   rackStore.selectPort();
 }
@@ -518,7 +520,7 @@ onUnmounted(() => {
 });
 
 function onRackClick() {
-  if (workspaceMode.value === 'planning') return;
+  quickFirstPortId.value = undefined;
   rackStore.selectPort();
   rackStore.selectDevice();
 }
@@ -529,22 +531,23 @@ async function onPortClick(port: RackPort | WorkbenchPort) {
     return;
   }
   rackStore.selectPort(portId);
-  if (workspaceMode.value !== 'planning' || !snapshot.value || !selectedRackId.value) return;
+  const rackId = selectedRackId.value;
+  if (!canOperate.value || !snapshot.value || !rackId || checkingQuickLink.value) return;
   const context = portContext(portId);
   if (!context || !['SWITCH', 'PANEL'].includes(context.kind)) {
-    ElMessage.warning('链路规划只支持交换机端口和配线架端口');
+    if (quickFirstPortId.value) ElMessage.warning('链路规划只支持交换机端口和配线架端口');
     return;
   }
   const occupied = snapshot.value.plannedLinks.some((link) =>
     Number(link.port_a_id) === portId || Number(link.port_b_id) === portId
   );
-  if (occupied) {
-    ElMessage.warning('该端口已被活动规划链路占用');
+  const inactive = ['DISABLED', 'INACTIVE'].includes(String(context.port.status || '').toUpperCase());
+  if (occupied || inactive) {
+    if (quickFirstPortId.value) ElMessage.warning(occupied ? '该端口已被活动规划链路占用' : '该端口已停用');
     return;
   }
   if (!quickFirstPortId.value) {
     quickFirstPortId.value = portId;
-    ElMessage.info(`已选择${context.kind === 'SWITCH' ? '交换机' : '配线架'}端口，请选择另一类端口`);
     return;
   }
   if (quickFirstPortId.value === portId) {
@@ -553,22 +556,27 @@ async function onPortClick(port: RackPort | WorkbenchPort) {
     ElMessage.info('已取消第一个端口');
     return;
   }
-  const first = portContext(quickFirstPortId.value);
+  const firstPortId = quickFirstPortId.value;
+  const first = portContext(firstPortId);
   if (!first || first.kind === context.kind) {
     ElMessage.warning('链路两端必须分别为交换机端口和配线架端口');
     return;
   }
   const switchPortId = first.kind === 'SWITCH' ? first.port.id : context.port.id;
   const panelPortId = first.kind === 'PANEL' ? first.port.id : context.port.id;
+  checkingQuickLink.value = true;
   try {
-    await http.post(`/racks/${selectedRackId.value}/planned-links/precheck`, {
+    await http.post(`/racks/${rackId}/planned-links/precheck`, {
       portAId: switchPortId,
       portBId: panelPortId
     });
+    if (rackId !== selectedRackId.value || firstPortId !== quickFirstPortId.value) return;
     quickFirstPortId.value = undefined;
     await planningPanelRef.value?.openForPorts(switchPortId, panelPortId);
   } catch (error) {
     ElMessage.error(readApiErrorMessage(error, '所选端口不能创建规划'));
+  } finally {
+    checkingQuickLink.value = false;
   }
 }
 
@@ -589,9 +597,6 @@ function changeWorkspaceMode(mode: RackWorkspaceMode) {
   quickFirstPortId.value = undefined;
   rackStore.selectPort();
   selectedLinkId.value = undefined;
-  if (mode === 'planning') {
-    ElMessage.info('已进入链路规划模式，请在机柜图选择交换机或配线架空闲端口');
-  }
 }
 
 function selectLink(link: PortLink) {
@@ -627,12 +632,14 @@ async function movePlannedEndpoint(payload: { link: PortLink; movingEnd: 'SWITCH
 }
 
 function onDeviceClick(device: SnapshotRackDevice | WorkbenchDevice) {
+  quickFirstPortId.value = undefined;
   const deviceId = Number('sourceId' in device && device.sourceId ? device.sourceId : device.id);
   rackStore.selectPort();
   rackStore.selectDevice(deviceId);
 }
 
 function onDeviceEdit(device: SnapshotRackDevice | WorkbenchDevice) {
+  quickFirstPortId.value = undefined;
   const deviceId = Number('sourceId' in device && device.sourceId ? device.sourceId : device.id);
   rackStore.selectPort();
   rackStore.selectDevice(deviceId);
@@ -1098,10 +1105,6 @@ function readError(error: unknown) {
           <span><i class="port-dot unknown"></i>未知 {{ statusCounts.UNKNOWN }}</span>
           <span><i class="port-dot pending"></i>核验中 {{ statusCounts.PENDING }}</span>
           <span title="未选线路弱化，颜色表示配线架 RFID 核验状态">规划链路 {{ snapshot.plannedLinks.length }}</span>
-          <span v-if="workspaceMode === 'planning'" class="quick-planning-hint">
-            <el-icon><Connection /></el-icon>
-            {{ quickFirstPortId ? '步骤 2/2：请选择另一类高亮空闲端口' : '步骤 1/2：请选择交换机或配线架空闲端口' }}
-          </span>
         </div>
       </template>
       <template #empty>
@@ -1111,11 +1114,15 @@ function readError(error: unknown) {
           </el-empty>
         </div>
       </template>
-      <template v-if="canOperate && workspaceMode !== 'planning'" #device-actions>
+      <template v-if="canOperate" #device-actions>
         <div v-if="rackStore.selectedDevice" class="section-actions">
           <el-button size="small" :icon="Edit" @click="openEditDeviceDialog()">编辑</el-button>
           <el-button size="small" type="danger" plain :icon="Delete" :loading="savingSwitch" @click="deleteSelectedDevice">从机柜移除</el-button>
         </div>
+      </template>
+
+      <template v-if="quickFirstPortId" #link-actions>
+        <p role="status">请选择另一类空闲端口创建链路，Esc 取消</p>
       </template>
 
       <template #planned-links>
@@ -1127,7 +1134,6 @@ function readError(error: unknown) {
           :floors="floors"
           :rooms="rooms"
           :can-operate="canOperate"
-          :planning-mode="workspaceMode === 'planning'"
           :selected-link-id="selectedLinkId"
           @link-select="selectLink"
           @refresh="loadVisualization"

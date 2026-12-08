@@ -44,7 +44,6 @@ const props = defineProps<{
   floors: FloorOption[];
   rooms: RoomOption[];
   canOperate: boolean;
-  planningMode?: boolean;
   selectedLinkId?: number;
 }>();
 
@@ -548,7 +547,7 @@ async function removeLink(link: PortLink) {
 
 <template>
   <div class="rack-link-planning-panel">
-    <section v-if="planningMode" class="planning-section endpoint-planning-section">
+    <section v-if="canOperate" class="planning-section endpoint-planning-section">
       <div class="planning-heading">
         <h4>新建链路</h4>
         <el-tag :type="selectedSwitchPort && selectedPanelPort ? 'success' : 'info'">

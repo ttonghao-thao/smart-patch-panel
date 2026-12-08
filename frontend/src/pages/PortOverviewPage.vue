@@ -70,6 +70,12 @@ const commandStatus = ref<DataRow>();
 const polling = ref(false);
 const pollTimedOut = ref(false);
 const realtimeState = ref<RealtimeState>('connecting');
+let navigationRequestVersion = 0;
+let navigationForegroundVersion = 0;
+let deviceRequestVersion = 0;
+let deviceForegroundVersion = 0;
+let detailForegroundVersion = 0;
+let appliedFilters: ReturnType<typeof requestParams>;
 let detailSelectionVersion = 0;
 let detailRequestVersion = 0;
 let portViewportObserver: ResizeObserver | undefined;
@@ -81,7 +87,8 @@ let refreshTimer: ReturnType<typeof setTimeout> | undefined;
 let reconnectAttempt = 0;
 let connectedBefore = false;
 let pageActive = true;
-let pendingAffectsSelection = false;
+let realtimeRefreshing = false;
+const pendingDeviceIds = new Set<number>();
 let pendingFullRefresh = false;
 const pendingPortIds = new Set<number>();
 const POLL_INTERVAL = 2000;
@@ -162,45 +169,59 @@ async function loadOptions() {
 }
 
 async function loadNavigation({ ensureSelection = true, silent = false } = {}) {
-  navigationLoading.value = true;
+  const version = ++navigationRequestVersion;
+  if (!silent) {
+    navigationForegroundVersion = version;
+    navigationLoading.value = true;
+    appliedFilters = requestParams();
+  }
   try {
-    const { data } = await http.get('/port-overview/devices', { params: requestParams() });
+    const { data } = await http.get('/port-overview/devices', { params: appliedFilters || requestParams() });
+    if (!pageActive || version !== navigationRequestVersion) return;
+    const previousId = selectedDeviceId.value;
     devices.value = data.devices || [];
     summary.value = data.summary || {};
     refreshedAt.value = data.refreshedAt || '';
-    if (ensureSelection) {
+    if (ensureSelection || (previousId && !devices.value.some((item) => Number(item.deviceDbId) === previousId))) {
       const routeDeviceId = Number(route.query.deviceId);
-      const preferred = selectedDeviceId.value || (Number.isFinite(routeDeviceId) ? routeDeviceId : undefined);
+      const preferred = previousId || (Number.isFinite(routeDeviceId) ? routeDeviceId : undefined);
       const next = devices.value.find((item) => Number(item.deviceDbId) === preferred)?.deviceDbId
         ?? devices.value[0]?.deviceDbId;
       selectedDeviceId.value = next == null ? undefined : Number(next);
-      if (!selectedDeviceId.value) selectedDevice.value = undefined;
-    } else if (selectedDeviceId.value && !devices.value.some((item) => Number(item.deviceDbId) === selectedDeviceId.value)) {
-      selectedDeviceId.value = devices.value[0]?.deviceDbId == null ? undefined : Number(devices.value[0].deviceDbId);
-      selectedDevice.value = undefined;
+      if (previousId !== selectedDeviceId.value) selectedDevice.value = undefined;
     }
-    expandSelectedNavigation();
+    if (!silent || previousId !== selectedDeviceId.value) expandSelectedNavigation();
   } catch (error) {
-    if (!silent) ElMessage.error(readApiErrorMessage(error, '设备导航加载失败'));
+    if (pageActive && !silent && version === navigationRequestVersion) {
+      ElMessage.error(readApiErrorMessage(error, '设备导航加载失败'));
+    }
   } finally {
-    navigationLoading.value = false;
+    if (!silent && version === navigationForegroundVersion) navigationLoading.value = false;
   }
 }
 
 async function loadSelectedDevice({ silent = false } = {}) {
-  if (!selectedDeviceId.value) {
+  const deviceId = selectedDeviceId.value;
+  if (!deviceId) {
     selectedDevice.value = undefined;
     return;
   }
-  deviceLoading.value = true;
+  const version = ++deviceRequestVersion;
+  if (!silent) {
+    deviceForegroundVersion = version;
+    deviceLoading.value = true;
+  }
   try {
-    const { data } = await http.get(`/port-overview/devices/${selectedDeviceId.value}`);
+    const { data } = await http.get(`/port-overview/devices/${deviceId}`);
+    if (!pageActive || version !== deviceRequestVersion || deviceId !== selectedDeviceId.value) return;
     selectedDevice.value = data.device;
     refreshedAt.value = data.refreshedAt || refreshedAt.value;
   } catch (error) {
-    if (!silent) ElMessage.error(readApiErrorMessage(error, '设备端口状态加载失败'));
+    if (pageActive && !silent && version === deviceRequestVersion && deviceId === selectedDeviceId.value) {
+      ElMessage.error(readApiErrorMessage(error, '设备端口状态加载失败'));
+    }
   } finally {
-    deviceLoading.value = false;
+    if (!silent && version === deviceForegroundVersion) deviceLoading.value = false;
   }
 }
 
@@ -210,9 +231,9 @@ async function queryOverview() {
   await syncDeviceQuery();
 }
 
-async function refreshAll({ silent = false } = {}) {
-  await loadNavigation({ silent });
-  await loadSelectedDevice({ silent });
+async function refreshAll() {
+  await loadNavigation();
+  await loadSelectedDevice();
 }
 
 async function initialize() {
@@ -303,14 +324,17 @@ function closePort() {
 async function loadDetail(portId = Number(selectedPort.value?.id), { silent = false } = {}) {
   if (!portId || !pageActive || Number(selectedPort.value?.id) !== portId) return;
   const version = ++detailRequestVersion;
-  detailLoading.value = true;
+  if (!silent) {
+    detailForegroundVersion = version;
+    detailLoading.value = true;
+  }
   try {
     const { data } = await http.get(`/port-overview/ports/${portId}`);
     if (version === detailRequestVersion) selectedPort.value = data;
   } catch (error) {
     if (!silent && version === detailRequestVersion) ElMessage.error(readApiErrorMessage(error, '端口详情加载失败'));
   } finally {
-    if (version === detailRequestVersion) detailLoading.value = false;
+    if (!silent && version === detailForegroundVersion) detailLoading.value = false;
   }
 }
 
@@ -459,7 +483,7 @@ async function connectRealtime() {
     connectedBefore = true;
     reconnectAttempt = 0;
     realtimeState.value = 'connected';
-    if (shouldResync) void refreshAll({ silent: true });
+    if (shouldResync) queueRealtimeRefresh();
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
     let buffer = '';
@@ -492,30 +516,51 @@ function handleSseFrame(eventName: string, data: string) {
   }
 }
 
-function queueRealtimeRefresh(event: PortOverviewRealtimeEvent) {
-  const portIds = Array.isArray(event.portIds) ? event.portIds.map(Number).filter(Number.isFinite) : [];
-  const deviceIds = Array.isArray(event.deviceIds) ? event.deviceIds.map(Number).filter(Number.isFinite) : [];
+function queueRealtimeRefresh(event?: PortOverviewRealtimeEvent) {
+  const portIds = Array.isArray(event?.portIds) ? event.portIds.map(Number).filter(Number.isFinite) : [];
+  const deviceIds = Array.isArray(event?.deviceIds) ? event.deviceIds.map(Number).filter(Number.isFinite) : [];
   pendingFullRefresh ||= deviceIds.length === 0;
-  pendingAffectsSelection ||= pendingFullRefresh || Boolean(selectedDeviceId.value && deviceIds.includes(selectedDeviceId.value));
+  deviceIds.forEach((id) => pendingDeviceIds.add(id));
   portIds.forEach((id) => pendingPortIds.add(id));
-  if (refreshTimer) clearTimeout(refreshTimer);
+  scheduleRealtimeRefresh();
+}
+
+function scheduleRealtimeRefresh() {
+  if (refreshTimer || realtimeRefreshing || !pageActive) return;
   refreshTimer = setTimeout(() => void flushRealtimeRefresh(), 350);
 }
 
 async function flushRealtimeRefresh() {
-  const affectsSelection = pendingAffectsSelection;
+  refreshTimer = undefined;
+  if (loading.value || navigationLoading.value || deviceLoading.value || detailLoading.value) {
+    scheduleRealtimeRefresh();
+    return;
+  }
+  realtimeRefreshing = true;
   const fullRefresh = pendingFullRefresh;
+  const deviceIds = new Set(pendingDeviceIds);
   const portIds = new Set(pendingPortIds);
-  pendingAffectsSelection = false;
   pendingFullRefresh = false;
+  pendingDeviceIds.clear();
   pendingPortIds.clear();
-  await loadNavigation({ ensureSelection: false, silent: true });
-  if (affectsSelection || fullRefresh) {
-    await loadSelectedDevice({ silent: true });
-    if (selectedPort.value) {
-      const selectedBusinessPortId = Number(selectedPort.value.businessPortId);
-      if (!portIds.size || portIds.has(selectedBusinessPortId)) await loadDetail(Number(selectedPort.value.id), { silent: true });
+  const previousId = selectedDeviceId.value;
+  try {
+    await loadNavigation({ ensureSelection: false, silent: true });
+    if (!pageActive) return;
+    const selectedId = selectedDeviceId.value;
+    if (selectedId !== previousId) await syncDeviceQuery();
+    if (fullRefresh || selectedId !== previousId || (selectedId && deviceIds.has(selectedId))) {
+      await loadSelectedDevice({ silent: true });
+      if (selectedPort.value && selectedId === selectedDeviceId.value) {
+        const selectedBusinessPortId = Number(selectedPort.value.businessPortId);
+        if (fullRefresh || !portIds.size || portIds.has(selectedBusinessPortId)) {
+          await loadDetail(Number(selectedPort.value.id), { silent: true });
+        }
+      }
     }
+  } finally {
+    realtimeRefreshing = false;
+    if (pendingFullRefresh || pendingDeviceIds.size) scheduleRealtimeRefresh();
   }
 }
 
@@ -529,7 +574,7 @@ function scheduleReconnect() {
 
 function onVisibilityChange() {
   if (document.visibilityState !== 'visible') return;
-  void refreshAll({ silent: true });
+  queueRealtimeRefresh();
   if (realtimeState.value === 'disconnected') void connectRealtime();
 }
 

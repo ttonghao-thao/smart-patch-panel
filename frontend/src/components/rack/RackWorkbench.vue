@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, nextTick, ref, watch } from 'vue';
 import type { DevicePort, LinkMode, RackDevice, RackWorkspaceMode } from '../../types/rackWorkbench';
 import type { RackVisualizationSnapshot } from '../../types/rackVisualization';
 import { fittedRackUnitHeight, UNIT_HEIGHT_PRESETS, type UnitHeightPreset } from '../../utils/rackGeometry';
@@ -33,32 +33,122 @@ const emit = defineEmits<{
 }>();
 
 const linkMode = ref<LinkMode>('all');
-const unitHeightPreset = ref<UnitHeightPreset | 'fit'>(props.workspaceMode === 'rack' ? 'fit' : 'normal');
+const FACE_GAP = 12;
+const FACE_LABEL_HEIGHT = 26;
+const CANVAS_PADDING = 8;
+const layoutPreset = ref<UnitHeightPreset>('normal');
+const rackZoom = ref<{ unitHeight: number; wheel?: boolean }>();
+const panning = ref(false);
+let panStart: { pointerId: number; x: number; y: number; left: number; top: number } | undefined;
+let suppressPanClick = false;
 const inspectorTab = ref<'object' | 'links'>('object');
 const canvas = ref<HTMLElement>();
 const canvasSize = ref({ width: 0, height: 0 });
 const rack = computed(() => props.snapshot ? toRackWorkbenchModel(props.snapshot, props.roomName) : undefined);
 const selectedDevice = computed(() => rack.value?.devices.find((device) => device.id === props.selectedDeviceId));
 const selectedPort = computed(() => selectedDevice.value?.ports.find((port) => port.id === props.selectedPortId));
-const actualUnitHeight = computed(() => {
-  if (unitHeightPreset.value !== 'fit') return UNIT_HEIGHT_PRESETS[unitHeightPreset.value];
+const fitUnitHeight = computed(() => {
   const { width, height } = canvasSize.value;
-  return rack.value && width > 0 && height > 16
-    ? fittedRackUnitHeight(rack.value.capacityU, width, height - 16)
+  return rack.value && width > 0 && height > 0
+    ? fittedRackUnitHeight(
+      rack.value.capacityU,
+      (width - FACE_GAP - 2 * CANVAS_PADDING) / 2,
+      height - FACE_LABEL_HEIGHT - 2 * CANVAS_PADDING
+    )
     : UNIT_HEIGHT_PRESETS.normal;
+});
+const actualUnitHeight = computed(() => props.workspaceMode === 'layout'
+  ? UNIT_HEIGHT_PRESETS[layoutPreset.value]
+  : Math.max(fitUnitHeight.value, rackZoom.value?.unitHeight ?? fitUnitHeight.value));
+const unitHeightPreset = computed(() => {
+  if (props.workspaceMode === 'layout') return layoutPreset.value;
+  if (actualUnitHeight.value === fitUnitHeight.value) return 'fit';
+  if (actualUnitHeight.value === UNIT_HEIGHT_PRESETS.normal) return 'normal';
+  if (actualUnitHeight.value === UNIT_HEIGHT_PRESETS.large) return 'large';
+  return undefined;
 });
 const linkCount = computed(() => props.snapshot?.plannedLinks.length ?? 0);
 const hasLinks = computed(() => linkCount.value > 0);
 
-watch(() => props.workspaceMode, (mode) => {
-  if (mode === 'rack') unitHeightPreset.value = 'fit';
-  else if (unitHeightPreset.value === 'fit') unitHeightPreset.value = 'normal';
-  if (mode === 'planning') {
-    inspectorTab.value = 'links';
-  } else {
-    inspectorTab.value = 'object';
-  }
+watch(() => props.workspaceMode, () => {
+  rackZoom.value = undefined;
+  inspectorTab.value = 'object';
+  if (canvas.value) canvas.value.scrollTo(0, 0);
 });
+
+function changeUnitHeightPreset(preset: string | number | boolean | undefined) {
+  if (preset === 'fit') {
+    rackZoom.value = undefined;
+    canvas.value?.scrollTo(0, 0);
+  } else if (preset === 'normal' || preset === 'large') {
+    if (props.workspaceMode === 'layout') layoutPreset.value = preset;
+    else rackZoom.value = { unitHeight: UNIT_HEIGHT_PRESETS[preset] };
+  }
+}
+
+async function zoomRack(event: WheelEvent) {
+  const viewport = canvas.value;
+  if (!viewport || props.workspaceMode !== 'rack' || !event.deltaY) return;
+  const front = viewport.querySelector<HTMLElement>('.rack-stage');
+  const rear = viewport.querySelector<HTMLElement>('.rack-rear-stage');
+  if (!front || !rear) return;
+  event.preventDefault();
+  const frontRect = front.getBoundingClientRect();
+  const rearRect = rear.getBoundingClientRect();
+  const isRear = event.clientX >= (frontRect.right + rearRect.left) / 2;
+  const stage = isRear ? rear : front;
+  const rect = isRear ? rearRect : frontRect;
+  const x = (event.clientX - rect.left) / rect.width;
+  const y = (event.clientY - rect.top) / rect.height;
+  const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? viewport.clientHeight : 1);
+  const nextHeight = Math.min(UNIT_HEIGHT_PRESETS.large, Math.max(
+    fitUnitHeight.value, actualUnitHeight.value * Math.exp(-delta * 0.002)
+  ));
+  if (nextHeight === actualUnitHeight.value) return;
+  rackZoom.value = nextHeight === fitUnitHeight.value ? undefined : { unitHeight: nextHeight, wheel: true };
+  await nextTick();
+  const nextRect = stage.getBoundingClientRect();
+  viewport.scrollBy(nextRect.left + x * nextRect.width - event.clientX, nextRect.top + y * nextRect.height - event.clientY);
+}
+
+function startPan(event: PointerEvent) {
+  suppressPanClick = false;
+  const viewport = canvas.value;
+  if (!viewport || props.workspaceMode !== 'rack' || (event.button !== 0 && event.button !== 1)) return;
+  if (viewport.scrollWidth <= viewport.clientWidth && viewport.scrollHeight <= viewport.clientHeight) return;
+  const target = event.target as Element;
+  const control = target.closest('button, [role="button"], .link-path, .link-halo, .drag-handle');
+  if (event.button === 0 && control && !control.classList.contains('rack-unit-hit')) return;
+  if (event.button === 1) event.preventDefault();
+  panStart = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, left: viewport.scrollLeft, top: viewport.scrollTop };
+}
+
+function movePan(event: PointerEvent) {
+  const viewport = canvas.value;
+  if (!viewport || panStart?.pointerId !== event.pointerId) return;
+  const dx = event.clientX - panStart.x;
+  const dy = event.clientY - panStart.y;
+  if (!panning.value && Math.hypot(dx, dy) < 4) return;
+  if (!panning.value) {
+    viewport.setPointerCapture(event.pointerId);
+    panning.value = true;
+    suppressPanClick = true;
+  }
+  viewport.scrollTo(panStart.left - dx, panStart.top - dy);
+}
+
+function endPan(event: PointerEvent) {
+  if (panStart?.pointerId !== event.pointerId) return;
+  panStart = undefined;
+  panning.value = false;
+}
+
+function preventPanClick(event: MouseEvent) {
+  if (!suppressPanClick || !event.detail) return;
+  suppressPanClick = false;
+  event.stopPropagation();
+  event.preventDefault();
+}
 
 watch(canvas, (element, _, onCleanup) => {
   if (!element) return;
@@ -70,13 +160,11 @@ watch(canvas, (element, _, onCleanup) => {
 });
 
 function changeWorkspaceMode(mode: string | number | boolean | undefined) {
-  if (['layout', 'rack', 'planning'].includes(String(mode))) {
-    emit('workspaceModeChange', String(mode) as RackWorkspaceMode);
-  }
+  if (mode === 'layout' || mode === 'rack') emit('workspaceModeChange', mode);
 }
 
 function selectPort(port: DevicePort) {
-  if (props.workspaceMode !== 'planning') inspectorTab.value = 'object';
+  inspectorTab.value = 'object';
   emit('portClick', port);
 }
 
@@ -90,7 +178,7 @@ function selectLink(link: import('../../types/rackVisualization').PortLink) {
   <WorkbenchLayout
     :view="layoutView || 'racks'"
     :navigation-width="218"
-    :inspector-width="workspaceMode === 'planning' ? 408 : 302"
+    :inspector-width="302"
     :inspector-available="Boolean(snapshot)"
   >
     <template #navigation><slot name="navigation" /></template>
@@ -101,7 +189,6 @@ function selectLink(link: import('../../types/rackVisualization').PortLink) {
           <el-radio-group :model-value="workspaceMode" @change="changeWorkspaceMode">
             <el-radio-button value="layout">设备布局</el-radio-button>
             <el-radio-button value="rack">显示机柜</el-radio-button>
-            <el-radio-button v-if="canOperate" value="planning">链路规划</el-radio-button>
           </el-radio-group>
         </div>
         <div class="rack-link-visibility">
@@ -114,7 +201,7 @@ function selectLink(link: import('../../types/rackVisualization').PortLink) {
         </div>
         <div class="unit-height-actions">
           <span class="toolbar-label">视图比例</span>
-          <el-radio-group v-model="unitHeightPreset">
+          <el-radio-group :model-value="unitHeightPreset" @change="changeUnitHeightPreset">
             <el-radio-button v-if="workspaceMode === 'rack'" value="fit">全柜</el-radio-button>
             <el-radio-button value="normal">标准</el-radio-button>
             <el-radio-button value="large">放大</el-radio-button>
@@ -125,7 +212,28 @@ function selectLink(link: import('../../types/rackVisualization').PortLink) {
 
     <div v-loading="loading" class="rack-canvas-pane">
       <slot name="status" />
-      <div v-if="rack && snapshot" ref="canvas" class="rack-left-panel" data-scroll-region="rack-canvas">
+      <div
+        v-if="rack && snapshot"
+        ref="canvas"
+        class="rack-left-panel"
+        :class="{ 'rack-left-panel--panning': panning }"
+        :style="{
+          '--rack-face-gap': `${FACE_GAP}px`,
+          '--rack-face-label-height': `${FACE_LABEL_HEIGHT}px`,
+          '--rack-canvas-padding': `${CANVAS_PADDING}px`,
+          '--rack-pan-inline': `${rackZoom?.wheel ? canvasSize.width / 2 : 0}px`,
+          '--rack-pan-block': `${rackZoom?.wheel ? canvasSize.height / 2 : 0}px`
+        }"
+        data-scroll-region="rack-canvas"
+        @wheel="zoomRack"
+        @pointerdown="startPan"
+        @pointermove="movePan"
+        @pointerup="endPan"
+        @pointercancel="endPan"
+        @lostpointercapture="endPan"
+        @pointerleave="(event) => { if (!panning) endPan(event); }"
+        @click.capture="preventPanClick"
+      >
         <RackCanvas
           :rack="rack"
           :snapshot="snapshot"
@@ -208,7 +316,13 @@ function selectLink(link: import('../../types/rackVisualization').PortLink) {
   flex: 1;
   min-height: 0;
   overflow: auto;
+  overflow-anchor: none;
   background: var(--spp-canvas);
+}
+
+.rack-left-panel--panning {
+  cursor: grabbing;
+  user-select: none;
 }
 
 .rack-right-panel {

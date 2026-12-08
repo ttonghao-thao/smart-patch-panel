@@ -24,12 +24,14 @@
 | 对象 | 配置事实 | 生命周期/关系 |
 |---|---|---|
 | DeviceBrand | device_brands | 品牌主数据 |
-| DeviceModel | device_models | DRAFT→READY；类型、U高度、标准样张及确认端口集合 |
+| DeviceModel | device_models | DRAFT→READY；类型、U高度、正背面样张及正面确认端口集合 |
 | ModelPort | device_model_ports | 型号端口名称/顺序及像素、百分比、ratio几何；不是现场观测 |
 | Device | devices | model_id引用型号，rack_id/start_u/u_height表示安装；profile_status为PENDING_MODEL/READY，与型号状态不同 |
 | Port | ports | 设备实例配置端口，通过model_port_id稳定关联型号端口 |
 
 当前设备类别为SWITCH、DTU、ELECTRONIC_PATCH_PANEL、CABLE_MANAGER。专用资产入口手工创建/删除交换机和理线架；DTU与配线架由MQTT同步建档并维护型号/位置资料。理线架只占1U/2U、0端口，无IP/SNMP/在线检测。
+
+`device_models.panel_rear_image_url` 保存可选的自定义背面样张。未设置时按设备类型显示内置样张，配线架和理线架共用 `panel-rear.png`，DTU 使用 `dtu.rear.png`，交换机使用 `s-default-rear.png`。背面没有型号端口、端口识别及规划端点。上架设备按 `model_id` 使用同一型号背面。 [V5__device_model_rear_image.sql](../backend/src/main/resources/db/final-schema/V5__device_model_rear_image.sql)
 
 devices.id是内部主键；device_id是最长32字符、区分大小写且全平台唯一的业务标识，手工与MQTT来源、不同客户均不得重复。serial_no等保留列不构成另一套DTU身份。
 

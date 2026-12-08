@@ -8,6 +8,8 @@ import type {
 } from '../types/rackVisualization';
 import type { DevicePort, LinkMode, PortStatus, PortType, Rack, RackDevice, RackDeviceType, RackLink } from '../types/rackWorkbench';
 
+import { deviceRearImageUrl } from './devicePanelImages';
+
 export function toRackWorkbenchModel(snapshot: RackVisualizationSnapshot, roomName?: string): Rack {
   const deviceByPortId = new Map<number, SnapshotDevice>();
   snapshot.deviceDetails.forEach((detail) => {
@@ -184,6 +186,7 @@ function toWorkbenchDevice(
     deviceId: device.deviceId,
     model: device.model ?? undefined,
     frontImageUrl: String(model?.rackFrontImageUrl || model?.rack_front_image_url || model?.panel_image_url || model?.originalImageUrl || ''),
+    rearImageUrl: deviceRearImageUrl(device.deviceType, detail?.model?.panel_rear_image_url),
     originalWidth,
     originalHeight,
     type: mapDeviceType(device.deviceType ?? undefined),

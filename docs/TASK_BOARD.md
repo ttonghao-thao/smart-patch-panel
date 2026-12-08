@@ -2,6 +2,8 @@
 
 ## NOW
 
+- 设备型号支持背面样张，机柜支持双面查看和缩放，端口管理后台同步移除加载遮罩。[变更与验收](changes/2026-12-08-rack-rear-and-port-refresh.md)
+
 - 部署反馈整改见[全柜显示与 CAD 发布归属复核](changes/2026-12-07-rack-fit-cad-floor-review.md)。
 
 - 机柜二维正视图按参考样张重构，实施与验收见[机柜可视化方案](rack-visualization-redesign.md#实施与验收记录)。

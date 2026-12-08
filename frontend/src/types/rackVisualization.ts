@@ -94,6 +94,7 @@ export interface DeviceModel {
   id?: number;
   name?: string;
   panel_image_url?: string;
+  panel_rear_image_url?: string | null;
   standard_width?: number;
   standard_height?: number;
 }
