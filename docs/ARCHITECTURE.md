@@ -1,6 +1,6 @@
 # ARCHITECTURE
 
-当前架构按已确认[CURRENT_STATE](archive/baseline-2026-09-12/reports/CURRENT_STATE.md)整理。对象含义只见[DOMAIN_MODEL](DOMAIN_MODEL.md)，网络/数据契约只见[INTERFACES](INTERFACES.md)。
+本文记录当前组件职责、运行拓扑和事务边界。对象语义见 [DOMAIN_MODEL](DOMAIN_MODEL.md)，接口见 [INTERFACES](INTERFACES.md)，版本演进见 [历史基线](archive/baseline-2026-09-12/reports/CURRENT_STATE.md)。
 
 ## 运行模块
 
@@ -40,7 +40,7 @@ flowchart LR
 | backend/.../security、config | JWT、用户详情缓存、首次改密、角色、CORS和实时连接配置 |
 | backend/.../service/snmp、service/vct | SNMP采集、固定厂商CLI适配、凭据加密、SSH执行和结果解析 |
 | backend/.../resource、phase2、nms | 通用资源注册表、告警/通知及遗留底层服务；仍在同一应用中 |
-| backend/src/main/resources/db/final-schema | 当前单一V1基线；V1发布后的结构变化追加版本，db/migration只是历史链 |
+| backend/src/main/resources/db/final-schema | V1 合并起点，当前执行 V1–V10。后续只追加；db/migration 为历史记录 |
 
 `phase2/phase3`是保留的实现/URL命名，不是独立服务。后台worker及定时任务仍在Backend进程，数据库任务表不代表独立调度集群。
 
@@ -70,7 +70,7 @@ DTU 参数下发统一使用独立任务事务。先提交任务、目标、尝�
 
 云端 Compose 由 Frontend/Nginx 提供同站页面、API、上传和实时通道。Backend 等待 PostgreSQL、Redis 和启用时的内置 Broker。CAD converter 独立启动和恢复，Backend 可先提供业务 API 并接收 MQTT。Nginx 等待 Backend 完成应用初始化，并在 Compose 更新 Backend 时重新启动以解析新实例。开发时 Vite 代理到 Backend，同时运行相同的 CAD HTTP 服务。[部署步骤](DEPLOYMENT.md) · [运行配置](INTERFACES.md#config)
 
-[LocalStorageService.java](../backend/src/main/java/com/smartpatch/panel/service/impl/LocalStorageService.java)是唯一实际文件实现，Compose挂载Backend与转换器共享的上传目录。单一V1基线已折叠旧NMS关系引擎与推断实际链路表的退役结果，SNMP 采集独立更新交换机观测与变化记录。真实部署、备份恢复和设备验收边界见[TASK_BOARD](TASK_BOARD.md#blocked)。
+[LocalStorageService.java](../backend/src/main/java/com/smartpatch/panel/service/impl/LocalStorageService.java)是唯一实际文件实现，Compose挂载Backend与转换器共享的上传目录。V1 起始迁移包含旧 NMS 关系与推断实际链路表的退役处理，增量按运行目录执行。SNMP 采集独立更新交换机观测与变化记录。真实部署、备份恢复和设备验收边界见[TASK_BOARD](TASK_BOARD.md#blocked)。
 
 ### SPP 运维执行边界
 

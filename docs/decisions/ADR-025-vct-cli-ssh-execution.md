@@ -28,7 +28,7 @@
 
 - 后端：`NmsVctService`、`service/vct/`、`NmsVctController`、`V10__vct_cli_ssh_execution.sql`
 - 前端：`frontend/src/pages/NmsVctPage.vue`
-- 回归：[SPP 运维与 SNMP MAC 扫描回归](../regression/spp-operations-snmp-scan.md)
+- 回归：[SPP 运维与 SNMP MAC 扫描回归](../regression/spp-network-operations.md)
 
 ## 厂商命令依据
 

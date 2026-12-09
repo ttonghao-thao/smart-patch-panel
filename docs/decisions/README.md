@@ -4,6 +4,8 @@
 - [ADR-032：导入预览、报表口径与多层MQTT根路径](ADR-032-import-report-and-mqtt-root-contracts.md)
 - [ADR-033：项目重新开局并合并为单一最终Schema](ADR-033-reset-to-single-final-schema.md)
 
+当前裁决及互相替代的范围见 [DECISIONS](../DECISIONS.md)。例如 ADR-016 的联合核验部分已由 ADR-034 替代。
+
 ADR（Architecture Decision Record）记录长期有效、会影响后续实现的决定。文件一经接受不重写历史；决定被替代时新增 ADR，并在旧 ADR 标记“已被替代”。
 
 编号为三位递增数字，模板见 `docs/templates/adr.md`。

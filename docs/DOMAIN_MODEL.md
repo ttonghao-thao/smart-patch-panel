@@ -1,6 +1,6 @@
 # DOMAIN_MODEL
 
-本文集中维护对象身份、关系、状态含义；接口序列化见[INTERFACES](INTERFACES.md)。依据是当前单一[final-schema V1](../backend/src/main/resources/db/final-schema/V1__final_schema.sql)、后续增量版本及业务服务。
+本文集中维护对象身份、关系、状态含义；接口序列化见[INTERFACES](INTERFACES.md)。依据是 [最终 Schema 目录](../backend/src/main/resources/db/final-schema) 和业务服务。V1 是合并起点，当前增量到 V10。
 
 <a id="space"></a>
 ## 空间与安装

@@ -5,13 +5,13 @@
 ## 开始工作
 
 1. 按 `AGENTS.md` 选择当前任务需要的文档章节；不额外要求通读协议、DECISIONS、features或历史记录。同一任务中未变化的已读内容不重复加载。
-2. 确认工作区干净并同步主线：
+2. 确认任务分支、上游与工作区状态。在工作区干净且目标已核实时同步：
 
    ```bash
    git status --short --branch
    git fetch origin
-   git switch main
-   git pull --ff-only origin main
+   git branch -vv
+   git pull --ff-only
    ```
 
 3. 在 GitHub Issue 中记录需求、验收标准和影响模块。多人并行时必须一项需求一个分支，建议命名为 `feature/<issue>-<topic>`、`fix/<issue>-<topic>` 或 `docs/<issue>-<topic>`。
@@ -31,11 +31,11 @@
 | 环境变量或运行方式 | 样例 `.env.example`、[运行配置契约](docs/INTERFACES.md#config)或[部署步骤](docs/DEPLOYMENT.md)，按影响范围更新 |
 | 数据库结构 | 在`backend/src/main/resources/db/final-schema`新增Flyway migration，禁止修改已发布migration；`db/migration`仅为历史参考 |
 
-`TASK_BOARD.md`只保留NOW、NEXT、BLOCKED和KNOWN ISSUES，不展开已完成编号、历史测试结果或完整功能。旧features已归档，当前规则以核心文档和源码为准；每次变化写入changes，完成历史不重复抄回任务板。
+[TASK_BOARD](docs/TASK_BOARD.md)维护唯一任务编号、需求来源、状态、依赖、待办与验证证据，并记录可恢复的 Git 基线。详细历史证据写入 changes 或 archive，当前设计落在对应核心文件。
 
 ## 数据库迁移协作
 
-- 当前新开局基线只有`V1__final_schema.sql`。新增迁移前先执行`git pull --ff-only`并检查运行目录最大版本号；V1发布后从V2开始追加，不从历史`db/migration`取版本。
+- 新库从 `V1__final_schema.sql` 起步，按运行目录执行后续增量，当前到 V10。新增迁移前同步目标分支并检查最大版本。版本号基于 `db/final-schema`。
 - 创建迁移后立即在 Issue 或 PR 中声明版本号。
 - 合并前再次同步主线并运行 `scripts/check-repository-governance.ps1`，重复版本必须在合并前改号。
 - 已进入共享主线或部署环境的 migration 只允许追加修复，不允许重写。
@@ -73,4 +73,4 @@ git status --short
 git push origin <当前分支>
 ```
 
-确认预期改动均已提交并推送。接手者必须先 `git pull --ff-only`，不能依赖口头交接或聊天历史恢复项目状态。
+获得发布授权后确认预期改动已上远端。接手者先读 [恢复检查点](docs/TASK_BOARD.md#恢复检查点) 并核对工作区，再对当前目标分支执行 fast-forward 同步。仅本地的补丁需交接方另行提供。

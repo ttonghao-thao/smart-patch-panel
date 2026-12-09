@@ -2,7 +2,7 @@
 
 ## 阅读入口
 
-首次读 [PROJECT_CORE](docs/PROJECT_CORE.md)。每项任务读 [TASK_BOARD](docs/TASK_BOARD.md)，再按需读下表 1～2 份的相关章节、对应源码与测试。同一任务跳过未变化的已读材料，历史记录和归档按问题查阅。
+首次读 [PROJECT_CORE](docs/PROJECT_CORE.md)。恢复任务先读 [任务台账检查点](docs/TASK_BOARD.md#恢复检查点)，再按编号读取所属小节和下表 1～2 份相关章节、源码与测试。跳过未变化的已读材料。历史方案、变更和证据按需索引。
 
 | 任务 | 优先文档 |
 |---|---|
@@ -30,5 +30,5 @@
 
 - [GitHub CI](.github/workflows/ci.yml) 覆盖后端、前端构建与测试、转换器及空库容器启动。交付运行验收在目标云端容器部署后进行。分别报告自动化、现场结果与待验项，设备任务的完成以真实响应为据。
 - 文档变更核对事实、链接、消费者和 `git diff --check`。业务变更按影响核查[回归清单](docs/regression/README.md)。
-- 更新唯一负责的核心文档、TASK_BOARD 与 `docs/changes`。有效新决定写入 DECISIONS，反复出现的问题写入 LESSONS_LEARNED。每完成 3～5 项较大任务回看默认入口及过期材料，保留历史依据。
+- 更新唯一负责的核心文档、任务编号与验收证据。历史实现及验证保存在 `docs/changes`。有效新决定写入 DECISIONS，反复出现的问题写入 LESSONS_LEARNED。每完成 3～5 项较大任务回看默认入口及过期材料，保留历史依据。
 - P01 Windows 原生生产部署继续暂缓，已完成 C 项保留历史。切换 Mac/Windows 前提交推送，另一端 `--ff-only` 同步。发布须有本次授权。

@@ -4,6 +4,11 @@
 
 ## 索引
 
+- [项目文档、任务与恢复检查点治理](2026-12-09-document-governance.md)
+- [SPP 运维工作台](2026-12-09-spp-network-operations.md)
+- [基础资料、系统配置与 DTU 下发](2026-12-09-basic-data-system-config.md)
+- [机柜尺寸及 SNMP 选填](2026-12-07-rack-dimensions-optional-snmp.md)
+
 - [二维机柜可视化](2026-12-06-rack-visualization.md)
 - [配线架 RFID 核验与交换机端口诊断](2026-12-03-panel-rfid-ledger.md)
 - [CAD V2 验收整改追溯](2026-12-01-cad-v2-remediation.md)
