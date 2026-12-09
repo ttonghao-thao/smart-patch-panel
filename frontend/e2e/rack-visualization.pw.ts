@@ -461,7 +461,12 @@ test('fits both rack faces and preserves the wheel anchor, panning and read-only
     images.every((image) => image.complete && image.naturalWidth > 0))).toBe(true);
   const frontBox = (await stage(page).boundingBox())!;
   const rearBox = (await rear.boundingBox())!;
-  expect(rearBox.x).toBeGreaterThan(frontBox.x + frontBox.width);
+  expect(rearBox.x - frontBox.x - frontBox.width).toBeCloseTo(60, 1);
+  const unitLabelSizes = () => page.locator(
+    '.rack-visual-container--dual :is([data-rack-unit="33"], [data-rack-unit="1"]) .rack-u-label'
+  ).evaluateAll((labels) => labels.map((label) => Number.parseFloat(getComputedStyle(label).fontSize)));
+  const fitLabelSizes = await unitLabelSizes();
+  expect(fitLabelSizes).toHaveLength(4);
   expect(rearBox.y).toBeCloseTo(frontBox.y, 1);
   expect(rearBox.height).toBeCloseTo(frontBox.height, 1);
   const frontDevice = (await stage(page).getByAltText('SW-1U-11', { exact: true }).locator('../..').boundingBox())!;
@@ -486,6 +491,7 @@ test('fits both rack faces and preserves the wheel anchor, panning and read-only
   const anchored = (await rear.boundingBox())!;
   expect(Math.abs(anchored.x + anchored.width * 0.6 - x)).toBeLessThan(2);
   expect(Math.abs(anchored.y + anchored.height * 0.6 - y)).toBeLessThan(2);
+  await expect.poll(async () => (await unitLabelSizes()).every((size, index) => size > fitLabelSizes[index])).toBe(true);
   await expectEndpoints(page, [[1101, 1401], [1103, 1403]]);
 
   await page.mouse.wheel(0, -4000);
@@ -503,5 +509,6 @@ test('fits both rack faces and preserves the wheel anchor, panning and read-only
   await page.mouse.wheel(0, 5000);
   await expectFullRackInViewport(page, 42);
   await expect(rear).toBeInViewport({ ratio: 1 });
+  await expect.poll(unitLabelSizes).toEqual(fitLabelSizes);
   expect(writes).toEqual([]);
 });

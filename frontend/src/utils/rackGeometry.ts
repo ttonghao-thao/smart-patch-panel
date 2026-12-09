@@ -61,7 +61,8 @@ export function createRackGeometry(capacityU: number, unitHeight: number, compac
     perspectiveInset: STANDARD.perspectiveInset * scale,
     perspectiveDepth: Math.min(STANDARD.perspectiveDepth * scale, installationHeight / 3),
     edgeWidth: STANDARD.edgeWidth * scale,
-    labelSize: Math.min(unitHeight, Math.max(10, STANDARD.labelSize * scale)),
+    // Retain legibility in the full-rack view as the font shrinks with each U.
+    labelSize: Math.min(unitHeight * 0.8, STANDARD.labelSize * scale + 7 * Math.max(0, 1 - scale)),
     rows: unitNumbers.map((unit, index) => ({
       unit,
       top: index * unitHeight,

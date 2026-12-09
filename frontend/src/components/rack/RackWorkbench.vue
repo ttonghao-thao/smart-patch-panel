@@ -33,7 +33,7 @@ const emit = defineEmits<{
 }>();
 
 const linkMode = ref<LinkMode>('all');
-const FACE_GAP = 12;
+const FACE_GAP = 60;
 const FACE_LABEL_HEIGHT = 26;
 const CANVAS_PADDING = 8;
 const layoutPreset = ref<UnitHeightPreset>('normal');
