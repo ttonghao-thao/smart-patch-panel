@@ -2,7 +2,7 @@ package com.smartpatch.panel.service;
 
 import com.smartpatch.panel.nms.NmsOperationAuditService;
 import com.smartpatch.panel.nms.NmsServiceHealthService;
-import java.util.ArrayList;
+import java.time.LocalDate;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -35,6 +35,8 @@ public class NmsMacMonitoringService {
     @Transactional
     public Map<String, Object> analyzeRecentSnapshots(String operator) {
         long started = System.currentTimeMillis();
+        jdbcTemplate.queryForList("select pg_advisory_xact_lock(830021905)");
+
         int overLimit = insertOverLimitEvents();
         int newMacs = insertNewMacEvents();
         int changed = insertChangedEvents();
@@ -149,49 +151,123 @@ public class NmsMacMonitoringService {
         result.put("baselinePorts", value(baselinePorts));
         result.put("latestSnapshotAt", latestSnapshotAt);
         result.put("latestAnalysisAt", latestAnalysisAt);
+        result.put("latestCollectionAt", jdbcTemplate.queryForObject(
+            "select max(last_successful_poll_at) from nms_switches", Object.class));
+        result.put("windowMinutes", 30);
         result.put("recentEvents", recentEvents());
         return result;
     }
 
+    private static final String EVENT_SOURCE = """
+        from nms_mac_events e
+        left join nms_switch_ports sp on sp.id = e.switch_port_id
+        left join nms_switches sw on sw.id = coalesce(e.switch_id, sp.switch_id)
+        left join ports port on port.id = e.device_port_id and port.device_id = sw.device_id
+        left join planned_port_links link on link.id::text = e.detail_json->>'planned_link_id'
+        left join info_points ip on ip.id = link.info_point_id
+        left join lateral (
+            select id from alerts where source_type = 'MAC_EVENT' and source_id = e.id order by id desc limit 1
+        ) alert on true
+        """;
+    private static final String EVENT_FIELDS = """
+        e.id, e.customer_id, e.switch_port_id, e.previous_switch_port_id, e.event_type, e.mac_address,
+        e.message, e.event_time, e.status, e.severity, e.closed_at, e.detail_json, e.created_at, e.updated_at,
+        sp.if_name, sw.id as switch_id, sw.switch_name, port.id as device_port_id, port.port_name, ip.code as info_point_code,
+        ip.id as info_point_id, ip.room_id, ip.floor_id, alert.id as alert_id, e.detail_json->>'expected_mac' as expected_mac
+        """;
+
     public Map<String, Object> timeline(String macAddress, String eventType, String status, int limit) {
-        int safeLimit = Math.min(Math.max(limit, 1), 200);
-        List<Object> args = new ArrayList<>();
-        List<String> predicates = new ArrayList<>();
-        if (macAddress != null && !macAddress.isBlank()) {
-            predicates.add("e.mac_address ilike ?");
-            args.add("%" + macAddress.trim() + "%");
-        }
-        if (eventType != null && !eventType.isBlank()) {
-            predicates.add("e.event_type = ?");
-            args.add(eventType.trim().toUpperCase());
-        }
-        if (status != null && !status.isBlank()) {
-            predicates.add("e.status = ?");
-            args.add(status.trim().toUpperCase());
-        }
-        String where = predicates.isEmpty() ? "" : "where " + String.join(" and ", predicates);
-        args.add(safeLimit);
-        return Map.of(
-            "records",
-            jdbcTemplate.queryForList(
-                """
-                select e.*, sp.if_name, sw.switch_name,
-                       ip.code as info_point_code,
-                       profile.mac_address as expected_mac
-                from nms_mac_events e
-                left join nms_switch_ports sp on sp.id = e.switch_port_id
-                left join nms_switches sw on sw.id = sp.switch_id
-                left join planned_port_links link on link.id = nullif(e.detail_json->>'planned_link_id', '')::bigint
-                left join info_points ip on ip.id = link.info_point_id
-                left join info_point_profiles profile on profile.info_point_id = ip.id
-                """ + where + " order by e.event_time desc limit ?",
-                args.toArray()
-            )
-        );
+        return pageEvents(macAddress, eventType, status, null, null, null, null, 1, limit);
     }
 
     public Map<String, Object> timeline(String macAddress, int limit) {
         return timeline(macAddress, null, null, limit);
+    }
+
+    public Map<String, Object> pageEvents(String macAddress, String eventType, String status, Long switchId,
+                                          Long devicePortId, LocalDate from, LocalDate to, int current, int size) {
+        return new OperationsQuery()
+            .contains(OperationsQuery.macExpression("e.mac_address"), OperationsQuery.normalizedMac(macAddress))
+            .equal("e.event_type", text(eventType, "").toUpperCase(java.util.Locale.ROOT))
+            .equal("e.status", text(status, "").toUpperCase(java.util.Locale.ROOT)).equal("sw.id", switchId)
+            .equal("port.id", devicePortId).dates("e.event_time", from, to)
+            .page(jdbcTemplate, EVENT_FIELDS, EVENT_SOURCE, "e.event_time desc, e.id desc", current, size, 200);
+    }
+
+    public Map<String, Object> event(Long id) {
+        return jdbcTemplate.queryForList("select " + EVENT_FIELDS + EVENT_SOURCE + " where e.id = ?", id)
+            .stream().findFirst().orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "MAC 事件不存在"));
+    }
+
+    public Map<String, Object> terminal(String macAddress, int current, int size) {
+        String mac = OperationsQuery.normalizedMac(macAddress);
+        if (!mac.matches("[0-9A-F]{12}")) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请输入完整的 12 位十六进制 MAC 地址");
+        }
+        return new OperationsQuery().equal("observed.normalized_mac", mac).page(jdbcTemplate, "observed.*", """
+            from (
+                select distinct on (regexp_replace(upper(btrim(s.mac_address)), '[:.-]', '', 'g'),
+                                    s.switch_id, s.switch_port_id, s.device_port_id, s.vlan_id)
+                       regexp_replace(upper(btrim(s.mac_address)), '[:.-]', '', 'g') as normalized_mac,
+                       s.id, s.mac_address, s.snapshot_time, s.source, s.switch_id, s.switch_port_id, s.vlan_id, s.scan_job_id,
+                       sw.switch_name, port.id as device_port_id, port.port_name, sp.if_name,
+                       (sw.online_status = 'ONLINE' and sw.last_successful_poll_at = s.snapshot_time
+                          and s.snapshot_time > now() - interval '30 minutes') as current_observation
+                from nms_mac_snapshots s
+                join nms_switches sw on sw.id = s.switch_id
+                left join nms_switch_ports sp on sp.id = s.switch_port_id and sp.switch_id = s.switch_id
+                left join ports port on port.id = s.device_port_id and port.device_id = sw.device_id
+                order by normalized_mac, s.switch_id, s.switch_port_id, s.device_port_id, s.vlan_id, s.snapshot_time desc, s.id desc
+            ) observed
+            """, "observed.snapshot_time desc, observed.id desc", current, size, 100);
+    }
+
+    public Map<String, Object> pagePolicies(int current, int size, Long switchId, Long deviceId, String role, String status) {
+        return new OperationsQuery().equal("sw.id", switchId).equal("device.id", deviceId)
+            .equal("p.port_role", role).equal("p.status", status)
+            .page(jdbcTemplate, """
+                p.id, p.device_port_id, p.policy_name, p.port_role, p.mac_policy, p.mac_limit, p.lost_grace_seconds,
+                p.flapping_window_seconds, p.flapping_threshold, p.status, p.updated_at, port.port_id, port.port_name,
+                observed.id as switch_port_id, coalesce(observed.if_name, port.port_name) as if_name,
+                device.id as device_id, coalesce(sw.switch_name, device.device_id) as switch_name, sw.id as switch_id
+                """, """
+                from nms_mac_policies p left join ports port on port.id = p.device_port_id
+                left join devices device on device.id = port.device_id
+                left join nms_switches sw on sw.device_id = device.id
+                left join nms_switch_ports observed on observed.switch_id = sw.id and observed.device_port_id = port.id
+                    and observed.status <> 'STALE'
+                """, "p.id desc", current, size, 500);
+    }
+
+    @Transactional
+    public Map<String, Object> setPolicyStatus(Long id, String nextStatus, String operator) {
+        if (!List.of("ACTIVE", "INACTIVE").contains(nextStatus == null ? "" : nextStatus)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "策略状态必须为 ACTIVE 或 INACTIVE");
+        }
+        var policies = jdbcTemplate.queryForList("select device_port_id from nms_mac_policies where id = ?", id);
+        if (policies.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "端口策略不存在");
+        }
+        Long portId = number(policies.get(0).get("device_port_id"));
+        if (portId == null) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "策略没有有效的配置端口，请重新建立策略");
+        }
+        jdbcTemplate.queryForList("select id from ports where id = ? for update", portId);
+        int changed = jdbcTemplate.update("""
+            update nms_mac_policies p set status = ?, updated_at = now()
+            where p.id = ? and (? = 'INACTIVE' or (
+                exists (select 1 from ports port join devices d on d.id = port.device_id
+                        where port.id = p.device_port_id and d.status = 'ACTIVE' and d.device_type = 'SWITCH')
+                and not exists (select 1 from nms_mac_policies other where other.id <> p.id
+                    and other.device_port_id = p.device_port_id and other.status = 'ACTIVE')
+            ))
+            """, nextStatus, id, nextStatus);
+        if (changed != 1) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "配置端口已不可用或已有启用策略");
+        }
+        var result = Map.<String, Object>of("id", id, "status", nextStatus);
+        auditService.log(operator, "MAC_POLICY_STATUS", "DEVICE_PORT", portId, result, "SUCCESS", "MAC 策略状态已更新");
+        return result;
     }
 
     @Transactional
@@ -225,7 +301,8 @@ public class NmsMacMonitoringService {
         Integer lostGraceSeconds = integer(request.get("lostGraceSeconds"), 180);
         Integer flappingWindowSeconds = integer(request.get("flappingWindowSeconds"), 300);
         Integer flappingThreshold = integer(request.get("flappingThreshold"), 5);
-        if (lostGraceSeconds < 30 || flappingWindowSeconds < 60 || flappingThreshold < 2) {
+        if (lostGraceSeconds < 30 || lostGraceSeconds > 86400 || flappingWindowSeconds < 60
+            || flappingWindowSeconds > 86400 || flappingThreshold < 2 || flappingThreshold > 4096) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "MAC 监控时间窗口或震荡阈值不合法");
         }
         List<Map<String, Object>> portRows = jdbcTemplate.queryForList(
@@ -243,8 +320,12 @@ public class NmsMacMonitoringService {
         if (portRows.size() != 1) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "交换机端口不存在");
         }
+        jdbcTemplate.queryForList("select id from ports where id = ? for update", devicePortId);
         Long switchPortId = number(portRows.get(0).get("switch_port_id"));
         String policyName = text(request.get("policyName"), "端口 MAC 监控策略");
+        if (policyName.length() > 128) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "策略名称最多 128 个字符");
+        }
         int updated = jdbcTemplate.update(
             """
             update nms_mac_policies
@@ -343,27 +424,14 @@ public class NmsMacMonitoringService {
         return result;
     }
 
+    @Transactional
     @Scheduled(fixedDelayString = "${app.nms.mac-monitor.fixed-delay-ms:180000}")
     public void scheduledAnalyze() {
         analyzeRecentSnapshots();
     }
 
     private List<Map<String, Object>> recentEvents() {
-        return jdbcTemplate.queryForList(
-            """
-            select e.*, sp.if_name, sw.switch_name,
-                   ip.code as info_point_code,
-                   profile.mac_address as expected_mac
-            from nms_mac_events e
-            left join nms_switch_ports sp on sp.id = e.switch_port_id
-            left join nms_switches sw on sw.id = sp.switch_id
-            left join planned_port_links link on link.id = nullif(e.detail_json->>'planned_link_id', '')::bigint
-            left join info_points ip on ip.id = link.info_point_id
-            left join info_point_profiles profile on profile.info_point_id = ip.id
-            order by e.event_time desc
-            limit 20
-            """
-        );
+        return jdbcTemplate.queryForList("select " + EVENT_FIELDS + EVENT_SOURCE + " order by e.event_time desc, e.id desc limit 20");
     }
 
     private int insertOverLimitEvents() {
@@ -380,9 +448,9 @@ public class NmsMacMonitoringService {
                 group by p.planned_link_id, p.switch_port_id, p.mac_limit
             )
             insert into nms_mac_events(
-                customer_id, switch_port_id, event_type, mac_address, message, status, severity, detail_json
+                customer_id, switch_port_id, device_port_id, switch_id, event_type, mac_address, message, status, severity, detail_json
             )
-            select max(o.customer_id), c.switch_port_id, 'MAC_OVER_LIMIT', min(o.mac_address),
+            select max(o.customer_id), c.switch_port_id, max(o.device_port_id), max(o.switch_id), 'MAC_OVER_LIMIT', min(o.mac_address),
                    '规划接入口最近 30 分钟 MAC 数超过策略上限：' || c.mac_count || '/' || c.mac_limit,
                    'OPEN', 'warning',
                    jsonb_build_object('planned_link_id', c.planned_link_id, 'mac_count', c.mac_count, 'mac_limit', c.mac_limit)
@@ -405,16 +473,16 @@ public class NmsMacMonitoringService {
             withCurrentData() +
             """
             insert into nms_mac_events(
-                customer_id, switch_port_id, event_type, mac_address, message, status, severity, detail_json
+                customer_id, switch_port_id, device_port_id, switch_id, event_type, mac_address, message, status, severity, detail_json
             )
-            select o.customer_id, o.switch_port_id, 'MAC_NEW', o.mac_address,
+            select o.customer_id, o.switch_port_id, o.device_port_id, o.switch_id, 'MAC_NEW', o.mac_address,
                    '规划信息点端口发现未登记 MAC：' || o.mac_address,
                    'OPEN', 'warning',
                    jsonb_build_object('planned_link_id', p.planned_link_id, 'info_point_id', p.info_point_id,
-                                      'observed_at', o.snapshot_time)
+                                      'observed_at', o.snapshot_time, 'snapshot_id', o.id)
             from observations o
             join planned p on p.switch_port_id = o.switch_port_id
-            where p.port_role <> 'UPLINK' and p.expected_mac is null
+            where p.port_role = 'NORMAL_TERMINAL' and p.expected_mac is null
               and not exists (
                   select 1 from nms_mac_events e
                 where regexp_replace(upper(trim(e.mac_address)), '[:.-]', '', 'g') = o.normalized_mac
@@ -431,16 +499,16 @@ public class NmsMacMonitoringService {
             withCurrentData() +
             """
             insert into nms_mac_events(
-                customer_id, switch_port_id, event_type, mac_address, message, status, severity, detail_json
+                customer_id, switch_port_id, device_port_id, switch_id, event_type, mac_address, message, status, severity, detail_json
             )
-            select o.customer_id, o.switch_port_id, 'MAC_CHANGE', o.mac_address,
+            select o.customer_id, o.switch_port_id, o.device_port_id, o.switch_id, 'MAC_CHANGE', o.mac_address,
                    '登记 MAC 与信息点基线不一致：期望 ' || p.expected_mac || '，实际 ' || o.normalized_mac,
                    'OPEN', 'warning',
                    jsonb_build_object('planned_link_id', p.planned_link_id, 'info_point_id', p.info_point_id,
-                                      'expected_mac', p.expected_mac, 'observed_at', o.snapshot_time)
+                                      'expected_mac', p.expected_mac, 'observed_at', o.snapshot_time, 'snapshot_id', o.id)
             from observations o
             join planned p on p.switch_port_id = o.switch_port_id
-            where p.expected_mac is not null and p.expected_mac <> o.normalized_mac
+            where p.port_role = 'NORMAL_TERMINAL' and p.expected_mac is not null and p.expected_mac <> o.normalized_mac
               and not exists (
                   select 1 from nms_mac_events e
                 where regexp_replace(upper(trim(e.mac_address)), '[:.-]', '', 'g') = o.normalized_mac
@@ -457,17 +525,17 @@ public class NmsMacMonitoringService {
             withCurrentData() +
             """
             insert into nms_mac_events(
-                customer_id, switch_port_id, previous_switch_port_id, event_type, mac_address,
+                customer_id, switch_port_id, device_port_id, switch_id, previous_switch_port_id, event_type, mac_address,
                 message, status, severity, detail_json
             )
-            select o.customer_id, o.switch_port_id, p.switch_port_id, 'MAC_MOVED', o.mac_address,
+            select o.customer_id, o.switch_port_id, o.device_port_id, o.switch_id, p.switch_port_id, 'MAC_MOVED', o.mac_address,
                    '登记 MAC 出现在规划基线之外的交换机端口',
                    'OPEN', 'danger',
                    jsonb_build_object('planned_link_id', p.planned_link_id, 'info_point_id', p.info_point_id,
-                                      'expected_mac', p.expected_mac, 'observed_at', o.snapshot_time)
+                                      'expected_mac', p.expected_mac, 'observed_at', o.snapshot_time, 'snapshot_id', o.id)
             from observations o
             join planned p on p.expected_mac = o.normalized_mac
-            where o.switch_port_id <> p.switch_port_id
+            where p.port_role = 'NORMAL_TERMINAL' and o.switch_port_id <> p.switch_port_id
               and not exists (
                   select 1 from nms_mac_events e
                 where regexp_replace(upper(trim(e.mac_address)), '[:.-]', '', 'g') = o.normalized_mac
@@ -484,10 +552,19 @@ public class NmsMacMonitoringService {
             """
             with observations as (
                 select distinct on (regexp_replace(upper(trim(s.mac_address)), '[:.-]', '', 'g'), s.switch_port_id)
-                       s.customer_id, s.switch_port_id, s.mac_address,
+                       s.id, s.customer_id, s.switch_port_id, s.switch_id, observed.device_port_id, s.mac_address,
                        regexp_replace(upper(trim(s.mac_address)), '[:.-]', '', 'g') as normalized_mac, s.snapshot_time
                 from nms_mac_snapshots s
+                join nms_switches live on live.id = s.switch_id and live.online_status = 'ONLINE'
+                   and live.last_successful_poll_at = s.snapshot_time
+                join nms_switch_ports observed on observed.id = s.switch_port_id and observed.switch_id = s.switch_id
+                   and observed.status <> 'STALE' and observed.device_port_id is not null
+                   and (s.device_port_id = observed.device_port_id or s.device_port_id is null)
                 where s.snapshot_time > now() - interval '30 minutes'
+                  and not exists (
+                      select 1 from nms_mac_policies policy where policy.device_port_id = observed.device_port_id
+                        and policy.status = 'ACTIVE' and policy.port_role = 'UPLINK'
+                  )
                 order by regexp_replace(upper(trim(s.mac_address)), '[:.-]', '', 'g'), s.switch_port_id, s.snapshot_time desc, s.id desc
             ), drift as (
                 select normalized_mac, min(mac_address) as mac_address,
@@ -500,13 +577,13 @@ public class NmsMacMonitoringService {
                 having count(distinct switch_port_id) > 1
             )
             insert into nms_mac_events(
-                customer_id, switch_port_id, previous_switch_port_id, event_type, mac_address,
+                customer_id, switch_port_id, device_port_id, switch_id, previous_switch_port_id, event_type, mac_address,
                 message, status, severity, detail_json
             )
-            select d.customer_id, d.switch_port_id, d.previous_switch_port_id, 'MAC_DRIFT', d.mac_address,
+            select d.customer_id, d.switch_port_id, port.device_port_id, port.switch_id, d.previous_switch_port_id, 'MAC_DRIFT', d.mac_address,
                    '同一 MAC 在多个交换机端口出现', 'OPEN', 'danger',
                    jsonb_build_object('switch_port_ids', d.switch_port_ids)
-            from drift d
+            from drift d join nms_switch_ports port on port.id = d.switch_port_id
             where not exists (
                 select 1 from nms_mac_events e
                 where regexp_replace(upper(trim(e.mac_address)), '[:.-]', '', 'g') = d.normalized_mac
@@ -520,27 +597,40 @@ public class NmsMacMonitoringService {
     private int insertFlappingEvents() {
         return jdbcTemplate.update(
             """
-            with flapping as (
-                select regexp_replace(upper(trim(s.mac_address)), '[:.-]', '', 'g') as normalized_mac,
-                       max(s.customer_id) as customer_id,
-                       max(s.switch_port_id) as switch_port_id,
-                       min(s.switch_port_id) as previous_switch_port_id,
-                       min(s.mac_address) as mac_address,
-                       count(*) as observation_count,
-                       count(distinct s.switch_port_id) as port_count
+            with samples as (
+                select regexp_replace(upper(btrim(s.mac_address)), '[:.-]', '', 'g') as normalized_mac,
+                       s.customer_id, s.switch_port_id, s.mac_address, s.snapshot_time,
+                       coalesce(policy.flapping_window_seconds, 300) as window_seconds,
+                       coalesce(policy.flapping_threshold, 5) as threshold
                 from nms_mac_snapshots s
-                where s.snapshot_time > now() - interval '5 minutes'
-                group by regexp_replace(upper(trim(s.mac_address)), '[:.-]', '', 'g')
-                having count(*) >= 5 and count(distinct s.switch_port_id) > 1
+                join nms_switch_ports sp on sp.id = s.switch_port_id and sp.status <> 'STALE'
+                    and sp.device_port_id is not null and (s.device_port_id is null or s.device_port_id = sp.device_port_id)
+                join nms_switches sw on sw.id = s.switch_id and sw.id = sp.switch_id and sw.online_status = 'ONLINE'
+                    and sw.last_successful_poll_at > now() - interval '30 minutes'
+                left join lateral (
+                    select p.port_role, p.flapping_window_seconds, p.flapping_threshold
+                    from nms_mac_policies p where p.device_port_id = sp.device_port_id and p.status = 'ACTIVE'
+                    order by p.updated_at desc, p.id desc limit 1
+                ) policy on true
+                where s.snapshot_time > now() - interval '1 day'
+                  and s.snapshot_time > now() - make_interval(secs => coalesce(policy.flapping_window_seconds, 300))
+                  and coalesce(policy.port_role, 'NORMAL_TERMINAL') <> 'UPLINK'
+            ), flapping as (
+                select normalized_mac, max(customer_id) as customer_id, max(switch_port_id) as switch_port_id,
+                       min(switch_port_id) as previous_switch_port_id, min(mac_address) as mac_address,
+                       count(distinct (switch_port_id, snapshot_time)) as observation_count,
+                       count(distinct switch_port_id) as port_count, jsonb_agg(distinct switch_port_id) as switch_port_ids
+                from samples group by normalized_mac
+                having count(distinct (switch_port_id, snapshot_time)) >= max(threshold) and count(distinct switch_port_id) > 1
             )
             insert into nms_mac_events(
-                customer_id, switch_port_id, previous_switch_port_id, event_type, mac_address,
+                customer_id, switch_port_id, device_port_id, switch_id, previous_switch_port_id, event_type, mac_address,
                 message, status, severity, detail_json
             )
-            select f.customer_id, f.switch_port_id, f.previous_switch_port_id, 'MAC_FLAPPING',
-                   f.mac_address, 'MAC 在 5 分钟内重复出现在多个交换机端口', 'OPEN', 'danger',
-                   jsonb_build_object('observation_count', f.observation_count, 'port_count', f.port_count)
-            from flapping f
+            select f.customer_id, f.switch_port_id, port.device_port_id, port.switch_id, f.previous_switch_port_id, 'MAC_FLAPPING',
+                   f.mac_address, 'MAC 在策略窗口内重复出现在多个交换机端口', 'OPEN', 'danger',
+                   jsonb_build_object('observation_count', f.observation_count, 'port_count', f.port_count, 'switch_port_ids', f.switch_port_ids)
+            from flapping f join nms_switch_ports port on port.id = f.switch_port_id
             where not exists (
                    select 1 from nms_mac_events e
                    where regexp_replace(upper(trim(e.mac_address)), '[:.-]', '', 'g') = f.normalized_mac
@@ -556,17 +646,24 @@ public class NmsMacMonitoringService {
             withCurrentData() +
             """
             insert into nms_mac_events(
-                customer_id, switch_port_id, event_type, mac_address, message, status, severity, detail_json
+                customer_id, switch_port_id, device_port_id, switch_id, event_type, mac_address, message, status, severity, detail_json
             )
-            select p.customer_id, p.switch_port_id, 'MAC_LOST', p.expected_mac,
+            select p.customer_id, p.switch_port_id, p.device_port_id, p.switch_id, 'MAC_LOST', p.expected_mac,
                    '信息点基线 MAC 最近 30 分钟未被已在线交换机观测到',
                    'OPEN', 'warning',
                    jsonb_build_object('planned_link_id', p.planned_link_id, 'info_point_id', p.info_point_id,
                                       'expected_mac', p.expected_mac)
             from planned p
-            where p.expected_mac is not null
+            where p.port_role = 'NORMAL_TERMINAL' and p.expected_mac is not null
               and p.switch_online_status = 'ONLINE'
               and p.switch_last_poll_time > now() - interval '30 minutes'
+              and p.switch_last_poll_time > p.planned_at + make_interval(secs => p.lost_grace_seconds)
+              and not exists (
+                  select 1 from nms_mac_snapshots seen
+                  where seen.switch_port_id = p.switch_port_id
+                    and regexp_replace(upper(btrim(seen.mac_address)), '[:.-]', '', 'g') = p.expected_mac
+                    and seen.snapshot_time >= p.switch_last_poll_time - make_interval(secs => p.lost_grace_seconds)
+              )
               and not exists (
                   select 1 from observations o
                   where o.normalized_mac = p.expected_mac
@@ -591,12 +688,19 @@ public class NmsMacMonitoringService {
                 detail_json = coalesce(e.detail_json, '{}'::jsonb) || jsonb_build_object('recovered_at', now()),
                 updated_at = now()
             where e.status not in ('CLOSED', 'RECOVERED')
+              and exists (
+                  select 1 from nms_switch_ports observed join nms_switches sw on sw.id = observed.switch_id
+                  where observed.id = e.switch_port_id and observed.status <> 'STALE'
+                    and observed.device_port_id is not null and (e.device_port_id is null or observed.device_port_id = e.device_port_id)
+                    and sw.online_status = 'ONLINE' and observed.last_poll_time = sw.last_successful_poll_at
+                    and sw.last_successful_poll_at > greatest(e.event_time, now() - interval '30 minutes')
+              )
               and (
                 (e.event_type in ('MAC_NEW', 'MAC_CHANGE', 'MAC_MOVED') and not exists (
                     select 1 from nms_mac_snapshots s
                     where regexp_replace(upper(trim(s.mac_address)), '[:.-]', '', 'g') = regexp_replace(upper(trim(e.mac_address)), '[:.-]', '', 'g')
                       and s.switch_port_id = e.switch_port_id
-                      and s.snapshot_time > now() - interval '30 minutes'
+                      and s.snapshot_time = (select last_poll_time from nms_switch_ports where id = e.switch_port_id)
                 ))
                 or (e.event_type = 'MAC_CHANGE' and exists (
                     select 1
@@ -611,16 +715,29 @@ public class NmsMacMonitoringService {
                     select 1 from nms_mac_snapshots s
                     where regexp_replace(upper(trim(s.mac_address)), '[:.-]', '', 'g') = regexp_replace(upper(trim(e.mac_address)), '[:.-]', '', 'g')
                       and s.switch_port_id = e.switch_port_id
-                      and s.snapshot_time > now() - interval '30 minutes'
+                      and s.snapshot_time = (select last_poll_time from nms_switch_ports where id = e.switch_port_id)
                 ))
-                or (e.event_type in ('MAC_DRIFT', 'MAC_FLAPPING') and not exists (
+                or (e.event_type in ('MAC_DRIFT', 'MAC_FLAPPING')
+                    and jsonb_typeof(e.detail_json->'switch_port_ids') = 'array'
+                    and not exists (
+                        select 1 from jsonb_array_elements_text(
+                            case when jsonb_typeof(e.detail_json->'switch_port_ids') = 'array'
+                                 then e.detail_json->'switch_port_ids' else '[]'::jsonb end
+                        ) as evidence(id)
+                        where not exists (
+                            select 1 from nms_switch_ports p join nms_switches sw on sw.id = p.switch_id
+                            where p.id::text = evidence.id and p.status <> 'STALE' and p.device_port_id is not null
+                              and sw.online_status = 'ONLINE' and p.last_poll_time = sw.last_successful_poll_at
+                              and sw.last_successful_poll_at > greatest(e.event_time, now() - interval '30 minutes')
+                        )
+                    ) and not exists (
                     select 1 from nms_mac_snapshots s1
                     join nms_mac_snapshots s2
                       on regexp_replace(upper(trim(s2.mac_address)), '[:.-]', '', 'g') = regexp_replace(upper(trim(s1.mac_address)), '[:.-]', '', 'g')
                      and s2.switch_port_id <> s1.switch_port_id
-                     and s2.snapshot_time > now() - interval '30 minutes'
+                     and s2.snapshot_time = (select last_poll_time from nms_switch_ports where id = s2.switch_port_id)
                     where regexp_replace(upper(trim(s1.mac_address)), '[:.-]', '', 'g') = regexp_replace(upper(trim(e.mac_address)), '[:.-]', '', 'g')
-                      and s1.snapshot_time > now() - interval '30 minutes'
+                      and s1.snapshot_time = (select last_poll_time from nms_switch_ports where id = s1.switch_port_id)
                 ))
                 or (e.event_type = 'MAC_OVER_LIMIT' and not exists (
                     select 1
@@ -636,7 +753,7 @@ public class NmsMacMonitoringService {
                     ) policy on true
                     where s.switch_port_id = e.switch_port_id
                       and coalesce(policy.port_role, 'NORMAL_TERMINAL') <> 'UPLINK'
-                      and s.snapshot_time > now() - interval '30 minutes'
+                      and s.snapshot_time = observed.last_poll_time
                     group by s.switch_port_id, coalesce(policy.mac_limit, 1), coalesce(policy.port_role, 'NORMAL_TERMINAL')
                     having count(distinct regexp_replace(upper(trim(s.mac_address)), '[:.-]', '', 'g')) > coalesce(policy.mac_limit, 1)
                 ))
@@ -649,20 +766,30 @@ public class NmsMacMonitoringService {
         return """
             with observations as (
                 select distinct on (regexp_replace(upper(trim(s.mac_address)), '[:.-]', '', 'g'), s.switch_port_id)
-                       s.customer_id, s.switch_port_id, s.mac_address,
+                       s.id, s.customer_id, s.switch_port_id, s.switch_id, observed.device_port_id, s.mac_address,
                        regexp_replace(upper(trim(s.mac_address)), '[:.-]', '', 'g') as normalized_mac, s.snapshot_time
                 from nms_mac_snapshots s
+                join nms_switches live on live.id = s.switch_id and live.online_status = 'ONLINE'
+                   and live.last_successful_poll_at = s.snapshot_time
+                join nms_switch_ports observed on observed.id = s.switch_port_id and observed.switch_id = s.switch_id
+                   and observed.status <> 'STALE' and observed.device_port_id is not null
+                   and (s.device_port_id = observed.device_port_id or s.device_port_id is null)
                 where s.snapshot_time > now() - interval '30 minutes'
+                  and not exists (
+                      select 1 from nms_mac_policies policy where policy.device_port_id = observed.device_port_id
+                        and policy.status = 'ACTIVE' and policy.port_role = 'UPLINK'
+                  )
                 order by regexp_replace(upper(trim(s.mac_address)), '[:.-]', '', 'g'), s.switch_port_id, s.snapshot_time desc, s.id desc
             ), planned as (
                 select link.id as planned_link_id, link.info_point_id,
-                       nsp.id as switch_port_id, nsp.switch_id,
+                       nsp.id as switch_port_id, nsp.device_port_id, nsp.switch_id, link.created_at as planned_at,
                        max(sw.customer_id) as customer_id,
                        regexp_replace(upper(trim(profile.mac_address)), '[:.-]', '', 'g') as expected_mac,
                        coalesce(policy.mac_limit, 1) as mac_limit,
+                       coalesce(policy.lost_grace_seconds, 180) as lost_grace_seconds,
                        coalesce(policy.port_role, 'NORMAL_TERMINAL') as port_role,
                        sw.online_status as switch_online_status,
-                       sw.last_poll_time as switch_last_poll_time
+                       sw.last_successful_poll_at as switch_last_poll_time
                 from planned_port_links link
                 join ports switch_port on switch_port.id = link.port_a_id
                 join devices switch_device on switch_device.id = switch_port.device_id
@@ -670,17 +797,17 @@ public class NmsMacMonitoringService {
                 join nms_switch_ports nsp on nsp.switch_id = sw.id and nsp.device_port_id = switch_port.id
                 left join info_point_profiles profile on profile.info_point_id = link.info_point_id
                 left join lateral (
-                    select policy_row.mac_limit, policy_row.port_role
+                    select policy_row.mac_limit, policy_row.port_role, policy_row.lost_grace_seconds
                     from nms_mac_policies policy_row
                     where policy_row.device_port_id = switch_port.id and policy_row.status = 'ACTIVE'
                     order by policy_row.updated_at desc, policy_row.id desc
                     limit 1
                 ) policy on true
-                where link.status = 'ACTIVE'
-                group by link.id, link.info_point_id, nsp.id, nsp.switch_id,
+                where link.status = 'ACTIVE' and nsp.status <> 'STALE' and nsp.last_poll_time = sw.last_successful_poll_at
+                group by link.id, link.info_point_id, nsp.id, nsp.device_port_id, nsp.switch_id,
                          regexp_replace(upper(trim(profile.mac_address)), '[:.-]', '', 'g'),
-                         coalesce(policy.mac_limit, 1), coalesce(policy.port_role, 'NORMAL_TERMINAL'),
-                         sw.online_status, sw.last_poll_time
+                         coalesce(policy.mac_limit, 1), coalesce(policy.port_role, 'NORMAL_TERMINAL'), policy.lost_grace_seconds,
+                         sw.online_status, sw.last_successful_poll_at
             )
             """;
     }

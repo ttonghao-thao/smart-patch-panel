@@ -2,9 +2,9 @@ package com.smartpatch.panel.controller;
 
 import com.smartpatch.panel.service.NmsMacMonitoringService;
 import java.security.Principal;
+import java.time.LocalDate;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -21,7 +21,6 @@ import org.springframework.security.access.prepost.PreAuthorize;
 public class NmsMacMonitorController {
 
     private final NmsMacMonitoringService macMonitoringService;
-    private final JdbcTemplate jdbcTemplate;
 
     @GetMapping("/dashboard")
     public Map<String, Object> dashboard() {
@@ -39,9 +38,15 @@ public class NmsMacMonitorController {
         @RequestParam(required = false) String mac,
         @RequestParam(required = false) String eventType,
         @RequestParam(required = false) String status,
+        @RequestParam(required = false) Long switchId,
+        @RequestParam(required = false) Long devicePortId,
+        @RequestParam(required = false) LocalDate from,
+        @RequestParam(required = false) LocalDate to,
+        @RequestParam(defaultValue = "1") int current,
+        @RequestParam(required = false) Integer size,
         @RequestParam(defaultValue = "100") int limit
     ) {
-        return macMonitoringService.timeline(mac, eventType, status, limit);
+        return macMonitoringService.pageEvents(mac, eventType, status, switchId, devicePortId, from, to, current, size == null ? limit : size);
     }
 
     @PostMapping("/events/{eventId}/close")
@@ -50,26 +55,30 @@ public class NmsMacMonitorController {
         return macMonitoringService.closeEvent(eventId, principal == null ? "system" : principal.getName());
     }
 
+    @GetMapping("/events/{id}")
+    public Map<String, Object> event(@PathVariable Long id) {
+        return macMonitoringService.event(id);
+    }
+
+    @GetMapping("/terminal")
+    public Map<String, Object> terminal(@RequestParam String mac, @RequestParam(defaultValue = "1") int current,
+                                         @RequestParam(defaultValue = "20") int size) {
+        return macMonitoringService.terminal(mac, current, size);
+    }
+
     @GetMapping("/policies")
-    public Map<String, Object> policies(@RequestParam(defaultValue = "100") int limit) {
-        int safeLimit = Math.min(Math.max(limit, 1), 500);
-        return Map.of(
-            "records",
-            jdbcTemplate.queryForList(
-                """
-                select p.*, port.port_id, port.port_name,
-                       coalesce(sp.if_name, port.port_name) as if_name,
-                       device.device_id as switch_name
-                from nms_mac_policies p
-                left join ports port on port.id = p.device_port_id
-                left join devices device on device.id = port.device_id
-                left join nms_switch_ports sp on sp.id = p.switch_port_id
-                order by p.id desc
-                limit ?
-                """,
-                safeLimit
-            )
-        );
+    public Map<String, Object> policies(
+        @RequestParam(defaultValue = "100") int limit, @RequestParam(defaultValue = "1") int current,
+        @RequestParam(required = false) Integer size, @RequestParam(required = false) Long switchId,
+        @RequestParam(required = false) Long deviceId, @RequestParam(required = false) String role, @RequestParam(required = false) String status
+    ) {
+        return macMonitoringService.pagePolicies(current, size == null ? limit : size, switchId, deviceId, role, status);
+    }
+
+    @PostMapping("/policies/{id}/status")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')")
+    public Map<String, Object> policyStatus(@PathVariable Long id, @RequestBody Map<String, String> request, Principal principal) {
+        return macMonitoringService.setPolicyStatus(id, request.get("status"), principal.getName());
     }
 
     @PostMapping("/policies")
