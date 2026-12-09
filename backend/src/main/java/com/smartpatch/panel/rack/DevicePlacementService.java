@@ -3,6 +3,7 @@ package com.smartpatch.panel.rack;
 import com.smartpatch.panel.model.entity.Device;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
@@ -136,18 +137,13 @@ public class DevicePlacementService {
             device.setSnmpCommunity(null);
             return;
         }
-        if (!StringUtils.hasText(device.getSnmpVersion())) {
-            throw badRequest("交换机必须选择 SNMP 版本");
-        }
-        String version = device.getSnmpVersion().trim().toLowerCase(java.util.Locale.ROOT);
-        if (!Set.of("v1", "v2c").contains(version)) {
-            throw badRequest("当前采集器仅支持 SNMP v1 或 v2c，请修改后保存");
-        }
-        if (!StringUtils.hasText(device.getSnmpCommunity())) {
-            throw badRequest("交换机必须填写 SNMP 团体字");
+        String version = StringUtils.hasText(device.getSnmpVersion())
+            ? device.getSnmpVersion().trim().toLowerCase(Locale.ROOT) : null;
+        if (version != null && !Set.of("v1", "v2c").contains(version)) {
+            throw badRequest("当前采集器仅支持 SNMP v1 或 v2c，请选择支持的版本或清空版本后保存");
         }
         device.setSnmpVersion(version);
-        device.setSnmpCommunity(device.getSnmpCommunity().trim());
+        device.setSnmpCommunity(StringUtils.hasText(device.getSnmpCommunity()) ? device.getSnmpCommunity().trim() : null);
     }
 
     public void validatePlacement(int capacity, int startU, int uHeight, List<OccupiedRange> occupied) {

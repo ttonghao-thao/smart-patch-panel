@@ -64,7 +64,7 @@ V6 引入 `device_types`、`port_types`、`info_point_types`、`room_types`，�
 <a id="ports"></a>
 ## Switch与端口事实
 
-交换机资产为devices，nms_switches.device_id连接采集目标；nms_switch_ports保存可变SNMP观测接口，nms_mac_snapshots保存观测MAC。资产IP可空，但有效采集目标必须配置IP、v1/v2c及团体字。
+交换机资产为 `devices`，`nms_switches.device_id` 连接采集目标。`nms_switch_ports` 保存 SNMP 观测接口，`nms_mac_snapshots` 保存观测 MAC。资产的管理 IP、SNMP 版本和团体字分别可空。可采集的目标需同时具备管理 IP、v1/v2c 和团体字。[设备保存与采集契约](INTERFACES.md#switch)
 
 | 标识 | 含义 |
 |---|---|

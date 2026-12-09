@@ -59,7 +59,7 @@ const supportedSnmpVersions = ['v1', 'v2c'];
 function emptyForm() {
   return {
     deviceId: '', sourceType: 'MANUAL', customerId: '', deviceType: 'SWITCH', modelId: undefined as number | undefined,
-    ipAddress: '', snmpVersion: 'v2c', snmpCommunity: '', rackId: undefined as number | undefined,
+    ipAddress: '', snmpVersion: '', snmpCommunity: '', rackId: undefined as number | undefined,
     startU: undefined as number | undefined, uHeight: undefined as number | undefined, status: 'ACTIVE'
   };
 }
@@ -192,7 +192,7 @@ function openEdit(asset: DeviceAsset) {
   form.value = {
     deviceId: asset.deviceId || '', sourceType: asset.sourceType || 'MANUAL', customerId: asset.customerId || '',
     deviceType: asset.deviceType || 'SWITCH', modelId: asset.modelId, ipAddress: asset.ipAddress || '',
-    snmpVersion: asset.snmpVersion || 'v2c', snmpCommunity: asset.snmpCommunity || '', rackId: asset.rackId,
+    snmpVersion: asset.snmpVersion || '', snmpCommunity: asset.snmpCommunity || '', rackId: asset.rackId,
     startU: asset.startU, uHeight: asset.uHeight, status: asset.assetStatus || 'ACTIVE'
   };
   dialogVisible.value = true;
@@ -206,13 +206,13 @@ async function save() {
   if (form.value.deviceType === 'ELECTRONIC_PATCH_PANEL' && !form.value.modelId) return ElMessage.warning('请先在所属 DTU 行设置统一配线架型号');
   if (form.value.deviceType !== 'ELECTRONIC_PATCH_PANEL' && !form.value.modelId) return ElMessage.warning('请选择设备型号');
   if (form.value.rackId && !form.value.startU) return ElMessage.warning('选择所属机柜后必须选择起始 U 位');
-  if (form.value.deviceType === 'SWITCH' && (!form.value.snmpVersion || !form.value.snmpCommunity.trim())) return ElMessage.warning('交换机必须填写 SNMP 配置');
-  if (unsupportedSnmpVersion.value) return ElMessage.warning('当前采集器仅支持 SNMP v1 或 v2c，请修改版本后保存');
+  if (unsupportedSnmpVersion.value) return ElMessage.warning('请选择 SNMP v1、v2c 或清空版本后保存');
   saving.value = true;
   try {
     const payload = {
       ...form.value,
       deviceId: form.value.deviceId.trim(), ipAddress: form.value.ipAddress.trim() || null,
+      snmpVersion: form.value.snmpVersion || null,
       snmpCommunity: form.value.snmpCommunity.trim() || null,
       rackId: form.value.rackId || null, startU: form.value.rackId ? form.value.startU : null,
       uHeight: Number(selectedModel.value?.u_height || form.value.uHeight || 1)
@@ -427,15 +427,18 @@ onUnmounted(() => {
         <el-form-item label="厂商"><el-input :model-value="brandName({ modelId: form.modelId })" disabled /></el-form-item>
         <el-form-item v-if="selectedDeviceType?.supports_ip" label="管理IP"><el-input v-model="form.ipAddress" placeholder="选填" /></el-form-item>
         <template v-if="form.deviceType === 'SWITCH'">
-          <el-form-item label="SNMP版本" required>
-            <el-select v-model="form.snmpVersion" class="full">
-              <el-option v-if="unsupportedSnmpVersion" :label="`${form.snmpVersion}（当前不支持，请改为 v1/v2c）`" :value="form.snmpVersion" disabled />
+          <el-form-item label="SNMP版本">
+            <el-select v-model="form.snmpVersion" class="full" clearable placeholder="选填">
+              <el-option v-if="unsupportedSnmpVersion" :label="`${form.snmpVersion}（采集器不支持）`" :value="form.snmpVersion" disabled />
               <el-option label="v1" value="v1" />
               <el-option label="v2c" value="v2c" />
             </el-select>
-            <div v-if="unsupportedSnmpVersion" class="field-tip">旧配置仍可查看；当前采集器无法使用该版本，保存前必须改为 v1 或 v2c。</div>
+            <div v-if="unsupportedSnmpVersion" class="field-tip">保存前请选择 v1、v2c 或清空版本。</div>
           </el-form-item>
-          <el-form-item label="SNMP团体字" required><el-input v-model="form.snmpCommunity" /></el-form-item>
+          <el-form-item label="SNMP团体字">
+            <el-input v-model="form.snmpCommunity" clearable placeholder="选填" />
+            <div class="field-tip">管理 IP、SNMP 版本和团体字均已配置的交换机可参与 SNMP 采集。</div>
+          </el-form-item>
         </template>
         <el-divider content-position="left">安装位置</el-divider>
         <el-form-item label="所属机柜"><el-select v-model="form.rackId" class="full" clearable filterable placeholder="选择配线间机柜" @change="onRackChange"><el-option v-for="rack in racks" :key="rack.id" :label="rackLabel(rack)" :value="rack.id" /></el-select></el-form-item>

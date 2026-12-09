@@ -26,7 +26,7 @@
 | 产品范围收缩 | 维持当前SPP运维与服务中心；退出旧GIS/巡检/分析/集成/批量运维页面，保留正式业务导出 | [ADR-019](decisions/ADR-019-p2-scope-cleanup-and-real-snmp-mac-scan.md)、[ADR-020](decisions/ADR-020-remove-health-and-consolidate-ops-loop.md)、[ADR-022](decisions/ADR-022-remove-legacy-batch-operations.md)、[ADR-024](decisions/ADR-024-service-command-query-and-test-command-boundary.md) |
 | DTU配置范围 | 7.15按已注册租户广播；指定一台或多台走正式APPLY命令，旧通用执行旁路已关闭 | [ADR-023](decisions/ADR-023-dtu-broadcast-config-tenant-scope.md)、[ADR-031](decisions/ADR-031-confirmed-baseline-domain-and-cad-rules.md) |
 | 真实VCT | 只通过受控SSH厂商适配器执行并留原始结果，不用模拟正常结果或任意CLI | [ADR-025](decisions/ADR-025-vct-cli-ssh-execution.md) |
-| 配置端口与观测接口 | 稳定配置事实独立于SNMP接口，不用ifIndex推断物理端口；MAC策略和VCT依赖明确边界 | [ADR-027](decisions/ADR-027-switch-configured-observed-port-boundary.md) |
+| 配置端口与观测接口 | 稳定配置事实独立于SNMP接口，不用ifIndex推断物理端口；MAC策略和VCT依赖明确边界。交换机可先登记与上架，配置齐备后参与 SNMP 采集 | [ADR-027](decisions/ADR-027-switch-configured-observed-port-boundary.md)、[设备保存契约](INTERFACES.md#switch) |
 | CAD 候选与引擎 | 选择已有楼栋。V2 是唯一识别引擎，PostgreSQL 单并发排队。CAD 候选与业务发布分开，保留来源、人工确认、事务和版本校验 | [ADR-028](decisions/ADR-028-building-multi-floor-dxf-review-publish.md)、[V2 替换](changes/2026-12-01-cad-recognition-v2.md) |
 | CAD 内部身份和编号证据 | I29 正式采用严格任务 ID、UUID 和共享目录。F113 使用属性、直连引线、块内文字、邻近关系、局部最优和人工确认的优先顺序。有效冲突保留来源并逐项确认。T27 保留 V1 离线对照与回滚资料，V2 全验收后才切换生产 | 2026-12-01 用户确认 · [整改追溯](changes/2026-12-01-cad-v2-remediation.md#第二轮整改) |
 | CAD 容器资源 | 默认运行上限 4 CPU / 8 GiB，启动按需使用且无资源预留。部署设备为 4 CPU / 8 GiB 或以上，识别执行槽为 1 | 2026-12-01 用户确认 · [部署与验收](DEPLOYMENT.md#cad-v2-升级) |

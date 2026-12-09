@@ -64,8 +64,8 @@ const switchForm = ref({
   modelId: undefined as number | undefined,
   deviceId: '',
   ipAddress: '',
-  snmpVersion: 'v2c',
-  snmpCommunity: 'public',
+  snmpVersion: '',
+  snmpCommunity: '',
   dtuControllerId: undefined as number | undefined,
   startU: 1,
   uHeight: 1
@@ -663,8 +663,8 @@ function openSwitchDialog(unit: number) {
     modelId: undefined,
     deviceId: '',
     ipAddress: '',
-    snmpVersion: 'v2c',
-    snmpCommunity: 'public',
+    snmpVersion: '',
+    snmpCommunity: '',
     dtuControllerId: undefined,
     startU: Math.min(unit, capacity),
     uHeight: 1
@@ -680,7 +680,7 @@ function onAvailableDeviceChange() {
     modelId: switchForm.value.modelId,
     deviceId: device.device_id,
     ipAddress: device.ip_address || '',
-    snmpVersion: device.snmp_version || 'v2c',
+    snmpVersion: device.snmp_version || '',
     snmpCommunity: device.snmp_community || '',
     dtuControllerId: isPatchPanelDevice.value
       ? dtuOptions.value.find((option) => option.same_rack)?.id
@@ -698,7 +698,7 @@ function onDeviceTypeChange() {
   switchForm.value.deviceId = '';
   switchForm.value.ipAddress = '';
   switchForm.value.uHeight = 1;
-  switchForm.value.snmpVersion = 'v2c';
+  switchForm.value.snmpVersion = '';
   switchForm.value.snmpCommunity = '';
   switchForm.value.dtuControllerId = undefined;
 }
@@ -708,7 +708,7 @@ function onModelChange() {
   selectedAvailableDeviceId.value = undefined;
   switchForm.value.deviceId = '';
   switchForm.value.ipAddress = '';
-  switchForm.value.snmpVersion = 'v2c';
+  switchForm.value.snmpVersion = '';
   switchForm.value.snmpCommunity = '';
   switchForm.value.dtuControllerId = isPatchPanelDevice.value
     ? dtuOptions.value.find((option) => option.same_rack)?.id
@@ -733,8 +733,8 @@ function openEditDeviceDialog(deviceId?: number | string) {
     modelId: device.modelId ?? undefined,
     deviceId: device.deviceId || '',
     ipAddress: device.ipAddress || '',
-    snmpVersion: device.snmpVersion || 'v2c',
-    snmpCommunity: device.snmpCommunity || 'public',
+    snmpVersion: device.snmpVersion || '',
+    snmpCommunity: device.snmpCommunity || '',
     dtuControllerId: Number(device.dtuControllerId || 0) || undefined,
     startU: Number(device.startU || 1),
     uHeight: Number(device.uHeight || 1)
@@ -774,11 +774,7 @@ async function saveSwitch() {
     ElMessage.warning('请选择设备类型和设备型号');
     return;
   }
-  if (isSwitchDevice.value && (!switchForm.value.snmpVersion || !switchForm.value.snmpCommunity.trim())) {
-    ElMessage.warning('交换机必须选择 SNMP 版本并填写 SNMP 团体字');
-    return;
-  }
-  if (isSwitchDevice.value && !['v1', 'v2c'].includes(switchForm.value.snmpVersion)) {
+  if (isSwitchDevice.value && switchForm.value.snmpVersion && !['v1', 'v2c'].includes(switchForm.value.snmpVersion)) {
     ElMessage.warning('当前采集器仅支持 SNMP v1 或 v2c，请到设备管理中修正旧配置');
     return;
   }
@@ -800,8 +796,8 @@ async function saveSwitch() {
       model: model?.model_code,
       modelId: switchForm.value.modelId,
       ipAddress: hasDeviceIp.value ? switchForm.value.ipAddress.trim() || null : null,
-      snmpVersion: isSwitchDevice.value ? switchForm.value.snmpVersion : null,
-      snmpCommunity: isSwitchDevice.value ? switchForm.value.snmpCommunity.trim() : null,
+      snmpVersion: isSwitchDevice.value ? switchForm.value.snmpVersion || null : null,
+      snmpCommunity: isSwitchDevice.value ? switchForm.value.snmpCommunity.trim() || null : null,
       dtuControllerId: isPatchPanelDevice.value ? switchForm.value.dtuControllerId : null,
       startU: switchForm.value.startU,
       uHeight: selectedTemplateUHeight.value,

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createRackGeometry, fittedPanelSize, getDeviceRect, UNIT_HEIGHT_PRESETS } from './rackGeometry';
+import { createRackGeometry, fittedPanelSize, fittedRackUnitHeight, getDeviceRect, UNIT_HEIGHT_PRESETS } from './rackGeometry';
 import { isRackRangeAvailable } from './rackWorkbench';
 
 describe('rack rendering geometry', () => {
@@ -9,12 +9,19 @@ describe('rack rendering geometry', () => {
     expect(rack.outerHeight - rack.installation.height).toBe(36);
     expect(rack.rows.map(({ unit }) => unit)).toEqual(Array.from({ length: capacity }, (_, index) => capacity - index));
     expect(rack.rows.flatMap(({ holes }) => holes.flat()).length).toBe(capacity * 6);
+    const mmPerPixel = 44.45 / rack.unitHeight;
     for (const { top, holes: [left, right] } of rack.rows) {
       expect(left).toHaveLength(3);
       expect(right).toHaveLength(3);
-      expect(left.map(({ y }) => y - top - rack.installation.y)).toEqual([4, 23, 42]);
+      const centers = left.map(({ y, height }) => (y + height / 2 - top - rack.installation.y) * mmPerPixel);
+      expect(centers[1]).toBeCloseTo(44.45 / 2);
+      expect(centers[1] - centers[0]).toBeCloseTo(15);
+      expect(centers[2] - centers[1]).toBeCloseTo(15);
       left.forEach((hole, index) => {
-        expect(right[index]).toEqual({ ...hole, x: rack.outerWidth - hole.x - hole.width });
+        expect(right[index]).toMatchObject({ y: hole.y, width: hole.width, height: hole.height });
+        expect(hole.x + right[index].x + hole.width).toBeCloseTo(rack.outerWidth);
+        expect(hole.width * mmPerPixel).toBeCloseTo(10);
+        expect(hole.height * mmPerPixel).toBeCloseTo(10);
         expect(hole.y + hole.height).toBeLessThan(rack.installation.y + top + 60);
       });
     }
@@ -24,10 +31,21 @@ describe('rack rendering geometry', () => {
     const rack = createRackGeometry(42, unitHeight);
     const top = getDeviceRect(rack, { uStart: 42, uHeight: 1 });
     const bottom = getDeviceRect(rack, { uStart: 1, uHeight: 1 });
-    expect(top).toEqual({ x: 0, y: 0, width: 500 * (unitHeight / 60), height: unitHeight });
+    expect(top).toMatchObject({ x: 0, y: 0, height: unitHeight });
+    expect(top.width / unitHeight).toBeCloseTo(482.6 / 44.45);
     expect(bottom.y + bottom.height).toBe(rack.installation.height);
     expect(getDeviceRect(rack, { uStart: 20, uHeight: 2 })).toMatchObject({ y: 21 * unitHeight, height: 2 * unitHeight });
     expect(getDeviceRect(rack, { uStart: 9, uHeight: 4 })).toMatchObject({ y: 30 * unitHeight, height: 4 * unitHeight });
+  });
+
+  it.each([[140, 650], [900, 540]])('preserves the 42U drawing proportions in a %i×%i viewport', (width, height) => {
+    const unitHeight = fittedRackUnitHeight(42, width, height);
+    const rack = createRackGeometry(42, unitHeight);
+    expect(rack.outerWidth).toBeLessThanOrEqual(width + 0.001);
+    expect(rack.outerHeight).toBeLessThanOrEqual(height + 0.001);
+    const mountingWidth = rack.rightRailX + rack.railWidth - rack.leftRailX;
+    expect(mountingWidth).toBeCloseTo(rack.installation.width);
+    expect(mountingWidth / rack.installation.height).toBeCloseTo(482.6 / 1866.9, 8);
   });
 
   it('scales the frame and holes with the panel', () => {

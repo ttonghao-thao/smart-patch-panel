@@ -5,46 +5,49 @@ export const UNIT_HEIGHT_PRESETS = { normal: 60, large: 72 } as const;
 export type UnitHeightPreset = keyof typeof UNIT_HEIGHT_PRESETS;
 export const DEFAULT_UNIT_HEIGHT = UNIT_HEIGHT_PRESETS.normal;
 
-// Standard-mode dimensions in CSS px. The portrait frame and the rack opening
-// are scaled together; the front panel width includes its edges over the rails.
-const STANDARD = {
-  installationWidth: 500,
+// Millimetres on the dimensioned mounting face, measured across the outside of both rails.
+const MOUNTING_FACE = {
+  unitHeight: 44.45,
+  width: 482.6,
+  railWidth: 18,
+  holeSize: 10,
+  holePitch: 15
+} as const;
+const FIRST_HOLE_TOP = (MOUNTING_FACE.unitHeight - MOUNTING_FACE.holeSize - 2 * MOUNTING_FACE.holePitch) / 2;
+const HOLE_OFFSETS = [FIRST_HOLE_TOP, FIRST_HOLE_TOP + MOUNTING_FACE.holePitch, FIRST_HOLE_TOP + 2 * MOUNTING_FACE.holePitch];
+
+// Decorative cabinet and label dimensions at the standard zoom in CSS px.
+const CABINET = {
   frameWidth: 60,
-  railWidth: 24,
-  railOverlap: 10,
   capHeight: 18,
   perspectiveInset: 58,
   perspectiveDepth: 54,
-  holeWidth: 9,
-  holeHeight: 14,
-  holeOffsets: [4, 23, 42],
   edgeWidth: 3,
   labelSize: 11
 } as const;
 const MIN_FRAME_WIDTH = 24;
 
 export function fittedRackUnitHeight(capacityU: number, width: number, height: number) {
-  const openingWidth = STANDARD.installationWidth + 2 * (STANDARD.railWidth - STANDARD.railOverlap);
-  const fullWidth = openingWidth + 2 * STANDARD.frameWidth;
-  const fullHeight = capacityU * DEFAULT_UNIT_HEIGHT + 2 * STANDARD.capHeight;
-  const scale = Math.min(1, width / fullWidth, (width - 2 * MIN_FRAME_WIDTH) / openingWidth, height / fullHeight);
+  const mountingWidth = MOUNTING_FACE.width * DEFAULT_UNIT_HEIGHT / MOUNTING_FACE.unitHeight;
+  const fullWidth = mountingWidth + 2 * CABINET.frameWidth;
+  const fullHeight = capacityU * DEFAULT_UNIT_HEIGHT + 2 * CABINET.capHeight;
+  const scale = Math.min(1, width / fullWidth, (width - 2 * MIN_FRAME_WIDTH) / mountingWidth, height / fullHeight);
   return Math.max(1, DEFAULT_UNIT_HEIGHT * scale);
 }
 
 export function createRackGeometry(capacityU: number, unitHeight: number, compactUnits?: readonly number[]) {
   const scale = unitHeight / DEFAULT_UNIT_HEIGHT;
-  const frameWidth = Math.max(MIN_FRAME_WIDTH, STANDARD.frameWidth * scale);
-  const railWidth = STANDARD.railWidth * scale;
-  const capHeight = STANDARD.capHeight * scale;
-  const installationX = frameWidth + railWidth - STANDARD.railOverlap * scale;
-  const installationWidth = STANDARD.installationWidth * scale;
+  const pixelsPerMm = unitHeight / MOUNTING_FACE.unitHeight;
+  const frameWidth = Math.max(MIN_FRAME_WIDTH, CABINET.frameWidth * scale);
+  const railWidth = MOUNTING_FACE.railWidth * pixelsPerMm;
+  const capHeight = CABINET.capHeight * scale;
+  const installationWidth = MOUNTING_FACE.width * pixelsPerMm;
   const unitNumbers = compactUnits ?? Array.from({ length: capacityU }, (_, index) => capacityU - index);
   const installationHeight = unitNumbers.length * unitHeight;
-  const installation: Rect = { x: installationX, y: capHeight, width: installationWidth, height: installationHeight };
-  const outerWidth = installationWidth + 2 * installationX;
+  const installation: Rect = { x: frameWidth, y: capHeight, width: installationWidth, height: installationHeight };
+  const outerWidth = installationWidth + 2 * frameWidth;
   const outerHeight = installationHeight + 2 * capHeight;
-  const holeWidth = STANDARD.holeWidth * scale;
-  const holeHeight = STANDARD.holeHeight * scale;
+  const holeSize = MOUNTING_FACE.holeSize * pixelsPerMm;
   const leftRailX = frameWidth;
   const rightRailX = outerWidth - frameWidth - railWidth;
   return {
@@ -58,20 +61,20 @@ export function createRackGeometry(capacityU: number, unitHeight: number, compac
     railWidth,
     leftRailX,
     rightRailX,
-    perspectiveInset: STANDARD.perspectiveInset * scale,
-    perspectiveDepth: Math.min(STANDARD.perspectiveDepth * scale, installationHeight / 3),
-    edgeWidth: STANDARD.edgeWidth * scale,
+    perspectiveInset: CABINET.perspectiveInset * scale,
+    perspectiveDepth: Math.min(CABINET.perspectiveDepth * scale, installationHeight / 3),
+    edgeWidth: CABINET.edgeWidth * scale,
     // Retain legibility in the full-rack view as the font shrinks with each U.
-    labelSize: Math.min(unitHeight * 0.8, STANDARD.labelSize * scale + 7 * Math.max(0, 1 - scale)),
+    labelSize: Math.min(unitHeight * 0.8, CABINET.labelSize * scale + 7 * Math.max(0, 1 - scale)),
     rows: unitNumbers.map((unit, index) => ({
       unit,
       top: index * unitHeight,
       folded: index > 0 && unitNumbers[index - 1] - unit > 1,
-      holes: [leftRailX, rightRailX].map((railX) => STANDARD.holeOffsets.map((offset) => ({
-        x: railX + (railWidth - holeWidth) / 2,
-        y: capHeight + index * unitHeight + offset * scale,
-        width: holeWidth,
-        height: holeHeight
+      holes: [leftRailX, rightRailX].map((railX) => HOLE_OFFSETS.map((offset) => ({
+        x: railX + (railWidth - holeSize) / 2,
+        y: capHeight + index * unitHeight + offset * pixelsPerMm,
+        width: holeSize,
+        height: holeSize
       })))
     }))
   };

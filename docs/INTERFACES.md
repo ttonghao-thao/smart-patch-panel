@@ -178,7 +178,9 @@ CONTROL.payload={command,target,params}。下表target为报文目标，不是RE
 <a id="switch"></a>
 ## SNMP、SSH与VCT
 
-SNMP4J Collector和设备保存校验只接受v1/v2c，从已配置IP/版本/团体字目标读系统、接口和MAC；旧v3记录可查看但保存时必须改为支持版本。OID、端口命名/物理识别及绑定规则以[Snmp4jNmsSwitchCollector.java](../backend/src/main/java/com/smartpatch/panel/service/snmp/Snmp4jNmsSwitchCollector.java)、[NmsSnmpPollingService.java](../backend/src/main/java/com/smartpatch/panel/service/NmsSnmpPollingService.java)及其调用适配器为准。扫描不做Ping/ARP全网资产发现，SNMPv3、所有MIB和LLDP覆盖未实现。
+`POST /api/devices` 和 `PUT /api/devices/{id}` 允许交换机的 `ipAddress`、`snmpVersion`、`snmpCommunity` 分别留空，空白归一为 `null`。`snmpVersion` 填写时仅接受 v1 或 v2c。旧 v3 可查看，保存时可清空版本或改为受支持的版本。设备型号及上架校验继续按设备规则执行。
+
+SNMP4J Collector 从管理 IP、受支持版本和团体字均已配置的目标读取系统、接口和 MAC。清空任一配置后，已有目标保留历史观测并暂停 SNMP 采集。资料补齐后复用原目标。OID、端口命名、物理识别及绑定以 [Snmp4jNmsSwitchCollector.java](../backend/src/main/java/com/smartpatch/panel/service/snmp/Snmp4jNmsSwitchCollector.java) 和 [NmsSnmpPollingService.java](../backend/src/main/java/com/smartpatch/panel/service/NmsSnmpPollingService.java) 为准。扫描范围为已配置交换机，覆盖 v1/v2c 支持的系统、接口及 MAC 数据。
 
 VCT只使用固定Huawei VRP/H3C Comware/Cisco IOS适配器；接口名严格校验，不接受任意CLI。SSHJ连接固定SHA-256主机指纹，密码经部署密钥AES-GCM加密，探测只提供待核对候选值；不自动enable提权。[VctVendorProfile.java](../backend/src/main/java/com/smartpatch/panel/service/vct/VctVendorProfile.java)、[SshjSwitchCliClient.java](../backend/src/main/java/com/smartpatch/panel/service/vct/SshjSwitchCliClient.java)、[VctCredentialCipher.java](../backend/src/main/java/com/smartpatch/panel/service/vct/VctCredentialCipher.java)。
 

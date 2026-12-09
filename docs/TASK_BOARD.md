@@ -8,6 +8,8 @@
 
 - 设备型号支持背面样张，机柜支持双面查看和缩放，柜体间距为 60 px，U 位字号随缩放调整，端口管理后台同步移除加载遮罩。[变更与验收](changes/2026-12-08-rack-rear-and-port-refresh.md)
 
+- 二维机柜按实物安装尺寸校准，交换机 SNMP 两字段改为选填。[变更与验收](changes/2026-12-07-rack-dimensions-optional-snmp.md)
+
 - 部署反馈整改见[全柜显示与 CAD 发布归属复核](changes/2026-12-07-rack-fit-cad-floor-review.md)。
 
 - 机柜二维正视图按参考样张重构，实施与验收见[机柜可视化方案](rack-visualization-redesign.md#实施与验收记录)。
@@ -32,12 +34,13 @@
 ## BLOCKED
 
 - CAD V2 最终验收等待独立验收报告与 280 项原矩阵、参考工程图的人工标注、可强制执行 4 CPU / 8 GiB 的目标 Linux Compose 环境及现网回滚备份。[待完成项与上线影响](changes/2026-12-01-cad-v2-remediation.md#生产切换待完成项) · [回归清单](regression/cad-building-import.md)
+- CAD V2 首轮独立交付验收未通过，原报告记录 Compose 健康检查、复核保留、坐标、几何及拓扑缺陷。[独立验收报告与矩阵](changes/2026-12-01-cad-v2-independent-acceptance.md)
 - P01 Windows 原生生产部署暂缓。[历史设计](archive/designs/superpowers/specs/2026-09-08-windows-native-deployment-design.md)
 - 现场验收待环境与设备。覆盖浏览器权限和实时通道、CAD/导入/报表、整栈重启和备份恢复、Broker 断线和多层 Topic、DTU/配线架及交换机。[回归清单](regression/README.md)
 
 ## KNOWN ISSUES
 
 - WebSocket一次性票据和Excel预览均为单Backend进程范围；横向扩容前必须设计共享或可验证状态。Excel当前以TTL、容量限制和重新校验控制风险。
-- SNMP采集只支持v1/v2c；旧v3记录可查看但必须改为受支持版本后才能保存，完整v3凭据链未实现。
+- SNMP 采集支持 v1/v2c。旧 v3 版本可查看，保存前可清空或改为受支持的版本。[采集与保存契约](INTERFACES.md#switch)
 - CAD 已声明单位仍用于图内识别。现场长度和物理端口连通性由测量、资产及设备观测确认。二层参考图的点位稀疏仍需标注核对。
 - 报表不保存历史时点快照；设备报表是当前明细，其他报表按当前或明确事件时间统计。

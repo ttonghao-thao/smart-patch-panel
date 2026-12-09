@@ -48,6 +48,7 @@ async function installRackApi(page: Page, role = 'ADMIN') {
     device(11, 43, 40, 0), device(12, 43, 35, 2), device(13, 43, 30, 2, 3),
     device(14, 43, 28, 1), device(15, 43, 1, 3)
   ];
+  Object.assign(details[0].device, { snmpVersion: null, snmpCommunity: null });
   const dense = Array.from({ length: 10 }, (_, index) => device(30 + index, 44, index * 2 + 2, 2));
   const manual = { id: 1, rack_id: 43, port_a_id: 1101, port_b_id: 1401, source: 'MANUAL' as const,
     verification_state: 'CORRECT' as const, switch_device_id: 'SW-1U-11', panel_device_id: 'PP-1U-14',
@@ -165,6 +166,7 @@ test('captures the original rack with the same resource fixture', async ({ page 
 
 const structure = (page: Page) => stage(page).locator('.rack-structure');
 const canvas = (page: Page) => page.locator('[data-scroll-region="rack-canvas"]');
+const mountingWidth = (unitHeight: number) => 482.6 / 44.45 * unitHeight;
 
 async function expectRack(page: Page, units: number[], unitHeight: number) {
   await expect(structure(page).locator('[data-rack-unit]')).toHaveCount(units.length);
@@ -188,6 +190,7 @@ async function expectRack(page: Page, units: number[], unitHeight: number) {
     }
   }
   await expect(page.locator('.rack-frame')).toHaveCSS('height', units.length * unitHeight + 'px');
+  expect((await page.locator('.rack-frame').boundingBox())!.width).toBeCloseTo(mountingWidth(unitHeight), 1);
 }
 
 const descending = (count: number) => Array.from({ length: count }, (_, index) => count - index);
@@ -196,6 +199,8 @@ async function expectFullRackInViewport(page: Page, capacity: number) {
   await expect(stage(page)).toBeInViewport({ ratio: 1 });
   await expect(structure(page).locator('.rack-u-label')).toHaveText(descending(capacity).map(unit => 'U' + unit));
   await expect.poll(() => canvas(page).evaluate(element => element.scrollHeight === element.clientHeight)).toBe(true);
+  const bounds = await page.locator('.rack-frame').boundingBox();
+  expect(bounds!.width / bounds!.height).toBeCloseTo(482.6 / (44.45 * capacity), 3);
 }
 
 async function expectEndpoints(page: Page, pairs: number[][]) {
@@ -252,26 +257,26 @@ test('renders rack capacities, preset scaling, folded rows and existing panel ar
   await expectEndpoints(page, [[1101, 1401], [1103, 1403]]);
   await useMode(page, '标准');
   await expectRack(page, descending(42), 60);
-  await expect(page.locator('.rack-frame')).toHaveCSS('width', '500px');
   await expectEndpoints(page, [[1101, 1401], [1103, 1403]]);
   const dimensions = await stage(page).locator('.rack-device-item').evaluateAll((devices) => devices.map((device) => {
     const height = device.getBoundingClientRect().height;
     const image = device.querySelector('img')!;
     const rect = image.getBoundingClientRect();
-    return [height, rect.width, rect.height, Math.abs(rect.width / rect.height - image.naturalWidth / image.naturalHeight)];
+    return [height, rect.width, rect.height, image.naturalWidth / image.naturalHeight];
   }));
-  expect(dimensions.map(([height, width, imageHeight]) => [height, width, imageHeight])).toEqual([
-    [60, 500, 60], [120, 500, 120], [180, 500, 120], [60, 500, 60], [60, 500, 60]
-  ]);
-  expect(dimensions.every(([, , , error]) => error < 0.01)).toBe(true);
+  expect(dimensions.map(([height]) => height)).toEqual([60, 120, 180, 60, 60]);
+  for (const [height, width, imageHeight, aspect] of dimensions) {
+    expect(width).toBeCloseTo(Math.min(mountingWidth(60), height * aspect), 1);
+    expect(imageHeight).toBeCloseTo(width / aspect, 1);
+  }
   const hotspotOffset = await port(page, 1101).evaluate((hotspot) => {
     const imageBox = hotspot.closest('.rack-device-image-box')!;
     const image = imageBox.querySelector('img')!.getBoundingClientRect();
     const rect = hotspot.getBoundingClientRect();
-    return { x: rect.x - image.x, y: rect.y - image.y };
+    return { x: rect.x - image.x, y: rect.y - image.y, width: image.width, height: image.height };
   });
-  expect(hotspotOffset.x).toBeCloseTo(500 * 0.027, 1);
-  expect(hotspotOffset.y).toBeCloseTo(60 * 0.424, 1);
+  expect(hotspotOffset.x).toBeCloseTo(hotspotOffset.width * 0.027, 1);
+  expect(hotspotOffset.y).toBeCloseTo(hotspotOffset.height * 0.424, 1);
   if (recordVisuals) {
     await capture(page, info, 'after-42-partial');
     await captureFullRack(page, info, 'standard-42u');
@@ -287,7 +292,6 @@ test('renders rack capacities, preset scaling, folded rows and existing panel ar
   }
   await useMode(page, '放大');
   await expectRack(page, descending(42), 72);
-  await expect(page.locator('.rack-frame')).toHaveCSS('width', '600px');
   await expectEndpoints(page, [[1101, 1401], [1103, 1403]]);
   if (recordVisuals) await captureFullRack(page, info, 'large-42u');
   await useMode(page, '标准');
@@ -346,7 +350,8 @@ test('keeps links and port actions aligned through scroll, rack switches, and de
   await expect(page.getByRole('dialog')).toBeVisible();
   await chooseDialogOption(page, '安装 U 位', 'U39');
   await page.getByRole('dialog').getByRole('button', { name: '保存', exact: true }).click();
-  await expect.poll(() => writes.find((write) => write.path === '/api/devices/11')?.data.startU).toBe(39);
+  await expect.poll(() => writes.find((write) => write.path === '/api/devices/11')?.data)
+    .toMatchObject({ startU: 39, snmpVersion: null, snmpCommunity: null });
   await expect(switchImage.locator('../..')).toHaveCSS('top', '180px');
   measurements.push(await expectEndpoints(page, [[1101, 1401], [1103, 1403]]));
   console.log(info.project.name + ' max port-to-link error (CSS px): ' + Math.max(...measurements).toFixed(3));
@@ -437,7 +442,7 @@ test('keeps rack inspection read-only for a viewer, including at narrow viewport
   await page.setViewportSize({ width: 1000, height: 768 });
   await expectFullRackInViewport(page, 42);
   await useMode(page, '放大');
-  await expect(page.locator('.rack-frame')).toHaveCSS('width', '600px');
+  await expect.poll(async () => (await page.locator('.rack-frame').boundingBox())?.width).toBeCloseTo(mountingWidth(72), 1);
   await expect.poll(() => canvas(page).evaluate((element) => element.scrollWidth - element.clientWidth)).toBeGreaterThan(0);
   await canvas(page).evaluate((element) => element.scrollTo(470, 200));
   await expect.poll(() => canvas(page).evaluate((element) => element.scrollLeft)).toBeGreaterThan(0);

@@ -16,6 +16,8 @@ import com.smartpatch.panel.model.entity.Device;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.ArgumentMatchers;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -258,22 +260,24 @@ class DevicePlacementServiceTest {
         assertEquals(null, device.getSnmpCommunity());
     }
 
-    @Test
-    void switchRequiresSnmpVersionAndCommunity() {
+    @ParameterizedTest
+    @CsvSource({", , ,", "' ', ' ', ,", "' V2C ', , v2c,", ", ' site-ro ', , site-ro"})
+    void switchAcceptsOptionalSnmpFields(String version, String community, String expectedVersion, String expectedCommunity) {
         JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
         DevicePlacementService placementService = new DevicePlacementService(jdbcTemplate);
         Device device = new Device();
-        device.setDeviceId("SW-REQUIRES-SNMP");
-        device.setRackId(9L);
+        device.setDeviceId("SW-ASSET");
         device.setModelId(3L);
-        device.setStartU(1);
-        when(jdbcTemplate.queryForObject(contains("join rooms"), eq(Long.class), eq(9L))).thenReturn(1L);
+        device.setSnmpVersion(version);
+        device.setSnmpCommunity(community);
         when(jdbcTemplate.queryForMap(contains("from device_models"), eq(3L)))
             .thenReturn(Map.of("modelCode", "SW-24", "deviceCategory", "SWITCH", "uHeight", 1));
 
-        ResponseStatusException error = assertThrows(ResponseStatusException.class, () -> placementService.validate(device, null));
+        placementService.validate(device, null);
 
-        assertTrue(error.getReason().contains("SNMP"));
+        assertEquals("READY", device.getProfileStatus());
+        assertEquals(expectedVersion, device.getSnmpVersion());
+        assertEquals(expectedCommunity, device.getSnmpCommunity());
     }
 
     @Test

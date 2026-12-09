@@ -80,7 +80,7 @@ function portStyle(port: DevicePort) {
   <div
     class="rack-device-item"
     :class="{ 'is-selected': selected, 'is-abnormal': hasErrorPort }"
-    :style="{ height: `${height}px` }"
+    :style="{ height: `${height}px`, backgroundSize: `100% ${imageSize.height}px` }"
     role="button"
     tabindex="0"
     @click.stop="emit('deviceClick', device)"
@@ -129,7 +129,7 @@ function portStyle(port: DevicePort) {
   padding: 0;
   border: none;
   border-radius: 0;
-  background: transparent;
+  background: linear-gradient(#3b3d41, #2a2c30) center / 100% 100% no-repeat;
   color: #e5e7eb;
   cursor: pointer;
   overflow: hidden;
