@@ -1,0 +1,144 @@
+package com.smartpatch.panel.service;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.Mockito.when;
+
+import com.smartpatch.panel.service.snmp.NmsSnmpSnapshot;
+import com.smartpatch.panel.service.snmp.NmsSnmpSwitchCollector;
+import com.smartpatch.panel.service.snmp.SnmpMacEntry;
+import com.smartpatch.panel.service.snmp.SnmpPortSnapshot;
+import com.smartpatch.panel.service.vct.SwitchCliClient;
+import com.smartpatch.panel.service.vct.VctJobRecovery;
+import java.time.Duration;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.web.server.ResponseStatusException;
+
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
+    "spring.cache.type=none", "app.bootstrap-admin.enabled=false", "app.nms.snmp.enabled=false",
+    "app.nms.vct.credential-key=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+})
+@DirtiesContext
+@EnabledIfEnvironmentVariable(named = "SPP_OPS_POSTGRES_TEST", matches = "1")
+class SppOperationsPostgresTest {
+
+    @Autowired JdbcTemplate jdbc;
+    @Autowired SnmpMacScanService scans;
+    @Autowired SnmpMacScanWorker worker;
+    @Autowired NmsVctService vct;
+    @Autowired VctJobRecovery vctRecovery;
+    @MockBean NmsSnmpSwitchCollector collector;
+    @MockBean SwitchCliClient cli;
+
+    @Test
+    void persistsMixedScanAndTargetedRetryAndKeepsVctExecutionSeparateFromCableFault() throws Exception {
+        Long zero = device("QA-OPS-ZERO", "192.0.2.10");
+        Long retry = device("QA-OPS-RETRY", "192.0.2.11");
+        Long retryPort = jdbc.queryForObject("""
+            insert into ports(device_id, port_id, port_name, port_type) values (?, 1, 'Gi1/0/1', 'RJ45') returning id
+            """, Long.class, retry);
+        when(collector.collect(argThat(target -> target != null && target.host().equals("192.0.2.10"))))
+            .thenReturn(new NmsSnmpSnapshot("zero", "fixture", null, List.of(), List.of()));
+        when(collector.collect(argThat(target -> target != null && target.host().equals("192.0.2.11"))))
+            .thenThrow(new IllegalStateException("fixture timeout"))
+            .thenReturn(new NmsSnmpSnapshot("retry", "fixture", null,
+                List.of(new SnmpPortSnapshot(101, "Gi1/0/1", "Gi1/0/1", 6, "UP", "UP", 1000L)),
+                List.of(new SnmpMacEntry(101, "02:01:02:03:04:05", 10))));
+
+        Long first = scans.createJob(null, null, List.of(zero, retry), "test").jobId();
+        assertThatThrownBy(() -> scans.createJob(null, null, List.of(retry), "test"))
+            .isInstanceOf(ResponseStatusException.class).hasMessageContaining("其他扫描任务");
+        worker.execute(first);
+        var original = await(() -> scans.job(first), "PARTIAL_FAILED");
+        assertThat(original).containsEntry("success_count", 1).containsEntry("failure_count", 1).containsEntry("result_count", 0L);
+        var rows = jdbc.queryForList("select * from scan_job_targets where job_id = ? order by id", first);
+        assertThat(rows.get(0)).containsEntry("status", "SUCCESS").containsEntry("mac_count", 0);
+        assertThat(rows.get(1)).containsEntry("status", "FAILED").containsEntry("error_code", "COLLECTION_FAILED");
+        assertThatThrownBy(() -> scans.retry(first, List.of((Long) rows.get(0).get("id")), "test"))
+            .isInstanceOf(ResponseStatusException.class);
+
+        Long second = scans.retry(first, null, "test").jobId();
+        worker.execute(second);
+        assertThat(await(() -> scans.job(second), "SUCCESS")).containsEntry("parent_job_id", first).containsEntry("result_count", 1L);
+        assertThat(scans.job(first)).containsEntry("status", "PARTIAL_FAILED").containsEntry("result_count", 0L);
+        assertThat(jdbc.queryForMap("select device_port_id, if_index from scan_results where job_id = ?", second))
+            .containsEntry("device_port_id", retryPort).containsEntry("if_index", 101);
+        assertThat(jdbc.queryForObject("select count(*) from nms_mac_snapshots where scan_job_id = ?", Long.class, second)).isEqualTo(1);
+
+        Long switchId = jdbc.queryForObject("select id from nms_switches where device_id = ?", Long.class, retry);
+        vct.saveCliConfig(switchId, Map.of("vendorProfile", "CISCO_IOS", "username", "test", "password", "fixture-password",
+            "hostKeyFingerprint", "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"), "test");
+        assertThatThrownBy(() -> vct.requestManualTestForDevicePort(retryPort, "MANUAL", "test", false))
+            .isInstanceOf(ResponseStatusException.class).hasMessageContaining("可能短暂中断");
+        CountDownLatch release = new CountDownLatch(1);
+        when(cli.execute(any(), anyList())).thenAnswer(call -> {
+            if (!release.await(8, TimeUnit.SECONDS)) throw new IllegalStateException("test release timeout");
+            return "Password: fixture-password\nPair A length: 9 meters\nPair A state: Open";
+        });
+        Long job = (Long) vct.requestManualTestForDevicePort(retryPort, "MANUAL", "test", true).get("id");
+        try {
+            assertThat(await(() -> vct.job(job), "RUNNING")).containsEntry("device_port_id", retryPort);
+            assertThatThrownBy(() -> vct.requestManualTestForDevicePort(retryPort, "MANUAL", "test", true))
+                .isInstanceOf(ResponseStatusException.class).hasMessageContaining("已有");
+        } finally {
+            release.countDown();
+        }
+        var result = await(() -> vct.job(job), "COMPLETED");
+        assertThat(result).containsEntry("result_status", "FAULT").doesNotContainKeys("raw_result", "result_json");
+        assertThat(vct.output(job).get("output").toString()).contains("已脱敏").doesNotContain("fixture-password");
+    }
+
+    @Test
+    void interruptedScanAllowsRetryAndInterruptedVctDoesNotReexecute() {
+        Long device = device("QA-OPS-RESTART", "192.0.2.12");
+        Long scan = scans.createJob(null, null, List.of(device), "test").jobId();
+        jdbc.update("update scan_jobs set status = 'RUNNING' where id = ?", scan);
+        jdbc.update("update scan_job_targets set status = 'RUNNING', started_at = now() where job_id = ?", scan);
+        worker.recoverInterruptedJobs();
+        assertThat(scans.job(scan)).containsEntry("status", "UNKNOWN").containsEntry("unknown_count", 1);
+        assertThat(scans.retry(scan, null, "test").deviceIds()).containsExactly(device);
+
+        Long vctJob = jdbc.queryForObject("""
+            insert into nms_vct_jobs(job_no, trigger_type, status, started_at)
+            values ('QA-OPS-INTERRUPTED', 'MANUAL', 'RUNNING', now()) returning id
+            """, Long.class);
+        vctRecovery.onApplicationReady();
+        vctRecovery.recoverAndDispatch();
+        assertThat(vct.job(vctJob)).containsEntry("status", "UNKNOWN").containsEntry("result_status", null);
+    }
+
+    private Long device(String code, String ip) {
+        return jdbc.queryForObject("""
+            insert into devices(device_id, device_type, ip_address, snmp_version, snmp_community)
+            values (?, 'SWITCH', ?, 'v2c', 'isolated-fixture') returning id
+            """, Long.class, code, ip);
+    }
+
+    private Map<String, Object> await(Supplier<Map<String, Object>> query, String expected) throws InterruptedException {
+        long deadline = System.nanoTime() + Duration.ofSeconds(12).toNanos();
+        Map<String, Object> row;
+        do {
+            row = query.get();
+            if (expected.equals(row.get("status"))) return row;
+            if (!Set.of("PENDING", "RUNNING").contains(row.get("status"))) break;
+            Thread.sleep(50);
+        } while (System.nanoTime() < deadline);
+        assertThat(row).containsEntry("status", expected);
+        return row;
+    }
+}

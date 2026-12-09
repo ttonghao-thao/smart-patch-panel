@@ -18,7 +18,7 @@
 .ops-device-option small, .ops-muted { color: var(--spp-text-secondary, #5e6c7e); font-size: 12px; }
 .el-select-dropdown__item:has(.ops-device-option) { height: auto; }
 .ops-picker-footer { justify-content: space-between; white-space: normal; }
-.ops-table { min-width: 0; max-width: 100%; }
+.ops-table { min-width: 0; max-width: 100%; position: relative; }
 .ops-table .el-table { width: 100%; }
 .ops-table .el-table__cell { height: 38px; padding: 3px 0; }
 .ops-table .cell { font-size: 13px; }
@@ -49,3 +49,8 @@
 
 .ops-table a, .ops-workspace a:not(.el-button), .ops-drawer a { color: var(--el-color-primary); }
 .ops-table a + a, .ops-table a + .el-button { margin-left: 8px; }
+
+@media (min-width: 1060px) {
+  .ops-panel > .ops-filters:has(+ .ops-table) { padding-right: 120px; }
+  .ops-panel > .ops-filters + .ops-table > .ops-table-tools { position: absolute; right: 0; top: -42px; }
+}

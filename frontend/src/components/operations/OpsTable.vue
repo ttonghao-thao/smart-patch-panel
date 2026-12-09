@@ -62,7 +62,10 @@ function measure() {
   if (!host.value) return;
   width.value = host.value.clientWidth;
   if (props.fitViewport) {
-    const tableTop = host.value.getBoundingClientRect().top + (toolbar.value?.offsetHeight || 0) + 8;
+    const toolbarHeight = toolbar.value && getComputedStyle(toolbar.value).position !== 'absolute'
+      ? toolbar.value.offsetHeight + 8
+      : 0;
+    const tableTop = host.value.getBoundingClientRect().top + toolbarHeight;
     height.value = Math.max(170, window.innerHeight - tableTop - 70);
   }
 }
