@@ -2,8 +2,8 @@
 
 ## 恢复检查点
 
-- 更新于 2026-12-09。工作分支 `fix/cad-recognition-audit`，GitHub 与本地代码基线均为 `5170bac9f4e448b29458c2eae9cbf542abd01374`，运行结构为 Flyway V1–V10。
-- 发布现有更新后工作区曾清洁。本次 DOC-01 仅有未提交的 Markdown 整理与归档。换会话先运行 `git status --short --branch` 和 `git log -5 --oneline`。若从其他终端恢复，以本地工作区获得 DOC-01 补丁后再继续这一批文档；远端已具备上列业务基线。
+- 更新于 2026-12-09。工作分支 `fix/cad-recognition-audit`，最近一次业务代码验证基线为 `5170bac9f4e448b29458c2eae9cbf542abd01374`，运行结构为 Flyway V1–V10。
+- DOC-01 的文档整理和归档已发布至同一分支，归档提交为 `77978ab`。换会话先运行 `git status --short --branch` 和 `git log -5 --oneline`，以实际工作区状态确认是否有后续本地改动。从其他终端恢复时核对该分支的跟踪关系并按 fast-forward 同步。
 - 最近一次对该代码基线的范围验证为 2026-12-09，前端生产构建和 153 项单测通过，设备保存、SNMP 采集、迁移基线后端定向 21 项通过。SPP 隔离验收、CAD 历史实图结果和机柜首轮结果各有独立基线。全量后端仍复现 RACK-03 的样张识别失败，既有设备/机柜浏览器失败也在该项跟踪。远端运行信息归 CI-01。
 - 恢复顺序为确认目标发布环境和备份，并行推进 RACK-03、CI-01 与 CAD 阻塞项的输入收集，再按相关任务执行业务回归。UI 推广及历史条目确认排在现有链路风险之后。Windows P01 继续延期。
 - 从 [AGENTS](../AGENTS.md) 和 [PROJECT_CORE](PROJECT_CORE.md) 确认边界，定位本页任务编号，再读 [按专题查阅](#topics) 的相关内容、源码和用例。旧记录按编号和链接检索。
@@ -70,7 +70,7 @@
 | SCREEN-01 综合运营大屏 | 验证通过 · P1 · DEP-01、现场告警 | 深色三栏、大屏定位及六项数据指标 | 已实现并有浏览器及隔离记录。 [专项变更](changes/2026-11-30-operations-screen.md) | 在目标云端验证真实告警、设备定位、楼层下钻和不同角色的可见性。 [回归](regression/operations-screen-digital-twin.md) |
 | REQ-01 历史需求适用性及边界 | 待确认 · P2 · 需求责任方 | 早期功能表包含 SNMP/LLDP、全网链路和跨楼宇 GIS，保留来源与现行状态映射 | 已核对功能表、旧缺口分析、PROJECT_CORE 和有效 ADR；当前 SNMP、规划链路与独立诊断已有实现。两份工作簿的第 6、8 行对楼层电子地图及弱电间描述有差异。 [历史差异](archive/reference/2026-06-09-full-requirements-gap-analysis.md) · [有效边界](PROJECT_CORE.md) | 用户明确恢复前保持当前范围。复核实际比例、放线估算、图纸导入范围、多柜跨柜连接及旧表其他条款；按原始逐行覆盖保留未确认项。 [原始覆盖表](archive/baseline-2026-09-12/reports/CODE_DOCUMENTATION_CONSISTENCY.md#82-功能工作簿逐行覆盖判定) |
 | P01 Windows 原生生产部署 | 延期 · P2 · 用户重新授权 | 已确认暂缓，保留 Windows 开发和 Linux Compose 分工 | 原方案与暂停决定保留。 [决定](DECISIONS.md#superseded边界) · [设计归档](archive/designs/superpowers/specs/2026-09-08-windows-native-deployment-design.md) | 仅在用户恢复需求时重核服务、数据库、Broker、升级与恢复，不影响现有 Linux 发布。 |
-| DOC-01 文档、任务与上下文治理 | 验证通过 · P1 · 无 | 本次用户委托，归并入口、保留未完项并补恢复检查点 | 已核对代码基线、有效决策和历史验收，按主题整合当前文档并归档证据。 [治理记录](changes/2026-12-09-document-governance.md) | 本批 Markdown 留在工作区，供后续查看或明确授权发布。 |
+| DOC-01 文档、任务与上下文治理 | 验证通过 · P1 · 无 | 本次用户委托，归并入口、保留未完项并补恢复检查点 | 已核对代码基线、有效决策和历史验收，按主题整合当前文档并归档证据。 [治理记录](changes/2026-12-09-document-governance.md) | 本批 Markdown 已发布。后续任务按编号维护状态、证据和恢复检查点。 |
 
 ## 历史结项和范围边界
 
