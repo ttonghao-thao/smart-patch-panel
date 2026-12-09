@@ -21,6 +21,7 @@
 | 基础资料与业务身份 | 保留四种内置设备的身份及专项操作，新增通用分类。房间分类派生机柜资格，端口用途独立于接口。 | [基础资料](DOMAIN_MODEL.md#基础资料) |
 | DTU 参数任务 | 先持久化快照与执行关联再发布，按设备证据确认结果。重试定向发送同一快照，按协议和任务证据阻止潜在覆盖。 | [任务契约](INTERFACES.md#dtu-config-tasks) |
 | 规划与核验证据 | 手工与静态来源分开，配线架实测 RFID 对比平台期望，交换机 SNMP 独立诊断，不构造精确实际跳线。详细规则只见DOMAIN_MODEL | [ADR-034](decisions/ADR-034-panel-rfid-ledger.md)、[ADR-014](decisions/ADR-014-manual-planning-static-actual-boundary.md)、[ADR-016](decisions/ADR-016-rfid-snmp-planned-link-verification.md) |
+| SPP 运维证据和恢复 | SNMP 采集事实与逐台目标同事务。中断的扫描或 VCT 使用 UNKNOWN，由人工重新发起；配置端口身份延续 ADR-027。 | [实施与证据](changes/2026-12-09-spp-network-operations.md) |
 | 只读观测与受控动作 | 实例端口概览与型号编辑分开；LED和映射操作是受控硬件动作。生产映射与协议联调保留各自入口 | [ADR-015](decisions/ADR-015-port-instance-overview-and-controlled-led.md)、[ADR-021](decisions/ADR-021-formal-mapping-sync-entry.md) |
 | 产品范围收缩 | 维持当前SPP运维与服务中心；退出旧GIS/巡检/分析/集成/批量运维页面，保留正式业务导出 | [ADR-019](decisions/ADR-019-p2-scope-cleanup-and-real-snmp-mac-scan.md)、[ADR-020](decisions/ADR-020-remove-health-and-consolidate-ops-loop.md)、[ADR-022](decisions/ADR-022-remove-legacy-batch-operations.md)、[ADR-024](decisions/ADR-024-service-command-query-and-test-command-boundary.md) |
 | DTU配置范围 | 7.15按已注册租户广播；指定一台或多台走正式APPLY命令，旧通用执行旁路已关闭 | [ADR-023](decisions/ADR-023-dtu-broadcast-config-tenant-scope.md)、[ADR-031](decisions/ADR-031-confirmed-baseline-domain-and-cad-rules.md) |

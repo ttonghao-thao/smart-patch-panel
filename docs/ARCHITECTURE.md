@@ -71,3 +71,9 @@ DTU 参数下发统一使用独立任务事务。先提交任务、目标、尝�
 云端 Compose 由 Frontend/Nginx 提供同站页面、API、上传和实时通道。Backend 等待 PostgreSQL、Redis 和启用时的内置 Broker。CAD converter 独立启动和恢复，Backend 可先提供业务 API 并接收 MQTT。Nginx 等待 Backend 完成应用初始化，并在 Compose 更新 Backend 时重新启动以解析新实例。开发时 Vite 代理到 Backend，同时运行相同的 CAD HTTP 服务。[部署步骤](DEPLOYMENT.md) · [运行配置](INTERFACES.md#config)
 
 [LocalStorageService.java](../backend/src/main/java/com/smartpatch/panel/service/impl/LocalStorageService.java)是唯一实际文件实现，Compose挂载Backend与转换器共享的上传目录。单一V1基线已折叠旧NMS关系引擎与推断实际链路表的退役结果，SNMP 采集独立更新交换机观测与变化记录。真实部署、备份恢复和设备验收边界见[TASK_BOARD](TASK_BOARD.md#blocked)。
+
+### SPP 运维执行边界
+
+定时轮询、立即采集和扫描继续使用同一个 SNMP 适配与绑定服务。PostgreSQL 事务锁阻止同一交换机并发采集。扫描结果、MAC 快照及目标成功状态在一次事务提交，避免扫描与监控各写一套观测事实。批次汇总按持久化目标更新；服务重启将未完成状态转为可人工重试的未知结果。
+
+VCT 继续使用独立 SSH 队列和厂商适配器。数据库防止同一交换机并发检测；执行前复查目标身份、接口、地址和指纹。后台不重复执行结果不确定的任务。客户端串行轮询只负责读取状态，不影响后台执行。

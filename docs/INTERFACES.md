@@ -6,7 +6,7 @@
 ## REST通用规则与认证
 
 - 默认API前缀/api，浏览器使用同站路径及Bearer JWT。登录POST `/api/auth/login`，当前用户GET `/api/auth/me`，改密POST `/api/auth/change-password`；请求字段见[AuthController.java](../backend/src/main/java/com/smartpatch/panel/controller/AuthController.java)。401为未认证，403为角色拒绝，428为必须改密；参数、缺失对象和并发冲突另走具体处理器。
-- JWT无状态；BCrypt存密码；用户详情默认15秒进程内缓存，用户写入后失效。SUPER_ADMIN继承ADMIN/OPERATOR权限；超级管理员可维护 ADMIN 和 OPERATOR，固定 admin 保留 SUPER_ADMIN。
+- JWT无状态；BCrypt存密码；用户详情默认15秒进程内缓存，用户写入后失效。SUPER_ADMIN继承ADMIN/OPERATOR权限；超级管理员可维护 ADMIN、OPERATOR 和 VIEWER，固定 admin 保留 SUPER_ADMIN。
 - 当前由一个运维团队统一管理，customer_id用于MQTT路由和设备归属筛选，不是登录用户的数据隔离边界；REST不承诺按客户行级隔离。
 - `/api/auth/login`、`/api/health`、`/api/mobile/**`、`/uploads/**`、`/ws/**`在HTTP过滤链放行，另放行OPTIONS及ASYNC/ERROR分派；WebSocket握手另由一次性票据认证，其他请求至少登录。逐操作角色仍以方法/类注解为准，不能把页面按钮权限当作后端保护。[SecurityConfig.java](../backend/src/main/java/com/smartpatch/panel/config/SecurityConfig.java)、[WebSocketTicketHandshakeInterceptor.java](../backend/src/main/java/com/smartpatch/panel/security/WebSocketTicketHandshakeInterceptor.java)。
 - `GET /api/health` 在 Spring Boot 完成启动任务后返回 HTTP 200、`status=UP` 和 `buildVersion`。就绪前或停止接收流量时返回 HTTP 503、`status=DOWN` 及同一版本字段。[HealthController.java](../backend/src/main/java/com/smartpatch/panel/controller/HealthController.java)
@@ -285,3 +285,29 @@ I29 内部契约已由用户批准。`jobId` 按正十进制 ASCII 字符串传�
 | 镜像版本 | `APP_BUILD_VERSION` 在构建时写进 Backend 和 Frontend 镜像。部署脚本经 Nginx 核对 `/api/health` 和 `/build-info.json` |
 
 目标环境验收状态见 [TASK_BOARD](TASK_BOARD.md)。
+
+<a id="spp-operations"></a>
+## SPP 运维工作台
+
+分页字段为 `records, total, current, size`。可选 `from/to` 使用 `YYYY-MM-DD`，截止日包含全天，按数据库业务时间。登录账号可查询；O 可执行采集、扫描、分析、关闭事件、调整 MAC 策略与 VCT。A 可读取和管理 CLI 配置及探测指纹和测试 SSH。VIEWER 可查询，与身份相关的改密及实时票据仍可使用。现有账号和权限由 V10 保留。
+
+| 路径 | 约定 |
+|---|---|
+| `GET /api/switches`、`GET /api/switches/{id}` | 采集投影，返回字段白名单、最近尝试与最近成功时间，不返回 SNMP 团体字。 |
+| `GET /api/switches/assets[/{deviceId}]`、`GET /api/switches/assets/{deviceId}/ports` | 活动交换机分页及资产详情；资产有 `device_id`，未创建网络投影时 `id` 为空。配置端口基于 `ports`，可脱离采集查看。列表支持 `keyword/snmpOnly`。 |
+| `GET /api/switches/{id}/observed-ports?unmatchedOnly=true` | 未建立绑定的有效观测接口。原因 `NON_PHYSICAL` 表示采集明确判定为非物理，`UNBOUND` 表示没有稳定绑定。 |
+| `GET /api/switches/{id}/mac-snapshot` | 最近成功快照，支持 `mac/vlan/devicePortId/switchPortId/current/size`。返回 `collected/snapshotAt` 与全快照去重 MAC、学习接口统计。旧 `mac-table?limit=` 仍提供原历史查询。 |
+| `GET /api/switches/device-ports/{id}/context` | 使用 `ports.id` 查询交换机配置端口、所在机柜和已有规划信息点。传 `switchId` 时校验归属。 |
+| `POST /api/scan-jobs[/preview]` | 请求体使用 `startIp/endIp` 或 `deviceIds`（资产主键），上限 1024 台。仅活动且 SNMP v1/v2c 配置完整的已登记 IPv4 交换机。预览不发送报文；创建时重新校验并保留目标快照。 |
+| `GET /api/scan-jobs[/{id}]` | 列表支持 `jobId/ip/status/from/to` 并统计筛选范围。进度根据成功、失败和未知目标计算，`has_target_details=false` 代表旧任务缺少逐台事实。 |
+| `GET /api/scan-jobs/{id}/targets`、`/{id}/results` | 目标按状态及设备编码/IP 筛选。结果按 `switchId/mac/port/vlan` 分页，只包含成功采集获得的记录。 |
+| `POST /api/scan-jobs/{id}/retry` | 可传 `targetIds`（原任务目标主键），为空对象时重试全部失败及未知目标。目标重试再校验当前配置、归属与活动扫描，创建新任务并保留 `parent_job_id`。无逐台记录的旧任务不能重试。 |
+| `GET /api/nms-mac/timeline`、`/events/{id}` | 事件可按 `mac/eventType/status/switchId/devicePortId/from/to` 分页，旧 `limit` 继续可用。 |
+| `GET /api/nms-mac/terminal?mac=` | 接收标准化完整 MAC；按观测交换机、接口、稳定配置端口和 VLAN 分组，保留每组最近观测及历史标记。 |
+| `GET/POST /api/nms-mac/policies`、`POST /policies/{id}/status` | 关联配置端口 `devicePortId`。查询支持角色、设备与策略状态；启停状态为 `ACTIVE/INACTIVE`，关闭保留历史。 |
+| `GET /api/nms-vct/history` | 默认全网，按 `switchId/switchPortId/devicePortId/jobStatus/resultStatus/triggerType/from/to` 搜索，返回同范围服务端汇总。 |
+| `GET /api/nms-vct/switches/{id}/readiness`、`/capabilities` | 读取连接准备状态和厂商适配能力。管理员使用原 CLI 配置接口，SSH 密码全程不回显。 |
+| `POST /api/nms-vct/manual`、`/from-alert/{id}` | 显式风险确认后创建任务。告警入口必须证明与所选交换机/端口的关系。执行时验证活动目标、近 30 分钟有效 SNMP、电口、稳定绑定、CLI 接口与核对的主机指纹。 |
+| `GET /api/nms-vct/jobs/{id}`、`/{id}/output` | 独立返回实际任务状态与诊断结果。需要 O 权限才能读取新版任务的脱敏原始输出。没有确定终态的中断任务保留为 `UNKNOWN`，由操作者发起新检测。 |
+
+跨页参数 `switchId` 为 `nms_switches.id`，`deviceId` 为资产主键，`devicePortId` 为 `ports.id`，`switchPortId` 为观测接口主键。另支持 `mac/scanJobId/vctJobId/eventId/alertId`。机柜、信息点、告警和工单通过真实关联主键定位，删除对象及不匹配端口返回明确反馈。

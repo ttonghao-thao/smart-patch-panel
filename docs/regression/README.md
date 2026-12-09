@@ -15,3 +15,5 @@
 DTU选择下发、设备/配线架身份、旧关系退役和CAD楼栋规则验收见[已确认基线决策回归](confirmed-baseline-decisions.md)。
 
 D08～D10、报表/类型及历史契约收尾验收见[最终基线契约回归](final-baseline-contracts.md)。
+
+交换机运维、SNMP MAC 扫描、MAC 监控与 VCT 检测见 [SPP 运维工作台回归](spp-network-operations.md)。
