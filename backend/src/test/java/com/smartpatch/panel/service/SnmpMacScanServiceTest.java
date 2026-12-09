@@ -29,7 +29,7 @@ class SnmpMacScanServiceTest {
             Map.of("id", 4L, "device_id", "SW-4", "ip_address", "not-an-ip", "snmp_version", "v2c")
         ));
         when(jdbcTemplate.queryForObject(startsWith("insert into scan_jobs"), eq(Long.class),
-            eq("192.168.10.10 - 192.168.10.20"), eq("192.168.10.10"), eq("192.168.10.20"), eq("operator"), eq(2)))
+            eq("192.168.10.10 - 192.168.10.20"), eq("192.168.10.10"), eq("192.168.10.20"), eq("operator"), eq(2), eq("RANGE"), org.mockito.ArgumentMatchers.isNull()))
             .thenReturn(41L);
 
         SnmpMacScanService.ScanLaunch launch = service.createJob("192.168.10.10", "192.168.10.20", "operator");

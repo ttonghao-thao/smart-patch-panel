@@ -1,243 +1,329 @@
 <script setup lang="ts">
-import { Search } from '@element-plus/icons-vue';
+import { Plus, Refresh } from '@element-plus/icons-vue';
 import { ElMessage } from 'element-plus';
-import { computed, onMounted, onUnmounted, reactive, ref } from 'vue';
+import { computed, reactive, ref, shallowRef, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import http from '../api/http';
-import { useAuthStore } from '../stores/auth';
+import OpsWorkspace from '../components/operations/OpsWorkspace.vue';
+import OpsTable from '../components/operations/OpsTable.vue';
+import OpsPagination from '../components/operations/OpsPagination.vue';
+import OpsSwitchSelector from '../components/operations/OpsSwitchSelector.vue';
+import OpsStatus from '../components/operations/OpsStatus.vue';
+import OpsTime from '../components/operations/OpsTime.vue';
+import OpsError from '../components/operations/OpsError.vue';
+import { activeTask, displayValue, errorText, queryId, useOpsPermissions, useOpsPolling, useOpsRequest, type OpsColumn, type OpsRow } from '../utils/operations';
 
-interface ScanJob {
-  id: number;
-  start_ip: string;
-  end_ip: string;
-  status: string;
-  total_count: number;
-  success_count: number;
-  failure_count: number;
-  result_count: number;
-  operator_name?: string;
-  error_message?: string;
-  started_at?: string;
-  finished_at?: string;
-  created_at: string;
-}
-
-interface ScanResult {
-  id: number;
-  device_id?: string;
-  switch_name?: string;
-  ip_address: string;
-  resolved_port_name?: string;
-  if_index?: number;
-  mac_address: string;
-  vlan?: string;
-  snmp_version?: string;
-  snapshot_time: string;
-}
-
-const auth = useAuthStore();
-const form = reactive({ startIp: '', endIp: '' });
-const jobs = ref<ScanJob[]>([]);
-const results = ref<ScanResult[]>([]);
-const selectedJob = ref<ScanJob>();
-const loading = ref(false);
-const jobsLoading = ref(false);
-const resultsLoading = ref(false);
-const jobPage = reactive({ current: 1, size: 20, total: 0 });
-const resultPage = reactive({ current: 1, size: 100, total: 0 });
-let pollingTimer: number | undefined;
-
-const canScan = computed(() => ['SUPER_ADMIN', 'ADMIN', 'OPERATOR'].includes(String(auth.user?.role || '').toUpperCase()));
-const isRunning = (job?: ScanJob) => ['PENDING', 'RUNNING'].includes(String(job?.status || '').toUpperCase());
-
-function statusType(status: string) {
-  const normalized = String(status || '').toUpperCase();
-  if (normalized === 'SUCCESS') return 'success';
-  if (normalized === 'FAILED') return 'danger';
-  if (normalized === 'PARTIAL_FAILED') return 'warning';
-  return 'info';
-}
-
-async function loadJobs() {
-  jobsLoading.value = true;
-  try {
-    const { data } = await http.get('/scan-jobs', { params: { current: jobPage.current, size: jobPage.size } });
-    jobs.value = data.records || [];
-    jobPage.total = Number(data.total || 0);
-    if (selectedJob.value) {
-      selectedJob.value = jobs.value.find((job) => job.id === selectedJob.value?.id) || selectedJob.value;
-    }
-  } finally {
-    jobsLoading.value = false;
-  }
-}
-
-async function loadResults() {
-  if (!selectedJob.value) {
-    results.value = [];
-    resultPage.total = 0;
-    return;
-  }
-  resultsLoading.value = true;
-  try {
-    const { data } = await http.get(`/scan-jobs/${selectedJob.value.id}/results`, {
-      params: { current: resultPage.current, size: resultPage.size }
-    });
-    results.value = data.records || [];
-    resultPage.total = Number(data.total || 0);
-  } finally {
-    resultsLoading.value = false;
-  }
-}
-
-async function selectJob(job: ScanJob) {
-  selectedJob.value = job;
-  resultPage.current = 1;
-  await loadResults();
-  schedulePolling();
-}
-
-async function startScan() {
-  if (!form.startIp.trim() || !form.endIp.trim()) {
-    ElMessage.warning('请输入起始和结束 IPv4 地址');
-    return;
-  }
-  loading.value = true;
-  try {
-    const { data } = await http.post('/scan-jobs', {
-      startIp: form.startIp.trim(),
-      endIp: form.endIp.trim()
-    });
-    selectedJob.value = data;
-    ElMessage.success(`扫描任务已创建，将采集 ${data.total_count} 台已配置交换机`);
-    jobPage.current = 1;
-    await Promise.all([loadJobs(), loadResults()]);
-    schedulePolling();
-  } finally {
-    loading.value = false;
-  }
-}
-
-function schedulePolling() {
-  if (pollingTimer) window.clearTimeout(pollingTimer);
-  if (!isRunning(selectedJob.value)) return;
-  pollingTimer = window.setTimeout(async () => {
-    if (!selectedJob.value) return;
-    const { data } = await http.get(`/scan-jobs/${selectedJob.value.id}`);
-    selectedJob.value = data;
-    await Promise.all([loadJobs(), loadResults()]);
-    schedulePolling();
-  }, 2000);
-}
-
-function formatTime(value?: string) {
-  return value ? new Date(value).toLocaleString() : '-';
-}
-
-onMounted(loadJobs);
-onUnmounted(() => {
-  if (pollingTimer) window.clearTimeout(pollingTimer);
+const route = useRoute();
+const router = useRouter();
+const { canOperate } = useOpsPermissions();
+const jobs = useOpsRequest();
+const job = useOpsRequest();
+const targets = useOpsRequest();
+const results = useOpsRequest();
+const preview = useOpsRequest();
+const polling = useOpsPolling();
+const submitted = ref(false);
+const creating = ref(false);
+const createError = ref('');
+const filters = reactive<{ jobId?: number; ip: string; status: string; range?: [string,string] }>({ ip: '', status: '' });
+const jobsPage = reactive({ current: 1, size: 20 });
+const targetPage = reactive({ current: 1, size: 20 });
+const resultPage = reactive({ current: 1, size: 20 });
+const targetFilter = reactive({ status: '', keyword: '' });
+const resultFilter = reactive<{ mac: string; port: string; vlan: string; switchId?: number }>({ mac:'', port:'', vlan:'' });
+const appliedJobs = shallowRef({ ...filters });
+const appliedTargets = shallowRef({ ...targetFilter });
+const appliedResults = shallowRef({ ...resultFilter });
+const selected = ref<OpsRow[]>([]);
+const mode = ref('range');
+const form = reactive({ startIp:'', endIp:'', deviceIds: [] as number[] });
+const detailTab = ref('targets');
+const jobId = computed(() => queryId(route.query.scanJobId));
+const summary = computed(() => jobs.data.value?.summary);
+const detail = computed(() => job.data.value);
+const done = computed(() => (detail.value?.success_count || 0) + (detail.value?.failure_count || 0) + (detail.value?.unknown_count || 0));
+const retryable = (row: OpsRow) => row.device_id != null && ['FAILED','UNKNOWN'].includes(row.status);
+const canRetry = computed(() => canOperate.value && detail.value?.has_target_details && !activeTask(detail.value?.status)
+  && ((detail.value?.failure_count || 0) + (detail.value?.unknown_count || 0) > 0));
+const showDetail = computed({
+  get: () => route.query.scanJobId != null,
+  set: (value: boolean) => { if (!value) openJob(undefined); }
 });
+const targetStates = [
+  { value:'PENDING', label:'等待中' }, { value:'RUNNING', label:'执行中' }, { value:'SUCCESS', label:'成功' },
+  { value:'FAILED', label:'失败' }, { value:'UNKNOWN', label:'未知' }
+];
+const jobStates = [...targetStates, { value:'PARTIAL_FAILED', label:'部分失败' }];
+const jobColumns: OpsColumn[] = [
+  {key:'id',label:'任务',width:74}, {key:'target_range',label:'目标范围',width:175},
+  {key:'total_count',label:'目标',width:64}, {key:'success_count',label:'成功',width:66},
+  {key:'failure_count',label:'失败',width:66}, {key:'unknown_count',label:'未知',width:66},
+  {key:'result_count',label:'MAC 记录',width:88}, {key:'status',label:'状态',display:'status',width:105},
+  {key:'created_at',label:'创建时间',display:'time',width:169}, {key:'actions',label:'操作',width:90}
+];
+const targetColumns: OpsColumn[] = [
+  {key:'device_code',label:'设备',width:125}, {key:'ip_address',label:'目标 IP',width:117},
+  {key:'status',label:'状态',display:'status',width:84}, {key:'duration',label:'耗时',width:74},
+  {key:'mac_count',label:'MAC 数',width:74}, {key:'error_message',label:'原因',width:210}, {key:'actions',label:'操作',width:132}
+];
+const resultColumns: OpsColumn[] = [
+  {key:'device_name',label:'设备',width:135},{key:'configured_port_name',label:'配置端口',width:104},
+  {key:'port_name',label:'SNMP 接口',width:105},{key:'mac_address',label:'MAC 地址',width:151},
+  {key:'if_index',label:'ifIndex',width:80,wide:true},{key:'snmp_version',label:'SNMP 版本',width:93,wide:true},
+  {key:'vlan',label:'VLAN',width:68},{key:'snapshot_time',label:'采集时间',display:'time',width:169},
+  {key:'actions',label:'操作',width:108}
+];
+
+function loadJobs(quiet = false) {
+  return jobs.run(signal => http.get('/scan-jobs', { signal, params: {
+    jobId: appliedJobs.value.jobId, ip: appliedJobs.value.ip || undefined, status: appliedJobs.value.status || undefined,
+    from: appliedJobs.value.range?.[0], to: appliedJobs.value.range?.[1], ...jobsPage
+  } }).then(response => response.data), false, quiet);
+}
+function loadSubtable(quiet = false) {
+  if (!jobId.value) return Promise.resolve();
+  const forTargets = detailTab.value === 'targets';
+  return (forTargets ? targets : results).run(signal => http.get('/scan-jobs/' + jobId.value + (forTargets ? '/targets' : '/results'), {
+    signal, params: forTargets ? { ...appliedTargets.value, ...targetPage } : { ...appliedResults.value, ...resultPage }
+  }).then(response => response.data), false, quiet);
+}
+function loadJob(quiet = false) {
+  const id = jobId.value;
+  return job.run(signal => {
+    if (!id) throw new Error('扫描任务链接无效');
+    return http.get('/scan-jobs/' + id, { signal }).then(response => response.data);
+  }, false, quiet);
+}
+function schedule() {
+  polling.stop();
+  if (!activeTask(detail.value?.status) && !summary.value?.active) return;
+  polling.start(async () => {
+    const id = jobId.value;
+    if (id && activeTask(detail.value?.status)) {
+      const updated = await loadJob(true);
+      if (!updated) return 'failed';
+      if (id !== jobId.value) return 'stop';
+      await loadSubtable(true);
+    }
+    if (!await loadJobs(true)) return 'failed';
+    return activeTask(detail.value?.status) || summary.value?.active ? 'continue' : 'stop';
+  });
+}
+async function refresh() {
+  polling.stop();
+  await Promise.all([loadJobs(), jobId.value ? loadJob() : Promise.resolve()]);
+  if (jobId.value) await loadSubtable();
+  schedule();
+}
+function apply() {
+  appliedJobs.value = { ...filters };
+  jobsPage.current = 1;
+  void refresh();
+}
+function applyDetail() {
+  if (detailTab.value === 'targets') {
+    appliedTargets.value = { ...targetFilter };
+    targetPage.current = 1;
+  } else {
+    appliedResults.value = { ...resultFilter };
+    resultPage.current = 1;
+  }
+  void loadSubtable();
+}
+function clear() {
+  Object.assign(filters, { jobId:undefined, ip:'', status:'', range:undefined });
+  apply();
+}
+function openJob(id?: number) {
+  void router.replace({ query: { ...route.query, scanJobId: id } });
+}
+function startCreate() {
+  creating.value = true;
+  createError.value = '';
+  preview.cancel(true);
+}
+const payload = () => mode.value === 'range'
+  ? { startIp:form.startIp, endIp:form.endIp }
+  : { deviceIds:form.deviceIds };
+function previewTargets() {
+  return preview.run(signal => http.post('/scan-jobs/preview', payload(), { signal }).then(response => response.data), true);
+}
+async function create() {
+  submitted.value = true;
+  createError.value = '';
+  try {
+    const { data } = await http.post('/scan-jobs', payload());
+    creating.value = false;
+    ElMessage.success('扫描任务 #' + data.id + ' 已提交');
+    openJob(data.id);
+    jobsPage.current = 1;
+    void loadJobs().then(schedule);
+  } catch (error) {
+    createError.value = errorText(error);
+    void loadJobs();
+  } finally {
+    submitted.value = false;
+  }
+}
+async function retry(ids?: number[]) {
+  const id = jobId.value;
+  if (!id || submitted.value) return;
+  submitted.value = true;
+  try {
+    const { data } = await http.post('/scan-jobs/' + id + '/retry', ids ? { targetIds: ids } : {});
+    ElMessage.success('已创建重试任务 #' + data.id);
+    if (jobId.value === id) openJob(data.id);
+    jobsPage.current = 1;
+    void loadJobs().then(schedule);
+  } catch (error) {
+    ElMessage.error(errorText(error));
+    void loadJobs();
+  } finally {
+    submitted.value = false;
+  }
+}
+
+function timeSpent(row: OpsRow) {
+  if (!row.started_at || !row.finished_at) return '—';
+  const seconds = (Date.parse(row.finished_at) - Date.parse(row.started_at)) / 1000;
+  return Number.isFinite(seconds) && seconds >= 0 ? seconds.toFixed(1) + ' s' : '—';
+}
+watch(() => route.query.scanJobId, async value => {
+  polling.stop();
+  for (const request of [job, targets, results]) request.cancel(true);
+  selected.value = [];
+  detailTab.value = 'targets';
+  Object.assign(targetPage, { current:1 });
+  Object.assign(resultPage, { current:1 });
+  Object.assign(targetFilter, { status:'', keyword:'' });
+  Object.assign(resultFilter, { mac:'', port:'', vlan:'', switchId:undefined });
+  appliedTargets.value = { ...targetFilter };
+  appliedResults.value = { ...resultFilter };
+  if (value != null) {
+    const current = jobId.value;
+    const row = await loadJob();
+    if (row && current === jobId.value) await loadSubtable();
+  }
+  schedule();
+}, { immediate:true });
+watch(jobsPage, () => void loadJobs());
+watch([targetPage, resultPage, detailTab], () => { if (detail.value) void loadSubtable(); });
+watch([mode, form], () => { preview.cancel(true); createError.value = ''; });
+void loadJobs().then(schedule);
 </script>
 
 <template>
-  <section class="page-block scan-intro">
-    <div>
-      <p>仅扫描设备管理中处于启用状态、IP 位于输入范围内，且已明确配置 SNMP v1/v2c 和团体字的交换机。</p>
-      <p>未配置设备和范围内不存在的 IP 不会探测或落库；无响应交换机只计入任务失败数，不生成 MAC 结果。</p>
-    </div>
-    <div class="scan-form">
-      <el-input v-model="form.startIp" placeholder="起始 IPv4，例如 192.168.1.1" clearable />
-      <span>至</span>
-      <el-input v-model="form.endIp" placeholder="结束 IPv4，例如 192.168.1.254" clearable />
-      <el-button
-        type="primary"
-        :icon="Search"
-        :loading="loading"
-        :disabled="!canScan"
-        @click="startScan"
-      >启动扫描</el-button>
-    </div>
-    <el-alert v-if="!canScan" title="当前账号只有查看权限，需 SUPER_ADMIN、ADMIN 或 OPERATOR 才能启动扫描。" type="info" :closable="false" />
-  </section>
-
-  <section v-if="selectedJob" class="page-block current-job">
-    <div class="section-heading">
-      <h3>当前任务 #{{ selectedJob.id }}</h3>
-      <el-tag :type="statusType(selectedJob.status)">{{ selectedJob.status }}</el-tag>
-    </div>
-    <el-progress
-      :percentage="selectedJob.total_count ? Math.round(((selectedJob.success_count + selectedJob.failure_count) / selectedJob.total_count) * 100) : 0"
-      :status="selectedJob.status === 'FAILED' ? 'exception' : selectedJob.status === 'SUCCESS' ? 'success' : undefined"
-    />
-    <div class="job-summary">
-      <span>目标 {{ selectedJob.total_count }}</span>
-      <span>成功 {{ selectedJob.success_count }}</span>
-      <span>失败 {{ selectedJob.failure_count }}</span>
-      <span>MAC {{ selectedJob.result_count || 0 }}</span>
-    </div>
-    <el-alert v-if="selectedJob.error_message" :title="selectedJob.error_message" type="warning" :closable="false" />
-  </section>
-
-  <section class="page-block">
-    <div class="section-heading"><h3>扫描任务</h3></div>
-    <el-table v-loading="jobsLoading" :data="jobs" highlight-current-row @current-change="selectJob">
-      <el-table-column prop="id" label="任务" width="80" />
-      <el-table-column label="IP 范围" min-width="230">
-        <template #default="scope">{{ scope.row.start_ip }} - {{ scope.row.end_ip }}</template>
-      </el-table-column>
-      <el-table-column prop="status" label="状态" width="140">
-        <template #default="scope"><el-tag :type="statusType(scope.row.status)">{{ scope.row.status }}</el-tag></template>
-      </el-table-column>
-      <el-table-column prop="total_count" label="目标" width="80" />
-      <el-table-column prop="success_count" label="成功" width="80" />
-      <el-table-column prop="failure_count" label="失败" width="80" />
-      <el-table-column prop="result_count" label="MAC" width="80" />
-      <el-table-column prop="operator_name" label="操作人" width="130" />
-      <el-table-column prop="error_message" label="失败原因" min-width="180" show-overflow-tooltip />
-      <el-table-column label="创建时间" width="180"><template #default="scope">{{ formatTime(scope.row.created_at) }}</template></el-table-column>
-    </el-table>
-    <el-pagination
-      v-model:current-page="jobPage.current"
-      v-model:page-size="jobPage.size"
-      layout="total, prev, pager, next"
-      :total="jobPage.total"
-      @current-change="loadJobs"
-    />
-  </section>
-
-  <section class="page-block">
-    <div class="section-heading"><h3>MAC 结果{{ selectedJob ? ` · 任务 #${selectedJob.id}` : '' }}</h3></div>
-    <el-empty v-if="!selectedJob" description="请选择一条扫描任务" />
-    <template v-else>
-      <el-table v-loading="resultsLoading" :data="results">
-        <el-table-column prop="device_id" label="设备编号" min-width="130" />
-        <el-table-column prop="switch_name" label="交换机" min-width="150" />
-        <el-table-column prop="ip_address" label="管理 IP" width="145" />
-        <el-table-column prop="resolved_port_name" label="端口" min-width="130" />
-        <el-table-column prop="if_index" label="ifIndex" width="90" />
-        <el-table-column prop="mac_address" label="MAC 地址" width="180" />
-        <el-table-column prop="vlan" label="VLAN" width="90" />
-        <el-table-column prop="snmp_version" label="SNMP" width="90" />
-        <el-table-column label="采集时间" width="180"><template #default="scope">{{ formatTime(scope.row.snapshot_time) }}</template></el-table-column>
-      </el-table>
-      <el-pagination
-        v-model:current-page="resultPage.current"
-        v-model:page-size="resultPage.size"
-        layout="total, prev, pager, next"
-        :total="resultPage.total"
-        @current-change="loadResults"
-      />
+  <OpsWorkspace title="SNMP MAC 扫描" description="对已登记并启用 SNMP 的交换机执行 MAC 采集，查看逐台结果。">
+    <template #actions>
+      <el-button :icon="Refresh" :loading="jobs.loading.value" @click="refresh">刷新</el-button>
+      <el-button v-if="canOperate" type="primary" :icon="Plus" @click="startCreate">新建扫描</el-button>
     </template>
-  </section>
+    <section class="ops-panel">
+      <dl class="ops-metrics">
+        <div v-for="[label,key] in [['范围内任务','total'],['进行中','active'],['成功','success'],['需关注','attention']]" :key="key">
+          <dt>{{ label }}</dt><dd>{{ displayValue(summary?.[key]) }}</dd>
+        </div>
+      </dl>
+    </section>
+    <section class="ops-panel">
+      <div class="ops-filters">
+        <el-input-number v-model="filters.jobId" :min="1" :controls="false" placeholder="任务编号" @keyup.enter="apply" />
+        <el-input v-model="filters.ip" placeholder="目标 IP" clearable @keyup.enter="apply" />
+        <el-select v-model="filters.status" placeholder="任务状态" clearable><el-option v-for="item in jobStates" :key="item.value" v-bind="item" /></el-select>
+        <el-date-picker v-model="filters.range" type="daterange" value-format="YYYY-MM-DD" start-placeholder="创建起日" end-placeholder="创建止日" />
+        <el-button type="primary" plain @click="apply">查询</el-button><el-button @click="clear">清空筛选</el-button>
+      </div>
+      <OpsError :error="jobs.error.value" @retry="refresh" />
+      <OpsTable fit-viewport name="scan-jobs" :rows="jobs.data.value?.records || []" :columns="jobColumns" :loading="jobs.loading.value">
+        <template #id="{ row }">#{{ row.id }}</template>
+        <template #unknown_count="{ row }">{{ row.has_target_details ? row.unknown_count : '—' }}</template>
+        <template #actions="{ row }"><el-button type="primary" link @click="openJob(row.id)">详情</el-button></template>
+        <OpsPagination v-model:current="jobsPage.current" v-model:size="jobsPage.size" :total="jobs.data.value?.total || 0" />
+      </OpsTable>
+    </section>
+    <el-drawer v-model="creating" class="ops-drawer" title="新建扫描" size="min(650px, 100vw)" destroy-on-close>
+      <el-form label-position="top">
+        <el-form-item label="目标选择">
+          <el-radio-group v-model="mode"><el-radio-button value="range">IPv4 范围</el-radio-button><el-radio-button value="devices">指定交换机</el-radio-button></el-radio-group>
+        </el-form-item>
+        <div v-if="mode === 'range'" class="ops-filters">
+          <el-input v-model="form.startIp" placeholder="起始 IPv4" />
+          <el-input v-model="form.endIp" placeholder="结束 IPv4" />
+        </div>
+        <OpsSwitchSelector v-else asset snmp-only multiple :model-value="form.deviceIds"
+          @update:model-value="value => form.deviceIds = Array.isArray(value) ? value : []" />
+      </el-form>
+      <p class="ops-muted">每次最多 1024 台。预览与执行均校验登记状态及 SNMP 配置。</p>
+      <OpsError :error="preview.error.value" @retry="previewTargets" />
+      <el-alert v-if="createError" :title="createError" type="error" :closable="false" />
+      <div v-if="preview.data.value">
+        <h3>有效目标 · {{ preview.data.value.total }} 台</h3>
+        <el-table :data="preview.data.value.records" max-height="275">
+          <el-table-column label="设备编码" prop="device_id" /><el-table-column label="管理 IP" prop="ip_address" />
+          <el-table-column label="SNMP" prop="snmp_version" width="85" />
+        </el-table>
+      </div>
+      <template #footer>
+        <el-button @click="creating = false">取消</el-button>
+        <el-button :loading="preview.loading.value" @click="previewTargets">预览目标</el-button>
+        <el-button type="primary" :loading="submitted" :disabled="!preview.data.value || preview.loading.value" @click="create">提交扫描</el-button>
+      </template>
+    </el-drawer>
+    <el-drawer v-model="showDetail" class="ops-drawer" :title="jobId ? '扫描任务 #' + jobId : '扫描任务'" size="min(1100px, 100vw)" destroy-on-close>
+      <OpsError :error="job.error.value" @retry="refresh" />
+      <template v-if="detail">
+        <div class="ops-actions"><strong>{{ detail.target_range }}</strong><OpsStatus :value="detail.status" />
+          <router-link v-if="detail.parent_job_id" :to="{ query: { scanJobId:detail.parent_job_id } }">原任务 #{{ detail.parent_job_id }}</router-link>
+        </div>
+        <dl class="ops-detail">
+          <div><dt>创建人 / 创建时间</dt><dd>{{ displayValue(detail.operator_name) }} · <OpsTime :value="detail.created_at" /></dd></div>
+          <div><dt>开始 / 结束时间</dt><dd><OpsTime :value="detail.started_at" /> / <OpsTime :value="detail.finished_at" /></dd></div>
+          <div><dt>成功 / 失败 / 未知</dt><dd>{{ detail.success_count }} / {{ detail.failure_count }} / {{ detail.has_target_details ? detail.unknown_count : '—' }}</dd></div>
+        </dl>
+        <template v-if="detail.has_target_details">
+          <p>已处理 {{ done }} / {{ detail.total_count }} 台</p>
+          <el-progress :percentage="detail.total_count ? Math.round(done / detail.total_count * 100) : 0" />
+        </template>
+        <el-alert v-else title="旧任务缺少逐台记录，无法按目标重试" type="info" :closable="false" />
+        <el-alert v-if="detail.error_message" :title="detail.error_message" type="warning" :closable="false" />
+        <el-tabs v-model="detailTab"><el-tab-pane name="targets" label="目标设备" /><el-tab-pane name="results" label="MAC 结果" /></el-tabs>
+        <template v-if="detailTab === 'targets'">
+          <div class="ops-filters">
+            <el-input v-model="targetFilter.keyword" clearable placeholder="设备编码 / IP" @keyup.enter="applyDetail()" />
+            <el-select v-model="targetFilter.status" placeholder="目标状态" clearable><el-option v-for="item in targetStates" :key="item.value" v-bind="item" /></el-select>
+            <el-button @click="applyDetail()">查询</el-button>
+            <el-button v-if="canRetry" type="primary" plain :loading="submitted" @click="retry()">重试失败 / 未知</el-button>
+            <el-button v-if="canRetry" :disabled="!selected.length" :loading="submitted" @click="retry(selected.map(row => row.id))">重试所选</el-button>
+          </div>
+          <OpsError :error="targets.error.value" @retry="loadSubtable()" />
+          <OpsTable name="scan-targets" :rows="targets.data.value?.records || []" :columns="targetColumns"
+            :selectable="canRetry ? retryable : undefined" :loading="targets.loading.value" @selection="rows => selected = rows">
+            <template #duration="{row}">{{ timeSpent(row) }}</template>
+            <template #actions="{row}">
+              <router-link v-if="row.switch_id || row.device_id" :to="{path:'/nms/switch-ops',query:row.switch_id ? {switchId:row.switch_id} : {deviceId:row.device_id}}">交换机</router-link>
+              <el-button v-if="canRetry && retryable(row)" type="primary" link :disabled="submitted" @click="retry([row.id])">重试</el-button>
+            </template>
+            <OpsPagination v-model:current="targetPage.current" v-model:size="targetPage.size" :total="targets.data.value?.total || 0" />
+          </OpsTable>
+        </template>
+        <template v-else>
+          <div class="ops-filters">
+            <OpsSwitchSelector v-model="resultFilter.switchId" />
+            <el-input v-model="resultFilter.mac" placeholder="MAC 地址" clearable />
+            <el-input v-model="resultFilter.port" placeholder="端口 / 接口" clearable />
+            <el-input v-model="resultFilter.vlan" placeholder="VLAN" clearable />
+            <el-button @click="applyDetail()">查询</el-button>
+          </div>
+          <OpsError :error="results.error.value" @retry="loadSubtable()" />
+          <OpsTable name="scan-results" :rows="results.data.value?.records || []" :columns="resultColumns" :loading="results.loading.value">
+            <template #actions="{row}">
+              <router-link v-if="row.switch_id" :to="{path:'/nms/switch-ops',query:{switchId:row.switch_id,devicePortId:row.device_port_id,switchPortId:row.switch_port_id}}">交换机</router-link>
+              <router-link :to="{path:'/nms/mac-monitor',query:{mac:row.mac_address}}">轨迹</router-link>
+            </template>
+            <OpsPagination v-model:current="resultPage.current" v-model:size="resultPage.size" :total="results.data.value?.total || 0" />
+          </OpsTable>
+        </template>
+      </template>
+    </el-drawer>
+  </OpsWorkspace>
 </template>
-
-<style scoped>
-.scan-intro { display: grid; gap: 16px; }
-.section-heading h3 { margin: 0; }
-.scan-intro p { margin: 6px 0 0; color: var(--el-text-color-secondary); }
-.scan-form { display: grid; grid-template-columns: minmax(210px, 1fr) auto minmax(210px, 1fr) auto; gap: 12px; align-items: center; }
-.section-heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; }
-.job-summary { display: flex; flex-wrap: wrap; gap: 24px; margin-top: 12px; color: var(--el-text-color-regular); }
-.el-pagination { justify-content: flex-end; margin-top: 16px; }
-@media (max-width: 900px) { .scan-form { grid-template-columns: 1fr; } .scan-form > span { display: none; } }
-</style>
