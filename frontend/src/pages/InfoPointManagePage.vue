@@ -68,6 +68,7 @@ const rooms = ref<OptionRecord[]>([]);
 const importPreview = ref<ImportPreview>();
 const duplicateStrategy = ref<'overwrite' | 'skip' | 'error'>('overwrite');
 const roomId = computed(() => numericQuery(route.query.roomId));
+const linkedPointId = computed(() => numericQuery(route.query.infoPointId));
 const dialogTitle = computed(() => (editingId.value ? '编辑信息点' : '新增信息点'));
 const availableFloors = computed(() => form.buildingId
   ? floors.value.filter((item) => item.buildingId === form.buildingId)
@@ -149,11 +150,13 @@ async function loadPoints() {
         current: current.value,
         size: size.value,
         serviceType: serviceTypeFilter.value || undefined, keyword: keyword.value || undefined,
-        roomId: roomId.value || undefined
+        roomId: roomId.value || undefined,
+        infoPointId: linkedPointId.value || undefined
       }
     });
     points.value = data.records || [];
     total.value = data.total || 0;
+    if (linkedPointId.value && !points.value.length) ElMessage.warning('链接中的信息点已不存在，或不在指定房间');
     if (!selectedPointId.value && points.value.length) {
       selectedPointId.value = points.value[0].id;
     } else if (selectedPointId.value && !points.value.some((point) => point.id === selectedPointId.value)) {
@@ -486,7 +489,7 @@ onMounted(async () => {
   await loadPoints();
 });
 
-watch(roomId, () => {
+watch([roomId, linkedPointId], () => {
   current.value = 1;
   selectedPointId.value = undefined;
   void loadPoints();

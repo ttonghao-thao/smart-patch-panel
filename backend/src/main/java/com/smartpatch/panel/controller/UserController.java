@@ -82,7 +82,10 @@ public class UserController {
     }
 
     private String managedRole(String role) {
-        return "OPERATOR".equals(role) ? "OPERATOR" : "ADMIN";
+        if ("OPERATOR".equals(role) || "VIEWER".equals(role)) {
+            return role;
+        }
+        return "ADMIN";
     }
 
     @PutMapping("/{id}")

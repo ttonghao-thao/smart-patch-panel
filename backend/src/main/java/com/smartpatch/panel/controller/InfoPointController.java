@@ -63,12 +63,16 @@ public class InfoPointController extends BaseCrudController<InfoPoint> {
     ) {
         HttpServletRequest request = currentRequest();
         Long roomId = longParam(request, "roomId");
+        Long infoPointId = longParam(request, "infoPointId");
         Long floorId = longParam(request, "floorId");
         String keyword = request == null ? null : request.getParameter("keyword");
         String serviceType = request == null ? null : request.getParameter("serviceType");
         QueryWrapper<InfoPoint> wrapper = new QueryWrapper<InfoPoint>().orderByDesc("id");
         if (roomId != null) {
             wrapper.eq("room_id", roomId);
+        }
+        if (infoPointId != null) {
+            wrapper.eq("id", infoPointId);
         }
         if (floorId != null) {
             wrapper.eq("floor_id", floorId);

@@ -1,13 +1,30 @@
 <script setup lang="ts">
 import { Connection, Finished, UserFilled } from '@element-plus/icons-vue';
 import { ElMessage } from 'element-plus';
-import { reactive, ref } from 'vue';
+import { reactive, ref, watch } from 'vue';
+import { useRoute } from 'vue-router';
+import { queryId, useOpsRequest } from '../utils/operations';
+import OpsError from '../components/operations/OpsError.vue';
 import http from '../api/http';
 import CrudPage from '../components/CrudPage.vue';
 import { resourceConfigs } from './resourceConfigs';
 
 const loading = ref(false);
 const actionForm = reactive({ alertId: 1, workOrderId: 1, assignee: 'admin', message: '现场处理中' });
+
+const route = useRoute();
+const linkedOrder = useOpsRequest();
+function loadLinkedOrder() {
+  if (route.query.workOrderId == null) return linkedOrder.cancel(true);
+  void linkedOrder.run(async signal => {
+    const id = queryId(route.query.workOrderId);
+    if (!id) throw new Error('工单链接中的标识无效');
+    const { data } = await http.get('/phase3/work-orders/' + id, { signal });
+    if (!data?.id) throw new Error('关联工单不存在');
+    return data;
+  }, true).then(order => { if (order) actionForm.workOrderId = order.id; });
+}
+watch(() => route.query.workOrderId, loadLinkedOrder, { immediate: true });
 
 async function alertToWorkOrder() {
   loading.value = true;
@@ -37,6 +54,15 @@ async function close() {
 </script>
 
 <template>
+  <section v-if="route.query.workOrderId != null" class="page-block">
+    <OpsError :error="linkedOrder.error.value" @retry="loadLinkedOrder" />
+    <el-descriptions v-if="linkedOrder.data.value" :title="linkedOrder.data.value.order_no" :column="2" border>
+      <el-descriptions-item label="关联工单">{{ linkedOrder.data.value.title }}</el-descriptions-item>
+      <el-descriptions-item label="状态">{{ linkedOrder.data.value.status }}</el-descriptions-item>
+      <el-descriptions-item label="处理人">{{ linkedOrder.data.value.assignee || '—' }}</el-descriptions-item>
+      <el-descriptions-item label="关闭说明">{{ linkedOrder.data.value.close_result || '—' }}</el-descriptions-item>
+    </el-descriptions>
+  </section>
   <section class="page-block">
     <div class="page-toolbar">
       <div aria-hidden="true"></div>
