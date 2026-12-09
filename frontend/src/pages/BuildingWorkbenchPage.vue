@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useBasicData } from '../composables/useBasicData';
 import {
   Delete,
   Edit,
@@ -45,6 +46,7 @@ interface Room {
   code?: string;
   name: string;
   roomType?: string;
+  classificationCode?: string;
   normalRoom?: boolean;
   wiringRoom?: boolean;
   remark?: string;
@@ -271,7 +273,7 @@ const floorForm = reactive<{
 const roomForm = reactive({
   code: '',
   name: '',
-  roomType: 'NORMAL' as 'NORMAL' | 'WIRING',
+  roomType: 'NORMAL',
   remark: ''
 });
 
@@ -401,15 +403,8 @@ const markerTypes: Array<{ type: MarkerType; label: string; icon: string; hint: 
   { type: 'WIRING_ROOM', label: '配线间', icon: '配', hint: '配线间位置，双击进入机柜管理' }
 ];
 
-const infoPointServiceTypeOptions = [
-  { label: '数据', value: 'DATA' },
-  { label: '语音', value: 'VOICE' },
-  { label: '门禁', value: 'ACCESS_CONTROL' },
-  { label: '监控', value: 'SURVEILLANCE' },
-  { label: 'AP', value: 'AP' },
-  { label: '打印机', value: 'PRINTER' },
-  { label: '其他', value: 'OTHER' }
-];
+const pointCatalog = useBasicData('info-point-types');
+const roomCatalog = useBasicData('room-types');
 
 async function loadResourceTree() {
   const { data } = await http.get<{ records: Record<string, unknown>[] }>('/buildings/workbench-tree', {
@@ -1007,7 +1002,7 @@ async function openEditRoomDialog(room: Room) {
   Object.assign(roomForm, {
     code: room.code || '',
     name: room.name,
-    roomType: room.wiringRoom ? 'WIRING' : 'NORMAL',
+    roomType: room.classificationCode || (room.wiringRoom ? 'WIRING' : 'NORMAL'),
     remark: room.remark || ''
   });
   roomDialogVisible.value = true;
@@ -1040,8 +1035,7 @@ async function saveRoom() {
       floorId: selectedFloorId.value,
       code: roomForm.code,
       name: roomForm.name,
-      normalRoom: roomForm.roomType === 'NORMAL',
-      wiringRoom: roomForm.roomType === 'WIRING',
+      classificationCode: roomForm.roomType,
       remark: roomForm.remark.trim()
     };
     let data: Room;
@@ -1643,7 +1637,7 @@ function importanceText(value?: string) {
 }
 
 function serviceTypeText(value?: string) {
-  return infoPointServiceTypeOptions.find((item) => item.value === value)?.label || '-';
+  return pointCatalog.label(value);
 }
 
 function topologyText(value?: string) {
@@ -1688,14 +1682,7 @@ function duplicateRoomMarkerExists(type: MarkerType, roomId: number) {
 }
 
 function roomTypeText(room: Room) {
-  const labels: string[] = [];
-  if (room.normalRoom) {
-    labels.push('普通房间');
-  }
-  if (room.wiringRoom) {
-    labels.push('配线间');
-  }
-  return labels.join(' / ') || '未设置';
+  return roomCatalog.label(room.classificationCode || room.roomType);
 }
 
 function treeNodeIcon(type: TreeNodeType) {
@@ -1784,6 +1771,7 @@ function normalizeRoom(value: unknown): Room {
     code: stringValue(item.code),
     name: stringValue(item.name),
     roomType,
+    classificationCode: stringValue(item.classificationCode ?? item.classification_code),
     normalRoom,
     wiringRoom,
     remark: stringValue(item.remark)
@@ -1949,8 +1937,7 @@ onBeforeUnmount(() => {
         </el-form-item>
         <el-form-item label="房间类型">
           <el-select v-model="searchForm.roomType" clearable placeholder="全部类型" class="space-search-type">
-            <el-option label="普通房间" value="NORMAL" />
-            <el-option label="配线间" value="WIRING" />
+            <el-option v-for="item in roomCatalog.entries.value" :key="item.code" :label="item.name" :value="item.code" />
           </el-select>
         </el-form-item>
         <el-form-item class="search-button-item">
@@ -2299,10 +2286,9 @@ onBeforeUnmount(() => {
           <el-input v-model="roomForm.name" placeholder="例如：办公室、弱电间" />
         </el-form-item>
         <el-form-item label="房间类型" required>
-          <el-radio-group v-model="roomForm.roomType">
-            <el-radio value="NORMAL">普通房间</el-radio>
-            <el-radio value="WIRING">配线间</el-radio>
-          </el-radio-group>
+          <el-select v-model="roomForm.roomType" filterable>
+            <el-option v-for="item in roomCatalog.options(roomForm.roomType)" :key="item.code" :label="item.name" :value="item.code" :disabled="!item.enabled" />
+          </el-select>
         </el-form-item>
         <el-form-item label="备注">
           <el-input v-model="roomForm.remark" type="textarea" :rows="3" />
@@ -2411,7 +2397,7 @@ onBeforeUnmount(() => {
             </el-select>
             <label>类型</label>
             <el-select v-model="infoPointDialogForm.serviceType" clearable placeholder="可不选择">
-              <el-option v-for="item in infoPointServiceTypeOptions" :key="item.value" :label="item.label" :value="item.value" />
+              <el-option v-for="item in pointCatalog.options(infoPointDialogForm.serviceType)" :key="item.code" :label="item.name" :value="item.code" :disabled="!item.enabled" />
             </el-select>
           </section>
         </template>

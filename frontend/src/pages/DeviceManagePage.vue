@@ -5,6 +5,7 @@ import { ElMessage, ElMessageBox } from 'element-plus';
 import http, { listResource } from '../api/http';
 import { useAuthStore } from '../stores/auth';
 import { readApiErrorMessage } from '../utils/apiError';
+import { useBasicData } from '../composables/useBasicData';
 
 type DeviceAsset = Record<string, any>;
 type DtuGroup = {
@@ -20,6 +21,12 @@ type DtuGroup = {
 };
 
 const auth = useAuthStore();
+const deviceCatalog = useBasicData('device-types');
+const otherTypeFilter = ref('');
+const manualTypes = computed(() => deviceCatalog.options().filter(({ code }) => !['DTU', 'ELECTRONIC_PATCH_PANEL'].includes(code)));
+const selectedDeviceType = computed(() => deviceCatalog.entries.value.find(({ code }) => code === form.value.deviceType));
+const otherAssets = computed(() => allAssets.value.filter(({ deviceType }) =>
+  !['DTU', 'ELECTRONIC_PATCH_PANEL', 'SWITCH'].includes(deviceType) && (!otherTypeFilter.value || deviceType === otherTypeFilter.value)));
 const canOperate = computed(() => ['SUPER_ADMIN', 'ADMIN'].includes(String(auth.user?.role || '').toUpperCase()));
 const loading = ref(false);
 const hasOverview = ref(false);
@@ -39,7 +46,6 @@ const racks = ref<any[]>([]);
 const dtuGroups = ref<DtuGroup[]>([]);
 const collapsedDtuKeys = ref(new Set<string>());
 const switches = ref<DeviceAsset[]>([]);
-const cableManagers = ref<DeviceAsset[]>([]);
 const orphanPanels = ref<DeviceAsset[]>([]);
 const allAssets = ref<DeviceAsset[]>([]);
 const summary = ref<Record<string, number>>({});
@@ -114,7 +120,6 @@ async function loadOverview(signal: AbortSignal) {
   if (signal.aborted) return;
   dtuGroups.value = overview.data.dtuGroups || [];
   switches.value = overview.data.switches || [];
-  cableManagers.value = overview.data.cableManagers || [];
   orphanPanels.value = overview.data.orphanPanels || [];
   allAssets.value = overview.data.assets || [];
   summary.value = overview.data.summary || {};
@@ -162,7 +167,7 @@ function onDtuExpandChange(row: { treeKey: string }, expanded: boolean) {
 }
 
 function typeLabel(type?: string) {
-  return type === 'CABLE_MANAGER' ? '理线架' : type === 'SWITCH' ? '交换机' : type === 'DTU' ? 'DTU' : type === 'ELECTRONIC_PATCH_PANEL' ? '配线架' : type || '-';
+  return deviceCatalog.label(type);
 }
 
 function modelOf(asset?: DeviceAsset) { return models.value.find((item) => Number(item.id) === Number(asset?.modelId)); }
@@ -343,8 +348,11 @@ onUnmounted(() => {
             </el-table>
             <el-alert v-if="orphanPanels.length" class="orphan-alert" type="error" :closable="false" title="发现未关联 DTU 的配线架资产"><template #default>{{ orphanPanels.map((panel) => panel.deviceId).join('、') }}。请检查 MQTT REGISTER 与 dtu_panels 关系数据。</template></el-alert>
           </el-tab-pane>
-          <el-tab-pane v-for="tab in [{ label: '交换机', name: 'SWITCH' }, { label: '理线架', name: 'CABLE_MANAGER' }]" :key="tab.name" :label="tab.label" :name="tab.name">
-            <el-table class="asset-table ui-table" :data="tab.name === 'SWITCH' ? switches : cableManagers" table-layout="fixed">
+          <el-tab-pane v-for="tab in [{ label: '交换机', name: 'SWITCH' }, { label: '其他设备', name: 'CABLE_MANAGER' }]" :key="tab.name" :label="tab.label" :name="tab.name">
+            <el-select v-if="tab.name === 'CABLE_MANAGER'" v-model="otherTypeFilter" placeholder="设备类型" clearable>
+              <el-option v-for="type in deviceCatalog.entries.value.filter(({ code }) => !['DTU', 'ELECTRONIC_PATCH_PANEL', 'SWITCH'].includes(code))" :key="type.code" :label="type.name" :value="type.code" />
+            </el-select>
+            <el-table class="asset-table ui-table" :data="tab.name === 'SWITCH' ? switches : otherAssets" table-layout="fixed">
               <el-table-column label="设备ID" min-width="155" show-overflow-tooltip>
                 <template #default="{ row }">
                   <el-button link type="primary" class="asset-link" @click="detailAssetId = row.id">{{ row.deviceId }}</el-button>
@@ -413,11 +421,11 @@ onUnmounted(() => {
         <el-divider content-position="left">设备身份</el-divider>
         <el-form-item label="设备ID" required><el-input v-model="form.deviceId" maxlength="32" :disabled="form.sourceType === 'MQTT'" /></el-form-item>
         <el-form-item v-if="form.sourceType === 'MQTT'" label="租户ID"><el-input :model-value="form.customerId" disabled /></el-form-item>
-        <el-form-item label="设备类型"><el-input v-if="editing" :model-value="typeLabel(form.deviceType)" disabled /><el-select v-else v-model="form.deviceType" @change="form.modelId = undefined; form.uHeight = undefined"><el-option label="交换机" value="SWITCH" /><el-option label="理线架" value="CABLE_MANAGER" /></el-select></el-form-item>
+        <el-form-item label="设备类型"><el-input v-if="editing" :model-value="typeLabel(form.deviceType)" disabled /><el-select v-else v-model="form.deviceType" @change="form.modelId = undefined; form.uHeight = undefined"><el-option v-for="type in manualTypes" :key="type.code" :label="type.name" :value="type.code" /></el-select></el-form-item>
         <el-divider content-position="left">型号与管理资料</el-divider>
         <el-form-item label="设备型号" required><template v-if="form.deviceType === 'ELECTRONIC_PATCH_PANEL'"><el-input :model-value="editing?.group?.effectivePanelModelCode || editing?.modelCode || '由所属 DTU 的统一配线架型号管理'" disabled /><div class="field-tip">请在所属 DTU 行使用“统一配线架型号”修改。</div></template><el-select v-else v-model="form.modelId" class="full" filterable @change="onModelChange"><el-option v-for="model in filteredModels" :key="model.id" :label="model.model_code" :value="model.id" /></el-select></el-form-item>
         <el-form-item label="厂商"><el-input :model-value="brandName({ modelId: form.modelId })" disabled /></el-form-item>
-        <el-form-item v-if="form.deviceType !== 'CABLE_MANAGER'" label="管理IP"><el-input v-model="form.ipAddress" placeholder="选填" /></el-form-item>
+        <el-form-item v-if="selectedDeviceType?.supports_ip" label="管理IP"><el-input v-model="form.ipAddress" placeholder="选填" /></el-form-item>
         <template v-if="form.deviceType === 'SWITCH'">
           <el-form-item label="SNMP版本" required>
             <el-select v-model="form.snmpVersion" class="full">

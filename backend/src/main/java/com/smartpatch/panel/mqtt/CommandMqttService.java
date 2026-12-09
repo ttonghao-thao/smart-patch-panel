@@ -20,6 +20,14 @@ public class CommandMqttService {
     private final MqttClientConfigService configService;
 
     public Map<String, Object> publishCommand(Long commandId) {
+        return publishCommand(commandId, false);
+    }
+
+    public Map<String, Object> publishPreparedConfiguration(Long commandId) {
+        return publishCommand(commandId, true);
+    }
+
+    private Map<String, Object> publishCommand(Long commandId, boolean prepared) {
         MqttRuntimeConfig mqttConfig = configService.current();
         Map<String, Object> command = jdbcTemplate.queryForMap("select * from commands where id = ?", commandId);
         String commandNo = stringValue(command.get("command_no"), "CMD-" + commandId);
@@ -54,6 +62,19 @@ public class CommandMqttService {
             throw new MqttProtocolException("Failed to serialize MQTT command", e);
         }
         mqttGateway.publish(topic, json, mqttConfig.qos(), false);
+        if (prepared) {
+            jdbcTemplate.update("""
+                update commands set published_at = clock_timestamp(),
+                    status = case when status = 'pending' then 'running' else status end,
+                    response_stage = coalesce(response_stage, 'PUBLISHED'),
+                    deadline_at = coalesce(deadline_at, clock_timestamp() + interval '60 seconds'),
+                    updated_at = now()
+                where id = ?
+                """, commandId);
+            jdbcTemplate.update("insert into command_logs(command_id, status, message) values (?, 'published', ?)",
+                commandId, "MQTT command published to " + topic);
+            return Map.of("id", commandId, "mqttTopic", topic, "mqttMsgId", commandNo, "status", "running");
+        }
         jdbcTemplate.update(
             """
             update commands

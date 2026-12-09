@@ -172,7 +172,7 @@ public class PahoMqttGateway implements MqttGateway, SmartLifecycle {
                 retained,
                 payloadBytes
             );
-            throw new MqttProtocolException("MQTT client is not connected");
+            throw new MqttGateway.PublishRejected("MQTT 客户端未连接");
         }
         try {
             MqttMessage message = new MqttMessage(payload.getBytes(StandardCharsets.UTF_8));

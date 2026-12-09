@@ -14,7 +14,7 @@ import org.springframework.security.access.prepost.PreAuthorize;
 class MqttBroadcastControllerTest {
 
     private final MqttBroadcastService broadcastService = mock(MqttBroadcastService.class);
-    private final MqttBroadcastController controller = new MqttBroadcastController(broadcastService);
+    private final MqttBroadcastController controller = new MqttBroadcastController(broadcastService, mock(com.smartpatch.panel.service.DtuConfigTaskService.class));
 
     @Test
     void returnsPersistedDiscoveryOutcome() {

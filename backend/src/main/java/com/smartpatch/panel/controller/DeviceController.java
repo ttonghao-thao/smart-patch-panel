@@ -55,8 +55,8 @@ public class DeviceController extends BaseCrudController<Device> {
         entity.setCustomerId(null);
         entity.setProfileStatus("READY");
         devicePlacementService.validate(entity, null);
-        if (!java.util.Set.of("SWITCH", "CABLE_MANAGER").contains(entity.getDeviceType())) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "设备管理只能手动新增交换机或理线架");
+        if (java.util.Set.of("DTU", "ELECTRONIC_PATCH_PANEL").contains(entity.getDeviceType())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "DTU 和配线架须通过 MQTT 注册");
         }
         Device created = super.create(entity);
         devicePortProvisioningService.provisionMissingPorts(created);
@@ -173,7 +173,7 @@ public class DeviceController extends BaseCrudController<Device> {
         if (existing == null) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Resource not found");
         }
-        if (!"MANUAL".equals(existing.getSourceType()) || !java.util.Set.of("SWITCH", "CABLE_MANAGER").contains(existing.getDeviceType())) {
+        if (!"MANUAL".equals(existing.getSourceType()) || java.util.Set.of("DTU", "ELECTRONIC_PATCH_PANEL").contains(existing.getDeviceType())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "MQTT 同步的 DTU 和配线架不允许删除");
         }
         cleanDeviceResources(id);
@@ -200,6 +200,7 @@ public class DeviceController extends BaseCrudController<Device> {
                     order by panel.last_seen_at desc nulls last, panel.id limit 1) as dtu_code
             from devices d
             join device_models dm on dm.id = d.model_id
+            join device_types dtype on dtype.code = dm.device_category and dtype.supports_rack
             left join device_brands brand on brand.id = dm.brand_id
             where d.rack_id is null
               and d.profile_status = 'READY'

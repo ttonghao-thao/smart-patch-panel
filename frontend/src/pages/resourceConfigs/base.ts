@@ -67,7 +67,8 @@ export const baseResourceConfigs: ResourceConfigMap = {
         { prop: 'phone', label: '电话' },
         { prop: 'role', label: '角色', options: [
           { label: '超级管理员', value: 'SUPER_ADMIN' },
-          { label: '普通管理员', value: 'ADMIN' }
+          { label: '普通管理员', value: 'ADMIN' },
+          { label: '运维员', value: 'OPERATOR' }
         ] },
         { prop: 'active', label: '状态', type: 'boolean', width: 100 }
       ],
@@ -77,14 +78,15 @@ export const baseResourceConfigs: ResourceConfigMap = {
         { prop: 'name', label: '姓名', required: true },
         { prop: 'email', label: '邮箱' },
         { prop: 'phone', label: '电话' },
-        { prop: 'role', label: '角色', type: 'select', required: true, readonly: true, options: [
+        { prop: 'role', label: '角色', type: 'select', required: true, options: [
           { label: '超级管理员', value: 'SUPER_ADMIN' },
-          { label: '普通管理员', value: 'ADMIN' }
+          { label: '普通管理员', value: 'ADMIN' },
+          { label: '运维员', value: 'OPERATOR' }
         ] },
         { prop: 'active', label: '启用', type: 'switch' }
       ],
       defaults: { role: 'ADMIN', active: true },
-      description: '超级管理员 admin 设置和维护普通管理员；新建或重置密码后，账号首次登录必须修改初始密码',
+      description: '超级管理员 admin 设置和维护普通管理员与运维员；新建或重置密码后，账号首次登录必须修改初始密码',
       writeRoles: ['SUPER_ADMIN']
     },
   buildings: {

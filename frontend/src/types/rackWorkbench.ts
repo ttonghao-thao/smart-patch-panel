@@ -10,8 +10,8 @@ export interface Rack {
   devices: RackDevice[];
 }
 
-export type RackDeviceType = 'switch' | 'patchPanel' | 'dtu' | 'cableManager' | 'unsupported';
-export type PortType = 'RJ45' | 'SFP' | 'SFP+' | 'Console' | 'Mgmt' | 'RS485';
+export type RackDeviceType = 'switch' | 'patchPanel' | 'dtu' | 'cableManager' | 'generic' | 'unsupported';
+export type PortType = string;
 export type PortStatus = 'idle' | 'pending' | 'normal' | 'error' | 'unknown';
 export type LinkMode = 'none' | 'all';
 export type RackWorkspaceMode = 'layout' | 'rack';

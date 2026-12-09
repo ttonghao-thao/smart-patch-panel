@@ -27,6 +27,7 @@ export interface RackRecord {
 }
 
 export interface RackDevice {
+  genericDevice?: boolean;
   id: number;
   rackId?: number | null;
   deviceId: string;

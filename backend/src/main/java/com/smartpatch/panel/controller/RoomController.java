@@ -47,6 +47,7 @@ public class RoomController extends BaseCrudController<Room> {
     @PostMapping
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     @CacheEvict(value = "dashboard", allEntries = true)
+    @Transactional
     public Room create(@Valid @RequestBody Room entity) {
         prepareRoom(entity, null);
         return super.create(entity);
@@ -56,6 +57,7 @@ public class RoomController extends BaseCrudController<Room> {
     @PutMapping("/{id}")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     @CacheEvict(value = "dashboard", allEntries = true)
+    @Transactional
     public Room update(@PathVariable Long id, @Valid @RequestBody Room entity) {
         prepareRoom(entity, id);
         return super.update(id, entity);
@@ -91,7 +93,26 @@ public class RoomController extends BaseCrudController<Room> {
         entity.setCode(validateCode(entity.getCode()));
         entity.setName(ResourceNameRules.validate(entity.getName(), "房间名称"));
         validateUniqueCode(entity.getFloorId(), entity.getCode(), id);
-        normalizeRoomFlags(entity);
+        String classification = entity.getClassificationCode();
+        if (!StringUtils.hasText(classification) && existing != null
+            && StringUtils.hasText(existing.getClassificationCode())
+            && !java.util.Set.of("NORMAL", "WIRING").contains(existing.getClassificationCode())) {
+            classification = existing.getClassificationCode();
+        }
+        if (StringUtils.hasText(classification)) {
+            var types = jdbcTemplate.queryForList("select base_category, enabled from room_types where code = ? for share", classification);
+            if (types.isEmpty() || (!Boolean.TRUE.equals(types.get(0).get("enabled"))
+                && (existing == null || !classification.equals(existing.getClassificationCode())))) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "房间分类不存在或已停用");
+            }
+            boolean wiring = "WIRING".equals(types.get(0).get("base_category"));
+            entity.setClassificationCode(classification);
+            entity.setWiringRoom(wiring);
+            entity.setNormalRoom(!wiring);
+        } else {
+            normalizeRoomFlags(entity);
+            entity.setClassificationCode(roomType(entity));
+        }
         if (Boolean.TRUE.equals(entity.getNormalRoom()) == Boolean.TRUE.equals(entity.getWiringRoom())) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "房间类型必须且只能选择普通房间或配线间其中一种");
         }

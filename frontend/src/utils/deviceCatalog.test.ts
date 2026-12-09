@@ -14,12 +14,14 @@ import phase2ConfigSource from '../pages/resourceConfigs/phase2.ts?raw';
 import routerSource from '../router/index.ts?raw';
 import apiErrorSource from './apiError.ts?raw';
 
+import dtuConfigSource from '../pages/DtuConfigPage.vue?raw';
+
 describe('current system management requirements', () => {
   it('configures cable manager samples without offering port recognition or port creation', () => {
-    expect(devicePortSource).toContain("value: 'CABLE_MANAGER'");
-    expect(devicePortSource).toContain('v-if="canOperate && !isCableManager" :icon="MagicStick"');
-    expect(devicePortSource).toContain('v-if="canOperate && !isCableManager" :icon="Plus"');
-    expect(devicePortSource).toContain('v-if="!isCableManager" class="port-coordinate-table-card"');
+    expect(devicePortSource).toContain("CABLE_MANAGER: { layout: 'CABLE_MANAGER', portCount: 0 }");
+    expect(devicePortSource).toContain('v-if="canOperate && canConfigurePorts && isSpecialized" :icon="MagicStick"');
+    expect(devicePortSource).toContain('v-if="canOperate && canConfigurePorts" :icon="Plus"');
+    expect(devicePortSource).toContain('v-if="canConfigurePorts" class="port-coordinate-table-card"');
     expect(devicePortSource).toContain('理线架仅占U位');
   });
 
@@ -29,16 +31,16 @@ describe('current system management requirements', () => {
       adminLayoutSource.indexOf('const moduleNavigations')
     );
     const systemMenu = primaryMenu.slice(primaryMenu.indexOf("title: '系统'"));
-    expect(systemMenu).toContain("path: '/system/device-brands', label: '设备品牌'");
+    expect(systemMenu).toContain("path: '/system/basic-data', label: '基础资料'");
     expect(systemMenu).toContain("path: '/system/device-info', label: '设备型号管理'");
     expect(systemMenu).not.toContain("label: '设备端口管理'");
     expect(systemMenu).toContain("path: '/system/config', label: '系统配置'");
-    expect(systemMenu).toContain("path: '/system/control-interface-test'");
-    expect(systemMenu).toContain("label: '控制接口测试'");
+    expect(systemMenu).not.toContain("path: '/system/control-interface-test'");
+    expect(adminLayoutSource).toContain("path: '/system/config/control-test', label: '控制接口测试'");
     expect(systemMenu).toContain("path: '/system/firmware-upgrade', label: '固件升级'");
     expect(systemMenu).toContain("path: '/users', label: '用户管理'");
-    expect(systemMenu).toContain("path: '/phase2/notification-configs'");
-    expect(systemMenu).toContain("label: '邮件通知'");
+    expect(systemMenu).not.toContain("path: '/phase2/notification-configs'");
+    expect(adminLayoutSource).toContain("path: '/system/config/mail', label: '邮件配置'");
     expect(systemMenu).toContain("path: '/system/help', label: '帮助文档'");
     expect(systemMenu).toContain("activePaths: ['/system/manual']");
     expect(systemMenu).not.toContain("label: 'DTU 管理'");
@@ -47,10 +49,10 @@ describe('current system management requirements', () => {
     expect(routerSource).toContain("path: 'system/device-info', component: DeviceTemplatePage");
     expect(routerSource).toContain("path: 'system/device-ports', redirect: '/system/device-info'");
     expect(routerSource).toContain("path: 'system/control-interface-test'");
-    expect(routerSource).toContain("meta: { title: '控制接口测试', roles: ['SUPER_ADMIN', 'ADMIN', 'OPERATOR'] }");
+    expect(routerSource).toContain("meta: { title: '控制接口测试', roles: testRoles }");
     expect(routerSource).toContain("path: 'phase2/commands'");
-    expect(routerSource).toContain("meta: { title: '测试指令记录', roles: ['SUPER_ADMIN', 'ADMIN', 'OPERATOR'] }");
-    expect(adminLayoutSource).toContain("{ path: '/phase2/commands', label: '测试指令记录', roles: ['SUPER_ADMIN', 'ADMIN', 'OPERATOR'] }");
+    expect(routerSource).toContain("meta: { title: '测试指令记录', roles: testRoles }");
+    expect(adminLayoutSource).toContain("{ path: '/system/config/test-commands', label: '测试指令记录', roles: ['SUPER_ADMIN', 'ADMIN', 'OPERATOR'] }");
     expect(routerSource).toContain('allowedRoles.includes(currentRole)');
     expect(routerSource).toContain("path: 'phase2/device-templates', redirect: '/system/device-info'");
     expect(routerSource).toContain("path: 'phase2/device-models', redirect: '/system/device-info'");
@@ -62,7 +64,7 @@ describe('current system management requirements', () => {
     expect(controlInterfaceTestSource).toContain("http.post<DispatchResult>('/system/control-interface-test/commands'");
     expect(controlInterfaceTestSource).toContain("['SUPER_ADMIN', 'ADMIN', 'OPERATOR']");
     expect(controlInterfaceTestSource).toContain("form.command === 'SYNC_ALL_MAPPING'");
-    expect(controlInterfaceTestSource).toContain("form.command === 'REBOOT'");
+    expect(controlInterfaceTestSource).toContain("'REBOOT', 'SET_PORT_LED', 'SYNC_PORT_MAPPING', 'SYNC_ALL_MAPPING'");
     expect(controlInterfaceTestSource).toContain('下发成功不代表 DTU 已执行成功');
     expect(controlInterfaceTestSource).toContain('OTA_UPGRADE 请在“固件升级”菜单操作');
     expect(controlInterfaceTestSource).not.toContain("value: 'OTA_UPGRADE'");
@@ -105,7 +107,7 @@ describe('current system management requirements', () => {
     expect(devicePortSource).toContain('removed_port_ids:');
     expect(devicePortSource).toContain('templatePorts.value.splice(rowIndex, 1)');
     expect(devicePortSource).toContain('label="设备高度"');
-    expect(devicePortSource).toContain(':max="2"');
+    expect(devicePortSource).toContain(':max="specialized.has(createForm.device_category) ? 2 : 42"');
     expect(devicePortSource).not.toContain('设备名称');
     expect(devicePortSource).toContain('上传样张');
     expect(devicePortSource).toContain('params: { save: false }');
@@ -169,25 +171,21 @@ describe('current system management requirements', () => {
     expect(crudPageSource).toContain("const editPasswordMask = '********'");
     expect(crudPageSource).toContain("payload[prop] = ''");
     expect(crudPageSource).toContain('@focus="beginPasswordEdit(field)"');
-    expect(phase2ConfigSource).toContain("{ prop: 'mqtt_status', label: 'MQTT状态'");
+    expect(phase2ConfigSource).toContain("{ prop: 'mqtt_status', label: '最近连接测试'");
     expect(phase2ConfigSource).not.toContain("label: '租户类型'");
     expect(phase2ConfigSource).toContain("prop: 'customer_id', label: '租户ID', placeholder: '选填；留空表示不绑定租户");
     expect(phase2ConfigSource).not.toContain("prop: 'customer_id', label: '租户ID', required: true");
     expect(systemConfigSource).toContain("`/system/mqtt-configs/${id}/test`");
     expect(systemConfigSource).toContain('@click="testConnection(row, reload)"');
     expect(systemConfigSource).not.toContain('<strong>MQTT 客户端配置</strong>');
-    expect(systemConfigSource).toContain('<strong>DTU运行参数配置</strong>');
-    expect(systemConfigSource).toContain('value="SELECTED">指定 DTU');
-    expect(systemConfigSource).toContain('v-model="broadcastForm.dtuIds" multiple');
+    expect(dtuConfigSource).toContain('确认 DTU 参数下发');
+    expect(dtuConfigSource).toContain('value="SELECTED">指定 DTU');
+    expect(dtuConfigSource).toContain('v-model="selected" multiple');
     expect(systemConfigSource).not.toContain('<span>控制</span>');
     expect(systemConfigSource).not.toContain('7.15 DTU 批量配置广播（下行/上行）');
-    expect(systemConfigSource).toContain('v-model="broadcastForm.customerId"');
-    expect(systemConfigSource).toContain('class="broadcast-customer-field"');
-    expect(systemConfigSource).toContain('class="broadcast-customer-select"');
-    expect(systemConfigSource).toContain('flex: 0 0 240px;');
-    expect(systemConfigSource).not.toContain('lastBroadcastCustomerId');
-    expect(systemConfigSource).not.toContain('setBroadcastCustomerId');
-    expect(systemConfigSource).not.toContain(':reserve-keyword="false"');
+    expect(dtuConfigSource).toContain('v-model="customer"');
+    expect(dtuConfigSource).toContain("'/mqtt/broadcast/config/options'");
+    expect(dtuConfigSource).toContain("'Idempotency-Key'");
     expect(phase2ConfigSource).toContain('operationItemsEqual: true');
     expect(crudPageSource).toContain('<slot name="row-actions"');
     expect(crudPageSource).toContain('crud-operation-actions--equal');

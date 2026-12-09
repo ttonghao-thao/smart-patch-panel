@@ -235,12 +235,18 @@ public class DeviceTemplateActionController {
         Map<String, Object> model = models.get(0);
         String deviceType = string(model.get("device_category"));
         String modelCode = string(model.get("model_code"));
-        int targetHeight = rackFrontHeight(toInt(model.get("u_height"), 1));
+        int uHeight = toInt(model.get("u_height"), 1);
+        int maxHeight = Set.of("SWITCH", "DTU", "ELECTRONIC_PATCH_PANEL", "CABLE_MANAGER").contains(deviceType) ? 2 : 42;
+        if (uHeight < 1 || uHeight > maxHeight) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "设备样张高度超出该类型允许的 U 位范围");
+        }
+        int targetHeight = RACK_FRONT_HEIGHT * uHeight;
         String contentType = string(file.getContentType()).toLowerCase(Locale.ROOT);
         if (!Set.of("image/png", "image/jpeg", "image/jpg").contains(contentType)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "设备样张仅支持PNG、JPG或JPEG");
         }
-        String normalizedType = normalizeType(deviceType).toLowerCase(Locale.ROOT).replace("electronic_patch_panel", "panel");
+        String normalizedType = normalizeType(deviceType).toLowerCase(Locale.ROOT).replace("electronic_patch_panel", "panel")
+            .replaceAll("[^a-z0-9_-]", "-");
         String normalizedModelCode = required(modelCode, "型号ID不能为空").toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9_-]", "-");
         BufferedImage source = ImageIO.read(file.getInputStream());
         if (source == null) {
@@ -506,10 +512,13 @@ public class DeviceTemplateActionController {
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     @Transactional
     public Map<String, Object> applyToDevice(@PathVariable Long modelId, @PathVariable Long deviceId) {
-        assertPortConfigurationSupported(modelId);
+        String modelCategory = assertPortConfigurationSupported(modelId);
         com.smartpatch.panel.model.entity.Device targetDevice = deviceMapper.selectById(deviceId);
         if (targetDevice != null && "CABLE_MANAGER".equals(targetDevice.getDeviceType())) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请在设备管理中维护理线架型号");
+        }
+        if (targetDevice != null && modelCategory != null && !modelCategory.equals(targetDevice.getDeviceType())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "设备型号的分类必须与资产一致");
         }
         jdbcTemplate.update(
             """
@@ -1009,12 +1018,18 @@ public class DeviceTemplateActionController {
         }
     }
 
-    private void assertPortConfigurationSupported(Long modelId) {
+    private String assertPortConfigurationSupported(Long modelId) {
         List<String> categories = jdbcTemplate.queryForList(
             "select device_category from device_models where id = ?", String.class, modelId);
         if (categories.contains("CABLE_MANAGER")) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "理线架不支持端口识别或端口配置");
         }
+        String category = categories.stream().findFirst().orElse(null);
+        if (category != null && Boolean.FALSE.equals(jdbcTemplate.queryForObject(
+            "select supports_ports from device_types where code = ?", Boolean.class, category))) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "该设备类型不支持端口配置");
+        }
+        return category;
     }
 
     private String normalizeType(String value) {

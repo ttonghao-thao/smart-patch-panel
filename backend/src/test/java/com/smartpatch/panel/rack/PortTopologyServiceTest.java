@@ -67,8 +67,8 @@ class PortTopologyServiceTest {
         PortTopologyService topologyService = new PortTopologyService(jdbcTemplate, eventPublisher, null, verificationService);
         when(jdbcTemplate.queryForObject(contains("from ports p"), eq(Integer.class), eq(7L), eq(11L), eq(22L))).thenReturn(2);
         when(jdbcTemplate.queryForList(contains("coalesce(p.port_type"), eq(11L), eq(22L))).thenReturn(List.of(
-            Map.of("id", 11L, "port_type", "RJ45", "device_type", "SWITCH"),
-            Map.of("id", 22L, "port_type", "RJ45", "device_type", "ELECTRONIC_PATCH_PANEL")
+            Map.of("id", 11L, "port_type", "RJ45", "port_purpose", "BUSINESS", "media", "COPPER", "device_type", "SWITCH"),
+            Map.of("id", 22L, "port_type", "RJ45", "port_purpose", "BUSINESS", "media", "COPPER", "device_type", "ELECTRONIC_PATCH_PANEL")
         ));
         when(jdbcTemplate.queryForList(contains("select floor.building_id"), eq(Long.class), eq(7L), eq(22L))).thenReturn(List.of(5L));
         when(jdbcTemplate.queryForObject(contains("from info_points info_point"), eq(Integer.class), eq(33L), eq(5L), eq(null), eq(null))).thenReturn(1);
@@ -102,8 +102,8 @@ class PortTopologyServiceTest {
         PortTopologyService topologyService = new PortTopologyService(jdbcTemplate, null, null, null);
         when(jdbcTemplate.queryForObject(contains("from ports p"), eq(Integer.class), eq(7L), eq(11L), eq(22L))).thenReturn(2);
         when(jdbcTemplate.queryForList(contains("coalesce(p.port_type"), eq(11L), eq(22L))).thenReturn(List.of(
-            Map.of("id", 11L, "port_type", "RJ45", "device_type", "SWITCH"),
-            Map.of("id", 22L, "port_type", "RJ45", "device_type", "ELECTRONIC_PATCH_PANEL")
+            Map.of("id", 11L, "port_type", "RJ45", "port_purpose", "BUSINESS", "media", "COPPER", "device_type", "SWITCH"),
+            Map.of("id", 22L, "port_type", "RJ45", "port_purpose", "BUSINESS", "media", "COPPER", "device_type", "ELECTRONIC_PATCH_PANEL")
         ));
         when(jdbcTemplate.queryForList(contains("select floor.building_id"), eq(Long.class), eq(7L), eq(22L))).thenReturn(List.of(5L));
         when(jdbcTemplate.queryForObject(contains("from info_points info_point"), eq(Integer.class), eq(33L), eq(5L), eq(null), eq(null))).thenReturn(0);
@@ -121,8 +121,8 @@ class PortTopologyServiceTest {
         PortTopologyService topologyService = new PortTopologyService(jdbcTemplate, null, null, null);
         when(jdbcTemplate.queryForObject(contains("from ports p"), eq(Integer.class), eq(7L), eq(11L), eq(22L))).thenReturn(2);
         when(jdbcTemplate.queryForList(contains("coalesce(p.port_type"), eq(11L), eq(22L))).thenReturn(List.of(
-            Map.of("id", 11L, "port_type", "RJ45", "device_type", "SWITCH"),
-            Map.of("id", 22L, "port_type", "RJ45", "device_type", "ELECTRONIC_PATCH_PANEL")
+            Map.of("id", 11L, "port_type", "RJ45", "port_purpose", "BUSINESS", "media", "COPPER", "device_type", "SWITCH"),
+            Map.of("id", 22L, "port_type", "RJ45", "port_purpose", "BUSINESS", "media", "COPPER", "device_type", "ELECTRONIC_PATCH_PANEL")
         ));
         when(jdbcTemplate.queryForList(contains("select port_id"), eq(Long.class), eq(null), eq(null), eq(null), eq(null))).thenReturn(List.of());
 
@@ -201,8 +201,8 @@ class PortTopologyServiceTest {
         ));
         when(jdbcTemplate.queryForObject(contains("from ports p"), eq(Integer.class), eq(7L), eq(11L), eq(23L))).thenReturn(2);
         when(jdbcTemplate.queryForList(contains("coalesce(p.port_type"), eq(11L), eq(23L))).thenReturn(List.of(
-            Map.of("id", 11L, "port_type", "RJ45", "device_type", "SWITCH"),
-            Map.of("id", 23L, "port_type", "RJ45", "device_type", "ELECTRONIC_PATCH_PANEL")
+            Map.of("id", 11L, "port_type", "RJ45", "port_purpose", "BUSINESS", "media", "COPPER", "device_type", "SWITCH"),
+            Map.of("id", 23L, "port_type", "RJ45", "port_purpose", "BUSINESS", "media", "COPPER", "device_type", "ELECTRONIC_PATCH_PANEL")
         ));
         when(jdbcTemplate.queryForList(contains("select floor.building_id"), eq(Long.class), eq(7L), eq(23L))).thenReturn(List.of(5L));
         when(jdbcTemplate.queryForObject(contains("from info_points info_point"), eq(Integer.class), eq(33L), eq(5L), eq(55L), eq(55L))).thenReturn(1);

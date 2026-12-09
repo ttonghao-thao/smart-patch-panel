@@ -53,7 +53,7 @@ public class NmsAlertLifecycleService {
         Map<String, Object> alert;
         if (active.isEmpty()) {
             alert = create(type, severity, sourceType, sourceId, title, content, effectiveMergeKey, payload);
-            notificationService.notifyActiveUsers("ALERT_CREATED", title, content);
+            notificationService.notifyActiveUsers("ALERT_CREATED", title, content, ((Number) alert.get("id")).longValue());
         } else {
             alert = merge(active.get(0).get("id"), severity, title, content, payload);
             if ("warning".equalsIgnoreCase(String.valueOf(active.get(0).get("severity")))
@@ -63,7 +63,7 @@ public class NmsAlertLifecycleService {
                     alertId, "平台规则将告警从 WARNING 升级为 CRITICAL");
                 jdbcTemplate.update("insert into nms_alert_rule_hits(alert_id, rule_code, severity_before, severity_after, reason) values (?, 'REPEATED_EXCEPTION_ESCALATION', 'warning', 'critical', ?)",
                     alertId, "同一活跃告警满足连续异常升级条件");
-                notificationService.notifyActiveUsers("ALERT_ESCALATED", title, content);
+                notificationService.notifyActiveUsers("ALERT_ESCALATED", title, content, alertId);
             }
         }
         timeline(((Number) alert.get("id")).longValue(), "ALERT_" + (active.isEmpty() ? "CREATED" : "MERGED"), title, payload);
@@ -104,7 +104,7 @@ public class NmsAlertLifecycleService {
         );
         timeline(id, "ALERT_" + transition.actionCode(), message, Map.of("operator", operator));
         if ("RECOVER".equals(transition.actionCode()) && "system".equals(operator)) {
-            notificationService.notifyActiveUsers("ALERT_RECOVERED", "告警已自动恢复", message);
+            notificationService.notifyActiveUsers("ALERT_RECOVERED", "告警已自动恢复", message, id);
         }
         jdbcTemplate.update(
             "insert into alert_events(alert_id, event_type, operator_name, message) values (?, ?, ?, ?)",

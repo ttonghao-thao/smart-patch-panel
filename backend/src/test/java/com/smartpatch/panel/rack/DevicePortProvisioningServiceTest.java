@@ -38,7 +38,7 @@ class DevicePortProvisioningServiceTest {
 
         service.provisionMissingPorts(device);
 
-        verify(jdbcTemplate).update(contains("insert into ports"), eq(11L), eq(101L), eq(1), eq("GE1"), eq("RJ45"));
+        verify(jdbcTemplate).update(contains("insert into ports"), eq(11L), eq(101L), eq(1), eq("GE1"), eq("RJ45"), eq("BUSINESS"));
     }
 
     @Test
@@ -63,8 +63,8 @@ class DevicePortProvisioningServiceTest {
 
         service.provisionPortsForModel(3L);
 
-        verify(jdbcTemplate).update(contains("insert into ports"), eq(11L), eq(101L), eq(1), eq("GE1"), eq("RJ45"));
-        verify(jdbcTemplate).update(contains("insert into ports"), eq(12L), eq(101L), eq(1), eq("GE1"), eq("RJ45"));
+        verify(jdbcTemplate).update(contains("insert into ports"), eq(11L), eq(101L), eq(1), eq("GE1"), eq("RJ45"), eq("BUSINESS"));
+        verify(jdbcTemplate).update(contains("insert into ports"), eq(12L), eq(101L), eq(1), eq("GE1"), eq("RJ45"), eq("BUSINESS"));
     }
 
     @Test
@@ -89,7 +89,7 @@ class DevicePortProvisioningServiceTest {
             eq(102L),
             eq(1),
             eq("GE2"),
-            eq("RJ45"),
+            eq("RJ45"), eq("BUSINESS"),
             eq(501L)
         );
     }
@@ -113,8 +113,8 @@ class DevicePortProvisioningServiceTest {
 
         service.provisionMissingPorts(device);
 
-        verify(jdbcTemplate).update(contains("insert into ports"), eq(11L), eq(100L), eq(1), eq("NEW"), eq("RJ45"));
-        verify(jdbcTemplate).update(contains("update ports set device_id"), eq(11L), eq(101L), eq(2), eq("GE1"), eq("RJ45"), eq(501L));
+        verify(jdbcTemplate).update(contains("insert into ports"), eq(11L), eq(100L), eq(1), eq("NEW"), eq("RJ45"), eq("BUSINESS"));
+        verify(jdbcTemplate).update(contains("update ports set device_id"), eq(11L), eq(101L), eq(2), eq("GE1"), eq("RJ45"), eq("BUSINESS"), eq(501L));
     }
 
     @Test
@@ -144,11 +144,11 @@ class DevicePortProvisioningServiceTest {
         inOrder.verify(jdbcTemplate).update("update ports set device_id = null where id = ?", 502L);
         inOrder.verify(jdbcTemplate).update(
             contains("update ports set device_id"),
-            eq(11L), eq(101L), eq(2), eq("GE1"), eq("RJ45"), eq(501L)
+            eq(11L), eq(101L), eq(2), eq("GE1"), eq("RJ45"), eq("BUSINESS"), eq(501L)
         );
         inOrder.verify(jdbcTemplate).update(
             contains("update ports set device_id"),
-            eq(11L), eq(102L), eq(1), eq("GE2"), eq("RJ45"), eq(502L)
+            eq(11L), eq(102L), eq(1), eq("GE2"), eq("RJ45"), eq("BUSINESS"), eq(502L)
         );
     }
 
@@ -169,6 +169,7 @@ class DevicePortProvisioningServiceTest {
             if (row[3] instanceof Integer) {
                 when(resultSet.getString("port_name")).thenReturn((String) row[1]);
                 when(resultSet.getString("port_type")).thenReturn((String) row[2]);
+                when(resultSet.getString("port_purpose")).thenReturn("BUSINESS");
                 when(resultSet.getInt("port_order")).thenReturn((Integer) row[3]);
             } else {
                 when(resultSet.getInt("port_id")).thenReturn((Integer) row[1]);

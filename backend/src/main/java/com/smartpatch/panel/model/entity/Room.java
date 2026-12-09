@@ -18,6 +18,7 @@ public class Room extends BaseEntity {
     private String name;
 
     private String roomType;
+    private String classificationCode;
 
     private Boolean normalRoom;
 

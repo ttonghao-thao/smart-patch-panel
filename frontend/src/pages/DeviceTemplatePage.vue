@@ -7,8 +7,9 @@ import DevicePortImage from '../components/DevicePortImage.vue';
 import { deviceRearImageUrl } from '../utils/devicePanelImages';
 import { useAuthStore } from '../stores/auth';
 import { readApiErrorMessage } from '../utils/apiError';
+import { useBasicData } from '../composables/useBasicData';
 
-type DeviceType = 'DTU' | 'ELECTRONIC_PATCH_PANEL' | 'SWITCH' | 'CABLE_MANAGER';
+type DeviceType = string;
 
 interface DeviceModel {
   id?: number;
@@ -52,7 +53,8 @@ interface DefaultPanelSample {
 interface TemplatePort {
   id?: number;
   port_name?: string;
-  port_type?: string;
+  port_type?: string | null;
+  port_purpose?: string;
   port_order?: number;
   x?: number;
   y?: number;
@@ -75,12 +77,24 @@ interface TemplatePort {
   col_no?: number;
 }
 
-const deviceTypes = [
-  { label: 'DTU', value: 'DTU', defaultModelCode: 'ws-0', layout: 'DTU_RACK_1U', portCount: 4 },
-  { label: '配线架', value: 'ELECTRONIC_PATCH_PANEL', defaultModelCode: 'panel-x', layout: 'ELECTRONIC_PATCH_24', portCount: 24 },
-  { label: '交换机', value: 'SWITCH', defaultModelCode: 'switch-s', layout: 'SWITCH_24_4', portCount: 28 },
-  { label: '理线架', value: 'CABLE_MANAGER', defaultModelCode: 'CABLE-1U', layout: 'CABLE_MANAGER', portCount: 0 }
-] as const;
+const deviceCatalog = useBasicData('device-types');
+const portCatalog = useBasicData('port-types');
+const specialized = new Set(['DTU', 'ELECTRONIC_PATCH_PANEL', 'SWITCH', 'CABLE_MANAGER']);
+const modelDefaults: Record<string, { layout: string; portCount: number }> = {
+  DTU: { layout: 'DTU_RACK_1U', portCount: 4 },
+  ELECTRONIC_PATCH_PANEL: { layout: 'ELECTRONIC_PATCH_24', portCount: 24 },
+  SWITCH: { layout: 'SWITCH_24_4', portCount: 28 },
+  CABLE_MANAGER: { layout: 'CABLE_MANAGER', portCount: 0 }
+};
+const portPurposes = [
+  { value: 'BUSINESS', label: '业务' }, { value: 'MANAGEMENT', label: '管理' },
+  { value: 'CONSOLE', label: 'Console' }, { value: 'CONTROL', label: '控制' },
+  { value: 'POWER', label: '电源' }, { value: 'OTHER', label: '其他' }, { value: 'UNKNOWN', label: '待核对' }
+];
+
+function defaultsFor(type: string) {
+  return modelDefaults[type] || { layout: 'GENERIC', portCount: 0 };
+}
 
 const RACK_FRONT_WIDTH = 1000;
 const RACK_FRONT_HEIGHT = 120;
@@ -131,7 +145,10 @@ const canManageModel = computed(() => ['SUPER_ADMIN', 'ADMIN'].includes(currentR
 const canConfigurePanel = computed(() => ['SUPER_ADMIN', 'ADMIN', 'OPERATOR'].includes(currentRole.value));
 const canOperate = canConfigurePanel;
 const isCableManager = computed(() => form.device_category === 'CABLE_MANAGER');
-const selectedType = computed(() => deviceTypes.find((type) => type.value === form.device_category));
+const selectedType = computed(() => deviceCatalog.entries.value.find((type) => type.code === form.device_category));
+const isSpecialized = computed(() => specialized.has(form.device_category || ''));
+const canConfigurePorts = computed(() => !isCableManager.value && selectedType.value?.supports_ports !== false);
+const createType = computed(() => deviceCatalog.entries.value.find((type) => type.code === createForm.device_category));
 const uploadDisabled = computed(() => !canConfigurePanel.value || !form.id || uploading.value);
 const rearImageUrl = computed(() => deviceRearImageUrl(form.device_category, form.panel_rear_image_url));
 const editablePanelImageUrl = computed(() => form.originalImageUrl || form.panel_image_url || '');
@@ -142,13 +159,13 @@ const matchingDefaultSamples = computed(() => defaultPanelSamples.value.filter((
 )));
 
 function resetForm(type: DeviceType = 'SWITCH') {
-  const meta = deviceTypes.find((item) => item.value === type) || deviceTypes[2];
+  const meta = defaultsFor(type);
   Object.assign(form, {
     id: undefined,
     brand_id: undefined,
     vendor: '',
     model_code: '',
-    device_category: meta.value,
+    device_category: type,
     panel_image_url: '',
     panel_rear_image_url: null,
     originalImageUrl: '',
@@ -231,10 +248,7 @@ async function loadEditor() {
 }
 
 function onTypeChange(value: DeviceType) {
-  const meta = deviceTypes.find((item) => item.value === value);
-  if (!meta) {
-    return;
-  }
+  const meta = defaultsFor(value);
   form.port_count = meta.portCount;
   form.panel_layout = meta.layout;
   if (value === 'CABLE_MANAGER' || selectedModel.value?.device_category === 'CABLE_MANAGER') clearPanelPreview();
@@ -285,8 +299,7 @@ function openCreateDialog() {
 }
 
 function onCreateTypeChange(value: DeviceType) {
-  const meta = deviceTypes.find((item) => item.value === value);
-  if (!meta) return;
+  const meta = defaultsFor(value);
   createForm.port_count = meta.portCount;
   createForm.panel_layout = meta.layout;
 }
@@ -331,11 +344,11 @@ function validateTemplate() {
     ElMessage.warning('请输入型号ID');
     return false;
   }
-  if (!form.panel_image_url?.trim()) {
+  if ((isSpecialized.value || templatePorts.value.length > 0) && !form.panel_image_url?.trim()) {
     ElMessage.warning('请上传设备样张');
     return false;
   }
-  if (!isCableManager.value && (templatePorts.value.length < 1 || templatePorts.value.length > 256)) {
+  if (canConfigurePorts.value && ((isSpecialized.value && templatePorts.value.length < 1) || templatePorts.value.length > 256)) {
     ElMessage.warning('请确认1到256个有效端口后再保存');
     return false;
   }
@@ -482,6 +495,7 @@ async function detectCurrentPanelImage() {
       id: existingPorts[index]?.id,
       port_name: String(port.port || `P${index + 1}`),
       port_type: String(port.type || 'RJ45'),
+      port_purpose: existingPorts[index]?.port_purpose || 'UNKNOWN',
       port_order: index + 1,
       row_no: Number(port.row || 1),
       col_no: index + 1,
@@ -679,6 +693,7 @@ function addTemplatePort() {
   templatePorts.value.push({
     port_name: `P${portOrder}`,
     port_type: 'RJ45',
+    port_purpose: 'UNKNOWN',
     port_order: portOrder,
     row_no: 1,
     col_no: portOrder,
@@ -783,7 +798,8 @@ function portForSave(port: TemplatePort) {
   return {
     id: port.id,
     port_name: port.port_name,
-    port_type: port.port_type || 'RJ45',
+    port_type: port.port_type ?? null,
+    port_purpose: port.port_purpose,
     port_order: port.port_order,
     row_no: port.row_no,
     col_no: port.col_no,
@@ -840,7 +856,7 @@ onMounted(async () => {
           <el-table-column prop="brand_name" label="品牌" min-width="110" />
           <el-table-column label="类型" width="92">
             <template #default="{ row }">
-              {{ deviceTypes.find((type) => type.value === row.device_category)?.label || row.device_category }}
+              {{ deviceCatalog.label(row.device_category) }}
             </template>
           </el-table-column>
           <el-table-column label="端口数量" width="96">
@@ -871,7 +887,7 @@ onMounted(async () => {
             <el-col :span="8">
               <el-form-item label="设备类型" required>
                 <el-select v-model="form.device_category" :disabled="!canManageModel" @change="onTypeChange">
-                  <el-option v-for="type in deviceTypes" :key="type.value" :label="type.label" :value="type.value" />
+                  <el-option v-for="type in deviceCatalog.options(form.device_category)" :key="type.code" :label="type.name" :value="type.code" :disabled="!type.enabled" />
                 </el-select>
               </el-form-item>
             </el-col>
@@ -882,14 +898,14 @@ onMounted(async () => {
                 </el-select>
               </el-form-item>
             </el-col>
-            <el-col v-if="!isCableManager" :span="8">
+            <el-col v-if="canConfigurePorts" :span="8">
               <el-form-item label="端口数量">
                 <el-input-number v-model="form.port_count" :min="1" :max="256" disabled />
               </el-form-item>
             </el-col>
             <el-col :span="8">
               <el-form-item label="设备高度">
-                <el-input-number v-model="form.u_height" :min="1" :max="2" :disabled="!canManageModel" @change="onHeightChange" />
+                <el-input-number v-model="form.u_height" :min="1" :max="isSpecialized ? 2 : 42" :disabled="!canManageModel" @change="onHeightChange" />
               </el-form-item>
             </el-col>
             <el-col :span="8">
@@ -922,7 +938,7 @@ onMounted(async () => {
 
         <div class="toolbar-actions template-actions">
           <span v-if="selectedType" class="muted-text">
-            当前类型：{{ selectedType.label }}；{{ isCableManager ? '理线架仅占U位，保存样张即可完成型号，无需端口识别' : '只有完成端口确认的型号才可分配给设备' }}
+            当前类型：{{ selectedType.name }}；{{ isCableManager ? '理线架仅占U位，保存样张即可完成型号，无需端口识别' : '只有完成端口确认的型号才可分配给设备' }}
           </span>
           <el-button v-if="canManageModel && !form.system_default" type="danger" plain :icon="Delete" :disabled="!form.id" @click="deleteCurrentModel">删除型号</el-button>
         </div>
@@ -960,8 +976,8 @@ onMounted(async () => {
         <p v-else>识别设备样张中的端口坐标和名称，可双击图片端口或表格端口名称编辑，确认后统一保存</p>
       </div>
       <div class="toolbar-actions">
-        <el-button v-if="canOperate && !isCableManager" :icon="MagicStick" :loading="detecting" :disabled="!form.id || !editablePanelImageUrl" @click="detectCurrentPanelImage">识别端口</el-button>
-        <el-button v-if="canOperate && !isCableManager" :icon="Plus" :disabled="!form.id" @click="addTemplatePort">新增端口</el-button>
+        <el-button v-if="canOperate && canConfigurePorts && isSpecialized" :icon="MagicStick" :loading="detecting" :disabled="!form.id || !editablePanelImageUrl" @click="detectCurrentPanelImage">识别端口</el-button>
+        <el-button v-if="canOperate && canConfigurePorts" :icon="Plus" :disabled="!form.id" @click="addTemplatePort">新增端口</el-button>
         <el-button v-if="canOperate" type="primary" :icon="Select" :loading="portsSaving" :disabled="!form.id || portsSaving || rearUploading" @click="savePorts">保存并完成型号</el-button>
       </div>
     </div>
@@ -980,7 +996,7 @@ onMounted(async () => {
         @port-dblclick="(port) => beginPortNameEdit(port as TemplatePort)"
         @image-click="moveSelectedPort"
       />
-      <div v-if="!isCableManager" class="port-coordinate-table-card">
+      <div v-if="canConfigurePorts" class="port-coordinate-table-card">
         <div class="port-coordinate-table-scroll">
           <el-table
             class="port-coordinate-table"
@@ -1018,13 +1034,15 @@ onMounted(async () => {
             </el-table-column>
             <el-table-column label="端口类型" min-width="130">
               <template #default="{ row }">
-                <el-select v-model="row.port_type" filterable allow-create default-first-option :disabled="!canOperate">
-                  <el-option label="RJ45" value="RJ45" />
-                  <el-option label="SFP" value="SFP" />
-                  <el-option label="SFP+" value="SFP+" />
-                  <el-option label="USB" value="USB" />
-                  <el-option label="CONSOLE" value="CONSOLE" />
-                  <el-option label="LC" value="LC" />
+                <el-select v-model="row.port_type" filterable placeholder="未确认" :disabled="!canOperate || portCatalog.error.value">
+                  <el-option v-for="option in portCatalog.options(row.port_type)" :key="option.code" :label="option.name" :value="option.code" :disabled="!option.enabled" />
+                </el-select>
+              </template>
+            </el-table-column>
+            <el-table-column label="用途" min-width="130">
+              <template #default="{ row }">
+                <el-select v-model="row.port_purpose" placeholder="待核对" :disabled="!canOperate">
+                  <el-option v-for="option in portPurposes" :key="option.value" v-bind="option" />
                 </el-select>
               </template>
             </el-table-column>
@@ -1061,7 +1079,7 @@ onMounted(async () => {
     <el-form label-width="96px">
       <el-form-item label="设备类型" required>
         <el-select v-model="createForm.device_category" @change="onCreateTypeChange">
-          <el-option v-for="type in deviceTypes" :key="type.value" :label="type.label" :value="type.value" />
+          <el-option v-for="type in deviceCatalog.options()" :key="type.code" :label="type.name" :value="type.code" />
         </el-select>
       </el-form-item>
       <el-form-item label="设备品牌" required>
@@ -1072,14 +1090,14 @@ onMounted(async () => {
       <el-form-item label="设备型号" required>
         <el-input v-model="createForm.model_code" maxlength="128" placeholder="请输入型号编码" />
       </el-form-item>
-      <el-form-item v-if="createForm.device_category !== 'CABLE_MANAGER'" label="端口数量预设" required>
+      <el-form-item v-if="createType?.supports_ports" label="端口数量预设" required>
         <div>
-          <el-input-number v-model="createForm.port_count" :min="1" :max="256" />
+          <el-input-number v-model="createForm.port_count" :min="specialized.has(createForm.device_category) ? 1 : 0" :max="256" />
           <div class="field-tip">仅用于创建待配置草稿，不限制识别数量；最终数量以“保存并完成型号”时确认的端口列表为准。</div>
         </div>
       </el-form-item>
       <el-form-item label="设备高度" required>
-        <el-input-number v-model="createForm.u_height" :min="1" :max="2" />
+        <el-input-number v-model="createForm.u_height" :min="1" :max="specialized.has(createForm.device_category) ? 2 : 42" />
       </el-form-item>
       <el-form-item label="备注">
         <el-input v-model="createForm.remark" type="textarea" maxlength="500" show-word-limit />

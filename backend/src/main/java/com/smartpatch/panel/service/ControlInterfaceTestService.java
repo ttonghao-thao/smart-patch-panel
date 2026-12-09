@@ -229,6 +229,9 @@ public class ControlInterfaceTestService {
                 canonical.params(),
                 operator
             );
+            if (result.get("commandId") instanceof Number commandId) {
+                jdbcTemplate.update("update commands set control_test = true where id = ?", commandId.longValue());
+            }
             safeAudit(operator, dtu, auditPayload, "SUCCESS", "7.10 控制指令已发布，等待 DTU 响应");
             return result;
         } catch (MqttProtocolException error) {

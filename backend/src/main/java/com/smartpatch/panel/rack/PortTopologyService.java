@@ -479,10 +479,11 @@ public class PortTopologyService {
         List<Map<String, Object>> rows = jdbcTemplate.queryForList(
             """
                 select p.id,
-                       coalesce(p.port_type, '') as port_type,
+                       coalesce(p.port_type, '') as port_type, p.port_purpose, pt.media,
                        coalesce(d.device_type, '') as device_type
                 from ports p
                 join devices d on d.id = p.device_id
+                left join port_types pt on pt.code = p.port_type
                 where p.id in (?, ?)
                 order by p.id
                 """,
@@ -493,9 +494,9 @@ public class PortTopologyService {
             throw badRequest("端口不存在，请刷新后重新选择");
         }
         rows.forEach(row -> {
-            String portType = normalize(String.valueOf(row.get("port_type")));
-            if (StringUtils.hasText(portType) && !portType.contains("RJ45") && !portType.contains("GE")) {
-                throw badRequest("机柜链路只支持 RJ45 端口");
+            if (!"RJ45".equals(row.get("port_type")) || !"BUSINESS".equals(row.get("port_purpose"))
+                || !"COPPER".equals(row.get("media"))) {
+                throw badRequest("交换机至配线架的规划链路只允许已确认的 RJ45 铜缆业务端口");
             }
         });
         Map<String, Object> first = rows.stream()

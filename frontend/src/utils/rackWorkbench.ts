@@ -109,36 +109,16 @@ export function mapPortStatus(state?: PortLinkState | string): PortStatus {
 export function mapDeviceType(type?: string): RackDeviceType {
   const text = (type || '').toUpperCase();
   if (text === 'CABLE_MANAGER') return 'cableManager';
-  if (text.includes('PATCH') || text.includes('PANEL') || text.includes('配线')) {
-    return 'patchPanel';
-  }
-  if (text.includes('DTU')) {
-    return 'dtu';
-  }
-  if (text.includes('SWITCH') || text.includes('交换')) {
-    return 'switch';
-  }
+  if (text === 'ELECTRONIC_PATCH_PANEL') return 'patchPanel';
+  if (text === 'DTU') return 'dtu';
+  if (text === 'SWITCH') return 'switch';
   return 'unsupported';
 }
 
 export function mapPortType(type?: string): PortType {
-  const text = (type || '').toUpperCase();
-  if (text.includes('SFP+')) {
-    return 'SFP+';
-  }
-  if (text.includes('SFP')) {
-    return 'SFP';
-  }
-  if (text.includes('CONSOLE')) {
-    return 'Console';
-  }
-  if (text.includes('MGMT') || text.includes('MANAGEMENT')) {
-    return 'Mgmt';
-  }
-  if (text.includes('RS485')) {
-    return 'RS485';
-  }
-  return 'RJ45';
+  if (type === 'CONSOLE') return 'Console';
+  if (type === 'MGMT' || type === 'MANAGEMENT') return 'Mgmt';
+  return type || 'UNKNOWN';
 }
 
 export function toRackLinks(snapshot: RackVisualizationSnapshot): RackLink[] {
@@ -189,7 +169,7 @@ function toWorkbenchDevice(
     rearImageUrl: deviceRearImageUrl(device.deviceType, detail?.model?.panel_rear_image_url),
     originalWidth,
     originalHeight,
-    type: mapDeviceType(device.deviceType ?? undefined),
+    type: device.genericDevice ? 'generic' : mapDeviceType(device.deviceType ?? undefined),
     uStart: Number(device.startU || 1),
     uHeight: Number(device.uHeight || 1),
     status: device.status,

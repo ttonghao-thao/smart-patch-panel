@@ -17,6 +17,10 @@ public class ResourceRegistry {
     private final Map<String, CrudResource> resources = new LinkedHashMap<>();
 
     public ResourceRegistry() {
+        registerBasicData("device-types", "device_types", List.of("supports_rack", "supports_ports", "supports_ip"));
+        registerBasicData("port-types", "port_types", List.of("interface_category", "media"));
+        registerBasicData("info-point-types", "info_point_types", List.of("color"));
+        registerBasicData("room-types", "room_types", List.of("base_category"));
         registerOperations("export-jobs", "export_jobs",
             List.of("module", "status", "file_name", "file_url", "parameters", "operator_name"),
             List.of("module", "status", "file_name"));
@@ -79,7 +83,7 @@ public class ResourceRegistry {
             List.of("name", "version", "community", "target_range", "status", "remark"),
             List.of("name", "version", "target_range", "status"));
         registerOperations("notification-configs", "notification_configs",
-            List.of("config_key", "smtp_host", "smtp_port", "smtp_username", "smtp_password", "from_address", "enabled", "remark"),
+            List.of("config_key", "smtp_host", "smtp_port", "smtp_username", "smtp_password", "smtp_security", "from_address", "enabled", "remark"),
             List.of("config_key", "smtp_host", "from_address", "remark"),
             List.of("smtp_password"));
         registerOperations("notification-events", "notification_events",
@@ -120,6 +124,12 @@ public class ResourceRegistry {
 
     public List<CrudResource> all() {
         return List.copyOf(resources.values());
+    }
+
+    private void registerBasicData(String key, String table, List<String> attributes) {
+        var columns = new java.util.ArrayList<>(List.of("code", "name", "enabled", "sort_order", "remark"));
+        columns.addAll(attributes);
+        register("basic-data", "system", key, table, columns, List.of("code", "name", "remark"), List.of());
     }
 
     private void registerOperations(String key, String tableName, List<String> writableColumns, List<String> searchableColumns) {

@@ -42,11 +42,12 @@ export const phase2ResourceConfigs: ResourceConfigMap = {
         { prop: 'root_topic', label: '根 Topic', width: 120 },
         { prop: 'customer_id', label: '租户ID', width: 150 },
         { prop: 'enabled', label: '是否启用', width: 100, type: 'boolean' },
-        { prop: 'mqtt_status', label: 'MQTT状态', width: 110, options: [
+        { prop: 'mqtt_status', label: '最近连接测试', width: 110, options: [
           { label: '正常', value: 'NORMAL' },
           { label: '异常', value: 'ABNORMAL' },
           { label: '未测试', value: 'UNKNOWN' }
         ] },
+        { prop: 'last_tested_at', label: '测试时间', width: 175, type: 'datetime' }
       ],
       fields: [
         { prop: 'client_id', label: '客户端 ID', required: true, readonly: true, placeholder: '本系统全局唯一，取自环境变量 APP_MQTT_CLIENT_ID，新增与编辑均只读' },
@@ -253,18 +254,24 @@ export const phase2ResourceConfigs: ResourceConfigMap = {
         { prop: 'config_key', label: '配置键', required: true },
         { prop: 'smtp_host', label: 'SMTP 主机' },
         { prop: 'smtp_port', label: '端口', type: 'number', min: 1 },
+        { prop: 'smtp_security', label: '连接加密', type: 'select', required: true, options: [
+          { label: 'STARTTLS（必须）', value: 'STARTTLS' },
+          { label: 'TLS（隐式）', value: 'TLS' },
+          { label: 'STARTTLS（服务器支持时）', value: 'STARTTLS_OPTIONAL' },
+          { label: '无加密', value: 'NONE' }
+        ] },
         { prop: 'smtp_username', label: '账号' },
         { prop: 'smtp_password', label: '密码', type: 'password', editMaskFrom: 'smtp_password_configured', placeholder: '已配置时显示 ********；留空保留原密码' },
         { prop: 'from_address', label: '发件人' },
         { prop: 'enabled', label: '启用', type: 'switch' },
         { prop: 'remark', label: '备注', type: 'textarea' }
       ],
-      defaults: { config_key: 'default-mail', smtp_port: 25, enabled: false },
+      defaults: { config_key: 'default-mail', smtp_port: 25, smtp_security: 'STARTTLS_OPTIONAL', enabled: false },
       writeRoles: ['SUPER_ADMIN', 'ADMIN']
     },
   notificationEvents: {
-      title: '通知事件',
-      apiPath: '/phase2/notification-events',
+      title: '通知记录',
+      apiPath: '/system/notifications',
       readOnly: true,
       columns: [
         { prop: 'id', label: 'ID', width: 80 },
@@ -272,7 +279,11 @@ export const phase2ResourceConfigs: ResourceConfigMap = {
         { prop: 'target_email', label: '邮箱' },
         { prop: 'title', label: '标题' },
         { prop: 'status', label: '状态' },
-        { prop: 'error_message', label: '失败原因' }
+        { prop: 'error_message', label: '失败原因' },
+        { prop: 'issued_by', label: '操作人' },
+        { prop: 'alert_id', label: '关联告警' },
+        { prop: 'sent_at', label: 'SMTP 接受时间', type: 'datetime' },
+        { prop: 'created_at', label: '记录时间', type: 'datetime' }
       ],
       fields: [
         { prop: 'event_type', label: '事件', required: true },

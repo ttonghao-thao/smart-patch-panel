@@ -171,7 +171,7 @@ class DeviceModelManagementServiceTest {
 
         assertThat(saved).containsEntry("configuration_status", "READY").containsEntry("version", 3);
         verify(jdbcTemplate).update(contains("where id = ? and model_id = ?"),
-            eq("GE1"), eq("RJ45"), eq(1), eq(1), eq(1),
+            eq("GE1"), eq("RJ45"), org.mockito.ArgumentMatchers.isNull(), eq(1), eq(1), eq(1),
             org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
             org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
             eq(1000), eq(120),

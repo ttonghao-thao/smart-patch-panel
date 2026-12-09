@@ -23,12 +23,15 @@ public class MobileInfoPointController {
         try {
             Map<String, Object> point = jdbcTemplate.queryForMap(
                 """
-                    select ip.*, f.name as floor_name, b.name as building_name, r.name as room_name,
+                    select ip.*, f.name as floor_name, b.name as building_name, r.name as room_name, rt.name as room_type_name,
+                           coalesce(pt.name, ip.service_type) as service_type_name,
                            p.person_name, p.phone, p.department, p.ip_address, p.mac_address
                     from info_points ip
                     left join floors f on f.id = ip.floor_id
                     left join buildings b on b.id = f.building_id
                     left join rooms r on r.id = ip.room_id
+                    left join room_types rt on rt.code = r.classification_code
+                    left join info_point_types pt on pt.code = ip.service_type
                     left join info_point_profiles p on p.info_point_id = ip.id
                     where ip.code = ?
                     """,

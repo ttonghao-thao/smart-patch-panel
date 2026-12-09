@@ -56,9 +56,11 @@ flowchart LR
 
 工单分配、处理、关闭及告警转工单由WorkOrderActionService在事务内更新状态与日志；告警转工单锁定告警行以避免并发重复。MQTT/SSH外部副作用不能靠数据库回滚撤回；正式控制入口分别定义失败与超时边界。完整缺口与处置入口见[TASK_BOARD](TASK_BOARD.md)。
 
+DTU 参数下发统一使用独立任务事务。先提交任务、目标、尝试及底层指令，再由 Backend 调用 MQTT Gateway。入站处理在同一事务记录报文及关联结果。后台依据持久化截止时间处理等待和重启遗留，不重放不确定发布。任务创建与重试使用租户级事务锁，设备并发由数据库唯一索引保护。 [接口与执行判据](INTERFACES.md#dtu-config-tasks)
+
 ## 页面与实时读取
 
-当前侧栏4组19个主入口：工作台2、资源台账6、运维闭环3、系统8；SPP运维、服务中心、帮助等使用页内导航。完整菜单由AdminLayout定义，不从旧README的功能列表推导。
+当前侧栏4组17个主入口：工作台2、资源台账6、运维闭环3、系统6；SPP运维、服务中心、帮助等使用页内导航。完整菜单由AdminLayout定义，不从旧README的功能列表推导。
 
 全局主题在 [theme.css](../frontend/src/styles/theme.css) 定义。侧栏和工作台按账号与页面记忆浏览器内的布局。机柜、端口与楼层页面复用 [WorkbenchLayout](../frontend/src/components/WorkbenchLayout.vue) 分配导航、画布及详情空间。实施阶段、组件约定与浏览器回归入口统一见[前端 UI 设计与实施](FRONTEND_UI.md)。
 

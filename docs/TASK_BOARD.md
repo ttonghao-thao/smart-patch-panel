@@ -2,6 +2,8 @@
 
 ## NOW
 
+- 基础资料、系统配置及 DTU 下发闭环已实施。隔离环境验证通过，当前交换机样张识别与现场验收仍待完成。[实施与验收](changes/2026-12-09-basic-data-system-config.md)
+
 - 设备型号支持背面样张，机柜支持双面查看和缩放，柜体间距为 60 px，U 位字号随缩放调整，端口管理后台同步移除加载遮罩。[变更与验收](changes/2026-12-08-rack-rear-and-port-refresh.md)
 
 - 部署反馈整改见[全柜显示与 CAD 发布归属复核](changes/2026-12-07-rack-fit-cad-floor-review.md)。

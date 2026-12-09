@@ -65,6 +65,7 @@ public class InfoPointController extends BaseCrudController<InfoPoint> {
         Long roomId = longParam(request, "roomId");
         Long floorId = longParam(request, "floorId");
         String keyword = request == null ? null : request.getParameter("keyword");
+        String serviceType = request == null ? null : request.getParameter("serviceType");
         QueryWrapper<InfoPoint> wrapper = new QueryWrapper<InfoPoint>().orderByDesc("id");
         if (roomId != null) {
             wrapper.eq("room_id", roomId);
@@ -84,6 +85,9 @@ public class InfoPointController extends BaseCrudController<InfoPoint> {
                 .like("remark", like)
             );
         }
+        if (StringUtils.hasText(serviceType)) {
+            wrapper.eq("service_type", serviceType);
+        }
         IPage<InfoPoint> page = infoPointMapper.selectPage(new Page<>(current, size), wrapper);
         fillProfiles(page.getRecords());
         fillLocations(page.getRecords());
@@ -96,7 +100,7 @@ public class InfoPointController extends BaseCrudController<InfoPoint> {
     @Transactional
     @CacheEvict(value = "dashboard", allEntries = true)
     public InfoPoint create(@Valid @RequestBody InfoPoint entity) {
-        normalizePoint(entity);
+        normalizePoint(entity, null);
         validateCreate(entity);
         infoPointMapper.insert(entity);
         upsertProfile(entity);
@@ -197,7 +201,7 @@ public class InfoPointController extends BaseCrudController<InfoPoint> {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Resource not found");
         }
         entity.setId(id);
-        normalizePoint(entity);
+        normalizePoint(entity, existing.getServiceType());
         validateUpdate(entity, id);
         int updated = infoPointMapper.updateById(entity);
         if (updated == 0) {
@@ -292,7 +296,7 @@ public class InfoPointController extends BaseCrudController<InfoPoint> {
         return Long.parseLong(request.getParameter(name));
     }
 
-    private void normalizePoint(InfoPoint point) {
+    private void normalizePoint(InfoPoint point, String existingServiceType) {
         point.setCode(required(point.getCode(), "信息点ID不能为空"));
         if (!INFO_POINT_ID.matcher(point.getCode()).matches()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "信息点ID仅支持英文字母、数字和短横线");
@@ -301,9 +305,11 @@ public class InfoPointController extends BaseCrudController<InfoPoint> {
         point.setName(trim(hostName));
         point.setHostName(point.getName());
         validateAndFillLocation(point);
-        point.setPointType(trim(point.getPointType()));
+        if (StringUtils.hasText(point.getPointType())) {
+            point.setPointType(point.getPointType().trim());
+        }
         point.setImportanceLevel(normalizeEnum(point.getImportanceLevel(), ""));
-        point.setServiceType(normalizeServiceType(point.getServiceType()));
+        point.setServiceType(normalizeServiceType(point.getServiceType(), existingServiceType));
         point.setStatus(normalizeEnum(point.getStatus(), "ACTIVE"));
         point.setDepartment(trim(point.getDepartment()));
         point.setPersonName(trim(point.getPersonName()));
@@ -761,12 +767,17 @@ public class InfoPointController extends BaseCrudController<InfoPoint> {
         return StringUtils.hasText(value) ? value.trim().toUpperCase() : fallback;
     }
 
-    private String normalizeServiceType(String value) {
-        String normalized = StringUtils.hasText(value) ? value.trim().toUpperCase(Locale.ROOT) : "";
-        if (!normalized.isEmpty() && !SERVICE_TYPES.contains(normalized)) {
+    private String normalizeServiceType(String value, String existing) {
+        if (!StringUtils.hasText(value)) return existing == null ? "DATA" : existing;
+        String requested = value.trim();
+        if (requested.equals(existing)) return requested;
+        String normalized = requested.toUpperCase(Locale.ROOT);
+        if (SERVICE_TYPES.contains(normalized)) return normalized;
+        if (!Boolean.TRUE.equals(jdbcTemplate.queryForObject(
+            "select exists(select 1 from info_point_types where code = ? and enabled)", Boolean.class, requested))) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "不支持的信息点类型: " + value);
         }
-        return normalized;
+        return requested;
     }
 
     private String trim(String value) {

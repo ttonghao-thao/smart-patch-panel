@@ -7,6 +7,7 @@ const CommandManagePage = () => import('../pages/CommandManagePage.vue');
 const ControlInterfaceTestPage = () => import('../pages/ControlInterfaceTestPage.vue');
 const DeviceTemplatePage = () => import('../pages/DeviceTemplatePage.vue');
 const DeviceManagePage = () => import('../pages/DeviceManagePage.vue');
+const DtuConfigPage = () => import('../pages/DtuConfigPage.vue');
 const DtuManagePage = () => import('../pages/DtuManagePage.vue');
 const FirmwareUpgradePage = () => import('../pages/FirmwareUpgradePage.vue');
 const InfoPointManagePage = () => import('../pages/InfoPointManagePage.vue');
@@ -28,8 +29,12 @@ const ReportCenterPage = () => import('../pages/ReportCenterPage.vue');
 const ResourcePage = () => import('../pages/ResourcePage.vue');
 const ServiceCommandPage = () => import('../pages/ServiceCommandPage.vue');
 const SnmpScanPage = () => import('../pages/SnmpScanPage.vue');
+const NotificationRecordsPage = () => import('../pages/NotificationRecordsPage.vue');
 const SystemConfigPage = () => import('../pages/SystemConfigPage.vue');
 const WorkOrderPage = () => import('../pages/WorkOrderPage.vue');
+
+const configurationRoles = ['SUPER_ADMIN', 'ADMIN'];
+const testRoles = [...configurationRoles, 'OPERATOR'];
 
 const router = createRouter({
   history: createWebHistory(),
@@ -82,17 +87,30 @@ const router = createRouter({
         { path: 'nms/vct-tests', redirect: '/nms/vct' },
         { path: 'phase2/static-links', redirect: '/racks' },
         { path: 'phase2/dynamic-patch', redirect: '/racks' },
-        { path: 'system/config', component: SystemConfigPage, meta: { title: '系统配置' } },
-        { path: 'system/device-brands', component: ResourcePage, meta: { title: '设备品牌', resourceKey: 'systemDeviceBrands' } },
+        { path: 'system/config', redirect: (to) => {
+          const role = useAuthStore().user?.role?.toUpperCase() || '';
+          const page = configurationRoles.includes(role) ? 'mqtt' : testRoles.includes(role) ? 'control-test' : 'notifications';
+          return { path: '/system/config/' + page, query: to.query };
+        } },
+        { path: 'system/config/mqtt', component: SystemConfigPage, meta: { title: 'MQTT配置', roles: configurationRoles } },
+        { path: 'system/config/dtu', component: DtuConfigPage, meta: { title: 'DTU参数配置', roles: configurationRoles } },
+        { path: 'system/config/dtu/history/:id(\\d+)?', component: DtuConfigPage, meta: { title: 'DTU下发历史', roles: configurationRoles } },
+        { path: 'system/config/mail', component: SystemConfigPage, meta: { title: '邮件配置', roles: configurationRoles, resourceKey: 'notificationConfigs' } },
+        { path: 'system/config/notifications', component: NotificationRecordsPage, meta: { title: '通知记录' } },
+        { path: 'system/config/control-test', component: ControlInterfaceTestPage, meta: { title: '控制接口测试', roles: testRoles } },
+        { path: 'system/config/test-commands', component: CommandManagePage, meta: { title: '测试指令记录', roles: testRoles } },
+        { path: 'system/device-brands', redirect: (to) => ({ path: '/system/basic-data/device-brands', query: to.query }) },
+        { path: 'system/basic-data', redirect: '/system/basic-data/device-types' },
+        { path: 'system/basic-data/device-types', component: ResourcePage, meta: { title: '设备类型', resourceKey: 'deviceTypes' } },
+        { path: 'system/basic-data/device-brands', component: ResourcePage, meta: { title: '设备品牌', resourceKey: 'systemDeviceBrands' } },
+        { path: 'system/basic-data/port-types', component: ResourcePage, meta: { title: '端口类型', resourceKey: 'portTypes' } },
+        { path: 'system/basic-data/info-point-types', component: ResourcePage, meta: { title: '信息点类型', resourceKey: 'infoPointTypes' } },
+        { path: 'system/basic-data/room-types', component: ResourcePage, meta: { title: '房间类型', resourceKey: 'roomTypes' } },
         { path: 'system/device-info', component: DeviceTemplatePage, meta: { title: '设备型号管理' } },
         { path: 'system/device-ports', redirect: '/system/device-info' },
-        {
-          path: 'system/control-interface-test',
-          component: ControlInterfaceTestPage,
-          meta: { title: '控制接口测试', roles: ['SUPER_ADMIN', 'ADMIN', 'OPERATOR'] }
-        },
+        { path: 'system/control-interface-test', redirect: (to) => ({ path: '/system/config/control-test', query: to.query }) },
         { path: 'system/ops-monitor', redirect: '/workbench/dtu-monitor' },
-        { path: 'system/mqtt-configs', redirect: '/system/config' },
+        { path: 'system/mqtt-configs', redirect: (to) => ({ path: '/system/config/mqtt', query: to.query }) },
         { path: 'system/dtus', component: DtuManagePage, meta: { title: 'DTU 管理' } },
         { path: 'system/firmware-upgrade', component: FirmwareUpgradePage, meta: { title: '固件升级' } },
         {
@@ -106,18 +124,14 @@ const router = createRouter({
           meta: { title: '系统操作手册', documentKind: '系统操作手册', documentSource: '/docs/system-operation-manual.md' }
         },
         { path: 'phase2/dtus', component: DtuManagePage, meta: { title: 'DTU 管理' } },
-        {
-          path: 'phase2/commands',
-          component: CommandManagePage,
-          meta: { title: '测试指令记录', roles: ['SUPER_ADMIN', 'ADMIN', 'OPERATOR'] }
-        },
+        { path: 'phase2/commands', redirect: (to) => ({ path: '/system/config/test-commands', query: to.query }) },
         { path: 'phase2/alerts', component: AlertCenterPage, meta: { title: '告警中心' } },
         { path: 'phase2/search', component: GlobalSearchPage, meta: { title: '快速查询' } },
         { path: 'phase2/reports', component: ReportCenterPage, meta: { title: '报表中心' } },
-        { path: 'phase2/notification-configs', component: ResourcePage, meta: { title: '邮件通知配置', resourceKey: 'notificationConfigs' } },
-        { path: 'phase2/notification-events', component: ResourcePage, meta: { title: '通知事件', resourceKey: 'notificationEvents' } },
+        { path: 'phase2/notification-configs', redirect: (to) => ({ path: '/system/config/mail', query: to.query }) },
+        { path: 'phase2/notification-events', redirect: (to) => ({ path: '/system/config/notifications', query: to.query }) },
         { path: 'phase2/help-documents', redirect: '/system/help' },
-        { path: 'phase2/device-brands', redirect: '/system/device-brands' },
+        { path: 'phase2/device-brands', redirect: (to) => ({ path: '/system/basic-data/device-brands', query: to.query }) },
         { path: 'phase2/device-models', redirect: '/system/device-info' },
         { path: 'phase2/device-templates', redirect: '/system/device-info' },
         { path: 'phase2/snmp-scan', component: SnmpScanPage, meta: { title: 'SNMP MAC 扫描' } },

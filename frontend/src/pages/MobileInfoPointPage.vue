@@ -31,6 +31,8 @@ onMounted(loadDetail);
       </div>
       <el-descriptions :column="1" border>
         <el-descriptions-item label="房间">{{ detail.point.room_name || '-' }}</el-descriptions-item>
+        <el-descriptions-item label="房间类型">{{ detail.point.room_type_name || '-' }}</el-descriptions-item>
+        <el-descriptions-item label="信息点类型">{{ detail.point.service_type_name || '-' }}</el-descriptions-item>
         <el-descriptions-item label="使用人">{{ detail.point.person_name || '-' }}</el-descriptions-item>
         <el-descriptions-item label="部门">{{ detail.point.department || '-' }}</el-descriptions-item>
         <el-descriptions-item label="电话">{{ detail.point.phone || '-' }}</el-descriptions-item>

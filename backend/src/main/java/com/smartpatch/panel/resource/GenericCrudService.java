@@ -36,7 +36,7 @@ public class GenericCrudService {
     private Map<String, Object> page(CrudResource resource, int current, int size, String keyword) {
         int safeCurrent = Math.max(current, 1);
         int safeSize = Math.min(Math.max(size, 1), 200);
-        int offset = (safeCurrent - 1) * safeSize;
+        long offset = (safeCurrent - 1L) * safeSize;
         List<Object> params = new ArrayList<>();
         String where = buildWhere(resource, keyword, params);
         if ("device_models".equals(resource.tableName())) {
@@ -46,10 +46,11 @@ public class GenericCrudService {
         }
 
         Long total = jdbcTemplate.queryForObject("select count(*) from " + resource.tableName() + where, Long.class, params.toArray());
+        String order = "basic-data".equals(resource.apiGroup()) ? "sort_order, id" : "id desc";
         params.add(safeSize);
         params.add(offset);
         List<Map<String, Object>> records = jdbcTemplate.queryForList(
-            "select * from " + resource.tableName() + where + " order by id desc limit ? offset ?",
+            "select * from " + resource.tableName() + where + " order by " + order + " limit ? offset ?",
             params.toArray()
         ).stream().map(record -> sanitize(resource, record)).toList();
         return Map.of("records", records, "total", total == null ? 0 : total, "current", safeCurrent, "size", safeSize);
@@ -262,6 +263,9 @@ public class GenericCrudService {
             if (message.contains("uk_mqtt_client_configs_single_default")) {
                 return new ResponseStatusException(HttpStatus.CONFLICT, "系统默认租户只能配置一条", ex);
             }
+        }
+        if ("basic-data".equals(resource.apiGroup()) && ex instanceof org.springframework.dao.DuplicateKeyException) {
+            return new ResponseStatusException(HttpStatus.CONFLICT, "分类编码已存在", ex);
         }
         if ("device_models".equals(resource.tableName())) {
             if (message.contains("uk_device_models_model_code")) {

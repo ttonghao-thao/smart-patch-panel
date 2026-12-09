@@ -441,7 +441,8 @@ describe('rack workbench model', () => {
     expect(rackPageSource).toContain('归属配线间');
     expect(rackPageSource).toContain('rack.deviceCount || 0');
     expect(rackPageSource).toContain('v-for="capacity in [22, 37, 42]"');
-    expect(rackPageSource).toContain("['SWITCH', 'ELECTRONIC_PATCH_PANEL', 'DTU', 'CABLE_MANAGER']");
+    expect(rackPageSource).toContain("useBasicData('device-types')");
+    expect(rackPageSource).toContain('availableDeviceTypeOptions');
     expect(rackPageSource).toContain('v-if="canOperate" type="primary" :icon="Plus" @click="openCreateRackDialog"');
     expect(rackPageSource).toContain('rack.errorLinkCount');
     expect(rackPageSource).toContain('rack.pendingLinkCount');

@@ -3,6 +3,7 @@ import { Aim, Close, Filter, Refresh, Search } from '@element-plus/icons-vue';
 import { ElMessage } from 'element-plus';
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
+import { useBasicData } from '../composables/useBasicData';
 import http from '../api/http';
 import WorkbenchLayout from '../components/WorkbenchLayout.vue';
 import { useAuthStore } from '../stores/auth';
@@ -61,6 +62,7 @@ const selectedDevice = ref<DataRow>();
 const summary = ref<DataRow>({});
 const refreshedAt = ref('');
 const navigationKeyword = ref('');
+const deviceCatalog = useBasicData('device-types');
 const navigationType = ref<NavigationType>('ALL');
 const expandedNavigation = ref(new Set<string>());
 const selectedPort = ref<DataRow>();
@@ -617,7 +619,7 @@ onUnmounted(() => {
     <section class="filters-panel ui-surface">
       <div class="filter-row ui-action-row">
         <el-input v-model="filters.keyword" clearable :prefix-icon="Search" placeholder="设备ID / 端口 / 信息点" @keyup.enter="queryOverview" />
-        <el-select v-model="filters.deviceType" clearable placeholder="设备类型" @change="onDeviceTypeChange"><el-option label="配线架" value="ELECTRONIC_PATCH_PANEL" /><el-option label="交换机" value="SWITCH" /></el-select>
+        <el-select v-model="filters.deviceType" clearable placeholder="设备类型" @change="onDeviceTypeChange"><el-option v-for="item in deviceCatalog.entries.value" :key="item.code" :label="item.name" :value="item.code" /></el-select>
         <el-select v-model="filters.state" clearable placeholder="综合状态"><el-option label="配线架 UID 匹配" value="CORRECT" /><el-option label="错误" value="ERROR" /><el-option label="未知" value="UNKNOWN" /><el-option label="核验中" value="PENDING" /><el-option label="空闲" value="IDLE" /></el-select>
         <el-popover trigger="click" placement="bottom-start" :width="244">
           <template #reference>
@@ -727,7 +729,7 @@ onUnmounted(() => {
               <template v-if="selectedDevice.deviceType === 'ELECTRONIC_PATCH_PANEL'">
                 <span>DTU {{ selectedDevice.dtuCode || '—' }} · address={{ selectedDevice.panelAddress ?? '—' }} · position={{ selectedDevice.panelPosition ?? '—' }}</span>
               </template>
-              <template v-else><span>最后 SNMP：{{ formatDateTime(selectedDevice.switchLastPollTime) }}</span></template>
+              <template v-else-if="selectedDevice.deviceType === 'SWITCH'"><span>最后 SNMP：{{ formatDateTime(selectedDevice.switchLastPollTime) }}</span></template>
             </div>
           </header>
           <div ref="portViewport" class="port-grid-scroll" data-scroll-region="port-grid">
@@ -738,7 +740,7 @@ onUnmounted(() => {
                   <span :title="port.infoPointCode">信息点：{{ port.infoPointCode || '—' }}</span>
                   <span :title="peerLabel(port)">交换机：{{ peerLabel(port) }}</span>
                 </template>
-                <template v-else><span :title="peerLabel(port)">配线架：{{ peerLabel(port) }}</span><span>SNMP：{{ port.adminStatus || 'UNKNOWN' }} / {{ port.operStatus || 'UNKNOWN' }}</span></template>
+                <template v-else-if="selectedDevice.deviceType === 'SWITCH'"><span :title="peerLabel(port)">配线架：{{ peerLabel(port) }}</span><span>SNMP：{{ port.adminStatus || 'UNKNOWN' }} / {{ port.operStatus || 'UNKNOWN' }}</span></template>
                 <span class="port-state-label">{{ portStateMeta(port.state).label }}</span>
               </button>
             </div>

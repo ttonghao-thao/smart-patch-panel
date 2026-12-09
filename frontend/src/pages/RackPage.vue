@@ -10,6 +10,7 @@ import { useAuthStore } from '../stores/auth';
 import { useRackVisualizationStore } from '../stores/rackVisualization';
 import { isRackRangeAvailable, occupiedRackUnits, rackUnitRange } from '../utils/rackWorkbench';
 import { readApiErrorMessage } from '../utils/apiError';
+import { useBasicData } from '../composables/useBasicData';
 import type { PortLink, RackDevice as SnapshotRackDevice, RackPort, RackRecord } from '../types/rackVisualization';
 import type { DevicePort as WorkbenchPort, RackDevice as WorkbenchDevice, RackWorkspaceMode } from '../types/rackWorkbench';
 
@@ -161,12 +162,10 @@ const selectedRack = computed(() => racks.value.find((rack) => rack.id === selec
 const selectedRoom = computed(() => rooms.value.find((room) => room.id === selectedRack.value?.roomId));
 const selectedDeviceModel = computed(() => deviceModels.value.find((model) => Number(model.id) === Number(switchForm.value.modelId)));
 const selectedAvailableDevice = computed(() => availableDevices.value.find((device) => Number(device.id) === Number(selectedAvailableDeviceId.value)));
-const deviceTypeOptions = computed(() => [
-  { label: '交换机', value: 'SWITCH' },
-  { label: '配线架', value: 'ELECTRONIC_PATCH_PANEL' },
-  { label: 'DTU设备', value: 'DTU' },
-  { label: '理线架', value: 'CABLE_MANAGER' }
-].filter((option) => deviceModels.value.some((model) => String(model.device_category || '').toUpperCase() === option.value)));
+const deviceCatalog = useBasicData('device-types');
+const deviceTypeOptions = computed(() => deviceCatalog.entries.value
+  .filter((type) => deviceModels.value.some((model) => model.device_category === type.code))
+  .map((type) => ({ label: type.name, value: type.code })));
 const availableDeviceTypeOptions = computed(() => deviceTypeOptions.value.filter((option) =>
   availableDevices.value.some((device) => String(device.device_type || '').toUpperCase() === option.value)
 ));
@@ -184,7 +183,8 @@ const filteredAvailableDevices = computed(() => switchForm.value.deviceType && s
   : []);
 const isSwitchDevice = computed(() => switchForm.value.deviceType === 'SWITCH');
 const isPatchPanelDevice = computed(() => switchForm.value.deviceType === 'ELECTRONIC_PATCH_PANEL');
-const hasDeviceIp = computed(() => Boolean(switchForm.value.deviceType && !['ELECTRONIC_PATCH_PANEL', 'CABLE_MANAGER'].includes(switchForm.value.deviceType)));
+const hasDeviceIp = computed(() => Boolean(switchForm.value.deviceType && !isPatchPanelDevice.value
+  && deviceCatalog.entries.value.find((type) => type.code === switchForm.value.deviceType)?.supports_ip));
 const selectedTemplateUHeight = computed(() => Math.max(1, Number(selectedDeviceModel.value?.u_height || switchForm.value.uHeight || 1)));
 const maxStartU = computed(() => Math.max(1, Number(selectedRack.value?.capacityU || 42) - selectedTemplateUHeight.value + 1));
 const installUOptions = computed(() => Array.from({ length: maxStartU.value }, (_, index) => index + 1));
@@ -271,7 +271,7 @@ async function loadVisualization() {
 
 async function loadDeviceModels() {
   const data = await listResource<any>('/phase2/device-models', 1, 200);
-  deviceModels.value = data.records.filter((model) => ['SWITCH', 'ELECTRONIC_PATCH_PANEL', 'DTU', 'CABLE_MANAGER'].includes(String(model.device_category || '').toUpperCase()));
+  deviceModels.value = data.records;
 }
 
 async function loadAvailableDevices() {

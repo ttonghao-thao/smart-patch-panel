@@ -13,6 +13,7 @@ export interface CrudField {
   placeholder?: string;
   min?: number;
   options?: SelectOption[];
+  multipleCsv?: boolean;
   optionsApiPath?: string;
   optionLabelFields?: string[];
   readonly?: boolean;

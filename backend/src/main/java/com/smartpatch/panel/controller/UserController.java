@@ -66,7 +66,7 @@ public class UserController {
         if (!StringUtils.hasText(user.getPassword())) {
             user.setPassword("123456");
         }
-        user.setRole("ADMIN");
+        user.setRole(managedRole(user.getRole()));
         if (user.getActive() == null) {
             user.setActive(true);
         }
@@ -79,6 +79,10 @@ public class UserController {
         }
         userDetailsService.evict(user.getUsername());
         return user;
+    }
+
+    private String managedRole(String role) {
+        return "OPERATOR".equals(role) ? "OPERATOR" : "ADMIN";
     }
 
     @PutMapping("/{id}")
@@ -103,7 +107,11 @@ public class UserController {
         if (request.getPhone() != null) {
             existing.setPhone(request.getPhone());
         }
-        existing.setRole(superAdmin ? "SUPER_ADMIN" : "ADMIN");
+        if (superAdmin) {
+            existing.setRole("SUPER_ADMIN");
+        } else if (StringUtils.hasText(request.getRole())) {
+            existing.setRole(managedRole(request.getRole()));
+        }
         if (!superAdmin && request.getActive() != null) {
             existing.setActive(request.getActive());
         }

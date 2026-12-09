@@ -136,7 +136,7 @@ public class ReportController {
         String like = filter.like();
         return switch (type) {
             case "info-point-usage" -> jdbcTemplate.queryForList(
-                "select ip.status, count(*) as count from info_points ip where lower(concat_ws(' ', ip.code, ip.name, ip.location)) like ? group by ip.status order by ip.status",
+                "select ip.status, count(*) as count from info_points ip where lower(concat_ws(' ', ip.code, ip.name, ip.location, ip.service_type, (select t.name from info_point_types t where t.code = ip.service_type))) like ? group by ip.status order by ip.status",
                 like
             );
             case "patch-port-usage" -> jdbcTemplate.queryForList(
@@ -144,7 +144,7 @@ public class ReportController {
                 like
             );
             case "department-info-points" -> jdbcTemplate.queryForList(
-                "select coalesce(nullif(btrim(profile.department), ''), '未设置') as department, count(*) as count from info_points ip left join info_point_profiles profile on profile.info_point_id = ip.id where lower(concat_ws(' ', ip.code, ip.name, profile.search_text, profile.department)) like ? group by coalesce(nullif(btrim(profile.department), ''), '未设置') order by department",
+                "select coalesce(nullif(btrim(profile.department), ''), '未设置') as department, count(*) as count from info_points ip left join info_point_profiles profile on profile.info_point_id = ip.id where lower(concat_ws(' ', ip.code, ip.name, profile.search_text, profile.department, ip.service_type, (select t.name from info_point_types t where t.code = ip.service_type))) like ? group by coalesce(nullif(btrim(profile.department), ''), '未设置') order by department",
                 like
             );
             case "commands" -> queryEventRows(
@@ -178,7 +178,7 @@ public class ReportController {
         String like = filter.like();
         DrilldownQuery query = switch (type) {
             case "info-point-usage" -> new DrilldownQuery(
-                "select ip.* from info_points ip where lower(ip.status) = lower(?) and lower(concat_ws(' ', ip.code, ip.name, ip.location)) like ?",
+                "select ip.* from info_points ip where lower(ip.status) = lower(?) and lower(concat_ws(' ', ip.code, ip.name, ip.location, ip.service_type, (select t.name from info_point_types t where t.code = ip.service_type))) like ?",
                 "ip.id desc",
                 List.of(value, like)
             );
@@ -188,7 +188,7 @@ public class ReportController {
                 List.of(value, like)
             );
             case "department-info-points" -> new DrilldownQuery(
-                "select ip.*, profile.department, profile.person_name, profile.phone from info_points ip left join info_point_profiles profile on profile.info_point_id = ip.id where coalesce(nullif(btrim(profile.department), ''), '未设置') = ? and lower(concat_ws(' ', ip.code, ip.name, profile.search_text, profile.department)) like ?",
+                "select ip.*, profile.department, profile.person_name, profile.phone from info_points ip left join info_point_profiles profile on profile.info_point_id = ip.id where coalesce(nullif(btrim(profile.department), ''), '未设置') = ? and lower(concat_ws(' ', ip.code, ip.name, profile.search_text, profile.department, ip.service_type, (select t.name from info_point_types t where t.code = ip.service_type))) like ?",
                 "ip.id desc",
                 List.of(value, like)
             );

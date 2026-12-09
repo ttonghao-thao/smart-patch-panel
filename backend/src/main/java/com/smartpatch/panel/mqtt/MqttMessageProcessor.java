@@ -656,6 +656,15 @@ public class MqttMessageProcessor {
         if (inserted == 0) {
             return;
         }
+        // Non-snapshot responders remain in the underlying response table only.
+        if (Boolean.TRUE.equals(jdbcTemplate.queryForObject("""
+            select exists(select 1 from dtu_config_attempts a where a.operation_id = ?)
+                and not exists (select 1 from dtu_config_attempts a
+                    join dtu_config_task_targets t on t.id = a.target_id
+                    where a.operation_id = ? and t.dtu_code = ?)
+            """, Boolean.class, operationId, operationId, envelope.dtuId()))) {
+            return;
+        }
         jdbcTemplate.update(
             """
             update mqtt_broadcast_operations

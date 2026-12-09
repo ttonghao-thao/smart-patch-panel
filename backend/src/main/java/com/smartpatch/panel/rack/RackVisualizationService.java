@@ -44,7 +44,7 @@ public class RackVisualizationService {
         List<Map<String, Object>> devices = jdbcTemplate.queryForList(
             """
                 select d.id, d.rack_id as "rackId", d.device_id as "deviceId",
-                       d.device_type as "deviceType", d.source_type as "sourceType", d.customer_id as "customerId",
+                       d.device_type as "deviceType", (dtype.builtin = false) as "genericDevice", d.source_type as "sourceType", d.customer_id as "customerId",
                        d.vendor, d.model, d.model_id as "modelId",
                        d.ip_address as "ipAddress",
                        d.snmp_version as "snmpVersion", d.snmp_community as "snmpCommunity",
@@ -58,6 +58,7 @@ public class RackVisualizationService {
                         order by panel.last_seen_at desc nulls last, panel.id limit 1) as "dtuCode"
                 from devices d
                 left join device_models dm on dm.id = d.model_id
+                left join device_types dtype on dtype.code = d.device_type
                 where d.rack_id = ?
                 order by d.start_u desc, d.id
                 """,

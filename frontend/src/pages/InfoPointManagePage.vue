@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useBasicData } from '../composables/useBasicData';
 import { Delete, Download, Edit, Plus, Refresh, Search, UploadFilled } from '@element-plus/icons-vue';
 import type { UploadRequestOptions } from 'element-plus';
 import { ElMessage, ElMessageBox } from 'element-plus';
@@ -59,6 +60,7 @@ const current = ref(1);
 const size = ref(10);
 const total = ref(0);
 const keyword = ref('');
+const serviceTypeFilter = ref('');
 const points = ref<InfoPoint[]>([]);
 const buildings = ref<OptionRecord[]>([]);
 const floors = ref<OptionRecord[]>([]);
@@ -129,18 +131,11 @@ const form = reactive({
   remark: ''
 });
 
-const infoPointServiceTypeOptions = [
-  { label: '数据', value: 'DATA' },
-  { label: '语音', value: 'VOICE' },
-  { label: '门禁', value: 'ACCESS_CONTROL' },
-  { label: '监控', value: 'SURVEILLANCE' },
-  { label: 'AP', value: 'AP' },
-  { label: '打印机', value: 'PRINTER' },
-  { label: '其他', value: 'OTHER' }
-];
+const pointCatalog = useBasicData('info-point-types');
+const roomCatalog = useBasicData('room-types');
 
 function serviceTypeText(value?: string) {
-  return infoPointServiceTypeOptions.find((item) => item.value === value)?.label || '-';
+  return pointCatalog.label(value);
 }
 
 async function loadPoints() {
@@ -153,7 +148,7 @@ async function loadPoints() {
       params: {
         current: current.value,
         size: size.value,
-        keyword: keyword.value || undefined,
+        serviceType: serviceTypeFilter.value || undefined, keyword: keyword.value || undefined,
         roomId: roomId.value || undefined
       }
     });
@@ -445,8 +440,7 @@ function roomLabel(id?: number) {
 }
 
 function roomTypeText(value?: string) {
-  const type = String(value || '').toUpperCase();
-  return ['MDF', 'IDF', 'WIRING'].includes(type) ? '配线间' : type === 'NORMAL' ? '普通房间' : value || '-';
+  return roomCatalog.label(value);
 }
 
 function combinedLocation(point: InfoPoint) {
@@ -507,6 +501,9 @@ watch(roomId, () => {
         <el-input v-model="keyword" placeholder="编号 / MAC / IP / 部门 / 联系人" clearable class="table-search" @keyup.enter="loadPoints">
           <template #prefix><el-icon><Search /></el-icon></template>
         </el-input>
+        <el-select v-model="serviceTypeFilter" placeholder="信息点类型" clearable style="width: 150px" @change="current = 1; loadPoints()">
+          <el-option v-for="item in pointCatalog.entries.value" :key="item.code" :label="item.name" :value="item.code" />
+        </el-select>
         <el-button :icon="Refresh" :loading="loading" @click="loadPoints">刷新</el-button>
         <el-button :icon="Download" @click="downloadTemplate">模板</el-button>
         <el-upload v-if="canOperate" :show-file-list="false" :http-request="importFile" accept=".xlsx,.xls">
@@ -615,7 +612,7 @@ watch(roomId, () => {
         </el-form-item>
         <el-form-item label="类型">
           <el-select v-model="form.serviceType" clearable class="full-input" placeholder="可不选择">
-            <el-option v-for="item in infoPointServiceTypeOptions" :key="item.value" :label="item.label" :value="item.value" />
+            <el-option v-for="item in pointCatalog.options(form.serviceType)" :key="item.code" :label="item.name" :value="item.code" :disabled="!item.enabled" />
           </el-select>
         </el-form-item>
         <el-form-item label="状态">

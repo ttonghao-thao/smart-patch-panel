@@ -49,6 +49,12 @@ curl --fail --silent --show-error "$APP_URL/build-info.json"
 - 联网构建的服务器也可用 `./scripts/package-deployment.sh` 从干净 Git 提交生成源码 ZIP。解压到目标目录，单独准备 `.env` 后使用同一部署入口。部署版本取自包内 `.deployment-commit`。
 - 离线服务器使用 `./scripts/export-business-images.sh [环境文件] [输出]` 导出 Backend、Frontend 和 CAD converter。另备 Compose 所需的 PostgreSQL、Redis 和启用时的 Mosquitto 镜像。目标主机 `docker load -i <归档>` 后运行 `docker compose --env-file .env up --no-build --pull never --wait --wait-timeout 300`，再按云端验收步骤核对版本与入口。
 
+## 基础资料与 DTU 配置升级
+
+升级前备份 PostgreSQL 和共享上传目录，并在隔离实例复现备份恢复。使用同一版本更新 Backend 与 Frontend，Flyway 在已有 V5 基础上执行 V6–V8。确认各表的设备、型号、端口、链路与 CAD 数据数量及关键身份与备份一致。对历史未识别编码核对实际接口和用途后再修改。下发中的任务等待回包或超时，现场按任务与设备级回包验收。
+
+需要回退时，使用旧版本服务与对应数据库及上传目录备份恢复到隔离实例，先核对资源和 MQTT 订阅再切换入口。升级后已执行的设备配置须以原始命令和回包对账。 [验证记录](changes/2026-12-09-basic-data-system-config.md)
+
 ## CAD V2 升级
 
 升级前完成运行中的 CAD 任务，按现有备份步骤同时保留数据库和共享上传目录。停止接收旧版 CAD 请求后，用 [部署步骤](#云端验收) 中的同一版本重新构建并启动 Backend、Frontend 与 CAD 转换器。Flyway 按版本应用尚未执行的 V2、V3 迁移，保留历史任务、复核和已发布资产。升级时遗留的旧版运行记录标记失败，可从原图重新识别。

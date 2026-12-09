@@ -41,6 +41,31 @@ public class NmsCommandDispatchService {
         if (statusCommandTracker.isStatusTopicCommand(commandType)) {
             statusCommandTracker.lockDtu(dtuId);
         }
+        PreparedDtuCommand prepared = prepareDtuCommand(dtu, commandType, target, params, operator);
+        Long commandId = prepared.id();
+        stageMappingSync(commandId, dtuId, commandType, target, params);
+        statusCommandTracker.register(commandId, dtuId, commandType, target);
+        Map<String, Object> publishResult = commandMqttService.publishCommand(commandId);
+        markMappingPublished(commandId);
+        return Map.of(
+            "commandId", commandId,
+            "commandNo", prepared.messageId(),
+            "commandType", commandType,
+            "publish", publishResult
+        );
+    }
+
+    public PreparedDtuCommand prepareDtuConfiguration(Map<String, Object> dtu, ObjectNode params, String operator) {
+        PreparedDtuCommand prepared = prepareDtuCommand(dtu, "APPLY_DTU_CONFIG", "dtu", params, operator);
+        jdbcTemplate.update("""
+            update commands set mqtt_msg_id = ?, customer_id = ?, dtu_code = ?
+            where id = ?
+            """, prepared.messageId(), dtu.get("customer_id"), dtu.get("code"), prepared.id());
+        return prepared;
+    }
+
+    private PreparedDtuCommand prepareDtuCommand(Map<String, Object> dtu, String commandType, String target,
+                                                 ObjectNode params, String operator) {
         String commandNo = "NMS-" + System.currentTimeMillis() + "-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase();
         ObjectNode payload = objectMapper.createObjectNode();
         payload.put("dtu_id", String.valueOf(dtu.get("code")));
@@ -55,18 +80,11 @@ public class NmsCommandDispatchService {
         payload.put("customer_id", customerCode);
         payload.put("target", target);
         payload.set("params", params == null ? objectMapper.createObjectNode() : params);
-        Long commandId = insertCommand(commandNo, commandType, "DTU", dtuId, payload, operator);
-        stageMappingSync(commandId, dtuId, commandType, target, params);
-        statusCommandTracker.register(commandId, dtuId, commandType, target);
-        Map<String, Object> publishResult = commandMqttService.publishCommand(commandId);
-        markMappingPublished(commandId);
-        return Map.of(
-            "commandId", commandId,
-            "commandNo", commandNo,
-            "commandType", commandType,
-            "publish", publishResult
-        );
+        Long commandId = insertCommand(commandNo, commandType, "DTU", ((Number) dtu.get("id")).longValue(), payload, operator);
+        return new PreparedDtuCommand(commandId, commandNo);
     }
+
+    public record PreparedDtuCommand(Long id, String messageId) {}
 
     @Transactional
     public Map<String, Object> dispatchPanelPortLed(Long patchPanelId, Long portId, String ledMode, String operator) {

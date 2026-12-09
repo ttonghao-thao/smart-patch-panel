@@ -1,15 +1,10 @@
 package com.smartpatch.panel.mqtt;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import com.smartpatch.panel.service.NmsCommandDispatchService;
 import java.time.Instant;
-import java.util.ArrayList;
-import java.util.Iterator;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -28,7 +23,6 @@ public class MqttBroadcastService {
     private final ObjectMapper objectMapper;
     private final MqttDiscoveryTracker discoveryTracker;
     private final JdbcTemplate jdbcTemplate;
-    private final NmsCommandDispatchService commandDispatchService;
 
     public Map<String, Object> discover(String customerId) {
         MqttRuntimeConfig mqttConfig = configService.current();
@@ -92,123 +86,24 @@ public class MqttBroadcastService {
         return effectiveCustomerId;
     }
 
-    public Map<String, Object> config(Map<String, Object> payload) {
-        return config(payload, "system");
-    }
-
-    public Map<String, Object> config(Map<String, Object> payload, String operator) {
-        ObjectNode requested = objectMapper.valueToTree(payload == null ? Map.of() : payload);
-        String scope = requested.path("scope").asText("ALL").trim().toUpperCase(java.util.Locale.ROOT);
-        if ("SELECTED".equals(scope)) {
-            return configSelected(requested, operator);
-        }
-        if (!"ALL".equals(scope)) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "配置下发范围必须是 ALL 或 SELECTED");
-        }
-        MqttRuntimeConfig mqttConfig = configService.current();
-        ObjectNode envelope = baseEnvelope("CONFIG");
-        ObjectNode body = requested.deepCopy();
-        body.remove(List.of("scope", "dtu_ids"));
-        validateConfigPayload(body);
-        envelope.set("payload", body);
-        String topic = mqttConfig.rootTopic() + "/broadcast/dtu/config";
-        String messageId = envelope.get("msg_id").asText();
-        String customerId = body.path("customer_id").asText("").trim();
-        int expectedCount = expectedDtuCount(customerId);
-        if (expectedCount == 0) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "租户ID必须来自已注册 DTU");
-        }
-        jdbcTemplate.update(
-            """
-            insert into mqtt_broadcast_operations(message_id, operation_type, customer_id, config_version, payload, status, expected_count, expires_at)
+    public Long prepareConfiguration(String messageId, ObjectNode body, int expectedCount) {
+        return jdbcTemplate.queryForObject("""
+            insert into mqtt_broadcast_operations(message_id, operation_type, customer_id, config_version,
+                payload, status, expected_count, expires_at)
             values (?, 'BROADCAST_CONFIG', ?, ?, ?::jsonb, 'PUBLISHING', ?, now() + interval '30 seconds')
-            """,
-            messageId,
-            customerId,
-            body.path("config_version").asText(),
-            body.toString(),
-            expectedCount
-        );
-        try {
-            publish(topic, envelope, mqttConfig.qos(), false);
-            jdbcTemplate.update(
-                "update mqtt_broadcast_operations set status = case when expected_count = 0 then 'COMPLETED' else 'PUBLISHED' end, published_at = now(), completed_at = case when expected_count = 0 then now() else completed_at end, updated_at = now() where message_id = ?",
-                messageId
-            );
-        } catch (RuntimeException error) {
-            jdbcTemplate.update(
-                "update mqtt_broadcast_operations set status = 'FAILED', error_message = ?, updated_at = now() where message_id = ?",
-                safeMessage(error),
-                messageId
-            );
-            throw error;
-        }
-        return Map.of(
-            "topic", topic,
-            "msgId", messageId,
-            "type", "CONFIG",
-            "status", "PUBLISHED",
-            "expectedCount", expectedCount,
-            "expiresInSeconds", 30
-        );
+            returning id
+            """, Long.class, messageId, body.path("customer_id").asText(),
+            body.path("config_version").asText(), body.toString(), expectedCount);
     }
 
-    private Map<String, Object> configSelected(ObjectNode requested, String operator) {
-        ObjectNode validationBody = requested.deepCopy();
-        validationBody.remove(List.of("scope", "dtu_ids"));
-        validateConfigPayload(validationBody);
-        ObjectNode params = validationBody.deepCopy();
-        params.remove("customer_id");
-        JsonNode idsNode = requested.get("dtu_ids");
-        if (idsNode == null || !idsNode.isArray() || idsNode.isEmpty()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请选择至少一个 DTU");
-        }
-        LinkedHashSet<Long> ids = new LinkedHashSet<>();
-        for (JsonNode idNode : idsNode) {
-            if (!idNode.canConvertToLong() || idNode.asLong() <= 0) {
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "DTU id 必须是正整数");
-            }
-            ids.add(idNode.asLong());
-        }
-        String customerId = requested.path("customer_id").asText("").trim();
-        if (customerId.isBlank()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请选择租户ID");
-        }
-        List<Object> queryArgs = new ArrayList<>(ids);
-        queryArgs.add(customerId);
-        String placeholders = String.join(",", java.util.Collections.nCopies(ids.size(), "?"));
-        Integer validCount = jdbcTemplate.queryForObject(
-            "select count(*) from dtu_controllers where id in (" + placeholders + ") and archived = false and record_source = 'MQTT' and btrim(customer_id) = ?",
-            Integer.class,
-            queryArgs.toArray()
-        );
-        if (validCount == null || validCount != ids.size()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "所选 DTU 必须全部属于当前租户且为有效 MQTT 设备");
-        }
-        List<Map<String, Object>> commands = new ArrayList<>();
-        int published = 0;
-        for (Long dtuId : ids) {
-            try {
-                Map<String, Object> command = new LinkedHashMap<>(commandDispatchService.dispatchDtuCommand(
-                    dtuId, "APPLY_DTU_CONFIG", "dtu", params, operator
-                ));
-                command.put("dtuId", dtuId);
-                command.put("success", true);
-                commands.add(command);
-                published++;
-            } catch (RuntimeException error) {
-                commands.add(Map.of("dtuId", dtuId, "success", false, "error", safeMessage(error)));
-            }
-        }
-        String status = published == ids.size() ? "PUBLISHED" : published == 0 ? "FAILED" : "PARTIAL_FAILED";
-        return Map.of(
-            "scope", "SELECTED",
-            "type", "APPLY_DTU_CONFIG",
-            "status", status,
-            "expectedCount", commands.size(),
-            "publishedCount", published,
-            "commands", commands
-        );
+    public String publishConfiguration(String messageId, ObjectNode body) {
+        MqttRuntimeConfig mqtt = configService.current();
+        ObjectNode envelope = baseEnvelope("CONFIG");
+        envelope.put("msg_id", messageId);
+        envelope.set("payload", body);
+        String topic = mqtt.rootTopic() + "/broadcast/dtu/config";
+        publish(topic, envelope, mqtt.qos(), false);
+        return topic;
     }
 
     public Map<String, Object> configStatus(String messageId) {
@@ -236,16 +131,6 @@ public class MqttBroadcastService {
         return operation;
     }
 
-    private int expectedDtuCount(String customerId) {
-        Integer count = jdbcTemplate.queryForObject(
-            "select count(*) from dtu_controllers where archived = false and record_source = 'MQTT' and (? = '' or btrim(customer_id) = ?)",
-            Integer.class,
-            customerId,
-            customerId
-        );
-        return count == null ? 0 : count;
-    }
-
     private ObjectNode baseEnvelope(String type) {
         ObjectNode envelope = objectMapper.createObjectNode();
         envelope.put("msg_id", "BCAST-" + UUID.randomUUID());
@@ -253,57 +138,6 @@ public class MqttBroadcastService {
         envelope.put("dtu_id", "PLATFORM");
         envelope.put("type", type);
         return envelope;
-    }
-
-    private void validateConfigPayload(ObjectNode payload) {
-        requireStringField(payload, "customer_id", false);
-        MqttProtocolValidator.requireText(payload, "config_version");
-        if (payload.hasNonNull("force_apply") && !payload.get("force_apply").isBoolean()) {
-            throw new MqttProtocolException("Invalid MQTT config field: force_apply");
-        }
-        if (!payload.has("items") || !payload.get("items").isObject()) {
-            throw new MqttProtocolException("Missing MQTT config field: items");
-        }
-        Iterator<Map.Entry<String, JsonNode>> fields = payload.get("items").fields();
-        while (fields.hasNext()) {
-            Map.Entry<String, JsonNode> field = fields.next();
-            validateConfigItem(field.getKey(), field.getValue());
-        }
-    }
-
-    private void validateConfigItem(String key, JsonNode value) {
-        switch (key) {
-            case "heartbeat_interval" -> requireIntRange(key, value, 10, 3600);
-            case "poll_interval_ms" -> requireIntRange(key, value, 100, 10000);
-            case "modbus_timeout_ms" -> requireIntRange(key, value, 200, 5000);
-            case "mqtt_keepalive" -> requireIntRange(key, value, 10, 300);
-            case "event_debounce_ms" -> requireIntRange(key, value, 0, 5000);
-            case "alarm_enabled" -> {
-                if (value == null || !value.isBoolean()) {
-                    throw new MqttProtocolException("Invalid MQTT config item alarm_enabled");
-                }
-            }
-            default -> throw new MqttProtocolException("Unsupported MQTT config item: " + key);
-        }
-    }
-
-    private void requireIntRange(String key, JsonNode value, int min, int max) {
-        if (value == null || !value.canConvertToInt()) {
-            throw new MqttProtocolException("Invalid MQTT config item " + key);
-        }
-        int intValue = value.asInt();
-        if (intValue < min || intValue > max) {
-            throw new MqttProtocolException("MQTT config item " + key + " out of range [" + min + ", " + max + "]");
-        }
-    }
-
-    private void requireStringField(JsonNode payload, String field, boolean allowBlank) {
-        if (payload == null || !payload.hasNonNull(field) || !payload.get(field).isTextual()) {
-            throw new MqttProtocolException("Missing MQTT field: " + field);
-        }
-        if (!allowBlank && payload.get(field).asText().isBlank()) {
-            throw new MqttProtocolException("Missing MQTT field: " + field);
-        }
     }
 
     private void publish(String topic, ObjectNode envelope, int qos, boolean retained) {
@@ -314,9 +148,4 @@ public class MqttBroadcastService {
         }
     }
 
-    private String safeMessage(RuntimeException error) {
-        return error.getMessage() == null || error.getMessage().isBlank()
-            ? error.getClass().getSimpleName()
-            : error.getMessage();
-    }
 }

@@ -31,10 +31,11 @@ public class SearchController {
         List<Map<String, Object>> results = new ArrayList<>();
         results.addAll(jdbcTemplate.queryForList(
             """
-                select 'INFO_POINT' as type, p.id, p.code as code, p.name as label, p.floor_id, p.x_percent, p.y_percent
+                select 'INFO_POINT' as type, p.id, p.code as code, p.name as label, p.floor_id, p.x_percent, p.y_percent, p.service_type, coalesce(ipt.name, p.service_type) as service_type_name
                 from info_points p
+                left join info_point_types ipt on ipt.code = p.service_type
                 left join info_point_profiles profile on profile.info_point_id = p.id
-                where p.code ilike ? or p.name ilike ? or coalesce(profile.search_text, '') ilike ?
+                where p.code ilike ? or p.name ilike ? or concat_ws(' ', profile.search_text, p.service_type, ipt.name) ilike ?
                 limit 20
                 """,
             like,

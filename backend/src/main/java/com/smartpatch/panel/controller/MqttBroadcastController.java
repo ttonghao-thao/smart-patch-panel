@@ -1,6 +1,9 @@
 package com.smartpatch.panel.controller;
 
 import com.smartpatch.panel.mqtt.MqttBroadcastService;
+import com.smartpatch.panel.service.DtuConfigTaskService;
+import java.util.UUID;
+import org.springframework.web.bind.annotation.RequestHeader;
 import java.security.Principal;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
@@ -18,6 +21,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class MqttBroadcastController {
 
     private final MqttBroadcastService broadcastService;
+    private final DtuConfigTaskService tasks;
 
     @PostMapping("/discover")
     @PreAuthorize("hasAnyRole('ADMIN','OPERATOR')")
@@ -37,8 +41,9 @@ public class MqttBroadcastController {
 
     @PostMapping("/config")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
-    public Map<String, Object> config(@RequestBody(required = false) Map<String, Object> payload, Principal principal) {
-        return broadcastService.config(payload, principal == null ? "unknown" : principal.getName());
+    public Map<String, Object> config(@RequestBody(required = false) Map<String, Object> payload, Principal principal,
+                                      @RequestHeader(value = "Idempotency-Key", required = false) UUID key) {
+        return tasks.createLegacy(payload, principal == null ? "unknown" : principal.getName(), key == null ? UUID.randomUUID() : key);
     }
 
     @GetMapping("/config/{messageId}")

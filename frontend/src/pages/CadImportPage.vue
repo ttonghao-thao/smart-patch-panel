@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useBasicData } from '../composables/useBasicData';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox, type UploadFile, type UploadFiles, type TableInstance } from 'element-plus';
@@ -26,7 +27,7 @@ interface CadSheet {
 }
 interface RoomCandidate {
   confidenceLevel?: string; evidence?: CadEvidence;
-  id: number; sourceText: string; proposedCode: string; proposedName: string; proposedRoomType: string;
+  id: number; sourceText: string; proposedCode: string; proposedName: string; proposedRoomType: string; proposedClassification?: string;
   action: string; targetRoomId?: number; selected: boolean; confidence: number; issueMessage?: string;
   xPercent?: number; yPercent?: number; sourceSheetId?: number; coordinateSheetId?: number; confirmed: boolean;
 }
@@ -349,9 +350,8 @@ const statusLabels: Record<string, string> = {
   UPLOADING: '上传中', UPLOADED: '已上传', QUEUED: '排队中', PARSING: '识别中', NEEDS_REVIEW: '待复核',
   READY_TO_PUBLISH: '待发布', PUBLISHING: '发布中', PUBLISHED: '已发布', FAILED: '失败', CANCELLED: '已取消'
 };
-const serviceLabels: Record<string, string> = {
-  DATA: '数据', VOICE: '语音', ACCESS_CONTROL: '门禁', SURVEILLANCE: '监控', AP: 'AP', PRINTER: '打印机', OTHER: '其他'
-};
+const pointCatalog = useBasicData('info-point-types');
+const roomCatalog = useBasicData('room-types');
 const professionalLabels: Record<string, string> = {
   WEAK_CURRENT: '弱电/综合布线', SECURITY: '监控/门禁', ARCHITECTURE: '建筑', STRUCTURE: '结构',
   NETWORK: '网络', CABLE_TRAY: '桥架与管线', SERVER_ROOM: '机房', SYSTEM_DIAGRAM: '系统图', DETAIL: '详图', UNKNOWN: '未分类'
@@ -857,7 +857,7 @@ function buildReviewPayload() {
     })),
     rooms: floors.flatMap((floor) => floor.rooms.map((room) => ({
       id: room.id, proposedCode: room.proposedCode, proposedName: room.proposedName,
-      proposedRoomType: room.proposedRoomType, action: room.action, targetRoomId: room.targetRoomId, selected: room.selected,
+      proposedRoomType: room.proposedRoomType, proposedClassification: room.proposedClassification, action: room.action, targetRoomId: room.targetRoomId, selected: room.selected,
       confirmed: room.confirmed, xPercent: room.xPercent, yPercent: room.yPercent, coordinateSheetId: room.coordinateSheetId
     }))),
     points: floors.flatMap((floor) => floor.points.map((point) => ({
@@ -1174,7 +1174,7 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
                   <el-table-column label="纳入" width="60"><template #default="{ row }"><el-checkbox v-model="row.selected" :disabled="!editable" aria-label="纳入发布" @change="row.confirmed = false" /></template></el-table-column>
                   <el-table-column label="确认" width="60"><template #default="{ row }"><el-checkbox v-model="row.confirmed" aria-label="房间已确认" :disabled="!editable || !row.selected || row.action === 'SKIP' || row.coordinateSheetId !== currentFloor.primarySheetId" /></template></el-table-column>
                   <el-table-column label="房间" min-width="170"><template #default="{ row }"><div>{{ row.proposedName }}</div><div class="muted">{{ row.proposedCode }}</div><div v-if="row.action === 'MATCH'" class="muted">关联：{{ roomsForCandidate(currentFloor).find(r => r.id === row.targetRoomId)?.name || '尚未选择' }}</div></template></el-table-column>
-                  <el-table-column label="类型" width="96"><template #default="{ row }">{{ row.proposedRoomType === 'WIRING' ? '配线间' : '普通房间' }}</template></el-table-column>
+                  <el-table-column label="类型" width="96"><template #default="{ row }">{{ roomCatalog.label(row.proposedClassification || row.proposedRoomType) }}</template></el-table-column>
                   <el-table-column label="处理" width="80"><template #default="{ row }">{{ { CREATE: '新建', MATCH: '关联', SKIP: '跳过' }[row.action as string] }}</template></el-table-column>
                   <el-table-column label="位置状态" min-width="120"><template #default="{ row }">{{ row.coordinateSheetId === currentFloor.primarySheetId ? '主图位置' : '待配准主图' }}</template></el-table-column>
                   <el-table-column label="操作" width="124"><template #default="{ row }"><div class="row-actions"><el-button link @click="locate('R', row)">定位</el-button><el-button link type="primary" :disabled="!editable" @click="editRoom(row)">编辑</el-button></div></template></el-table-column>
@@ -1194,7 +1194,7 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
                   <el-table-column v-if="editable" type="selection" width="44" :selectable="(row: PointCandidate) => row.selected && row.action === 'CREATE'" />
                   <el-table-column label="纳入" width="60"><template #default="{ row }"><el-checkbox v-model="row.selected" aria-label="纳入发布" :disabled="!editable" @change="row.confirmed = false" /></template></el-table-column>
                   <el-table-column label="确认" width="60"><template #default="{ row }"><el-checkbox v-model="row.confirmed" aria-label="信息点已确认" :disabled="!editable || !row.selected || row.action === 'SKIP' || !row.roomCandidateId || !row.proposedCode || row.coordinateSheetId !== currentFloor.primarySheetId" /></template></el-table-column>
-                  <el-table-column label="信息点" min-width="180"><template #default="{ row }"><div>{{ row.cadLocalId || '待编号' }} · {{ serviceLabels[row.serviceType] }}</div><div class="candidate-code">{{ row.proposedCode }}</div></template></el-table-column>
+                  <el-table-column label="信息点" min-width="180"><template #default="{ row }"><div>{{ row.cadLocalId || '待编号' }} · {{ pointCatalog.label(row.serviceType) }}</div><div class="candidate-code">{{ row.proposedCode }}</div></template></el-table-column>
                   <el-table-column label="所属房间" min-width="140"><template #default="{ row }">{{ currentFloor.rooms.find(r => r.id === row.roomCandidateId)?.proposedName || '未分配' }}<div v-if="row.coordinateSheetId !== currentFloor.primarySheetId" class="muted">待配准主图</div></template></el-table-column>
                   <el-table-column label="处理" width="80"><template #default="{ row }">{{ row.mergedIntoId ? '合并' : row.action === 'SKIP' ? '跳过' : '新建' }}</template></el-table-column>
                   <el-table-column label="操作" width="124"><template #default="{ row }"><div class="row-actions"><el-button link @click="locate('P', row)">定位</el-button><el-button link type="primary" :disabled="!editable" @click="editPoint(row)">编辑</el-button></div></template></el-table-column>
@@ -1296,7 +1296,10 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
         <el-form-item label="CAD文字">{{ editingRoom.sourceText }}</el-form-item>
         <el-form-item label="房间编号"><el-input v-model="editingRoom.proposedCode" maxlength="64" /></el-form-item>
         <el-form-item label="房间名称"><el-input v-model="editingRoom.proposedName" maxlength="128" /></el-form-item>
-        <el-form-item label="类型"><el-select v-model="editingRoom.proposedRoomType" @change="roomChanged"><el-option label="普通房间" value="NORMAL" /><el-option label="配线间" value="WIRING" /></el-select></el-form-item>
+        <el-form-item label="类型"><el-select :model-value="editingRoom.proposedClassification || editingRoom.proposedRoomType"
+          @change="(value: string) => { if (editingRoom) { editingRoom.proposedClassification = value; editingRoom.proposedRoomType = roomCatalog.entries.value.find(item => item.code === value)?.base_category || 'NORMAL'; roomChanged(); } }">
+          <el-option v-for="item in roomCatalog.options(editingRoom.proposedClassification)" :key="item.code" :label="item.name" :value="item.code" :disabled="!item.enabled" />
+        </el-select></el-form-item>
         <el-form-item label="处理"><el-select v-model="editingRoom.action" @change="roomChanged"><el-option label="新建" value="CREATE" /><el-option label="关联已有" value="MATCH" /><el-option label="跳过" value="SKIP" /></el-select></el-form-item>
         <el-form-item v-if="editingRoom.action === 'MATCH'" label="关联房间"><el-select v-model="editingRoom.targetRoomId" filterable clearable placeholder="先关联已有楼层，再选择房间" @change="roomChanged"><el-option v-for="room in roomsForCandidate(currentFloor)" :key="room.id" :label="`${room.name}（${room.code}）`" :value="room.id" /></el-select></el-form-item>
       </el-form>
@@ -1314,7 +1317,7 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
           </div>
         </el-form-item>
         <el-form-item label="系统信息点ID"><el-input v-model="editingPoint.proposedCode" maxlength="64" /></el-form-item>
-        <el-form-item label="类型"><el-select v-model="editingPoint.serviceType" @change="editingPoint.confirmed = false"><el-option v-for="(label, value) in serviceLabels" :key="value" :label="label" :value="value" /></el-select></el-form-item>
+        <el-form-item label="类型"><el-select v-model="editingPoint.serviceType" @change="editingPoint.confirmed = false"><el-option v-for="item in pointCatalog.options(editingPoint.serviceType)" :key="item.code" :label="item.name" :value="item.code" :disabled="!item.enabled" /></el-select></el-form-item>
         <el-form-item label="所属房间"><el-select v-model="editingPoint.roomCandidateId" filterable clearable @change="editingPoint.confirmed = false"><el-option v-for="room in currentFloor.rooms.filter(r => r.selected && r.action !== 'SKIP')" :key="room.id" :label="`${room.proposedName}（${room.proposedCode}）`" :value="room.id" /></el-select></el-form-item>
         <el-form-item label="处理"><el-select v-model="editingPoint.action" @change="editingPoint.confirmed = false; editingPoint.mergedIntoId = undefined"><el-option label="新建" value="CREATE" /><el-option label="跳过" value="SKIP" /></el-select></el-form-item>
         <el-form-item label="重复合并到"><el-select v-model="editingPoint.mergedIntoId" filterable clearable @change="editingPoint.action = editingPoint.mergedIntoId ? 'SKIP' : 'CREATE'; editingPoint.confirmed = false"><el-option v-for="point in currentFloor.points.filter(p => p.id !== editingPoint?.id && p.selected && p.action === 'CREATE' && !p.mergedIntoId)" :key="point.id" :label="`${point.cadLocalId}（${point.proposedCode}，#${point.id}）`" :value="point.id" /></el-select></el-form-item>
@@ -1365,7 +1368,7 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
       <p>规则按当前楼栋维护，# 表示连续数字，例如 WL# 可识别 WL1、WL02。保存规则不会自动改动已复核结果。</p>
       <el-form inline>
         <el-form-item label="来源格式"><el-input v-model="ruleForm.sourcePattern" maxlength="128" placeholder="例如 WL#" /></el-form-item>
-        <el-form-item label="信息点类型"><el-select v-model="ruleForm.serviceType" style="width: 170px"><el-option v-for="type in ['DATA','VOICE','ACCESS_CONTROL','SURVEILLANCE','AP','PRINTER','OTHER']" :key="type" :label="type" :value="type" /></el-select></el-form-item>
+        <el-form-item label="信息点类型"><el-select v-model="ruleForm.serviceType" style="width: 170px"><el-option v-for="type in pointCatalog.options().filter(item => item.builtin)" :key="type.code" :label="type.name" :value="type.code" /></el-select></el-form-item>
         <el-form-item label="启用"><el-switch v-model="ruleForm.enabled" /></el-form-item>
         <el-button type="primary" :loading="ruleSaving" :disabled="!ruleForm.sourcePattern.trim()" @click="saveRule">{{ editingRuleId ? '保存修改' : '新增规则' }}</el-button>
       </el-form>

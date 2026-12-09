@@ -111,11 +111,11 @@ describe('building management workbench', () => {
     expect(buildingWorkbenchSource).toContain("await Promise.all([loadInfoPoints(), loadResourceTree()])");
   });
 
-  it('exposes all supported information-point service types in both map and ledger editing', () => {
-    ['DATA', 'VOICE', 'ACCESS_CONTROL', 'SURVEILLANCE', 'AP', 'PRINTER', 'OTHER'].forEach((type) => {
-      expect(buildingWorkbenchSource).toContain(`value: '${type}'`);
-      expect(infoPointManageSource).toContain(`value: '${type}'`);
-    });
+  it('loads editable information-point types from the same catalog in the map and ledger', () => {
+    expect(buildingWorkbenchSource).toContain("useBasicData('info-point-types')");
+    expect(buildingWorkbenchSource).toContain('pointCatalog.options(infoPointDialogForm.serviceType)');
+    expect(infoPointManageSource).toContain("useBasicData('info-point-types')");
+    expect(infoPointManageSource).toContain('pointCatalog.options(form.serviceType)');
   });
 
   it('uses information-point ID and required location while keeping other attributes optional', () => {

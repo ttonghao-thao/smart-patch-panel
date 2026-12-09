@@ -41,6 +41,7 @@ public class ServiceCommandQueryService {
         left join rooms room on room.id = rack.room_id
         left join floors floor on floor.id = room.floor_id
         left join buildings building on building.id = floor.building_id
+        where not c.control_test
 
         union all
 
@@ -163,7 +164,7 @@ public class ServiceCommandQueryService {
         result.put("racks", jdbcTemplate.queryForList("select id, room_id, code, name from racks order by room_id, code, id"));
         result.put("commandTypes", jdbcTemplate.queryForList("""
             select command_type from (
-                select distinct command_type from commands
+                select distinct command_type from commands where not control_test
                 union
                 select distinct operation_type as command_type from mqtt_broadcast_operations
                 union

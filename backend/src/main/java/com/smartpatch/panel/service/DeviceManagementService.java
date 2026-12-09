@@ -72,7 +72,7 @@ public class DeviceManagementService {
             left join overview_panels panel on panel.device_id = d.id
             left join dtu_controllers parent_dtu on parent_dtu.id = panel.dtu_id
             left join devices parent_device on parent_device.id = parent_dtu.device_id
-            where d.device_type in ('SWITCH', 'DTU', 'ELECTRONIC_PATCH_PANEL', 'CABLE_MANAGER')
+            where true
             """);
         List<Object> args = new ArrayList<>();
         if (hasText(keyword)) {
@@ -357,8 +357,8 @@ public class DeviceManagementService {
     private Map<String, Object> asset(Map<String, Object> row) {
         Map<String, Object> asset = new LinkedHashMap<>(row);
         String type = string(asset.get("deviceType"));
-        String runtime = ("SWITCH".equals(type) || "CABLE_MANAGER".equals(type)) ? null : "DTU".equals(type) ? string(asset.get("dtuOnlineStatus"))
-            : Boolean.TRUE.equals(asset.get("panelOnline")) ? "ONLINE" : "OFFLINE";
+        String runtime = "DTU".equals(type) ? string(asset.get("dtuOnlineStatus"))
+            : "ELECTRONIC_PATCH_PANEL".equals(type) ? (Boolean.TRUE.equals(asset.get("panelOnline")) ? "ONLINE" : "OFFLINE") : null;
         asset.put("runtimeStatus", runtime);
         asset.put("locationLabel", locationLabel(asset));
         return asset;

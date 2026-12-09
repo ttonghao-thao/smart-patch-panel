@@ -90,7 +90,7 @@ public class PortOverviewService {
             from device_models model
             join devices device on device.model_id = model.id and device.status = 'ACTIVE'
             join ports port on port.device_id = device.id
-            where model.device_category in ('SWITCH', 'ELECTRONIC_PATCH_PANEL')
+            where exists (select 1 from device_model_ports mp where mp.model_id = model.id and mp.visual_role = 'PORT')
             order by model.device_category, model.model_code
             """));
         result.put("deviceTypes", List.of(
@@ -346,7 +346,7 @@ public class PortOverviewService {
     private List<Map<String, Object>> queryPorts(OverviewFilter filter, Long deviceId) {
         StringBuilder sql = new StringBuilder("""
             select port.id as "id", port.port_id as "businessPortId", port.port_name as "portName",
-                   port.port_type as "portType", port.speed, port.status as "assetPortStatus",
+                   port.port_type as "portType", port.port_purpose as "portPurpose", port.speed, port.status as "assetPortStatus",
                    template.id as "modelPortId", template.row_no as "rowNo", template.col_no as "colNo",
                    template.port_order as "portOrder", template.x_percent as "xPercent", template.y_percent as "yPercent",
                    template.indicator_x_percent as "indicatorXPercent", template.indicator_y_percent as "indicatorYPercent",
@@ -427,7 +427,7 @@ public class PortOverviewService {
             left join ports planned_peer on planned_peer.id = planned.peer_port_id
             left join devices planned_device on planned_device.id = planned_peer.device_id
             left join planned_link_verifications verification on verification.planned_link_id = planned.id
-            where device.device_type in ('SWITCH', 'ELECTRONIC_PATCH_PANEL') and device.status = 'ACTIVE'
+            where device.status = 'ACTIVE'
             """);
         List<Object> args = new ArrayList<>();
         appendEquals(sql, args, "building.id", filter.buildingId());

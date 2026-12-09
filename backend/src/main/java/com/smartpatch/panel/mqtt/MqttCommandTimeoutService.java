@@ -19,6 +19,15 @@ public class MqttCommandTimeoutService {
     @Scheduled(fixedDelayString = "${app.mqtt.command-timeout-scan-ms:10000}")
     @Transactional
     public void markExpiredCommands() {
+        jdbcTemplate.update("""
+            update dtu_config_attempts set
+                status = case when status = 'PENDING' then 'PUBLISH_FAILED' else 'UNKNOWN' end,
+                completed_at = clock_timestamp(),
+                error_message = case when status = 'PENDING' then '下发未开始，任务等待超时'
+                    when status = 'PUBLISHING' then '发布未能确认，未自动重放'
+                    else '等待有效设备响应超时' end
+            where status in ('PENDING','PUBLISHING','WAITING_RESPONSE') and expires_at < clock_timestamp()
+            """);
         jdbcTemplate.update(
             """
             update mqtt_broadcast_operations
@@ -27,6 +36,17 @@ public class MqttCommandTimeoutService {
             where status = 'PUBLISHED' and expires_at < now()
             """
         );
+        jdbcTemplate.update("""
+            update mqtt_broadcast_operations op set status = case
+                    when exists (select 1 from dtu_config_attempts a where a.operation_id = op.id and a.status = 'UNKNOWN')
+                    then 'TIMED_OUT' else 'FAILED' end,
+                error_message = coalesce(error_message, '发布未完成，请查看 DTU 配置任务详情'),
+                completed_at = now(), updated_at = now()
+            where op.status = 'PUBLISHING' and op.expires_at < now()
+                and exists (select 1 from dtu_config_attempts a where a.operation_id = op.id)
+                and not exists (select 1 from dtu_config_attempts a where a.operation_id = op.id
+                    and a.status in ('PENDING', 'PUBLISHING', 'WAITING_RESPONSE'))
+            """);
         List<Map<String, Object>> expired = jdbcTemplate.queryForList(
             """
             select id, command_type

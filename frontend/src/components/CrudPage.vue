@@ -80,6 +80,8 @@ async function loadData() {
     rows.value = data.records;
     total.value = data.total;
     void loadLookupOptions();
+  } catch (error) {
+    ElMessage.error(readApiErrorMessage(error, '读取列表失败'));
   } finally {
     loading.value = false;
   }
@@ -92,6 +94,9 @@ function resetForm(record?: EntityRow) {
   props.config.fields.forEach((field) => {
     if (!(field.prop in form)) {
       form[field.prop] = field.type === 'switch' ? false : undefined;
+    }
+    if (field.multipleCsv) {
+      form[field.prop] = String(form[field.prop] || '').split(',').filter(Boolean);
     }
     if (record && field.type === 'password') {
       const shouldMask = field.editMaskFrom && Boolean(record[field.editMaskFrom]);
@@ -117,6 +122,9 @@ function markPasswordEdited(field: CrudField) {
 
 function buildSubmitPayload() {
   const payload = { ...form };
+  props.config.fields.filter((field) => field.multipleCsv).forEach((field) => {
+    payload[field.prop] = (form[field.prop] || []).join(',');
+  });
   maskedPasswordFields.forEach((prop) => {
     payload[prop] = '';
   });
@@ -335,7 +343,7 @@ async function loadLookupOptions() {
           <span v-else class="cell-text">{{ renderValue(row, column) }}</span>
         </template>
       </el-table-column>
-      <el-table-column v-if="canWrite" label="操作" :width="config.operationWidth || 170" fixed="right">
+      <el-table-column v-if="canWrite || $slots['row-actions']" label="操作" :width="config.operationWidth || 170" fixed="right">
         <template #default="{ row }">
           <div
             :class="[
@@ -344,8 +352,9 @@ async function loadLookupOptions() {
             ]"
           >
             <slot name="row-actions" :row="row" :reload="loadData"></slot>
-            <el-button size="small" :icon="Edit" :disabled="saving || deletingId !== null" @click="openEdit(row)">编辑</el-button>
+            <el-button v-if="canWrite" size="small" :icon="Edit" :disabled="saving || deletingId !== null" @click="openEdit(row)">编辑</el-button>
             <el-button
+              v-if="canWrite"
               size="small"
               type="danger"
               :icon="Delete"
@@ -386,7 +395,7 @@ async function loadLookupOptions() {
             controls-position="right"
             class="full-input"
           />
-          <el-select v-else-if="field.type === 'select'" v-model="form[field.prop]" class="full-input" filterable clearable :disabled="isFieldDisabled(field)">
+          <el-select v-else-if="field.type === 'select'" v-model="form[field.prop]" class="full-input" filterable clearable :multiple="field.multipleCsv" :disabled="isFieldDisabled(field)">
             <el-option
               v-for="option in selectOptions(field)"
               :key="String(option.value)"

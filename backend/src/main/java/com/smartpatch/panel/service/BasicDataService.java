@@ -1,0 +1,148 @@
+package com.smartpatch.panel.service;
+
+import com.smartpatch.panel.resource.GenericCrudService;
+import com.smartpatch.panel.resource.ResourceRegistry;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+
+@Service
+@RequiredArgsConstructor
+public class BasicDataService {
+
+    private static final String GROUP = "basic-data";
+    private final JdbcTemplate jdbc;
+    private final ResourceRegistry registry;
+    private final GenericCrudService crud;
+
+    public Map<String, Object> page(String type, int current, int size, String keyword) {
+        return crud.page(GROUP, type, current, size, keyword);
+    }
+
+    public List<Map<String, Object>> options(String type) {
+        return jdbc.queryForList("select * from " + table(type) + " order by sort_order, id");
+    }
+
+    @Transactional
+    public Map<String, Object> create(String type, Map<String, Object> payload) {
+        var values = new LinkedHashMap<>(payload);
+        String code = text(payload.get("code")).toUpperCase(Locale.ROOT);
+        if (!code.matches("[A-Z][A-Z0-9_+\\-]{0,63}")) {
+            throw badRequest("编码须以字母开头，使用字母、数字、下划线、加号或连字符，最多 64 位");
+        }
+        if (Boolean.TRUE.equals(jdbc.queryForObject(
+            "select exists(select 1 from " + table(type) + " where upper(code) = ?)", Boolean.class, code
+        ))) {
+            throw conflict("分类编码已存在");
+        }
+        values.put("code", code);
+        values.put("name", name(payload.get("name")));
+        return crud.create(GROUP, type, values);
+    }
+
+    @Transactional
+    public Map<String, Object> update(String type, long id, Map<String, Object> payload) {
+        Map<String, Object> stored = lock(type, id);
+        var values = new LinkedHashMap<>(payload);
+        String code = (String) stored.get("code");
+        if (values.containsKey("code") && !Objects.equals(values.remove("code"), code)) {
+            throw badRequest("分类编码不可修改");
+        }
+        boolean builtin = Boolean.TRUE.equals(stored.get("builtin"));
+        if (builtin && Boolean.TRUE.equals(stored.get("enabled")) && Boolean.FALSE.equals(values.get("enabled"))
+            && required(type, code)) {
+            throw conflict("系统必需分类不可停用");
+        }
+        if (values.containsKey("name")) {
+            values.put("name", name(values.get("name")));
+        }
+        boolean attributesChanged = semanticFields(type).stream()
+            .anyMatch(field -> values.containsKey(field) && !Objects.equals(values.get(field), stored.get(field)));
+        if (attributesChanged && (builtin || referenced(type, code))) {
+            throw conflict("内置或已有引用的分类不可修改业务属性");
+        }
+        return crud.update(GROUP, type, id, values);
+    }
+
+    @Transactional
+    public Map<String, Object> delete(String type, long id) {
+        Map<String, Object> stored = lock(type, id);
+        if (Boolean.TRUE.equals(stored.get("builtin"))) {
+            throw conflict("内置分类不可删除");
+        }
+        try {
+            // The database rejects deletion even when a reference is being added concurrently.
+            return crud.delete(GROUP, type, id);
+        } catch (DataIntegrityViolationException error) {
+            throw conflict("分类已有业务引用，可停用但不可删除");
+        }
+    }
+
+    private String table(String type) {
+        return registry.require(type, GROUP).tableName();
+    }
+
+    private Map<String, Object> lock(String type, long id) {
+        return jdbc.queryForList("select * from " + table(type) + " where id = ? for update", id)
+            .stream().findFirst()
+            .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "分类不存在"));
+    }
+
+    private boolean required(String type, String code) {
+        return switch (type) {
+            case "port-types" -> "RJ45".equals(code);
+            case "room-types" -> List.of("NORMAL", "WIRING").contains(code);
+            default -> true;
+        };
+    }
+
+    private List<String> semanticFields(String type) {
+        return switch (type) {
+            case "device-types" -> List.of("supports_ip", "supports_ports", "supports_rack");
+            case "port-types" -> List.of("interface_category", "media");
+            case "room-types" -> List.of("base_category");
+            default -> List.of();
+        };
+    }
+
+    private boolean referenced(String type, String code) {
+        String sql = switch (type) {
+            case "device-types" -> "select exists(select 1 from devices where device_type = ? union all select 1 from device_models where device_category = ?)";
+            case "port-types" -> "select exists(select 1 from ports where port_type = ? union all select 1 from device_model_ports where port_type = ?)";
+            case "room-types" -> "select exists(select 1 from rooms where classification_code = ?)";
+            default -> throw badRequest("无效分类");
+        };
+        return Boolean.TRUE.equals("room-types".equals(type)
+            ? jdbc.queryForObject(sql, Boolean.class, code)
+            : jdbc.queryForObject(sql, Boolean.class, code, code));
+    }
+
+    private String name(Object value) {
+        String name = text(value);
+        if (name.isBlank() || name.length() > 128) {
+            throw badRequest("名称不能为空且最多 128 个字符");
+        }
+        return name;
+    }
+
+    private String text(Object value) {
+        return value instanceof String string ? string.trim() : "";
+    }
+
+    private ResponseStatusException badRequest(String message) {
+        return new ResponseStatusException(HttpStatus.BAD_REQUEST, message);
+    }
+
+    private ResponseStatusException conflict(String message) {
+        return new ResponseStatusException(HttpStatus.CONFLICT, message);
+    }
+}

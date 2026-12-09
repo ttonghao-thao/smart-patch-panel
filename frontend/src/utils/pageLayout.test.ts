@@ -35,7 +35,7 @@ const pagesWithoutPageHeading = [
 
 describe('second-level page layout', () => {
   it('renders only the second-level menu name as the top title', () => {
-    expect(adminLayoutSource).toContain('const moduleNavigationItem = currentModuleNavigation.value?.items.find((item) => item.path === route.path);');
+    expect(adminLayoutSource).toContain('const moduleNavigationItem = currentModuleNavigation.value?.items.find((item) => routeMatches(item.path));');
     expect(adminLayoutSource).toContain('return moduleNavigationItem.label;');
     expect(adminLayoutSource).toContain('return item.label;');
     expect(adminLayoutSource).not.toContain('`${group.title} / ${item.label}`');
@@ -91,7 +91,7 @@ describe('second-level page layout', () => {
       adminLayoutSource.indexOf('const moduleNavigations')
     );
     expect(primaryMenu.match(/title: '/g)).toHaveLength(4);
-    expect(primaryMenu.match(/icon: /g)).toHaveLength(19);
+    expect(primaryMenu.match(/icon: /g)).toHaveLength(17);
     expect(primaryMenu).toContain("title: '运维闭环'");
     expect(primaryMenu).not.toContain("label: '链路工作台'");
     expect(primaryMenu).not.toContain("label: '空间可视化'");

@@ -208,7 +208,7 @@ class DevicePlacementServiceTest {
     }
 
     @Test
-    void validateRejectsUnsupportedDeviceCategory() {
+    void validateRejectsRackPlacementWhenDeviceTypeDoesNotSupportIt() {
         JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
         DevicePlacementService placementService = new DevicePlacementService(jdbcTemplate);
         Device device = new Device();
@@ -219,10 +219,12 @@ class DevicePlacementServiceTest {
         when(jdbcTemplate.queryForObject(contains("join rooms"), eq(Long.class), eq(9L))).thenReturn(1L);
         when(jdbcTemplate.queryForMap(contains("from device_models"), eq(3L)))
             .thenReturn(Map.of("modelCode", "OTHER", "deviceCategory", "OTHER", "uHeight", 1));
+        when(jdbcTemplate.queryForMap(contains("from device_types"), eq("OTHER")))
+            .thenReturn(Map.of("enabled", true, "supports_rack", false, "supports_ip", true));
 
         ResponseStatusException error = assertThrows(ResponseStatusException.class, () -> placementService.validate(device, null));
 
-        assertTrue(error.getReason().contains("仅支持"));
+        assertTrue(error.getReason().contains("不支持机柜安装"));
     }
 
     @Test

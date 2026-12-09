@@ -44,9 +44,8 @@ class CadUploadPostgresTest {
         try {
             connection.setSchema(schema);
             var jdbc = new JdbcTemplate(connection);
-            migrate(jdbc, "V1__final_schema.sql");
-            migrate(jdbc, "V2__cad_recognition_engine.sql");
-            migrate(jdbc, "V3__cad_recognition_review_protection.sql");
+            org.flywaydb.core.Flyway.configure().dataSource(connection).schemas(schema)
+                .locations("classpath:db/final-schema").load().migrate();
             long building = jdbc.queryForObject("insert into buildings (code,name) values ('QA','CAD QA') returning id", Long.class);
             var mapper = new ObjectMapper();
             var storage = new StorageProperties();
@@ -227,10 +226,6 @@ class CadUploadPostgresTest {
             """, (row, index) -> List.of(row.getDouble(1), row.getDouble(2), row.getDouble(3), row.getDouble(4)), point));
         assertEquals(3, jdbc.queryForObject("select transform_version from cad_info_point_candidates where id = ?",
             Integer.class, point));
-    }
-
-    private void migrate(JdbcTemplate jdbc, String file) throws IOException {
-        jdbc.execute(Files.readString(Path.of("src/main/resources/db/final-schema", file)));
     }
 
     private long uploadFiles() throws IOException {

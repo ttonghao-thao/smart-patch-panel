@@ -5,7 +5,7 @@ import java.net.URI;
 import java.util.Set;
 import java.util.regex.Pattern;
 
-final class MqttProtocolValidator {
+public final class MqttProtocolValidator {
 
     private static final Pattern JUMPER_UID = Pattern.compile("^[0-9A-F]{16}$");
 
@@ -432,7 +432,7 @@ final class MqttProtocolValidator {
         }
     }
 
-    static void validateConfigPayload(JsonNode payload) {
+    public static void validateConfigPayload(JsonNode payload) {
         requireText(payload, "config_version");
         if (payload.hasNonNull("force_apply") && !payload.get("force_apply").isBoolean()) {
             throw new MqttProtocolException("Invalid MQTT config field: force_apply");
@@ -458,7 +458,7 @@ final class MqttProtocolValidator {
     }
 
     private static void requireIntRange(String key, JsonNode value, int min, int max) {
-        if (value == null || !value.canConvertToInt() || value.asInt() < min || value.asInt() > max) {
+        if (value == null || !value.isIntegralNumber() || !value.canConvertToInt() || value.asInt() < min || value.asInt() > max) {
             throw new MqttProtocolException("Invalid MQTT config item " + key + ", expected range [" + min + ", " + max + "]");
         }
     }

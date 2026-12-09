@@ -18,7 +18,7 @@ import org.springframework.web.server.ResponseStatusException;
 @RequiredArgsConstructor
 public class DevicePlacementService {
 
-    private static final Set<String> SUPPORTED_DEVICE_TYPES = Set.of("SWITCH", "ELECTRONIC_PATCH_PANEL", "DTU", "CABLE_MANAGER");
+    private static final Set<String> SPECIALIZED_DEVICE_TYPES = Set.of("SWITCH", "ELECTRONIC_PATCH_PANEL", "DTU", "CABLE_MANAGER");
 
     private final JdbcTemplate jdbcTemplate;
 
@@ -79,16 +79,25 @@ public class DevicePlacementService {
 
     private void resolveDeviceModel(Device device, Long excludedDeviceId) {
         if (device.getModelId() == null) {
-            throw badRequest("请选择交换机、配线架、DTU或理线架型号");
+            throw badRequest("请选择已完成配置的设备型号");
         }
         try {
             Map<String, Object> model = jdbcTemplate.queryForMap(
                 "select model_code as \"modelCode\", device_category as \"deviceCategory\", u_height as \"uHeight\" from device_models where id = ? and configuration_status = 'READY'",
                 device.getModelId()
             );
-            String category = String.valueOf(model.get("deviceCategory")).toUpperCase();
-            if (!SUPPORTED_DEVICE_TYPES.contains(category)) {
-                throw badRequest("机柜仅支持交换机、配线架、DTU和理线架");
+            String category = String.valueOf(model.get("deviceCategory"));
+            if (!SPECIALIZED_DEVICE_TYPES.contains(category)) {
+                var type = jdbcTemplate.queryForMap("select enabled, supports_ip, supports_rack from device_types where code = ? for share", category);
+                if (excludedDeviceId == null && !Boolean.TRUE.equals(type.get("enabled"))) {
+                    throw badRequest("设备类型已停用");
+                }
+                if (device.getRackId() != null && !Boolean.TRUE.equals(type.get("supports_rack"))) {
+                    throw badRequest("该设备类型不支持机柜安装");
+                }
+                if (!Boolean.TRUE.equals(type.get("supports_ip"))) {
+                    device.setIpAddress(null);
+                }
             }
             device.setDeviceType(category);
             device.setModel(String.valueOf(model.get("modelCode")));

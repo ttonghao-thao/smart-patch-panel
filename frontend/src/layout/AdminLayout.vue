@@ -11,10 +11,8 @@ import {
   Monitor,
   OfficeBuilding,
   Operation,
-  Promotion,
   SwitchButton,
   Tickets,
-  Tools,
   TrendCharts,
   Upload,
   User
@@ -124,29 +122,25 @@ const menuGroups: Array<{ title: string; items: MenuItem[] }> = [
     title: '系统',
     items: [
       { path: '/system/config', label: '系统配置', icon: Connection },
-      { path: '/system/device-brands', label: '设备品牌', icon: Box },
+      { path: '/system/basic-data', label: '基础资料', icon: Box },
       { path: '/system/device-info', label: '设备型号管理', icon: Cpu },
-      {
-        path: '/system/control-interface-test',
-        label: '控制接口测试',
-        icon: Tools,
-        roles: ['SUPER_ADMIN', 'ADMIN', 'OPERATOR'],
-        activePaths: ['/phase2/commands']
-      },
       { path: '/system/firmware-upgrade', label: '固件升级', icon: Upload },
       { path: '/users', label: '用户管理', icon: User },
-      {
-        path: '/phase2/notification-configs',
-        label: '邮件通知',
-        icon: Promotion,
-        activePaths: ['/phase2/notification-events']
-      },
       { path: '/system/help', label: '帮助文档', icon: Memo, activePaths: ['/system/manual'] }
     ]
   }
 ];
 
+const basicDataNavigation = [
+  { path: '/system/basic-data/device-types', label: '设备类型' },
+  { path: '/system/basic-data/device-brands', label: '设备品牌' },
+  { path: '/system/basic-data/port-types', label: '端口类型' },
+  { path: '/system/basic-data/info-point-types', label: '信息点类型' },
+  { path: '/system/basic-data/room-types', label: '房间类型' }
+];
+
 const moduleNavigations: ModuleNavigation[] = [
+  { paths: basicDataNavigation.map((item) => item.path), items: basicDataNavigation },
   {
     paths: [
       '/nms/switch-ops',
@@ -170,21 +164,14 @@ const moduleNavigations: ModuleNavigation[] = [
     ]
   },
   {
-    paths: ['/system/control-interface-test', '/phase2/commands'],
+    paths: ['/system/config'],
     items: [
-      {
-        path: '/system/control-interface-test',
-        label: '控制接口测试',
-        roles: ['SUPER_ADMIN', 'ADMIN', 'OPERATOR']
-      },
-      { path: '/phase2/commands', label: '测试指令记录', roles: ['SUPER_ADMIN', 'ADMIN', 'OPERATOR'] }
-    ]
-  },
-  {
-    paths: ['/phase2/notification-configs', '/phase2/notification-events'],
-    items: [
-      { path: '/phase2/notification-configs', label: '邮件配置' },
-      { path: '/phase2/notification-events', label: '通知事件' }
+      { path: '/system/config/mqtt', label: 'MQTT配置', roles: ['SUPER_ADMIN', 'ADMIN'] },
+      { path: '/system/config/dtu', label: 'DTU参数配置', roles: ['SUPER_ADMIN', 'ADMIN'] },
+      { path: '/system/config/mail', label: '邮件配置', roles: ['SUPER_ADMIN', 'ADMIN'] },
+      { path: '/system/config/notifications', label: '通知记录' },
+      { path: '/system/config/control-test', label: '控制接口测试', roles: ['SUPER_ADMIN', 'ADMIN', 'OPERATOR'] },
+      { path: '/system/config/test-commands', label: '测试指令记录', roles: ['SUPER_ADMIN', 'ADMIN', 'OPERATOR'] }
     ]
   },
   {
@@ -201,8 +188,12 @@ function canSeeNavigationItem(item: { roles?: string[] }) {
   return !item.roles?.length || item.roles.includes(role);
 }
 
+function routeMatches(path: string) {
+  return route.path === path || route.path.startsWith(path + '/');
+}
+
 function isMenuItemActive(item: MenuItem) {
-  return item.path === route.path || item.activePaths?.includes(route.path);
+  return routeMatches(item.path) || item.activePaths?.includes(route.path);
 }
 
 const activeMenuPath = computed(() => {
@@ -215,10 +206,10 @@ const activeMenuPath = computed(() => {
   return route.path;
 });
 
-const currentModuleNavigation = computed(() => moduleNavigations.find((navigation) => navigation.paths.includes(route.path)));
+const currentModuleNavigation = computed(() => moduleNavigations.find((navigation) => navigation.paths.some(routeMatches)));
 
 const currentMenuTitle = computed(() => {
-  const moduleNavigationItem = currentModuleNavigation.value?.items.find((item) => item.path === route.path);
+  const moduleNavigationItem = currentModuleNavigation.value?.items.find((item) => routeMatches(item.path));
   if (moduleNavigationItem) {
     return moduleNavigationItem.label;
   }
@@ -349,9 +340,9 @@ onUnmounted(() => {
             <el-button
               v-for="item in visibleModuleItems"
               :key="item.path"
-              :type="route.path === item.path ? 'primary' : 'default'"
+              :type="routeMatches(item.path) ? 'primary' : 'default'"
               size="small"
-              :aria-current="route.path === item.path ? 'page' : undefined"
+              :aria-current="routeMatches(item.path) ? 'page' : undefined"
               @click="router.push(item.path)"
             >
               {{ item.label }}

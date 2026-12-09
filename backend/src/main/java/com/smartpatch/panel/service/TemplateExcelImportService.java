@@ -199,7 +199,7 @@ public class TemplateExcelImportService {
                        f.floor_no,
                        r.name as room_name,
                        r.code as room_code,
-                       r.room_type,
+                       coalesce(r.classification_code, r.room_type) as room_type,
                        ip.code as info_point_code,
                        profile.ip_address,
                        profile.mac_address,
@@ -260,11 +260,17 @@ public class TemplateExcelImportService {
             Integer floorNo = parseFloorNo(data.get("C 楼层号"), errors);
             String roomType = data.get("F 房间类型");
             if (StringUtils.hasText(roomType) && !isRoomType(roomType)) {
-                errors.add("房间类型必须为普通房间或配线间");
+                errors.add("房间类型须填写现有基础类别或细分分类编码");
             }
             String serviceType = data.get("N 类型");
-            if (StringUtils.hasText(serviceType) && normalizeServiceType(serviceType) == null) {
-                errors.add("类型必须为 Data、Voice、AccessControl、Surveillance、AP、Printer 或 Other");
+            String resolvedType = normalizeServiceType(serviceType);
+            if (StringUtils.hasText(serviceType) && resolvedType == null) {
+                errors.add("信息点类型不存在，请填写基础资料中的分类编码");
+            } else if (resolvedType != null && Boolean.TRUE.equals(jdbcTemplate.queryForObject("""
+                select exists(select 1 from info_point_types where code = ? and not enabled)
+                    and not exists(select 1 from info_points where code = ? and service_type = ?)
+                """, Boolean.class, resolvedType, infoPointId, resolvedType))) {
+                errors.add("信息点类型已停用，不能新增或更换为该类型");
             }
             String importance = data.get("O 重要程度");
             if (StringUtils.hasText(importance) && normalizeImportance(importance) == null) {
@@ -382,7 +388,7 @@ public class TemplateExcelImportService {
                 """
                     update info_points
                     set floor_id = ?, room_id = ?, code = ?, name = ?, location = ?,
-                        point_type = ?, importance_level = ?, service_type = ?, status = 'ACTIVE', updated_at = now()
+                        point_type = case when service_type = ? then point_type else ? end, importance_level = ?, service_type = ?, status = 'ACTIVE', updated_at = now()
                     where id = ?
                     """,
                 floorId,
@@ -390,7 +396,8 @@ public class TemplateExcelImportService {
                 code,
                 name,
                 location,
-                data.get("N 类型"),
+                normalizeServiceTypeOrDefault(data.get("N 类型")),
+                normalizeServiceTypeOrDefault(data.get("N 类型")),
                 normalizeImportanceOrDefault(data.get("O 重要程度")),
                 normalizeServiceTypeOrDefault(data.get("N 类型")),
                 infoPointId
@@ -408,7 +415,7 @@ public class TemplateExcelImportService {
                 code,
                 name,
                 location,
-                data.get("N 类型"),
+                normalizeServiceTypeOrDefault(data.get("N 类型")),
                 normalizeImportanceOrDefault(data.get("O 重要程度")),
                 normalizeServiceTypeOrDefault(data.get("N 类型"))
             );
@@ -557,7 +564,7 @@ public class TemplateExcelImportService {
         return switch (text.toUpperCase(Locale.ROOT)) {
             case "NORMAL", "普通房间" -> "普通房间";
             case "WIRING", "配线间" -> "配线间";
-            default -> throw new IllegalStateException("不支持的信息点房间类型: " + text);
+            default -> text;
         };
     }
 
@@ -574,7 +581,7 @@ public class TemplateExcelImportService {
             case "AP" -> "AP";
             case "PRINTER" -> "Printer";
             case "OTHER" -> "Other";
-            default -> throw new IllegalStateException("不支持的信息点类型: " + text);
+            default -> text;
         };
     }
 
@@ -628,7 +635,7 @@ public class TemplateExcelImportService {
     private LocationRef resolveLocation(String buildingName, String floorName, String roomName, String expectedRoomType, String role, List<String> errors) {
         List<Map<String, Object>> rows = jdbcTemplate.queryForList(
             """
-                select b.id as building_id, f.id as floor_id, r.id as room_id, r.room_type, r.normal_room, r.wiring_room
+                select b.id as building_id, f.id as floor_id, r.id as room_id, r.room_type, r.classification_code, r.normal_room, r.wiring_room
                 from buildings b
                 join floors f on f.building_id = b.id
                 join rooms r on r.floor_id = f.id
@@ -667,7 +674,7 @@ public class TemplateExcelImportService {
         }
         List<Map<String, Object>> rows = jdbcTemplate.queryForList(
             """
-                select b.id as building_id, f.id as floor_id, r.id as room_id, r.room_type, r.normal_room, r.wiring_room
+                select b.id as building_id, f.id as floor_id, r.id as room_id, r.room_type, r.classification_code, r.normal_room, r.wiring_room
                 from buildings b
                 join floors f on f.building_id = b.id
                 join rooms r on r.floor_id = f.id
@@ -690,6 +697,10 @@ public class TemplateExcelImportService {
         }
         if ("普通房间".equals(expectedRoomType) && !roomSupports(row, false)) {
             errors.add("信息点所在房间必须是普通房间：" + roomName);
+        }
+        if (StringUtils.hasText(expectedRoomType) && !"普通房间".equals(expectedRoomType) && !"配线间".equals(expectedRoomType)
+            && !expectedRoomType.equals(row.get("classification_code"))) {
+            errors.add("信息点所在房间分类不匹配：" + roomName);
         }
         return new LocationRef(number(row.get("building_id")), number(row.get("floor_id")), number(row.get("room_id")));
     }
@@ -757,7 +768,7 @@ public class TemplateExcelImportService {
     ) {
         List<Map<String, Object>> rows = jdbcTemplate.queryForList(
             """
-                select id, port_id, port_name, port_type, status
+                select id, port_id, port_name, port_type, port_purpose, status
                 from ports
                 where device_id = ?
                   and port_id = ?
@@ -776,7 +787,7 @@ public class TemplateExcelImportService {
             return null;
         }
         String portType = exportText(rows.get(0).get("port_type")).trim();
-        if (StringUtils.hasText(portType) && !portType.toUpperCase(Locale.ROOT).contains("RJ45") && !portType.toUpperCase(Locale.ROOT).contains("GE")) {
+        if (!"RJ45".equals(portType) || !"BUSINESS".equals(rows.get(0).get("port_purpose"))) {
             errors.add(role + "只支持 RJ45 端口：" + businessPortId);
             return null;
         }
@@ -916,7 +927,8 @@ public class TemplateExcelImportService {
     }
 
     private boolean isRoomType(String value) {
-        return "普通房间".equals(value) || "配线间".equals(value);
+        return "普通房间".equals(value) || "配线间".equals(value)
+            || !jdbcTemplate.queryForList("select code from room_types where code = ?", value).isEmpty();
     }
 
     private String normalizeServiceType(String value) {
@@ -931,13 +943,14 @@ public class TemplateExcelImportService {
             case "AP" -> "AP";
             case "PRINTER", "打印机" -> "PRINTER";
             case "OTHER", "其他" -> "OTHER";
-            default -> null;
+            default -> jdbcTemplate.queryForList("select code from info_point_types where code = ?",
+                String.class, value.trim()).stream().findFirst().orElse(null);
         };
     }
 
     private String normalizeServiceTypeOrDefault(String value) {
         String result = normalizeServiceType(value);
-        return result == null ? "" : result;
+        return result == null ? "DATA" : result;
     }
 
     private String normalizeImportance(String value) {

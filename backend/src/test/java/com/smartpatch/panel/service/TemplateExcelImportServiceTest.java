@@ -438,7 +438,7 @@ class TemplateExcelImportServiceTest {
             "id", id,
             "port_id", portId,
             "port_name", portName,
-            "port_type", "RJ45",
+            "port_type", "RJ45", "port_purpose", "BUSINESS",
             "status", "FREE"
         );
     }

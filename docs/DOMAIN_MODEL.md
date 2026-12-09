@@ -1,6 +1,6 @@
 # DOMAIN_MODEL
 
-本文集中维护对象身份、关系、状态含义；接口序列化见[INTERFACES](INTERFACES.md)。依据是当前单一[final-schema V1](../backend/src/main/resources/db/final-schema/V1__final_schema.sql)及业务服务，不以历史迁移链或旧需求代替最终结构。
+本文集中维护对象身份、关系、状态含义；接口序列化见[INTERFACES](INTERFACES.md)。依据是当前单一[final-schema V1](../backend/src/main/resources/db/final-schema/V1__final_schema.sql)、后续增量版本及业务服务。
 
 <a id="space"></a>
 ## 空间与安装
@@ -9,7 +9,7 @@
 |---|---|---|
 | Building | buildings.id；code/name等资料 | 一个楼栋包含多个Floor |
 | Floor | floors.id、building_id、floor_no | 没有floors.code；一个楼层包含多个Room及版本化底图 |
-| Room | rooms.id、floor_id、code | normal_room与wiring_room互斥；普通房间和配线间都可包含信息点 |
+| Room | rooms.id、floor_id、code | classification_code 引用房间细分类型，派生 NORMAL/WIRING 与互斥标志；两类都可包含信息点 |
 | Cabinet | racks.id、room_id、capacity_u | Cabinet即Rack；专用创建只允许归属配线间；一个房间可有多个机柜 |
 | U | 无独立表 | 容量为racks.capacity_u；设备区间为start_u到start_u+u_height−1，专用服务检查连续占位、越界及重叠 |
 | MapAsset/Marker | map_assets、floor_plan_markers | 人工底图或CAD_SVG；一个房间至多一个房间类型标记；坐标按百分比保存 |
@@ -29,17 +29,23 @@
 | Device | devices | model_id引用型号，rack_id/start_u/u_height表示安装；profile_status为PENDING_MODEL/READY，与型号状态不同 |
 | Port | ports | 设备实例配置端口，通过model_port_id稳定关联型号端口 |
 
-当前设备类别为SWITCH、DTU、ELECTRONIC_PATCH_PANEL、CABLE_MANAGER。专用资产入口手工创建/删除交换机和理线架；DTU与配线架由MQTT同步建档并维护型号/位置资料。理线架只占1U/2U、0端口，无IP/SNMP/在线检测。
+SWITCH、DTU、ELECTRONIC_PATCH_PANEL、CABLE_MANAGER 保留专项处理。DTU 与配线架由 MQTT 建档。交换机、理线架与自定义资产由设备管理维护。自定义类型共用通用处理，支持按类型设置机柜安装、端口配置和管理 IP。理线架为 1U/2U 无端口资产。
 
 `device_models.panel_rear_image_url` 保存可选的自定义背面样张。未设置时按设备类型显示内置样张，配线架和理线架共用 `panel-rear.png`，DTU 使用 `dtu.rear.png`，交换机使用 `s-default-rear.png`。背面没有型号端口、端口识别及规划端点。上架设备按 `model_id` 使用同一型号背面。 [V5__device_model_rear_image.sql](../backend/src/main/resources/db/final-schema/V5__device_model_rear_image.sql)
 
 devices.id是内部主键；device_id是最长32字符、区分大小写且全平台唯一的业务标识，手工与MQTT来源、不同客户均不得重复。serial_no等保留列不构成另一套DTU身份。
 
-产品配置只允许1U/2U型号，数据库u_height>0约束更宽；型号高度决定实例占位。上架选择已有且型号完善的未上架资产；“从机柜移除”卸载并清本机柜规划，保留devices/ports。删除手工资产与卸载不同，删除机柜也不自动清设备侧RFID映射。
+内置型号配置支持 1U/2U，通用型号支持 1–42U。型号高度决定实例占位。上架选择已有且型号完善的未上架资产；“从机柜移除”卸载并清本机柜规划，保留devices/ports。删除手工资产与卸载不同，删除机柜也不自动清设备侧RFID映射。
 
 MQTT协议事实的通用写入已被禁止，遗留HTTP心跳动作返回410；资料维护与设备事实来源的边界见[接口约束](INTERFACES.md#exceptions)。
 
 证据：[DeviceManagementService.java](../backend/src/main/java/com/smartpatch/panel/service/DeviceManagementService.java)、[DeviceModelManagementService.java](../backend/src/main/java/com/smartpatch/panel/service/DeviceModelManagementService.java)、[DevicePortProvisioningService.java](../backend/src/main/java/com/smartpatch/panel/rack/DevicePortProvisioningService.java)、[V1__final_schema.sql](../backend/src/main/resources/db/final-schema/V1__final_schema.sql)。
+
+## 基础资料
+
+V6 引入 `device_types`、`port_types`、`info_point_types`、`room_types`，品牌沿用 `device_brands`。资源引用稳定编码。新引用要求启用，已有引用随停用保留，引用约束阻止删除。历史端口接口与用途无法核对时保留原值及 `UNKNOWN`，已有端口、链路与观测身份不变。型号端口和实例端口分别保存物理接口及用途。
+
+信息点用 `service_type` 作为维护及展示分类，`point_type` 保留历史数据；新登记默认 DATA。房间的机柜资格由细分类型的基础类别派生。CAD 在人工复核时可指定分类，算法仍采用原有识别规则。 [V6 迁移](../backend/src/main/resources/db/final-schema/V6__basic_data.sql)
 
 <a id="edge"></a>
 ## DTU、PatchPanel与RS485
@@ -77,7 +83,7 @@ MQTT协议事实的通用写入已被禁止，遗留HTTP心跳动作返回410；
 <a id="links"></a>
 ## Link与核验
 
-planned_port_links表示期望关系：port_a_id为交换机ports.id，port_b_id为配线架ports.id。只支持交换机↔配线架；MANUAL信息点可空/后补并可移动端点，STATIC来自严格导入。活动端口占用、资源有效性与位置关系由规划服务和数据库约束检查。
+planned_port_links表示期望关系：port_a_id为交换机ports.id，port_b_id为配线架ports.id。交换机↔配线架规划要求两端均为已确认的 RJ45 铜缆业务口。MANUAL 信息点可空/后补并可移动端点，STATIC来自严格导入。活动端口占用、资源有效性与位置关系由规划服务和数据库约束检查。
 
 static_links/static_link_nodes/static_link_segments保存导入的“交换机—配线架—信息点”基线；planned_link_verifications保存核验状态、原因、证据级别及时间，不是另一套物理跳线表。
 
@@ -123,3 +129,10 @@ CAD 的百分比坐标用于楼层定位。声明单位保留在来源记录，�
 commands/command_logs、查询等待集合和映射目标描述控制生命周期；广播有目标快照与逐DTU响应；OTA最终由目标版本REGISTER确认。协议判据集中在[INTERFACES](INTERFACES.md#mqtt)。
 
 告警事实、合规状态、处置时间线与work_orders分离；当前正式创建入口为告警转工单，通用工单资源只读；表结构可表达其他来源不代表已提供独立建单入口。MAC事件使用规划与登记基线结合真实快照，不等于识别终端设备种类。VCT任务状态与检测结果分离，COMPLETED不代表NORMAL；报表/导出也不构成新的事实源。
+
+
+## DTU 参数下发任务
+
+`dtu_config_tasks` 记录不可变参数、版本、租户、范围和发起人。目标使用固定的 DTU 主键和业务编码快照。首次广播的多个尝试共享消息标识，逐台下发和重试分别拥有独立指令及消息标识。响应按下发消息、指令类型、设备和租户匹配。
+
+设备状态包括待发送、发布中、等待回包、成功、发布失败、执行失败及未知。任务汇总由固定目标及其尝试证据派生。同一快照的迟到成功可以完成该目标，其他任务的结果独立。原记录和每次尝试均保留。 [V8 迁移](../backend/src/main/resources/db/final-schema/V8__dtu_config_tasks.sql)

@@ -6,7 +6,7 @@
 ## REST通用规则与认证
 
 - 默认API前缀/api，浏览器使用同站路径及Bearer JWT。登录POST `/api/auth/login`，当前用户GET `/api/auth/me`，改密POST `/api/auth/change-password`；请求字段见[AuthController.java](../backend/src/main/java/com/smartpatch/panel/controller/AuthController.java)。401为未认证，403为角色拒绝，428为必须改密；参数、缺失对象和并发冲突另走具体处理器。
-- JWT无状态；BCrypt存密码；用户详情默认15秒进程内缓存，用户写入后失效。SUPER_ADMIN继承ADMIN/OPERATOR权限；当前账号管理主要维护ADMIN。
+- JWT无状态；BCrypt存密码；用户详情默认15秒进程内缓存，用户写入后失效。SUPER_ADMIN继承ADMIN/OPERATOR权限；超级管理员可维护 ADMIN 和 OPERATOR，固定 admin 保留 SUPER_ADMIN。
 - 当前由一个运维团队统一管理，customer_id用于MQTT路由和设备归属筛选，不是登录用户的数据隔离边界；REST不承诺按客户行级隔离。
 - `/api/auth/login`、`/api/health`、`/api/mobile/**`、`/uploads/**`、`/ws/**`在HTTP过滤链放行，另放行OPTIONS及ASYNC/ERROR分派；WebSocket握手另由一次性票据认证，其他请求至少登录。逐操作角色仍以方法/类注解为准，不能把页面按钮权限当作后端保护。[SecurityConfig.java](../backend/src/main/java/com/smartpatch/panel/config/SecurityConfig.java)、[WebSocketTicketHandshakeInterceptor.java](../backend/src/main/java/com/smartpatch/panel/security/WebSocketTicketHandshakeInterceptor.java)。
 - `GET /api/health` 在 Spring Boot 完成启动任务后返回 HTTP 200、`status=UP` 和 `buildVersion`。就绪前或停止接收流量时返回 HTTP 503、`status=DOWN` 及同一版本字段。[HealthController.java](../backend/src/main/java/com/smartpatch/panel/controller/HealthController.java)
@@ -252,6 +252,19 @@ I29 内部契约已由用户批准。`jobId` 按正十进制 ASCII 字符串传�
 
 局部执行的快照包含已保存的图框、图层及范围。图框内原始几何可由 `selectionGeometry` 用于创建模板，尺寸为 CAD 绘图单位。F113 识别冲突为 `IDENTIFIER_CONFLICT`，候选 `evidence.evidence.identifierEvidence` 保留编号、属性标签、实体和引线句柄。存在冲突时须逐项人工确认。候选几何保存编辑图的锚点及主图投影，原始 CAD 证据保留。图元或几何未能映射时保持来源图语义。
 
+<a id="dtu-config-tasks"></a>
+## 基础资料、环境配置与 DTU 任务
+
+- `/api/system/{device-types,port-types,info-point-types,room-types}` 提供分页查询与 `options`，后者同时返回启用及停用分类供业务显示。创建、编辑和删除限管理员。品牌继续使用 `/api/system/device-brands`。
+- 房间写入可提供 `classificationCode`；后端派生原有 `roomType`、`normalRoom`、`wiringRoom`。楼栋工作台 `roomType` 接受基础类别及细分编码。信息点接口的 `serviceType` 支持启用的自定义码；端口型号及实例增加 `port_purpose`。
+- 邮件配置保留 `/api/phase2/notification-configs`。新增 `smtp_security` 取值 NONE、STARTTLS_OPTIONAL、STARTTLS、TLS。管理员使用 `POST /api/system/mail/{id}/test` 提交 `email`。SMTP 接受后记录时间；通知记录使用 `GET /api/system/notifications`，支持关键词、状态和日期。
+- 测试指令使用 `/api/system/test-commands` 和 `/api/system/test-command-logs`，原控制测试接口及角色保留。生产指令查询排除有控制测试来源标记的指令。
+- `POST /api/dtu-config/tasks` 接受现有 `customer_id`、`scope`、`dtu_ids`、`config_version`、`items`、`force_apply`，以 UUID `Idempotency-Key` 去重，返回 202 和任务。管理员查询同一路径的历史以及 `/{id}`、`/{id}/targets`、`/{id}/attempts`。列表支持版本、租户、范围、状态、DTU 编号及日期过滤。
+- `POST /api/dtu-config/tasks/{id}/retry-preview` 接受可选目标记录 ID 数组 `targets`，返回每台是否可重试与排除原因。确认用 `POST /{id}/retry`，以 `attempts`（目标记录 ID → 预览对应的尝试 ID）、`confirmForce` 和 UUID `Idempotency-Key` 提交。返回受理数及跳过原因。参数从原任务读取。旧 `/api/mqtt/broadcast/config` 经同一任务执行，保留 msgId 或 commands 等旧结果。
+- 初次 ALL 继续广播。该租户满足有效条件的设备组成统计快照。快照外回包可查原报文。SELECTED 和重试使用定向 APPLY_DTU_CONFIG。后台广播等待 30 秒，定向等待 60 秒。未发送的过期任务记明确发布失败，已尝试且没有确定结果的记未知。
+- 回包通过现有协议校验并匹配原始消息、设备、租户、命令类型后，才进入任务执行证据。矛盾的成功回包不确认配置。1011 为拒绝回包，配置结果须人工核查。非强制未知重试依据同版本幂等条款，强制应用须再次确认并有前次未生效证据。较新或执行中的其他任务、不同参数占用同版本、身份变化均可阻止重试。
+- `GET /api/dtu-config/tasks/legacy` 显示无法恢复目标快照的旧操作。旧任务保留实际已知状态，历史目标不从当前设备补猜。
+
 <a id="config"></a>
 ## 运行配置契约
 
@@ -260,7 +273,7 @@ I29 内部契约已由用户批准。`jobId` 按正十进制 ASCII 字符串传�
 | 边界 | 当前默认/行为 |
 |---|---|
 | HTTP入口 | Vite 开发服务默认 5173。Compose 宿主 8088 → Nginx 80，Backend 8080 默认映射到 `127.0.0.1`，converter 8090 仅在容器网络可用 |
-| 数据与缓存 | PostgreSQL 16、Redis 7 的宿主端口默认映射到 `127.0.0.1`。Compose 要求 `POSTGRES_PASSWORD`。Flyway 扫描 `final-schema`，V1 空库基线及 V2/V3 CAD、V4 配线架核验及 V5 型号背面样张增量 |
+| 数据与缓存 | PostgreSQL 16、Redis 7 的宿主端口默认映射到 `127.0.0.1`。Compose 要求 `POSTGRES_PASSWORD`。Flyway 扫描 `final-schema`，V1 空库基线及 V2/V3 CAD、V4 配线架核验、V5 型号背面样张、V6 基础资料、V7 系统配置审计及 V8 DTU 任务增量 |
 | MQTT | `APP_MQTT_*` 同步默认配置，Gateway 管理单一活动连接、重试和重载。可选 `mqtt-broker` profile 或外部 Broker。内置 Mosquitto 默认允许匿名接入，宿主绑定由 `MQTT_BIND_ADDRESS` 控制 |
 | 身份与时效 | `JWT_SECRET` 至少 32 字节。新库默认用 `APP_BOOTSTRAP_ADMIN_PASSWORD` 创建 `admin` 并要求首次改密。用户缓存默认 15s，WebSocket 一次性票据默认 30s，均在当前进程。按实际来源设置 `APP_CORS_ALLOWED_ORIGINS` |
 | 观测 | SNMP周期默认关闭、120s间隔；RFID 核验与独立 SNMP 诊断新鲜度分别默认 5m，后台每 10 秒检查失效或待重算的台账；DTU心跳超时180s、指标历史7天 |

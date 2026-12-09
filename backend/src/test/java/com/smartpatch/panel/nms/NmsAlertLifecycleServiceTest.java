@@ -55,7 +55,7 @@ class NmsAlertLifecycleServiceTest {
         Map<String, Object> alert = service.raise("MAC_CHANGED", "warning", "PORT", 3L, "MAC 变化", "端口 MAC 与基线不一致", "MAC_CHANGED:PORT:3", Map.of("mac", "AA:BB"));
 
         assertThat(alert).containsEntry("id", 12L);
-        verify(notificationService).notifyActiveUsers(eq("ALERT_CREATED"), eq("MAC 变化"), eq("端口 MAC 与基线不一致"));
+        verify(notificationService).notifyActiveUsers(eq("ALERT_CREATED"), eq("MAC 变化"), eq("端口 MAC 与基线不一致"), eq(12L));
     }
 
     @Test

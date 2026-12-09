@@ -33,7 +33,7 @@ import org.springframework.web.server.ResponseStatusException;
 @RequiredArgsConstructor
 public class DeviceModelManagementService {
 
-    private static final Set<String> SUPPORTED_DEVICE_TYPES = Set.of("SWITCH", "ELECTRONIC_PATCH_PANEL", "DTU", "CABLE_MANAGER");
+    private static final Set<String> SPECIALIZED_DEVICE_TYPES = Set.of("SWITCH", "ELECTRONIC_PATCH_PANEL", "DTU", "CABLE_MANAGER");
     private static final String REAR_IMAGE_FOLDER = "device-panel-rears";
     private static final int MAX_PORT_COUNT = 256;
     private static final int RACK_FRONT_WIDTH = 1000;
@@ -105,7 +105,9 @@ public class DeviceModelManagementService {
         }
         List<PortValues> ports = portValues(effectivePayload);
         ModelValues values = modelValues(effectivePayload, true, ports.size());
-        validatePanelImage(values);
+        if (StringUtils.hasText(values.panelImageUrl())) {
+            validatePanelImage(values);
+        }
         assertModelCodeUnique(values.modelCode(), id);
         validateInUseModelChanges(id, existing, values);
         Set<Long> removedPortIds = validateRemovedPorts(id, ports, effectivePayload);
@@ -268,25 +270,27 @@ public class DeviceModelManagementService {
         }
         String modelCode = requiredText(payload.get("model_code"), "设备型号不能为空", 128).toUpperCase(Locale.ROOT);
         String deviceCategory = requiredText(payload.get("device_category"), "设备类型不能为空", 64).toUpperCase(Locale.ROOT);
-        if (!SUPPORTED_DEVICE_TYPES.contains(deviceCategory)) {
-            throw badRequest("设备类型只能是交换机、配线架、DTU或理线架");
-        }
+        boolean specialized = SPECIALIZED_DEVICE_TYPES.contains(deviceCategory);
+        boolean supportsPorts = specialized ? !"CABLE_MANAGER".equals(deviceCategory) : jdbcTemplate.queryForList(
+            "select supports_ports from device_types where code = ? for share", Boolean.class, deviceCategory
+        ).stream().findFirst().orElseThrow(() -> badRequest("设备类型不存在"));
         boolean cableManager = "CABLE_MANAGER".equals(deviceCategory);
         int portCount = cableManager ? 0 : confirmedPortCount == null
             ? requiredInt(payload.get("port_count"), "端口数量不能为空")
             : confirmedPortCount;
-        if (!cableManager && (portCount < 1 || portCount > MAX_PORT_COUNT)) {
-            throw badRequest("端口数量必须在1到256之间");
+        if (portCount < (specialized && supportsPorts ? 1 : 0) || portCount > MAX_PORT_COUNT
+            || (!supportsPorts && portCount != 0)) {
+            throw badRequest("端口数量不符合该设备类型的配置要求");
         }
         int uHeight = requiredInt(payload.get("u_height"), "设备高度不能为空");
-        if (uHeight < 1 || uHeight > 2) {
-            throw badRequest("当前系统只支持1U或2U设备");
+        if (uHeight < 1 || uHeight > (specialized ? 2 : 42)) {
+            throw badRequest("设备高度超出该类型允许的 U 位范围");
         }
         String panelImageUrl = text(payload.get("panel_image_url"));
-        if (requireImage && !StringUtils.hasText(panelImageUrl)) {
+        if (requireImage && (specialized || portCount > 0) && !StringUtils.hasText(panelImageUrl)) {
             throw badRequest("请先上传设备正面样张");
         }
-        String panelLayout = cableManager ? "CABLE_MANAGER" : text(payload.get("panel_layout"));
+        String panelLayout = !specialized ? "GENERIC" : cableManager ? "CABLE_MANAGER" : text(payload.get("panel_layout"));
         if (!StringUtils.hasText(panelLayout)) {
             panelLayout = defaultLayout(deviceCategory);
         }
@@ -362,7 +366,7 @@ public class DeviceModelManagementService {
         if (!(rawPorts instanceof List<?> list)) {
             throw badRequest("端口识别结果不能为空");
         }
-        if (list.isEmpty() || list.size() > MAX_PORT_COUNT) {
+        if ((list.isEmpty() && SPECIALIZED_DEVICE_TYPES.contains(text(payload.get("device_category")))) || list.size() > MAX_PORT_COUNT) {
             throw badRequest("确认端口数量必须在1到256之间");
         }
         List<PortValues> ports = new ArrayList<>();
@@ -382,7 +386,13 @@ public class DeviceModelManagementService {
             if (!names.add(portName.toUpperCase(Locale.ROOT))) {
                 throw badRequest("同一型号内端口名称不能重复：" + portName);
             }
-            String portType = requiredText(port.get("port_type"), "端口类型不能为空", 64).toUpperCase(Locale.ROOT);
+            String portType = portId == null
+                ? requiredText(port.get("port_type"), "端口类型不能为空", 64)
+                : Objects.toString(port.get("port_type"), null);
+            String purpose = StringUtils.hasText(text(port.get("port_purpose"))) ? text(port.get("port_purpose")) : null;
+            if (purpose != null && !Set.of("BUSINESS", "MANAGEMENT", "CONSOLE", "CONTROL", "POWER", "OTHER", "UNKNOWN").contains(purpose)) {
+                throw badRequest("端口用途无效：" + purpose);
+            }
             int portOrder = requiredInt(port.get("port_order"), "端口顺序不能为空");
             if (portOrder < 1 || portOrder > MAX_PORT_COUNT || !orders.add(portOrder)) {
                 throw badRequest("端口顺序必须是1到256之间的不重复正整数");
@@ -403,7 +413,7 @@ public class DeviceModelManagementService {
             Double indicatorY = nullableDouble(port.get("indicator_center_y"));
             Double indicatorSize = nullableDouble(port.get("indicator_size"));
             ports.add(new PortValues(
-                portId, portName, portType, portOrder,
+                portId, portName, portType, purpose, portOrder,
                 integer(port.get("row_no"), 1), integer(port.get("col_no"), portOrder),
                 xRatio, yRatio, widthRatio, heightRatio, originalWidth, originalHeight,
                 indicatorX, indicatorY, indicatorSize));
@@ -455,15 +465,15 @@ public class DeviceModelManagementService {
             if (port.id() == null) {
                 jdbcTemplate.update("""
                     insert into device_model_ports(
-                        model_id, port_name, port_type, port_order, row_no, col_no,
+                        model_id, port_name, port_type, port_purpose, port_order, row_no, col_no,
                         x_percent, y_percent, width_percent, height_percent,
                         original_width, original_height, x_px, y_px, width_px, height_px,
                         x_ratio, y_ratio, width_ratio, height_ratio,
                         indicator_x_percent, indicator_y_percent, indicator_size_percent,
                         visual_role, status
-                    ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PORT', 'TEMPLATE')
+                    ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PORT', 'TEMPLATE')
                     """,
-                    modelId, port.name(), port.type(), port.order(), port.row(), port.column(),
+                    modelId, port.name(), port.type(), Objects.requireNonNullElse(port.purpose(), "UNKNOWN"), port.order(), port.row(), port.column(),
                     centerXPercent, centerYPercent, port.widthRatio() * 100, port.heightRatio() * 100,
                     port.originalWidth(), port.originalHeight(), x, y, width, height,
                     port.xRatio(), port.yRatio(), port.widthRatio(), port.heightRatio(),
@@ -471,7 +481,7 @@ public class DeviceModelManagementService {
             } else {
                 jdbcTemplate.update("""
                     update device_model_ports
-                    set port_name = ?, port_type = ?, port_order = ?, row_no = ?, col_no = ?,
+                    set port_name = ?, port_type = ?, port_purpose = coalesce(?, port_purpose), port_order = ?, row_no = ?, col_no = ?,
                         x_percent = ?, y_percent = ?, width_percent = ?, height_percent = ?,
                         original_width = ?, original_height = ?, x_px = ?, y_px = ?, width_px = ?, height_px = ?,
                         x_ratio = ?, y_ratio = ?, width_ratio = ?, height_ratio = ?,
@@ -479,7 +489,7 @@ public class DeviceModelManagementService {
                         visual_role = 'PORT', status = 'TEMPLATE', updated_at = now()
                     where id = ? and model_id = ?
                     """,
-                    port.name(), port.type(), port.order(), port.row(), port.column(),
+                    port.name(), port.type(), port.purpose(), port.order(), port.row(), port.column(),
                     centerXPercent, centerYPercent, port.widthRatio() * 100, port.heightRatio() * 100,
                     port.originalWidth(), port.originalHeight(), x, y, width, height,
                     port.xRatio(), port.yRatio(), port.widthRatio(), port.heightRatio(),
@@ -637,6 +647,7 @@ public class DeviceModelManagementService {
         Long id,
         String name,
         String type,
+        String purpose,
         int order,
         int row,
         int column,

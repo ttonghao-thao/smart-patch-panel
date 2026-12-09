@@ -326,11 +326,11 @@ async function submitCommand() {
     ElMessage.warning(validationMessage);
     return;
   }
-  if (form.command === 'REBOOT') {
+  if (['REBOOT', 'SET_PORT_LED', 'SYNC_PORT_MAPPING', 'SYNC_ALL_MAPPING'].includes(form.command)) {
     try {
       await ElMessageBox.confirm(
-        `确认向 ${selectedDtu.value?.dtu_id} 下发 REBOOT？该 DTU 将立即重启。`,
-        '确认重启 DTU',
+        `确认向 ${selectedDtu.value?.dtu_id} 下发 ${form.command}？请核对当前目标与报文预览。`,
+        '确认设备操作',
         { type: 'warning', confirmButtonText: '确认下发', cancelButtonText: '取消' }
       );
     } catch {

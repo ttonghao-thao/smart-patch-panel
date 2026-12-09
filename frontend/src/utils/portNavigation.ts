@@ -1,5 +1,5 @@
 export type NavigationDevice = Record<string, any>;
-export type NavigationType = 'ALL' | 'ELECTRONIC_PATCH_PANEL' | 'SWITCH';
+export type NavigationType = 'ALL' | 'ELECTRONIC_PATCH_PANEL' | 'SWITCH' | 'OTHER';
 
 export type NavigationGroup = {
   key: string;
@@ -45,7 +45,7 @@ export function buildNavigationSections(
 ): NavigationSection[] {
   const keyword = rawKeyword.trim().toLowerCase();
   const visible = devices.filter((device) => {
-    if (navigationType !== 'ALL' && device.deviceType !== navigationType) return false;
+    if (navigationType !== 'ALL' && category(device) !== navigationType) return false;
     if (!keyword) return true;
     const plannedDtus = Array.isArray(device.plannedDtuRelations)
       ? device.plannedDtuRelations.flatMap((relation: NavigationDevice) => [relation.dtuCode, relation.customerId])
@@ -60,10 +60,15 @@ export function buildNavigationSections(
       .includes(keyword);
   });
 
-  return (['ELECTRONIC_PATCH_PANEL', 'SWITCH'] as const)
+  return (['ELECTRONIC_PATCH_PANEL', 'SWITCH', 'OTHER'] as const)
     .filter((deviceType) => navigationType === 'ALL' || navigationType === deviceType)
-    .map((deviceType) => buildSection(visible.filter((device) => device.deviceType === deviceType), deviceType))
+    .map((deviceType) => buildSection(visible.filter((device) => category(device) === deviceType), deviceType))
     .filter((section) => section.deviceCount > 0);
+}
+
+function category(device: NavigationDevice) {
+  if (device.deviceType === 'ELECTRONIC_PATCH_PANEL' || device.deviceType === 'SWITCH') return device.deviceType;
+  return 'OTHER';
 }
 
 function buildSection(
@@ -96,7 +101,7 @@ function buildSection(
 
   return {
     key: navigationSectionKey(deviceType),
-    label: deviceType === 'ELECTRONIC_PATCH_PANEL' ? '配线架' : '交换机',
+    label: deviceType === 'ELECTRONIC_PATCH_PANEL' ? '配线架' : deviceType === 'SWITCH' ? '交换机' : '其他设备',
     deviceType,
     groups,
     deviceCount: devices.length,
@@ -108,7 +113,7 @@ function groupLabel(device: NavigationDevice, deviceType: Exclude<NavigationType
   if (deviceType === 'ELECTRONIC_PATCH_PANEL') {
     return device.dtuId ? [device.dtuCode || `DTU ${device.dtuId}`, device.customerId].filter(Boolean).join(' · ') : '未归属有效 DTU';
   }
-  if (!device.rackId) return '未上架交换机';
+  if (!device.rackId) return deviceType === 'SWITCH' ? '未上架交换机' : '未上架设备';
   return [device.buildingName, device.floorName, device.roomName, device.rackCode || device.rackName]
     .filter(Boolean)
     .join(' / ');

@@ -208,7 +208,7 @@ public class CadImportService {
             floor.put("rooms", jdbcTemplate.queryForList(
                 """
                     select rc.id, rc.source_text as "sourceText", rc.proposed_code as "proposedCode",
-                           rc.proposed_name as "proposedName", rc.proposed_room_type as "proposedRoomType",
+                           rc.proposed_name as "proposedName", rc.proposed_room_type as "proposedRoomType", rc.proposed_classification as "proposedClassification",
                            rc.x_percent as "xPercent", rc.y_percent as "yPercent", rc.action,
                            rc.target_room_id as "targetRoomId", r.name as "targetRoomName",
                            rc.selected, rc.confidence, rc.issue_message as "issueMessage", rc.confirmed,
@@ -443,12 +443,12 @@ public class CadImportService {
                 boolean wiring = "WIRING".equals(room.get("proposed_room_type"));
                 roomId = jdbcTemplate.queryForObject(
                     """
-                        insert into rooms(floor_id, code, name, room_type, normal_room, wiring_room, remark)
-                        values (?, ?, ?, ?, ?, ?, ?) returning id
+                        insert into rooms(floor_id, code, name, room_type, normal_room, wiring_room, remark, classification_code)
+                        values (?, ?, ?, ?, ?, ?, ?, ?) returning id
                         """,
                     Long.class, floorId, room.get("proposed_code"), room.get("proposed_name"),
                     wiring ? "WIRING_ROOM" : "NORMAL_ROOM", !wiring, wiring,
-                    "由 " + job.get("jobNo") + " CAD 识别发布创建"
+                    "由 " + job.get("jobNo") + " CAD 识别发布创建", room.get("proposed_classification")
                 );
                 roomsCreated++;
             }
@@ -504,7 +504,7 @@ public class CadImportService {
                     ) values (?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?) returning id
                     """,
                 Long.class, floorId, roomId, mapAssetId, point.get("proposed_code"),
-                point.get("cad_local_id"), point.get("x_percent"), point.get("y_percent"),
+                point.get("service_type"), point.get("x_percent"), point.get("y_percent"),
                 location(buildingId, floorId, roomId), point.get("service_type"),
                 "CAD原始点位ID: " + safe(point.get("cad_local_id")) + "；来源任务: " + job.get("jobNo")
             );
@@ -1069,7 +1069,7 @@ public class CadImportService {
             proposed.get("floorX"), proposed.get("floorY"), coordinateSheet, proposed.get("transformVersion"),
             abbreviate(safe(proposed.get("issueMessage")), 950), candidate, jobId);
         if (room) {
-            jdbcTemplate.update("update cad_room_candidates set source_text = ?, proposed_name = ?, proposed_room_type = ? where id = ?",
+            jdbcTemplate.update("update cad_room_candidates set source_text = ?, proposed_name = ?, proposed_room_type = ?, proposed_classification = null where id = ?",
                 abbreviate(safe(proposed.get("text")), 255), abbreviate(safe(proposed.get("name")), 128), safe(proposed.get("roomType")), candidate);
             jdbcTemplate.update("""
                 insert into cad_room_geometries(room_candidate_id, space_type, source_geometry, geometry, coordinate_sheet_id)
@@ -1549,9 +1549,14 @@ public class CadImportService {
         for (Map<String, Object> row : rows) {
             String action = action(row.get("action"));
             String type = "WIRING".equals(safe(row.get("proposedRoomType"))) ? "WIRING" : "NORMAL";
+            String classification = safe(row.get("proposedClassification"));
+            if (!classification.isBlank()) {
+                type = jdbcTemplate.queryForList("select base_category from room_types where code = ?", String.class, classification)
+                    .stream().findFirst().orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "房间分类不存在"));
+            }
             jdbcTemplate.update(
                 """
-                    update cad_room_candidates c set proposed_code = v.code, proposed_name = v.name, proposed_room_type = v.type,
+                    update cad_room_candidates c set proposed_classification = v.classification, proposed_code = v.code, proposed_name = v.name, proposed_room_type = v.type,
                         action = v.action, target_room_id = v.target, selected = v.selected, confirmed = v.confirmed,
                         x_percent = v.x, y_percent = v.y, coordinate_sheet_id = v.sheet, updated_at = now(),
                         anchor_sheet_id = case when (c.coordinate_sheet_id,c.x_percent,c.y_percent) is distinct from (v.sheet,v.x,v.y) then v.sheet else c.anchor_sheet_id end,
@@ -1559,15 +1564,16 @@ public class CadImportService {
                         anchor_y_percent = case when (c.coordinate_sheet_id,c.x_percent,c.y_percent) is distinct from (v.sheet,v.x,v.y) then v.y else c.anchor_y_percent end,
                         review_protected = c.review_protected or
                             (c.proposed_code, c.proposed_name, c.proposed_room_type, c.action, c.target_room_id, c.selected,
-                             c.confirmed, c.x_percent, c.y_percent, c.coordinate_sheet_id) is distinct from
-                            (v.code, v.name, v.type, v.action, v.target, v.selected, v.confirmed, v.x, v.y, v.sheet)
+                             c.confirmed, c.x_percent, c.y_percent, c.coordinate_sheet_id, c.proposed_classification) is distinct from
+                            (v.code, v.name, v.type, v.action, v.target, v.selected, v.confirmed, v.x, v.y, v.sheet, v.classification)
                     from (select ?::text code, ?::text name, ?::text type, ?::text action, ?::bigint target,
-                        ?::boolean selected, ?::boolean confirmed, ?::numeric(8,4) x, ?::numeric(8,4) y, ?::bigint sheet) v
+                        ?::boolean selected, ?::boolean confirmed, ?::numeric(8,4) x, ?::numeric(8,4) y, ?::bigint sheet, ?::text classification) v
                     where c.id = ? and c.job_id = ?
                     """,
                 required(row.get("proposedCode"), "房间编号不能为空"), required(row.get("proposedName"), "房间名称不能为空"),
                 type, action, number(row.get("targetRoomId")), bool(row.get("selected")), bool(row.get("confirmed")),
-                coordinate(row.get("xPercent")), coordinate(row.get("yPercent")), number(row.get("coordinateSheetId")), number(row.get("id")), jobId
+                coordinate(row.get("xPercent")), coordinate(row.get("yPercent")), number(row.get("coordinateSheetId")),
+                classification.isBlank() ? null : classification, number(row.get("id")), jobId
             );
         }
     }
@@ -1580,7 +1586,8 @@ public class CadImportService {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "信息点ID仅支持 64 位以内英文字母、数字和短横线");
             }
             String type = safe(row.get("serviceType"));
-            if (!SERVICE_TYPES.contains(type)) {
+            if (!SERVICE_TYPES.contains(type) && !Boolean.TRUE.equals(jdbcTemplate.queryForObject(
+                "select exists(select 1 from info_point_types where code = ?)", Boolean.class, type))) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "信息点类型不合法");
             }
             String pointAction = action(row.get("action"));

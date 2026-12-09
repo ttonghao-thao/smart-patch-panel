@@ -114,7 +114,7 @@ public class BuildingController extends BaseCrudController<Building> {
                 select b.id as "buildingId", b.code as "buildingCode", b.name as "buildingName",
                        b.floor_count as "floorCount", b.address as "buildingAddress", b.remark as "buildingRemark",
                        f.id as "floorId", f.name as "floorName", f.floor_no as "floorNo", f.remark as "floorRemark",
-                       r.id as "roomId", r.code as "roomCode", r.name as "roomName", r.room_type as "roomType",
+                       r.id as "roomId", r.code as "roomCode", r.name as "roomName", r.room_type as "roomType", r.classification_code as "classificationCode",
                        r.normal_room as "normalRoom", r.wiring_room as "wiringRoom", r.remark as "roomRemark"
                 from buildings b
                 left join floors f on f.building_id = b.id
@@ -123,13 +123,15 @@ public class BuildingController extends BaseCrudController<Building> {
                   and (? = '' or lower(f.name) like lower(?))
                   and (? = ''
                        or (? = 'NORMAL' and r.normal_room = true)
-                       or (? = 'WIRING' and r.wiring_room = true))
+                       or (? = 'WIRING' and r.wiring_room = true)
+                       or r.classification_code = ?)
                 order by b.name, f.floor_no, r.code, r.id
                 """,
             buildingFilter,
             "%" + buildingFilter + "%",
             floorFilter,
             "%" + floorFilter + "%",
+            normalizedRoomType,
             normalizedRoomType,
             normalizedRoomType,
             normalizedRoomType
@@ -173,6 +175,7 @@ public class BuildingController extends BaseCrudController<Building> {
                 room.put("code", row.get("roomCode"));
                 room.put("name", row.get("roomName"));
                 room.put("roomType", row.get("roomType"));
+                room.put("classificationCode", row.get("classificationCode"));
                 room.put("normalRoom", row.get("normalRoom"));
                 room.put("wiringRoom", row.get("wiringRoom"));
                 room.put("remark", row.get("roomRemark"));
