@@ -1,531 +1,358 @@
 <script setup lang="ts">
-import { Cpu, Refresh, Search, Tools } from '@element-plus/icons-vue';
-import { ElMessage, ElMessageBox } from 'element-plus';
-import { computed, onMounted, reactive, ref } from 'vue';
+import { Cpu, Refresh } from '@element-plus/icons-vue';
+import { ElMessage } from 'element-plus';
+import { computed, reactive, ref, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import http from '../api/http';
-import { useAuthStore } from '../stores/auth';
+import RackDeviceItem from '../components/rack/RackDeviceItem.vue';
+import OpsWorkspace from '../components/operations/OpsWorkspace.vue';
+import OpsTable from '../components/operations/OpsTable.vue';
+import OpsPagination from '../components/operations/OpsPagination.vue';
+import OpsSwitchSelector from '../components/operations/OpsSwitchSelector.vue';
+import OpsStatus from '../components/operations/OpsStatus.vue';
+import OpsTime from '../components/operations/OpsTime.vue';
+import OpsError from '../components/operations/OpsError.vue';
+import OpsPortLinks from '../components/operations/OpsPortLinks.vue';
+import { displayValue, errorText, queryId, useOpsPermissions, useOpsRequest, type OpsColumn, type OpsRow } from '../utils/operations';
+import type { RackDevice } from '../types/rackWorkbench';
 
-type Row = Record<string, any>;
+const route = useRoute();
+const router = useRouter();
+const { canOperate } = useOpsPermissions();
+const selection = useOpsRequest<OpsRow>();
+const portRequest = useOpsRequest();
+const observed = useOpsRequest();
+const macRequest = useOpsRequest();
+const detailHistory = useOpsRequest();
+const assetId = ref<number>();
+const switchRow = computed(() => selection.data.value);
+const switchId = computed<number | undefined>(() => switchRow.value?.id || undefined);
+const ports = computed<OpsRow[]>(() => portRequest.data.value?.records || []);
+const tab = ref('ports');
+const portFilters = reactive({ keyword: '', type: '', oper: '', admin: '', binding: '' });
+const macFilters = reactive<{ mac: string; vlan?: number; devicePortId?: number; switchPortId?: number }>({ mac: '' });
+const portPage = reactive({ current: 1, size: 20 });
+const observedPage = reactive({ current: 1, size: 20 });
+const macPage = reactive({ current: 1, size: 20 });
+const polling = ref<number>();
+const panelOpen = ref(false);
+const imageFailed = ref(false);
+const detail = ref<OpsRow>();
+const detailVisible = ref(false);
+const linkError = ref('');
 
-const auth = useAuthStore();
-const canOperate = computed(() => ['SUPER_ADMIN', 'ADMIN', 'OPERATOR'].includes(String(auth.user?.role || '').toUpperCase()));
-const loading = ref(false);
-const detailLoading = ref(false);
-const switches = ref<Row[]>([]);
-const ports = ref<Row[]>([]);
-const macRows = ref<Row[]>([]);
-const portSummary = ref({ configured: 0, collected: 0, bound: 0, unmatched: 0 });
-const selectedSwitch = ref<Row>();
-const query = reactive({ keyword: '' });
+const statusOptions = [{ value:'UP', label:'UP' }, { value:'DOWN', label:'DOWN' }, { value:'UNKNOWN', label:'未知' }];
+const portTypes = computed(() => [...new Set(ports.value.map(row => row.asset_port_type).filter(Boolean))]);
+const filteredPorts = computed(() => ports.value.filter(row => {
+  const keyword = portFilters.keyword.trim().toLowerCase();
+  return (!keyword || [row.port_name, row.port_id, row.if_name, row.if_descr].some(value => String(value ?? '').toLowerCase().includes(keyword)))
+    && (!portFilters.type || row.asset_port_type === portFilters.type)
+    && (!portFilters.oper || (row.oper_status || 'UNKNOWN') === portFilters.oper)
+    && (!portFilters.admin || (row.admin_status || 'UNKNOWN') === portFilters.admin)
+    && (!portFilters.binding || row.collection_status === portFilters.binding);
+}));
+const slice = (rows: OpsRow[], page: { current: number; size: number }) => rows.slice((page.current - 1) * page.size, page.current * page.size);
+const metrics = computed(() => {
+  const facts = portRequest.data.value;
+  return [
+    ['配置端口', facts?.configuredPortCount],
+    ['UP', facts && ports.value.filter(port => port.collection_status === 'BOUND' && port.oper_status === 'UP').length],
+    ['DOWN', facts && ports.value.filter(port => port.collection_status === 'BOUND' && port.oper_status === 'DOWN').length],
+    ['状态未知', facts && ports.value.filter(port => port.collection_status !== 'BOUND' || !['UP', 'DOWN'].includes(port.oper_status)).length],
+    ['采集接口', facts?.collectedInterfaceCount], ['已绑定', facts?.boundPortCount],
+    ['未匹配接口', facts?.unmatchedInterfaceCount], ['MAC', macRequest.data.value?.summary?.mac_count]
+  ];
+});
+const visualDevice = computed<RackDevice | undefined>(() => {
+  const sw = switchRow.value;
+  if (!sw?.panel_image_url || imageFailed.value || !ports.value.length ||
+      ports.value.some(row => [row.x_percent, row.y_percent, row.width_percent, row.height_percent].some(value => value == null))) return;
+  return {
+    id: String(sw.device_id), deviceId: sw.switch_name, type: 'switch', frontImageUrl: sw.panel_image_url,
+    originalWidth: sw.panel_width || 1000, originalHeight: sw.panel_height || 120, uStart: 1, uHeight: 1,
+    ports: ports.value.map(row => ({
+      id: String(row.id), sourceId: row.id, portId: row.port_id, portName: row.port_name, type: row.asset_port_type || '',
+      status: row.oper_status === 'UP' ? 'normal' : row.oper_status === 'DOWN' ? 'error' : 'unknown',
+      x: 0, y: 0, width: 0, height: 0, xRatio: row.x_percent / 100, yRatio: row.y_percent / 100,
+      widthRatio: row.width_percent / 100, heightRatio: row.height_percent / 100
+    }))
+  };
+});
 
-const upPorts = computed(() => ports.value.filter((port) => String(port.oper_status || '').toUpperCase() === 'UP').length);
-const macPortCount = computed(() => new Set(macRows.value.map((row) => row.switch_port_id || row.if_name || row.port_no).filter(Boolean)).size);
+const portColumns: OpsColumn[] = [
+  { key:'port_name', label:'配置端口', width:132 }, { key:'asset_port_type', label:'物理类型', width:90, wide:true },
+  { key:'if_name', label:'SNMP 接口', width:128, wide:true }, { key:'collection_status', label:'采集 / 绑定', display:'status', width:106 },
+  { key:'admin_status', label:'管理状态', display:'status', width:88 }, { key:'oper_status', label:'运行状态', display:'status', width:88 },
+  { key:'speed_mbps', label:'速率', width:106 }, { key:'mac_count', label:'MAC 数', width:88 },
+  { key:'last_poll_time', label:'最近采集', display:'time', width:169, wide:true }, { key:'actions', label:'操作', width:130 }
+];
+const macColumns: OpsColumn[] = [
+  {key:'mac_address',label:'MAC 地址',width:160}, {key:'port_name',label:'配置端口',width:125},
+  {key:'if_name',label:'SNMP 接口',width:120}, {key:'vlan_id',label:'VLAN',width:80},
+  {key:'snapshot_time',label:'采集时间',display:'time',width:170}, {key:'source',label:'来源',width:85},
+  {key:'actions',label:'操作',width:115}
+];
+const observedColumns: OpsColumn[] = [
+  {key:'if_name',label:'SNMP 接口',width:144}, {key:'if_index',label:'ifIndex',width:90},
+  {key:'unmatched_reason',label:'未匹配原因',display:'status',width:125},
+  {key:'if_descr',label:'描述',width:150}, {key:'if_type',label:'ifType',width:80},
+  {key:'oper_status',label:'运行状态',display:'status',width:94}, {key:'last_poll_time',label:'最近采集',display:'time',width:170},
+  {key:'actions',label:'操作',width:100}
+];
 
-function statusTag(status: string) {
-  const value = String(status || '').toUpperCase();
-  if (['ONLINE', 'UP', 'ACTIVE', 'NORMAL'].includes(value)) {
-    return 'success';
-  }
-  if (['OFFLINE', 'DOWN', 'FAILED', 'ERROR'].includes(value)) {
-    return 'danger';
-  }
-  return 'warning';
+async function loadSwitch(clear = false) {
+  const routeSwitch = queryId(route.query.switchId);
+  const routeAsset = queryId(route.query.deviceId);
+  const row = await selection.run(async signal => {
+    if (route.query.switchId != null && !routeSwitch || route.query.deviceId != null && !routeAsset) throw new Error('交换机链接中的标识无效');
+    if (routeSwitch) return (await http.get('/switches/' + routeSwitch, { signal })).data;
+    if (routeAsset) return (await http.get('/switches/assets/' + routeAsset, { signal })).data;
+    return (await http.get('/switches/assets', { signal, params: { current: 1, size: 1 } })).data.records[0] || null;
+  }, clear);
+  if (!row) return;
+  assetId.value = row.device_id || undefined;
+  await Promise.all([loadPorts(clear), loadMac(clear), loadObserved(clear)]);
+  await locate();
 }
 
-function portLabel(row: Row) {
-  return row.port_name || row.if_name || row.port_no || `端口 ${row.port_id ?? '-'}`;
+function loadPorts(clear = false) {
+  const target = switchRow.value;
+  if (!target) return Promise.resolve();
+  const endpoint = target.id ? '/switches/' + target.id : '/switches/assets/' + target.device_id;
+  return portRequest.run(signal => http.get(endpoint + '/ports', { signal }).then(response => response.data), clear);
 }
 
-async function loadSwitches() {
-  loading.value = true;
-  try {
-    const { data } = await http.get('/switches', { params: { current: 1, size: 100, keyword: query.keyword || undefined } });
-    switches.value = data.records || [];
-    if (!switches.value.some((row: Row) => row.id === selectedSwitch.value?.id)) {
-      selectedSwitch.value = switches.value[0];
-    }
-    await loadSwitchDetail();
-  } finally {
-    loading.value = false;
-  }
+function loadObserved(clear = false) {
+  if (!switchId.value) return Promise.resolve();
+  return observed.run(signal => http.get('/switches/' + switchId.value + '/observed-ports', {
+    signal, params: { unmatchedOnly: true }
+  }).then(response => response.data), clear);
 }
 
-async function selectSwitch(row: Row) {
-  selectedSwitch.value = row;
-  await loadSwitchDetail();
+function loadMac(clear = false) {
+  if (!switchId.value) return Promise.resolve();
+  return macRequest.run(signal => http.get('/switches/' + switchId.value + '/mac-snapshot', {
+    signal, params: { ...macFilters, mac: macFilters.mac || undefined, ...macPage }
+  }).then(response => response.data), clear);
 }
 
-async function loadSwitchDetail() {
-  if (!selectedSwitch.value?.id) {
-    ports.value = [];
-    macRows.value = [];
-    portSummary.value = { configured: 0, collected: 0, bound: 0, unmatched: 0 };
+function choose(value: number | number[] | undefined) {
+  assetId.value = typeof value === 'number' ? value : undefined;
+  void router.replace({ query: { deviceId: assetId.value } });
+}
+
+async function locate() {
+  if (!switchRow.value) return;
+  const devicePortId = queryId(route.query.devicePortId);
+  const switchPortId = queryId(route.query.switchPortId);
+  if (!devicePortId && !switchPortId) return;
+  const row = devicePortId
+    ? ports.value.find(port => port.id === devicePortId)
+    : ports.value.find(port => port.nms_switch_port_id === switchPortId) ||
+      observed.data.value?.records?.find((port: OpsRow) => port.id === switchPortId);
+  if (!row) {
+    linkError.value = '链接中的端口已不存在，或不属于当前交换机';
     return;
   }
-  detailLoading.value = true;
+  showPort(row, !row.device_port_id);
+}
+
+function showPort(row: OpsRow, unmatched = false) {
+  detail.value = unmatched ? { ...row, device_port_id: undefined, nms_switch_port_id: row.id, collection_status: row.unmatched_reason } : row;
+  detailVisible.value = true;
+  detailHistory.cancel(true);
+  if (detail.value.device_port_id && switchId.value) {
+    void detailHistory.run(signal => http.get('/nms-vct/history', { signal, params: {
+      switchId: switchId.value, devicePortId: detail.value?.device_port_id, current: 1, size: 5
+    } }).then(response => response.data), true);
+  }
+}
+
+function resetPort() {
+  Object.assign(portFilters, { keyword: '', type: '', oper: '', admin: '', binding: '' });
+  portPage.current = 1;
+}
+function resetMac() {
+  Object.assign(macFilters, { mac: '', vlan: undefined, devicePortId: undefined, switchPortId: undefined });
+  macPage.current = 1;
+}
+function showMac(row: OpsRow) {
+  detailVisible.value = false;
+  tab.value = 'mac';
+  resetMac();
+  macFilters.switchPortId = row.nms_switch_port_id || undefined;
+  macFilters.devicePortId = macFilters.switchPortId ? undefined : row.device_port_id || undefined;
+}
+
+async function collect() {
+  const id = switchId.value;
+  if (!id || polling.value) return;
+  polling.value = id;
   try {
-    const [portResponse, macResponse] = await Promise.all([
-      http.get(`/switches/${selectedSwitch.value.id}/ports`),
-      http.get(`/switches/${selectedSwitch.value.id}/mac-table`, { params: { limit: 200 } })
-    ]);
-    ports.value = portResponse.data.records || [];
-    macRows.value = macResponse.data.records || [];
-    portSummary.value = {
-      configured: Number(portResponse.data.configuredPortCount || ports.value.length),
-      collected: Number(portResponse.data.collectedInterfaceCount || 0),
-      bound: Number(portResponse.data.boundPortCount || 0),
-      unmatched: Number(portResponse.data.unmatchedInterfaceCount || 0)
-    };
+    const { data } = await http.post('/switches/' + id + '/poll', null, { timeout: 120_000 });
+    ElMessage.success('采集完成 · 接口 ' + data.interfaces + ' · 已绑定 ' + data.boundPorts + ' · MAC 记录 ' + data.macs);
+  } catch (error) {
+    ElMessage.error(errorText(error));
   } finally {
-    detailLoading.value = false;
+    polling.value = undefined;
+    if (switchId.value === id) void loadSwitch();
   }
 }
 
-async function pollSwitch(row: Row) {
-  const { data } = await http.post(`/switches/${row.id}/poll`);
-  ElMessage.success(`SNMP 采集完成：接口 ${data.interfaces ?? data.ports}，已绑定 ${data.boundPorts ?? 0}，MAC ${data.macs}`);
-  selectedSwitch.value = row;
-  await loadSwitchDetail();
-}
-
-async function discoverSwitch(row: Row) {
-  const { data } = await http.post(`/switches/${row.id}/discover`);
-  ElMessage.success(`发现完成：${data.status}`);
-  selectedSwitch.value = row;
-  await loadSwitchDetail();
-}
-
-async function runVct(row: Row) {
-  if (!row.vct_ready || !row.nms_switch_port_id) {
-    ElMessage.warning('该端口尚未采集、未唯一绑定或未确认是电口');
-    return;
+async function copyMac(value: string) {
+  try {
+    await navigator.clipboard.writeText(value);
+    ElMessage.success('已复制 MAC 地址');
+  } catch {
+    ElMessage.error('无法访问剪贴板');
   }
-  await ElMessageBox.confirm(
-    `即将对 ${portLabel(row)} 执行真实 VCT，检测可能使该端口短暂掉线。是否继续？`,
-    '确认执行 VCT',
-    { type: 'warning', confirmButtonText: '创建检测任务', cancelButtonText: '取消' }
-  );
-  const { data } = await http.post(`/switch-ports/${row.nms_switch_port_id}/vct-test`, null, { params: { impactConfirmed: true } });
-  ElMessage.success(`VCT 任务已创建：${data.job_no || data.id}，请前往 VCT 检测页查看结果`);
 }
-
-onMounted(loadSwitches);
+watch(() => [route.query.switchId, route.query.deviceId], () => {
+  linkError.value = '';
+  imageFailed.value = false;
+  panelOpen.value = false;
+  detailVisible.value = false;
+  portRequest.cancel(true);
+  observed.cancel(true);
+  macRequest.cancel(true);
+  tab.value = 'ports';
+  resetPort();
+  resetMac();
+  observedPage.current = 1;
+  void loadSwitch(true);
+}, { immediate: true });
+watch(() => [route.query.devicePortId, route.query.switchPortId], () => { if (!selection.loading.value) void locate(); });
+watch(portFilters, () => { portPage.current = 1; });
+watch(macFilters, () => { macPage.current = 1; void loadMac(); });
+watch(macPage, () => void loadMac());
 </script>
 
 <template>
-  <section class="page-block switch-ops" v-loading="loading">
-    <div class="page-toolbar switch-ops-toolbar">
-      <div>
-        <p class="switch-ops-hint">选择交换机后，同时查看该设备的端口状态和 MAC 地址表。</p>
+  <OpsWorkspace title="交换机运维" description="查看配置端口、SNMP 观测和最近一次成功采集的 MAC 快照。">
+    <template #actions>
+      <OpsSwitchSelector asset :model-value="assetId" @update:model-value="choose" />
+      <el-button :icon="Refresh" :loading="selection.loading.value" @click="loadSwitch()">刷新视图</el-button>
+      <el-button v-if="canOperate" type="primary" :icon="Cpu" :disabled="!switchRow?.snmp_ready || !switchId"
+        :loading="polling === switchId && !!switchId" @click="collect">立即采集</el-button>
+    </template>
+    <OpsError :error="selection.error.value" @retry="loadSwitch()" />
+    <el-alert v-if="linkError" :title="linkError" type="warning" :closable="false" />
+    <section v-if="switchRow" class="ops-panel">
+      <div class="ops-actions">
+        <strong>{{ switchRow.switch_name }}</strong><OpsStatus :value="switchRow.online_status" />
+        <span>{{ switchRow.switch_code }} · {{ displayValue(switchRow.mgmt_ip) }} · {{ [switchRow.vendor, switchRow.model].filter(Boolean).join(' ') }}</span>
+        <span class="ops-muted">SNMP {{ switchRow.snmp_ready ? displayValue(switchRow.snmp_version) : '未配置' }}</span>
+        <router-link v-if="switchRow.rack_id" :to="{ path:'/racks', query:{ rackId:switchRow.rack_id, deviceId:switchRow.device_id } }">{{ switchRow.rack_name }}</router-link>
       </div>
-      <div class="toolbar-actions">
-        <el-input v-model="query.keyword" class="switch-search" placeholder="搜索编码 / 名称 / IP" clearable @keyup.enter="loadSwitches">
-          <template #prefix>
-            <el-icon><Search /></el-icon>
-          </template>
-        </el-input>
-        <el-button type="primary" :icon="Refresh" @click="loadSwitches">刷新</el-button>
-      </div>
-    </div>
-
-    <div class="switch-ops-layout">
-      <aside class="switch-list-panel">
-        <div class="panel-heading">
-          <div>
-            <span class="panel-eyebrow">设备清单</span>
-            <div class="switch-section-title">交换机</div>
-          </div>
-          <el-tag type="info" effect="plain">{{ switches.length }} 台</el-tag>
+      <dl class="ops-detail">
+        <div><dt>最近成功采集</dt><dd><OpsTime :value="switchRow.last_successful_poll_at" /></dd></div>
+        <div><dt>最近采集尝试</dt><dd><OpsTime :value="switchRow.last_poll_time" /></dd></div>
+        <div><dt>数据状态</dt><dd>{{ switchRow.online_status === 'OFFLINE' ? '最近采集失败，保留历史数据' : switchRow.last_successful_poll_at ? '已采集' : '未采集' }}</dd></div>
+      </dl>
+      <dl class="ops-metrics"><div v-for="[label,value] in metrics" :key="label"><dt>{{ label }}</dt><dd>{{ displayValue(value) }}</dd></div></dl>
+      <el-button link type="primary" class="ops-panel-toggle" @click="panelOpen = !panelOpen">{{ panelOpen ? '收起端口面板' : '展开端口面板' }}</el-button>
+      <div v-if="panelOpen">
+        <div v-if="visualDevice" class="switch-physical-panel" @error.capture="imageFailed = true">
+          <RackDeviceItem :device="visualDevice" :width="720" :height="125" :selected-port-id="String(detail?.id || '')"
+            @port-click="port => { const row = ports.find(item => item.id === port.sourceId); if (row) showPort(row); }" />
         </div>
-        <div class="switch-list" role="list" aria-label="交换机列表">
-          <div
-            v-for="row in switches"
-            :key="row.id"
-            class="switch-list__item"
-            :class="{ 'is-selected': selectedSwitch?.id === row.id }"
-            role="listitem"
-            tabindex="0"
-            @click="selectSwitch(row)"
-            @keydown.enter="selectSwitch(row)"
-          >
-            <div class="switch-list__topline">
-              <strong>{{ row.switch_name || row.switch_code }}</strong>
-              <el-tag size="small" :type="statusTag(row.online_status)">{{ row.online_status || 'UNKNOWN' }}</el-tag>
-            </div>
-            <div class="switch-list__meta">{{ row.switch_code }} · {{ row.mgmt_ip }}</div>
-            <div class="switch-list__footer">
-              <span>最后采集 {{ row.last_poll_time || '暂无' }}</span>
-              <div v-if="canOperate" class="switch-list__actions">
-                <el-button text size="small" :icon="Search" @click.stop="discoverSwitch(row)">发现</el-button>
-                <el-button text size="small" type="primary" :icon="Cpu" @click.stop="pollSwitch(row)">采集</el-button>
-              </div>
-            </div>
-          </div>
-          <el-empty v-if="!switches.length" description="暂无交换机" />
-        </div>
-      </aside>
-
-      <section class="switch-detail-panel" v-loading="detailLoading">
-        <template v-if="selectedSwitch">
-          <header class="switch-detail-header">
-            <div>
-              <span class="panel-eyebrow">当前交换机</span>
-              <div class="switch-detail-title">
-                <div class="switch-section-title switch-section-title--large">{{ selectedSwitch.switch_name || selectedSwitch.switch_code }}</div>
-                <el-tag :type="statusTag(selectedSwitch.online_status)">{{ selectedSwitch.online_status || 'UNKNOWN' }}</el-tag>
-              </div>
-              <p>{{ selectedSwitch.switch_code }} · {{ selectedSwitch.mgmt_ip }} · SNMP {{ selectedSwitch.snmp_version || '-' }}</p>
-            </div>
-            <div class="switch-detail-actions" v-if="canOperate">
-              <el-button :icon="Search" @click="discoverSwitch(selectedSwitch)">重新发现</el-button>
-              <el-button type="primary" :icon="Cpu" @click="pollSwitch(selectedSwitch)">立即采集</el-button>
-            </div>
-          </header>
-
-          <div class="switch-summary-grid">
-            <article class="switch-summary-card">
-              <span>配置端口</span>
-              <strong>{{ portSummary.configured }}</strong>
-            </article>
-            <article class="switch-summary-card is-success">
-              <span>运行中端口</span>
-              <strong>{{ upPorts }}</strong>
-            </article>
-            <article class="switch-summary-card">
-              <span>已采集 / 已绑定</span>
-              <strong>{{ portSummary.collected }} / {{ portSummary.bound }}</strong>
-            </article>
-            <article class="switch-summary-card">
-              <span>MAC 记录 / 活跃端口</span>
-              <strong>{{ macRows.length }} / {{ macPortCount }}</strong>
-            </article>
-          </div>
-
-          <div class="switch-data-grid">
-            <section class="switch-table-card">
-              <div class="table-card-heading">
-                <div>
-                  <span class="panel-eyebrow">实时采集</span>
-                  <div class="table-card-title">端口状态</div>
-                </div>
-                <span class="table-card-count">配置 {{ portSummary.configured }} · 未匹配接口 {{ portSummary.unmatched }}</span>
-              </div>
-              <el-table :data="ports" border stripe table-layout="fixed" max-height="560">
-                <el-table-column prop="if_index" label="ifIndex" width="82" />
-                <el-table-column label="端口" min-width="120">
-                  <template #default="{ row }">{{ portLabel(row) }}</template>
-                </el-table-column>
-                <el-table-column label="采集接口" min-width="130">
-                  <template #default="{ row }">{{ row.if_name || row.if_descr || '未采集' }}</template>
-                </el-table-column>
-                <el-table-column prop="if_descr" label="描述" min-width="150" show-overflow-tooltip />
-                <el-table-column prop="admin_status" label="管理" width="82">
-                  <template #default="{ row }">
-                    <el-tag size="small" :type="statusTag(row.admin_status)">{{ row.admin_status || 'UNKNOWN' }}</el-tag>
-                  </template>
-                </el-table-column>
-                <el-table-column prop="oper_status" label="运行" width="82">
-                  <template #default="{ row }">
-                    <el-tag size="small" :type="statusTag(row.oper_status)">{{ row.oper_status || 'UNKNOWN' }}</el-tag>
-                  </template>
-                </el-table-column>
-                <el-table-column prop="speed_mbps" label="速率" width="82">
-                  <template #default="{ row }">{{ row.speed_mbps ? `${row.speed_mbps}M` : '-' }}</template>
-                </el-table-column>
-                <el-table-column prop="mac_count" label="MAC" width="72" />
-                <el-table-column v-if="canOperate" label="检测" width="78" fixed="right">
-                  <template #default="{ row }">
-                    <el-tooltip :content="row.vct_ready ? '执行真实 VCT' : '未采集、未唯一绑定或不是已确认电口'">
-                      <span><el-button text size="small" :icon="Tools" :disabled="!row.vct_ready" @click="runVct(row)">VCT</el-button></span>
-                    </el-tooltip>
-                  </template>
-                </el-table-column>
-              </el-table>
-              <el-empty v-if="!ports.length" :image-size="64" description="暂无端口状态数据" />
-            </section>
-
-            <section class="switch-table-card">
-              <div class="table-card-heading">
-                <div>
-                  <span class="panel-eyebrow">SNMP 快照</span>
-                  <div class="table-card-title">MAC 地址表</div>
-                </div>
-                <span class="table-card-count">{{ macRows.length }} 条记录</span>
-              </div>
-              <el-table :data="macRows" border stripe table-layout="fixed" max-height="560">
-                <el-table-column prop="snapshot_time" label="采集时间" min-width="145" show-overflow-tooltip />
-                <el-table-column label="端口" min-width="110">
-                  <template #default="{ row }">{{ row.if_name || row.port_no || '-' }}</template>
-                </el-table-column>
-                <el-table-column prop="mac_address" label="MAC 地址" min-width="150" />
-                <el-table-column prop="vlan_id" label="VLAN" width="72" />
-                <el-table-column prop="source" label="来源" width="78" />
-              </el-table>
-              <el-empty v-if="!macRows.length" :image-size="64" description="暂无 MAC 地址记录" />
-            </section>
+        <template v-else>
+          <p class="ops-muted">逻辑端口 · 按配置顺序显示</p>
+          <div class="ops-actions">
+            <el-button v-for="port in ports" :key="port.id" size="small" :plain="detail?.id !== port.id"
+              :type="port.oper_status === 'UP' ? 'success' : port.oper_status === 'DOWN' ? 'danger' : 'info'"
+              @click="showPort(port)">{{ port.port_name }}</el-button>
           </div>
         </template>
-        <el-empty v-else description="请先选择交换机" />
-      </section>
-    </div>
-  </section>
+      </div>
+    </section>
+    <el-empty v-else-if="!selection.loading.value && !selection.error.value" description="暂无已登记交换机" />
+    <section v-if="switchRow" class="ops-panel">
+      <el-tabs v-model="tab">
+        <el-tab-pane label="端口状态" name="ports" />
+        <el-tab-pane label="MAC 地址表" name="mac" />
+        <el-tab-pane label="未匹配接口" name="unmatched" />
+      </el-tabs>
+      <template v-if="tab === 'ports'">
+        <div class="ops-filters">
+          <el-input v-model="portFilters.keyword" placeholder="端口名称 / 接口" clearable aria-label="端口关键词" />
+          <el-select v-model="portFilters.type" placeholder="物理类型" clearable><el-option v-for="type in portTypes" :key="type" :value="type" :label="type" /></el-select>
+          <el-select v-model="portFilters.oper" placeholder="运行状态" clearable><el-option v-for="option in statusOptions" :key="option.value" v-bind="option" /></el-select>
+          <el-select v-model="portFilters.admin" placeholder="管理状态" clearable><el-option v-for="option in statusOptions" :key="option.value" v-bind="option" /></el-select>
+          <el-select v-model="portFilters.binding" placeholder="采集 / 绑定" clearable><el-option label="已绑定" value="BOUND" /><el-option label="未采集" value="UNCOLLECTED" /><el-option label="历史" value="STALE" /></el-select>
+          <el-button @click="resetPort">清空筛选</el-button>
+        </div>
+        <OpsError :error="portRequest.error.value" @retry="loadPorts()" />
+        <OpsTable fit-viewport name="switch-ports" :rows="slice(filteredPorts, portPage)" :columns="portColumns" :loading="portRequest.loading.value">
+          <template #speed_mbps="{row}">{{ row.speed_mbps == null ? '—' : row.speed_mbps + ' Mbps' }}</template>
+          <template #mac_count="{row}"><el-button v-if="row.mac_count != null" link type="primary" @click="showMac(row)">{{ row.mac_count }}</el-button><span v-else>—</span></template>
+          <template #actions="{row}">
+            <el-button link type="primary" @click="showPort(row)">详情</el-button>
+            <router-link v-if="row.vct_ready && canOperate" class="ops-port-vct" :to="{ path:'/nms/vct', query:{ switchId, devicePortId:row.id } }">VCT</router-link>
+          </template>
+          <OpsPagination v-model:current="portPage.current" v-model:size="portPage.size" :total="filteredPorts.length" />
+        </OpsTable>
+      </template>
+      <template v-else-if="tab === 'mac'">
+        <div class="ops-filters">
+          <el-input v-model.lazy="macFilters.mac" placeholder="MAC 地址" clearable />
+          <el-input-number v-model="macFilters.vlan" placeholder="VLAN" :min="0" :max="4095" controls-position="right" aria-label="VLAN" />
+          <el-select v-model="macFilters.devicePortId" placeholder="配置端口" clearable filterable @change="macFilters.switchPortId = undefined">
+            <el-option v-for="port in ports" :key="port.id" :value="port.id" :label="port.port_name" />
+          </el-select>
+          <el-button @click="resetMac">清空筛选</el-button>
+          <span class="ops-muted">{{ switchRow.online_status === 'OFFLINE' ? '历史快照' : '最近成功快照' }} <OpsTime :value="macRequest.data.value?.snapshotAt" /></span>
+          <span v-if="macFilters.switchPortId" class="ops-muted">观测接口 #{{ macFilters.switchPortId }}</span>
+        </div>
+        <OpsError :error="macRequest.error.value" @retry="loadMac()" />
+        <OpsTable fit-viewport name="switch-mac" :rows="macRequest.data.value?.records || []" :columns="macColumns"
+          :loading="macRequest.loading.value" :empty="macRequest.error.value ? '查询失败' : macRequest.data.value?.collected ? '快照中没有符合条件的 MAC' : '未成功采集'">
+          <template #mac_address="{row}"><el-button link @click="copyMac(row.mac_address)" title="复制 MAC">{{ row.mac_address }}</el-button></template>
+          <template #actions="{row}"><router-link :to="{ path:'/nms/mac-monitor', query:{ mac:row.mac_address } }">终端轨迹</router-link></template>
+          <OpsPagination v-model:current="macPage.current" v-model:size="macPage.size" :total="macRequest.data.value?.total || 0" />
+        </OpsTable>
+      </template>
+      <template v-else>
+        <OpsError :error="observed.error.value" @retry="loadObserved()" />
+        <OpsTable fit-viewport name="switch-unmatched" :rows="slice(observed.data.value?.records || [], observedPage)"
+          :columns="observedColumns" :loading="observed.loading.value" empty="暂无未匹配的观测接口">
+          <template #actions="{row}"><el-button link type="primary" @click="showPort(row, true)">详情</el-button></template>
+          <OpsPagination v-model:current="observedPage.current" v-model:size="observedPage.size" :total="observed.data.value?.records?.length || 0" />
+        </OpsTable>
+      </template>
+    </section>
+    <el-drawer v-model="detailVisible" class="ops-drawer" size="min(620px, 100vw)" :title="detail?.port_name || detail?.if_name || '端口详情'">
+      <template v-if="detail">
+        <dl class="ops-detail">
+          <div><dt>配置端口</dt><dd>{{ displayValue(detail.port_name) }}</dd></div>
+          <div><dt>资产类型 / 状态</dt><dd>{{ displayValue(detail.asset_port_type) }} / {{ displayValue(detail.asset_port_status) }}</dd></div>
+          <div><dt>SNMP 接口</dt><dd>{{ displayValue(detail.if_name) }}</dd></div>
+          <div><dt>ifIndex / ifType</dt><dd>{{ displayValue(detail.if_index) }} / {{ displayValue(detail.if_type) }}</dd></div>
+          <div><dt>描述</dt><dd>{{ displayValue(detail.if_descr) }}</dd></div>
+          <div><dt>采集 / 绑定</dt><dd><OpsStatus :value="detail.collection_status" /> {{ displayValue(detail.binding_method) }}</dd></div>
+          <div><dt>管理 / 运行</dt><dd><OpsStatus :value="detail.admin_status" /> <OpsStatus :value="detail.oper_status" /></dd></div>
+          <div><dt>介质 / 速率</dt><dd>{{ displayValue(detail.medium_type) }} / {{ detail.speed_mbps == null ? '—' : detail.speed_mbps + ' Mbps' }}</dd></div>
+          <div><dt>最近采集</dt><dd><OpsTime :value="detail.last_poll_time" /></dd></div>
+          <div><dt>最近 MAC</dt><dd>{{ displayValue(detail.last_mac) }}</dd></div>
+        </dl>
+        <el-button v-if="detail.nms_switch_port_id" type="primary" plain @click="showMac(detail)">查看此端口的 MAC</el-button>
+        <router-link v-if="detail.vct_ready && canOperate" class="ops-port-vct" :to="{path:'/nms/vct',query:{switchId,devicePortId:detail.id}}">发起 VCT</router-link>
+        <h3>台账关联</h3><OpsPortLinks :switch-id="switchId" :device-port-id="detail.device_port_id" />
+        <h3>最近检测</h3>
+        <template v-if="detailHistory.data.value?.records?.length">
+          <div v-for="test in detailHistory.data.value.records" :key="test.job_id" class="ops-evidence">
+            <router-link :to="{ path:'/nms/vct', query:{ vctJobId:test.job_id } }">{{ test.job_no }}</router-link>
+            <OpsStatus :value="test.result_status || test.job_status" /><OpsTime :value="test.requested_at" />
+          </div>
+        </template>
+        <p v-else class="ops-muted">{{ detailHistory.error.value || '暂无可确认的检测记录' }}</p>
+      </template>
+    </el-drawer>
+  </OpsWorkspace>
 </template>
 
 <style scoped>
-.switch-ops {
-  display: grid;
-  gap: 18px;
-}
-
-.switch-ops-toolbar {
-  align-items: flex-end;
-  margin-bottom: 0;
-}
-
-.switch-ops-hint {
-  margin: 0;
-  color: var(--el-text-color-secondary);
-  font-size: 13px;
-}
-
-.switch-search {
-  width: min(300px, 42vw);
-}
-
-.switch-ops-layout {
-  display: grid;
-  grid-template-columns: minmax(235px, 280px) minmax(0, 1fr);
-  gap: 18px;
-  min-width: 0;
-}
-
-.switch-list-panel,
-.switch-detail-panel,
-.switch-table-card {
-  min-width: 0;
-  border: 1px solid #e3e8f0;
-  border-radius: 10px;
-  background: #fbfcfe;
-}
-
-.switch-list-panel {
-  align-self: start;
-  padding: 14px;
-}
-
-.panel-heading,
-.switch-detail-header,
-.table-card-heading,
-.switch-list__topline,
-.switch-list__footer,
-.switch-detail-title {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-}
-
-.switch-section-title,
-.table-card-title {
-  margin: 2px 0 0;
-  color: #172033;
-}
-
-.switch-section-title {
-  font-size: 17px;
-  font-weight: 700;
-}
-
-.panel-eyebrow {
-  color: #8a97aa;
-  font-size: 11px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-
-.switch-list {
-  display: grid;
-  gap: 8px;
-  max-height: 650px;
-  margin-top: 14px;
-  overflow-y: auto;
-}
-
-.switch-list__item {
-  padding: 12px;
-  border: 1px solid #e2e8f1;
-  border-radius: 8px;
-  background: #ffffff;
-  cursor: pointer;
-  transition: border-color 0.2s, box-shadow 0.2s, transform 0.2s;
-}
-
-.switch-list__item:hover,
-.switch-list__item:focus-visible,
-.switch-list__item.is-selected {
-  border-color: #79a6f8;
-  box-shadow: 0 5px 14px rgba(47, 111, 237, 0.12);
-  outline: none;
-  transform: translateY(-1px);
-}
-
-.switch-list__topline {
-  align-items: flex-start;
-}
-
-.switch-list__topline strong {
-  overflow: hidden;
-  color: #172033;
-  font-size: 14px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.switch-list__meta,
-.switch-list__footer {
-  color: var(--el-text-color-secondary);
-  font-size: 12px;
-}
-
-.switch-list__meta {
-  margin-top: 7px;
-}
-
-.switch-list__footer {
-  align-items: flex-end;
-  margin-top: 10px;
-}
-
-.switch-list__actions {
-  display: flex;
-  flex: 0 0 auto;
-  gap: 2px;
-}
-
-.switch-detail-panel {
-  padding: 18px;
-  background: #ffffff;
-}
-
-.switch-detail-header {
-  align-items: flex-start;
-  padding-bottom: 16px;
-  border-bottom: 1px solid #edf0f5;
-}
-
-.switch-detail-title {
-  justify-content: flex-start;
-  margin-top: 2px;
-}
-
-.switch-section-title--large {
-  font-size: 20px;
-}
-
-.switch-detail-header p {
-  margin: 6px 0 0;
-  color: var(--el-text-color-secondary);
-  font-size: 13px;
-}
-
-.switch-detail-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.switch-summary-grid {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 10px;
-  margin: 16px 0;
-}
-
-.switch-summary-card {
-  padding: 12px 14px;
-  border: 1px solid #e6ebf2;
-  border-radius: 8px;
-  background: #f8faff;
-}
-
-.switch-summary-card span,
-.switch-summary-card strong {
-  display: block;
-}
-
-.switch-summary-card span {
-  color: var(--el-text-color-secondary);
-  font-size: 12px;
-}
-
-.switch-summary-card strong {
-  margin-top: 5px;
-  color: #172033;
-  font-size: 22px;
-}
-
-.switch-summary-card.is-success strong {
-  color: var(--el-color-success);
-}
-
-.switch-data-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 14px;
-}
-
-.switch-table-card {
-  overflow: hidden;
-}
-
-.table-card-heading {
-  align-items: flex-end;
-  padding: 14px 14px 11px;
-}
-
-.table-card-title {
-  font-size: 16px;
-  font-weight: 700;
-}
-
-.table-card-count {
-  color: var(--el-text-color-secondary);
-  font-size: 12px;
-}
-
-.switch-table-card :deep(.el-table) {
-  border-left: 0;
-  border-right: 0;
-}
-
-@media (max-width: 1250px) {
-  .switch-ops-layout,
-  .switch-data-grid {
-    grid-template-columns: 1fr;
-  }
-
-  .switch-list {
-    max-height: 260px;
-  }
-}
-
-@media (max-width: 720px) {
-  .switch-ops-toolbar {
-    align-items: stretch;
-    flex-direction: column;
-  }
-
-  .toolbar-actions,
-  .switch-search {
-    width: 100%;
-  }
-
-  .switch-summary-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .switch-detail-header {
-    flex-direction: column;
-  }
-}
+.ops-panel-toggle { margin-top: 8px; }
+.switch-physical-panel { position: relative; width: min(720px, 100%); height: 125px; margin-top: 8px; overflow: hidden; }
+.ops-port-vct { margin-left: 8px; }
 </style>

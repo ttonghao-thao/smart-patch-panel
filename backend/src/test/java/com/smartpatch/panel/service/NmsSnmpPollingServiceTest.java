@@ -1,9 +1,12 @@
 package com.smartpatch.panel.service;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.startsWith;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.smartpatch.panel.nms.NmsOperationAuditService;
@@ -15,7 +18,9 @@ import com.smartpatch.panel.service.snmp.SnmpPortSnapshot;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.web.server.ResponseStatusException;
 
 class NmsSnmpPollingServiceTest {
 
@@ -28,16 +33,24 @@ class NmsSnmpPollingServiceTest {
         jdbcTemplate, collector, healthService, auditService, portBindingService, org.mockito.Mockito.mock(com.smartpatch.panel.rack.RackEventPublisher.class)
     );
 
+    @org.junit.jupiter.api.BeforeEach
+    void allowDeviceLock() {
+        when(jdbcTemplate.queryForObject(startsWith("select pg_try_advisory_xact_lock"), eq(Boolean.class), eq(3L)))
+            .thenReturn(true);
+    }
+
     @Test
     void pollsSwitchAndUpsertsPortsAndMacSnapshots() {
-        when(jdbcTemplate.queryForMap("select * from nms_switches where id = ?", 3L)).thenReturn(Map.of(
+        when(jdbcTemplate.update(startsWith("update nms_switches"), eq("core-sw"), eq("Ruijie switch"),
+            eq("1.3.6.1.4.1.demo"), eq("ONLINE"), eq(3L), eq("192.168.1.2"), eq("v2c"), eq("public"))).thenReturn(1);
+        when(jdbcTemplate.queryForList(startsWith("select sw.id"), eq(3L))).thenReturn(List.of(Map.of(
             "id", 3L,
             "switch_code", "SW-001",
             "mgmt_ip", "192.168.1.2",
             "snmp_version", "v2c",
             "snmp_community", "public",
             "customer_id", 1L
-        ));
+        )));
         when(collector.collect(any())).thenReturn(new NmsSnmpSnapshot(
             "core-sw",
             "Ruijie switch",
@@ -48,21 +61,22 @@ class NmsSnmpPollingServiceTest {
 
         service.pollSwitch(3L);
 
-        verify(jdbcTemplate).update(startsWith("update nms_switches"), eq("core-sw"), eq("Ruijie switch"), eq("1.3.6.1.4.1.demo"), eq("ONLINE"), eq(3L));
         verify(jdbcTemplate).update(startsWith("insert into nms_switch_ports"), eq(1L), eq(3L), eq(8), eq("GE0/0/8"), eq("GigabitEthernet0/0/8"), eq("UP"), eq("UP"), eq(1000L), eq("ACTIVE"), eq(6), eq(true));
         verify(portBindingService).rebuildBindings(3L);
-        verify(jdbcTemplate).update(startsWith("insert into nms_mac_snapshots"), eq(1L), eq(3L), eq(3L), eq(8), eq("AA:BB:CC:DD:EE:FF"), eq(10), eq(null));
+        verify(jdbcTemplate).update(startsWith("insert into nms_mac_snapshots"), eq(1L), eq(3L), eq("AA:BB:CC:DD:EE:FF"), eq(10), eq(null), eq(3L), eq(8));
     }
 
     @Test
     void macScanPersistsTraceableResultsWithoutTriggeringLinkVerdicts() {
-        when(jdbcTemplate.queryForMap("select * from nms_switches where id = ?", 3L)).thenReturn(Map.of(
+        when(jdbcTemplate.update(startsWith("update nms_switches"), eq("core-sw"), eq("switch"),
+            eq("1.3.6.1.4.1.demo"), eq("ONLINE"), eq(3L), eq("192.168.1.2"), eq("v2c"), eq("private"))).thenReturn(1);
+        when(jdbcTemplate.queryForList(startsWith("select sw.id"), eq(3L))).thenReturn(List.of(Map.of(
             "id", 3L,
             "switch_name", "core-sw",
             "mgmt_ip", "192.168.1.2",
             "snmp_version", "v2c",
             "snmp_community", "private"
-        ));
+        )));
         when(collector.collect(any())).thenReturn(new NmsSnmpSnapshot(
             "core-sw",
             "switch",
@@ -74,7 +88,19 @@ class NmsSnmpPollingServiceTest {
         service.pollSwitchForMacScan(3L, 99L);
 
         verify(jdbcTemplate).update(startsWith("insert into scan_results"),
-            eq(99L), eq(3L), eq(3L), eq(8), eq(8), eq("192.168.1.2"), eq("AA:BB:CC:DD:EE:FF"),
-            eq("core-sw"), eq(3L), eq(8), eq("10"), eq("v2c"));
+            eq(99L), eq(3L), eq(8), eq("192.168.1.2"), eq("AA:BB:CC:DD:EE:FF"),
+            eq("core-sw"), eq("10"), eq("v2c"), eq(3L), eq(8));
+    }
+
+    @Test
+    void refusesManualPollAfterCredentialsAreCleared() {
+        when(jdbcTemplate.queryForList(startsWith("select sw.id"), eq(3L))).thenReturn(List.of(Map.of(
+            "id", 3L, "mgmt_ip", "192.168.1.2", "snmp_version", "v2c"
+        )));
+
+        ResponseStatusException error = assertThrows(ResponseStatusException.class, () -> service.pollSwitch(3L));
+
+        assertEquals(HttpStatus.BAD_REQUEST, error.getStatusCode());
+        verifyNoInteractions(collector, portBindingService);
     }
 }

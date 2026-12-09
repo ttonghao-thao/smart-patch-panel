@@ -96,7 +96,8 @@ public class Snmp4jNmsSwitchCollector implements NmsSnmpSwitchCollector {
         pdu.setType(PDU.GET);
         pdu.add(new VariableBinding(new OID(oid)));
         ResponseEvent<UdpAddress> response = snmp.get(pdu, target);
-        if (response == null || response.getResponse() == null || response.getResponse().size() == 0) {
+        if (response == null || response.getResponse() == null || response.getResponse().size() == 0
+            || response.getResponse().getErrorStatus() != PDU.noError || response.getResponse().get(0).isException()) {
             return null;
         }
         return response.getResponse().get(0).getVariable().toString();
@@ -120,12 +121,22 @@ public class Snmp4jNmsSwitchCollector implements NmsSnmpSwitchCollector {
             pdu.setType(PDU.GETNEXT);
             pdu.add(new VariableBinding(current));
             ResponseEvent<UdpAddress> response = snmp.getNext(pdu, target);
-            if (response == null || response.getResponse() == null || response.getResponse().size() == 0) {
+            if (response == null || response.getResponse() == null) {
+                throw new IOException("SNMP table request timed out");
+            }
+            PDU reply = response.getResponse();
+            if (reply.getErrorStatus() == PDU.noSuchName && target.getVersion() == SnmpConstants.version1) {
                 break;
             }
-            VariableBinding binding = response.getResponse().get(0);
-            if (binding == null || binding.getOid() == null || !binding.getOid().startsWith(base)) {
+            if (reply.getErrorStatus() != PDU.noError || reply.size() == 0) {
+                throw new IOException("SNMP returned an invalid table response");
+            }
+            VariableBinding binding = reply.get(0);
+            if (binding.isException() || !binding.getOid().startsWith(base)) {
                 break;
+            }
+            if (binding.getOid().compareTo(current) <= 0) {
+                throw new IOException("SNMP table cursor did not advance");
             }
             rows.add(binding);
             current = binding.getOid();

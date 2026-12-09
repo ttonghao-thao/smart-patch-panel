@@ -1,6 +1,7 @@
 package com.smartpatch.panel.service;
 
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -22,17 +23,23 @@ public class SwitchSnmpBindingService {
                        rack_id, start_u
                 from devices
                 where id = ? and status = 'ACTIVE' and upper(device_type) = 'SWITCH'
+                for update
                 """,
             deviceId
         );
-        if (rows.size() != 1) {
-            return null;
-        }
-        Map<String, Object> device = rows.get(0);
+        Map<String, Object> device = rows.isEmpty() ? Map.of() : rows.get(0);
         String ipAddress = text(device.get("ip_address"));
         String snmpVersion = text(device.get("snmp_version"));
         String snmpCommunity = text(device.get("snmp_community"));
         if (ipAddress == null || snmpCommunity == null || !isSupportedVersion(snmpVersion)) {
+            jdbcTemplate.update(
+                """
+                    update nms_switches
+                    set snmp_community = null, online_status = 'UNKNOWN', last_successful_poll_at = null, updated_at = now()
+                    where device_id = ? and snmp_community is not null
+                    """,
+                deviceId
+            );
             return null;
         }
         String deviceCode = String.valueOf(device.get("device_id"));
@@ -45,6 +52,12 @@ public class SwitchSnmpBindingService {
                 on conflict (switch_code) do update set
                     device_id = excluded.device_id,
                     switch_name = excluded.switch_name,
+                    online_status = case when (nms_switches.mgmt_ip, nms_switches.snmp_version, nms_switches.snmp_community)
+                        is distinct from (excluded.mgmt_ip, excluded.snmp_version, excluded.snmp_community)
+                        then 'UNKNOWN' else nms_switches.online_status end,
+                    last_successful_poll_at = case when (nms_switches.mgmt_ip, nms_switches.snmp_version, nms_switches.snmp_community)
+                        is distinct from (excluded.mgmt_ip, excluded.snmp_version, excluded.snmp_community)
+                        then null else nms_switches.last_successful_poll_at end,
                     mgmt_ip = excluded.mgmt_ip,
                     vendor = excluded.vendor,
                     model = excluded.model,
@@ -62,7 +75,7 @@ public class SwitchSnmpBindingService {
             ipAddress,
             device.get("vendor"),
             device.get("model"),
-            snmpVersion.toLowerCase(),
+            snmpVersion.toLowerCase(Locale.ROOT),
             snmpCommunity,
             device.get("rack_id"),
             device.get("start_u")
