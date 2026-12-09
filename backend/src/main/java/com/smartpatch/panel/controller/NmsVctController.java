@@ -2,6 +2,7 @@ package com.smartpatch.panel.controller;
 
 import com.smartpatch.panel.service.NmsVctService;
 import java.security.Principal;
+import java.time.LocalDate;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -27,6 +28,11 @@ public class NmsVctController {
     @GetMapping("/options")
     public Map<String, Object> options() {
         return vctService.options();
+    }
+
+    @GetMapping("/capabilities")
+    public Map<String, Object> capabilities() {
+        return vctService.capabilities();
     }
 
     @PostMapping("/manual")
@@ -65,7 +71,13 @@ public class NmsVctController {
         );
     }
 
+    @GetMapping("/switches/{switchId}/readiness")
+    public Map<String, Object> readiness(@PathVariable Long switchId) {
+        return vctService.readiness(switchId);
+    }
+
     @GetMapping("/switches/{switchId}/cli-config")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     public Map<String, Object> cliConfig(@PathVariable Long switchId) {
         return vctService.cliConfig(switchId);
     }
@@ -100,14 +112,24 @@ public class NmsVctController {
         @RequestParam(required = false) Long switchId,
         @RequestParam(required = false) Long switchPortId,
         @RequestParam(required = false) String resultStatus,
+        @RequestParam(required = false) Long devicePortId,
+        @RequestParam(required = false) String jobStatus,
+        @RequestParam(required = false) String triggerType,
+        @RequestParam(required = false) LocalDate from,
+        @RequestParam(required = false) LocalDate to,
         @RequestParam(defaultValue = "1") int current,
         @RequestParam(defaultValue = "20") int size
     ) {
-        return vctService.history(switchId, switchPortId, resultStatus, current, size);
+        return vctService.history(switchId, switchPortId, devicePortId, resultStatus, jobStatus, triggerType, from, to, current, size);
     }
 
     @GetMapping("/jobs/{jobId}")
     public Map<String, Object> job(@PathVariable Long jobId) {
         return vctService.job(jobId);
+    }
+    @GetMapping("/jobs/{jobId}/output")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')")
+    public Map<String, Object> output(@PathVariable Long jobId) {
+        return vctService.output(jobId);
     }
 }

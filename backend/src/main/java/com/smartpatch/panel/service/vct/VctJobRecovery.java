@@ -18,7 +18,12 @@ public class VctJobRecovery {
 
     @EventListener(ApplicationReadyEvent.class)
     public void onApplicationReady() {
-        recoverAndDispatch();
+        jdbcTemplate.update("""
+            update nms_vct_jobs
+            set status = 'UNKNOWN', message = '服务重启，任务结果未确认，请核对后人工重测',
+                finished_at = now(), updated_at = now()
+            where status in ('PENDING', 'RUNNING')
+            """);
     }
 
     @Scheduled(
@@ -26,15 +31,6 @@ public class VctJobRecovery {
         fixedDelayString = "${app.nms.vct.recovery-fixed-delay-ms:60000}"
     )
     public void recoverAndDispatch() {
-        jdbcTemplate.update(
-            """
-            update nms_vct_jobs
-            set status = 'PENDING', started_at = null,
-                message = '检测到超时中断任务，等待重新执行', updated_at = now()
-            where status = 'RUNNING'
-              and started_at < now() - interval '5 minutes'
-            """
-        );
         List<Long> pendingJobs = jdbcTemplate.queryForList(
             "select id from nms_vct_jobs where status = 'PENDING' order by requested_at, id limit 100",
             Long.class

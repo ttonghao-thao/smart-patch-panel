@@ -1,532 +1,400 @@
 <script setup lang="ts">
-import { Connection, Refresh, Search, Setting, Tools, View } from '@element-plus/icons-vue';
+import { Plus, Refresh, Setting } from '@element-plus/icons-vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
+import { computed, reactive, ref, shallowRef, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import http from '../api/http';
-import { useAuthStore } from '../stores/auth';
+import OpsWorkspace from '../components/operations/OpsWorkspace.vue';
+import OpsTable from '../components/operations/OpsTable.vue';
+import OpsPagination from '../components/operations/OpsPagination.vue';
+import OpsSwitchSelector from '../components/operations/OpsSwitchSelector.vue';
+import OpsStatus from '../components/operations/OpsStatus.vue';
+import OpsTime from '../components/operations/OpsTime.vue';
+import OpsError from '../components/operations/OpsError.vue';
+import OpsPortLinks from '../components/operations/OpsPortLinks.vue';
+import { activeTask, displayValue, errorText, queryId, readJson, useOpsPermissions, useOpsPolling, useOpsRequest, type OpsColumn, type OpsRow } from '../utils/operations';
 
-type Row = Record<string, any>;
-
-const auth = useAuthStore();
-const canOperate = computed(() => ['SUPER_ADMIN', 'ADMIN', 'OPERATOR'].includes(String(auth.user?.role || '').toUpperCase()));
-const canConfigure = computed(() => ['SUPER_ADMIN', 'ADMIN'].includes(String(auth.user?.role || '').toUpperCase()));
-const loading = ref(false);
-const operating = ref(false);
-const configSaving = ref(false);
-const configTesting = ref(false);
-const switches = ref<Row[]>([]);
-const ports = ref<Row[]>([]);
-const profiles = ref<Row[]>([]);
-const records = ref<Row[]>([]);
-const total = ref(0);
-const credentialEncryptionConfigured = ref(false);
-const selectedSwitchId = ref<number>();
-const selectedPortId = ref<number>();
+const route = useRoute();
+const router = useRouter();
+const { canConfigure, canOperate } = useOpsPermissions();
+const history = useOpsRequest();
+const job = useOpsRequest();
+const output = useOpsRequest();
+const ports = useOpsRequest();
+const filterPorts = useOpsRequest();
+const readiness = useOpsRequest();
+const capabilities = useOpsRequest();
+const configuration = useOpsRequest();
+const polling = useOpsPolling();
+const page = reactive({ current:1,size:20 });
+const filter = reactive<{ switchId?:number; devicePortId?:number; jobStatus:string; resultStatus:string; triggerType:string; range?:[string,string] }>({
+  jobStatus:'',resultStatus:'',triggerType:''
+});
+const appliedFilter = shallowRef({ ...filter });
+const target = reactive<{ switchId?:number; devicePortId?:number; alertId?:number }>({});
+const creating = ref(false);
+const configuring = ref(false);
+const busy = ref(false);
+const formError = ref('');
+const configError = ref('');
+const linkError = ref('');
 const riskConfirmed = ref(false);
-const activeJob = ref<Row>();
-const detail = ref<Row>();
-const detailVisible = ref(false);
-const configVisible = ref(false);
-let jobTimer: number | undefined;
-
-const query = reactive({
-  resultStatus: '',
-  current: 1,
-  size: 20
-});
-
+const rawVisible = ref(false);
+const configSwitchId = ref<number>();
 const config = reactive({
-  vendorProfile: '',
-  sshPort: 22,
-  username: '',
-  password: '',
-  hostKeyFingerprint: '',
-  connectTimeoutSeconds: 10,
-  commandTimeoutSeconds: 45,
-  enabled: true,
-  passwordConfigured: false
+  vendorProfile:'', sshPort:22, username:'', password:'', hostKeyFingerprint:'',
+  connectTimeoutSeconds:10, commandTimeoutSeconds:45, enabled:true, passwordConfigured:false
+});
+const detailId = computed(() => queryId(route.query.vctJobId));
+const showDetail = computed({
+  get:() => route.query.vctJobId != null,
+  set:value => { if (!value) openJob(undefined); }
+});
+const summary = computed(() => history.data.value?.summary);
+const detail = computed(() => job.data.value);
+const selectedPort = computed<OpsRow | undefined>(() => ports.data.value?.records?.find((row:OpsRow) => row.id === target.devicePortId));
+const unavailable = computed(() => {
+  if (!target.switchId || !target.devicePortId) return '请选择目标交换机及配置端口';
+  if (ports.loading.value || readiness.loading.value) return '正在核对执行条件';
+  if (ports.error.value || readiness.error.value) return ports.error.value || readiness.error.value;
+  if (!selectedPort.value) return '目标端口不存在或不属于该交换机';
+  if (!selectedPort.value.nms_switch_port_id) return '端口未采集或未建立唯一 SNMP 绑定';
+  if (selectedPort.value.physical_interface !== true || selectedPort.value.medium_type !== 'COPPER') return '端口尚未确认为物理电口';
+  if (!(selectedPort.value.if_name || selectedPort.value.port_no)) return '缺少 CLI 接口名称';
+  if (!selectedPort.value.vct_ready) return '端口没有近期有效的 SNMP 观测，请先重新采集';
+  if (readiness.data.value?.online_status !== 'ONLINE') return '交换机当前没有在线采集状态';
+  if (!readiness.data.value?.credentialEncryptionConfigured) return '服务端未配置 VCT 凭据加密';
+  if (!readiness.data.value?.configured || !readiness.data.value?.enabled) return '交换机未启用 CLI / SSH 配置';
+  if (readiness.data.value?.last_test_status === 'FAILED') return 'SSH 连接验证失败，请复核配置和主机指纹';
+  return '';
+});
+const jobStates = [
+  {value:'PENDING',label:'等待中'},{value:'RUNNING',label:'执行中'},{value:'COMPLETED',label:'已完成'},
+  {value:'FAILED',label:'执行失败'},{value:'UNKNOWN',label:'结果未确认'},{value:'UNSUPPORTED',label:'旧任务 · 不支持'}
+];
+const outcomes = [
+  {value:'NORMAL',label:'正常'},{value:'FAULT',label:'故障'},{value:'UNKNOWN',label:'未知'},
+  {value:'UNSUPPORTED',label:'不支持'},{value:'FAILED',label:'执行失败'},{value:'IN_PROGRESS',label:'设备仍在检测'}
+];
+const triggers = [{value:'MANUAL',label:'手动'},{value:'ALARM_TRIGGERED',label:'告警关联'}];
+const columns: OpsColumn[] = [
+  {key:'requested_at',label:'提交时间',display:'time',width:167},{key:'switch_name',label:'交换机',width:130},
+  {key:'port_name',label:'端口',width:110},{key:'job_status',label:'任务状态',display:'status',width:93},
+  {key:'result_status',label:'检测结果',width:94},{key:'cable_length_m',label:'长度',width:80},
+  {key:'fault_distance_m',label:'故障距离',width:85},{key:'trigger_type',label:'触发来源',width:91,wide:true},
+  {key:'actions',label:'操作',width:90}
+];
+const pairRows = computed(() => {
+  const pairs = readJson(detail.value?.pair_status_json);
+  if (!Object.keys(pairs).length) return [];
+  const keys = ['A','B','C','D', ...(pairs.overall ? ['overall'] : [])];
+  return keys.map(key => {
+    const pair = readJson(pairs[key]);
+    const state = pair.state || pair.status;
+    return {
+      name: key === 'overall' ? '整体' : key, state: state === 'OPEN' ? 'OPEN_CIRCUIT' : state,
+      length: state === 'NORMAL' ? pair.lengthMeters ?? pair.length_m : null,
+      distance: ['OPEN','SHORT','CROSSTALK','BROKEN'].includes(state) ? pair.distance_m ?? pair.lengthMeters : null,
+      error:pair.error || pair.message
+    };
+  });
 });
 
-const selectedSwitch = computed(() => switches.value.find((row) => Number(row.id) === Number(selectedSwitchId.value)));
-const selectedPort = computed(() => ports.value.find((row) => Number(row.id) === Number(selectedPortId.value)));
-const currentPorts = computed(() => ports.value.filter((row) => Number(row.switch_id) === Number(selectedSwitchId.value)));
-const completedCount = computed(() => records.value.filter((row) => row.job_status === 'COMPLETED').length);
-const faultCount = computed(() => records.value.filter((row) => row.result_status === 'FAULT').length);
-const runningCount = computed(() => records.value.filter((row) => ['PENDING', 'RUNNING'].includes(row.job_status)).length);
-
-watch(selectedSwitchId, async () => {
-  if (!currentPorts.value.some((row) => Number(row.id) === Number(selectedPortId.value))) {
-    selectedPortId.value = currentPorts.value[0]?.id;
+function meters(value:unknown) {
+  return value == null || value === '' || !Number.isFinite(Number(value)) ? '—' : value + ' m';
+}
+function loadHistory(quiet = false) {
+  const {range,...filters} = appliedFilter.value;
+  return history.run(signal => http.get('/nms-vct/history', {signal,params:{
+    ...filters, from:range?.[0],to:range?.[1],...page
+  }}).then(response => response.data), false, quiet);
+}
+function loadJob(quiet = false) {
+  return job.run(signal => {
+    if (!detailId.value) throw new Error('VCT 任务链接无效');
+    return http.get('/nms-vct/jobs/' + detailId.value,{signal}).then(response => response.data);
+  }, false, quiet);
+}
+function loadOutput() {
+  if (!detailId.value || !canOperate.value) return;
+  rawVisible.value = true;
+  void output.run(signal => http.get('/nms-vct/jobs/' + detailId.value + '/output',{signal}).then(response => response.data));
+}
+async function copyOutput() {
+  try {
+    await navigator.clipboard.writeText(output.data.value?.output || '');
+    ElMessage.success('已复制脱敏输出');
+  } catch {
+    ElMessage.error('无法访问剪贴板');
   }
+}
+function loadPorts(id:number | undefined, request:ReturnType<typeof useOpsRequest<OpsRow>>) {
+  if (!id) return request.cancel(true);
+  return request.run(signal => http.get('/switches/' + id + '/ports',{signal}).then(response => response.data),true);
+}
+function loadReadiness() {
+  if (!target.switchId) return readiness.cancel(true);
+  return readiness.run(signal => http.get('/nms-vct/switches/' + target.switchId + '/readiness',{signal}).then(response => response.data), true);
+}
+function schedule() {
+  polling.stop();
+  if (!activeTask(detail.value?.status) && !summary.value?.active) return;
+  polling.start(async () => {
+    if (detailId.value && activeTask(detail.value?.status) && !await loadJob(true)) return 'failed';
+    if (!await loadHistory(true)) return 'failed';
+    return activeTask(detail.value?.status) || summary.value?.active ? 'continue' : 'stop';
+  });
+}
+async function refresh() {
+  polling.stop();
+  await Promise.all([loadHistory(), detailId.value ? loadJob() : Promise.resolve()]);
+  schedule();
+}
+function applyFilters() { appliedFilter.value = { ...filter }; page.current = 1; void refresh(); }
+function clearFilters() {
+  Object.assign(filter,{switchId:undefined,devicePortId:undefined,jobStatus:'',resultStatus:'',triggerType:'',range:undefined});
+  if (route.query.switchId || route.query.devicePortId || route.query.alertId) void router.replace({query:{vctJobId:detailId.value}});
+  applyFilters();
+}
+function openJob(id?:number) {
+  void router.replace({query:{...route.query,vctJobId:id}});
+}
+function startCreate(switchId?:number, devicePortId?:number, alertId?:number) {
+  if (!canOperate.value) return;
+  Object.assign(target,{switchId,devicePortId,alertId});
   riskConfirmed.value = false;
-  query.current = 1;
-  await loadHistory();
-});
-
-function clearJobTimer() {
-  if (jobTimer !== undefined) {
-    window.clearTimeout(jobTimer);
-    jobTimer = undefined;
-  }
+  formError.value = '';
+  creating.value = true;
 }
-
-async function loadOptions() {
-  const { data } = await http.get('/nms-vct/options');
-  switches.value = data.switches || [];
-  ports.value = data.ports || [];
-  profiles.value = data.profiles || [];
-  credentialEncryptionConfigured.value = Boolean(data.credentialEncryptionConfigured);
-  if (!switches.value.some((row) => Number(row.id) === Number(selectedSwitchId.value))) {
-    selectedSwitchId.value = switches.value[0]?.id;
-  }
-  await nextTick();
-  if (!currentPorts.value.some((row) => Number(row.id) === Number(selectedPortId.value))) {
-    selectedPortId.value = currentPorts.value[0]?.id;
-  }
+function selectTarget(value:number | number[] | undefined) {
+  target.switchId = typeof value === 'number' ? value : undefined;
+  target.devicePortId = undefined;
+  target.alertId = undefined;
 }
-
-async function loadHistory() {
-  loading.value = true;
+async function submit() {
+  if (!riskConfirmed.value || unavailable.value || !selectedPort.value || busy.value) return;
+  const { devicePortId, alertId } = target;
+  const switchPortId = selectedPort.value.nms_switch_port_id;
+  busy.value = true;
+  formError.value = '';
   try {
-    const { data } = await http.get('/nms-vct/history', {
-      params: {
-        switchId: selectedSwitchId.value || undefined,
-        switchPortId: selectedPort.value?.switch_port_id || undefined,
-        resultStatus: query.resultStatus || undefined,
-        current: query.current,
-        size: query.size
-      }
-    });
-    records.value = data.records || [];
-    total.value = data.total || 0;
-    const unfinished = records.value.find((row) => ['PENDING', 'RUNNING'].includes(String(row.job_status)));
-    if (unfinished && jobTimer === undefined && Number(unfinished.job_id) !== Number(activeJob.value?.id)) {
-      activeJob.value = { id: unfinished.job_id, status: unfinished.job_status, job_no: unfinished.job_no };
-      jobTimer = window.setTimeout(() => pollJob(Number(unfinished.job_id)), 1500);
-    }
-  } finally {
-    loading.value = false;
-  }
-}
-
-async function reload() {
-  loading.value = true;
-  try {
-    await loadOptions();
-    await loadHistory();
-  } finally {
-    loading.value = false;
-  }
-}
-
-async function runManualTest() {
-  if (!selectedSwitchId.value || !selectedPortId.value) {
-    ElMessage.warning('请先选择交换机和电口');
-    return;
-  }
-  if (!selectedPort.value?.vct_ready) {
-    ElMessage.warning(selectedPort.value?.unavailable_reason || '该端口尚未满足 VCT 执行条件');
-    return;
-  }
-  if (!selectedSwitch.value?.cli_configured || !selectedSwitch.value?.cli_enabled) {
-    ElMessage.warning('请先由管理员完成并启用 CLI/SSH 配置');
-    return;
-  }
-  if (!riskConfirmed.value) {
-    ElMessage.warning('请先确认 VCT 可能造成端口短暂中断');
-    return;
-  }
-  await ElMessageBox.confirm(
-    `即将通过 SSH 在 ${selectedSwitch.value.switch_name || selectedSwitch.value.switch_code} 的 ${portLabel(selectedPort.value || {})} 执行真实 VCT。检测可能使端口短暂掉线，是否继续？`,
-    '确认执行 VCT',
-    { type: 'warning', confirmButtonText: '执行检测', cancelButtonText: '取消' }
-  );
-  operating.value = true;
-  try {
-    const { data } = await http.post('/nms-vct/manual', null, {
-      params: { devicePortId: selectedPortId.value, impactConfirmed: true }
-    });
-    activeJob.value = data;
-    ElMessage.success(`任务 ${data.job_no} 已创建，正在等待 SSH 执行`);
-    await pollJob(Number(data.id));
-  } finally {
-    operating.value = false;
-  }
-}
-
-async function pollJob(jobId: number) {
-  clearJobTimer();
-  const { data } = await http.get(`/nms-vct/jobs/${jobId}`);
-  activeJob.value = data;
-  if (['PENDING', 'RUNNING'].includes(String(data.status))) {
-    jobTimer = window.setTimeout(() => pollJob(jobId), 1500);
-    return;
-  }
-  await loadHistory();
-  await showDetail(jobId);
-  if (data.status === 'COMPLETED') {
-    ElMessage.success(`VCT 执行完成：${resultLabel(data.result_status)}`);
-  } else {
-    ElMessage.error(data.error_message || data.message || 'VCT 执行失败');
-  }
-}
-
-async function showDetail(jobId: number) {
-  const { data } = await http.get(`/nms-vct/jobs/${jobId}`);
-  detail.value = data;
-  detailVisible.value = true;
+    const {data} = await http.post(alertId ? '/nms-vct/from-alert/' + alertId : '/nms-vct/manual', null, {params:{
+      ...(alertId ? {switchPortId} : {devicePortId}), impactConfirmed:true
+    }});
+    creating.value = false;
+    riskConfirmed.value = false;
+    ElMessage.success('检测任务已创建');
+    openJob(data.id || data.job_id);
+    void refresh();
+  } catch (error) { formError.value = errorText(error); }
+  finally { busy.value = false; }
 }
 
 async function openConfig() {
-  if (!selectedSwitchId.value) return;
-  const { data } = await http.get(`/nms-vct/switches/${selectedSwitchId.value}/cli-config`);
-  Object.assign(config, {
-    vendorProfile: data.vendor_profile || '',
-    sshPort: Number(data.ssh_port || 22),
-    username: data.username || '',
-    password: '',
-    hostKeyFingerprint: data.host_key_fingerprint || '',
-    connectTimeoutSeconds: Number(data.connect_timeout_seconds || 10),
-    commandTimeoutSeconds: Number(data.command_timeout_seconds || 45),
-    enabled: data.enabled !== false,
-    passwordConfigured: Boolean(data.password_configured)
+  if (!target.switchId || !canConfigure.value) return;
+  const id = target.switchId;
+  configSwitchId.value = id;
+  configError.value = '';
+  const data = await configuration.run(signal => http.get('/nms-vct/switches/' + id + '/cli-config',{signal}).then(response => response.data),true);
+  if (!data || id !== target.switchId) { configError.value = configuration.error.value; return; }
+  Object.assign(config,{
+    vendorProfile:data.vendor_profile || '',sshPort:data.ssh_port ?? 22,username:data.username || '',password:'',
+    hostKeyFingerprint:data.host_key_fingerprint || '',connectTimeoutSeconds:data.connect_timeout_seconds ?? 10,
+    commandTimeoutSeconds:data.command_timeout_seconds ?? 45,enabled:data.enabled !== false,passwordConfigured:!!data.password_configured
   });
-  configVisible.value = true;
+  configuring.value = true;
 }
-
 async function probeFingerprint() {
-  if (!selectedSwitchId.value) return;
-  const { data } = await http.post(`/nms-vct/switches/${selectedSwitchId.value}/probe-host-key`, {
-    sshPort: config.sshPort,
-    connectTimeoutSeconds: config.connectTimeoutSeconds
-  });
-  await ElMessageBox.confirm(
-    `服务端探测到主机指纹：${data.hostKeyFingerprint}。请通过交换机控制台或现场资料独立核对；确认无误后才写入配置。`,
-    '核对 SSH 主机指纹',
-    { type: 'warning', confirmButtonText: '已核对，使用此指纹', cancelButtonText: '暂不使用' }
-  );
-  config.hostKeyFingerprint = data.hostKeyFingerprint;
+  const id = configSwitchId.value;
+  if (!id) return;
+  busy.value = true;
+  configError.value = '';
+  try {
+    const {data} = await http.post('/nms-vct/switches/' + id + '/probe-host-key',
+      {sshPort:config.sshPort,connectTimeoutSeconds:config.connectTimeoutSeconds}, {timeout:65000});
+    try {
+      await ElMessageBox.confirm('从现场资料或交换机控制台独立核对以下指纹：' + data.hostKeyFingerprint,
+        '核对 SSH 主机指纹',{type:'warning',confirmButtonText:'已独立核对',cancelButtonText:'取消'});
+    } catch { return; }
+    if (configuring.value && id === configSwitchId.value) config.hostKeyFingerprint = data.hostKeyFingerprint;
+  } catch (error) { configError.value = errorText(error); }
+  finally { busy.value = false; }
 }
-
 async function saveConfig() {
-  if (!selectedSwitchId.value) return;
-  if (!config.vendorProfile || !config.username.trim() || !config.hostKeyFingerprint.trim()) {
-    ElMessage.warning('厂商适配器、SSH 用户名和主机指纹不能为空');
-    return;
-  }
-  if (!config.passwordConfigured && !config.password) {
-    ElMessage.warning('首次配置必须填写 SSH 密码');
-    return;
-  }
-  configSaving.value = true;
+  const id = configSwitchId.value;
+  if (!id) return;
+  busy.value = true;
+  configError.value = '';
   try {
-    await http.put(`/nms-vct/switches/${selectedSwitchId.value}/cli-config`, {
-      vendorProfile: config.vendorProfile,
-      sshPort: config.sshPort,
-      username: config.username.trim(),
-      password: config.password || undefined,
-      hostKeyFingerprint: config.hostKeyFingerprint.trim(),
-      connectTimeoutSeconds: config.connectTimeoutSeconds,
-      commandTimeoutSeconds: config.commandTimeoutSeconds,
-      enabled: config.enabled
-    });
-    ElMessage.success('CLI/SSH 配置已加密保存');
-    configVisible.value = false;
-    await loadOptions();
-  } finally {
-    configSaving.value = false;
-  }
+    await http.put('/nms-vct/switches/' + id + '/cli-config',{...config,password:config.password || undefined});
+    config.password = '';
+    configuring.value = false;
+    riskConfirmed.value = false;
+    ElMessage.success('CLI / SSH 配置已保存');
+    void loadReadiness();
+  } catch (error) { configError.value = errorText(error); }
+  finally { busy.value = false; }
 }
-
 async function testConnection() {
-  if (!selectedSwitchId.value) return;
-  configTesting.value = true;
+  if (!target.switchId) return;
+  busy.value = true;
+  formError.value = '';
   try {
-    const { data } = await http.post(`/nms-vct/switches/${selectedSwitchId.value}/test-connection`);
-    ElMessage.success(data.message || 'SSH 连接测试成功');
-    await loadOptions();
-  } finally {
-    configTesting.value = false;
+    await http.post('/nms-vct/switches/' + target.switchId + '/test-connection',null,{timeout:250000});
+    ElMessage.success('SSH 只读连接测试通过');
+  } catch (error) { formError.value = errorText(error); }
+  finally { busy.value = false; riskConfirmed.value = false; void loadReadiness(); }
+}
+watch(() => route.query.vctJobId, async value => {
+  polling.stop();
+  job.cancel(true);
+  output.cancel(true);
+  rawVisible.value = false;
+  if (value != null) await loadJob();
+  schedule();
+}, {immediate:true});
+watch(() => [route.query.switchId, route.query.devicePortId, route.query.alertId], () => {
+  const switchId = queryId(route.query.switchId);
+  const devicePortId = queryId(route.query.devicePortId);
+  const alertId = queryId(route.query.alertId);
+  const hasContext = !!(route.query.switchId || route.query.devicePortId || route.query.alertId);
+  linkError.value = hasContext && (!switchId || route.query.devicePortId && !devicePortId || route.query.alertId && !alertId)
+    ? '检测链接中的设备、端口或告警标识无效' : '';
+  if (switchId && !linkError.value) {
+    Object.assign(filter,{switchId,devicePortId});
+    if (!detailId.value) startCreate(switchId,devicePortId,alertId);
   }
-}
-
-function portLabel(row: Row) {
-  return row.port_name || row.if_name || row.port_no || (row.if_index ? `ifIndex ${row.if_index}` : '-');
-}
-
-function statusType(status: string) {
-  const value = String(status || '').toUpperCase();
-  if (['NORMAL', 'COMPLETED', 'SUCCESS', 'ONLINE', 'UP'].includes(value)) return 'success';
-  if (['FAULT', 'FAILED', 'OPEN', 'SHORT', 'BROKEN', 'CROSSTALK'].includes(value)) return 'danger';
-  if (['PENDING', 'RUNNING', 'IN_PROGRESS'].includes(value)) return 'warning';
-  return 'info';
-}
-
-function resultLabel(status: string) {
-  const labels: Record<string, string> = {
-    NORMAL: '正常', FAULT: '故障', FAILED: '失败', SUCCESS: '成功', UNSUPPORTED: '不支持',
-    UNKNOWN: '未知', PENDING: '等待中', RUNNING: '执行中', COMPLETED: '已完成',
-    OPEN: '开路', SHORT: '短路', BROKEN: '断线', CROSSTALK: '串扰', NOT_TESTED: '未测试'
-  };
-  return labels[String(status || '').toUpperCase()] || status || '-';
-}
-
-function pairRows(row: Row | undefined) {
-  const raw = row?.pair_status_json || row?.raw_result?.pairs || {};
-  const value = typeof raw === 'string' ? JSON.parse(raw || '{}') : raw;
-  return ['pairA', 'pairB', 'pairC', 'pairD', 'overall']
-    .filter((key) => value?.[key])
-    .map((key) => ({ name: key === 'overall' ? '整体' : `线对 ${key.slice(-1)}`, ...value[key] }));
-}
-
-function rawOutput(row: Row | undefined) {
-  const raw = row?.raw_result;
-  if (!raw) return '';
-  if (typeof raw === 'string') {
-    try { return JSON.parse(raw).rawOutput || raw; } catch { return raw; }
-  }
-  return raw.rawOutput || '';
-}
-
-onMounted(reload);
-onBeforeUnmount(clearJobTimer);
+  applyFilters();
+}, {immediate:true});
+watch(page, () => void refresh());
+watch(() => filter.switchId, id => void loadPorts(id, filterPorts), {immediate:true});
+watch(() => target.switchId, id => { void loadPorts(id,ports); void loadReadiness(); }, {immediate:true});
+watch(() => target.devicePortId, () => { riskConfirmed.value = false; });
+watch(configuring, open => { if (!open) config.password = ''; });
+void capabilities.run(signal => http.get('/nms-vct/capabilities',{signal}).then(response => response.data));
 </script>
 
 <template>
-  <section class="page-block vct-page" v-loading="loading">
-    <el-alert
-      type="warning"
-      :closable="false"
-      show-icon
-      title="VCT 是真实交换机操作，检测期间目标电口可能短暂掉线；请避开业务高峰，并先核对 SSH 主机指纹。"
-    />
-
-    <div class="vct-workbench">
-      <section class="selection-card">
-        <div class="card-heading">
-          <div>
-            <span class="eyebrow">检测目标</span>
-            <strong>交换机与电口</strong>
-          </div>
-          <el-button :icon="Refresh" @click="reload">刷新</el-button>
+  <OpsWorkspace title="VCT 检测" description="查看线缆诊断历史。检测真实电口时，业务连接可能短暂中断。">
+    <template #actions>
+      <el-button :icon="Refresh" :loading="history.loading.value" @click="refresh">刷新</el-button>
+      <el-button v-if="canOperate" type="primary" :icon="Plus" @click="startCreate()">新建检测</el-button>
+    </template>
+    <el-alert v-if="linkError" type="warning" :title="linkError" :closable="false" />
+    <section class="ops-panel">
+      <dl class="ops-metrics">
+        <div v-for="[label,key] in [['范围内任务','total'],['进行中','active'],['失败 / 未确认','failed'],['检测正常','normal'],['检测故障','fault']]" :key="key">
+          <dt>{{ label }}</dt><dd>{{ displayValue(summary?.[key]) }}</dd>
         </div>
-        <el-form label-position="top">
-          <el-form-item label="交换机">
-            <el-select v-model="selectedSwitchId" class="full" filterable placeholder="选择交换机">
-              <el-option
-                v-for="row in switches"
-                :key="row.id"
-                :value="row.id"
-                :label="`${row.switch_name || row.switch_code} · ${row.mgmt_ip}`"
-              />
-            </el-select>
-          </el-form-item>
-          <el-form-item label="交换机端口">
-            <el-select v-model="selectedPortId" class="full" filterable placeholder="选择配置端口">
-              <el-option
-                v-for="row in currentPorts"
-                :key="row.id"
-                :value="row.id"
-                :label="`${portLabel(row)} · ${row.vct_ready ? `${row.if_name || '已绑定'} · 可检测` : row.unavailable_reason}`"
-              />
-            </el-select>
-          </el-form-item>
-        </el-form>
-        <div v-if="selectedPort" class="port-summary">
-          <span>ifIndex {{ selectedPort.if_index ?? '-' }}</span>
-          <el-tag size="small" :type="statusType(selectedPort.oper_status)">{{ selectedPort.oper_status || 'UNKNOWN' }}</el-tag>
-          <span>{{ selectedPort.speed_mbps ? `${selectedPort.speed_mbps} Mbps` : '速率未知' }}</span>
-          <el-tag size="small" :type="selectedPort.vct_ready ? 'success' : 'info'">
-            {{ selectedPort.vct_ready ? '可检测' : selectedPort.unavailable_reason }}
-          </el-tag>
-        </div>
-      </section>
-
-      <section class="execution-card">
-        <div class="card-heading">
-          <div>
-            <span class="eyebrow">CLI / SSH</span>
-            <strong>执行条件</strong>
-          </div>
-          <el-tag :type="selectedSwitch?.cli_configured && selectedSwitch?.cli_enabled ? 'success' : 'warning'">
-            {{ selectedSwitch?.cli_configured ? (selectedSwitch?.cli_enabled ? '已启用' : '已停用') : '未配置' }}
-          </el-tag>
-        </div>
-
-        <div class="condition-list">
-          <div><span>厂商适配器</span><strong>{{ selectedSwitch?.vendor_profile || '-' }}</strong></div>
-          <div><span>连接验证</span><el-tag size="small" :type="statusType(selectedSwitch?.last_test_status)">{{ resultLabel(selectedSwitch?.last_test_status) }}</el-tag></div>
-          <div><span>凭据加密密钥</span><el-tag size="small" :type="credentialEncryptionConfigured ? 'success' : 'danger'">{{ credentialEncryptionConfigured ? '已配置' : '未配置' }}</el-tag></div>
-        </div>
-
-        <el-checkbox v-model="riskConfirmed">我已确认检测窗口，接受目标端口可能短暂中断</el-checkbox>
-        <div class="execution-actions">
-          <el-button v-if="canConfigure" :icon="Setting" @click="openConfig">CLI 配置</el-button>
-          <el-button v-if="canConfigure && selectedSwitch?.cli_configured" :icon="Connection" :loading="configTesting" @click="testConnection">测试连接</el-button>
-          <el-button v-if="canOperate" type="primary" :icon="Tools" :loading="operating" :disabled="!selectedPort?.vct_ready" @click="runManualTest">执行 VCT</el-button>
-        </div>
-        <el-progress
-          v-if="activeJob && ['PENDING', 'RUNNING'].includes(activeJob.status)"
-          :percentage="activeJob.status === 'RUNNING' ? 70 : 25"
-          :indeterminate="activeJob.status === 'RUNNING'"
-          :duration="2"
-        />
-      </section>
-    </div>
-
-    <div class="summary-grid">
-      <article><span>当前记录</span><strong>{{ records.length }}</strong></article>
-      <article class="is-success"><span>执行完成</span><strong>{{ completedCount }}</strong></article>
-      <article class="is-danger"><span>检测故障</span><strong>{{ faultCount }}</strong></article>
-      <article class="is-warning"><span>进行中</span><strong>{{ runningCount }}</strong></article>
-    </div>
-
-    <section class="history-card">
-      <div class="history-toolbar">
-        <div>
-          <span class="eyebrow">持久化证据</span>
-          <strong>VCT 任务与检测历史</strong>
-        </div>
-        <div class="toolbar-actions">
-          <el-select v-model="query.resultStatus" clearable placeholder="全部结果" @change="loadHistory">
-            <el-option label="正常" value="NORMAL" />
-            <el-option label="故障" value="FAULT" />
-            <el-option label="失败" value="FAILED" />
-            <el-option label="不支持" value="UNSUPPORTED" />
-          </el-select>
-          <el-button :icon="Search" @click="loadHistory">查询</el-button>
-        </div>
-      </div>
-
-      <el-table :data="records" border stripe table-layout="fixed">
-        <el-table-column prop="requested_at" label="请求时间" min-width="165" show-overflow-tooltip />
-        <el-table-column prop="job_no" label="任务号" min-width="195" show-overflow-tooltip />
-        <el-table-column prop="switch_name" label="交换机" min-width="135" show-overflow-tooltip />
-        <el-table-column label="端口" min-width="125"><template #default="{ row }">{{ portLabel(row) }}</template></el-table-column>
-        <el-table-column prop="trigger_type" label="触发来源" width="120" />
-        <el-table-column prop="job_status" label="任务状态" width="105">
-          <template #default="{ row }"><el-tag :type="statusType(row.job_status)">{{ resultLabel(row.job_status) }}</el-tag></template>
-        </el-table-column>
-        <el-table-column prop="result_status" label="检测结果" width="105">
-          <template #default="{ row }"><el-tag :type="statusType(row.result_status)">{{ resultLabel(row.result_status) }}</el-tag></template>
-        </el-table-column>
-        <el-table-column prop="cable_length_m" label="线缆长度(m)" width="115" />
-        <el-table-column prop="fault_distance_m" label="故障距离(m)" width="115" />
-        <el-table-column prop="requested_by" label="操作人" width="105" />
-        <el-table-column label="详情" width="76" fixed="right">
-          <template #default="{ row }"><el-button text type="primary" :icon="View" @click="showDetail(row.job_id)">查看</el-button></template>
-        </el-table-column>
-      </el-table>
-      <el-empty v-if="!records.length" :image-size="70" description="暂无 VCT 任务记录" />
-      <div class="pagination-row">
-        <el-pagination
-          v-model:current-page="query.current"
-          v-model:page-size="query.size"
-          :page-sizes="[20, 50, 100]"
-          layout="total, sizes, prev, pager, next"
-          :total="total"
-          @current-change="loadHistory"
-          @size-change="loadHistory"
-        />
-      </div>
+      </dl>
     </section>
-
-    <el-dialog v-model="configVisible" title="VCT CLI / SSH 配置" width="620px" destroy-on-close>
-      <el-alert v-if="!credentialEncryptionConfigured" type="error" :closable="false" title="后端未配置 APP_NMS_VCT_CREDENTIAL_KEY，不能保存 SSH 密码。" />
-      <el-form label-position="top" class="config-form">
-        <div class="form-grid">
-          <el-form-item label="厂商适配器" required>
-            <el-select v-model="config.vendorProfile" class="full"><el-option v-for="profile in profiles" :key="profile.value" :label="profile.label" :value="profile.value" /></el-select>
-          </el-form-item>
-          <el-form-item label="SSH 端口" required><el-input-number v-model="config.sshPort" :min="1" :max="65535" /></el-form-item>
-          <el-form-item label="SSH 用户名" required><el-input v-model="config.username" autocomplete="off" /></el-form-item>
-          <el-form-item :label="config.passwordConfigured ? 'SSH 密码（留空保持原密码）' : 'SSH 密码'" required>
-            <el-input v-model="config.password" type="password" show-password autocomplete="new-password" />
-          </el-form-item>
+    <section class="ops-panel">
+      <div class="ops-filters">
+        <OpsSwitchSelector v-model="filter.switchId" @change="filter.devicePortId=undefined" />
+        <el-select v-model="filter.devicePortId" filterable clearable placeholder="配置端口" :disabled="!filter.switchId">
+          <el-option v-for="port in filterPorts.data.value?.records || []" :key="port.id" :value="port.id" :label="port.port_name" />
+        </el-select>
+        <el-select v-model="filter.jobStatus" clearable placeholder="任务状态"><el-option v-for="state in jobStates" :key="state.value" v-bind="state" /></el-select>
+        <el-select v-model="filter.resultStatus" clearable placeholder="检测结果"><el-option v-for="result in outcomes" :key="result.value" v-bind="result" /></el-select>
+        <el-select v-model="filter.triggerType" clearable placeholder="触发来源"><el-option v-for="trigger in triggers" :key="trigger.value" v-bind="trigger" /></el-select>
+        <el-date-picker v-model="filter.range" type="daterange" value-format="YYYY-MM-DD" start-placeholder="提交起日" end-placeholder="提交止日" />
+        <el-button type="primary" plain @click="applyFilters">查询</el-button><el-button @click="clearFilters">清空筛选</el-button>
+      </div>
+      <OpsError :error="history.error.value || filterPorts.error.value" @retry="refresh" />
+      <OpsTable fit-viewport name="vct-history" :rows="history.data.value?.records || []" :columns="columns" :loading="history.loading.value">
+        <template #port_name="{row}">{{ displayValue(row.port_name || row.if_name || row.port_no) }}</template>
+        <template #result_status="{row}"><OpsStatus v-if="row.result_status" :value="row.result_status" /><span v-else>—</span></template>
+        <template #cable_length_m="{row}">{{ meters(row.cable_length_m) }}</template>
+        <template #fault_distance_m="{row}">{{ meters(row.fault_distance_m) }}</template>
+        <template #trigger_type="{row}">{{ triggers.find(item => item.value === row.trigger_type)?.label || row.trigger_type }}</template>
+        <template #actions="{row}"><el-button link type="primary" @click="openJob(row.job_id)">详情</el-button></template>
+        <OpsPagination v-model:current="page.current" v-model:size="page.size" :total="history.data.value?.total || 0" />
+      </OpsTable>
+    </section>
+    <el-drawer v-model="creating" class="ops-drawer" title="新建 VCT 检测" size="min(640px, 100vw)">
+      <el-form label-position="top">
+        <el-form-item label="目标交换机"><OpsSwitchSelector :model-value="target.switchId" :disabled="busy" @update:model-value="selectTarget" /></el-form-item>
+        <el-form-item label="目标配置端口">
+          <el-select v-model="target.devicePortId" filterable clearable :disabled="!target.switchId || busy"
+            :loading="ports.loading.value" placeholder="请选择端口">
+            <el-option v-for="port in ports.data.value?.records || []" :key="port.id" :value="port.id"
+              :label="port.port_name + (port.vct_ready ? '' : ' · 不可检测')" />
+          </el-select>
+        </el-form-item>
+      </el-form>
+      <h3>执行条件</h3>
+      <p>{{ unavailable || '目标为已绑定电口，已启用 CLI / SSH 配置。连接时会核对主机指纹。' }}</p>
+      <p v-if="target.alertId">关联告警 #{{ target.alertId }}。服务端会验证告警与目标端口的关系。</p>
+      <div v-if="canConfigure && target.switchId" class="ops-actions">
+        <el-button :icon="Setting" :loading="configuration.loading.value" :disabled="busy" @click="openConfig">CLI / SSH 配置</el-button>
+        <el-button :disabled="!readiness.data.value?.enabled" :loading="busy" @click="testConnection">测试 SSH 连接</el-button>
+      </div>
+      <OpsError v-if="configError && !configuring" :error="configError" @retry="openConfig" />
+      <el-alert v-if="formError" type="error" :title="formError" :closable="false" />
+      <el-checkbox v-model="riskConfirmed" :disabled="!!unavailable || busy">
+        我确认对 {{ selectedPort?.port_name || '所选端口' }} 执行检测，连接可能短暂中断
+      </el-checkbox>
+      <template #footer><el-button :disabled="busy" @click="creating=false">取消</el-button>
+        <el-button type="primary" :disabled="!!unavailable || !riskConfirmed" :loading="busy" @click="submit">提交检测</el-button></template>
+    </el-drawer>
+    <el-drawer v-model="configuring" append-to-body class="ops-drawer" title="CLI / SSH 配置" size="min(620px, 100vw)">
+      <el-form label-position="top">
+        <el-form-item label="厂商适配器"><el-select v-model="config.vendorProfile">
+          <el-option v-for="profile in capabilities.data.value?.profiles || []" :key="profile.value" v-bind="profile" />
+        </el-select></el-form-item>
+        <div class="ops-filters">
+          <el-form-item label="SSH 端口"><el-input-number v-model="config.sshPort" :min="1" :max="65535" /></el-form-item>
           <el-form-item label="连接超时（秒）"><el-input-number v-model="config.connectTimeoutSeconds" :min="3" :max="60" /></el-form-item>
           <el-form-item label="命令超时（秒）"><el-input-number v-model="config.commandTimeoutSeconds" :min="10" :max="180" /></el-form-item>
         </div>
-        <el-form-item label="SSH 主机指纹" required>
-          <div class="fingerprint-row">
-            <el-input v-model="config.hostKeyFingerprint" placeholder="先探测，再通过交换机控制台独立核对" />
-            <el-button @click="probeFingerprint">探测指纹</el-button>
-          </div>
-        </el-form-item>
-        <el-form-item><el-switch v-model="config.enabled" active-text="启用该交换机的 VCT CLI 执行" /></el-form-item>
+        <el-form-item label="SSH 用户名"><el-input v-model="config.username" autocomplete="off" /></el-form-item>
+        <el-form-item label="SSH 密码"><el-input v-model="config.password" type="password" autocomplete="new-password"
+          :placeholder="config.passwordConfigured ? '留空保留已保存密码' : '首次配置需要填写'" /></el-form-item>
+        <el-form-item label="SSH 主机指纹"><el-input v-model="config.hostKeyFingerprint" placeholder="SHA256:…" />
+          <el-button :disabled="busy" @click="probeFingerprint">探测并核对指纹</el-button></el-form-item>
+        <el-form-item label="启用 CLI / SSH"><el-switch v-model="config.enabled" /></el-form-item>
       </el-form>
+      <el-alert v-if="configError" type="error" :title="configError" :closable="false" />
       <template #footer>
-        <el-button @click="configVisible = false">取消</el-button>
-        <el-button type="primary" :loading="configSaving" :disabled="!credentialEncryptionConfigured" @click="saveConfig">加密保存</el-button>
-      </template>
-    </el-dialog>
-
-    <el-drawer v-model="detailVisible" title="VCT 检测详情" size="620px">
-      <template v-if="detail">
-        <el-descriptions :column="2" border>
-          <el-descriptions-item label="任务号" :span="2">{{ detail.job_no }}</el-descriptions-item>
-          <el-descriptions-item label="交换机">{{ detail.switch_name || detail.switch_code }}</el-descriptions-item>
-          <el-descriptions-item label="端口">{{ portLabel(detail) }}</el-descriptions-item>
-          <el-descriptions-item label="任务状态"><el-tag :type="statusType(detail.status)">{{ resultLabel(detail.status) }}</el-tag></el-descriptions-item>
-          <el-descriptions-item label="检测结果"><el-tag :type="statusType(detail.result_status)">{{ resultLabel(detail.result_status) }}</el-tag></el-descriptions-item>
-          <el-descriptions-item label="命令适配器">{{ detail.command_profile || '-' }}</el-descriptions-item>
-          <el-descriptions-item label="执行方式">{{ detail.execution_mode || '-' }}</el-descriptions-item>
-          <el-descriptions-item label="说明" :span="2">{{ detail.error_message || detail.message || '-' }}</el-descriptions-item>
-        </el-descriptions>
-
-        <div class="pair-grid">
-          <article v-for="pair in pairRows(detail)" :key="pair.name" :class="`pair-${statusType(pair.state)}`">
-            <span>{{ pair.name }}</span>
-            <strong>{{ resultLabel(pair.state) }}</strong>
-            <small>{{ pair.lengthMeters == null ? '距离未知' : `${pair.lengthMeters} m` }}</small>
-          </article>
-        </div>
-
-        <section v-if="rawOutput(detail)" class="raw-output">
-          <div class="raw-heading">交换机原始回显（已截断并排除凭据）</div>
-          <pre>{{ rawOutput(detail) }}</pre>
-        </section>
+        <el-button @click="configuring=false">取消</el-button>
+        <el-button type="primary" :loading="busy" :disabled="!capabilities.data.value?.credentialEncryptionConfigured" @click="saveConfig">保存配置</el-button>
       </template>
     </el-drawer>
-  </section>
+    <el-drawer v-model="showDetail" class="ops-drawer" :title="detail?.job_no || '检测任务详情'" size="min(780px,100vw)">
+      <OpsError :error="job.error.value" @retry="refresh" />
+      <template v-if="detail">
+        <div class="ops-actions"><OpsStatus :value="detail.status" /><span>{{ detail.error_message || detail.message }}</span></div>
+        <el-progress v-if="activeTask(detail.status)" :percentage="100" :indeterminate="true" :show-text="false" :duration="2" />
+        <dl class="ops-detail">
+          <div><dt>目标交换机 / 端口</dt><dd>{{ displayValue(detail.switch_name) }} / {{ displayValue(detail.port_name || detail.if_name) }}</dd></div>
+          <div><dt>独立检测结果</dt><dd><OpsStatus v-if="detail.result_status" :value="detail.result_status" /><span v-else>—</span></dd></div>
+          <div><dt>提交时间 / 操作人</dt><dd><OpsTime :value="detail.requested_at" /> · {{ displayValue(detail.requested_by) }}</dd></div>
+          <div><dt>开始 / 结束</dt><dd><OpsTime :value="detail.started_at" /> / <OpsTime :value="detail.finished_at" /></dd></div>
+          <div><dt>估计线缆长度</dt><dd>{{ meters(detail.cable_length_m) }}</dd></div>
+          <div><dt>故障距离</dt><dd>{{ meters(detail.fault_distance_m) }}</dd></div>
+        </dl>
+        <h3>线对结果</h3>
+        <el-table :data="pairRows" empty-text="设备未返回可显示的线对结果">
+          <el-table-column label="线对" prop="name" width="75" />
+          <el-table-column label="状态" min-width="100"><template #default="{row}"><OpsStatus v-if="row.state" :value="row.state" /><span v-else>—</span></template></el-table-column>
+          <el-table-column label="长度" min-width="95"><template #default="{row}">{{ meters(row.length) }}</template></el-table-column>
+          <el-table-column label="故障距离" min-width="100"><template #default="{row}">{{ meters(row.distance) }}</template></el-table-column>
+          <el-table-column label="说明" min-width="120"><template #default="{row}">{{ displayValue(row.error) }}</template></el-table-column>
+        </el-table>
+        <h3>业务关联</h3>
+        <OpsPortLinks :switch-id="detail.switch_id || undefined" :device-port-id="detail.device_port_id || undefined" />
+        <div class="ops-evidence">
+          <router-link v-if="detail.switch_id" :to="{path:'/nms/switch-ops',query:{switchId:detail.switch_id,devicePortId:detail.device_port_id || undefined}}">查看交换机</router-link>
+          <router-link v-if="detail.trigger_alert_id" :to="{path:'/phase2/alerts',query:{alertId:detail.trigger_alert_id}}">关联告警</router-link>
+          <router-link v-if="detail.trigger_work_order_id" :to="{path:'/phase3/work-orders',query:{workOrderId:detail.trigger_work_order_id}}">关联工单</router-link>
+          <el-button v-if="canOperate && detail.device_port_id && !activeTask(detail.status)" link type="primary"
+            @click="startCreate(detail.switch_id,detail.device_port_id,detail.trigger_alert_id || undefined)">人工重测</el-button>
+          <el-button v-if="canOperate && !activeTask(detail.status)" link type="primary" @click="loadOutput">查看脱敏输出</el-button>
+        </div>
+        <OpsError :error="output.error.value" @retry="loadOutput" />
+        <el-button v-if="rawVisible && output.data.value?.output" link type="primary" @click="copyOutput">复制脱敏输出</el-button>
+        <pre v-if="rawVisible" class="ops-wrap">{{ output.data.value?.output || (output.loading.value ? '正在读取…' : '暂无可展示的输出') }}</pre>
+      </template>
+    </el-drawer>
+  </OpsWorkspace>
 </template>
-
-<style scoped>
-.vct-page { display: grid; gap: 18px; }
-.vct-workbench { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(360px, .9fr); gap: 16px; }
-.selection-card, .execution-card, .history-card { border: 1px solid var(--el-border-color-light); border-radius: 12px; padding: 18px; background: var(--el-bg-color); }
-.card-heading, .history-toolbar { display: flex; justify-content: space-between; align-items: center; gap: 16px; margin-bottom: 16px; }
-.card-heading > div, .history-toolbar > div:first-child { display: grid; gap: 4px; }
-.eyebrow { color: var(--el-text-color-secondary); font-size: 12px; text-transform: uppercase; letter-spacing: .08em; }
-.full { width: 100%; }
-.port-summary { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 8px; background: var(--el-fill-color-light); color: var(--el-text-color-regular); }
-.condition-list { display: grid; gap: 10px; margin-bottom: 14px; }
-.condition-list > div { display: flex; justify-content: space-between; align-items: center; min-height: 30px; border-bottom: 1px dashed var(--el-border-color-lighter); }
-.execution-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 10px; margin: 16px 0; }
-.summary-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
-.summary-grid article { display: grid; gap: 4px; padding: 14px 16px; border: 1px solid var(--el-border-color-light); border-radius: 10px; border-left: 4px solid var(--el-color-info); }
-.summary-grid article.is-success { border-left-color: var(--el-color-success); }
-.summary-grid article.is-danger { border-left-color: var(--el-color-danger); }
-.summary-grid article.is-warning { border-left-color: var(--el-color-warning); }
-.summary-grid span { color: var(--el-text-color-secondary); font-size: 13px; }
-.summary-grid strong { font-size: 24px; }
-.toolbar-actions, .fingerprint-row { display: flex; align-items: center; gap: 10px; }
-.fingerprint-row { width: 100%; }
-.pagination-row { display: flex; justify-content: flex-end; margin-top: 16px; }
-.form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 16px; }
-.pair-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-top: 18px; }
-.pair-grid article { display: grid; gap: 5px; padding: 14px; border: 1px solid var(--el-border-color-light); border-radius: 9px; border-top: 3px solid var(--el-color-info); }
-.pair-grid .pair-success { border-top-color: var(--el-color-success); }
-.pair-grid .pair-danger { border-top-color: var(--el-color-danger); }
-.pair-grid small { color: var(--el-text-color-secondary); }
-.raw-output { margin-top: 18px; }
-.raw-heading { margin-bottom: 8px; font-weight: 600; }
-.raw-output pre { max-height: 360px; overflow: auto; margin: 0; padding: 14px; border-radius: 8px; background: #111827; color: #d1fae5; font: 12px/1.55 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; word-break: break-word; }
-@media (max-width: 1100px) {
-  .vct-workbench { grid-template-columns: 1fr; }
-  .summary-grid { grid-template-columns: repeat(2, 1fr); }
-}
-@media (max-width: 680px) {
-  .summary-grid, .form-grid, .pair-grid { grid-template-columns: 1fr; }
-  .history-toolbar, .toolbar-actions, .fingerprint-row { align-items: stretch; flex-direction: column; }
-}
-</style>

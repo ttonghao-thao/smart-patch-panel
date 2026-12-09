@@ -37,9 +37,10 @@ class NmsVctServiceTest {
         when(jdbcTemplate.queryForMap(startsWith("select cfg.*"), eq(5L))).thenReturn(enabledConfig());
         when(jdbcTemplate.queryForObject(
             startsWith("insert into nms_vct_jobs"), eq(Long.class), anyString(), eq(5L), eq(31L),
-            eq("MANUAL"), isNull(), eq("operator"), eq("CISCO_IOS")
+            eq("MANUAL"), isNull(), eq("operator"), eq("CISCO_IOS"), eq(101L), eq("Gi1/0/1"), eq("192.0.2.10"),
+            eq("SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")
         )).thenReturn(77L);
-        when(jdbcTemplate.queryForMap(startsWith("select j.*"), eq(77L))).thenReturn(Map.of(
+        when(jdbcTemplate.queryForMap(startsWith("select j.status"), eq(77L))).thenReturn(Map.of(
             "id", 77L, "job_no", "VCT-1-31", "status", "PENDING"
         ));
 
@@ -79,9 +80,10 @@ class NmsVctServiceTest {
         when(jdbcTemplate.queryForMap(startsWith("select cfg.*"), eq(5L))).thenReturn(enabledConfig());
         when(jdbcTemplate.queryForObject(
             startsWith("insert into nms_vct_jobs"), eq(Long.class), anyString(), eq(5L), eq(31L),
-            eq("MANUAL"), isNull(), eq("operator"), eq("CISCO_IOS")
+            eq("MANUAL"), isNull(), eq("operator"), eq("CISCO_IOS"), eq(101L), eq("Gi1/0/1"), eq("192.0.2.10"),
+            eq("SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")
         )).thenReturn(78L);
-        when(jdbcTemplate.queryForMap(startsWith("select j.*"), eq(78L))).thenReturn(Map.of(
+        when(jdbcTemplate.queryForMap(startsWith("select j.status"), eq(78L))).thenReturn(Map.of(
             "id", 78L, "job_no", "VCT-1-31", "status", "PENDING"
         ));
 
@@ -107,6 +109,8 @@ class NmsVctServiceTest {
         return Map.of(
             "id", 31L,
             "switch_id", 5L,
+            "device_port_id", 101L,
+            "mgmt_ip", "192.0.2.10",
             "if_name", "Gi1/0/1",
             "port_type", portType,
             "medium_type", copper ? "COPPER" : "FIBER",

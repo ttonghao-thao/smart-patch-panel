@@ -65,10 +65,10 @@ public class NmsVctWorker {
             );
             String rawOutput = cliClient.execute(target, profile.vctCommands(interfaceName(context)));
             VctParsedResult parsed = resultParser.parse(rawOutput);
-            complete(jobId, context, parsed, truncate(rawOutput));
+            complete(jobId, context, parsed, truncate(redact(rawOutput, target.password())));
         } catch (RuntimeException error) {
-            log.warn("VCT SSH execution failed jobId={}", jobId, error);
-            fail(jobId, safeMessage(error));
+            log.warn("VCT SSH execution failed jobId={} type={}", jobId, error.getClass().getSimpleName());
+            fail(jobId, failureReason(error));
         }
     }
 
@@ -85,7 +85,17 @@ public class NmsVctWorker {
             join nms_switches sw on sw.id = j.switch_id
             join nms_switch_ports sp on sp.id = j.switch_port_id and sp.switch_id = j.switch_id
             join nms_switch_cli_configs cfg on cfg.switch_id = j.switch_id and cfg.enabled = true
-            where j.id = ?
+            join ports port on port.id = j.device_port_id and port.device_id = sw.device_id
+            join devices device on device.id = port.device_id and device.status = 'ACTIVE'
+            where j.id = ? and j.status = 'RUNNING'
+              and sp.status <> 'STALE' and sp.device_port_id = port.id
+              and sp.physical_interface and sp.medium_type = 'COPPER'
+              and btrim(coalesce(sp.if_name, sp.port_no)) = j.target_if_name
+              and sw.online_status = 'ONLINE' and sw.mgmt_ip = j.target_mgmt_ip
+              and sp.last_poll_time = sw.last_successful_poll_at
+              and sw.last_successful_poll_at > now() - interval '30 minutes'
+              and cfg.host_key_fingerprint = j.target_fingerprint and cfg.vendor_profile = j.command_profile
+              and cfg.last_test_status is distinct from 'FAILED'
             """,
             jobId
         );
@@ -93,11 +103,11 @@ public class NmsVctWorker {
 
     private void complete(Long jobId, Map<String, Object> context, VctParsedResult parsed, String rawOutput) {
         String jobStatus = switch (parsed.resultStatus()) {
-            case "NORMAL", "FAULT" -> "COMPLETED";
-            case "UNSUPPORTED" -> "UNSUPPORTED";
-            default -> "FAILED";
+            case "FAILED" -> "FAILED";
+            case "IN_PROGRESS" -> "UNKNOWN";
+            default -> "COMPLETED";
         };
-        String errorMessage = "FAILED".equals(jobStatus) ? parsed.message() : null;
+        String errorMessage = "COMPLETED".equals(jobStatus) ? null : parsed.message();
         Map<String, Object> resultPayload = new LinkedHashMap<>();
         resultPayload.put("source", "SSH_CLI");
         resultPayload.put("profile", context.get("vendor_profile"));
@@ -138,12 +148,8 @@ public class NmsVctWorker {
         if ("COMPLETED".equals(jobStatus)) {
             healthService.markSuccess("VCT_WORKER", "VCT CLI/SSH 线缆检测", Map.of("jobId", jobId, "result", parsed.resultStatus()));
         } else {
-            healthService.markFailure(
-                "VCT_WORKER",
-                "VCT CLI/SSH 线缆检测",
-                new IllegalStateException(parsed.message()),
-                Map.of("jobId", jobId, "result", parsed.resultStatus())
-            );
+            healthService.markFailure("VCT_WORKER", "VCT CLI/SSH 线缆检测",
+                new IllegalStateException(errorMessage), Map.of("jobId", jobId));
         }
         auditService.log(
             text(context.get("requested_by")),
@@ -247,9 +253,25 @@ public class NmsVctWorker {
         return value == null || String.valueOf(value).isBlank() ? null : String.valueOf(value).trim();
     }
 
-    private String safeMessage(Throwable error) {
-        String value = error.getMessage();
-        String normalized = value == null || value.isBlank() ? "VCT SSH 执行失败" : value.replaceAll("[\\r\\n]+", " ").trim();
-        return normalized.length() <= 1000 ? normalized : normalized.substring(0, 1000);
+    private String redact(String value, String password) {
+        if (value == null) {
+            return "";
+        }
+        String sanitized = password == null || password.isEmpty() ? value : value.replace(password, "[已脱敏]");
+        return sanitized.replaceAll("(?im)(password|passphrase|community|secret)([\\s:=]+)[^\\r\\n]+", "$1$2[已脱敏]");
+    }
+
+    private String failureReason(Throwable error) {
+        if (error instanceof org.springframework.dao.EmptyResultDataAccessException) {
+            return "目标绑定、接口、设备地址或 CLI 配置已变更，请重新确认后发起检测";
+        }
+        String message = error.getMessage() == null ? "" : error.getMessage().toLowerCase(java.util.Locale.ROOT);
+        if (message.contains("host key") || message.contains("fingerprint")) {
+            return "SSH 主机指纹核验失败";
+        }
+        if (message.contains("timeout") || message.contains("超时")) {
+            return "SSH 连接或 VCT 命令超时";
+        }
+        return "SSH 连接、认证、命令执行或结果保存失败";
     }
 }
