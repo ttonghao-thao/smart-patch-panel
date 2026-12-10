@@ -10,6 +10,7 @@ const props = defineProps<{
   selectedPortId?: string;
   width: number;
   height: number;
+  fillMountingWidth?: boolean;
   planningMode?: boolean;
   planningTargetType?: 'switch' | 'patchPanel';
   allowEdit?: boolean;
@@ -28,14 +29,12 @@ const loadedImage = shallowRef<{ url: string; width: number; height: number }>()
 const imageSize = computed(() => {
   if (!props.device.frontImageUrl) return { width: props.width, height: props.height };
   const loaded = loadedImage.value;
-  if (loaded && loaded.url === props.device.frontImageUrl) {
-    return fittedPanelSize(props.width, props.height, loaded.width, loaded.height);
-  }
-  return fittedPanelSize(
-    props.width, props.height,
-    Math.max(1, Number(props.device.originalWidth) || 1),
-    Math.max(1, Number(props.device.originalHeight) || 1)
-  );
+  const source = loaded?.url === props.device.frontImageUrl ? loaded : {
+    width: Math.max(1, Number(props.device.originalWidth) || 1),
+    height: Math.max(1, Number(props.device.originalHeight) || 1)
+  };
+  const fitted = fittedPanelSize(props.width, props.height, source.width, source.height);
+  return props.fillMountingWidth ? { width: props.width, height: fitted.height } : fitted;
 });
 
 function measureImage(event: Event) {
@@ -79,7 +78,7 @@ function portStyle(port: DevicePort) {
 <template>
   <div
     class="rack-device-item"
-    :class="{ 'is-selected': selected, 'is-abnormal': hasErrorPort }"
+    :class="{ 'rack-device-item--installed': fillMountingWidth, 'is-selected': selected, 'is-abnormal': hasErrorPort }"
     :style="{ height: `${height}px`, backgroundSize: `100% ${imageSize.height}px` }"
     role="button"
     tabindex="0"
@@ -159,6 +158,10 @@ function portStyle(port: DevicePort) {
   object-fit: contain;
   user-select: none;
   pointer-events: none;
+}
+
+.rack-device-item--installed .rack-device-front-image {
+  object-fit: fill;
 }
 
 .rack-device-front-fallback {

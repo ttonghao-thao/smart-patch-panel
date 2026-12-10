@@ -178,6 +178,7 @@ onUnmounted(() => {
               :style="{ top: `${rect.y}px` }"
               :width="rect.width"
               :height="rect.height"
+              fill-mounting-width
               :device="device"
               :selected-device-id="selectedDeviceId"
               :selected-port-id="selectedPortId"
@@ -265,8 +266,9 @@ onUnmounted(() => {
 .rack-rear-device {
   position: absolute;
   inset-inline: 0;
-  display: grid;
-  place-items: center;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   overflow: hidden;
   background: #34363a;
   color: #e5e7eb;
@@ -275,8 +277,8 @@ onUnmounted(() => {
 .rack-rear-device img {
   display: block;
   width: 100%;
-  height: 100%;
-  object-fit: contain;
+  max-height: 100%;
+  object-fit: fill;
 }
 
 .rack-frame,

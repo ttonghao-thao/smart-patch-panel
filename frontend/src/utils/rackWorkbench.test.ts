@@ -91,14 +91,15 @@ describe('rack workbench model', () => {
     expect(deviceTemplatePageSource).not.toContain('object-fit: fill');
   });
 
-  it('uses the shared split layout and keeps proportional device images in an independent canvas', () => {
+  it('uses the shared split layout and fills the mounting width in the rack canvas', () => {
     expect(rackWorkbenchSource).toContain('<WorkbenchLayout');
     expect(rackWorkbenchSource).toContain('#inspector');
     expect(rackWorkbenchSource).toContain('data-scroll-region="rack-canvas"');
     expect(rackWorkbenchSource).toContain('class="rack-right-panel"');
     expect(rackWorkbenchSource).not.toContain('height: calc(100vh');
     expect(rackDeviceItemSource).toContain('overflow: hidden');
-    expect(rackDeviceItemSource).not.toContain('object-fit: fill');
+    expect(rackCanvasSource).toContain('fill-mounting-width');
+    expect(rackDeviceItemSource).toContain('.rack-device-item--installed .rack-device-front-image');
   });
 
   it('uses only U height presets for proportional rack scaling', () => {

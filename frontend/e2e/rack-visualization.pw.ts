@@ -217,6 +217,52 @@ async function expectEndpoints(page: Page, pairs: number[][]) {
   return Math.max(...await errors());
 }
 
+async function expectPanelsSpanMountingWidth(page: Page, deviceSelector: string) {
+  const panels = page.locator(`${deviceSelector} img`);
+  await expect(panels).toHaveCount(5);
+  await expect.poll(() => panels.evaluateAll((images: HTMLImageElement[]) =>
+    images.every((image) => image.complete && image.naturalWidth > 0))).toBe(true);
+  for (const panel of await panels.all()) {
+    const alignment = await panel.evaluate((image: HTMLImageElement, selector) => {
+      const area = image.closest(selector)!.getBoundingClientRect();
+      const rect = image.getBoundingClientRect();
+      const fittedHeight = Math.min(area.height, area.width * image.naturalHeight / image.naturalWidth);
+      return {
+        left: rect.left - area.left,
+        right: rect.right - area.right,
+        height: rect.height - fittedHeight,
+        centerY: rect.top + rect.height / 2 - area.top - area.height / 2
+      };
+    }, deviceSelector);
+    for (const offset of Object.values(alignment)) expect(offset).toBeCloseTo(0, 1);
+    await expect(panel).toHaveCSS('object-fit', 'fill');
+  }
+}
+
+test('spans the mounting width in device layout and on both full rack faces', async ({ page }, info) => {
+  const writes = await installRackApi(page);
+  await openRack(page, 43);
+  await useMode(page, '放大');
+  await expectPanelsSpanMountingWidth(page, '.rack-device-item');
+  await expectEndpoints(page, [[1101, 1401], [1103, 1403]]);
+  const patchPortOffset = await port(page, 1401).evaluate((hotspot) => {
+    const image = hotspot.closest('.rack-device-image-box')!.querySelector('img')!.getBoundingClientRect();
+    const rect = hotspot.getBoundingClientRect();
+    return { x: (rect.x - image.x) / image.width, y: (rect.y - image.y) / image.height };
+  });
+  expect(patchPortOffset.x).toBeCloseTo(0.13725, 4);
+  expect(patchPortOffset.y).toBeCloseTo(0.497, 3);
+  if (info.project.name === '1440x900') await captureFullRack(page, info, 'mounting-area-device-layout');
+
+  await useMode(page, '显示机柜');
+  await expectFullRackInViewport(page, 42);
+  await expectPanelsSpanMountingWidth(page, '.rack-device-item');
+  await expectPanelsSpanMountingWidth(page, '.rack-rear-device');
+  await expectEndpoints(page, [[1101, 1401], [1103, 1403]]);
+  if (info.project.name === '1440x900') await capture(page, info, 'mounting-area-full-rack');
+  expect(writes).toEqual([]);
+});
+
 async function captureFullRack(page: Page, info: TestInfo, name: string) {
   const viewport = page.viewportSize()!;
   const { height, width } = (await stage(page).boundingBox())!;
@@ -266,8 +312,8 @@ test('renders rack capacities, preset scaling, folded rows and existing panel ar
   }));
   expect(dimensions.map(([height]) => height)).toEqual([60, 120, 180, 60, 60]);
   for (const [height, width, imageHeight, aspect] of dimensions) {
-    expect(width).toBeCloseTo(Math.min(mountingWidth(60), height * aspect), 1);
-    expect(imageHeight).toBeCloseTo(width / aspect, 1);
+    expect(width).toBeCloseTo(mountingWidth(60), 1);
+    expect(imageHeight).toBeCloseTo(Math.min(height, width / aspect), 1);
   }
   const hotspotOffset = await port(page, 1101).evaluate((hotspot) => {
     const imageBox = hotspot.closest('.rack-device-image-box')!;
