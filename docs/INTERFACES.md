@@ -182,6 +182,8 @@ CONTROL.payload={command,target,params}。下表target为报文目标，不是RE
 
 SNMP4J Collector 从管理 IP、受支持版本和团体字均已配置的目标读取系统、接口和 MAC。清空任一配置后，已有目标保留历史观测并暂停 SNMP 采集。资料补齐后复用原目标。OID、端口命名、物理识别及绑定以 [Snmp4jNmsSwitchCollector.java](../backend/src/main/java/com/smartpatch/panel/service/snmp/Snmp4jNmsSwitchCollector.java) 和 [NmsSnmpPollingService.java](../backend/src/main/java/com/smartpatch/panel/service/NmsSnmpPollingService.java) 为准。扫描范围为已配置交换机，覆盖 v1/v2c 支持的系统、接口及 MAC 数据。
 
+`dot1dTpFdbAddress` 和 `dot1dTpFdbPort` 支持同一表列内乱序返回的唯一 OID。MAC 地址和转发表端口按索引关联，桥端口通过 `dot1dBasePortIfIndex` 映射到观测接口。两列遇到重复 OID、超时或协议错误则终止采集。接口列和桥端口映射列校验 OID 递增。
+
 VCT只使用固定Huawei VRP/H3C Comware/Cisco IOS适配器；接口名严格校验，不接受任意CLI。SSHJ连接固定SHA-256主机指纹，密码经部署密钥AES-GCM加密，探测只提供待核对候选值；不自动enable提权。[VctVendorProfile.java](../backend/src/main/java/com/smartpatch/panel/service/vct/VctVendorProfile.java)、[SshjSwitchCliClient.java](../backend/src/main/java/com/smartpatch/panel/service/vct/SshjSwitchCliClient.java)、[VctCredentialCipher.java](../backend/src/main/java/com/smartpatch/panel/service/vct/VctCredentialCipher.java)。
 
 任务状态PENDING/RUNNING/COMPLETED/FAILED/UNSUPPORTED；检测结果NORMAL/FAULT/FAILED/UNSUPPORTED/UNKNOWN。每交换机同一时刻最多一个等待/执行任务，保存四线对、长度、故障距离和受限原始回显；结果由[VctResultParser.java](../backend/src/main/java/com/smartpatch/panel/service/vct/VctResultParser.java)解析。impactConfirmed是实际影响确认；任务受理不等于完成，实机兼容性未验收。
@@ -296,13 +298,14 @@ I29 内部契约已由用户批准。`jobId` 按正十进制 ASCII 字符串传�
 | 路径 | 约定 |
 |---|---|
 | `GET /api/switches`、`GET /api/switches/{id}` | 采集投影，返回字段白名单、最近尝试与最近成功时间，不返回 SNMP 团体字。 |
+| `POST /api/switches/{id}/poll`、`/{id}/discover` | 立即采集。SNMP 采集异常返回 HTTP 502，响应 `message` 描述未收到响应、系统标量不可读或表读取失败阶段。表读取失败提供表 OID 和当次已读取行数。 |
 | `GET /api/switches/assets[/{deviceId}]`、`GET /api/switches/assets/{deviceId}/ports` | 活动交换机分页及资产详情；资产有 `device_id`，未创建网络投影时 `id` 为空。配置端口基于 `ports`，可脱离采集查看。列表支持 `keyword/snmpOnly`。 |
 | `GET /api/switches/{id}/observed-ports?unmatchedOnly=true` | 未建立绑定的有效观测接口。原因 `NON_PHYSICAL` 表示采集明确判定为非物理，`UNBOUND` 表示没有稳定绑定。 |
 | `GET /api/switches/{id}/mac-snapshot` | 最近成功快照，支持 `mac/vlan/devicePortId/switchPortId/current/size`。返回 `collected/snapshotAt` 与全快照去重 MAC、学习接口统计。旧 `mac-table?limit=` 仍提供原历史查询。 |
 | `GET /api/switches/device-ports/{id}/context` | 使用 `ports.id` 查询交换机配置端口、所在机柜和已有规划信息点。传 `switchId` 时校验归属。 |
 | `POST /api/scan-jobs[/preview]` | 请求体使用 `startIp/endIp` 或 `deviceIds`（资产主键），上限 1024 台。仅活动且 SNMP v1/v2c 配置完整的已登记 IPv4 交换机。预览不发送报文；创建时重新校验并保留目标快照。 |
 | `GET /api/scan-jobs[/{id}]` | 列表支持 `jobId/ip/status/from/to` 并统计筛选范围。进度根据成功、失败和未知目标计算，`has_target_details=false` 代表旧任务缺少逐台事实。 |
-| `GET /api/scan-jobs/{id}/targets`、`/{id}/results` | 目标按状态及设备编码/IP 筛选。结果按 `switchId/mac/port/vlan` 分页，只包含成功采集获得的记录。 |
+| `GET /api/scan-jobs/{id}/targets`、`/{id}/results` | 目标按状态及设备编码/IP 筛选。采集失败保留 `error_code=COLLECTION_FAILED`，`error_message` 使用与立即采集相同的诊断。结果按 `switchId/mac/port/vlan` 分页，只包含成功采集获得的记录。 |
 | `POST /api/scan-jobs/{id}/retry` | 可传 `targetIds`（原任务目标主键），为空对象时重试全部失败及未知目标。目标重试再校验当前配置、归属与活动扫描，创建新任务并保留 `parent_job_id`。无逐台记录的旧任务不能重试。 |
 | `GET /api/nms-mac/timeline`、`/events/{id}` | 事件可按 `mac/eventType/status/switchId/devicePortId/from/to` 分页，旧 `limit` 继续可用。 |
 | `GET /api/nms-mac/terminal?mac=` | 接收标准化完整 MAC；按观测交换机、接口、稳定配置端口和 VLAN 分组，保留每组最近观测及历史标记。 |

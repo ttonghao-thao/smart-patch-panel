@@ -3,9 +3,11 @@ package com.smartpatch.panel.service.snmp;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.snmp4j.CommunityTarget;
 import org.snmp4j.PDU;
 import org.snmp4j.Snmp;
@@ -42,12 +44,10 @@ public class Snmp4jNmsSwitchCollector implements NmsSnmpSwitchCollector {
              Snmp snmp = new Snmp(transport)) {
             transport.listen();
             CommunityTarget<UdpAddress> communityTarget = target(target);
-            String sysName = get(snmp, communityTarget, SYS_NAME);
-            if (sysName == null || sysName.isBlank()) {
-                throw new IllegalStateException("SNMP target did not respond: " + target.host());
-            }
-            String sysDescr = get(snmp, communityTarget, SYS_DESCR);
-            String sysObjectId = get(snmp, communityTarget, SYS_OBJECT_ID);
+            // RFC 3418 permits an empty sysName in a successful response.
+            String sysName = get(snmp, communityTarget, SYS_NAME, true);
+            String sysDescr = get(snmp, communityTarget, SYS_DESCR, false);
+            String sysObjectId = get(snmp, communityTarget, SYS_OBJECT_ID, false);
             Map<Integer, String> ifNames = walkIndexed(snmp, communityTarget, IF_NAME);
             Map<Integer, String> ifDescrs = walkIndexed(snmp, communityTarget, IF_DESCR);
             Map<Integer, String> ifTypes = walkIndexed(snmp, communityTarget, IF_TYPE);
@@ -68,20 +68,23 @@ public class Snmp4jNmsSwitchCollector implements NmsSnmpSwitchCollector {
             }
             List<SnmpMacEntry> macEntries = macEntries(snmp, communityTarget);
             return new NmsSnmpSnapshot(sysName, sysDescr, sysObjectId, ports, macEntries);
-        } catch (IOException e) {
-            throw new IllegalStateException("SNMP collect failed for " + target.host(), e);
+        } catch (IOException error) {
+            throw new CollectionException("SNMP UDP 通信失败，请检查采集端网络和交换机管理 IP");
         }
     }
 
     private CommunityTarget<UdpAddress> target(NmsSnmpTarget target) {
         if (target.community() == null || target.community().isBlank()) {
-            throw new IllegalStateException("SNMP community is required for " + target.host());
+            throw new CollectionException("请先配置交换机的 SNMP 团体字");
         }
         if (!("v1".equalsIgnoreCase(target.version()) || "v2c".equalsIgnoreCase(target.version()))) {
-            throw new IllegalStateException("Unsupported SNMP version for " + target.host());
+            throw new CollectionException("请为交换机配置受支持的 SNMP v1 或 v2c");
         }
         @SuppressWarnings("unchecked")
         UdpAddress address = (UdpAddress) GenericAddress.parse("udp:" + target.host() + "/161");
+        if (address == null) {
+            throw new CollectionException("SNMP 目标地址无效，请核对交换机管理 IP");
+        }
         CommunityTarget<UdpAddress> communityTarget = new CommunityTarget<>();
         communityTarget.setCommunity(new OctetString(target.community()));
         communityTarget.setAddress(address);
@@ -91,16 +94,36 @@ public class Snmp4jNmsSwitchCollector implements NmsSnmpSwitchCollector {
         return communityTarget;
     }
 
-    private String get(Snmp snmp, CommunityTarget<UdpAddress> target, String oid) throws IOException {
+    private String get(Snmp snmp, CommunityTarget<UdpAddress> target, String oid, boolean required) throws IOException {
+        OID requested = new OID(oid);
         PDU pdu = new PDU();
         pdu.setType(PDU.GET);
-        pdu.add(new VariableBinding(new OID(oid)));
-        ResponseEvent<UdpAddress> response = snmp.get(pdu, target);
-        if (response == null || response.getResponse() == null || response.getResponse().size() == 0
-            || response.getResponse().getErrorStatus() != PDU.noError || response.getResponse().get(0).isException()) {
+        pdu.add(new VariableBinding(requested));
+        PDU reply = responsePdu(snmp.get(pdu, target));
+        if (reply == null) {
+            if (required) {
+                throw new CollectionException("SNMP 读取 sysName 未收到响应，请检查管理 IP、UDP 161、版本、团体字和来源 ACL");
+            }
             return null;
         }
-        return response.getResponse().get(0).getVariable().toString();
+        if (reply.getErrorStatus() != PDU.noError || reply.size() == 0
+            || reply.get(0).isException() || !requested.equals(reply.get(0).getOid())) {
+            if (required) {
+                throw new CollectionException("交换机已响应，但 SNMP sysName 不可读，请检查设备的 MIB 读取权限");
+            }
+            return null;
+        }
+        return reply.get(0).getVariable().toString();
+    }
+
+    private PDU responsePdu(ResponseEvent<UdpAddress> event) throws IOException {
+        if (event == null) {
+            return null;
+        }
+        if (event.getError() != null) {
+            throw new IOException(event.getError());
+        }
+        return event.getResponse();
     }
 
     private Map<Integer, String> walkIndexed(Snmp snmp, CommunityTarget<UdpAddress> target, String baseOid) throws IOException {
@@ -116,32 +139,49 @@ public class Snmp4jNmsSwitchCollector implements NmsSnmpSwitchCollector {
         OID base = new OID(baseOid);
         OID current = base;
         List<VariableBinding> rows = new ArrayList<>();
+        Set<OID> visitedMacOids = null;
+        if (DOT1D_TP_FDB_ADDRESS.equals(baseOid) || DOT1D_TP_FDB_PORT.equals(baseOid)) {
+            // Some switch agents expose forwarding entries out of order. Track cursors so a cycle fails the collection.
+            visitedMacOids = new HashSet<>();
+            visitedMacOids.add(base);
+        }
         while (true) {
             PDU pdu = new PDU();
             pdu.setType(PDU.GETNEXT);
             pdu.add(new VariableBinding(current));
-            ResponseEvent<UdpAddress> response = snmp.getNext(pdu, target);
-            if (response == null || response.getResponse() == null) {
-                throw new IOException("SNMP table request timed out");
+            PDU reply = responsePdu(snmp.getNext(pdu, target));
+            if (reply == null) {
+                throw walkFailure("SNMP 表读取超时", baseOid, rows.size());
             }
-            PDU reply = response.getResponse();
             if (reply.getErrorStatus() == PDU.noSuchName && target.getVersion() == SnmpConstants.version1) {
                 break;
             }
-            if (reply.getErrorStatus() != PDU.noError || reply.size() == 0) {
-                throw new IOException("SNMP returned an invalid table response");
+            if (reply.getErrorStatus() != PDU.noError) {
+                throw walkFailure("SNMP 表读取返回错误 " + reply.getErrorStatusText(), baseOid, rows.size());
+            }
+            if (reply.size() == 0) {
+                throw walkFailure("SNMP 表响应缺少变量", baseOid, rows.size());
             }
             VariableBinding binding = reply.get(0);
-            if (binding.isException() || !binding.getOid().startsWith(base)) {
+            OID next = binding.getOid();
+            if (binding.isException() || !next.startsWith(base)) {
                 break;
             }
-            if (binding.getOid().compareTo(current) <= 0) {
-                throw new IOException("SNMP table cursor did not advance");
+            if (visitedMacOids != null) {
+                if (!visitedMacOids.add(next)) {
+                    throw walkFailure("SNMP MAC 表响应的 OID 重复", baseOid, rows.size());
+                }
+            } else if (next.compareTo(current) <= 0) {
+                throw walkFailure("SNMP 表响应的 OID 未递增", baseOid, rows.size());
             }
             rows.add(binding);
-            current = binding.getOid();
+            current = next;
         }
         return rows;
+    }
+
+    private CollectionException walkFailure(String reason, String baseOid, int rowsRead) {
+        return new CollectionException(reason + "（表 OID " + baseOid + "，已读取 " + rowsRead + " 行）");
     }
 
     private List<SnmpMacEntry> macEntries(Snmp snmp, CommunityTarget<UdpAddress> target) throws IOException {

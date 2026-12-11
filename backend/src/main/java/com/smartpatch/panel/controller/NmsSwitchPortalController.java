@@ -4,14 +4,18 @@ import com.smartpatch.panel.service.NmsSnmpPollingService;
 import com.smartpatch.panel.service.NmsVctService;
 import com.smartpatch.panel.service.OperationsQuery;
 import com.smartpatch.panel.nms.NmsOperationAuditService;
+import jakarta.servlet.http.HttpServletRequest;
 import java.security.Principal;
+import java.util.Date;
 import java.util.Map;
 import java.util.LinkedHashMap;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.server.ResponseStatusException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -115,6 +119,20 @@ public class NmsSwitchPortalController {
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')")
     public Map<String, Object> poll(@PathVariable Long id, Principal principal) {
         return pollAndAudit(id, "SWITCH_SNMP_POLL", "交换机 SNMP 采集", principal);
+    }
+
+    @ExceptionHandler(NmsSnmpPollingService.CollectionFailure.class)
+    public ResponseEntity<Map<String, Object>> collectionFailure(
+        NmsSnmpPollingService.CollectionFailure failure, HttpServletRequest request
+    ) {
+        HttpStatus status = HttpStatus.BAD_GATEWAY;
+        return ResponseEntity.status(status).body(Map.of(
+            "timestamp", new Date(),
+            "status", status.value(),
+            "error", status.getReasonPhrase(),
+            "path", request.getRequestURI(),
+            "message", failure.getReason()
+        ));
     }
 
     private static final String PORT_SOURCE = """

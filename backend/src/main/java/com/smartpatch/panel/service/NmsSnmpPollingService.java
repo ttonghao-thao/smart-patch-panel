@@ -2,6 +2,7 @@ package com.smartpatch.panel.service;
 
 import com.smartpatch.panel.service.snmp.NmsSnmpSnapshot;
 import com.smartpatch.panel.service.snmp.NmsSnmpSwitchCollector;
+import com.smartpatch.panel.service.snmp.NmsSnmpSwitchCollector.CollectionException;
 import com.smartpatch.panel.service.snmp.NmsSnmpTarget;
 import com.smartpatch.panel.service.snmp.SnmpMacEntry;
 import com.smartpatch.panel.service.snmp.SnmpPortSnapshot;
@@ -11,6 +12,7 @@ import com.smartpatch.panel.rack.RackEventPublisher;
 import java.util.List;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -21,6 +23,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 @Service
 @RequiredArgsConstructor
+@Slf4j
 public class NmsSnmpPollingService {
 
     private final JdbcTemplate jdbcTemplate;
@@ -80,11 +83,15 @@ public class NmsSnmpPollingService {
         try {
             snapshot = collector.collect(snmpTarget);
         } catch (RuntimeException error) {
+            String reason = error instanceof CollectionException failure ? failure.getMessage()
+                : "交换机未返回可用的 SNMP 采集结果，请检查连通性与 SNMP 配置";
+            log.warn("SNMP collection failed switchId={} ip={} version={} scanJobId={} type={} reason={}",
+                switchId, snmpTarget.host(), snmpTarget.version(), scanJobId, error.getClass().getSimpleName(), reason);
             jdbcTemplate.update("""
                 update nms_switches set online_status = 'OFFLINE', last_poll_time = now(), updated_at = now()
                 where id = ? and (mgmt_ip, snmp_version, snmp_community) = (?, ?, ?)
                 """, switchId, switchRow.get("mgmt_ip"), switchRow.get("snmp_version"), switchRow.get("snmp_community"));
-            throw new CollectionFailure();
+            throw new CollectionFailure(reason);
         }
         int updated = jdbcTemplate.update(
             """
@@ -300,9 +307,9 @@ public class NmsSnmpPollingService {
         }
     }
 
-    static final class CollectionFailure extends ResponseStatusException {
-        CollectionFailure() {
-            super(HttpStatus.BAD_GATEWAY, "交换机未返回可用的 SNMP 采集结果，请检查连通性与 SNMP 配置");
+    public static final class CollectionFailure extends ResponseStatusException {
+        public CollectionFailure(String reason) {
+            super(HttpStatus.BAD_GATEWAY, reason);
         }
     }
 

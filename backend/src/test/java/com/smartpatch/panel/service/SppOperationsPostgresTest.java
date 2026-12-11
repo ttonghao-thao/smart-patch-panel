@@ -9,6 +9,7 @@ import static org.mockito.Mockito.when;
 
 import com.smartpatch.panel.service.snmp.NmsSnmpSnapshot;
 import com.smartpatch.panel.service.snmp.NmsSnmpSwitchCollector;
+import com.smartpatch.panel.service.snmp.NmsSnmpSwitchCollector.CollectionException;
 import com.smartpatch.panel.service.snmp.SnmpMacEntry;
 import com.smartpatch.panel.service.snmp.SnmpPortSnapshot;
 import com.smartpatch.panel.service.vct.SwitchCliClient;
@@ -54,8 +55,9 @@ class SppOperationsPostgresTest {
             """, Long.class, retry);
         when(collector.collect(argThat(target -> target != null && target.host().equals("192.0.2.10"))))
             .thenReturn(new NmsSnmpSnapshot("zero", "fixture", null, List.of(), List.of()));
+        String failureReason = "SNMP 表读取超时（OID 1.3.6.1.2.1.17.4.3.1.2）";
         when(collector.collect(argThat(target -> target != null && target.host().equals("192.0.2.11"))))
-            .thenThrow(new IllegalStateException("fixture timeout"))
+            .thenThrow(new CollectionException(failureReason))
             .thenReturn(new NmsSnmpSnapshot("retry", "fixture", null,
                 List.of(new SnmpPortSnapshot(101, "Gi1/0/1", "Gi1/0/1", 6, "UP", "UP", 1000L)),
                 List.of(new SnmpMacEntry(101, "02:01:02:03:04:05", 10))));
@@ -68,7 +70,8 @@ class SppOperationsPostgresTest {
         assertThat(original).containsEntry("success_count", 1).containsEntry("failure_count", 1).containsEntry("result_count", 0L);
         var rows = jdbc.queryForList("select * from scan_job_targets where job_id = ? order by id", first);
         assertThat(rows.get(0)).containsEntry("status", "SUCCESS").containsEntry("mac_count", 0);
-        assertThat(rows.get(1)).containsEntry("status", "FAILED").containsEntry("error_code", "COLLECTION_FAILED");
+        assertThat(rows.get(1)).containsEntry("status", "FAILED").containsEntry("error_code", "COLLECTION_FAILED")
+            .containsEntry("error_message", failureReason);
         assertThatThrownBy(() -> scans.retry(first, List.of((Long) rows.get(0).get("id")), "test"))
             .isInstanceOf(ResponseStatusException.class);
 

@@ -13,6 +13,7 @@ import com.smartpatch.panel.nms.NmsOperationAuditService;
 import com.smartpatch.panel.nms.NmsServiceHealthService;
 import com.smartpatch.panel.service.snmp.NmsSnmpSnapshot;
 import com.smartpatch.panel.service.snmp.NmsSnmpSwitchCollector;
+import com.smartpatch.panel.service.snmp.NmsSnmpSwitchCollector.CollectionException;
 import com.smartpatch.panel.service.snmp.SnmpMacEntry;
 import com.smartpatch.panel.service.snmp.SnmpPortSnapshot;
 import java.util.List;
@@ -102,5 +103,34 @@ class NmsSnmpPollingServiceTest {
 
         assertEquals(HttpStatus.BAD_REQUEST, error.getStatusCode());
         verifyNoInteractions(collector, portBindingService);
+    }
+
+    @Test
+    void reportsTheCollectorDiagnosticAndKeepsExistingPortObservations() {
+        String reason = "SNMP 读取 sysName 未收到响应";
+        when(jdbcTemplate.queryForList(startsWith("select sw.id"), eq(3L))).thenReturn(List.of(Map.of(
+            "id", 3L, "mgmt_ip", "192.168.1.2", "snmp_version", "v2c", "snmp_community", "fixture-community"
+        )));
+        when(collector.collect(any())).thenThrow(new CollectionException(reason));
+
+        var error = assertThrows(NmsSnmpPollingService.CollectionFailure.class, () -> service.pollSwitch(3L));
+
+        assertEquals(HttpStatus.BAD_GATEWAY, error.getStatusCode());
+        assertEquals(reason, error.getReason());
+        verify(jdbcTemplate).update(startsWith("update nms_switches set online_status = 'OFFLINE'"),
+            eq(3L), eq("192.168.1.2"), eq("v2c"), eq("fixture-community"));
+        verifyNoInteractions(portBindingService);
+    }
+
+    @Test
+    void doesNotExposeRawCollectorExceptions() {
+        when(jdbcTemplate.queryForList(startsWith("select sw.id"), eq(3L))).thenReturn(List.of(Map.of(
+            "id", 3L, "mgmt_ip", "192.168.1.2", "snmp_version", "v2c", "snmp_community", "fixture-community"
+        )));
+        when(collector.collect(any())).thenThrow(new IllegalStateException("raw target data with fixture-community"));
+
+        var error = assertThrows(NmsSnmpPollingService.CollectionFailure.class, () -> service.pollSwitch(3L));
+
+        assertEquals("交换机未返回可用的 SNMP 采集结果，请检查连通性与 SNMP 配置", error.getReason());
     }
 }
