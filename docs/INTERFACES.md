@@ -244,7 +244,7 @@ CAD 任务上传使用 `POST /api/cad/imports`，multipart 参数为已有 `buil
 | `/api/cad/queue`、`/api/cad/engine/capabilities` | GET。队列与在线转换器已启用的格式能力 |
 | `/api/cad/floors/{id}/geometry` | GET。已发布空间及规划图层，按原图版本提供 |
 
-既有 `review`、`candidates`、`registration`、`regions`、`assistance`、`floor-capacity`、`publish` 保留。已保存的 `reviewVersion` 控制写入，`publish` 使用 query 传版本。复核可以附带 `roomGeometries` 和 `decisions`，分别保存房间边界和资产/规划对象的动作。新建交换机时，发布请求可在 JSON 中按设备候选 ID 提供 `version/community/ipAddress`，这些值随现有设备管理流程使用。DTU 和电子配线架继续按已登记资产关联。显式两端端口证据可经现有规划校验建立规划连接。发布和业务绑定在同一个数据库事务。所有读操作需登录，写操作限 ADMIN 或 SUPER_ADMIN。 [Controller 和权限](../backend/src/main/java/com/smartpatch/panel/controller/CadImportController.java)
+既有 `review`、`candidates`、`registration`、`regions`、`assistance`、`floor-capacity`、`publish` 保留。已保存的 `reviewVersion` 控制写入，`publish` 使用 query 传版本。复核可以附带 `roomGeometries` 和 `decisions`，分别保存房间边界和资产/规划对象的动作。新建交换机时，发布请求可在 JSON 中按设备候选 ID 提供 `version/community/ipAddress`，这些值随现有设备管理流程使用。DTU 和电子配线架继续按已登记资产关联。显式两端端口证据可经现有规划校验建立规划连接。发布和业务绑定在同一个数据库事务。失败由该事务回滚。已发布数据的版本回退按 [部署恢复](DEPLOYMENT.md#cad-v2-升级) 核验。所有读操作需登录，写操作限 ADMIN 或 SUPER_ADMIN。 [Controller 和权限](../backend/src/main/java/com/smartpatch/panel/controller/CadImportController.java)
 
 详情继续提供 `existingFloors`、`existingRooms`、`floorCapacity`、候选及坐标。V2 增加 `sourceFormat`、`confidenceLevel`、`evidence`、`sourceX/sourceY`、`floorX/floorY`、`transformVersion`。原有候选数据和 SVG 可继续查看。编号规则入口 `/api/cad/recognition-rules` 保留楼栋作用域，`sourcePattern` 含唯一 `#` 数字占位符。
 
@@ -277,7 +277,7 @@ I29 内部契约已由用户批准。`jobId` 按正十进制 ASCII 字符串传�
 | 边界 | 当前默认/行为 |
 |---|---|
 | HTTP入口 | Vite 开发服务默认 5173。Compose 宿主 8088 → Nginx 80，Backend 8080 默认映射到 `127.0.0.1`，converter 8090 仅在容器网络可用 |
-| 数据与缓存 | PostgreSQL 16、Redis 7 的宿主端口默认映射到 `127.0.0.1`。Compose 要求 `POSTGRES_PASSWORD`。Flyway 扫描 `final-schema`，V1 空库基线及 V2/V3 CAD、V4 配线架核验、V5 型号背面样张、V6 基础资料、V7 系统配置审计及 V8 DTU 任务增量 |
+| 数据与缓存 | PostgreSQL 16、Redis 7 的宿主端口默认映射到 `127.0.0.1`。Compose 要求 `POSTGRES_PASSWORD`。Flyway 位置及当前迁移链见 [运行 Schema](DOMAIN_MODEL.md#schema) |
 | MQTT | `APP_MQTT_*` 同步默认配置，Gateway 管理单一活动连接、重试和重载。可选 `mqtt-broker` profile 或外部 Broker。内置 Mosquitto 默认允许匿名接入，宿主绑定由 `MQTT_BIND_ADDRESS` 控制 |
 | 身份与时效 | `JWT_SECRET` 至少 32 字节。新库默认用 `APP_BOOTSTRAP_ADMIN_PASSWORD` 创建 `admin` 并要求首次改密。用户缓存默认 15s，WebSocket 一次性票据默认 30s，均在当前进程。按实际来源设置 `APP_CORS_ALLOWED_ORIGINS` |
 | 观测 | SNMP周期默认关闭、120s间隔；RFID 核验与独立 SNMP 诊断新鲜度分别默认 5m，后台每 10 秒检查失效或待重算的台账；DTU心跳超时180s、指标历史7天 |
@@ -285,7 +285,7 @@ I29 内部契约已由用户批准。`jobId` 按正十进制 ASCII 字符串传�
 | 文件/CAD | 普通上传 20 MiB、CAD 256 MiB。Spring 文件 256 MB、请求 260 MB，Nginx 260m。转换参数 4 MiB、单文件结果 32 MiB、执行默认 600 秒。等待容量默认 20，计算并发为 1。Backend 连接 10 秒、响应读取 660 秒 |
 | Excel预览 | Compose 将 `APP_IMPORT_PREVIEW_*` 传给 Backend，默认 TTL 30m、MAX_ENTRIES 100、MAX_ROWS 50000、CLEANUP_DELAY_MS 60000，作用域为当前进程 |
 | CAD运行 | 本地及 Compose 都使用同一 CAD V2 HTTP 入口。Compose 默认运行上限 4 CPU / 8 GiB，无启动资源预留。内存加交换空间总上限等于内存上限，CPU 竞争时采用较低权重。进程组默认内存保护值 3,584 MiB，较低的 cgroup 上限会下调该值。单任务工作目录上限 2 GiB，同一执行令牌最多启动三次 |
-| 日志与时间 | Compose 业务包默认 INFO，可用 `BACKEND_LOG_LEVEL` 调整。非 Compose 应用默认 DEBUG，会记录完整 MQTT Payload。Compose 时区默认 Asia/Shanghai，协议时间戳为 Unix 毫秒 |
+| 日志与时间 | Compose 业务包默认 INFO，可用 `BACKEND_LOG_LEVEL` 调整。非 Compose 默认 DEBUG，可能记录完整 MQTT Payload。业务动作审计取认证 Principal，协议原文与应用日志分别留存。Compose 时区默认 Asia/Shanghai，协议时间戳为 Unix 毫秒 |
 | 镜像版本 | `APP_BUILD_VERSION` 在构建时写进 Backend 和 Frontend 镜像。部署脚本经 Nginx 核对 `/api/health` 和 `/build-info.json` |
 
 目标环境验收状态见 [TASK_BOARD](TASK_BOARD.md)。

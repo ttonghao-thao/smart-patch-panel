@@ -46,6 +46,19 @@ curl --fail --silent --show-error "$APP_URL/build-info.json"
 
 随后按变更范围核对角色操作、WebSocket/SSE、CAD 文件读写及设备链路。Broker 登录、上报、设备动作与备份恢复按各自的现场步骤记录结果。[浏览器回归](FRONTEND_UI.md#浏览器验证) · [设备与业务回归](regression/README.md)
 
+## 生产基线只读取证
+
+生产版本及验收状态写入 [恢复检查点](TASK_BOARD.md#恢复检查点)。有已授权入口时在同一时间窗口核对：
+
+| 证据 | 只读来源 |
+|---|---|
+| 应用提交 | Nginx 后的两个版本端点与部署 checkout 或源码包 `.deployment-commit`；登记是否存在配置覆盖或混合版本 |
+| 镜像、运行状态 | `docker compose --env-file .env ps -a`；对 Backend、Frontend、CAD 等实际容器用定向 `docker inspect --format` 取镜像 ID/标签、状态及健康状态 |
+| 数据库版本 | 用既有数据库只读通道查询 `flyway_schema_history`，核对成功版本、脚本及校验值，与对应提交的 [运行迁移链](DOMAIN_MODEL.md#schema) 比较 |
+| 关键配置 | 记录目标 Compose 项目、已批准的配置发布版本或脱敏摘要，以及 Broker 来源、CAD 配额和持久化路径核验结论；日志归档按访问权限管理 |
+
+无对应证据的字段记为未知。提交中仅保留版本、状态及脱敏结论。生产升级后重新校准，现场业务验收单独登记。
+
 ## 源码包和离线镜像
 
 - 联网构建的服务器也可用 `./scripts/package-deployment.sh` 从干净 Git 提交生成源码 ZIP。解压到目标目录，单独准备 `.env` 后使用同一部署入口。部署版本取自包内 `.deployment-commit`。
@@ -59,7 +72,7 @@ curl --fail --silent --show-error "$APP_URL/build-info.json"
 
 ## Schema 与 SPP 运维升级
 
-新库执行 V1–V10，已部署库只追加尚未执行的版本。升级前对数据库和上传目录做同点备份并先在隔离副本验证。V9 保存扫描逐台状态及采集事实，V10 对齐 OPERATOR 与 VIEWER 角色。核对旧扫描和 VCT 记录、登录权限、既有 DTU 下发及新任务恢复。回退到 V8 应用需配套相应备份；保留升级后新增的任务和账号变更以便对账。 [SPP 升级证据](changes/2026-12-09-spp-network-operations.md#验收证据) · [现场门槛](TASK_BOARD.md#platform)
+选择已核准的应用版本及其 [运行迁移链](DOMAIN_MODEL.md#schema)，同链已部署库只追加尚未执行的版本。升级前对数据库和上传目录做同点备份并先在隔离副本验证。V9 保存扫描逐台状态及采集事实，V10 对齐 OPERATOR 与 VIEWER 角色。核对旧扫描和 VCT 记录、登录权限、既有 DTU 下发及新任务恢复。回退到 V8 应用需配套相应备份；保留升级后新增的任务和账号变更以便对账。 [SPP 升级证据](changes/2026-12-09-spp-network-operations.md#验收证据) · [现场门槛](TASK_BOARD.md#platform)
 
 ## CAD V2 升级
 

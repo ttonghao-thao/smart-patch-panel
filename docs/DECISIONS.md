@@ -6,7 +6,7 @@
 
 | 决定 | 当前有效范围/原因 | 依据 |
 |---|---|---|
-| 基线知识入口 | 首次读PROJECT_CORE，每项任务读精简TASK_BOARD，再按需读1～2份核心文档相关章节；不递归展开引用或重读未变化内容。事实优先级及唯一职责不变，历史默认不读 | 四阶段重建及2026-09-12文档减载要求；替代ADR-002的入口/最高事实源规定 |
+| 基线知识入口 | 新会话的三段入口、按任务读取及阶段持久化规则维护在 [AGENTS](../AGENTS.md)；核心文档职责见 [PROJECT_CORE](PROJECT_CORE.md#文档分工) | 四阶段重建及2026-09-12文档减载要求；替代ADR-002的入口/最高事实源规定 |
 | 串行/并行协作 | Git承接跨终端交付；并行修改使用隔离分支，切换终端前提交推送、接手--ff-only；不丢弃未提交用户工作 | [ADR-001](decisions/ADR-001-github-multi-terminal-workflow.md) |
 | 可靠MQTT入站 | 原报文先独立落库再业务处理，精确身份、等待REGISTER后重放；保留失败证据 | [ADR-004](decisions/ADR-004-mqtt-inbound-reliability-and-identity.md) |
 | MQTT上行新增字段兼容 | 必须支持规范字段；非规范新增字段忽略，不校验、不写入业务字段、不处理；原始报文审计保留。panel_uid不作为MQTT上行字段 | 2026-11-24用户确认；[变更记录](changes/2026-11-24-mqtt-unknown-fields.md) |
@@ -17,7 +17,7 @@
 | 型号/实例边界 | 型号与现场资产分离，确认端口原子保存并稳定绑定；具体身份与型号限制只见DOMAIN_MODEL | [ADR-008](decisions/ADR-008-device-model-rack-instance-boundary.md)、[ADR-017](decisions/ADR-017-device-model-port-atomic-configuration.md)、[ADR-026](decisions/ADR-026-device-panel-sample-height-and-operator-boundary.md) |
 | 型号背面与机柜显示 | 背面样张按型号管理，机柜背面只读；规划操作使用正面端口和链路台账 | [机柜正背面与端口实时刷新](changes/2026-12-08-rack-rear-and-port-refresh.md) |
 | MQTT资产来源 | DTU/配线架由上报建档；资产资料与协议身份分离。通用事实写入及HTTP heartbeat旁路已按ADR-030关闭 | [ADR-010](decisions/ADR-010-mqtt-managed-device-assets.md)、[ADR-012](decisions/ADR-012-dtu-panel-model-policy-and-device-views.md) |
-| 数据库迁移基线 | 新库执行合并 V1 及后续增量，当前到 V10。来自同一最终迁移链的库按原版本顺序追加。早期 `db/migration` 旧链与最终 V1 的跨基线接管无通用升级路径 | [ADR-011](decisions/ADR-011-final-schema-baseline.md)、[ADR-033](decisions/ADR-033-reset-to-single-final-schema.md) |
+| 数据库迁移基线 | 最终基线采用单一运行迁移链，版本维护在 [运行 Schema](DOMAIN_MODEL.md#schema)。旧链跨基线接管无通用升级路径 | [ADR-011](decisions/ADR-011-final-schema-baseline.md)、[ADR-033](decisions/ADR-033-reset-to-single-final-schema.md) |
 | 基础资料与业务身份 | 保留四种内置设备的身份及专项操作，新增通用分类。房间分类派生机柜资格，端口用途独立于接口。 | [基础资料](DOMAIN_MODEL.md#基础资料) |
 | DTU 参数任务 | 先持久化快照与执行关联再发布，按设备证据确认结果。重试定向发送同一快照，按协议和任务证据阻止潜在覆盖。 | [任务契约](INTERFACES.md#dtu-config-tasks) |
 | 规划与核验证据 | 手工与静态来源分开，配线架实测 RFID 对比平台期望，交换机 SNMP 独立诊断，不构造精确实际跳线。详细规则只见DOMAIN_MODEL | [ADR-034](decisions/ADR-034-panel-rfid-ledger.md)、[ADR-014](decisions/ADR-014-manual-planning-static-actual-boundary.md)、[ADR-016](decisions/ADR-016-rfid-snmp-planned-link-verification.md) |
@@ -46,12 +46,13 @@
 | ADR-003手工DTU与CUSTOM/DISCOVERED生命周期 | Superseded | [ADR-010](decisions/ADR-010-mqtt-managed-device-assets.md)；历史原文保留 |
 | ADR-008设备实例名称+编号 | Superseded（部分） | [ADR-009](decisions/ADR-009-unified-device-port-identity-and-rack-planning.md)统一业务ID；型号/实例分离仍有效 |
 | ADR-009手工规划必须绑定信息点/楼层必选 | Superseded（部分） | [ADR-014](decisions/ADR-014-manual-planning-static-actual-boundary.md)；当前关系见DOMAIN_MODEL |
-| ADR-009“所有devices.device_id全局唯一” | Confirmed | [ADR-031](decisions/ADR-031-confirmed-baseline-domain-and-cad-rules.md)；V17改为全局唯一索引 |
+| ADR-009“所有devices.device_id全局唯一” | Confirmed | [ADR-031](decisions/ADR-031-confirmed-baseline-domain-and-cad-rules.md)；现行约束见 [设备身份](DOMAIN_MODEL.md#device) |
 | ADR-013两个配线架RFID构造actual_port_links | Superseded（部分） | [ADR-016](decisions/ADR-016-rfid-snmp-planned-link-verification.md)；四类查询完成主题仍有效 |
 | ADR-014精确静态/实际端口对比 | Superseded（部分） | [ADR-016](decisions/ADR-016-rfid-snmp-planned-link-verification.md)；MANUAL/STATIC业务边界保留 |
 | ADR-015规划/实际与旧四态聚合 | Superseded（部分） | [ADR-016](decisions/ADR-016-rfid-snmp-planned-link-verification.md)；端口只读与受控LED保留 |
 | ADR-018“聚合但保留全部历史模块” | Superseded（部分） | [ADR-019](decisions/ADR-019-p2-scope-cleanup-and-real-snmp-mac-scan.md)、[ADR-020](decisions/ADR-020-remove-health-and-consolidate-ops-loop.md)、[ADR-022](decisions/ADR-022-remove-legacy-batch-operations.md)、[ADR-024](decisions/ADR-024-service-command-query-and-test-command-boundary.md)；业务主入口+页内导航保留 |
 | ADR-028 首期文件格式与识别执行 | 已替代。支持 DWG、ASCII/Binary DXF 和持久化单并发，保留楼栋、复核、事务发布 | [V2 替换](changes/2026-12-01-cad-recognition-v2.md) |
+| 旧机柜主线改版 `766dfdb` | 在 main 被 `c4dcf27` 回退 | 当前开发分支保留后续演进，使用 [机柜设计入口](rack-visualization-redesign.md)；分支及候选证据见 [DOC-02](changes/2026-12-12-document-governance.md#基线与分支) |
 | ADR-011当前V1不含演进语句、运行V1后追加V2～V17 | Superseded（部分） | [ADR-033](decisions/ADR-033-reset-to-single-final-schema.md)将原V1～V17折叠为单一V1；空库基线和历史链隔离仍有效 |
 
 D01～D07由ADR-031确认，D08～D10由ADR-032确认。十项业务裁决均已完成，不再作为BLOCKED事项。

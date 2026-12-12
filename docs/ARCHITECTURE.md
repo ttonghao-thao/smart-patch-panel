@@ -25,9 +25,11 @@ flowchart LR
 | Backend | API、身份校验、业务事务、MQTT/SNMP/SSH适配、任务与审计；[pom.xml](../backend/pom.xml) |
 | cad-converter | CPU 单任务进程组执行格式标准化、矢量优先识别和 SVG 渲染；业务权限、复核与发布由 Backend 执行；[app.py](../cad-converter/app.py) |
 | PostgreSQL | 配置、设备投影、观测、任务和业务记录；Flyway 执行 final-schema V1 和后续增量迁移 |
-| Redis | Spring缓存；用户详情短缓存使用Redis，Excel预览仍在Backend进程内并不共享 |
+| Redis | Spring 业务缓存，例如 Dashboard 摘要；鉴权用户短缓存、Excel 预览及实时票据由 Backend 进程持有 |
 | 文件目录 | LocalStorageService承接上传与公开下载；HTTP转换模式与Backend共享同一路径 |
 | Compose | 上述服务加可选Broker；[docker-compose.yml](../docker-compose.yml) |
+
+浏览器使用 Vue 3、TypeScript、Vite、Element Plus、Pinia、Vue Router 和 Axios，专题视图使用 ECharts、OpenLayers 和 Three.js。Backend 以 Java 17 为编译目标，使用 Spring Boot 3.3.5、MyBatis-Plus/JdbcTemplate、Spring Security/JWT、Paho、SNMP4J 和 SSHJ。CAD 使用 Python 3.12、FastAPI、ezdxf、LibreDWG、Shapely、NumPy、SciPy、OpenCV Headless 和 NetworkX。服务镜像与基础设施版本见 [Compose](../docker-compose.yml)。
 
 ## 源码职责
 
@@ -40,7 +42,7 @@ flowchart LR
 | backend/.../security、config | JWT、用户详情缓存、首次改密、角色、CORS和实时连接配置 |
 | backend/.../service/snmp、service/vct | SNMP采集、固定厂商CLI适配、凭据加密、SSH执行和结果解析 |
 | backend/.../resource、phase2、nms | 通用资源注册表、告警/通知及遗留底层服务；仍在同一应用中 |
-| backend/src/main/resources/db/final-schema | V1 合并起点，当前执行 V1–V10。后续只追加；db/migration 为历史记录 |
+| backend/src/main/resources/db/final-schema | 运行迁移见 [Schema 基线](DOMAIN_MODEL.md#schema) |
 
 `phase2/phase3`是保留的实现/URL命名，不是独立服务。后台worker及定时任务仍在Backend进程，数据库任务表不代表独立调度集群。
 
@@ -60,7 +62,7 @@ DTU 参数下发统一使用独立任务事务。先提交任务、目标、尝�
 
 ## 页面与实时读取
 
-当前侧栏4组17个主入口：工作台2、资源台账6、运维闭环3、系统6；SPP运维、服务中心、帮助等使用页内导航。完整菜单由AdminLayout定义，不从旧README的功能列表推导。
+菜单与浏览器交互见 [FRONTEND_UI](FRONTEND_UI.md)，路由以 [index.ts](../frontend/src/router/index.ts) 和 AdminLayout 为准。
 
 全局主题在 [theme.css](../frontend/src/styles/theme.css) 定义。侧栏和工作台按账号与页面记忆浏览器内的布局。机柜、端口与楼层页面复用 [WorkbenchLayout](../frontend/src/components/WorkbenchLayout.vue) 分配导航、画布及详情空间。实施阶段、组件约定与浏览器回归入口统一见[前端 UI 设计与实施](FRONTEND_UI.md)。
 

@@ -1,6 +1,13 @@
 # DOMAIN_MODEL
 
-本文集中维护对象身份、关系、状态含义；接口序列化见[INTERFACES](INTERFACES.md)。依据是 [最终 Schema 目录](../backend/src/main/resources/db/final-schema) 和业务服务。V1 是合并起点，当前增量到 V10。
+本文集中维护对象身份、关系、状态含义；接口序列化见[INTERFACES](INTERFACES.md)。依据是 [最终 Schema 目录](../backend/src/main/resources/db/final-schema) 和业务服务。
+
+<a id="schema"></a>
+## 运行 Schema
+
+本分支从合并后的 V1 起步，V2/V3 为 CAD 与复核保护、V4 为 RFID 核验、V5 为背面样张、V6 为基础资料、V7 为系统配置审计与原 OPERATOR 约束、V8 为 DTU 参数任务、V9 为 SPP 采集事实、V10 为账号角色与 VIEWER。
+
+[application.yml](../backend/src/main/resources/application.yml) 启用 Flyway、扫描 `classpath:db/final-schema` 并设置 `baseline-on-migrate: false`。同链只追加迁移。历史 `db/migration` 供追溯，旧链库的接管边界见 [ADR-033](decisions/ADR-033-reset-to-single-final-schema.md)。
 
 <a id="space"></a>
 ## 空间与安装
@@ -128,7 +135,7 @@ CAD 的百分比坐标用于楼层定位。声明单位保留在来源记录，�
 
 commands/command_logs、查询等待集合和映射目标描述控制生命周期；广播有目标快照与逐DTU响应；OTA最终由目标版本REGISTER确认。协议判据集中在[INTERFACES](INTERFACES.md#mqtt)。
 
-告警事实、合规状态、处置时间线与work_orders分离；当前正式创建入口为告警转工单，通用工单资源只读；表结构可表达其他来源不代表已提供独立建单入口。MAC事件使用规划与登记基线结合真实快照，不等于识别终端设备种类。VCT任务状态与检测结果分离，COMPLETED不代表NORMAL；报表/导出也不构成新的事实源。
+告警事实、合规状态、处置时间线与work_orders分离；通用工单资源只读；告警转工单专用入口按告警行串行化转单，数据库对非空 `work_orders.alert_id` 保证唯一。告警事实与时间线的现行 Schema 在 V1，旧变更记录中的 V11 属于折叠前版本。MAC事件使用规划与登记基线结合真实快照，不等于识别终端设备种类。VCT任务状态与检测结果分离，COMPLETED不代表NORMAL；报表/导出也不构成新的事实源。
 
 
 ## DTU 参数下发任务

@@ -35,7 +35,7 @@
 
 ## 数据库迁移协作
 
-- 新库从 `V1__final_schema.sql` 起步，按运行目录执行后续增量，当前到 V10。新增迁移前同步目标分支并检查最大版本。版本号基于 `db/final-schema`。
+- 迁移链及版本以 [DOMAIN_MODEL](docs/DOMAIN_MODEL.md#schema) 和运行目录为准。新增迁移前核对目标分支的最高版本。
 - 创建迁移后立即在 Issue 或 PR 中声明版本号。
 - 合并前再次同步主线并运行 `scripts/check-repository-governance.ps1`，重复版本必须在合并前改号。
 - 已进入共享主线或部署环境的 migration 只允许追加修复，不允许重写。
@@ -65,7 +65,7 @@ Pull Request 必须说明：
 
 自动化命令集中在 [GitHub CI](.github/workflows/ci.yml)。交付前核对与改动匹配的检查结果，部署后按[云端验收](docs/DEPLOYMENT.md#云端验收)核对运行链路和实际响应。
 
-准备切换人员或终端前：
+准备切换人员或终端前核对工作区及差异，获得本次发布授权后再推送：
 
 ```bash
 git diff --check

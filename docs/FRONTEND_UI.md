@@ -50,6 +50,10 @@ UI_E2E_PRODUCTION=1 UI_VISUAL=1 npm run test:ui
 
 `/dev/ui-gallery` 由 Vite 开发环境注册。生产构建验证应检查路由和 Gallery 页面模块均已从产物移除。
 
+## 机柜和设备样张
+
+设备布局与显示机柜共用 RackCanvas。安装面、U 位、正背面、端口热区及规划线坐标见 [二维机柜规范](rack-visualization-redesign.md#安装面与坐标)。宽度专项及完整浏览器矩阵见 [样张宽度验证](changes/2026-12-10-rack-panel-width.md#验证)；当前风险由 [RACK-03](TASK_BOARD.md#assets) 跟踪。
+
 ## 设备管理运行状态
 
 设备管理页打开后，每 10 秒按已应用的筛选条件查询设备概览。上一轮请求仍在处理时跳过本次轮询。点击“刷新”立即发起新查询，设备概览返回后更新在线、离线及筛选结果。离开页面后停止轮询。DTU 与配线架状态以服务端记录为准。[设备刷新验证](changes/2026-11-30-device-runtime-refresh.md)

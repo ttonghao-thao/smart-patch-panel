@@ -4,6 +4,9 @@
 
 ## 索引
 
+- [DOC-02 项目文档、生产基线与上下文治理](2026-12-12-document-governance.md)
+- [交换机 SNMP 采集失败诊断](2026-12-11-snmp-collection-diagnostics.md)
+- [RACK-01 机柜样张宽度修复](2026-12-10-rack-panel-width.md)
 - [项目文档、任务与恢复检查点治理](2026-12-09-document-governance.md)
 - [SPP 运维工作台](2026-12-09-spp-network-operations.md)
 - [基础资料、系统配置与 DTU 下发](2026-12-09-basic-data-system-config.md)

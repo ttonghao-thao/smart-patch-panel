@@ -191,7 +191,7 @@
 
 确认文档需区分初始基线与按顺序应用后的最终结构。不能把历史V45当作待执行的当前迁移。
 
-证据：[PROJECT_CORE.md:L106](../../baseline-2026-09-09/PROJECT_CORE.md#L106)；[README.md:L769](../../../../README.md#L769)；[V45__mqtt_port_state_and_mapping_delivery.sql:L1](../../../../backend/src/main/resources/db/migration/V45__mqtt_port_state_and_mapping_delivery.sql#L1)；[V16__cad_review_evidence.sql:L1](../../../../backend/src/main/resources/db/final-schema/V1__final_schema.sql#L1)。
+证据：[PROJECT_CORE.md:L106](../../baseline-2026-09-09/PROJECT_CORE.md#L106)；[README.md:L769](https://github.com/ttonghao-thao/smart-patch-panel/blob/f8779a648d71729bcb0912f283b622b2bf5239f4/README.md#L769)；[V45__mqtt_port_state_and_mapping_delivery.sql:L1](../../../../backend/src/main/resources/db/migration/V45__mqtt_port_state_and_mapping_delivery.sql#L1)；[V16__cad_review_evidence.sql:L1](../../../../backend/src/main/resources/db/final-schema/V1__final_schema.sql#L1)。
 
 ### C14 README仍把已移除模块列为已实现
 
@@ -202,7 +202,7 @@
 
 确认过期陈述。扫码查看保留、独立巡检下线，两者不能合并为同一能力。
 
-证据：[README.md:L124](../../../../README.md#L124)；[PROJECT_CORE.md:L114](../../baseline-2026-09-09/PROJECT_CORE.md#L114)；[V8__p2_menu_cleanup_and_snmp_mac_scan.sql:L41](../../../../backend/src/main/resources/db/final-schema/V1__final_schema.sql#L41)；[index.ts:L127](../../../../frontend/src/router/index.ts#L127)；[MobileInfoPointController.java:L22](../../../../backend/src/main/java/com/smartpatch/panel/controller/MobileInfoPointController.java#L22)。
+证据：[README.md:L124](https://github.com/ttonghao-thao/smart-patch-panel/blob/f8779a648d71729bcb0912f283b622b2bf5239f4/README.md#L124)；[PROJECT_CORE.md:L114](../../baseline-2026-09-09/PROJECT_CORE.md#L114)；[V8__p2_menu_cleanup_and_snmp_mac_scan.sql:L41](../../../../backend/src/main/resources/db/final-schema/V1__final_schema.sql#L41)；[index.ts:L127](../../../../frontend/src/router/index.ts#L127)；[MobileInfoPointController.java:L22](../../../../backend/src/main/java/com/smartpatch/panel/controller/MobileInfoPointController.java#L22)。
 
 ### C15 旧API清单混入删除、禁止和已换契约的接口
 
@@ -268,7 +268,7 @@
 
 确认该设计要求未完整实现。当前百分比渲染不等于真实长度标定；不在本阶段猜测是否应保留这项要求。
 
-证据：[app.py:L515](../../../../cad-converter/app.py#L515)；[app.py:L628](../../../../cad-converter/app.py#L628)；[CadImportService.java:L198](../../../../backend/src/main/java/com/smartpatch/panel/service/CadImportService.java#L198)；[CAD说明](../../../CAD-DXF文件交付与系统处理说明（B级）.docx) 正文段落P52。
+证据：[app.py:L515](https://github.com/ttonghao-thao/smart-patch-panel/blob/f8779a648d71729bcb0912f283b622b2bf5239f4/cad-converter/app.py#L515)；[app.py:L628](https://github.com/ttonghao-thao/smart-patch-panel/blob/f8779a648d71729bcb0912f283b622b2bf5239f4/cad-converter/app.py#L628)；[CadImportService.java:L198](../../../../backend/src/main/java/com/smartpatch/panel/service/CadImportService.java#L198)；[CAD说明](../../../CAD-DXF文件交付与系统处理说明（B级）.docx) 正文段落P52。
 
 ### C21 CAD项目级符号映射编辑没有完整链路
 
@@ -279,7 +279,7 @@
 
 确认表存在不等于映射工作台实现。可编辑点位serviceType与项目符号识别规则是不同能力；后者记PARTIAL/Planned待裁决。
 
-证据：[app.py:L631](../../../../cad-converter/app.py#L631)；[CadImportService.java:L178](../../../../backend/src/main/java/com/smartpatch/panel/service/CadImportService.java#L178)；[CadImportService.java:L197](../../../../backend/src/main/java/com/smartpatch/panel/service/CadImportService.java#L197)；[CAD说明](../../../CAD-DXF文件交付与系统处理说明（B级）.docx) P105/P116。
+证据：[app.py:L631](https://github.com/ttonghao-thao/smart-patch-panel/blob/f8779a648d71729bcb0912f283b622b2bf5239f4/cad-converter/app.py#L631)；[CadImportService.java:L178](../../../../backend/src/main/java/com/smartpatch/panel/service/CadImportService.java#L178)；[CadImportService.java:L197](../../../../backend/src/main/java/com/smartpatch/panel/service/CadImportService.java#L197)；[CAD说明](../../../CAD-DXF文件交付与系统处理说明（B级）.docx) P105/P116。
 
 ### C22 报表日期筛选未进入SQL
 
@@ -375,7 +375,7 @@
 | CAD发布 | 已有楼栋、ASCII DXF候选、保存复核、版本校验、单数据库事务发布、保留来源。 | 与ADR-028及当前功能文档一致；C20/C21的B级增强要求未全部实现。 [CadImportService.java:L1](../../../../backend/src/main/java/com/smartpatch/panel/service/CadImportService.java#L1)；[cad-building-import.md:L43](../../features/cad-building-import.md#L43) |
 | Excel事务 | 按有效行逐行独立事务提交，整批可能部分成功；CAD采用整次发布事务。 | 这是不同操作的已明确语义，不应误报二者冲突。 [TemplateExcelImportService.java:L66](../../../../backend/src/main/java/com/smartpatch/panel/service/TemplateExcelImportService.java#L66)；[rack-management.md:L42](../../features/rack-management.md#L42)；[TASK_BOARD.md:L138](../../baseline-2026-09-09/TASK_BOARD.md#L138) |
 | 认证缓存 | 用户详情进程内短缓存、默认15秒、用户变更失效；SUPER_ADMIN授予ADMIN/OPERATOR权限。 | 一致；角色字符串缺少SUPER_ADMIN不必然拒绝超级管理员。 [CustomUserDetailsService.java:L1](../../../../backend/src/main/java/com/smartpatch/panel/security/CustomUserDetailsService.java#L1)；[UserPrincipal.java:L1](../../../../backend/src/main/java/com/smartpatch/panel/security/UserPrincipal.java#L1)；[system-management.md:L12](../../features/system-management.md#L12) |
-| 存储/部署 | LocalStorageService实际使用；MinioStorageService预留且未实现；Compose仍可启动MinIO。 | README已写MinIO预留，不将其误报为已上线对象存储。 [LocalStorageService.java:L1](../../../../backend/src/main/java/com/smartpatch/panel/service/impl/LocalStorageService.java#L1)；[MinioStorageService.java:L1](../../baseline-2026-09-09/sources/MinioStorageService.previous.java#L1)；[README.md:L26](../../../../README.md#L26) |
+| 存储/部署 | LocalStorageService实际使用；MinioStorageService预留且未实现；Compose仍可启动MinIO。 | README已写MinIO预留，不将其误报为已上线对象存储。 [LocalStorageService.java:L1](../../../../backend/src/main/java/com/smartpatch/panel/service/impl/LocalStorageService.java#L1)；[MinioStorageService.java:L1](../../baseline-2026-09-09/sources/MinioStorageService.previous.java#L1)；[README.md:L26](https://github.com/ttonghao-thao/smart-patch-panel/blob/f8779a648d71729bcb0912f283b622b2bf5239f4/README.md#L26) |
 | Windows原生部署 | 未提交设计描述Caddy/服务化等；现有正式交付仍以Compose配置与脚本为证据。 | Planned，未提交文档不是已实施变更。 [2026-09-08-windows-native-deployment-design.md:L1](../../designs/superpowers/specs/2026-09-08-windows-native-deployment-design.md#L1)；[docker-compose.yml:L1](../../../../docker-compose.yml#L1) |
 
 ## 5. REST接口与前端调用对照
