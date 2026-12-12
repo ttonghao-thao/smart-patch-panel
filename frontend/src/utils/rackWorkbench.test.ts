@@ -56,7 +56,7 @@ describe('rack workbench model', () => {
       ...snapshot,
       devices: [device],
       deviceDetails: [{ device, ports: [], modelPorts: [], model: {
-        panel_image_url: height === 1 ? '/device-panels/CABLE-1U.png' : '/uploads/device-panels/cable-2u-rack-front.png',
+        panel_image_url: height === 1 ? '/device-panels/default-cable-1u-front.png' : '/uploads/device-panels/cable-2u-rack-front.png',
         standard_width: 1000, standard_height: 120 * height
       } }],
       plannedLinks: [], portStatuses: [], alerts: []
@@ -140,7 +140,7 @@ describe('rack workbench model', () => {
       ...snapshot,
       deviceDetails: [{
         ...snapshot.deviceDetails[0],
-        model: { panel_image_url: '/device-panels/PANEL-1U-24.png', standard_width: 1000, standard_height: 120 },
+        model: { panel_image_url: '/device-panels/default-panel-1u-24-front.png', standard_width: 1000, standard_height: 120 },
         ports: [{
           ...snapshot.deviceDetails[0].ports[0],
           originalWidth: 2172,
@@ -157,7 +157,7 @@ describe('rack workbench model', () => {
 
     const rack = toRackWorkbenchModel(withLegacyPortGeometry);
 
-    expect(rack.devices[0].frontImageUrl).toBe('/device-panels/PANEL-1U-24.png');
+    expect(rack.devices[0].frontImageUrl).toBe('/device-panels/default-panel-1u-24-front.png');
     expect(rack.devices[0].originalWidth).toBe(1000);
     expect(rack.devices[0].originalHeight).toBe(120);
     expect(rack.devices[0].ports[0].xRatio).toBeCloseTo(0.43);

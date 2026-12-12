@@ -15,7 +15,7 @@ const devices: RackDevice[] = [
   { id: 2, deviceId: '交换机样例', deviceType: 'SWITCH', startU: 4, uHeight: 1 },
   { id: 3, deviceId: '配线架样例', deviceType: 'ELECTRONIC_PATCH_PANEL', startU: 3, uHeight: 1 }
 ];
-const images = ['DTU-1U', 'SWITCH-1U-24', 'PANEL-1U-24'];
+const images = ['default-dtu-1u-front', 'default-sw-1u-24-front', 'default-panel-1u-24-front'];
 // Sample positions from the corresponding built-in model ports in the schema.
 const examplePorts: RackPort[] = [
   { id: 1, device_id: 1, port_id: 1, port_name: 'ETH0', x_percent: 26.7, y_percent: 61, width_percent: 4.4, height_percent: 16 },

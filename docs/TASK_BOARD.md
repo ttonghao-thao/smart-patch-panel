@@ -4,7 +4,10 @@
 
 - 2026-12-12 · `fix/cad-recognition-audit` · 业务基线 `c709e5d`。用 `git status --short --branch` 和 `git log -5 --oneline` 校准当前 HEAD。
 - 最近业务验证基线 `8258ea2` · 隔离 V1–V10 启动、20 项定向、前端 153 项及构建通过。后端 512 项中 1 失败、4 跳过；机柜浏览器专项与远端 CI 另有失败。 [分范围证据](changes/2026-12-12-document-governance.md#基线与分支)
-- RACK-03 本地候选已完成 1U/2U/4U 样张优化、内置端口校准与连续补录。隔离 PostgreSQL 和 WebKit 复验已覆盖保存、上架及实际显示比例。 [型号样张验收](changes/2026-12-12-device-panel-port-editor.md#本地验证)
+- RACK-03 本地候选已完成 1U/2U/4U 样张优化、内置端口校准与连续补录。隔离 PostgreSQL 和 WebKit 复验已覆盖保存、上架及实际显示比例。7 张内置 1U 样张已统一至 3200 × 300，校准与机柜显示通过本地专项验证。 [型号样张验收](changes/2026-12-12-device-panel-port-editor.md#本地验证) · [1U 素材优化](changes/2026-12-12-device-panel-port-editor.md#内置-1u-样张清晰度)
+- RACK-03 的 2U 交换机正背面已统一至 3200 × 600，默认背面和 52 个端口的校准通过本地专项验证。 [2U 素材优化](changes/2026-12-12-device-panel-port-editor.md#内置-2u-样张清晰度)
+- RACK-03 的 S5755E、S5735R 自定义正面样张已在本地按 1U、2U 规格处理。 [自定义素材](changes/2026-12-12-device-panel-port-editor.md#自定义交换机正面样张)
+- RACK-03 的五种默认型号已映射至十张 `default-*` 正背面。隔离环境验证 V10→V11 及 OPERATOR 三种 U 高的正背面上传尺寸。 [默认样张映射](changes/2026-12-12-device-panel-port-editor.md#默认样张映射)
 - 生产提交、镜像、Flyway、容器和配置版本均未知。 [DEP-01](#platform) · [取证入口](DEPLOYMENT.md#生产基线只读取证)
 - DOC-02 已完成基线、专题、台账及恢复验证，随治理记录所在提交交接。 [检查记录](changes/2026-12-12-document-governance.md)
 - 下次按所选任务恢复。先修复 CI-01 YAML，准备 DEP-01、RACK-03 现场取证及 CAD-03 标注；发布候选核对 DEP-02。 [专题入口](#topics)
@@ -46,7 +49,7 @@
 |---|---|---|---|---|
 | RACK-01 机柜尺寸、正背面、全柜和端口刷新 | 编码完成 · P1 · RACK-03、DEP-01 | 实物尺寸图、双面和刷新反馈，保持热区、U 位和链路对齐 | 已有参数化 SVG、安装面校准、双面及全柜模式。设备样张横向统一到安装面外沿，三种视口的专项浏览器回归通过。 [设计](rack-visualization-redesign.md) · [样张宽度修复](changes/2026-12-10-rack-panel-width.md) | 现基线仍有浏览器用例失败。先处理 RACK-03，再用现场样张及安装耳复验真实比例、切柜/缩放/移动、背面只读和端点误差 ≤2 CSS px。 |
 | RACK-02 交换机 SNMP 选填 | 编码完成 · P1 · RACK-03、SPP-02 | 用户确认先登记/上架、配置齐后再采集 | 前端表单和后端保存可空，采集端只纳入活动且配置完整的 v1/v2c；已复验 21 项定向后端测试。 [代码与历史证据](changes/2026-12-07-rack-dimensions-optional-snmp.md) | 设备表单既有 Playwright 用例失败。核对创建、上架、部分保存、清空停采及补齐恢复，再对真实交换机验收。 |
-| RACK-03 型号样张尺寸、识别和连续补录 | 验证通过 · P0 · DEP-01 目标部署和实物样张 | 用户报告 P27 左上角、48 口坐标偏位、补录重叠，确认 1U/2U/4U 等宽、等倍高度 | 优化正背面上传，按四张现用内置图校准，连续框选可保存。浏览器和隔离 PostgreSQL 验证 1U/2U/4U 的实际显示及端口身份。 [样张验收](changes/2026-12-12-device-panel-port-editor.md#本地验证) | 目标环境上传真实图片并复核识别和手工保存。旧设备移动、尺寸预设及 SNMP 表单用例的遗留回归见 RACK-01/02 与 [历史宽度回归](changes/2026-12-10-rack-panel-width.md#验证)。 |
+| RACK-03 型号样张尺寸、识别和连续补录 | 验证通过 · P0 · DEP-01 目标部署和实物样张 | 用户报告 P27 左上角、48 口坐标偏位、补录重叠，确认 1U/2U/4U 等宽、等倍高度，并要求优化内置 1U 和 2U 图 | 优化正背面上传，校准内置端口并支持连续框选保存。浏览器和隔离 PostgreSQL 验证 1U/2U/4U 的实际显示及端口身份。7 张 1U 图和 2 张 2U 图通过本地专项验证。 [样张验收](changes/2026-12-12-device-panel-port-editor.md#本地验证) · [1U 素材](changes/2026-12-12-device-panel-port-editor.md#内置-1u-样张清晰度) · [2U 素材](changes/2026-12-12-device-panel-port-editor.md#内置-2u-样张清晰度) | 目标环境上传真实图片并复核识别和手工保存。旧设备移动、尺寸预设及 SNMP 表单用例的遗留回归见 RACK-01/02 与 [历史宽度回归](changes/2026-12-10-rack-panel-width.md#验证)。 |
 | ASSET-01 基础资料与设备身份 | 验证通过 · P1 · DEP-01、RACK-03 | 基础资料 T01–T05，确认动态类型、品牌、房间/信息点、CAD 代入和资产身份 | V6/V7 与基础资料工作流已经通过隔离验证。CAD 按现有楼栋选择楼层和户型，未配置室/资料的资产保留业务边界。 [变更](changes/2026-12-09-basic-data-system-config.md) · [发布反馈整改](changes/2026-12-07-rack-fit-cad-floor-review.md) | 用生产备份隔离升级，核对既有编码和授权，再用现场图纸验证 CAD 发布到目标楼层；交换机样张单列 RACK-03。 |
 
 <a id="operations"></a>

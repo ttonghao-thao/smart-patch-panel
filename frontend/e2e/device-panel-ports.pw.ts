@@ -84,58 +84,61 @@ function portRect(page: Page, name: string) {
 }
 
 test('redraws a saved origin placeholder and adds consecutive ports in zoomed and scrolled coordinates', async ({ page }) => {
-  const submitted = await openModel(page, 'SWITCH-1U-24.png', 1, [
+  const submitted = await openModel(page, 'default-sw-1u-24-front.png', 1, [
     storedPort(31, 1, '1', { x: 757, y: 42, width: 41, height: 33 }, 146),
     storedPort(3, 2, 'P27', { x: 0, y: 0, width: 38.4, height: 26.28 }, 146)
   ]);
   const overlay = page.locator('.port-overlay');
+  await expect(overlay).toHaveAttribute('viewBox', '0 0 3200 300');
+  await expect(portRect(page, '1')).toHaveAttribute('x', '1514');
   await expect(page.getByText('1 个端口待定位。')).toBeVisible();
   await expect(portRect(page, 'P27')).toHaveCount(0);
   await page.getByRole('button', { name: 'P27 待定位' }).click();
   await page.getByRole('button', { name: '重画选中端口' }).click();
   await overlay.scrollIntoViewIfNeeded();
-  await drawPort(page, { x: 1470, y: 40, width: 47, height: 35 }, true);
+  await drawPort(page, { x: 2940, y: 82, width: 94, height: 72 }, true);
   await expect(portRect(page, 'P27')).toBeVisible();
 
   await page.getByRole('button', { name: '放大样张' }).click();
   await page.getByRole('button', { name: '新增端口' }).click();
   await overlay.scrollIntoViewIfNeeded();
   await page.locator('.port-editor-scroll').evaluate((scroll) => { scroll.scrollLeft = scroll.scrollWidth; });
-  await drawPort(page, { x: 1384, y: 40, width: 47, height: 35 });
-  await drawPort(page, { x: 1384, y: 86, width: 47, height: 35 }, true);
+  await drawPort(page, { x: 2768, y: 82, width: 94, height: 72 });
+  await drawPort(page, { x: 2768, y: 177, width: 94, height: 72 }, true);
   await expect(page.getByRole('button', { name: '结束新增' })).toBeVisible();
   await expect(overlay.locator('.device-port-image__port')).toHaveCount(4);
   await page.getByRole('button', { name: '结束新增' }).click();
 
   const draft = page.getByRole('row').filter({ has: page.getByRole('button', { name: 'P3', exact: true }) });
   const xInput = draft.getByRole('spinbutton').first();
-  await xInput.fill('1390');
+  await xInput.fill('2780');
   await xInput.press('Tab');
-  await expect(portRect(page, 'P3')).toHaveAttribute('x', '1390');
+  await expect(portRect(page, 'P3')).toHaveAttribute('x', '2780');
 
   await page.getByRole('button', { name: '保存并完成型号' }).click();
   await expect.poll(() => submitted.length).toBe(1);
   expect(submitted[0]).toMatchObject({ expectedVersion: 5, port_count: 4, removed_port_ids: [] });
   expect(submitted[0].ports.map((port) => port.id)).toEqual([31, 3, undefined, undefined]);
-  expect(submitted[0].ports[1].x).toBeCloseTo(1470, -1);
-  expect(submitted[0].ports[2].xRatio).toBeCloseTo(1390 / 1600, 6);
-  expect(submitted[0].ports[3].y).toBeCloseTo(86, -1);
+  expect(submitted[0].ports[0]).toMatchObject({ originalWidth: 3200, originalHeight: 300, x: 1514 });
+  expect(submitted[0].ports[1].x).toBeCloseTo(2940, -1);
+  expect(submitted[0].ports[2].xRatio).toBeCloseTo(2780 / 3200, 6);
+  expect(submitted[0].ports[3].y).toBeCloseTo(177, -1);
   await expect(overlay.locator('.device-port-image__port')).toHaveCount(4);
 });
 
 test('repositions calibrated 48-port labels while retaining saved identities and unmatched rows', async ({ page }) => {
-  const submitted = await openModel(page, 'SWITCH-2U-48.png', 2, [
+  const submitted = await openModel(page, 'default-sw-2u-48-front.png', 2, [
     storedPort(41, 1, '1', { x: 40, y: 44, width: 42, height: 30 }, 147),
     storedPort(42, 2, '25', { x: 40, y: 90, width: 42, height: 30 }, 147),
     storedPort(43, 3, 'FIELD', { x: 73, y: 9, width: 45, height: 31 }, 147)
   ]);
   const overlay = page.locator('.port-overlay');
-  await expect(overlay).toHaveAttribute('viewBox', '0 0 1600 147');
+  await expect(overlay).toHaveAttribute('viewBox', '0 0 3200 600');
   await page.getByRole('button', { name: '识别端口' }).click();
   await expect(overlay.locator('.device-port-image__port')).toHaveCount(53);
-  await expect(portRect(page, '1')).toHaveAttribute('x', '158');
-  await expect(portRect(page, '25')).toHaveAttribute('x', '764');
-  await expect(portRect(page, 'FIELD')).toHaveAttribute('x', '73');
+  await expect(portRect(page, '1')).toHaveAttribute('x', '316');
+  await expect(portRect(page, '25')).toHaveAttribute('x', '1528');
+  await expect(portRect(page, 'FIELD')).toHaveAttribute('x', '146');
   expect(submitted).toHaveLength(0);
   await page.getByRole('button', { name: '保存并完成型号' }).click();
   await expect.poll(() => submitted.length).toBe(1);

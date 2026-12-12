@@ -51,7 +51,7 @@ class DeviceTemplateActionControllerTest {
         assertThrows(ResponseStatusException.class, () -> controller.replacePorts(7L, Map.of("ports", List.of())));
         assertThrows(ResponseStatusException.class, () -> controller.importDetectedPorts(7L, Map.of("ports", List.of())));
         MockMultipartFile image = new MockMultipartFile("file", "cable.png", "image/png",
-            Files.readAllBytes(Path.of("../frontend/public/device-panels/CABLE-1U.png")));
+            Files.readAllBytes(Path.of("../frontend/public/device-panels/default-cable-1u-front.png")));
         assertThrows(ResponseStatusException.class, () -> controller.detectPanelPorts(7L, false, image));
         org.mockito.Mockito.verifyNoInteractions(detector);
         verify(jdbc, never()).update(any(String.class), any(Object[].class));
@@ -205,7 +205,7 @@ class DeviceTemplateActionControllerTest {
             "file",
             "dtu.png",
             "image/png",
-            Files.readAllBytes(Path.of("../frontend/public/device-panels/DTU-1U.png"))
+            Files.readAllBytes(Path.of("../frontend/public/device-panels/default-dtu-1u-front.png"))
         );
 
         var result = controller.detectPanelPorts(7L, false, file);
@@ -257,21 +257,21 @@ class DeviceTemplateActionControllerTest {
             properties,
             new Rj45PortDetector()
         );
-        byte[] image = Files.readAllBytes(Path.of("../frontend/public/device-panels/PANEL-1U-24.png"));
+        byte[] image = Files.readAllBytes(Path.of("../frontend/public/device-panels/default-panel-1u-24-front.png"));
 
         var result = controller.detectStoredPanelPorts(
             7L,
             false,
             Map.of(
-                "imageUrl", "/device-panels/PANEL-1U-24.png",
+                "imageUrl", "/device-panels/default-panel-1u-24-front.png",
                 "imageData", "data:image/png;base64," + Base64.getEncoder().encodeToString(image)
             )
         );
 
         assertEquals(25, result.get("detected"));
         assertEquals(true, result.get("calibrated"));
-        assertEquals(1600, result.get("imageWidth"));
-        assertEquals(192, result.get("imageHeight"));
+        assertEquals(3200, result.get("imageWidth"));
+        assertEquals(300, result.get("imageHeight"));
         assertEquals(false, result.get("saved"));
     }
 
@@ -346,12 +346,20 @@ class DeviceTemplateActionControllerTest {
             .findFirst()
             .orElseThrow();
 
-        assertEquals("/device-panels/PANEL-1U-24.png", patchPanelType.get("defaultImage"));
+        assertEquals("/device-panels/default-panel-1u-24-front.png", patchPanelType.get("defaultImage"));
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> samples = (List<Map<String, Object>>) controller.supportedTypes().get("samples");
+        var oneUnitSamples = samples.stream().filter(sample -> Integer.valueOf(1).equals(sample.get("uHeight"))).toList();
+        assertEquals(4, oneUnitSamples.size());
+        for (var sample : oneUnitSamples) {
+            assertEquals(3200, sample.get("width"), sample.get("imageUrl").toString());
+            assertEquals(300, sample.get("height"), sample.get("imageUrl").toString());
+        }
         assertTrue(samples.stream().anyMatch(sample -> "SWITCH".equals(sample.get("deviceType"))
             && Integer.valueOf(2).equals(sample.get("uHeight"))
-            && "/device-panels/SWITCH-2U-48.png".equals(sample.get("imageUrl"))));
+            && Integer.valueOf(3200).equals(sample.get("width"))
+            && Integer.valueOf(600).equals(sample.get("height"))
+            && "/device-panels/default-sw-2u-48-front.png".equals(sample.get("imageUrl"))));
     }
 
     @Test
@@ -409,7 +417,7 @@ class DeviceTemplateActionControllerTest {
             "id", 7L,
             "model_code", "switch-s",
             "name", "交换机",
-            "panel_image_url", "/device-panels/SWITCH-1U-24.png"
+            "panel_image_url", "/device-panels/default-sw-1u-24-front.png"
         ));
         when(jdbcTemplate.queryForList("select * from device_model_ports where model_id = ? order by row_no, port_order, id", 7L))
             .thenReturn(List.of(Map.of(
@@ -430,8 +438,8 @@ class DeviceTemplateActionControllerTest {
         List<Map<String, Object>> ports = (List<Map<String, Object>>) editor.get("ports");
         Map<String, Object> port = ports.get(0);
 
-        assertEquals("/device-panels/SWITCH-1U-24.png", model.get("originalImageUrl"));
-        assertEquals("/device-panels/SWITCH-1U-24.png", model.get("rackFrontImageUrl"));
+        assertEquals("/device-panels/default-sw-1u-24-front.png", model.get("originalImageUrl"));
+        assertEquals("/device-panels/default-sw-1u-24-front.png", model.get("rackFrontImageUrl"));
         assertEquals(1000, model.get("standard_width"));
         assertEquals(120, model.get("standard_height"));
         assertEquals(0.1, ((Number) port.get("xRatio")).doubleValue(), 0.0001);
@@ -464,7 +472,7 @@ class DeviceTemplateActionControllerTest {
             "id", 7L,
             "model_code", "switch-s",
             "name", "默认交换机",
-            "panel_image_url", "/device-panels/SWITCH-1U-24.png"
+            "panel_image_url", "/device-panels/default-sw-1u-24-front.png"
         ));
         when(jdbcTemplate.queryForList("select * from device_model_ports where model_id = ? order by row_no, port_order, id", 7L))
             .thenReturn(List.of(Map.of(

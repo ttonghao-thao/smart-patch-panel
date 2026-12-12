@@ -22,6 +22,22 @@ public final class DevicePanelImage {
     private DevicePanelImage() {
     }
 
+    public static String defaultFrontUrl(String deviceType, int uHeight) {
+        if (uHeight == 2 && "SWITCH".equals(deviceType)) {
+            return "/device-panels/default-sw-2u-48-front.png";
+        }
+        if (uHeight != 1) {
+            return null;
+        }
+        return switch (deviceType) {
+            case "CABLE_MANAGER" -> "/device-panels/default-cable-1u-front.png";
+            case "DTU" -> "/device-panels/default-dtu-1u-front.png";
+            case "ELECTRONIC_PATCH_PANEL" -> "/device-panels/default-panel-1u-24-front.png";
+            case "SWITCH" -> "/device-panels/default-sw-1u-24-front.png";
+            default -> null;
+        };
+    }
+
     public static Prepared prepare(MultipartFile file, int uHeight, long maxBytes, String label) {
         if (file.getSize() > maxBytes) {
             throw badRequest(label + "超过文件大小限制");

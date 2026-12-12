@@ -300,15 +300,7 @@ public class DeviceModelManagementService {
             }
             return;
         }
-        boolean compatibleDefault = switch (values.deviceCategory()) {
-            case "CABLE_MANAGER" -> values.uHeight() == 1 && imageUrl.equals("/device-panels/CABLE-1U.png");
-            case "DTU" -> values.uHeight() == 1 && imageUrl.equals("/device-panels/DTU-1U.png");
-            case "ELECTRONIC_PATCH_PANEL" -> values.uHeight() == 1 && imageUrl.equals("/device-panels/PANEL-1U-24.png");
-            case "SWITCH" -> (values.uHeight() == 1 && imageUrl.equals("/device-panels/SWITCH-1U-24.png"))
-                || (values.uHeight() == 2 && imageUrl.equals("/device-panels/SWITCH-2U-48.png"));
-            default -> false;
-        };
-        if (!compatibleDefault) {
+        if (!imageUrl.equals(DevicePanelImage.defaultFrontUrl(values.deviceCategory(), values.uHeight()))) {
             throw badRequest("默认样张与设备类型或高度不匹配");
         }
     }

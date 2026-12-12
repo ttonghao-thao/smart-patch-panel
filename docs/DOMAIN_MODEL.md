@@ -5,7 +5,7 @@
 <a id="schema"></a>
 ## 运行 Schema
 
-本分支从合并后的 V1 起步，V2/V3 为 CAD 与复核保护、V4 为 RFID 核验、V5 为背面样张、V6 为基础资料、V7 为系统配置审计与原 OPERATOR 约束、V8 为 DTU 参数任务、V9 为 SPP 采集事实、V10 为账号角色与 VIEWER。
+本分支从合并后的 V1 起步，V2/V3 为 CAD 与复核保护、V4 为 RFID 核验、V5 为背面样张、V6 为基础资料、V7 为系统配置审计与原 OPERATOR 约束、V8 为 DTU 参数任务、V9 为 SPP 采集事实、V10 为账号角色与 VIEWER、V11 为内置设备样张路径迁移。
 
 [application.yml](../backend/src/main/resources/application.yml) 启用 Flyway、扫描 `classpath:db/final-schema` 并设置 `baseline-on-migrate: false`。同链只追加迁移。历史 `db/migration` 供追溯，旧链库的接管边界见 [ADR-033](decisions/ADR-033-reset-to-single-final-schema.md)。
 
@@ -38,7 +38,7 @@
 
 SWITCH、DTU、ELECTRONIC_PATCH_PANEL、CABLE_MANAGER 保留专项处理。DTU 与配线架由 MQTT 建档。交换机、理线架与自定义资产由设备管理维护。自定义类型共用通用处理，支持按类型设置机柜安装、端口配置和管理 IP。理线架为 1U/2U/4U 无端口资产。
 
-`device_models.panel_rear_image_url` 保存可选的自定义背面样张。未设置时按设备类型显示内置样张，配线架和理线架共用 `panel-rear.png`，DTU 使用 `dtu.rear.png`，交换机使用 `s-default-rear.png`。背面没有型号端口、端口识别及规划端点。上架设备按 `model_id` 使用同一型号背面。 [V5__device_model_rear_image.sql](../backend/src/main/resources/db/final-schema/V5__device_model_rear_image.sql)
+`device_models.panel_rear_image_url` 保存可选的背面样张，优先于按类型和高度选择的默认图。1U 理线架、DTU、24 口配线架、24 口交换机以及 2U 48 口交换机各有独立的正背面样张。V11 更新旧内置图片路径，已有上传路径继续生效。背面没有型号端口、端口识别及规划端点。上架设备按 `model_id` 使用同一型号背面。 [V11 样张迁移](../backend/src/main/resources/db/final-schema/V11__rename_default_device_panel_images.sql)
 
 devices.id是内部主键；device_id是最长32字符、区分大小写且全平台唯一的业务标识，手工与MQTT来源、不同客户均不得重复。serial_no等保留列不构成另一套DTU身份。
 

@@ -107,19 +107,30 @@ public class DeviceTemplateActionController {
             "sampleHeightPerU", DevicePanelImage.HEIGHT_PER_U,
             "standardUHeights", DevicePanelImage.STANDARD_U_HEIGHTS.stream().sorted().toList(),
             "types", java.util.List.of(
-                Map.of("label", "理线架", "value", "CABLE_MANAGER", "defaultModelCode", "CABLE-1U", "defaultImage", "/device-panels/CABLE-1U.png"),
-                Map.of("label", "DTU", "value", "DTU", "defaultModelCode", "ws-0", "defaultImage", "/device-panels/DTU-1U.png"),
-                Map.of("label", "配线架", "value", "ELECTRONIC_PATCH_PANEL", "defaultModelCode", "panel-x", "defaultImage", "/device-panels/PANEL-1U-24.png"),
-                Map.of("label", "交换机", "value", "SWITCH", "defaultModelCode", "switch-s", "defaultImage", "/device-panels/SWITCH-1U-24.png")
+                supportedType("理线架", "CABLE_MANAGER", "CABLE-1U"),
+                supportedType("DTU", "DTU", "ws-0"),
+                supportedType("配线架", "ELECTRONIC_PATCH_PANEL", "panel-x"),
+                supportedType("交换机", "SWITCH", "switch-s")
             ),
             "samples", java.util.List.of(
-                Map.of("label", "理线架 1U", "deviceType", "CABLE_MANAGER", "uHeight", 1, "imageUrl", "/device-panels/CABLE-1U.png", "width", 1000, "height", 120),
-                Map.of("label", "DTU 1U", "deviceType", "DTU", "uHeight", 1, "imageUrl", "/device-panels/DTU-1U.png", "width", 1000, "height", 120),
-                Map.of("label", "配线架 1U 24口", "deviceType", "ELECTRONIC_PATCH_PANEL", "uHeight", 1, "imageUrl", "/device-panels/PANEL-1U-24.png", "width", 1000, "height", 120),
-                Map.of("label", "交换机 1U 24口", "deviceType", "SWITCH", "uHeight", 1, "imageUrl", "/device-panels/SWITCH-1U-24.png", "width", 1000, "height", 120),
-                Map.of("label", "交换机 2U 48口", "deviceType", "SWITCH", "uHeight", 2, "imageUrl", "/device-panels/SWITCH-2U-48.png", "width", 1000, "height", 240)
+                defaultSample("理线架 1U", "CABLE_MANAGER", 1),
+                defaultSample("DTU 1U", "DTU", 1),
+                defaultSample("配线架 1U 24口", "ELECTRONIC_PATCH_PANEL", 1),
+                defaultSample("交换机 1U 24口", "SWITCH", 1),
+                defaultSample("交换机 2U 48口", "SWITCH", 2)
             )
         );
+    }
+
+    private Map<String, Object> supportedType(String label, String type, String defaultModelCode) {
+        return Map.of("label", label, "value", type, "defaultModelCode", defaultModelCode,
+            "defaultImage", DevicePanelImage.defaultFrontUrl(type, 1));
+    }
+
+    private Map<String, Object> defaultSample(String label, String type, int uHeight) {
+        return Map.of("label", label, "deviceType", type, "uHeight", uHeight,
+            "imageUrl", DevicePanelImage.defaultFrontUrl(type, uHeight),
+            "width", DevicePanelImage.WIDTH, "height", uHeight * DevicePanelImage.HEIGHT_PER_U);
     }
 
     private Map<String, Object> withImageAliases(Map<String, Object> model) {

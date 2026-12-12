@@ -166,7 +166,7 @@ function toWorkbenchDevice(
     deviceId: device.deviceId,
     model: device.model ?? undefined,
     frontImageUrl: String(model?.rackFrontImageUrl || model?.rack_front_image_url || model?.panel_image_url || model?.originalImageUrl || ''),
-    rearImageUrl: deviceRearImageUrl(device.deviceType, detail?.model?.panel_rear_image_url),
+    rearImageUrl: deviceRearImageUrl(device.deviceType, detail?.model?.panel_rear_image_url, device.uHeight),
     originalWidth,
     originalHeight,
     type: device.genericDevice ? 'generic' : mapDeviceType(device.deviceType ?? undefined),

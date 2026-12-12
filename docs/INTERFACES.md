@@ -72,9 +72,9 @@
 | VCT | POST /api/nms-vct/manual使用query devicePortId优先、兼容switchPortId、impactConfirmed；202返回异步任务，GET /jobs/{jobId}读取，非同步检测值 |
 | 服务中心 | GET /api/service/commands聚合查询，位置来自当前资产；广播无单台位置；不提供生产页运行/取消入口 |
 
-`GET /api/device-models/supported-types` 返回 `standardUHeights`、`sampleWidth` 和 `sampleHeightPerU`。`POST /api/device-models/panel-image` 接收 `modelId` 和 multipart `file`，按保存的高度优化图片。管理员可传 `uHeight` 指定待保存的高度。返回 `width`、`height` 为输出 PNG 画布像素，`originalWidth`、`originalHeight` 为上传源图像素。每次上传分配独立 `url`，配置保存后型号才引用该地址。已有上传路径继续可读。
+`GET /api/device-models/supported-types` 返回 `standardUHeights`、`sampleWidth` 和 `sampleHeightPerU`。内置 1U 和 2U 选项的 `samples[].width`、`samples[].height` 对应实际 PNG 的 3200 × 300 和 3200 × 600 像素。`POST /api/device-models/panel-image` 接收 `modelId` 和 multipart `file`，按保存的高度优化图片。管理员可传 `uHeight` 指定待保存的高度。返回 `width`、`height` 为输出 PNG 画布像素，`originalWidth`、`originalHeight` 为上传源图像素。每次上传分配独立 `url`，配置保存后型号才引用该地址。已有上传路径继续可读。
 
-`PUT /api/device-model-management/models/{id}/rear-image` 接收 multipart `file` 与 `expectedVersion`，按型号在库的高度生成同规格画布。成功返回 `id`、`panel_rear_image_url` 和更新后的 `version`，与正面配置共用版本校验，冲突返回 409。上传即更新型号背面地址、版本和更新时间。型号目录、型号编辑和机柜可视化返回可空的 `panel_rear_image_url`。正背面均接受 PNG、JPG、JPEG，大小上限取 `APP_UPLOAD_MAX_FILE_SIZE_BYTES`，输出 PNG 跟随现有持久化目录。
+`PUT /api/device-model-management/models/{id}/rear-image` 接收 multipart `file` 与 `expectedVersion`，按型号在库的高度生成同规格画布。成功返回 `id`、`panel_rear_image_url` 和更新后的 `version`，与正面配置共用版本校验，冲突返回 409。上传即更新型号背面地址、版本和更新时间。型号目录、型号编辑和机柜可视化返回可空的 `panel_rear_image_url`。运维人员可上传正背面样张，输出按型号在库的 U 高确定。1U、2U、4U 分别为 3200 × 300、3200 × 600、3200 × 1200，等比缩放后以透明边补齐。正背面均接受 PNG、JPG、JPEG，大小上限取 `APP_UPLOAD_MAX_FILE_SIZE_BYTES`，输出 PNG 跟随现有持久化目录。
 
 型号页使用 `POST /api/device-models/{id}/ports/detect?save=false`。已上传图片传 `imageUrl`，内置样张传 `imageUrl` 和 `imageData`。响应 `imageWidth`、`imageHeight` 为坐标基准；`calibrated=true` 表示命中了当前内置源图的标注。未匹配的图片使用像素候选和建议编号，需对照实物确认。
 

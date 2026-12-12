@@ -209,45 +209,45 @@ class Rj45PortDetectorTest {
 
     @Test
     void alignsBundledPortBoxesWithPrintedLabelsAndActualSockets() throws Exception {
-        var dtu = readBundledPanel("DTU-1U.png");
+        var dtu = readBundledPanel("default-dtu-1u-front.png");
         assertEquals(18, dtu.size());
         assertEquals("16", dtu.get(15).port());
-        assertPort(dtu, "AUX1", 796, 82, 1, "RJ45");
-        assertPort(dtu, "AUX2", 1058, 85, 1, "SFP");
+        assertPort(dtu, "AUX1", 1592, 163, 1, "RJ45");
+        assertPort(dtu, "AUX2", 2116, 170, 1, "SFP");
 
-        var switchOneUnit = readBundledPanel("SWITCH-1U-24.png");
+        var switchOneUnit = readBundledPanel("default-sw-1u-24-front.png");
         assertEquals(30, switchOneUnit.size());
-        assertPort(switchOneUnit, "1", 778, 58, 1, "RJ45");
-        assertPort(switchOneUnit, "2", 778, 104, 2, "RJ45");
-        assertPort(switchOneUnit, "MGMT", 123, 54, 1, "RJ45");
-        assertPort(switchOneUnit, "27", 1494, 57, 1, "SFP");
+        assertPort(switchOneUnit, "1", 1555, 120, 1, "RJ45");
+        assertPort(switchOneUnit, "2", 1555, 214, 2, "RJ45");
+        assertPort(switchOneUnit, "MGMT", 246, 111, 1, "RJ45");
+        assertPort(switchOneUnit, "27", 2987, 118, 1, "SFP");
 
-        var switchTwoUnit = readBundledPanel("SWITCH-2U-48.png");
+        var switchTwoUnit = readBundledPanel("default-sw-2u-48-front.png");
         assertEquals(52, switchTwoUnit.size());
-        assertPort(switchTwoUnit, "1", 179, 58, 1, "RJ45");
-        assertPort(switchTwoUnit, "2", 179, 104, 2, "RJ45");
-        assertPort(switchTwoUnit, "25", 785, 58, 1, "RJ45");
-        assertPort(switchTwoUnit, "48", 1319, 105, 2, "RJ45");
-        assertPort(switchTwoUnit, "AUX1", 1405, 55, 1, "SFP");
-        assertPort(switchTwoUnit, "AUX4", 1481, 110, 2, "RJ45");
-        assertTrue(switchTwoUnit.stream().noneMatch(port -> port.x() < 145), "Mounting ears and status panel have no ports");
+        assertPort(switchTwoUnit, "1", 358, 239, 1, "RJ45");
+        assertPort(switchTwoUnit, "2", 358, 427, 2, "RJ45");
+        assertPort(switchTwoUnit, "25", 1570, 239, 1, "RJ45");
+        assertPort(switchTwoUnit, "48", 2638, 431, 2, "RJ45");
+        assertPort(switchTwoUnit, "AUX1", 2811, 225, 1, "SFP");
+        assertPort(switchTwoUnit, "AUX4", 2961, 449, 2, "RJ45");
+        assertTrue(switchTwoUnit.stream().noneMatch(port -> port.x() < 290), "Mounting ears and status panel have no ports");
 
-        var patch = readBundledPanel("PANEL-1U-24.png");
+        var patch = readBundledPanel("default-panel-1u-24-front.png");
         assertEquals(25, patch.size());
-        assertPort(patch, "1", 86, 97, 1, "RJ45");
-        assertPort(patch, "24", 1412, 98, 1, "RJ45");
-        assertPort(patch, "AUX1", 1514, 138, 2, "RJ45");
+        assertPort(patch, "1", 170, 153, 1, "RJ45");
+        assertPort(patch, "24", 2825, 154, 1, "RJ45");
+        assertPort(patch, "AUX1", 3030, 215, 2, "RJ45");
     }
 
     @Test
     void onlyUsesReferenceCoordinatesForMatchingImagePixels() throws Exception {
-        BufferedImage image = ImageIO.read(Path.of("../frontend/public/device-panels/SWITCH-2U-48.png").toFile());
+        BufferedImage image = ImageIO.read(Path.of("../frontend/public/device-panels/default-sw-2u-48-front.png").toFile());
         image.setRGB(1, 1, 0xFFFFFFFF);
         var result = new Rj45PortDetector().detect(image);
 
         assertFalse(result.calibrated());
         assertTrue(result.ports().size() >= 48);
-        assertTrue(result.ports().stream().noneMatch(port -> port.height() > 44),
+        assertTrue(result.ports().stream().noneMatch(port -> port.height() > 180),
             "A tall logo or status area must not invalidate the genuine candidates");
     }
 
@@ -272,10 +272,18 @@ class Rj45PortDetectorTest {
     }
 
     @Test
-    void bundledDevicePanelImagesAreReadableByNginxWorker() throws Exception {
-        for (String name : List.of("DTU-1U.png", "SWITCH-1U-24.png", "SWITCH-2U-48.png", "PANEL-1U-24.png")) {
+    void bundledPanelsAreReadableByNginxAndUseTheStandardCanvas() throws Exception {
+        for (String name : List.of("default-cable-1u-front.png", "default-cable-1u-rear.png",
+                "default-dtu-1u-front.png", "default-dtu-1u-rear.png",
+                "default-panel-1u-24-front.png", "default-panel-1u-24-rear.png",
+                "default-sw-1u-24-front.png", "default-sw-1u-24-rear.png",
+                "default-sw-2u-48-front.png", "default-sw-2u-48-rear.png")) {
             Path image = Path.of("../frontend/public/device-panels", name);
             assertTrue(Files.isReadable(image), name + " must be readable");
+            int uHeight = name.startsWith("default-sw-2u-") ? 2 : 1;
+            BufferedImage panel = ImageIO.read(image.toFile());
+            assertEquals(DevicePanelImage.WIDTH, panel.getWidth(), name);
+            assertEquals(uHeight * DevicePanelImage.HEIGHT_PER_U, panel.getHeight(), name);
             if (!image.getFileSystem().supportedFileAttributeViews().contains("posix")) {
                 continue;
             }

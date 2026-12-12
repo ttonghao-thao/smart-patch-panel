@@ -4,13 +4,14 @@ import { resolve } from 'node:path';
 test('shows rear defaults by device type and replaces the rear image without changing front ports', async ({ page }) => {
   const user = { id: 1, username: 'model-review', name: '型号验收', role: 'ADMIN', active: true };
   const models = [
-    { id: 1, model_code: 'TEST-DTU', device_category: 'DTU', panel_image_url: '/device-panels/DTU-1U.png', port_count: 1 },
-    { id: 2, model_code: 'TEST-SW', device_category: 'SWITCH', panel_image_url: '/device-panels/SWITCH-1U-24.png', port_count: 1 },
-    { id: 3, model_code: 'TEST-PANEL', device_category: 'ELECTRONIC_PATCH_PANEL', panel_image_url: '/device-panels/PANEL-1U-24.png', port_count: 1 },
-    { id: 4, model_code: 'TEST-CABLE', device_category: 'CABLE_MANAGER', panel_image_url: '/device-panels/CABLE-1U.png', port_count: 0 }
-  ].map((model) => ({ ...model, u_height: 1, brand_id: 1, version: 3, configuration_status: 'READY', panel_rear_image_url: null as string | null }));
+    { id: 1, model_code: 'TEST-DTU', device_category: 'DTU', panel_image_url: '/device-panels/default-dtu-1u-front.png', port_count: 1 },
+    { id: 2, model_code: 'TEST-SW', device_category: 'SWITCH', panel_image_url: '/device-panels/default-sw-1u-24-front.png', port_count: 1 },
+    { id: 3, model_code: 'TEST-PANEL', device_category: 'ELECTRONIC_PATCH_PANEL', panel_image_url: '/device-panels/default-panel-1u-24-front.png', port_count: 1 },
+    { id: 4, model_code: 'TEST-CABLE', device_category: 'CABLE_MANAGER', panel_image_url: '/device-panels/default-cable-1u-front.png', port_count: 0 },
+    { id: 5, model_code: 'TEST-2U-SW', device_category: 'SWITCH', panel_image_url: '/device-panels/default-sw-2u-48-front.png', port_count: 1, u_height: 2 }
+  ].map((model) => ({ u_height: 1, ...model, brand_id: 1, version: 3, configuration_status: 'READY', panel_rear_image_url: null as string | null }));
   const replacement = '/uploads/device-panel-rears/replacement.png';
-  const photo = resolve('public/device-panels/dtu.rear.png');
+  const photo = resolve('public/device-panels/default-dtu-1u-rear.png');
 
   await page.addInitScript((profile) => {
     localStorage.setItem('smart_patch_token', 'model-rear-image-test');
@@ -46,10 +47,11 @@ test('shows rear defaults by device type and replaces the rear image without cha
   await page.getByText('背面', { exact: true }).click();
   const rear = page.getByAltText('设备背面样张');
   for (const [code, image] of [
-    ['TEST-DTU', 'dtu.rear.png'],
-    ['TEST-PANEL', 'panel-rear.png'],
-    ['TEST-CABLE', 'panel-rear.png'],
-    ['TEST-SW', 's-default-rear.png']
+    ['TEST-DTU', 'default-dtu-1u-rear.png'],
+    ['TEST-PANEL', 'default-panel-1u-24-rear.png'],
+    ['TEST-CABLE', 'default-cable-1u-rear.png'],
+    ['TEST-2U-SW', 'default-sw-2u-48-rear.png'],
+    ['TEST-SW', 'default-sw-1u-24-rear.png']
   ]) {
     await page.getByRole('row').filter({ hasText: code }).click();
     await expect(rear).toHaveAttribute('src', '/device-panels/' + image);

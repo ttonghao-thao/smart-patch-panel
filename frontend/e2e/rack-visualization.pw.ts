@@ -6,10 +6,10 @@ const baseline = process.env.UI_E2E_RACK_BASELINE;
 const evidence = process.env.UI_E2E_RACK_EVIDENCE;
 const panelType = 'ELECTRONIC_PATCH_PANEL';
 const models = [
-  { id: 1, device_category: 'SWITCH', model_code: 'SW-1U', u_height: 1, panel_image_url: '/device-panels/SWITCH-1U-24.png' },
-  { id: 2, device_category: panelType, model_code: 'PP-1U', u_height: 1, panel_image_url: '/device-panels/PANEL-1U-24.png' },
-  { id: 3, device_category: 'SWITCH', model_code: 'SW-2U', u_height: 2, panel_image_url: '/device-panels/SWITCH-2U-48.png' },
-  { id: 4, device_category: 'CABLE_MANAGER', model_code: 'CM-1U', u_height: 1, panel_image_url: '/device-panels/CABLE-1U.png' }
+  { id: 1, device_category: 'SWITCH', model_code: 'SW-1U', u_height: 1, panel_image_url: '/device-panels/default-sw-1u-24-front.png' },
+  { id: 2, device_category: panelType, model_code: 'PP-1U', u_height: 1, panel_image_url: '/device-panels/default-panel-1u-24-front.png' },
+  { id: 3, device_category: 'SWITCH', model_code: 'SW-2U', u_height: 2, panel_image_url: '/device-panels/default-sw-2u-48-front.png' },
+  { id: 4, device_category: 'CABLE_MANAGER', model_code: 'CM-1U', u_height: 1, panel_image_url: '/device-panels/default-cable-1u-front.png' }
 ];
 
 function device(id: number, rackId: number, startU: number, modelIndex: number, uHeight?: number): DeviceDetail {
@@ -504,9 +504,10 @@ test('fits both rack faces and preserves the wheel anchor, panning and read-only
   await expectFullRackInViewport(page, 42);
   const rear = page.locator('.rack-rear-stage');
   await expect(rear).toBeInViewport({ ratio: 1 });
-  await expect(rear.getByAltText('SW-1U-11 背面')).toHaveAttribute('src', '/device-panels/s-default-rear.png');
-  await expect(rear.getByAltText('PP-1U-14 背面')).toHaveAttribute('src', '/device-panels/panel-rear.png');
-  await expect(rear.getByAltText('CM-1U-15 背面')).toHaveAttribute('src', '/device-panels/panel-rear.png');
+  await expect(rear.getByAltText('SW-1U-11 背面')).toHaveAttribute('src', '/device-panels/default-sw-1u-24-rear.png');
+  await expect(rear.getByAltText('SW-2U-12 背面')).toHaveAttribute('src', '/device-panels/default-sw-2u-48-rear.png');
+  await expect(rear.getByAltText('PP-1U-14 背面')).toHaveAttribute('src', '/device-panels/default-panel-1u-24-rear.png');
+  await expect(rear.getByAltText('CM-1U-15 背面')).toHaveAttribute('src', '/device-panels/default-cable-1u-rear.png');
   await expect(rear.locator('button, [role="button"], [data-rack-port-id], .link-path')).toHaveCount(0);
   await expect.poll(() => rear.locator('img').evaluateAll((images: HTMLImageElement[]) =>
     images.every((image) => image.complete && image.naturalWidth > 0))).toBe(true);

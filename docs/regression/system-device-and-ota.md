@@ -10,7 +10,7 @@
 
 - [ ] 对一个空 PostgreSQL 数据库启动 Backend，确认 Flyway先执行 `db/final-schema/V1__final_schema.sql` 最终基线，再依次执行该目录已发布的 V2～V15 增量；不得扫描历史 `db/migration/`。
 - [ ] 确认最终结构已创建 MQTT、设备、NMS、链路、运维等所需表、索引、触发器和 `nms_relation_status_view`，且未执行 `db/migration/` 的 V1～V44。
-- [ ] 确认 `notification_configs` 的 `default-mail`、角色权限和五个系统设备型号模板存在；新增 `SW-2U` 为系统默认品牌、交换机、48口、2U并使用 `SWITCH-2U-48.png`，客户、楼宇、机柜、DTU、信息点、链路及其他业务资产均为空。
+- [ ] 确认 `notification_configs` 的 `default-mail`、角色权限和五个系统设备型号模板存在；新增 `SW-2U` 为系统默认品牌、交换机、48口、2U并使用 `default-sw-2u-48-front.png`，客户、楼宇、机柜、DTU、信息点、链路及其他业务资产均为空。
 - [ ] 确认 `APP_BOOTSTRAP_ADMIN_PASSWORD` 创建初始管理员，`APP_MQTT_*` 同步默认 MQTT 配置；两者不依赖任何历史种子记录。
 
 ## 设备品牌与型号

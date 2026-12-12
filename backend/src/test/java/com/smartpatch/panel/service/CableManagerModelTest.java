@@ -23,7 +23,7 @@ class CableManagerModelTest {
         Map<String, Object> values = new LinkedHashMap<>(Map.of(
             "expectedVersion", 0, "brand_id", 3L, "model_code", "CABLE-TEST",
             "device_category", "CABLE_MANAGER", "u_height", height,
-            "panel_image_url", height == 1 ? "/device-panels/CABLE-1U.png" : "/uploads/device-panels/cable-test-rack-front.png",
+            "panel_image_url", height == 1 ? "/device-panels/default-cable-1u-front.png" : "/uploads/device-panels/cable-test-rack-front.png",
             "ports", List.of()));
         when(jdbc.queryForList("select * from device_models where id = ? for update", 7L))
             .thenReturn(List.of(new LinkedHashMap<>(values)));
@@ -58,7 +58,7 @@ class CableManagerModelTest {
     @Test
     void twoUnitModelCannotUseOneUnitBuiltInSample() {
         Map<String, Object> values = payload(2);
-        values.put("panel_image_url", "/device-panels/CABLE-1U.png");
+        values.put("panel_image_url", "/device-panels/default-cable-1u-front.png");
         assertThatThrownBy(() -> service.saveConfiguration(7L, values))
             .isInstanceOf(ResponseStatusException.class).hasMessageContaining("默认样张与设备类型或高度不匹配");
         verify(jdbc, never()).update(anyString(), any(Object[].class));

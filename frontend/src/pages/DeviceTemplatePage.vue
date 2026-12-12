@@ -168,7 +168,7 @@ const isSpecialized = computed(() => specialized.has(form.device_category || '')
 const canConfigurePorts = computed(() => !isCableManager.value && selectedType.value?.supports_ports !== false);
 const createType = computed(() => deviceCatalog.entries.value.find((type) => type.code === createForm.device_category));
 const uploadDisabled = computed(() => !canConfigurePanel.value || !form.id || panelBusy.value);
-const rearImageUrl = computed(() => deviceRearImageUrl(form.device_category, form.panel_rear_image_url));
+const rearImageUrl = computed(() => deviceRearImageUrl(form.device_category, form.panel_rear_image_url, form.u_height));
 const editablePanelImageUrl = computed(() => form.originalImageUrl || form.panel_image_url || '');
 const panelReady = computed(() => Boolean(loadedPanel.value && loadedPanel.value.url === editablePanelImageUrl.value));
 const frontImageWidth = computed(() => panelReady.value ? loadedPanel.value!.width : Number(form.standard_width || RACK_FRONT_WIDTH));
