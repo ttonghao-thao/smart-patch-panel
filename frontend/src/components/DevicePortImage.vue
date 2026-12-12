@@ -4,6 +4,7 @@ import { computed, ref, watch } from 'vue';
 type PortStatus = 'IDLE' | 'CORRECT' | 'ERROR' | 'UNKNOWN' | string;
 
 export interface DeviceImagePort {
+  key?: string;
   id?: number | string;
   port_order?: number;
   port_name?: string;
@@ -26,14 +27,24 @@ export interface DeviceImagePort {
   status?: string;
 }
 
+export interface DeviceImageBox {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
 const props = withDefaults(defineProps<{
   imageUrl?: string;
   imageWidth?: number;
   imageHeight?: number;
   ports?: DeviceImagePort[];
-  selectedPortId?: number | string;
+  selectedPortKey?: string;
   highlightedPortIds?: Array<number | string>;
   showLabels?: boolean;
+  drawing?: boolean;
+  zoomed?: boolean;
+  panelAspect?: number;
   emptyText?: string;
 }>(), {
   ports: () => [],
@@ -44,20 +55,31 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{
   portClick: [port: DeviceImagePort, event: MouseEvent];
   portDblclick: [port: DeviceImagePort, event: MouseEvent];
-  imageClick: [point: { x: number; y: number }, event: MouseEvent];
+  portDraw: [box: DeviceImageBox];
   portHover: [port?: DeviceImagePort];
   imageLoad: [size: { width: number; height: number }];
 }>();
 
+type Point = { x: number; y: number };
+const drag = ref<{ pointerId: number; start: Point; current: Point; clientX: number; clientY: number }>();
+const imageFailed = ref(false);
 const naturalSize = ref<{ width: number; height: number }>();
 const imageReady = computed(() => Boolean(naturalSize.value?.width && naturalSize.value?.height));
 const imageWidth = computed(() => Math.max(1, Number(naturalSize.value?.width || props.imageWidth || 1)));
 const imageHeight = computed(() => Math.max(1, Number(naturalSize.value?.height || props.imageHeight || 1)));
 const viewBox = computed(() => `0 0 ${imageWidth.value} ${imageHeight.value}`);
+const imageAspect = computed(() => imageWidth.value / imageHeight.value);
+const frameAspect = computed(() => props.panelAspect || imageAspect.value);
+const imageFitWidth = computed(() => Math.min(100, 100 * imageAspect.value / frameAspect.value));
+const fontSize = computed(() => Math.max(10, imageWidth.value / 130));
+const draftBox = computed(() => drag.value ? boxFromPoints(drag.value.start, drag.value.current) : undefined);
 
 watch(() => props.imageUrl, () => {
   naturalSize.value = undefined;
+  imageFailed.value = false;
+  drag.value = undefined;
 });
+watch(() => props.drawing, () => { drag.value = undefined; });
 
 const normalizedPorts = computed(() => {
   if (!imageReady.value) {
@@ -66,17 +88,13 @@ const normalizedPorts = computed(() => {
   return props.ports.map((port, index) => {
     const width = numberValue(port.width, ratioValue(port.widthRatio, 0.024) * imageWidth.value);
     const height = numberValue(port.height, ratioValue(port.heightRatio, 0.18) * imageHeight.value);
-    const x = ratioSupplied(port.xRatio)
-      ? ratioValue(port.xRatio, 0) * imageWidth.value
-      : numberValue(port.x, imageWidth.value / 2 - width / 2);
-    const y = ratioSupplied(port.yRatio)
-      ? ratioValue(port.yRatio, 0) * imageHeight.value
-      : numberValue(port.y, imageHeight.value / 2 - height / 2);
+    const x = numberValue(port.x, ratioValue(port.xRatio, 0) * imageWidth.value);
+    const y = numberValue(port.y, ratioValue(port.yRatio, 0) * imageHeight.value);
     const centerX = numberValue(port.center_x, x + width / 2);
     const centerY = numberValue(port.center_y, y + height / 2);
     return {
       ...port,
-      key: port.id ?? port.port_name ?? port.name ?? port.port ?? index,
+      key: port.key ?? String(port.id ?? port.port_order ?? index),
       label: port.port_name || port.name || port.port || `P${index + 1}`,
       x,
       y,
@@ -94,12 +112,7 @@ const highlightedSet = computed(() => new Set(props.highlightedPortIds.map(Strin
 
 function numberValue(value: unknown, fallback: number) {
   const numeric = Number(value);
-  return Number.isFinite(numeric) ? numeric : fallback;
-}
-
-function ratioSupplied(value: unknown) {
-  const numeric = Number(value);
-  return Number.isFinite(numeric);
+  return value != null && Number.isFinite(numeric) ? numeric : fallback;
 }
 
 function ratioValue(value: unknown, fallback: number) {
@@ -109,7 +122,7 @@ function ratioValue(value: unknown, fallback: number) {
 }
 
 function isSelected(port: DeviceImagePort) {
-  return props.selectedPortId !== undefined && String(port.id ?? port.port_order) === String(props.selectedPortId);
+  return props.selectedPortKey !== undefined && port.key === props.selectedPortKey;
 }
 
 function isHighlighted(port: DeviceImagePort) {
@@ -138,10 +151,7 @@ function colorFor(port: DeviceImagePort) {
   return '#2563eb';
 }
 
-function handleImageClick(event: MouseEvent) {
-  if (!imageReady.value) {
-    return;
-  }
+function sourcePoint(event: PointerEvent) {
   const svg = event.currentTarget as SVGSVGElement;
   const point = svg.createSVGPoint();
   point.x = event.clientX;
@@ -151,10 +161,47 @@ function handleImageClick(event: MouseEvent) {
     return;
   }
   const transformed = point.matrixTransform(matrix.inverse());
-  emit('imageClick', {
+  return {
     x: Math.max(0, Math.min(imageWidth.value, Number(transformed.x.toFixed(2)))),
     y: Math.max(0, Math.min(imageHeight.value, Number(transformed.y.toFixed(2))))
-  }, event);
+  };
+}
+
+function boxFromPoints(start: Point, end: Point) {
+  return {
+    x: Math.min(start.x, end.x),
+    y: Math.min(start.y, end.y),
+    width: Number(Math.abs(end.x - start.x).toFixed(2)),
+    height: Number(Math.abs(end.y - start.y).toFixed(2))
+  };
+}
+
+function startDrawing(event: PointerEvent) {
+  if (!props.drawing || !event.isPrimary || event.button !== 0 || drag.value) return;
+  const point = sourcePoint(event);
+  if (!point) return;
+  (event.currentTarget as SVGSVGElement).setPointerCapture(event.pointerId);
+  drag.value = { pointerId: event.pointerId, start: point, current: point, clientX: event.clientX, clientY: event.clientY };
+}
+
+function updateDrawing(event: PointerEvent) {
+  if (event.pointerId !== drag.value?.pointerId) return;
+  const point = sourcePoint(event);
+  if (point) drag.value.current = point;
+}
+
+function endDrawing(event: PointerEvent) {
+  const active = drag.value;
+  if (event.pointerId !== active?.pointerId) return;
+  drag.value = undefined;
+  const point = sourcePoint(event);
+  if (!point || Math.abs(event.clientX - active.clientX) < 3 || Math.abs(event.clientY - active.clientY) < 3) return;
+  const box = boxFromPoints(active.start, point);
+  if (box.width >= 1 && box.height >= 1) emit('portDraw', box);
+}
+
+function cancelDrawing(event: PointerEvent) {
+  if (event.pointerId === drag.value?.pointerId) drag.value = undefined;
 }
 
 function handleImageLoad(event: Event) {
@@ -172,62 +219,71 @@ function handleImageLoad(event: Event) {
 
 <template>
   <div class="device-port-image">
-    <div v-if="imageUrl" class="port-editor-preview-card">
+    <div v-if="imageUrl && !imageFailed" class="port-editor-preview-card">
       <div class="port-editor-scroll">
-        <div class="port-image-wrapper" :style="{ width: `${imageWidth}px`, height: `${imageHeight}px` }">
-          <img :key="imageUrl" :src="imageUrl" alt="" class="port-editor-image" draggable="false" @load="handleImageLoad" />
-          <svg
-            v-if="imageReady"
-            class="port-overlay"
-            :viewBox="viewBox"
-            preserveAspectRatio="none"
-            width="100%"
-            height="100%"
-            @click="handleImageClick"
-          >
-            <g
-              v-for="port in normalizedPorts"
-              :key="port.key"
-              class="device-port-image__port"
-              :class="portClass(port)"
-              @click.stop="emit('portClick', port, $event)"
-              @dblclick.stop="emit('portDblclick', port, $event)"
-              @mouseenter="emit('portHover', port)"
-              @mouseleave="emit('portHover', undefined)"
+        <div class="port-editor-frame" :style="{ width: zoomed ? 'min(200%, 3200px)' : 'min(100%, 1600px)', aspectRatio: String(frameAspect) }">
+          <div class="port-image-wrapper" :style="{ width: `${imageFitWidth}%`, aspectRatio: String(imageAspect) }">
+            <img :key="imageUrl" :src="imageUrl" alt="设备正面样张" class="port-editor-image" draggable="false" @load="handleImageLoad" @error="imageFailed = true" />
+            <svg
+              v-if="imageReady"
+              class="port-overlay"
+              :viewBox="viewBox"
+              preserveAspectRatio="none"
+              width="100%"
+              height="100%"
+              :class="{ 'is-drawing': drawing }"
+              @pointerdown="startDrawing"
+              @pointermove="updateDrawing"
+              @pointerup="endDrawing"
+              @pointercancel="cancelDrawing"
+              @lostpointercapture="cancelDrawing"
             >
-              <rect
-                :x="port.x"
-                :y="port.y"
-                :width="port.width"
-                :height="port.height"
-                rx="3"
-                :fill="colorFor(port)"
-                :stroke="colorFor(port)"
-              />
-              <circle
-                v-if="port.indicator_center_x !== undefined && port.indicator_center_y !== undefined"
-                :cx="port.indicator_center_x"
-                :cy="port.indicator_center_y"
-                :r="Math.max(3, Math.min(5, Number(port.indicator_size || 4)))"
-                :fill="colorFor(port)"
-                class="device-port-image__indicator"
-              />
-              <text
-                v-if="showLabels"
-                :x="port.x + 2"
-                :y="Math.max(10, port.y - 4)"
-                text-anchor="start"
-                class="device-port-image__label"
+              <g
+                v-for="port in normalizedPorts"
+                :key="port.key"
+                class="device-port-image__port"
+                :class="portClass(port)"
+                @click.stop="emit('portClick', port, $event)"
+                @dblclick.stop="emit('portDblclick', port, $event)"
+                @mouseenter="emit('portHover', port)"
+                @mouseleave="emit('portHover', undefined)"
               >
-                {{ port.label }}
-              </text>
-              <title>{{ port.label }} · {{ port.link_state || port.status || 'UNKNOWN' }}</title>
-            </g>
-          </svg>
+                <rect
+                  :x="port.x"
+                  :y="port.y"
+                  :width="port.width"
+                  :height="port.height"
+                  rx="3"
+                  :fill="colorFor(port)"
+                  :stroke="colorFor(port)"
+                />
+                <circle
+                  v-if="port.indicator_center_x !== undefined && port.indicator_center_y !== undefined"
+                  :cx="port.indicator_center_x"
+                  :cy="port.indicator_center_y"
+                  :r="Math.max(3, Math.min(5, Number(port.indicator_size || 4)))"
+                  :fill="colorFor(port)"
+                  class="device-port-image__indicator"
+                />
+                <text
+                  v-if="showLabels"
+                  :x="port.x + 2"
+                  :y="Math.max(fontSize, port.y - fontSize * 0.25)"
+                  :font-size="fontSize"
+                  text-anchor="start"
+                  class="device-port-image__label"
+                >
+                  {{ port.label }}
+                </text>
+                <title>{{ port.label }} · {{ port.link_state || port.status || 'UNKNOWN' }}</title>
+              </g>
+              <rect v-if="draftBox" v-bind="draftBox" class="port-draw-preview" />
+            </svg>
+          </div>
         </div>
       </div>
     </div>
-    <div v-else class="device-port-image__empty">{{ emptyText }}</div>
+    <div v-else class="device-port-image__empty">{{ imageFailed ? '样张加载失败，请重新选择或上传' : emptyText }}</div>
   </div>
 </template>
 
@@ -254,9 +310,13 @@ function handleImageLoad(event: Event) {
 
 .port-image-wrapper {
   position: relative;
-  display: inline-block;
   line-height: 0;
-  vertical-align: top;
+}
+
+.port-editor-frame {
+  display: grid;
+  place-items: center;
+  background: #eef2f7;
 }
 
 .port-editor-image {
@@ -274,7 +334,15 @@ function handleImageLoad(event: Event) {
   z-index: 2;
   width: 100%;
   height: 100%;
+}
+
+.port-overlay.is-drawing {
   cursor: crosshair;
+  touch-action: none;
+}
+
+.port-overlay.is-drawing .device-port-image__port rect {
+  pointer-events: none;
 }
 
 .device-port-image__empty {
@@ -292,6 +360,7 @@ function handleImageLoad(event: Event) {
 .device-port-image__port rect {
   fill-opacity: 0.18;
   stroke-width: 2;
+  vector-effect: non-scaling-stroke;
   cursor: pointer;
   pointer-events: auto;
   transition: fill-opacity 0.15s ease, stroke-width 0.15s ease;
@@ -316,8 +385,19 @@ function handleImageLoad(event: Event) {
 
 .device-port-image__label {
   fill: #ffffff;
-  font-size: 10px;
   font-weight: 600;
+  paint-order: stroke;
+  stroke: #17233a;
+  stroke-width: 2px;
   pointer-events: none;
+}
+
+.port-draw-preview {
+  pointer-events: none;
+  fill: #2563eb33;
+  stroke: #2563eb;
+  stroke-width: 2;
+  stroke-dasharray: 4 3;
+  vector-effect: non-scaling-stroke;
 }
 </style>

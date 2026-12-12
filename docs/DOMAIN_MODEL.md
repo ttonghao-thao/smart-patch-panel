@@ -36,13 +36,13 @@
 | Device | devices | model_id引用型号，rack_id/start_u/u_height表示安装；profile_status为PENDING_MODEL/READY，与型号状态不同 |
 | Port | ports | 设备实例配置端口，通过model_port_id稳定关联型号端口 |
 
-SWITCH、DTU、ELECTRONIC_PATCH_PANEL、CABLE_MANAGER 保留专项处理。DTU 与配线架由 MQTT 建档。交换机、理线架与自定义资产由设备管理维护。自定义类型共用通用处理，支持按类型设置机柜安装、端口配置和管理 IP。理线架为 1U/2U 无端口资产。
+SWITCH、DTU、ELECTRONIC_PATCH_PANEL、CABLE_MANAGER 保留专项处理。DTU 与配线架由 MQTT 建档。交换机、理线架与自定义资产由设备管理维护。自定义类型共用通用处理，支持按类型设置机柜安装、端口配置和管理 IP。理线架为 1U/2U/4U 无端口资产。
 
 `device_models.panel_rear_image_url` 保存可选的自定义背面样张。未设置时按设备类型显示内置样张，配线架和理线架共用 `panel-rear.png`，DTU 使用 `dtu.rear.png`，交换机使用 `s-default-rear.png`。背面没有型号端口、端口识别及规划端点。上架设备按 `model_id` 使用同一型号背面。 [V5__device_model_rear_image.sql](../backend/src/main/resources/db/final-schema/V5__device_model_rear_image.sql)
 
 devices.id是内部主键；device_id是最长32字符、区分大小写且全平台唯一的业务标识，手工与MQTT来源、不同客户均不得重复。serial_no等保留列不构成另一套DTU身份。
 
-内置型号配置支持 1U/2U，通用型号支持 1–42U。型号高度决定实例占位。上架选择已有且型号完善的未上架资产；“从机柜移除”卸载并清本机柜规划，保留devices/ports。删除手工资产与卸载不同，删除机柜也不自动清设备侧RFID映射。
+内置设备类型的型号配置支持 1U/2U/4U，通用型号支持 1–42U。型号高度决定实例占位。`standard_width/standard_height` 为历史布局坐标基准，图片文件和型号端口使用实际像素及比例坐标。上架选择已有且型号完善的未上架资产；“从机柜移除”卸载并清本机柜规划，保留devices/ports。删除手工资产与卸载不同，删除机柜也不自动清设备侧RFID映射。
 
 MQTT协议事实的通用写入已被禁止，遗留HTTP心跳动作返回410；资料维护与设备事实来源的边界见[接口约束](INTERFACES.md#exceptions)。
 

@@ -107,7 +107,7 @@ describe('current system management requirements', () => {
     expect(devicePortSource).toContain('removed_port_ids:');
     expect(devicePortSource).toContain('templatePorts.value.splice(rowIndex, 1)');
     expect(devicePortSource).toContain('label="设备高度"');
-    expect(devicePortSource).toContain(':max="specialized.has(createForm.device_category) ? 2 : 42"');
+    expect(devicePortSource).toContain('v-for="height in sampleFormat.uHeights"');
     expect(devicePortSource).not.toContain('设备名称');
     expect(devicePortSource).toContain('上传样张');
     expect(devicePortSource).toContain('params: { save: false }');
@@ -117,7 +117,7 @@ describe('current system management requirements', () => {
     expect(devicePortSource).toContain('{ imageUrl, imageData }');
     expect(devicePortSource).not.toContain("formData.append('file', new File([blob]");
     expect(devicePortSource).toContain('timeout: 120000');
-    expect(devicePortSource).toContain('@image-click="moveSelectedPort"');
+    expect(devicePortSource).toContain('@port-draw="finishPortDraw"');
     expect(devicePortSource).toContain('@click.stop="removeTemplatePort(row, $index)"');
     expect(devicePortSource).toContain('@click="savePorts"');
     expect(devicePortSource).toContain('@click="addTemplatePort"');

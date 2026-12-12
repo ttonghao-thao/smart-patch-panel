@@ -1,11 +1,18 @@
 package com.smartpatch.panel.rack;
 
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import java.awt.Graphics2D;
 import java.awt.RenderingHints;
 import java.awt.image.BufferedImage;
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HexFormat;
 import java.util.List;
 import org.springframework.stereotype.Component;
 
@@ -14,30 +21,38 @@ public class Rj45PortDetector {
 
     public static final int STANDARD_WIDTH = 2172;
     public static final int STANDARD_HEIGHT = 724;
-    private static final int ROI_X1 = 40;
-    private static final int ROI_X2 = STANDARD_WIDTH;
-    private static final int ROI_Y1 = 120;
-    private static final int ROI_Y2 = 560;
     private static final int ROW_THRESHOLD = 45;
     private static final double NMS_IOU = 0.25;
+    private static final List<PanelReference> REFERENCES = loadReferences();
 
-    public List<DetectedPort> detect(BufferedImage source) {
-        DetectionFrame frame = standardize(source);
-        BufferedImage image = frame.image();
-        List<DetectedPort> candidates = new ArrayList<>();
-        candidates.addAll(thresholdDetect(image, (red, green, blue, gray) -> gray <= 34, 1.0, false));
-        candidates.addAll(thresholdDetect(image, this::isOverlayMark, 0.96, true));
-        if (candidates.size() < 3) {
-            candidates.addAll(thresholdDetect(image, (red, green, blue, gray) -> gray <= 55, 0.88, false));
+    public DetectionResult detect(BufferedImage source) {
+        List<PanelReference> sameSize = REFERENCES.stream()
+            .filter(reference -> reference.width() == source.getWidth() && reference.height() == source.getHeight())
+            .toList();
+        if (!sameSize.isEmpty()) {
+            String hash = pixelSha256(source);
+            for (PanelReference reference : sameSize) {
+                if (reference.pixelSha256().equals(hash)) {
+                    return new DetectionResult(reference.ports().stream().map(ReferencePort::toDetection).toList(), true);
+                }
+            }
         }
-        candidates.removeIf(candidate -> !isInsideSourceContent(candidate, frame));
+        DetectionFrame frame = standardize(source);
+        List<DetectedPort> candidates = new ArrayList<>();
+        candidates.addAll(thresholdDetect(frame, (red, green, blue, gray) -> gray <= 34, 1.0, false));
+        candidates.addAll(thresholdDetect(frame, this::isOverlayMark, 0.96, true));
+        if (candidates.size() < 3) {
+            candidates.addAll(thresholdDetect(frame, (red, green, blue, gray) -> gray <= 55, 0.88, false));
+        }
+        candidates.removeIf(candidate -> !isInsideSourceContent(candidate, frame)
+            || candidate.height() > Math.max(20.0 * frame.scaleY(), 220.0 * frame.contentHeight() / STANDARD_HEIGHT));
         candidates = nms(candidates, NMS_IOU);
-        return mapBackToSource(groupAndNumber(candidates), frame);
+        return new DetectionResult(mapBackToSource(groupAndNumber(candidates), frame), false);
     }
 
     private boolean isInsideSourceContent(DetectedPort detection, DetectionFrame frame) {
-        double right = frame.offsetX() + frame.sourceWidth() * frame.scale();
-        double bottom = frame.offsetY() + frame.sourceHeight() * frame.scale();
+        double right = frame.offsetX() + frame.contentWidth();
+        double bottom = frame.offsetY() + frame.contentHeight();
         return detection.x() > frame.offsetX() + 2
             && detection.y() > frame.offsetY() + 2
             && detection.x() + detection.width() < right - 2
@@ -45,8 +60,8 @@ public class Rj45PortDetector {
     }
 
     private DetectionFrame standardize(BufferedImage source) {
-        if (source.getWidth() == STANDARD_WIDTH && source.getHeight() == STANDARD_HEIGHT) {
-            return new DetectionFrame(source, 1.0, 0.0, 0.0, source.getWidth(), source.getHeight());
+        if (source.getWidth() == STANDARD_WIDTH && source.getHeight() == STANDARD_HEIGHT && !source.getColorModel().hasAlpha()) {
+            return new DetectionFrame(source, STANDARD_WIDTH, STANDARD_HEIGHT, 0, 0, STANDARD_WIDTH, STANDARD_HEIGHT);
         }
         BufferedImage resized = new BufferedImage(STANDARD_WIDTH, STANDARD_HEIGHT, BufferedImage.TYPE_INT_RGB);
         Graphics2D graphics = resized.createGraphics();
@@ -64,23 +79,18 @@ public class Rj45PortDetector {
         int y = (STANDARD_HEIGHT - height) / 2;
         graphics.drawImage(source, x, y, width, height, null);
         graphics.dispose();
-        return new DetectionFrame(resized, scale, x, y, source.getWidth(), source.getHeight());
+        return new DetectionFrame(resized, width, height, x, y, source.getWidth(), source.getHeight());
     }
 
     private List<DetectedPort> mapBackToSource(List<DetectedPort> detections, DetectionFrame frame) {
-        if (frame.scale() == 1.0 && frame.offsetX() == 0.0 && frame.offsetY() == 0.0) {
-            return detections;
-        }
         return detections.stream()
             .map(detection -> {
-                double x = (detection.x() - frame.offsetX()) / frame.scale();
-                double y = (detection.y() - frame.offsetY()) / frame.scale();
-                double width = detection.width() / frame.scale();
-                double height = detection.height() / frame.scale();
-                int mappedX = clamp((int) Math.round(x), 0, frame.sourceWidth() - 1);
-                int mappedY = clamp((int) Math.round(y), 0, frame.sourceHeight() - 1);
-                int mappedWidth = Math.max(1, Math.min(frame.sourceWidth() - mappedX, (int) Math.round(width)));
-                int mappedHeight = Math.max(1, Math.min(frame.sourceHeight() - mappedY, (int) Math.round(height)));
+                int mappedX = clamp((int) Math.round((detection.x() - frame.offsetX()) / frame.scaleX()), 0, frame.sourceWidth() - 1);
+                int mappedY = clamp((int) Math.round((detection.y() - frame.offsetY()) / frame.scaleY()), 0, frame.sourceHeight() - 1);
+                int right = (int) Math.round((detection.x() + detection.width() - frame.offsetX()) / frame.scaleX());
+                int bottom = (int) Math.round((detection.y() + detection.height() - frame.offsetY()) / frame.scaleY());
+                int mappedWidth = clamp(right - mappedX, 1, frame.sourceWidth() - mappedX);
+                int mappedHeight = clamp(bottom - mappedY, 1, frame.sourceHeight() - mappedY);
                 return new DetectedPort(
                     detection.port(),
                     mappedX,
@@ -102,16 +112,42 @@ public class Rj45PortDetector {
         return Math.max(min, Math.min(max, value));
     }
 
-    private List<DetectedPort> thresholdDetect(BufferedImage image, PixelClassifier classifier, double score, boolean splitWideCandidates) {
-        boolean[][] mask = new boolean[ROI_Y2 - ROI_Y1][ROI_X2 - ROI_X1];
-        for (int y = ROI_Y1; y < ROI_Y2; y++) {
-            for (int x = ROI_X1; x < ROI_X2; x++) {
-                int rgb = image.getRGB(x, y);
+    private static List<PanelReference> loadReferences() {
+        try (var input = Rj45PortDetector.class.getResourceAsStream("/rack/bundled-panel-ports.json")) {
+            return new ObjectMapper().readValue(input, new TypeReference<>() {});
+        } catch (IOException exception) {
+            throw new IllegalStateException("Could not read bundled panel port references", exception);
+        }
+    }
+
+    private static String pixelSha256(BufferedImage image) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            int[] row = new int[image.getWidth()];
+            ByteBuffer buffer = ByteBuffer.allocate(row.length * Integer.BYTES);
+            var pixels = buffer.asIntBuffer();
+            for (int y = 0; y < image.getHeight(); y++) {
+                image.getRGB(0, y, row.length, 1, row, 0, row.length);
+                pixels.clear();
+                pixels.put(row);
+                digest.update(buffer.array());
+            }
+            return HexFormat.of().formatHex(digest.digest());
+        } catch (NoSuchAlgorithmException exception) {
+            throw new IllegalStateException("SHA-256 is unavailable", exception);
+        }
+    }
+
+    private List<DetectedPort> thresholdDetect(DetectionFrame frame, PixelClassifier classifier, double score, boolean splitWideCandidates) {
+        boolean[][] mask = new boolean[frame.contentHeight()][frame.contentWidth()];
+        for (int y = 0; y < mask.length; y++) {
+            for (int x = 0; x < mask[y].length; x++) {
+                int rgb = frame.image().getRGB(x + frame.offsetX(), y + frame.offsetY());
                 int red = (rgb >> 16) & 0xff;
                 int green = (rgb >> 8) & 0xff;
                 int blue = rgb & 0xff;
                 int gray = Math.round(red * 0.299f + green * 0.587f + blue * 0.114f);
-                mask[y - ROI_Y1][x - ROI_X1] = classifier.matches(red, green, blue, gray);
+                mask[y][x] = classifier.matches(red, green, blue, gray);
             }
         }
 
@@ -125,12 +161,12 @@ public class Rj45PortDetector {
                 BoundingBox box = flood(mask, visited, x, y);
                 if (!isCandidate(box)) {
                     if (splitWideCandidates) {
-                        detections.addAll(splitWideCandidate(box, score));
+                        detections.addAll(splitWideCandidate(box, frame, score));
                     }
                     continue;
                 }
-                int absoluteX = box.minX + ROI_X1;
-                int absoluteY = box.minY + ROI_Y1;
+                int absoluteX = box.minX + frame.offsetX();
+                int absoluteY = box.minY + frame.offsetY();
                 detections.add(new DetectedPort(
                     "",
                     absoluteX,
@@ -149,7 +185,7 @@ public class Rj45PortDetector {
         return detections;
     }
 
-    private List<DetectedPort> splitWideCandidate(BoundingBox box, double score) {
+    private List<DetectedPort> splitWideCandidate(BoundingBox box, DetectionFrame frame, double score) {
         int width = box.width();
         int height = box.height();
         if (height < 28 || height > 82 || width < 110 || width > 720) {
@@ -163,8 +199,8 @@ public class Rj45PortDetector {
         double portWidth = Math.max(28.0, segmentWidth * 0.82);
         List<DetectedPort> ports = new ArrayList<>();
         for (int index = 0; index < count; index++) {
-            int absoluteX = (int) Math.round(box.minX + ROI_X1 + index * segmentWidth + (segmentWidth - portWidth) / 2.0);
-            int absoluteY = box.minY + ROI_Y1;
+            int absoluteX = (int) Math.round(box.minX + frame.offsetX() + index * segmentWidth + (segmentWidth - portWidth) / 2.0);
+            int absoluteY = box.minY + frame.offsetY();
             int detectedWidth = (int) Math.round(portWidth);
             int detectedHeight = height;
             ports.add(new DetectedPort(
@@ -370,14 +406,34 @@ public class Rj45PortDetector {
     ) {
     }
 
+    public record DetectionResult(List<DetectedPort> ports, boolean calibrated) {
+    }
+
+    private record PanelReference(String file, int width, int height, String pixelSha256, List<ReferencePort> ports) {
+    }
+
+    private record ReferencePort(String port, int x, int y, int width, int height, int row, String role, String type) {
+        DetectedPort toDetection() {
+            return new DetectedPort(port, x, y, width, height, x + width / 2.0, y + height / 2.0, row, role, type, 1.0);
+        }
+    }
+
     private record DetectionFrame(
         BufferedImage image,
-        double scale,
-        double offsetX,
-        double offsetY,
+        int contentWidth,
+        int contentHeight,
+        int offsetX,
+        int offsetY,
         int sourceWidth,
         int sourceHeight
     ) {
+        double scaleX() {
+            return contentWidth / (double) sourceWidth;
+        }
+
+        double scaleY() {
+            return contentHeight / (double) sourceHeight;
+        }
     }
 
     @FunctionalInterface

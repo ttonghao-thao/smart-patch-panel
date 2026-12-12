@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, reactive, ref } from 'vue';
-import { Delete, MagicStick, Plus, Refresh, Select, UploadFilled } from '@element-plus/icons-vue';
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
+import { Crop, Delete, MagicStick, Plus, Refresh, Select, UploadFilled, ZoomIn, ZoomOut } from '@element-plus/icons-vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import http, { listResource } from '../api/http';
-import DevicePortImage from '../components/DevicePortImage.vue';
+import DevicePortImage, { type DeviceImageBox } from '../components/DevicePortImage.vue';
 import { deviceRearImageUrl } from '../utils/devicePanelImages';
 import { useAuthStore } from '../stores/auth';
 import { readApiErrorMessage } from '../utils/apiError';
@@ -75,6 +75,16 @@ interface TemplatePort {
   heightRatio?: number;
   row_no?: number;
   col_no?: number;
+  needsPosition?: boolean;
+}
+
+type ImageSize = { width: number; height: number };
+type DetectedPort = DeviceImageBox & { port: string; type: string; row: number };
+interface PortDetection {
+  ports: DetectedPort[];
+  imageWidth?: number;
+  imageHeight?: number;
+  calibrated?: boolean;
 }
 
 const deviceCatalog = useBasicData('device-types');
@@ -98,17 +108,19 @@ function defaultsFor(type: string) {
 
 const RACK_FRONT_WIDTH = 1000;
 const RACK_FRONT_HEIGHT = 120;
+const MAX_PORTS = 256;
 
 const models = ref<DeviceModel[]>([]);
 const brands = ref<DeviceBrand[]>([]);
 const defaultPanelSamples = ref<DefaultPanelSample[]>([]);
+const sampleFormat = reactive({ width: 3200, heightPerU: 300, uHeights: [1, 2, 4] });
 const auth = useAuthStore();
 const selectedModelId = ref<number>();
 const selectedModel = ref<DeviceModel>();
 const templatePorts = ref<TemplatePort[]>([]);
 const removedPortIds = ref<number[]>([]);
-const selectedTemplatePortKey = ref<string | number>();
-const editingPortKey = ref<string | number>();
+const selectedTemplatePortKey = ref<string>();
+const editingPortKey = ref<string>();
 const editingPortName = ref('');
 const portNameInput = ref<any>();
 const portsSaving = ref(false);
@@ -116,6 +128,10 @@ const uploading = ref(false);
 const rearUploading = ref(false);
 const panelSide = ref<'front' | 'rear'>('front');
 const detecting = ref(false);
+const editorLoading = ref(false);
+const drawingMode = ref<'add' | 'redraw'>();
+const zoomed = ref(false);
+const loadedPanel = ref<(ImageSize & { url: string })>();
 const createDialogVisible = ref(false);
 const createSaving = ref(false);
 
@@ -144,19 +160,27 @@ const currentRole = computed(() => String(auth.user?.role || '').toUpperCase());
 const canManageModel = computed(() => ['SUPER_ADMIN', 'ADMIN'].includes(currentRole.value));
 const canConfigurePanel = computed(() => ['SUPER_ADMIN', 'ADMIN', 'OPERATOR'].includes(currentRole.value));
 const canOperate = canConfigurePanel;
+const panelBusy = computed(() => uploading.value || rearUploading.value || detecting.value || portsSaving.value || editorLoading.value);
+const portEditDisabled = computed(() => !canOperate.value || panelBusy.value);
 const isCableManager = computed(() => form.device_category === 'CABLE_MANAGER');
 const selectedType = computed(() => deviceCatalog.entries.value.find((type) => type.code === form.device_category));
 const isSpecialized = computed(() => specialized.has(form.device_category || ''));
 const canConfigurePorts = computed(() => !isCableManager.value && selectedType.value?.supports_ports !== false);
 const createType = computed(() => deviceCatalog.entries.value.find((type) => type.code === createForm.device_category));
-const uploadDisabled = computed(() => !canConfigurePanel.value || !form.id || uploading.value);
+const uploadDisabled = computed(() => !canConfigurePanel.value || !form.id || panelBusy.value);
 const rearImageUrl = computed(() => deviceRearImageUrl(form.device_category, form.panel_rear_image_url));
 const editablePanelImageUrl = computed(() => form.originalImageUrl || form.panel_image_url || '');
-const frontImageWidth = computed(() => Math.max(1, Number(form.standard_width || selectedModel.value?.standard_width || templatePorts.value[0]?.originalWidth || templatePorts.value[0]?.image_width || RACK_FRONT_WIDTH)));
-const frontImageHeight = computed(() => Math.max(1, Number(form.standard_height || selectedModel.value?.standard_height || templatePorts.value[0]?.originalHeight || templatePorts.value[0]?.image_height || RACK_FRONT_HEIGHT * Number(form.u_height || 1))));
+const panelReady = computed(() => Boolean(loadedPanel.value && loadedPanel.value.url === editablePanelImageUrl.value));
+const frontImageWidth = computed(() => panelReady.value ? loadedPanel.value!.width : Number(form.standard_width || RACK_FRONT_WIDTH));
+const frontImageHeight = computed(() => panelReady.value ? loadedPanel.value!.height : Number(form.standard_height || RACK_FRONT_HEIGHT));
+const panelAspect = computed(() => sampleFormat.width / (sampleFormat.heightPerU * (form.u_height || 1)));
+const pendingPosition = computed(() => templatePorts.value.filter((port) => port.needsPosition));
+const overlayPorts = computed(() => templatePorts.value.filter((port) => portBox(port)).map((port) => ({ ...port, key: portKey(port) })));
+const selectedTemplatePort = computed(() => templatePorts.value.find((port) => portKey(port) === selectedTemplatePortKey.value));
 const matchingDefaultSamples = computed(() => defaultPanelSamples.value.filter((sample) => (
   sample.deviceType === form.device_category && sample.uHeight === Number(form.u_height || 1)
 )));
+watch([editablePanelImageUrl, panelSide, selectedModelId], () => stopDrawing());
 
 function resetForm(type: DeviceType = 'SWITCH') {
   const meta = defaultsFor(type);
@@ -182,6 +206,7 @@ function resetForm(type: DeviceType = 'SWITCH') {
   selectedModelId.value = undefined;
   templatePorts.value = [];
   removedPortIds.value = [];
+  selectedTemplatePortKey.value = undefined;
 }
 
 function syncForm(model: DeviceModel) {
@@ -233,45 +258,63 @@ async function loadBrands() {
 async function loadDefaultPanelSamples() {
   const { data } = await http.get('/device-models/supported-types');
   defaultPanelSamples.value = data.samples || [];
+  sampleFormat.width = data.sampleWidth || sampleFormat.width;
+  sampleFormat.heightPerU = data.sampleHeightPerU || sampleFormat.heightPerU;
+  sampleFormat.uHeights = data.standardUHeights || sampleFormat.uHeights;
 }
 
 async function loadEditor() {
   const modelId = selectedModelId.value;
   if (!modelId) return;
-  const { data } = await http.get(`/device-models/${modelId}/visual-editor`);
-  if (modelId !== selectedModelId.value) return;
-  selectedModel.value = data.model;
-  templatePorts.value = data.ports || [];
-  removedPortIds.value = [];
-  selectedTemplatePortKey.value = templatePorts.value[0]?.id || templatePorts.value[0]?.port_order;
-  syncForm(data.model);
+  editorLoading.value = true;
+  try {
+    const { data } = await http.get(`/device-models/${modelId}/visual-editor`);
+    if (modelId !== selectedModelId.value) return;
+    stopDrawing();
+    cancelPortNameEdit();
+    syncForm(data.model);
+    selectedModel.value = data.model;
+    templatePorts.value = (data.ports || []).map((port: TemplatePort) => ({ ...port, needsPosition: isLegacyPlaceholder(port) }));
+    if (panelReady.value) resizePortDrafts(loadedPanel.value!);
+    removedPortIds.value = [];
+    selectedTemplatePortKey.value = templatePorts.value[0] && portKey(templatePorts.value[0]);
+  } catch (error) {
+    selectedModelId.value = form.id;
+    ElMessage.error(resolveOperationError(error, '设备型号加载失败'));
+  } finally {
+    editorLoading.value = false;
+  }
+}
+
+function selectModel(model: DeviceModel) {
+  if (panelBusy.value || model.id === selectedModelId.value) return;
+  selectedModelId.value = model.id;
+  void loadEditor();
 }
 
 function onTypeChange(value: DeviceType) {
   const meta = defaultsFor(value);
   form.port_count = meta.portCount;
   form.panel_layout = meta.layout;
-  if (value === 'CABLE_MANAGER' || selectedModel.value?.device_category === 'CABLE_MANAGER') clearPanelPreview();
-  onHeightChange();
-}
-
-function onHeightChange() {
-  form.standard_width = RACK_FRONT_WIDTH;
-  form.standard_height = RACK_FRONT_HEIGHT * Number(form.u_height || 1);
-  if (form.panel_image_url?.startsWith('/device-panels/') && !matchingDefaultSamples.value.some((sample) => sample.imageUrl === form.panel_image_url)) {
-    clearPanelPreview();
+  if (specialized.has(value) && !sampleFormat.uHeights.includes(Number(form.u_height))) form.u_height = 1;
+  if (value === 'CABLE_MANAGER') {
+    removedPortIds.value = Array.from(new Set([...removedPortIds.value, ...templatePorts.value.flatMap((port) => port.id ? [port.id] : [])]));
+    templatePorts.value = [];
+    selectedTemplatePortKey.value = undefined;
+  }
+  if (value === 'CABLE_MANAGER' || selectedModel.value?.device_category === 'CABLE_MANAGER' || form.panel_image_url?.startsWith('/device-panels/')) {
+    if (!matchingDefaultSamples.value.some((sample) => sample.imageUrl === form.panel_image_url)) clearPanelPreview();
   }
 }
 
+function onHeightChange() {
+  clearPanelPreview();
+}
+
 function clearPanelPreview() {
-  removedPortIds.value = Array.from(new Set([
-    ...removedPortIds.value,
-    ...templatePorts.value.map((port) => Number(port.id)).filter((id) => Number.isFinite(id) && id > 0)
-  ]));
   form.panel_image_url = '';
   form.originalImageUrl = '';
   form.rackFrontImageUrl = '';
-  templatePorts.value = [];
 }
 
 function selectDefaultSample(imageUrl: string) {
@@ -302,6 +345,7 @@ function onCreateTypeChange(value: DeviceType) {
   const meta = defaultsFor(value);
   createForm.port_count = meta.portCount;
   createForm.panel_layout = meta.layout;
+  if (specialized.has(value) && !sampleFormat.uHeights.includes(Number(createForm.u_height))) createForm.u_height = 1;
 }
 
 async function createModel() {
@@ -348,8 +392,18 @@ function validateTemplate() {
     ElMessage.warning('请上传设备样张');
     return false;
   }
-  if (canConfigurePorts.value && ((isSpecialized.value && templatePorts.value.length < 1) || templatePorts.value.length > 256)) {
+  if (form.panel_image_url && !panelReady.value) {
+    ElMessage.warning('请先确认设备正面样张已加载');
+    return false;
+  }
+  if (canConfigurePorts.value && ((isSpecialized.value && templatePorts.value.length < 1) || templatePorts.value.length > MAX_PORTS)) {
     ElMessage.warning('请确认1到256个有效端口后再保存');
+    return false;
+  }
+  const invalidPort = templatePorts.value.find((port) => !portBox(port));
+  if (invalidPort) {
+    selectTemplatePort(invalidPort);
+    ElMessage.warning(`请在样张上定位端口 ${invalidPort.port_name || ''}，并确认热区在图内`);
     return false;
   }
   return true;
@@ -405,7 +459,7 @@ async function uploadPanelImage(options: any) {
     const formData = new FormData();
     formData.append('file', options.file);
     const { data } = await http.post('/device-models/panel-image', formData, {
-      params: { modelId: form.id },
+      params: { modelId: form.id, ...(canManageModel.value ? { uHeight: form.u_height } : {}) },
       headers: { 'Content-Type': 'multipart/form-data' }
     });
     form.panel_image_url = data.url;
@@ -414,7 +468,7 @@ async function uploadPanelImage(options: any) {
     form.standard_width = Number(data.width || RACK_FRONT_WIDTH);
     form.standard_height = Number(data.height || RACK_FRONT_HEIGHT);
     options.onSuccess?.(data);
-    ElMessage.success(`样张已上传，前面板尺寸 ${form.standard_width}×${form.standard_height}`);
+    ElMessage.success(`正面样张已优化为 ${data.width}×${data.height} 像素`);
   } catch (error) {
     options.onError?.(error);
     ElMessage.error(resolveOperationError(error, '设备样张上传失败'));
@@ -425,7 +479,7 @@ async function uploadPanelImage(options: any) {
 
 async function uploadRearImage({ file }: { file: File }) {
   const modelId = form.id;
-  if (!modelId || modelId !== selectedModelId.value || !canConfigurePanel.value || portsSaving.value || rearUploading.value) return;
+  if (!modelId || modelId !== selectedModelId.value || !canConfigurePanel.value || panelBusy.value || form.u_height !== selectedModel.value?.u_height) return;
   rearUploading.value = true;
   try {
     const body = new FormData();
@@ -455,14 +509,15 @@ async function detectCurrentPanelImage() {
     ElMessage.warning('请先选择设备型号');
     return;
   }
-  if (!editablePanelImageUrl.value) {
-    ElMessage.warning('请先上传或选择设备样张');
+  if (!panelReady.value || panelBusy.value) {
+    ElMessage.warning('请等待正面样张加载完成');
     return;
   }
+  stopDrawing();
   detecting.value = true;
   try {
     const imageUrl = editablePanelImageUrl.value;
-    let data: Record<string, any>;
+    let data: PortDetection;
     if (imageUrl.startsWith('/uploads/device-panels/')) {
       const response = await http.post(`/device-models/${form.id}/ports/detect`, { imageUrl }, {
         params: { save: false },
@@ -486,37 +541,12 @@ async function detectCurrentPanelImage() {
       });
       data = detectResponse.data;
     }
-    const existingPorts = [...templatePorts.value].sort(
-      (left, right) => Number(left.port_order || 0) - Number(right.port_order || 0)
-    );
-    const detectedPorts = (data.ports || []).map((port: Record<string, any>, index: number) => ({
-      // Recognition is a preview. Reuse the stable template-port identity by order;
-      // the final atomic save updates coordinates without breaking instance-port links.
-      id: existingPorts[index]?.id,
-      port_name: String(port.port || `P${index + 1}`),
-      port_type: String(port.type || 'RJ45'),
-      port_purpose: existingPorts[index]?.port_purpose || 'UNKNOWN',
-      port_order: index + 1,
-      row_no: Number(port.row || 1),
-      col_no: index + 1,
-      x: Number(port.x || 0),
-      y: Number(port.y || 0),
-      width: Number(port.width || 1),
-      height: Number(port.height || 1),
-      center_x: Number(port.center_x || 0),
-      center_y: Number(port.center_y || 0),
-      originalWidth: frontImageWidth.value,
-      originalHeight: frontImageHeight.value
-    }));
-    const retainedIds = new Set(detectedPorts.map((port: TemplatePort) => port.id).filter(Boolean).map(Number));
-    existingPorts.forEach((port) => {
-      if (port.id && !retainedIds.has(Number(port.id)) && !removedPortIds.value.includes(Number(port.id))) {
-        removedPortIds.value.push(Number(port.id));
-      }
-    });
-    templatePorts.value = detectedPorts;
-    selectedTemplatePortKey.value = templatePorts.value[0]?.port_order;
-    ElMessage.success(`已识别 ${data.detected || 0} 个端口，请调整坐标后点击保存`);
+    if ((data.imageWidth && data.imageWidth !== frontImageWidth.value)
+      || (data.imageHeight && data.imageHeight !== frontImageHeight.value)) {
+      ElMessage.warning('识别图片与当前预览尺寸不同，请刷新样张后重试');
+      return;
+    }
+    mergeDetections(data);
   } catch (error) {
     ElMessage.error(resolveRecognitionError(error));
   } finally {
@@ -535,104 +565,126 @@ function blobToDataUrl(blob: Blob) {
   });
 }
 
-function movePort(point: { x: number; y: number }, port: TemplatePort) {
-  const imageWidth = frontImageWidth.value;
-  const imageHeight = frontImageHeight.value;
-  const width = Number(port.width || finiteRatio(port.widthRatio, 0.024) * imageWidth);
-  const height = Number(port.height || finiteRatio(port.heightRatio, 0.18) * imageHeight);
-  const previousCenterX = Number(port.center_x ?? Number(port.x ?? point.x - width / 2) + width / 2);
-  const previousCenterY = Number(port.center_y ?? Number(port.y ?? point.y - height / 2) + height / 2);
-  const nextCenterX = Number(point.x.toFixed(2));
-  const nextCenterY = Number(point.y.toFixed(2));
-  const dx = nextCenterX - previousCenterX;
-  const dy = nextCenterY - previousCenterY;
-  port.center_x = nextCenterX;
-  port.center_y = nextCenterY;
-  port.width = Number(width.toFixed(2));
-  port.height = Number(height.toFixed(2));
-  port.x = Number((nextCenterX - width / 2).toFixed(2));
-  port.y = Number((nextCenterY - height / 2).toFixed(2));
-  port.xRatio = ratio(port.x, imageWidth);
-  port.yRatio = ratio(port.y, imageHeight);
-  port.widthRatio = ratio(width, imageWidth);
-  port.heightRatio = ratio(height, imageHeight);
-  port.originalWidth = imageWidth;
-  port.originalHeight = imageHeight;
-  if (port.indicator_center_x !== null && port.indicator_center_x !== undefined) {
-    port.indicator_center_x = Number(Math.min(imageWidth, Math.max(0, Number(port.indicator_center_x) + dx)).toFixed(2));
-  }
-  if (port.indicator_center_y !== null && port.indicator_center_y !== undefined) {
-    port.indicator_center_y = Number(Math.min(imageHeight, Math.max(0, Number(port.indicator_center_y) + dy)).toFixed(2));
+function portBox(port: TemplatePort): DeviceImageBox | undefined {
+  if (port.needsPosition || port.x == null || port.y == null || !port.width || !port.height) return;
+  const { x, y, width, height } = port;
+  if (x >= 0 && y >= 0 && width > 0 && height > 0
+    && x + width <= frontImageWidth.value + 1e-7 && y + height <= frontImageHeight.value + 1e-7) {
+    return { x, y, width, height };
   }
 }
 
-function setPanelImageSize(size: { width: number; height: number }) {
-  const width = Math.max(1, Number(size.width || frontImageWidth.value));
-  const height = Math.max(1, Number(size.height || frontImageHeight.value));
-  if (width === frontImageWidth.value && height === frontImageHeight.value) {
-    return;
-  }
-  const previousWidth = frontImageWidth.value;
-  const previousHeight = frontImageHeight.value;
-  form.standard_width = width;
-  form.standard_height = height;
-  templatePorts.value = templatePorts.value.map((port) => normalizePortToImageSize(port, width, height, previousWidth, previousHeight));
+function isLegacyPlaceholder(port: TemplatePort) {
+  const width = Number(port.originalWidth || port.image_width || RACK_FRONT_WIDTH);
+  const height = Number(port.originalHeight || port.image_height || RACK_FRONT_HEIGHT);
+  return /^P\d+$/.test(port.port_name || '') && port.port_purpose === 'UNKNOWN'
+    && port.port_type === 'RJ45' && port.x === 0 && port.y === 0
+    && Math.abs(Number(port.width) / width - 0.024) < 0.0001
+    && Math.abs(Number(port.height) / height - 0.18) < 0.0001;
 }
 
-function normalizePortToImageSize(port: TemplatePort, width: number, height: number, previousWidth: number, previousHeight: number) {
-  const originalWidth = Math.max(1, Number(port.originalWidth || port.image_width || previousWidth));
-  const originalHeight = Math.max(1, Number(port.originalHeight || port.image_height || previousHeight));
-  const xRatio = finiteRatio(port.xRatio, Number(port.x ?? 0) / originalWidth);
-  const yRatio = finiteRatio(port.yRatio, Number(port.y ?? 0) / originalHeight);
-  const widthRatio = finiteRatio(port.widthRatio, Number(port.width ?? originalWidth * 0.024) / originalWidth);
-  const heightRatio = finiteRatio(port.heightRatio, Number(port.height ?? originalHeight * 0.18) / originalHeight);
-  const x = Number((xRatio * width).toFixed(2));
-  const y = Number((yRatio * height).toFixed(2));
-  const portWidth = Number((widthRatio * width).toFixed(2));
-  const portHeight = Number((heightRatio * height).toFixed(2));
-  const nextPort = {
-    ...port,
-    x,
-    y,
-    width: portWidth,
-    height: portHeight,
-    center_x: Number((x + portWidth / 2).toFixed(2)),
-    center_y: Number((y + portHeight / 2).toFixed(2)),
-    xRatio,
-    yRatio,
-    widthRatio,
-    heightRatio,
-    originalWidth: width,
-    originalHeight: height
-  };
-  if (port.indicator_center_x !== null && port.indicator_center_x !== undefined) {
-    const indicatorRatio = finiteRatio(undefined, Number(port.indicator_center_x) / originalWidth);
-    nextPort.indicator_center_x = Number((indicatorRatio * width).toFixed(2));
+function setPortBox(port: TemplatePort, box: DeviceImageBox) {
+  const centerX = box.x + box.width / 2;
+  const centerY = box.y + box.height / 2;
+  const previous = portBox(port);
+  if (previous && port.indicator_center_x != null && port.indicator_center_y != null) {
+    port.indicator_center_x = roundPixel(Math.max(0, Math.min(frontImageWidth.value,
+      port.indicator_center_x + centerX - previous.x - previous.width / 2)));
+    port.indicator_center_y = roundPixel(Math.max(0, Math.min(frontImageHeight.value,
+      port.indicator_center_y + centerY - previous.y - previous.height / 2)));
   }
-  if (port.indicator_center_y !== null && port.indicator_center_y !== undefined) {
-    const indicatorRatio = finiteRatio(undefined, Number(port.indicator_center_y) / originalHeight);
-    nextPort.indicator_center_y = Number((indicatorRatio * height).toFixed(2));
-  }
-  return nextPort;
+  Object.assign(port, box, {
+    center_x: roundPixel(centerX),
+    center_y: roundPixel(centerY),
+    originalWidth: frontImageWidth.value,
+    originalHeight: frontImageHeight.value,
+    needsPosition: false
+  });
 }
 
-function finiteRatio(value: unknown, fallback: number) {
-  const number = Number(value);
-  const resolved = Number.isFinite(number) ? number : fallback;
-  return Number(Math.max(0, Math.min(1, resolved)).toFixed(8));
+function roundPixel(value: number) {
+  return Number(value.toFixed(2));
+}
+
+function setPanelImageSize(size: ImageSize) {
+  loadedPanel.value = { ...size, url: editablePanelImageUrl.value };
+  resizePortDrafts(size);
+}
+
+function resizePortDrafts({ width, height }: ImageSize) {
+  for (const port of templatePorts.value) {
+    const scaleX = width / Number(port.originalWidth || port.image_width || width);
+    const scaleY = height / Number(port.originalHeight || port.image_height || height);
+    if (scaleX === 1 && scaleY === 1) continue;
+    const left = port.x ?? 0;
+    const top = port.y ?? 0;
+    if (port.x != null) port.x = roundPixel(left * scaleX);
+    if (port.y != null) port.y = roundPixel(top * scaleY);
+    if (port.width != null) port.width = roundPixel(roundPixel((left + port.width) * scaleX) - (port.x ?? 0));
+    if (port.height != null) port.height = roundPixel(roundPixel((top + port.height) * scaleY) - (port.y ?? 0));
+    if (port.indicator_center_x != null) port.indicator_center_x = roundPixel(port.indicator_center_x * scaleX);
+    if (port.indicator_center_y != null) port.indicator_center_y = roundPixel(port.indicator_center_y * scaleY);
+    port.originalWidth = width;
+    port.originalHeight = height;
+  }
+}
+
+function mergeDetections(result: PortDetection) {
+  const candidates = [...result.ports];
+  const hadExistingPorts = templatePorts.value.length > 0;
+  const matches = new Map<TemplatePort, DetectedPort>();
+  if (result.calibrated) {
+    for (const port of templatePorts.value) {
+      const index = candidates.findIndex((candidate) => candidate.port.toUpperCase() === port.port_name?.toUpperCase());
+      if (index >= 0) matches.set(port, candidates.splice(index, 1)[0]);
+    }
+  }
+  for (const port of templatePorts.value) {
+    if (matches.has(port)) continue;
+    const previous = portBox(port);
+    const nearby = previous ? candidates.filter((candidate) => boxesOverlap(previous, candidate)) : [];
+    if (nearby.length !== 1) continue;
+    const [match] = nearby;
+    matches.set(port, match);
+    candidates.splice(candidates.indexOf(match), 1);
+  }
+  for (const [port, match] of matches) {
+    const { x, y, width, height } = match;
+    setPortBox(port, { x, y, width, height });
+    port.row_no = match.row;
+  }
+
+  const capacity = MAX_PORTS - templatePorts.value.length;
+  const added = Math.min(capacity, candidates.length);
+  for (const candidate of candidates.slice(0, added)) {
+    const { x, y, width, height } = candidate;
+    addPortDraft({ x, y, width, height }, candidate.type, candidate.row,
+      result.calibrated || !hadExistingPorts ? candidate.port : undefined);
+  }
+  if (candidates.length > capacity) {
+    ElMessage.warning(`已更新 ${matches.size} 个，新增 ${added} 个，端口已达 ${MAX_PORTS} 个上限`);
+  } else {
+    ElMessage.success(`已更新 ${matches.size} 个，新增 ${added} 个候选，请核对编号与位置`);
+  }
+}
+
+function boxesOverlap(left: DeviceImageBox, right: DeviceImageBox) {
+  const overlapX = Math.min(left.x + left.width, right.x + right.width) - Math.max(left.x, right.x);
+  const overlapY = Math.min(left.y + left.height, right.y + right.height) - Math.max(left.y, right.y);
+  return overlapX > 0 && overlapY > 0 && overlapX * overlapY >= 0.6 * Math.max(left.width * left.height, right.width * right.height);
 }
 
 function selectTemplatePort(port: TemplatePort) {
-  selectedTemplatePortKey.value = port.id || port.port_order;
+  selectedTemplatePortKey.value = portKey(port);
 }
 
 function portKey(port: TemplatePort) {
-  return port.id ?? port.port_order ?? port.port_name ?? '';
+  return port.id !== undefined ? `saved-${port.id}` : `draft-${port.port_order}`;
 }
 
 function beginPortNameEdit(port: TemplatePort) {
-  if (!canOperate.value) {
-    ElMessage.warning('当前账号没有编辑端口名称的权限');
+  if (portEditDisabled.value) {
+    ElMessage.warning('当前暂无法编辑端口名称');
     return;
   }
   selectTemplatePort(port);
@@ -666,64 +718,64 @@ function isEditingPort(port: TemplatePort) {
   return editingPortKey.value !== undefined && String(editingPortKey.value) === String(portKey(port));
 }
 
-function selectedTemplatePort() {
-  return templatePorts.value.find((port) => (port.id || port.port_order) === selectedTemplatePortKey.value);
-}
-
 function removeTemplatePort(port: TemplatePort, rowIndex: number) {
-  if (!canOperate.value) {
-    return;
-  }
-  if (rowIndex < 0 || rowIndex >= templatePorts.value.length || templatePorts.value[rowIndex] !== port) return;
-  const key = port.id || port.port_order;
+  if (portEditDisabled.value || rowIndex < 0 || templatePorts.value[rowIndex] !== port) return;
+  const key = portKey(port);
   templatePorts.value.splice(rowIndex, 1);
-  if (port.id && !removedPortIds.value.includes(Number(port.id))) {
-    removedPortIds.value.push(Number(port.id));
+  if (port.id && !removedPortIds.value.includes(port.id)) {
+    removedPortIds.value.push(port.id);
   }
   if (selectedTemplatePortKey.value === key) {
-    selectedTemplatePortKey.value = templatePorts.value[0]?.id || templatePorts.value[0]?.port_order;
+    stopDrawing();
+    selectedTemplatePortKey.value = templatePorts.value[0] && portKey(templatePorts.value[0]);
   }
 }
 
 function addTemplatePort() {
-  if (!canOperate.value) return;
-  const portOrder = Math.max(0, ...templatePorts.value.map((port) => Number(port.port_order || 0))) + 1;
-  const width = Number((frontImageWidth.value * 0.024).toFixed(2));
-  const height = Number((frontImageHeight.value * 0.18).toFixed(2));
-  templatePorts.value.push({
-    port_name: `P${portOrder}`,
-    port_type: 'RJ45',
-    port_purpose: 'UNKNOWN',
-    port_order: portOrder,
-    row_no: 1,
-    col_no: portOrder,
-    x: 0,
-    y: 0,
-    width,
-    height,
-    center_x: width / 2,
-    center_y: height / 2,
-    originalWidth: frontImageWidth.value,
-    originalHeight: frontImageHeight.value,
-    xRatio: 0,
-    yRatio: 0,
-    widthRatio: ratio(width, frontImageWidth.value),
-    heightRatio: ratio(height, frontImageHeight.value)
-  });
-  selectedTemplatePortKey.value = portOrder;
+  if (portEditDisabled.value || !panelReady.value || templatePorts.value.length >= MAX_PORTS) return;
+  drawingMode.value = drawingMode.value === 'add' ? undefined : 'add';
 }
 
-function moveSelectedPort(point: { x: number; y: number }) {
-  if (isCableManager.value) return;
-  if (!canOperate.value) {
-    return;
+function redrawTemplatePort() {
+  if (portEditDisabled.value || !panelReady.value || !selectedTemplatePort.value) return;
+  drawingMode.value = drawingMode.value === 'redraw' ? undefined : 'redraw';
+}
+
+function stopDrawing() {
+  drawingMode.value = undefined;
+}
+
+function addPortDraft(box: DeviceImageBox, type = 'RJ45', row = 1, name?: string) {
+  const orders = new Set(templatePorts.value.map((port) => Number(port.port_order || 0)));
+  const nextOrder = Math.max(0, ...orders) + 1;
+  let order = nextOrder <= MAX_PORTS ? nextOrder : 1;
+  while (orders.has(order)) order++;
+  const names = new Set(templatePorts.value.map((port) => port.port_name?.trim().toUpperCase()));
+  if (!name || names.has(name.toUpperCase())) {
+    let suffix = order;
+    while (names.has(`P${suffix}`)) suffix++;
+    name = `P${suffix}`;
   }
-  const port = selectedTemplatePort();
-  if (!port) {
-    ElMessage.warning('请先在图上或表格中选择一个端口');
-    return;
+  const port: TemplatePort = { port_name: name, port_type: type, port_purpose: 'UNKNOWN',
+    port_order: order, row_no: row, col_no: order };
+  setPortBox(port, box);
+  templatePorts.value.push(port);
+  selectTemplatePort(port);
+}
+
+function finishPortDraw(box: DeviceImageBox) {
+  if (portEditDisabled.value) return;
+  if (drawingMode.value === 'redraw' && selectedTemplatePort.value) {
+    setPortBox(selectedTemplatePort.value, box);
+    stopDrawing();
+  } else if (drawingMode.value === 'add' && templatePorts.value.length < MAX_PORTS) {
+    addPortDraft(box);
+    if (templatePorts.value.length === MAX_PORTS) stopDrawing();
   }
-  movePort(point, port);
+}
+
+function editPosition(port: TemplatePort) {
+  if (port.x || port.y) port.needsPosition = false;
 }
 
 async function savePorts() {
@@ -735,9 +787,10 @@ async function savePorts() {
     ElMessage.warning('请先选择设备型号');
     return;
   }
-  if (!validateTemplate()) {
+  if (panelBusy.value || !validateTemplate()) {
     return;
   }
+  stopDrawing();
   portsSaving.value = true;
   try {
     const endpoint = canManageModel.value
@@ -789,8 +842,8 @@ async function deleteCurrentModel() {
 }
 
 function portForSave(port: TemplatePort) {
-  const originalWidth = Number(port.originalWidth || port.image_width || frontImageWidth.value);
-  const originalHeight = Number(port.originalHeight || port.image_height || frontImageHeight.value);
+  const originalWidth = frontImageWidth.value;
+  const originalHeight = frontImageHeight.value;
   const x = Number(port.x ?? 0);
   const y = Number(port.y ?? 0);
   const width = Number(port.width ?? 0);
@@ -844,14 +897,14 @@ onMounted(async () => {
         <p>维护设备型号、正背面样张和正面端口</p>
       </div>
       <div class="toolbar-actions">
-        <el-button :icon="Refresh" @click="loadModels()">刷新</el-button>
-        <el-button v-if="canManageModel" type="primary" :icon="Plus" @click="openCreateDialog">新增型号</el-button>
+        <el-button :icon="Refresh" :disabled="panelBusy" @click="loadModels()">刷新</el-button>
+        <el-button v-if="canManageModel" type="primary" :icon="Plus" :disabled="panelBusy" @click="openCreateDialog">新增型号</el-button>
       </div>
     </div>
 
     <div class="device-template-grid">
       <aside class="device-template-list">
-        <el-table :data="models" border height="360" highlight-current-row :current-row-key="selectedModelId" row-key="id" @row-click="(row: DeviceModel) => { selectedModelId = row.id; loadEditor(); }">
+        <el-table :data="models" border height="360" highlight-current-row :current-row-key="selectedModelId" row-key="id" @row-click="selectModel">
           <el-table-column prop="model_code" label="设备型号" min-width="140" />
           <el-table-column prop="brand_name" label="品牌" min-width="110" />
           <el-table-column label="类型" width="92">
@@ -881,31 +934,34 @@ onMounted(async () => {
           <el-row :gutter="16">
             <el-col :span="8">
               <el-form-item label="设备型号" required>
-                <el-input v-model="form.model_code" maxlength="128" :disabled="!canManageModel" />
+                <el-input v-model="form.model_code" maxlength="128" :disabled="!canManageModel || panelBusy" />
               </el-form-item>
             </el-col>
             <el-col :span="8">
               <el-form-item label="设备类型" required>
-                <el-select v-model="form.device_category" :disabled="!canManageModel" @change="onTypeChange">
+                <el-select v-model="form.device_category" :disabled="!canManageModel || panelBusy" @change="onTypeChange">
                   <el-option v-for="type in deviceCatalog.options(form.device_category)" :key="type.code" :label="type.name" :value="type.code" :disabled="!type.enabled" />
                 </el-select>
               </el-form-item>
             </el-col>
             <el-col :span="8">
               <el-form-item label="设备品牌" required>
-                <el-select v-model="form.brand_id" filterable :disabled="!canManageModel" placeholder="请选择品牌">
+                <el-select v-model="form.brand_id" filterable :disabled="!canManageModel || panelBusy" placeholder="请选择品牌">
                   <el-option v-for="brand in brands" :key="brand.id" :label="`${brand.code} / ${brand.name}`" :value="brand.id" />
                 </el-select>
               </el-form-item>
             </el-col>
             <el-col v-if="canConfigurePorts" :span="8">
               <el-form-item label="端口数量">
-                <el-input-number v-model="form.port_count" :min="1" :max="256" disabled />
+                <el-input-number :model-value="form.configuration_status === 'DRAFT' && !templatePorts.length ? form.port_count : templatePorts.length" :min="0" :max="MAX_PORTS" disabled />
               </el-form-item>
             </el-col>
             <el-col :span="8">
               <el-form-item label="设备高度">
-                <el-input-number v-model="form.u_height" :min="1" :max="isSpecialized ? 2 : 42" :disabled="!canManageModel" @change="onHeightChange" />
+                <el-select v-if="isSpecialized" v-model="form.u_height" :disabled="!canManageModel || panelBusy" @change="onHeightChange">
+                  <el-option v-for="height in sampleFormat.uHeights" :key="height" :label="`${height}U`" :value="height" />
+                </el-select>
+                <el-input-number v-else v-model="form.u_height" :min="1" :max="42" :disabled="!canManageModel || panelBusy" @change="onHeightChange" />
               </el-form-item>
             </el-col>
             <el-col :span="8">
@@ -922,15 +978,16 @@ onMounted(async () => {
                   <el-select
                     :model-value="matchingDefaultSamples.some((sample) => sample.imageUrl === form.panel_image_url) ? form.panel_image_url : ''"
                     placeholder="选择默认样张"
-                    :disabled="!canConfigurePanel || !form.id || matchingDefaultSamples.length === 0"
+                    :disabled="!canConfigurePanel || !form.id || panelBusy || matchingDefaultSamples.length === 0"
                     @change="selectDefaultSample"
                   >
                     <el-option v-for="sample in matchingDefaultSamples" :key="sample.imageUrl" :label="sample.label" :value="sample.imageUrl" />
                   </el-select>
-                  <el-upload :show-file-list="false" :http-request="uploadPanelImage" accept="image/*" :disabled="uploadDisabled">
+                  <el-upload :show-file-list="false" :http-request="uploadPanelImage" accept=".png,.jpg,.jpeg" :disabled="uploadDisabled">
                     <el-button :icon="UploadFilled" :loading="uploading" :disabled="uploadDisabled">上传样张</el-button>
                   </el-upload>
                 </div>
+                <div class="field-tip">建议上传对应实物的正面 PNG 或 JPG。{{ sampleFormat.uHeights.map((height) => `${height}U ${sampleFormat.width}×${sampleFormat.heightPerU * height}`).join('、') }} px</div>
               </el-form-item>
             </el-col>
           </el-row>
@@ -940,7 +997,7 @@ onMounted(async () => {
           <span v-if="selectedType" class="muted-text">
             当前类型：{{ selectedType.name }}；{{ isCableManager ? '理线架仅占U位，保存样张即可完成型号，无需端口识别' : '只有完成端口确认的型号才可分配给设备' }}
           </span>
-          <el-button v-if="canManageModel && !form.system_default" type="danger" plain :icon="Delete" :disabled="!form.id" @click="deleteCurrentModel">删除型号</el-button>
+          <el-button v-if="canManageModel && !form.system_default" type="danger" plain :icon="Delete" :disabled="!form.id || panelBusy" @click="deleteCurrentModel">删除型号</el-button>
         </div>
       </main>
     </div>
@@ -957,44 +1014,54 @@ onMounted(async () => {
         :show-file-list="false"
         :http-request="uploadRearImage"
         accept=".png,.jpg,.jpeg"
-        :disabled="!form.id || portsSaving || rearUploading"
+        :disabled="!form.id || panelBusy || form.u_height !== selectedModel?.u_height"
       >
-        <el-button :icon="UploadFilled" :loading="rearUploading" :disabled="!form.id || portsSaving || rearUploading">
+        <el-button :icon="UploadFilled" :loading="rearUploading" :disabled="!form.id || panelBusy || form.u_height !== selectedModel?.u_height">
           上传背面样张
         </el-button>
       </el-upload>
     </div>
     <div v-if="panelSide === 'rear'" class="rear-panel-preview">
-      <img v-if="form.id && rearImageUrl" :src="rearImageUrl" alt="设备背面样张" />
-      <el-empty v-else description="请选择设备型号" />
+      <img v-if="form.id && rearImageUrl" :src="rearImageUrl" alt="设备背面样张" :style="{ aspectRatio: String(panelAspect) }" />
+      <el-empty v-else :description="form.id ? '请上传设备背面样张' : '请选择设备型号'" />
     </div>
     <div v-show="panelSide === 'front'" class="page-toolbar">
       <div>
         <h2 v-if="isCableManager">理线架样张</h2>
         <h2 v-else>端口识别</h2>
-        <p v-if="isCableManager">理线架不配置端口，仅按型号高度占用机柜U位；2U型号需上传对应样张。</p>
-        <p v-else>识别设备样张中的端口坐标和名称，可双击图片端口或表格端口名称编辑，确认后统一保存</p>
+        <p v-if="isCableManager">理线架按型号高度占用机柜 U 位，2U 和 4U 可上传实物样张。</p>
+        <p v-else>核对端口编号、类型和位置，双击端口名称可修改。</p>
       </div>
       <div class="toolbar-actions">
-        <el-button v-if="canOperate && canConfigurePorts && isSpecialized" :icon="MagicStick" :loading="detecting" :disabled="!form.id || !editablePanelImageUrl" @click="detectCurrentPanelImage">识别端口</el-button>
-        <el-button v-if="canOperate && canConfigurePorts" :icon="Plus" :disabled="!form.id" @click="addTemplatePort">新增端口</el-button>
-        <el-button v-if="canOperate" type="primary" :icon="Select" :loading="portsSaving" :disabled="!form.id || portsSaving || rearUploading" @click="savePorts">保存并完成型号</el-button>
+        <el-button v-if="panelReady" :icon="zoomed ? ZoomOut : ZoomIn" :disabled="!!drawingMode" @click="zoomed = !zoomed">{{ zoomed ? '适合宽度' : '放大样张' }}</el-button>
+        <el-button v-if="canOperate && canConfigurePorts && isSpecialized" :icon="MagicStick" :loading="detecting" :disabled="panelBusy || !form.id || !panelReady" @click="detectCurrentPanelImage">识别端口</el-button>
+        <el-button v-if="canOperate && canConfigurePorts" :icon="Plus" :type="drawingMode === 'add' ? 'primary' : 'default'" :disabled="panelBusy || !form.id || !panelReady || templatePorts.length >= MAX_PORTS" @click="addTemplatePort">{{ drawingMode === 'add' ? '结束新增' : '新增端口' }}</el-button>
+        <el-button v-if="canOperate && canConfigurePorts" :icon="Crop" :type="drawingMode === 'redraw' ? 'primary' : 'default'" :disabled="panelBusy || !panelReady || !selectedTemplatePort" @click="redrawTemplatePort">{{ drawingMode === 'redraw' ? '取消重画' : '重画选中端口' }}</el-button>
+        <el-button v-if="canOperate" type="primary" :icon="Select" :loading="portsSaving" :disabled="!form.id || panelBusy" @click="savePorts">保存并完成型号</el-button>
       </div>
     </div>
 
-    <div v-show="panelSide === 'front'" class="template-editor-layout template-editor-layout--stacked">
+    <div v-show="panelSide === 'front'" class="template-editor-layout" @keydown.esc="stopDrawing">
+      <p v-if="drawingMode || pendingPosition.length" class="panel-draw-help" role="status">
+        <template v-if="drawingMode === 'add'">在样张中拖出端口框。可以连续框选多个端口，完成后点击「结束新增」。</template>
+        <template v-else-if="drawingMode === 'redraw'">在样张中为 {{ selectedTemplatePort?.port_name }} 拖出新的端口框。</template>
+        <template v-else>{{ pendingPosition.length }} 个端口待定位。选中表格中的端口并重画。</template>
+      </p>
       <DevicePortImage
         class="template-panel-editor"
         :image-url="editablePanelImageUrl"
         :image-width="frontImageWidth"
         :image-height="frontImageHeight"
-        :ports="templatePorts"
-        :selected-port-id="selectedTemplatePortKey"
+        :ports="overlayPorts"
+        :selected-port-key="selectedTemplatePortKey"
+        :panel-aspect="panelAspect"
+        :drawing="!!drawingMode"
+        :zoomed="zoomed"
         show-labels
         @image-load="setPanelImageSize"
         @port-click="(port) => selectTemplatePort(port as TemplatePort)"
         @port-dblclick="(port) => beginPortNameEdit(port as TemplatePort)"
-        @image-click="moveSelectedPort"
+        @port-draw="finishPortDraw"
       />
       <div v-if="canConfigurePorts" class="port-coordinate-table-card">
         <div class="port-coordinate-table-scroll">
@@ -1005,6 +1072,8 @@ onMounted(async () => {
             max-height="calc(100vh - 360px)"
             empty-text="暂无端口坐标"
             highlight-current-row
+            :row-key="portKey"
+            :current-row-key="selectedTemplatePortKey"
             @row-click="selectTemplatePort"
           >
             <el-table-column prop="port_name" label="端口" min-width="120">
@@ -1029,44 +1098,45 @@ onMounted(async () => {
                   @dblclick.stop="beginPortNameEdit(row)"
                 >
                   {{ row.port_name || '-' }}
+                  <small v-if="row.needsPosition" class="pending-port-label">待定位</small>
                 </button>
               </template>
             </el-table-column>
             <el-table-column label="端口类型" min-width="130">
               <template #default="{ row }">
-                <el-select v-model="row.port_type" filterable placeholder="未确认" :disabled="!canOperate || portCatalog.error.value">
+                <el-select v-model="row.port_type" filterable placeholder="未确认" :disabled="portEditDisabled || portCatalog.error.value">
                   <el-option v-for="option in portCatalog.options(row.port_type)" :key="option.code" :label="option.name" :value="option.code" :disabled="!option.enabled" />
                 </el-select>
               </template>
             </el-table-column>
             <el-table-column label="用途" min-width="130">
               <template #default="{ row }">
-                <el-select v-model="row.port_purpose" placeholder="待核对" :disabled="!canOperate">
+                <el-select v-model="row.port_purpose" placeholder="待核对" :disabled="portEditDisabled">
                   <el-option v-for="option in portPurposes" :key="option.value" v-bind="option" />
                 </el-select>
               </template>
             </el-table-column>
             <el-table-column label="X" min-width="140">
-              <template #default="{ row }"><el-input-number v-model="row.x" :min="0" :max="frontImageWidth" :precision="2" :disabled="!canOperate" /></template>
+              <template #default="{ row }"><el-input-number v-model="row.x" :min="0" :max="frontImageWidth" :precision="2" :disabled="portEditDisabled || !panelReady" @change="editPosition(row)" /></template>
             </el-table-column>
             <el-table-column label="Y" min-width="140">
-              <template #default="{ row }"><el-input-number v-model="row.y" :min="0" :max="frontImageHeight" :precision="2" :disabled="!canOperate" /></template>
+              <template #default="{ row }"><el-input-number v-model="row.y" :min="0" :max="frontImageHeight" :precision="2" :disabled="portEditDisabled || !panelReady" @change="editPosition(row)" /></template>
             </el-table-column>
             <el-table-column label="宽" min-width="140">
-              <template #default="{ row }"><el-input-number v-model="row.width" :min="1" :max="frontImageWidth" :precision="2" :disabled="!canOperate" /></template>
+              <template #default="{ row }"><el-input-number v-model="row.width" :min="1" :max="frontImageWidth" :precision="2" :disabled="portEditDisabled || !panelReady" /></template>
             </el-table-column>
             <el-table-column label="高" min-width="140">
-              <template #default="{ row }"><el-input-number v-model="row.height" :min="1" :max="frontImageHeight" :precision="2" :disabled="!canOperate" /></template>
+              <template #default="{ row }"><el-input-number v-model="row.height" :min="1" :max="frontImageHeight" :precision="2" :disabled="portEditDisabled || !panelReady" /></template>
             </el-table-column>
             <el-table-column label="灯 X" min-width="140">
-              <template #default="{ row }"><el-input-number v-model="row.indicator_center_x" :min="0" :max="frontImageWidth" :precision="2" :disabled="!canOperate" /></template>
+              <template #default="{ row }"><el-input-number v-model="row.indicator_center_x" :min="0" :max="frontImageWidth" :precision="2" :disabled="portEditDisabled || !panelReady" /></template>
             </el-table-column>
             <el-table-column label="灯 Y" min-width="140">
-              <template #default="{ row }"><el-input-number v-model="row.indicator_center_y" :min="0" :max="frontImageHeight" :precision="2" :disabled="!canOperate" /></template>
+              <template #default="{ row }"><el-input-number v-model="row.indicator_center_y" :min="0" :max="frontImageHeight" :precision="2" :disabled="portEditDisabled || !panelReady" /></template>
             </el-table-column>
             <el-table-column label="操作" width="96" fixed="right">
               <template #default="{ row, $index }">
-                <el-button v-if="canOperate" size="small" type="danger" plain :icon="Delete" @click.stop="removeTemplatePort(row, $index)">删除</el-button>
+                <el-button v-if="canOperate" size="small" type="danger" plain :icon="Delete" :disabled="portEditDisabled" @click.stop="removeTemplatePort(row, $index)">删除</el-button>
               </template>
             </el-table-column>
           </el-table>
@@ -1097,7 +1167,10 @@ onMounted(async () => {
         </div>
       </el-form-item>
       <el-form-item label="设备高度" required>
-        <el-input-number v-model="createForm.u_height" :min="1" :max="specialized.has(createForm.device_category) ? 2 : 42" />
+        <el-select v-if="specialized.has(createForm.device_category)" v-model="createForm.u_height">
+          <el-option v-for="height in sampleFormat.uHeights" :key="height" :label="`${height}U`" :value="height" />
+        </el-select>
+        <el-input-number v-else v-model="createForm.u_height" :min="1" :max="42" />
       </el-form-item>
       <el-form-item label="备注">
         <el-input v-model="createForm.remark" type="textarea" maxlength="500" show-word-limit />
@@ -1119,8 +1192,7 @@ onMounted(async () => {
 
 .rear-panel-preview img {
   display: block;
-  max-width: 100%;
-  max-height: 280px;
+  width: min(100%, 1600px);
   margin-inline: auto;
   object-fit: contain;
 }
@@ -1130,6 +1202,17 @@ onMounted(async () => {
   color: var(--el-text-color-secondary);
   font-size: 12px;
   line-height: 1.55;
+}
+
+.panel-draw-help {
+  margin: 0;
+  color: var(--el-color-primary);
+  font-size: 14px;
+}
+
+.pending-port-label {
+  margin-inline-start: 5px;
+  color: var(--el-color-warning-dark-2);
 }
 
 .port-name-cell {

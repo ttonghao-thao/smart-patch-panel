@@ -1,8 +1,6 @@
 package com.smartpatch.panel.controller;
 
 import com.smartpatch.panel.config.StorageProperties;
-import java.awt.Graphics2D;
-import java.awt.RenderingHints;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -17,6 +15,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import com.smartpatch.panel.mapper.DeviceMapper;
+import com.smartpatch.panel.rack.DevicePanelImage;
 import com.smartpatch.panel.rack.DevicePanelTemplateService;
 import com.smartpatch.panel.rack.DevicePortProvisioningService;
 import com.smartpatch.panel.rack.Rj45PortDetector;
@@ -26,6 +25,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -46,7 +46,6 @@ import javax.imageio.ImageIO;
 @RequestMapping("/api/device-models")
 @RequiredArgsConstructor
 public class DeviceTemplateActionController {
-
     private static final double PANEL_IMAGE_WIDTH = 2172.0;
     private static final double PANEL_IMAGE_HEIGHT = 724.0;
     private static final int RACK_FRONT_WIDTH = 1000;
@@ -104,6 +103,9 @@ public class DeviceTemplateActionController {
     @GetMapping("/supported-types")
     public Map<String, Object> supportedTypes() {
         return Map.of(
+            "sampleWidth", DevicePanelImage.WIDTH,
+            "sampleHeightPerU", DevicePanelImage.HEIGHT_PER_U,
+            "standardUHeights", DevicePanelImage.STANDARD_U_HEIGHTS.stream().sorted().toList(),
             "types", java.util.List.of(
                 Map.of("label", "理线架", "value", "CABLE_MANAGER", "defaultModelCode", "CABLE-1U", "defaultImage", "/device-panels/CABLE-1U.png"),
                 Map.of("label", "DTU", "value", "DTU", "defaultModelCode", "ws-0", "defaultImage", "/device-panels/DTU-1U.png"),
@@ -225,6 +227,7 @@ public class DeviceTemplateActionController {
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')")
     public Map<String, Object> uploadPanelImage(
         @RequestParam Long modelId,
+        @RequestParam(required = false) Integer uHeight,
         @RequestParam("file") MultipartFile file
     ) throws IOException {
         List<Map<String, Object>> models = jdbcTemplate.queryForList(
@@ -235,75 +238,43 @@ public class DeviceTemplateActionController {
         Map<String, Object> model = models.get(0);
         String deviceType = string(model.get("device_category"));
         String modelCode = string(model.get("model_code"));
-        int uHeight = toInt(model.get("u_height"), 1);
-        int maxHeight = Set.of("SWITCH", "DTU", "ELECTRONIC_PATCH_PANEL", "CABLE_MANAGER").contains(deviceType) ? 2 : 42;
-        if (uHeight < 1 || uHeight > maxHeight) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "设备样张高度超出该类型允许的 U 位范围");
+        int savedHeight = toInt(model.get("u_height"), 1);
+        int targetHeight = uHeight == null ? savedHeight : uHeight;
+        if (targetHeight != savedHeight) {
+            var auth = SecurityContextHolder.getContext().getAuthentication();
+            if (auth == null || auth.getAuthorities().stream().noneMatch(authority ->
+                Set.of("ROLE_ADMIN", "ROLE_SUPER_ADMIN").contains(authority.getAuthority()))) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "当前账号不能修改样张对应的设备高度");
+            }
         }
-        int targetHeight = RACK_FRONT_HEIGHT * uHeight;
-        String contentType = string(file.getContentType()).toLowerCase(Locale.ROOT);
-        if (!Set.of("image/png", "image/jpeg", "image/jpg").contains(contentType)) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "设备样张仅支持PNG、JPG或JPEG");
+        boolean specialized = Set.of("SWITCH", "DTU", "ELECTRONIC_PATCH_PANEL", "CABLE_MANAGER").contains(deviceType);
+        if (targetHeight < 1 || targetHeight > 42 || specialized && !DevicePanelImage.STANDARD_U_HEIGHTS.contains(targetHeight)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "设备样张高度超出该类型允许的 U 位范围");
         }
         String normalizedType = normalizeType(deviceType).toLowerCase(Locale.ROOT).replace("electronic_patch_panel", "panel")
             .replaceAll("[^a-z0-9_-]", "-");
         String normalizedModelCode = required(modelCode, "型号ID不能为空").toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9_-]", "-");
-        BufferedImage source = ImageIO.read(file.getInputStream());
-        if (source == null) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "设备样张必须是图片文件");
-        }
+        var sample = DevicePanelImage.prepare(file, targetHeight, storageProperties.getMaxFileSizeBytes(), "正面样张");
         Path directory = Path.of(storageProperties.getLocalPath(), "device-panels").toAbsolutePath().normalize();
-        Files.createDirectories(directory);
-        String fileName = normalizedType + "-" + normalizedModelCode + ".png";
+        // The new sample is a draft until the configuration transaction selects its URL.
+        String fileName = normalizedType + "-" + normalizedModelCode + "-" + targetHeight + "u-" + UUID.randomUUID() + ".png";
         String rackFrontFileName = rackFrontFileName(fileName);
         Path rackFrontTarget = directory.resolve(rackFrontFileName).normalize();
         if (!rackFrontTarget.startsWith(directory)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid rack front upload path");
         }
-        writeStandardRackFrontImage(source, rackFrontTarget, targetHeight);
+        DevicePanelImage.write(sample.image(), rackFrontTarget);
         String normalizedUrl = "/uploads/device-panels/" + rackFrontFileName;
         return Map.of(
             "url", normalizedUrl,
             "originalImageUrl", normalizedUrl,
             "rackFrontImageUrl", normalizedUrl,
             "fileName", rackFrontFileName,
-            "width", RACK_FRONT_WIDTH,
-            "height", targetHeight,
-            "originalWidth", source.getWidth(),
-            "originalHeight", source.getHeight()
+            "width", sample.image().getWidth(),
+            "height", sample.image().getHeight(),
+            "originalWidth", sample.originalWidth(),
+            "originalHeight", sample.originalHeight()
         );
-    }
-
-    private void writeStandardRackFrontImage(BufferedImage source, Path target, int targetHeight) throws IOException {
-        BufferedImage canvas = new BufferedImage(RACK_FRONT_WIDTH, targetHeight, BufferedImage.TYPE_INT_ARGB);
-        Graphics2D graphics = canvas.createGraphics();
-        try {
-            graphics.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
-            graphics.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);
-            graphics.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-            graphics.drawImage(
-                source,
-                0,
-                0,
-                RACK_FRONT_WIDTH,
-                targetHeight,
-                0,
-                0,
-                source.getWidth(),
-                source.getHeight(),
-                null
-            );
-        } finally {
-            graphics.dispose();
-        }
-        ImageIO.write(canvas, "png", target.toFile());
-    }
-
-    private int rackFrontHeight(int uHeight) {
-        if (uHeight < 1 || uHeight > 2) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "当前系统只支持1U或2U设备样张");
-        }
-        return RACK_FRONT_HEIGHT * uHeight;
     }
 
     private String rackFrontImageUrl(String imageUrl) {
@@ -434,7 +405,8 @@ public class DeviceTemplateActionController {
 
     private Map<String, Object> detectPanelPorts(Long id, boolean save, BufferedImage source) {
         assertPortConfigurationSupported(id);
-        List<Rj45PortDetector.DetectedPort> detections = rj45PortDetector.detect(source);
+        Rj45PortDetector.DetectionResult result = rj45PortDetector.detect(source);
+        List<Rj45PortDetector.DetectedPort> detections = result.ports();
         validateDetections(detections, source.getWidth(), source.getHeight());
         if (save) {
             saveDetectedPorts(id, detections, source.getWidth(), source.getHeight());
@@ -443,6 +415,9 @@ public class DeviceTemplateActionController {
             "modelId", id,
             "saved", save,
             "detected", detections.size(),
+            "imageWidth", source.getWidth(),
+            "imageHeight", source.getHeight(),
+            "calibrated", result.calibrated(),
             "ports", detections.stream().map(this::detectedPortMap).toList()
         );
     }
@@ -983,13 +958,13 @@ public class DeviceTemplateActionController {
         values.put("panel_image_url", panelImageUrl);
         values.put("port_count", toInt(payload.get("port_count"), defaultPortCount(deviceCategory)));
         int uHeight = toInt(payload.get("u_height"), 1);
-        if (uHeight < 1 || uHeight > 2) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "当前系统只支持1U或2U设备");
+        if (!DevicePanelImage.STANDARD_U_HEIGHTS.contains(uHeight)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "当前系统支持 1U、2U 或 4U 设备");
         }
         values.put("u_height", uHeight);
         values.put("panel_layout", StringUtils.hasText(string(payload.get("panel_layout"))) ? string(payload.get("panel_layout")).trim() : defaultLayout(deviceCategory));
         values.put("standard_width", RACK_FRONT_WIDTH);
-        values.put("standard_height", rackFrontHeight(uHeight));
+        values.put("standard_height", RACK_FRONT_HEIGHT * uHeight);
         values.put("remark", string(payload.get("remark")));
         return values;
     }

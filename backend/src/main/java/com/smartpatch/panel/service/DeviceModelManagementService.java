@@ -1,6 +1,7 @@
 package com.smartpatch.panel.service;
 
 import com.smartpatch.panel.config.StorageProperties;
+import com.smartpatch.panel.rack.DevicePanelImage;
 import com.smartpatch.panel.rack.DevicePortProvisioningService;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -14,7 +15,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import javax.imageio.ImageIO;
+import java.util.UUID;
+import java.util.regex.Pattern;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -39,10 +41,10 @@ public class DeviceModelManagementService {
     private static final int RACK_FRONT_WIDTH = 1000;
     private static final int RACK_UNIT_PIXEL_HEIGHT = 120;
     private static final double EPSILON = 0.0000001;
+    private static final Pattern VERSIONED_SAMPLE_HEIGHT = Pattern.compile("-(\\d{1,2})u-[0-9a-f-]{36}-rack-front\\.png$");
 
     private final JdbcTemplate jdbcTemplate;
     private final DevicePortProvisioningService devicePortProvisioningService;
-    private final StorageService storageService;
     private final StorageProperties storageProperties;
 
     public Map<String, Object> catalog() {
@@ -145,10 +147,15 @@ public class DeviceModelManagementService {
 
     @Transactional(rollbackFor = IOException.class)
     public Map<String, Object> replaceRearImage(Long id, int expectedVersion, MultipartFile file) throws IOException {
-        assertVersion(lockModel(id), expectedVersion);
-        validateRearImage(file);
-        String url = storageService.store(file, REAR_IMAGE_FOLDER).url();
-        removeRearImageAfterRollback(url);
+        Map<String, Object> model = lockModel(id);
+        assertVersion(model, expectedVersion);
+        int height = positiveInt(model.get("u_height"), 1);
+        var sample = DevicePanelImage.prepare(file, height, storageProperties.getMaxFileSizeBytes(), "背面样张");
+        String filename = UUID.randomUUID() + ".png";
+        Path target = Path.of(storageProperties.getLocalPath(), REAR_IMAGE_FOLDER, filename);
+        DevicePanelImage.write(sample.image(), target);
+        removeRearImageAfterRollback(target);
+        String url = "/uploads/" + REAR_IMAGE_FOLDER + "/" + filename;
         jdbcTemplate.update("""
             update device_models
             set panel_rear_image_url = ?, version = version + 1, updated_at = now()
@@ -163,44 +170,10 @@ public class DeviceModelManagementService {
         }
     }
 
-    private void validateRearImage(MultipartFile file) {
-        if (file.getSize() > storageProperties.getMaxFileSizeBytes()) {
-            throw badRequest("背面样张超过文件大小限制");
-        }
-        String filename = text(file.getOriginalFilename()).toLowerCase(Locale.ROOT);
-        String mimeType = text(file.getContentType()).toLowerCase(Locale.ROOT);
-        boolean png = filename.endsWith(".png") && "image/png".equals(mimeType);
-        boolean jpeg = (filename.endsWith(".jpg") || filename.endsWith(".jpeg"))
-            && Set.of("image/jpeg", "image/jpg").contains(mimeType);
-        if ((!png && !jpeg) || file.isEmpty()) {
-            throw badRequest("背面样张仅支持 PNG、JPG 或 JPEG 图片");
-        }
-        try (var stream = file.getInputStream(); var input = ImageIO.createImageInputStream(stream)) {
-            var readers = ImageIO.getImageReaders(input);
-            if (!readers.hasNext()) {
-                throw badRequest("背面样张无法读取");
-            }
-            var reader = readers.next();
-            try {
-                if (!(png ? "png" : "jpeg").equalsIgnoreCase(reader.getFormatName())) {
-                    throw badRequest("背面样张内容与文件格式不一致");
-                }
-                reader.setInput(input);
-                reader.read(0);
-            } finally {
-                reader.dispose();
-            }
-        } catch (IOException error) {
-            throw badRequest("背面样张无法读取");
-        }
-    }
-
-    private void removeRearImageAfterRollback(String url) {
+    private void removeRearImageAfterRollback(Path target) {
         if (!TransactionSynchronizationManager.isSynchronizationActive()) {
             return;
         }
-        String filename = url.substring(url.lastIndexOf('/') + 1);
-        Path target = Path.of(storageProperties.getLocalPath(), REAR_IMAGE_FOLDER, filename);
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
             public void afterCompletion(int status) {
@@ -208,7 +181,7 @@ public class DeviceModelManagementService {
                     try {
                         Files.deleteIfExists(target);
                     } catch (IOException error) {
-                        log.warn("无法清理已回滚的背面样张 {}", filename, error);
+                        log.warn("无法清理已回滚的背面样张 {}", target.getFileName(), error);
                     }
                 }
             }
@@ -283,7 +256,7 @@ public class DeviceModelManagementService {
             throw badRequest("端口数量不符合该设备类型的配置要求");
         }
         int uHeight = requiredInt(payload.get("u_height"), "设备高度不能为空");
-        if (uHeight < 1 || uHeight > (specialized ? 2 : 42)) {
+        if (uHeight < 1 || uHeight > 42 || specialized && !DevicePanelImage.STANDARD_U_HEIGHTS.contains(uHeight)) {
             throw badRequest("设备高度超出该类型允许的 U 位范围");
         }
         String panelImageUrl = text(payload.get("panel_image_url"));
@@ -320,6 +293,10 @@ public class DeviceModelManagementService {
             String fileName = imageUrl.substring("/uploads/device-panels/".length());
             if (!fileName.matches("[a-z0-9_-]+(?:-rack-front)?\\.png")) {
                 throw badRequest("上传样张路径无效，请重新上传");
+            }
+            var sampleHeight = VERSIONED_SAMPLE_HEIGHT.matcher(fileName);
+            if (sampleHeight.find() && Integer.parseInt(sampleHeight.group(1)) != values.uHeight()) {
+                throw badRequest("正面样张与型号高度不一致，请重新上传");
             }
             return;
         }

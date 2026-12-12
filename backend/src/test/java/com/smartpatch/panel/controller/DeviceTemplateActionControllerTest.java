@@ -62,13 +62,19 @@ class DeviceTemplateActionControllerTest {
     }
 
     @Test
-    void uploadPanelImageStretchesTwoUnitModelToStandardRackFrontImage() throws Exception {
+    void uploadPanelImageOptimizesTheThreeHeightsWithoutStretchingOrOverwriting() throws Exception {
         StorageProperties properties = new StorageProperties();
         properties.setLocalPath(tempDir.toString());
         JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
         when(jdbcTemplate.queryForList(
             "select model_code, device_category, u_height from device_models where id = ?", 7L))
             .thenReturn(List.of(Map.of("model_code", "SW-2U", "device_category", "SWITCH", "u_height", 2)));
+        when(jdbcTemplate.queryForList(
+            "select model_code, device_category, u_height from device_models where id = ?", 1L))
+            .thenReturn(List.of(Map.of("model_code", "SW-1U", "device_category", "SWITCH", "u_height", 1)));
+        when(jdbcTemplate.queryForList(
+            "select model_code, device_category, u_height from device_models where id = ?", 4L))
+            .thenReturn(List.of(Map.of("model_code", "SW-4U", "device_category", "SWITCH", "u_height", 4)));
         DeviceTemplateActionController controller = new DeviceTemplateActionController(
             jdbcTemplate,
             mock(DeviceMapper.class),
@@ -77,26 +83,52 @@ class DeviceTemplateActionControllerTest {
             properties,
             new Rj45PortDetector()
         );
-        BufferedImage source = new BufferedImage(120, 40, BufferedImage.TYPE_INT_RGB);
-        source.getGraphics().setColor(Color.BLACK);
-        source.getGraphics().fillRect(0, 0, 120, 40);
+        BufferedImage source = new BufferedImage(3200, 590, BufferedImage.TYPE_INT_RGB);
+        source.setRGB(100, 100, Color.RED.getRGB());
         ByteArrayOutputStream output = new ByteArrayOutputStream();
         ImageIO.write(source, "png", output);
         MockMultipartFile file = new MockMultipartFile("file", "sample.png", "image/png", output.toByteArray());
 
-        var result = controller.uploadPanelImage(7L, file);
+        var result = controller.uploadPanelImage(7L, null, file);
 
-        assertEquals("/uploads/device-panels/switch-sw-2u-rack-front.png", result.get("url"));
+        assertTrue(result.get("url").toString().matches("/uploads/device-panels/switch-sw-2u-2u-[a-f0-9-]+-rack-front\\.png"));
         assertEquals(result.get("url"), result.get("rackFrontImageUrl"));
-        Path rackFront = tempDir.resolve("device-panels/switch-sw-2u-rack-front.png");
+        Path rackFront = tempDir.resolve("device-panels").resolve(result.get("fileName").toString());
         assertTrue(Files.exists(rackFront));
         BufferedImage rackFrontImage = ImageIO.read(rackFront.toFile());
-        assertEquals(1000, rackFrontImage.getWidth());
-        assertEquals(240, rackFrontImage.getHeight());
-        assertEquals(1000, result.get("width"));
-        assertEquals(240, result.get("height"));
-        assertEquals(120, result.get("originalWidth"));
-        assertEquals(40, result.get("originalHeight"));
+        assertEquals(3200, rackFrontImage.getWidth());
+        assertEquals(600, rackFrontImage.getHeight());
+        assertEquals(0, rackFrontImage.getRGB(100, 0));
+        assertEquals(Color.RED.getRGB(), rackFrontImage.getRGB(100, 105));
+        assertEquals(3200, result.get("width"));
+        assertEquals(600, result.get("height"));
+
+        var replacement = controller.uploadPanelImage(7L, null, panelImageFile(4000, 800));
+        assertEquals(3200, replacement.get("width"));
+        assertEquals(600, replacement.get("height"));
+        assertEquals(4000, replacement.get("originalWidth"));
+        assertEquals(800, replacement.get("originalHeight"));
+        assertFalse(result.get("url").equals(replacement.get("url")));
+        assertEquals(Color.RED.getRGB(), ImageIO.read(rackFront.toFile()).getRGB(100, 105));
+
+        var small = controller.uploadPanelImage(1L, null, panelImageFile(120, 40));
+        assertEquals(3200, small.get("width"));
+        assertEquals(300, small.get("height"));
+        assertEquals(120, small.get("originalWidth"));
+
+        var fourUnit = controller.uploadPanelImage(4L, null, panelImageFile(3200, 1200));
+        assertEquals(3200, fourUnit.get("width"));
+        assertEquals(1200, fourUnit.get("height"));
+
+        var forbidden = assertThrows(ResponseStatusException.class, () ->
+            controller.uploadPanelImage(1L, 4, file));
+        assertEquals(403, forbidden.getStatusCode().value());
+    }
+
+    private MockMultipartFile panelImageFile(int width, int height) throws Exception {
+        ByteArrayOutputStream output = new ByteArrayOutputStream();
+        ImageIO.write(new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB), "png", output);
+        return new MockMultipartFile("file", "sample.png", "image/png", output.toByteArray());
     }
 
     @Test
@@ -236,7 +268,10 @@ class DeviceTemplateActionControllerTest {
             )
         );
 
-        assertTrue(((Number) result.get("detected")).intValue() >= 24);
+        assertEquals(25, result.get("detected"));
+        assertEquals(true, result.get("calibrated"));
+        assertEquals(1600, result.get("imageWidth"));
+        assertEquals(192, result.get("imageHeight"));
         assertEquals(false, result.get("saved"));
     }
 

@@ -1,6 +1,7 @@
 package com.smartpatch.panel.rack;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.Color;
@@ -28,7 +29,7 @@ class Rj45PortDetectorTest {
         graphics.fillRect(1940, 300, 52, 46);
         graphics.dispose();
 
-        var ports = new Rj45PortDetector().detect(image);
+        var ports = new Rj45PortDetector().detect(image).ports();
 
         assertEquals(3, ports.size());
         assertEquals("1", ports.get(0).port());
@@ -50,7 +51,7 @@ class Rj45PortDetectorTest {
         graphics.fillRect(2040, 300, 94, 50);
         graphics.dispose();
 
-        var ports = new Rj45PortDetector().detect(image);
+        var ports = new Rj45PortDetector().detect(image).ports();
 
         assertEquals(2, ports.size());
         assertEquals("1", ports.get(0).port());
@@ -71,13 +72,31 @@ class Rj45PortDetectorTest {
         graphics.fillRect(150, 150, 26, 23);
         graphics.dispose();
 
-        var ports = new Rj45PortDetector().detect(image);
+        var ports = new Rj45PortDetector().detect(image).ports();
 
         assertEquals(1, ports.size());
         assertEquals(150, ports.get(0).x(), 1);
         assertEquals(150, ports.get(0).y(), 1);
         assertEquals(26, ports.get(0).width(), 1);
         assertEquals(23, ports.get(0).height(), 1);
+    }
+
+    @Test
+    void scansTheTopAndBottomOfAnOptimizedFourUnitImage() {
+        BufferedImage image = new BufferedImage(3200, 1200, BufferedImage.TYPE_INT_RGB);
+        var graphics = image.createGraphics();
+        graphics.setColor(Color.WHITE);
+        graphics.fillRect(0, 0, image.getWidth(), image.getHeight());
+        graphics.setColor(Color.BLACK);
+        graphics.fillRect(300, 80, 80, 70);
+        graphics.fillRect(300, 1040, 80, 70);
+        graphics.dispose();
+
+        var ports = new Rj45PortDetector().detect(image).ports();
+
+        assertEquals(2, ports.size());
+        assertEquals(80, ports.get(0).y(), 2);
+        assertEquals(1040, ports.get(1).y(), 2);
     }
 
     @Test
@@ -93,7 +112,7 @@ class Rj45PortDetectorTest {
         graphics.fillRect(620, 360, 50, 44);
         graphics.dispose();
 
-        var ports = new Rj45PortDetector().detect(image);
+        var ports = new Rj45PortDetector().detect(image).ports();
 
         assertEquals(4, ports.size());
         assertEquals("1", ports.get(0).port());
@@ -125,7 +144,7 @@ class Rj45PortDetectorTest {
         }
         graphics.dispose();
 
-        var ports = new Rj45PortDetector().detect(image);
+        var ports = new Rj45PortDetector().detect(image).ports();
 
         assertEquals(48, ports.size());
         assertEquals("1", ports.get(0).port());
@@ -155,7 +174,7 @@ class Rj45PortDetectorTest {
         }
         graphics.dispose();
 
-        var ports = new Rj45PortDetector().detect(image);
+        var ports = new Rj45PortDetector().detect(image).ports();
 
         assertEquals(48, ports.size());
     }
@@ -183,48 +202,73 @@ class Rj45PortDetectorTest {
         }
         graphics.dispose();
 
-        var ports = new Rj45PortDetector().detect(image);
+        var ports = new Rj45PortDetector().detect(image).ports();
 
         assertEquals(48, ports.size());
     }
 
     @Test
-    void detectsPortsFromBundledDevicePanelImages() throws Exception {
-        Rj45PortDetector detector = new Rj45PortDetector();
+    void alignsBundledPortBoxesWithPrintedLabelsAndActualSockets() throws Exception {
+        var dtu = readBundledPanel("DTU-1U.png");
+        assertEquals(18, dtu.size());
+        assertEquals("16", dtu.get(15).port());
+        assertPort(dtu, "AUX1", 796, 82, 1, "RJ45");
+        assertPort(dtu, "AUX2", 1058, 85, 1, "SFP");
 
-        var dtuPorts = detector.detect(ImageIO.read(Path.of("../frontend/public/device-panels/DTU-1U.png").toFile()));
-        var switchOneUnitPorts = detector.detect(ImageIO.read(Path.of("../frontend/public/device-panels/SWITCH-1U-24.png").toFile()));
-        var switchTwoUnitPorts = detector.detect(ImageIO.read(Path.of("../frontend/public/device-panels/SWITCH-2U-48.png").toFile()));
-        var patchPorts = detector.detect(ImageIO.read(Path.of("../frontend/public/device-panels/PANEL-1U-24.png").toFile()));
+        var switchOneUnit = readBundledPanel("SWITCH-1U-24.png");
+        assertEquals(30, switchOneUnit.size());
+        assertPort(switchOneUnit, "1", 778, 58, 1, "RJ45");
+        assertPort(switchOneUnit, "2", 778, 104, 2, "RJ45");
+        assertPort(switchOneUnit, "MGMT", 123, 54, 1, "RJ45");
+        assertPort(switchOneUnit, "27", 1494, 57, 1, "SFP");
 
-        assertEquals(18, dtuPorts.size(), "DTU should detect 16 numbered ports and two auxiliary ports");
-        assertEquals("1", dtuPorts.get(0).port());
-        assertEquals("16", dtuPorts.get(15).port());
-        assertEquals("AUX1", dtuPorts.get(16).port());
-        assertEquals("AUX2", dtuPorts.get(17).port());
+        var switchTwoUnit = readBundledPanel("SWITCH-2U-48.png");
+        assertEquals(52, switchTwoUnit.size());
+        assertPort(switchTwoUnit, "1", 179, 58, 1, "RJ45");
+        assertPort(switchTwoUnit, "2", 179, 104, 2, "RJ45");
+        assertPort(switchTwoUnit, "25", 785, 58, 1, "RJ45");
+        assertPort(switchTwoUnit, "48", 1319, 105, 2, "RJ45");
+        assertPort(switchTwoUnit, "AUX1", 1405, 55, 1, "SFP");
+        assertPort(switchTwoUnit, "AUX4", 1481, 110, 2, "RJ45");
+        assertTrue(switchTwoUnit.stream().noneMatch(port -> port.x() < 145), "Mounting ears and status panel have no ports");
 
-        assertEquals(26, switchOneUnitPorts.size(), () -> "1U switch detections: " + switchOneUnitPorts);
-        assertEquals("1", switchOneUnitPorts.get(0).port());
-        assertEquals("24", switchOneUnitPorts.get(23).port());
-        assertEquals("AUX1", switchOneUnitPorts.get(24).port());
-        assertEquals("AUX2", switchOneUnitPorts.get(25).port());
-        assertTrue(switchOneUnitPorts.get(24).width() >= 28, "Console hot zone should not be clipped");
-        assertTrue(switchOneUnitPorts.get(25).width() >= 28, "SFP hot zone should not be clipped");
+        var patch = readBundledPanel("PANEL-1U-24.png");
+        assertEquals(25, patch.size());
+        assertPort(patch, "1", 86, 97, 1, "RJ45");
+        assertPort(patch, "24", 1412, 98, 1, "RJ45");
+        assertPort(patch, "AUX1", 1514, 138, 2, "RJ45");
+    }
 
-        assertEquals(50, switchTwoUnitPorts.size(), "2U switch should detect 48 numbered ports and two auxiliary ports");
-        assertEquals("1", switchTwoUnitPorts.get(0).port());
-        assertEquals("24", switchTwoUnitPorts.get(23).port());
-        assertEquals("AUX1", switchTwoUnitPorts.get(24).port());
-        assertEquals("25", switchTwoUnitPorts.get(25).port());
-        assertEquals("48", switchTwoUnitPorts.get(48).port());
-        assertEquals("AUX2", switchTwoUnitPorts.get(49).port());
-        assertTrue(switchTwoUnitPorts.get(24).width() >= 28, "Console hot zone should not be clipped");
-        assertTrue(switchTwoUnitPorts.get(49).width() >= 28, "SFP/SFP+ hot zone should not be clipped");
+    @Test
+    void onlyUsesReferenceCoordinatesForMatchingImagePixels() throws Exception {
+        BufferedImage image = ImageIO.read(Path.of("../frontend/public/device-panels/SWITCH-2U-48.png").toFile());
+        image.setRGB(1, 1, 0xFFFFFFFF);
+        var result = new Rj45PortDetector().detect(image);
 
-        assertEquals(25, patchPorts.size(), () -> "patch panel detections: " + patchPorts);
-        assertEquals("1", patchPorts.get(0).port());
-        assertEquals("24", patchPorts.get(23).port());
-        assertEquals("AUX1", patchPorts.get(24).port());
+        assertFalse(result.calibrated());
+        assertTrue(result.ports().size() >= 48);
+        assertTrue(result.ports().stream().noneMatch(port -> port.height() > 44),
+            "A tall logo or status area must not invalidate the genuine candidates");
+    }
+
+    private List<Rj45PortDetector.DetectedPort> readBundledPanel(String file) throws Exception {
+        BufferedImage image = ImageIO.read(Path.of("../frontend/public/device-panels", file).toFile());
+        var result = new Rj45PortDetector().detect(image);
+        assertTrue(result.calibrated(), file + " reference must match the actual bundled image");
+        assertEquals(result.ports().size(), result.ports().stream().map(Rj45PortDetector.DetectedPort::port).distinct().count());
+        for (var port : result.ports()) {
+            assertTrue(port.x() > 0 && port.y() > 0);
+            assertTrue(port.x() + port.width() <= image.getWidth() && port.y() + port.height() <= image.getHeight());
+        }
+        return result.ports();
+    }
+
+    private void assertPort(List<Rj45PortDetector.DetectedPort> ports, String label, int centerX, int centerY, int row, String type) {
+        var port = ports.stream().filter(candidate -> candidate.port().equals(label)).findFirst().orElseThrow();
+        assertEquals(centerX, port.centerX(), 2, label + " X");
+        assertEquals(centerY, port.centerY(), 2, label + " Y");
+        assertEquals(row, port.row(), label + " row");
+        assertEquals(type, port.type(), label + " type");
     }
 
     @Test

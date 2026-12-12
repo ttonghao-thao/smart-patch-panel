@@ -203,13 +203,13 @@ describe('rack workbench model', () => {
     expect(devicePortImageSource).toContain('class="port-image-wrapper"');
     expect(devicePortImageSource).toContain('class="port-editor-image"');
     expect(devicePortImageSource).toContain('class="port-overlay"');
-    expect(devicePortImageSource).toContain(':style="{ width: `${imageWidth}px`, height: `${imageHeight}px` }"');
+    expect(devicePortImageSource).toContain('aspectRatio: String(imageAspect)');
     expect(devicePortImageSource).toContain('width: 100%');
     expect(devicePortImageSource).toContain('height: 100%');
     expect(devicePortImageSource).toContain('padding: 8px');
     expect(devicePortImageSource).toContain('overflow-x: auto');
     expect(devicePortImageSource).toContain('overflow-y: hidden');
-    expect(devicePortImageSource).toContain('font-size: 10px');
+    expect(devicePortImageSource).toContain(':font-size="fontSize"');
     expect(devicePortImageSource).toContain('object-fit: contain');
     expect(devicePortImageSource).not.toContain('object-fit: fill');
     expect(devicePortImageSource).not.toContain('viewBox="0 0 2172 724"');
@@ -228,7 +228,7 @@ describe('rack workbench model', () => {
     expect(deviceTemplatePageSource).not.toContain('standard_height: 724');
     expect(deviceTemplatePageSource).not.toContain('x_percent');
     expect(deviceTemplatePageSource).not.toContain('width_percent');
-    expect(deviceTemplatePageSource).toContain('template-editor-layout--stacked');
+    expect(deviceTemplatePageSource).toContain('class="template-editor-layout"');
     expect(deviceTemplatePageSource).toContain('class="port-coordinate-table-card"');
     expect(deviceTemplatePageSource).toContain('class="port-coordinate-table-scroll"');
     expect(deviceTemplatePageSource).toContain('class="port-coordinate-table"');

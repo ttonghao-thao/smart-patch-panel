@@ -13,3 +13,4 @@
 | 从观测信号推断精确跳线或端口身份 | 交换机 SNMP 不识别 RFID UID，观测 ifIndex 也不是配置端口的标识。配线架 UID 与平台期望比对，交换机显式绑定用于独立端口诊断。[链路核验](decisions/ADR-034-panel-rfid-ledger.md) · [端口边界](decisions/ADR-027-switch-configured-observed-port-boundary.md) |
 | 从分支名、镜像标签或现场诊断推定生产版本 | 分开记录远端提交、测试对应提交与现场部署三组证据。用已授权现场记录核对版本、镜像 ID、Flyway、容器状态和配置版本。[生产证据](DEPLOYMENT.md#生产基线只读取证) |
 | 混用历史 migration 与运行 Schema | 历史迁移及旧库结构只供追溯。空库用 `final-schema` 的单一 V1，发布后的变更追加版本。[Schema 基线](decisions/ADR-033-reset-to-single-final-schema.md) |
+| 面板图换版后热区仍按旧坐标或识别顺序复用 | 样张验收同时核对源图像素、丝印编号、热区位置和原有端口 ID。以实际样张标注或人工确认校正位置，漏识别的已保存端口留待核对。 [设备样张回归](changes/2026-12-12-device-panel-port-editor.md) |

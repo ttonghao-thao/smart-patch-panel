@@ -22,6 +22,9 @@ test('shows rear defaults by device type and replaces the rear image without cha
     const path = new URL(request.url()).pathname;
     if (path === '/api/auth/me') return route.fulfill({ json: user });
     if (path === '/api/device-model-management/models') return route.fulfill({ json: { records: models } });
+    if (path === '/api/system/device-types/options' || path === '/api/system/port-types/options') {
+      return route.fulfill({ json: [] });
+    }
     const editor = path.match(/^\/api\/device-models\/(\d+)\/visual-editor$/);
     if (editor) {
       const model = models.find(({ id }) => id === Number(editor[1]))!;
