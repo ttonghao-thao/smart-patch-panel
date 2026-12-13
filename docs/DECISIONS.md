@@ -6,6 +6,7 @@
 
 | 决定 | 当前有效范围/原因 | 依据 |
 |---|---|---|
+| CI 全量验收 | 当前后端基线 550 项全执行，零失败、错误、跳过，按交付 SHA 核对五项作业与报告 | [验收规则](../AGENTS.md#验证与交付) · [CI-01](changes/2026-12-13-ci.md) |
 | 基线知识入口 | 新会话的三段入口、按任务读取及阶段持久化规则维护在 [AGENTS](../AGENTS.md)；核心文档职责见 [PROJECT_CORE](PROJECT_CORE.md#文档分工) | 四阶段重建及2026-09-12文档减载要求；替代ADR-002的入口/最高事实源规定 |
 | 串行/并行协作 | Git承接跨终端交付；并行修改使用隔离分支，切换终端前提交推送、接手--ff-only；不丢弃未提交用户工作 | [ADR-001](decisions/ADR-001-github-multi-terminal-workflow.md) |
 | 可靠MQTT入站 | 原报文先独立落库再业务处理，精确身份、等待REGISTER后重放；保留失败证据 | [ADR-004](decisions/ADR-004-mqtt-inbound-reliability-and-identity.md) |

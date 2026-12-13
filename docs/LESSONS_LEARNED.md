@@ -4,6 +4,7 @@
 
 | 过去的问题 | 原因及今后应核查的证据 |
 |---|---|
+| 后端作业成功但跳过了 20 项集成测试 | JUnit 条件未启用时 Maven 仍可成功。分库跑 SQL、Spring/Flyway、RFID 和 CAD，检查干净构建的 Surefire XML，核对跳过数与缺失报告。[CI-01](changes/2026-12-13-ci.md) |
 | 非 UTC 时区下中断恢复后仍显示未知 | PostgreSQL 无时区时间直接提取 epoch 会与 Unix 毫秒偏移。按会话时区还原时间点再比较，上海时区和 UTC 均需回归。[V17 证据](changes/2026-12-13-trap.md) |
 | 将上传 ZIP 过大当作本地磁盘问题 | 整目录压缩会带上忽略文件及依赖。先确认交付产物，源码包从已提交的 Git 生成，资源图片、协议发布副本和本地依赖各有用途。[部署包记录](changes/2026-07-26-deployment-source-package.md) |
 | 部署脚本在探测失败后仍返回成功 | Compose 负责解析环境文件和依赖就绪。部署结果以应用完成初始化、Nginx 回送预期版本和脚本退出状态为据。[本轮变更](changes/2026-11-29-cloud-deployment-and-governance.md) |

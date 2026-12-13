@@ -79,12 +79,32 @@ jobs:
           done < <(find src/main/resources/db/final-schema -maxdepth 1 -name 'V*__*.sql' | sort -V)
           test "$(psql -h localhost -U smart_patch -d smart_patch_panel -Atc \
             "select count(*) from information_schema.tables where table_schema = 'public' and table_type = 'BASE TABLE'")" -gt 0
+      - name: Create isolated integration databases
+        env:
+          PGPASSWORD: smart_patch
+        run: |
+          for database in spp_ops_test spp_rfid_test spp_cad_test; do
+            createdb -h localhost -U smart_patch "$database"
+          done
       - name: Run backend tests
         env:
-          RFID_TEST_POSTGRES_URL: jdbc:postgresql://localhost:5432/smart_patch_panel
+          SPP_OPS_POSTGRES_TEST: "1"
+          SPRING_DATASOURCE_URL: jdbc:postgresql://localhost:5432/spp_ops_test
+          SPRING_DATASOURCE_USERNAME: smart_patch
+          SPRING_DATASOURCE_PASSWORD: smart_patch
+          CAD_TEST_POSTGRES_URL: jdbc:postgresql://localhost:5432/spp_cad_test
+          CAD_TEST_POSTGRES_USER: smart_patch
+          CAD_TEST_POSTGRES_PASSWORD: smart_patch
+          RFID_TEST_POSTGRES_URL: jdbc:postgresql://localhost:5432/spp_rfid_test
           RFID_TEST_POSTGRES_USER: smart_patch
           RFID_TEST_POSTGRES_PASSWORD: smart_patch
-        run: mvn -B test
+        run: |
+          export JWT_SECRET="$(openssl rand -hex 48)"
+          echo "::add-mask::$JWT_SECRET"
+          mvn -B clean test
+      - name: Require full backend coverage (no failures, errors or skips)
+        if: success() || failure()
+        run: python3 ../scripts/check-backend-tests.py --minimum 550
 
   frontend:
     name: Frontend tests and build
