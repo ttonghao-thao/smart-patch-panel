@@ -18,6 +18,20 @@ test.beforeAll(async ({ request }) => {
   });
   await expect(login).toBeOK();
   session = await login.json();
+  if (populated) {
+    // The offline DTU in the fixture raises a real alert on the next 30 s monitor cycle.
+    test.setTimeout(60_000);
+    await expect.poll(async () => {
+      const response = await request.get('/api/screen/overview', {
+        headers: { Authorization: 'Bearer ' + session.token }
+      });
+      await expect(response).toBeOK();
+      const { activeAlerts } = await response.json();
+      return activeAlerts.filter((alert: { alert_type: string; title: string }) =>
+        alert.alert_type === 'DTU_OFFLINE' && alert.title === 'CI-SCREEN-OFFLINE 离线'
+      ).length;
+    }, { timeout: 45_000, intervals: [1000, 2000] }).toBe(1);
+  }
 });
 
 test.beforeEach(async ({ page }) => {
@@ -58,17 +72,18 @@ test.describe('screen with spatial data', () => {
     const response = await request.get('/api/screen/overview', { headers });
     await expect(response).toBeOK();
     const data = await response.json();
-    expect(data.alertSummary).toEqual({ total: 12, bySeverity: { CRITICAL: 1, WARNING: 11 } });
+    expect(data.alertSummary).toEqual({ total: 13, bySeverity: { CRITICAL: 2, WARNING: 11 } });
     expect(data.activeAlerts).toHaveLength(10);
-    expect(data.activeAlerts[0]).toMatchObject({ alert_no: 'CI-SCREEN-CRITICAL', rack_name: '演示机柜' });
-    expect(data.activeAlerts[1].rack_id).toBeNull();
+    expect(data.activeAlerts[0]).toMatchObject({ alert_type: 'DTU_OFFLINE', source_type: 'DTU' });
+    expect(data.activeAlerts[1]).toMatchObject({ alert_no: 'CI-SCREEN-CRITICAL', rack_name: '演示机柜' });
+    expect(data.activeAlerts[2]).toMatchObject({ alert_no: 'CI-SCREEN-WARN-1', rack_id: null });
     expect(data.dtuUsage).toEqual({ online: 1, total: 2 });
     expect(data.buildings.find((item: { code: string }) => item.code === 'CI-SCREEN-A')).toMatchObject({
       dtu_total: 2, dtu_online: 1, alert_count: 1
     });
     const alertPage = await request.get('/api/alerts?active=true&size=2', { headers });
     await expect(alertPage).toBeOK();
-    expect((await alertPage.json()).total).toBe(12);
+    expect((await alertPage.json()).total).toBe(13);
 
     if (baseline) {
       await page.goto(new URL('/screen', baseline).href);
@@ -78,7 +93,7 @@ test.describe('screen with spatial data', () => {
     }
     await page.goto('/screen');
     await expect(page.getByRole('region', { name: '全局核心指标' }).getByRole('link')).toHaveCount(6);
-    await expect(page.getByRole('link', { name: /活跃告警/ }).locator('strong')).toHaveText('12');
+    await expect(page.getByRole('link', { name: /活跃告警/ }).locator('strong')).toHaveText('13');
     const onlineRate = page.getByRole('link', { name: /DTU 在线率/ }).locator('strong');
     await expect(onlineRate).toHaveText('50%');
     await expect(onlineRate).toHaveClass('tone-warning');
