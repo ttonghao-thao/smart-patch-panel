@@ -19,7 +19,7 @@
 
 ## 专项用例
 
-- [ ] 侧栏「运维闭环」只保留 SPP 运维入口，顶部提供交换机、扫描、MAC 监控和 VCT。交换机详情通过 Tab 切换配置端口、MAC 快照和未匹配观测。
+- [ ] 侧栏「运维闭环」只保留 SPP 运维入口，顶部提供交换机、扫描、MAC 监控、Trap 事件和 VCT。交换机详情通过 Tab 切换配置端口、MAC 快照和未匹配观测。
 - [ ] `ifIndex=1008, ifName=GE0/0/8, ifType=6` 在物理名称唯一时可绑定配置端口 8。VLAN、Loopback、聚合、非物理类型及有歧义的堆叠端口保留未绑定。检查历史观测和当前采集状态有区分。
 - [ ] 范围扫描对未登记、停用或配置不完整的 IP 不发 Ping、ARP 或 SNMP；无响应目标保留失败原因且没有伪造结果。成功结果有设备、IP、配置口、SNMP 接口和 ifIndex、VLAN、版本与采集时间。共享快照保留 `scan_job_id`，采集不推断实际跳线。
 - [ ] 核对监控范围内最近快照、分析时效、在线/配置台数和六项指标。无 SNMP 绑定的配置端口仍可保存策略。用有规划基线的真实/隔离采集分别验证 MAC_CHANGE、MAC_MOVED、MAC_DRIFT、MAC_FLAPPING、MAC_OVER_LIMIT、MAC_LOST；登记 MAC 不被覆盖，离线或过期数据不凭空恢复，手动关闭保留审计。
@@ -35,3 +35,28 @@ UI_E2E_SPP_OPS=1 UI_E2E_URL=http://127.0.0.1:5173 npm run test:ui -- spp-network
 ```
 
 通过环境提供 `UI_E2E_PASSWORD`，可选 `UI_E2E_USER`、`UI_E2E_BROWSER`、`UI_E2E_SPP_SCREENSHOTS=1`。Backend 测试 `SppOperationsPostgresTest` 需要独立的空库，通过 `SPRING_DATASOURCE_URL`、用户名及密码配置，`SPP_OPS_POSTGRES_TEST=1` 时启用。测试数据仅写入该隔离库。
+
+<a id="monitor-evidence"></a>
+## MON-01 验收记录 · 2026-12-13
+
+| 层级 | 结果与边界 |
+|---|---|
+| 单元与构建 | 后端启用隔离 PostgreSQL 的全量运行共 535 项通过，跳过 0。后续修复策略列表未回传重要标志与速率基线，13 项受影响用例通过，含新的保存再读取测试。两次运行重叠。前端 Vitest 24 文件 155 项通过，vue-tsc 和 Vite 构建通过，有产物体积提示。 |
+| PostgreSQL 集成 | 16.9 隔离库执行 V1–15 和历史迁移。覆盖消息处理器 REGISTER 漏报、离线、迟到包、上级中断后需新样本、级联告警收敛与恢复、计数器清零回绕、重启双证据、VLAN 和五次 MAC 迁移。消息处理器直调未经过真实 Broker。 |
+| 模拟交换机 | 回环 UDP、SNMP4J、Spring 和 PostgreSQL 联调，接口 5 个，完整表 10 条 MAC，VLAN 100。部分列缺失保留快照，连续 3 次 sysName 超时后离线，再次成功恢复。模拟 204 条 Trap 时限额设为每秒 20，记录丢弃 184，重复 Link Down 合并，错误身份隔离，未知 OID 留档。周期和复查同时到期仅新增一次完整采集。12 月 12 日 UTC 13:27 到 19:32 区间留存 74 次模拟采集，相邻间隔 300.038 至 300.235 秒。此数据仅反映单设备周期稳定性。 |
+| MAC 与物理定位 | 单 MAC 后超限恢复，再增 MAC，第一次无超限和变化事件，第二次产生告警。普通口触发，AP、IP 电话和上联未触发，预留口独立提示。基线未改，隔离库注入同口 MOVE 事实后 MAC_CHANGE 告警带对应事件。未实际拔插线缆。 |
+| 浏览器 | Chromium 连接本地后端。1920×1080、1440×900、1366×768 各三项，共 9 项通过。27 台配线架、6 个管理口，覆盖固定表头滚动、刷新保留、离线筛选、心跳缺失、位置与设备跳转、告警证据、Trap 处理、VCT 跳转。未执行 VCT。 |
+| 实机与生产 | 未验。提供的页面复查返回 HTTP 403，未发送凭据，未登录或部署。H3C 超时已由用户确认消除，独立复测仍缺证。生产准入暂不通过。 |
+
+### 复验方法
+
+用专用空库设置 SPRING_DATASOURCE_URL、SPRING_DATASOURCE_USERNAME、SPP_OPS_POSTGRES_TEST=1 和 RFID_TEST_POSTGRES_URL、CAD_TEST_POSTGRES_URL 各自的数据库用户、口令变量，提供隔离 JWT 密钥。进入 backend 执行 Maven test。不要指向生产库。前端在 frontend 执行 npm test、npm run build。
+
+浏览器专项用本地 LAB 隔离样本，测试文件为 frontend/e2e/device-monitor.pw.ts。前提为本地登录结果存入仅本人可读的临时 JSON，环境变量 SPP_MONITOR_FIXTURE_AUTH 指向该文件。设置 PLAYWRIGHT_CHROMIUM_EXECUTABLE 后运行 npx playwright test device-monitor。需要样本 DTU 1、设备 5、5 台离线、1 台未收到心跳、一个连续离线尾段，以及含 LAB-1 的物理告警 8 和已复查、身份不符的 Trap。仅本机生效，未配置时跳过。样本不进入生产迁移。
+
+### 未通过现场准入的项目
+
+- [ ] 核对现场镜像、运行迁移链、时钟、设备型号、历史 inactive、用户权限和可信网络 ACL，完成备份恢复和回退演练。
+- [ ] 用真实 DTU、RS-485 与 MQTT 证明漏报、断电、断链、服务重启、恢复后的归属、边界与告警通知。检查原始设备时间及物理级联顺序。
+- [ ] 实机核对厂商 MIB 单位、私有 Trap OID、LLDP、固件信息、MAC 老化、迁移、震荡、AP/电话策略、断开和质量阈值。核实真实跳线变化与链路定位，授权窗口内验证手工 VCT。
+- [ ] 验证多设备并发、Trap 风暴、长期存储清理和 MQTT 延迟，记录实际设备与应用层通知证据。验证完整 MAC 表采样间隔对短时状态的影响。

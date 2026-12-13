@@ -33,12 +33,12 @@ public class DeviceManagementService {
     public Map<String, Object> overview(String keyword, String customerId, Long rackId, String profileStatus, String online) {
         StringBuilder sql = new StringBuilder("""
             with overview_panels as not materialized (
-                select panel.* from dtu_panels panel
-                where panel.address is not null or not exists (
+                select panel.* from panel_runtime panel
+                where panel.active and (panel.address is not null or not exists (
                     select 1 from dtu_panels addressed
                     where addressed.dtu_id = panel.dtu_id and addressed.device_id = panel.device_id
-                      and addressed.panel_id = panel.panel_id and addressed.address is not null
-                )
+                      and addressed.panel_id = panel.panel_id and addressed.address is not null and addressed.active
+                ))
             )
             select d.id as \"id\", d.device_id as \"deviceId\", d.device_type as \"deviceType\",
                    d.source_type as \"sourceType\", d.customer_id as \"customerId\",
@@ -58,7 +58,7 @@ public class DeviceManagementService {
                    default_model.model_code as \"defaultPanelModelCode\",
                    panel.dtu_id as \"parentDtuControllerId\", parent_device.device_id as \"parentDtuDeviceId\",
                    panel.panel_id as \"panelId\", panel.address as \"modbusAddress\",
-                   panel.position as \"chainPosition\", panel.online as \"panelOnline\",
+                   panel.confirmed_position as \"chainPosition\", panel.communication as \"communication\", (panel.communication='ONLINE') as \"panelOnline\",
                    panel.active as \"panelActive\", panel.last_seen_at as \"lastSeenAt\"
             from devices d
             left join device_models dm on dm.id = d.model_id
@@ -101,17 +101,17 @@ public class DeviceManagementService {
         if ("ONLINE".equalsIgnoreCase(online)) {
             sql.append("""
                 and ((d.device_type = 'DTU' and (dtu.online_status = 'ONLINE' or exists (
-                    select 1 from overview_panels online_panel where online_panel.dtu_id = dtu.id and online_panel.online = true
-                ))) or (d.device_type = 'ELECTRONIC_PATCH_PANEL' and panel.online = true))
+                    select 1 from overview_panels online_panel where online_panel.dtu_id = dtu.id and online_panel.communication = 'ONLINE'
+                ))) or (d.device_type = 'ELECTRONIC_PATCH_PANEL' and panel.communication='ONLINE'))
                 """);
         } else if ("OFFLINE".equalsIgnoreCase(online)) {
             sql.append("""
-                and ((d.device_type = 'DTU' and (coalesce(dtu.online_status, 'OFFLINE') <> 'ONLINE' or exists (
-                    select 1 from overview_panels offline_panel where offline_panel.dtu_id = dtu.id and coalesce(offline_panel.online, false) = false
-                ))) or (d.device_type = 'ELECTRONIC_PATCH_PANEL' and coalesce(panel.online, false) = false))
+                and ((d.device_type = 'DTU' and (dtu.online_status = 'OFFLINE' or exists (
+                    select 1 from overview_panels offline_panel where offline_panel.dtu_id = dtu.id and offline_panel.communication='OFFLINE'
+                ))) or (d.device_type = 'ELECTRONIC_PATCH_PANEL' and panel.communication='OFFLINE'))
                 """);
         }
-        sql.append(" order by d.customer_id nulls first, d.device_type, d.device_id, panel.position nulls last");
+        sql.append(" order by d.customer_id nulls first, d.device_type, d.device_id, panel.confirmed_position nulls last");
 
         List<Map<String, Object>> records = jdbcTemplate.queryForList(sql.toString(), args.toArray());
         Map<Long, Map<String, Object>> groupsByController = new LinkedHashMap<>();
@@ -358,7 +358,7 @@ public class DeviceManagementService {
         Map<String, Object> asset = new LinkedHashMap<>(row);
         String type = string(asset.get("deviceType"));
         String runtime = "DTU".equals(type) ? string(asset.get("dtuOnlineStatus"))
-            : "ELECTRONIC_PATCH_PANEL".equals(type) ? (Boolean.TRUE.equals(asset.get("panelOnline")) ? "ONLINE" : "OFFLINE") : null;
+            : "ELECTRONIC_PATCH_PANEL".equals(type) ? string(asset.get("communication")) : null;
         asset.put("runtimeStatus", runtime);
         asset.put("locationLabel", locationLabel(asset));
         return asset;

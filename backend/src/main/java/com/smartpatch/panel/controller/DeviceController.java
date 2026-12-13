@@ -344,7 +344,7 @@ public class DeviceController extends BaseCrudController<Device> {
             new ResponseStatusException(HttpStatus.BAD_REQUEST, "所选 DTU 不存在或已归档"));
         Map<String, Object> panel = jdbcTemplate.queryForList(
             """
-                select panel_id, address, position, online, last_seen_at
+                select dtu_id, active, panel_id, address, position, online, last_seen_at
                 from dtu_panels
                 where device_id = ?
                 order by active desc, last_seen_at desc nulls last, id
@@ -363,32 +363,23 @@ public class DeviceController extends BaseCrudController<Device> {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "配线架与 DTU 不属于同一租户");
         }
         String panelId = String.valueOf(panel.get("panel_id"));
-        jdbcTemplate.update(
-            "update dtu_panels set active = false, online = false, updated_at = now() where (device_id = ? or panel_id = ?) and active = true",
-            panelDeviceId,
-            panelId
-        );
-        jdbcTemplate.update(
-            """
-                insert into dtu_panels(dtu_id, device_id, panel_id, address, position, online, active, last_seen_at, updated_at)
-                values (?, ?, ?, ?, ?, ?, true, ?, now())
-                on conflict (dtu_id, panel_id) do update set
-                    device_id = excluded.device_id,
-                    address = coalesce(excluded.address, dtu_panels.address),
-                    position = coalesce(excluded.position, dtu_panels.position),
-                    online = excluded.online,
-                    active = true,
-                    last_seen_at = coalesce(excluded.last_seen_at, dtu_panels.last_seen_at),
-                    updated_at = now()
-                """,
-            dtuControllerId,
-            panelDeviceId,
-            panelId,
-            panel.get("address"),
-            panel.get("position"),
-            Boolean.TRUE.equals(panel.get("online")),
-            panel.get("last_seen_at")
-        );
+        if (dtuControllerId.equals(panel.get("dtu_id")) && Boolean.TRUE.equals(panel.get("active"))) return;
+        if (panel.get("address") == null) throw new ResponseStatusException(HttpStatus.CONFLICT, "需确认配线架地址");
+        String identity = dtuControllerId + ":" + panel.get("address");
+        jdbcTemplate.queryForList("select pg_advisory_xact_lock(hashtext(?))", "panel:" + panelId);
+        jdbcTemplate.update("""
+            update dtu_panels set active=false, online=false, updated_at=now()
+            where device_id=? and active
+            """, panelDeviceId);
+        int bound = jdbcTemplate.update("""
+            insert into dtu_panels(dtu_id,device_id,panel_id,address,identity_key)
+            values (?,?,?,?,?)
+            on conflict (identity_key) do update set active=true, online=false,
+                status_received_at=null, status_sample_ms=null, offline_since=null,
+                confirmed_position=null, management_port=null, updated_at=now()
+            where dtu_panels.device_id=excluded.device_id and dtu_panels.panel_id=excluded.panel_id
+            """, dtuControllerId,panelDeviceId,panelId,panel.get("address"),identity);
+        if (bound != 1) throw new ResponseStatusException(HttpStatus.CONFLICT, "目标地址已绑定其他设备");
         jdbcTemplate.update("update nms_patch_panels set dtu_id = ?, updated_at = now() where device_id = ?", dtuControllerId, panelDeviceId);
         jdbcTemplate.update(
             "delete from nms_dtu_rs485_nodes where panel_id = ? and dtu_id <> ?",

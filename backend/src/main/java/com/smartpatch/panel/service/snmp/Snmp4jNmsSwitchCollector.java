@@ -25,6 +25,15 @@ import org.springframework.stereotype.Service;
 @Service
 public class Snmp4jNmsSwitchCollector implements NmsSnmpSwitchCollector {
 
+    private static final String Q_FDB = "1.3.6.1.2.1.17.7.1.2.2.1.2";
+    private static final String VLAN_FDB = "1.3.6.1.2.1.17.7.1.4.2.1.3";
+    @org.springframework.beans.factory.annotation.Value("${app.nms.snmp.timeout-ms:3000}")
+    private int timeout = 3000;
+    @org.springframework.beans.factory.annotation.Value("${app.nms.snmp.retries:1}")
+    private int retries = 1;
+    @org.springframework.beans.factory.annotation.Value("${app.nms.snmp.budget-ms:90000}")
+    private long budget = 90000;
+    private final ThreadLocal<Long> deadline = new ThreadLocal<>();
     private static final String SYS_DESCR = "1.3.6.1.2.1.1.1.0";
     private static final String SYS_OBJECT_ID = "1.3.6.1.2.1.1.2.0";
     private static final String SYS_NAME = "1.3.6.1.2.1.1.5.0";
@@ -42,12 +51,13 @@ public class Snmp4jNmsSwitchCollector implements NmsSnmpSwitchCollector {
     public NmsSnmpSnapshot collect(NmsSnmpTarget target) {
         try (TransportMapping<UdpAddress> transport = new DefaultUdpTransportMapping();
              Snmp snmp = new Snmp(transport)) {
+            deadline.set(System.nanoTime()+Math.max(5000,budget)*1000000L);
             transport.listen();
             CommunityTarget<UdpAddress> communityTarget = target(target);
             // RFC 3418 permits an empty sysName in a successful response.
             String sysName = get(snmp, communityTarget, SYS_NAME, true);
-            String sysDescr = get(snmp, communityTarget, SYS_DESCR, false);
-            String sysObjectId = get(snmp, communityTarget, SYS_OBJECT_ID, false);
+            String sysDescr = target.inventory() ? get(snmp, communityTarget, SYS_DESCR, false) : null;
+            String sysObjectId = target.inventory() ? get(snmp, communityTarget, SYS_OBJECT_ID, false) : null;
             Map<Integer, String> ifNames = walkIndexed(snmp, communityTarget, IF_NAME);
             Map<Integer, String> ifDescrs = walkIndexed(snmp, communityTarget, IF_DESCR);
             Map<Integer, String> ifTypes = walkIndexed(snmp, communityTarget, IF_TYPE);
@@ -67,10 +77,70 @@ public class Snmp4jNmsSwitchCollector implements NmsSnmpSwitchCollector {
                 ));
             }
             List<SnmpMacEntry> macEntries = macEntries(snmp, communityTarget);
-            return new NmsSnmpSnapshot(sysName, sysDescr, sysObjectId, ports, macEntries);
+            var metrics = new LinkedHashMap<String,Object>();
+            metrics.put("complete", !ports.isEmpty() && adminStatuses.keySet().containsAll(ifDescrs.keySet())
+                && operStatuses.keySet().containsAll(ifDescrs.keySet()));
+            try {
+                PDU uptime = new PDU();
+                uptime.setType(PDU.GET);
+                uptime.add(new VariableBinding(new OID("1.3.6.1.2.1.1.3.0")));
+                PDU response = responsePdu(snmp.get(uptime,communityTarget));
+                if (response != null && response.size()>0 && response.get(0).getVariable() instanceof org.snmp4j.smi.TimeTicks ticks)
+                    metrics.put("ticks",ticks.getValue());
+                if (response==null) metrics.put("partial",true);
+                var columns = new LinkedHashMap<String,String>();
+                columns.put("inOctets","2.2.1.10");
+                columns.put("outOctets","2.2.1.16");
+                columns.put("inErrors","2.2.1.14");
+                columns.put("outErrors","2.2.1.20");
+                columns.put("inDrops","2.2.1.13");
+                columns.put("outDrops","2.2.1.19");
+                columns.put("crc","10.7.2.1.3");
+                columns.put("duplex","10.7.2.1.19");
+                columns.put("cpu","25.3.3.1.2");
+                columns.put("hcIn","31.1.1.1.6");
+                columns.put("hcOut","31.1.1.1.10");
+                columns.put("highSpeed","31.1.1.1.15");
+                // LLDP local port number is not necessarily the interface index.
+                var names = indexedValues(snmp,communityTarget,"1.0.8802.1.1.2.1.4.1.1.9");
+                if (!names.isEmpty()) {
+                    var local = walkIndexed(snmp,communityTarget,"1.0.8802.1.1.2.1.3.7.1.3");
+                    var bridges = new LinkedHashMap<Integer,String>();
+                    for (var cap:walk(snmp,communityTarget,"1.0.8802.1.1.2.1.4.1.1.12")) {
+                        if (!(cap.getVariable() instanceof OctetString bits) || bits.length()==0 ||
+                            (bits.get(0)&0x20)==0 || (bits.get(0)&0x14)!=0) continue;
+                        String suffix=cap.getOid().toDottedString().substring("1.0.8802.1.1.2.1.4.1.1.12.".length());
+                        String name=names.get(suffix);
+                        String portName=local.get(cap.getOid().get(cap.getOid().size()-2));
+                        if (name==null || name.isBlank() || portName==null || portName.isBlank()) continue;
+                        var matches=ports.stream().filter(p->portName.equals(p.ifName()) || portName.equals(p.ifDescr())).toList();
+                        if (matches.size()==1) bridges.put(matches.get(0).ifIndex(), name);
+                    }
+                    metrics.put("lldp",names);
+                    metrics.put("bridges",bridges);
+                }
+                if (target.discovery()) {
+                    columns.put("ifMac","2.2.1.6");
+                    columns.put("vlan","17.7.1.4.3.1.1");
+
+                    metrics.put("addresses",indexedValues(snmp,communityTarget,"1.3.6.1.2.1.4.20.1.2"));
+                }
+                for (var column : columns.entrySet()) {
+                    var values = walkIndexed(snmp,communityTarget,"1.3.6.1.2.1."+column.getValue());
+                    if (!values.isEmpty()) metrics.put(column.getKey(),values);
+                }
+                for (var column : target.healthColumns().entrySet()) {
+                    var readings = indexedValues(snmp,communityTarget,column.getValue());
+                    readings.values().removeIf(value -> !value.matches("-?[0-9]{1,10}([.][0-9]+)?"));
+                    if (!readings.isEmpty()) metrics.put(column.getKey(),readings);
+                }
+            } catch (CollectionException | IOException optional) {
+                metrics.put("partial",true);
+            }
+            return new NmsSnmpSnapshot(sysName, sysDescr, sysObjectId, ports, macEntries,metrics);
         } catch (IOException error) {
             throw new CollectionException("SNMP UDP 通信失败，请检查采集端网络和交换机管理 IP");
-        }
+        } finally { deadline.remove(); }
     }
 
     private CommunityTarget<UdpAddress> target(NmsSnmpTarget target) {
@@ -88,8 +158,8 @@ public class Snmp4jNmsSwitchCollector implements NmsSnmpSwitchCollector {
         CommunityTarget<UdpAddress> communityTarget = new CommunityTarget<>();
         communityTarget.setCommunity(new OctetString(target.community()));
         communityTarget.setAddress(address);
-        communityTarget.setRetries(1);
-        communityTarget.setTimeout(3000);
+        communityTarget.setRetries(Math.min(3,Math.max(0,retries)));
+        communityTarget.setTimeout(Math.min(10000,Math.max(250,timeout)));
         communityTarget.setVersion("v1".equalsIgnoreCase(target.version()) ? SnmpConstants.version1 : SnmpConstants.version2c);
         return communityTarget;
     }
@@ -126,6 +196,12 @@ public class Snmp4jNmsSwitchCollector implements NmsSnmpSwitchCollector {
         return event.getResponse();
     }
 
+    private Map<String,String> indexedValues(Snmp snmp,CommunityTarget<UdpAddress> target,String oid) throws IOException {
+        var result = new LinkedHashMap<String,String>();
+        for (var row : walk(snmp,target,oid)) result.put(row.getOid().toDottedString().substring(oid.length()+1),row.getVariable().toString());
+        return result;
+    }
+
     private Map<Integer, String> walkIndexed(Snmp snmp, CommunityTarget<UdpAddress> target, String baseOid) throws IOException {
         Map<Integer, String> rows = new LinkedHashMap<>();
         for (VariableBinding binding : walk(snmp, target, baseOid)) {
@@ -140,12 +216,13 @@ public class Snmp4jNmsSwitchCollector implements NmsSnmpSwitchCollector {
         OID current = base;
         List<VariableBinding> rows = new ArrayList<>();
         Set<OID> visitedMacOids = null;
-        if (DOT1D_TP_FDB_ADDRESS.equals(baseOid) || DOT1D_TP_FDB_PORT.equals(baseOid)) {
+        if (Q_FDB.equals(baseOid) || DOT1D_TP_FDB_ADDRESS.equals(baseOid) || DOT1D_TP_FDB_PORT.equals(baseOid)) {
             // Some switch agents expose forwarding entries out of order. Track cursors so a cycle fails the collection.
             visitedMacOids = new HashSet<>();
             visitedMacOids.add(base);
         }
         while (true) {
+            if (System.nanoTime()>deadline.get() || rows.size()>=32768 || Thread.currentThread().isInterrupted()) throw walkFailure("采集超出限制",baseOid,rows.size());
             PDU pdu = new PDU();
             pdu.setType(PDU.GETNEXT);
             pdu.add(new VariableBinding(current));
@@ -189,6 +266,26 @@ public class Snmp4jNmsSwitchCollector implements NmsSnmpSwitchCollector {
         for (VariableBinding binding : walk(snmp, target, DOT1D_BASE_PORT_IF_INDEX)) {
             bridgeToIfIndex.put(binding.getOid().last(), binding.getVariable().toInt());
         }
+        List<SnmpMacEntry> vlanEntries = new ArrayList<>();
+        var qRows = walk(snmp,target,Q_FDB);
+        if (!qRows.isEmpty()) {
+            // A filtering database may be shared by several VLANs. Never substitute FDB ID for VLAN ID.
+            Map<Integer,Set<Integer>> vlans = new HashMap<>();
+            for (var vlan : walk(snmp,target,VLAN_FDB))
+                vlans.computeIfAbsent(vlan.getVariable().toInt(), k -> new HashSet<>()).add(vlan.getOid().last());
+            for (var row : qRows) {
+                int[] parts = row.getOid().getValue();
+                int start = new OID(Q_FDB).size();
+                Integer index = bridgeToIfIndex.get(row.getVariable().toInt());
+                if (row.getVariable().toInt()==0) continue;
+                if (parts.length != start+7 || index==null) throw walkFailure("转发表端口无法映射",Q_FDB,vlanEntries.size());
+                Set<Integer> domains = vlans.getOrDefault(parts[start],Set.of());
+                var address = new java.util.StringJoiner(":");
+                for (int i=start+1;i<parts.length;i++) address.add("%02X".formatted(parts[i]));
+                vlanEntries.add(new SnmpMacEntry(index,address.toString(),domains.size()==1 ? domains.iterator().next() : null));
+            }
+            if (!vlanEntries.isEmpty()) return vlanEntries;
+        }
         Map<String, String> oidSuffixToMac = new HashMap<>();
         for (VariableBinding binding : walk(snmp, target, DOT1D_TP_FDB_ADDRESS)) {
             oidSuffixToMac.put(macSuffix(binding.getOid(), DOT1D_TP_FDB_ADDRESS), mac(binding.getVariable().toString()));
@@ -198,6 +295,8 @@ public class Snmp4jNmsSwitchCollector implements NmsSnmpSwitchCollector {
             Integer bridgePort = binding.getVariable().toInt();
             Integer ifIndex = bridgeToIfIndex.get(bridgePort);
             String mac = oidSuffixToMac.get(macSuffix(binding.getOid(), DOT1D_TP_FDB_PORT));
+            if (bridgePort!=0 && (ifIndex==null || mac==null))
+                throw walkFailure("转发表不完整",DOT1D_TP_FDB_PORT,entries.size());
             if (ifIndex != null && mac != null) {
                 entries.add(new SnmpMacEntry(ifIndex, mac, null));
             }

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useRoute } from 'vue-router';
 import { Delete, Edit, Filter, Plus, Refresh, Search, Setting } from '@element-plus/icons-vue';
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
@@ -49,7 +50,9 @@ const switches = ref<DeviceAsset[]>([]);
 const orphanPanels = ref<DeviceAsset[]>([]);
 const allAssets = ref<DeviceAsset[]>([]);
 const summary = ref<Record<string, number>>({});
-const detailAssetId = ref<number>();
+const route = useRoute();
+const focusDtu = ref(Number(route.query.dtuId) || undefined);
+const detailAssetId = ref<number | undefined>(Number(route.query.panelId) || undefined);
 const editing = ref<DeviceAsset>();
 const targetGroup = ref<DtuGroup>();
 const panelModelId = ref<number>();
@@ -74,7 +77,7 @@ const selectedPanelModel = computed(() => panelModels.value.find((item) => Numbe
 const unsupportedSnmpVersion = computed(() => form.value.deviceType === 'SWITCH'
   && Boolean(form.value.snmpVersion)
   && !supportedSnmpVersions.includes(form.value.snmpVersion));
-const dtuTreeRows = computed(() => dtuGroups.value.map((group) => ({
+const dtuTreeRows = computed(() => dtuGroups.value.filter(group => !focusDtu.value || group.dtuControllerId === focusDtu.value).map((group) => ({
   ...group.dtu,
   treeKey: `dtu-${group.dtuControllerId}`,
   rowKind: 'DTU',
@@ -330,6 +333,7 @@ onUnmounted(() => {
       <template v-if="viewMode === 'RELATION'">
         <el-tabs v-model="relationTab" class="asset-tabs">
           <el-tab-pane label="DTU 与配线架" name="DTU">
+            <el-button v-if="focusDtu" link type="primary" @click="focusDtu = undefined">显示全部 DTU</el-button>
             <el-table class="asset-table ui-table" :data="dtuTreeRows" row-key="treeKey" table-layout="fixed"
               :expand-row-keys="expandedDtuKeys" :tree-props="{ children: 'children' }" @expand-change="onDtuExpandChange">
               <el-table-column label="设备 / 归属" min-width="178" show-overflow-tooltip>
@@ -343,7 +347,7 @@ onUnmounted(() => {
               <el-table-column label="配线架" min-width="132" show-overflow-tooltip><template #default="{ row }"><template v-if="row.rowKind === 'DTU'">{{ row.group.activePanelCount }} 台活动配线架<span v-if="row.group.inactivePanelCount">，{{ row.group.inactivePanelCount }} 台非活动</span></template><template v-else>位置 {{ row.chainPosition ?? '-' }} · 地址 {{ row.modbusAddress ?? '-' }}</template></template></el-table-column>
               <el-table-column label="安装位置" min-width="194" show-overflow-tooltip><template #default="{ row }">{{ row.locationLabel }}</template></el-table-column>
               <el-table-column label="配置" width="82"><template #default="{ row }"><el-tag :type="profileType(row.profileStatus)" size="small">{{ row.profileStatus === 'READY' ? '已完善' : '待完善' }}</el-tag></template></el-table-column>
-              <el-table-column label="运行" width="68"><template #default="{ row }"><el-tag :type="runtimeType(row.runtimeStatus)" size="small">{{ row.runtimeStatus === 'ONLINE' ? '在线' : row.runtimeStatus === 'OFFLINE' ? '离线' : '-' }}</el-tag></template></el-table-column>
+              <el-table-column label="运行" width="68"><template #default="{ row }"><el-tag :type="runtimeType(row.runtimeStatus)" size="small">{{ row.runtimeStatus === 'ONLINE' ? '在线' : row.runtimeStatus === 'OFFLINE' ? '离线' : row.runtimeStatus === 'UNREACHABLE' ? '不可达' : '未知' }}</el-tag></template></el-table-column>
             <el-table-column v-if="canOperate" label="操作" width="276" fixed="right"><template #default="{ row }"><div class="operation-cell"><el-button link type="primary" :icon="Edit" @click="openEdit(row)">编辑</el-button><el-button v-if="row.rowKind === 'DTU'" link type="primary" :icon="Setting" @click="openPanelModel(row.group)">统一配线架型号</el-button><el-button v-if="row.rackId" link @click="goRack(row)">查看机柜</el-button></div></template></el-table-column>
             </el-table>
             <el-alert v-if="orphanPanels.length" class="orphan-alert" type="error" :closable="false" title="发现未关联 DTU 的配线架资产"><template #default>{{ orphanPanels.map((panel) => panel.deviceId).join('、') }}。请检查 MQTT REGISTER 与 dtu_panels 关系数据。</template></el-alert>
@@ -384,7 +388,7 @@ onUnmounted(() => {
             <el-table-column label="设备类型" width="110" show-overflow-tooltip><template #default="{ row }">{{ typeLabel(row.deviceType) }}</template></el-table-column>
             <el-table-column label="所属 DTU / RS485" min-width="210" show-overflow-tooltip><template #default="{ row }"><template v-if="row.deviceType === 'ELECTRONIC_PATCH_PANEL'">{{ row.parentDtuDeviceId || '-' }} · 位置 {{ row.chainPosition ?? '-' }}</template><template v-else>-</template></template></el-table-column>
             <el-table-column label="型号" min-width="170" show-overflow-tooltip><template #default="{ row }">{{ row.modelCode || '待完善' }}</template></el-table-column>
-            <el-table-column label="运行" width="95" show-overflow-tooltip><template #default="{ row }"><el-tag v-if="row.runtimeStatus" :type="runtimeType(row.runtimeStatus)">{{ row.runtimeStatus === 'ONLINE' ? '在线' : '离线' }}</el-tag><span v-else>-</span></template></el-table-column>
+            <el-table-column label="运行" width="95" show-overflow-tooltip><template #default="{ row }"><el-tag v-if="row.runtimeStatus" :type="runtimeType(row.runtimeStatus)">{{ row.runtimeStatus === 'ONLINE' ? '在线' : row.runtimeStatus === 'OFFLINE' ? '离线' : row.runtimeStatus === 'UNREACHABLE' ? '不可达' : '未知' }}</el-tag><span v-else>-</span></template></el-table-column>
             <el-table-column v-if="canOperate" label="操作" width="100" fixed="right"><template #default="{ row }"><div class="operation-cell"><el-button link type="primary" :icon="Edit" @click="openEdit(row)">编辑</el-button></div></template></el-table-column>
           </el-table>
         </div>
@@ -401,7 +405,7 @@ onUnmounted(() => {
         <div class="asset-detail-title">
           <strong>{{ detailAsset.deviceId }}</strong>
           <el-tag v-if="detailAsset.runtimeStatus" :type="runtimeType(detailAsset.runtimeStatus)" effect="plain">
-            {{ detailAsset.runtimeStatus === 'ONLINE' ? '在线' : detailAsset.runtimeStatus === 'OFFLINE' ? '离线' : '—' }}
+            {{ detailAsset.runtimeStatus === 'ONLINE' ? '在线' : detailAsset.runtimeStatus === 'OFFLINE' ? '离线' : detailAsset.runtimeStatus === 'UNREACHABLE' ? '上级不可达' : '未知' }}
           </el-tag>
         </div>
         <el-descriptions :column="1" border>

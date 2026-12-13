@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import DtuPortTable from '../components/DtuPortTable.vue';
 import { Aim, Close, Filter, Refresh, Search } from '@element-plus/icons-vue';
 import { ElMessage } from 'element-plus';
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
@@ -63,6 +64,7 @@ const summary = ref<DataRow>({});
 const refreshedAt = ref('');
 const navigationKeyword = ref('');
 const deviceCatalog = useBasicData('device-types');
+const showBuses = ref(route.query.deviceType === 'DTU');
 const navigationType = ref<NavigationType>('ALL');
 const expandedNavigation = ref(new Set<string>());
 const selectedPort = ref<DataRow>();
@@ -150,13 +152,14 @@ function onRoomChange() {
 
 function onDeviceTypeChange() {
   filters.modelId = undefined;
+  showBuses.value = filters.deviceType === 'DTU';
 }
 
 function requestParams() {
   return {
     ...filters,
     keyword: filters.keyword.trim() || undefined,
-    deviceType: filters.deviceType || undefined,
+    deviceType: filters.deviceType === 'DTU' ? undefined : filters.deviceType || undefined,
     state: filters.state || undefined
   };
 }
@@ -263,6 +266,7 @@ async function selectDevice(device: DataRow) {
 }
 
 async function selectNavigationType(type: NavigationType) {
+  showBuses.value = false;
   navigationType.value = type;
   const current = devices.value.find((device) => Number(device.deviceDbId) === selectedDeviceId.value);
   if (type === 'ALL' || current?.deviceType === type) {
@@ -433,7 +437,7 @@ function stateClass(state: unknown) {
 }
 
 function deviceRuntime(device: DataRow) {
-  if (device.deviceType === 'ELECTRONIC_PATCH_PANEL') return device.panelOnline ? '在线' : '离线';
+  if (device.deviceType === 'ELECTRONIC_PATCH_PANEL') return device.panelOnline ? '在线' : device.panelCommunication === 'OFFLINE' ? '离线' : device.panelCommunication === 'UNREACHABLE' ? '上级不可达' : '未知';
   return device.snmpOnlineStatus === 'ONLINE' ? 'SNMP 在线' : `SNMP ${device.snmpOnlineStatus || '未知'}`;
 }
 
@@ -454,6 +458,7 @@ function abnormalCount(device: DataRow) {
 function resetFilters() {
   Object.assign(filters, { buildingId: undefined, floorId: undefined, roomId: undefined, rackId: undefined, deviceType: '', modelId: undefined, state: '', keyword: '', abnormalOnly: false });
   navigationKeyword.value = '';
+  showBuses.value = false;
   navigationType.value = 'ALL';
   void queryOverview();
 }
@@ -658,14 +663,12 @@ onUnmounted(() => {
       </div>
     </section>
 
-    <el-empty v-if="!devices.length && !loading" description="当前筛选范围内没有具体设备端口" />
     <WorkbenchLayout
-      v-else
       ref="workbench"
       view="ports"
       :navigation-width="236"
       :inspector-width="344"
-      :inspector-available="Boolean(selectedPort)"
+      :inspector-available="!showBuses && Boolean(selectedPort)"
     >
       <template #tools>
         <div class="port-toolbar ui-action-row">
@@ -679,11 +682,12 @@ onUnmounted(() => {
           <header><strong>设备导航</strong><span>{{ devices.length }} 台设备 · {{ navigationType === 'SWITCH' ? '按机柜' : '滚动浏览' }}</span></header>
           <el-input v-model="navigationKeyword" clearable :prefix-icon="Search" placeholder="搜索设备ID / DTU / 机柜" />
           <div class="navigation-tabs">
-            <button type="button" :class="{ active: navigationType === 'ALL' }" @click="selectNavigationType('ALL')">全部 {{ deviceCounts.all }}</button>
-            <button type="button" :class="{ active: navigationType === 'ELECTRONIC_PATCH_PANEL' }" @click="selectNavigationType('ELECTRONIC_PATCH_PANEL')">配线架 {{ deviceCounts.panels }}</button>
-            <button type="button" :class="{ active: navigationType === 'SWITCH' }" @click="selectNavigationType('SWITCH')">交换机 {{ deviceCounts.switches }}</button>
+            <button type="button" :class="{ active: !showBuses && navigationType === 'ALL' }" @click="selectNavigationType('ALL')">全部 {{ deviceCounts.all }}</button>
+            <button type="button" :class="{ active: showBuses }" @click="showBuses = true">DTU控制器</button>
+            <button type="button" :class="{ active: !showBuses && navigationType === 'ELECTRONIC_PATCH_PANEL' }" @click="selectNavigationType('ELECTRONIC_PATCH_PANEL')">配线架 {{ deviceCounts.panels }}</button>
+            <button type="button" :class="{ active: !showBuses && navigationType === 'SWITCH' }" @click="selectNavigationType('SWITCH')">交换机 {{ deviceCounts.switches }}</button>
           </div>
-          <div class="device-navigation__list">
+          <div v-if="!showBuses" class="device-navigation__list">
             <section v-for="section in navigationSections" :key="section.key" class="navigation-section">
               <button v-if="navigationType === 'ALL'" type="button" class="navigation-node navigation-node--type" :aria-expanded="navigationExpanded(section.key)" @click="toggleNavigation(section.key)">
                 <span class="navigation-node__arrow" :class="{ expanded: navigationExpanded(section.key) }">›</span>
@@ -716,7 +720,8 @@ onUnmounted(() => {
         </div>
       </template>
 
-      <section class="device-workspace" v-loading="deviceLoading">
+      <DtuPortTable v-if="showBuses" :keyword="navigationKeyword" />
+      <section v-else class="device-workspace" v-loading="deviceLoading">
         <template v-if="selectedDevice">
           <header class="device-header">
             <div class="device-identity ui-action-row">
@@ -859,7 +864,7 @@ onUnmounted(() => {
 
 .navigation-tabs {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(2, 1fr);
   margin: 6px 0;
   border-bottom: 1px solid var(--spp-border-subtle);
 }

@@ -150,3 +150,10 @@ commands/command_logs、查询等待集合和映射目标描述控制生命周�
 - `nms_switches.last_successful_poll_at` 标识同一次成功采集写入的交换机状态与 MAC 快照，最近尝试继续使用 `last_poll_time`。新版 `nms_mac_snapshots`、`scan_results`、MAC 事件和 VCT 任务保存采集或执行当时确认的 `device_port_id`。旧历史中的空端口身份保留为空。删除关联设备时扫描结果保留其存档字段。
 - MAC 策略始终绑定 `ports.id`。分析以有效规划链路、信息点登记 MAC 及采集证据为依据。在线及新鲜成功快照用于判断缺失和恢复；上联多 MAC 保留观测证据，避免普通终端误报。
 - VCT 任务独立记录执行状态、稳定目标、CLI 接口与指纹确认信息。断线风险确认随提交校验，工作进程执行前再验证身份。诊断结果及线对内容另行记录。任务曾运行而无法确定最终结果时记为 `UNKNOWN`。
+
+## 设备监控增量迁移
+
+- V12 在 dtu_panels 保存 management_port、confirmed_position、topology_updated_at 和独立的状态样本时间、接收时间、有效心跳及离线起点。dtu_management_ports 只登记实际存在的口。active 关联的确认位置在同一口内唯一。panel_state_changes 保留拓扑和通信变化。上报 position 和旧投影默认的 bus_no=1 不具备人工确认效力。
+- V13 在 nms_switches 分开保存采集周期、连续可达性失败次数、采集状态、下次复查与清单时钟。switch_metrics 保存按交换机及采样时间索引的 JSONB，switch_traps 保存来源、版本、OID、脱敏变量、次数及处理状态。
+- V14 增加策略速率基线、重要端口标志、switch_port_samples 性能序列和 switch_port_location 关系视图。switch_delta 遇到运行时间不递增或无法解释的清零返回空。仅高位到低位的边界变化按回绕处理。高速端口缺少可信高容量计数时宁可缺测。
+- V15 允许旧 RS485 投影级联位置为空，增加 DTU 最近中断时钟。panel_runtime 优先判上级不可达，两侧样本超出五分钟、缺报或尚无中断后的新证据均为未知。最后成功时间来自有效 last_poll_time，不能用离线报文时间或当前时间填补。自动发现的身份仍为 DTU 主键与地址，管理员显式迁移是保留资产主键的例外。

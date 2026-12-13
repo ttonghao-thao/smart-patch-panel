@@ -37,6 +37,12 @@ public class NmsAlertLifecycleService {
         String mergeKey,
         Object payload
     ) {
+        return raise(type,severity,sourceType,sourceId,title,content,mergeKey,payload,true);
+    }
+
+    @Transactional
+    public Map<String,Object> raise(String type,String severity,String sourceType,Long sourceId,
+                                    String title,String content,String mergeKey,Object payload,boolean publish) {
         String effectiveMergeKey = mergeKey == null || mergeKey.isBlank()
             ? type + ":" + sourceType + ":" + sourceId
             : mergeKey;
@@ -53,7 +59,7 @@ public class NmsAlertLifecycleService {
         Map<String, Object> alert;
         if (active.isEmpty()) {
             alert = create(type, severity, sourceType, sourceId, title, content, effectiveMergeKey, payload);
-            notificationService.notifyActiveUsers("ALERT_CREATED", title, content, ((Number) alert.get("id")).longValue());
+            if (publish) notificationService.notifyActiveUsers("ALERT_CREATED", title, content, ((Number) alert.get("id")).longValue());
         } else {
             alert = merge(active.get(0).get("id"), severity, title, content, payload);
             if ("warning".equalsIgnoreCase(String.valueOf(active.get(0).get("severity")))
@@ -67,7 +73,7 @@ public class NmsAlertLifecycleService {
             }
         }
         timeline(((Number) alert.get("id")).longValue(), "ALERT_" + (active.isEmpty() ? "CREATED" : "MERGED"), title, payload);
-        broadcast(Map.of("type", "alert", "title", title, "alert", alert));
+        if (publish) broadcast(Map.of("type", "alert", "title", title, "alert", alert));
         return alert;
     }
 
@@ -147,7 +153,7 @@ public class NmsAlertLifecycleService {
     }
 
     private Map<String, Object> create(String type, String severity, String sourceType, Long sourceId, String title, String content, String mergeKey, Object payload) {
-        String alertNo = "AL-" + System.currentTimeMillis();
+        String alertNo = "AL-" + java.util.UUID.randomUUID();
         return jdbcTemplate.queryForMap(
             """
             insert into alerts(alert_no, alert_type, severity, source_type, source_id, title, content, status,

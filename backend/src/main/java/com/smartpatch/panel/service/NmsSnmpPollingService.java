@@ -33,8 +33,11 @@ public class NmsSnmpPollingService {
     private final NmsSwitchPortBindingService portBindingService;
     private final RackEventPublisher rackEvents;
 
-    @Value("${app.nms.snmp.enabled:false}")
-    private boolean enabled;
+    @org.springframework.beans.factory.annotation.Autowired
+    private org.springframework.context.ApplicationEventPublisher events;
+
+    @Value("${app.nms.snmp.offline-threshold:3}")
+    private int offlineThreshold = 3;
 
     @Transactional(noRollbackFor = CollectionFailure.class)
     public Map<String, Object> pollSwitch(Long switchId) {
@@ -62,16 +65,39 @@ public class NmsSnmpPollingService {
         }
     }
 
+    @Transactional(noRollbackFor = CollectionFailure.class)
+    public void pollIfDue(Long switchId,long intervalMs,int extraSeconds) {
+        // Another worker or a manual scan may have refreshed the switch while this job was queued.
+        if (!tryLock(switchId)) return;
+        if (Boolean.TRUE.equals(jdbcTemplate.queryForObject("""
+            select exists(select 1 from nms_switches where id=? and polling_enabled and (
+                 last_poll_time is null or last_poll_time<=now()-coalesce(poll_seconds*1000,?)*interval '1 millisecond'
+                 or recheck_at<=now() and last_poll_time<=now()-?*interval '1 second'))
+            """,Boolean.class,switchId,intervalMs,extraSeconds))) collectLocked(switchId,null,null);
+    }
+
+    private boolean tryLock(Long switchId) {
+        return Boolean.TRUE.equals(jdbcTemplate.queryForObject(
+            "select pg_try_advisory_xact_lock(hashtextextended('spp-snmp:' || cast(? as text), 0))", Boolean.class, switchId));
+    }
+
     private Map<String, Object> collectSwitch(Long switchId, Long scanJobId, String expectedIp) {
-        Boolean acquired = jdbcTemplate.queryForObject(
-            "select pg_try_advisory_xact_lock(hashtextextended('spp-snmp:' || cast(? as text), 0))", Boolean.class, switchId);
-        if (!Boolean.TRUE.equals(acquired)) {
+        if (!tryLock(switchId))
             throw new ResponseStatusException(HttpStatus.CONFLICT, "该交换机已有采集正在执行");
-        }
+        return collectLocked(switchId,scanJobId,expectedIp);
+    }
+
+    private Map<String, Object> collectLocked(Long switchId, Long scanJobId, String expectedIp) {
         Map<String, Object> switchRow = jdbcTemplate.queryForList("""
             select sw.id, sw.mgmt_ip, sw.snmp_version, sw.snmp_community, sw.switch_name, sw.customer_id,
-                   sw.rack_id, sw.polling_enabled
+                   sw.rack_id, sw.polling_enabled,
+                   profile.capability_json->'healthColumns'->>'cpu' as cpu_oid,
+                   profile.capability_json->'healthColumns'->>'memory' as memory_oid,
+                   profile.capability_json->'healthColumns'->>'temperature' as temperature_oid,
+                   (inventory_at is null or inventory_at < now()-interval '1 day') as inventory,
+                   (discovery_at is null or discovery_at < now()-interval '1 hour') as discovery
             from nms_switches sw left join devices device on device.id = sw.device_id
+            left join nms_mib_profiles profile on profile.id=sw.mib_profile_id and profile.status='ACTIVE'
             where sw.id = ? and (device.id is null or device.status = 'ACTIVE')
             """, switchId).stream().findFirst().orElseThrow(() ->
                 new ResponseStatusException(HttpStatus.NOT_FOUND, "交换机不存在或设备已停用"));
@@ -82,23 +108,30 @@ public class NmsSnmpPollingService {
         NmsSnmpSnapshot snapshot;
         try {
             snapshot = collector.collect(snmpTarget);
+            if (Boolean.FALSE.equals(snapshot.metrics().get("complete")))
+                throw new CollectionException("交换机已响应，接口状态列不完整，保留最近有效快照");
         } catch (RuntimeException error) {
             String reason = error instanceof CollectionException failure ? failure.getMessage()
                 : "交换机未返回可用的 SNMP 采集结果，请检查连通性与 SNMP 配置";
             log.warn("SNMP collection failed switchId={} ip={} version={} scanJobId={} type={} reason={}",
                 switchId, snmpTarget.host(), snmpTarget.version(), scanJobId, error.getClass().getSimpleName(), reason);
+            boolean timeout = reason.startsWith("SNMP 读取 sysName 未收到响应");
+            boolean partial = reason.startsWith("交换机已响应") || reason.contains("表 OID");
             jdbcTemplate.update("""
-                update nms_switches set online_status = 'OFFLINE', last_poll_time = now(), updated_at = now()
+                update nms_switches set online_status = case when ? and reach_failures+1>=? then 'OFFLINE'
+                    when ? then 'ONLINE' else online_status end,
+                    reach_failures=case when ? then reach_failures+1 when ? then 0 else reach_failures end,
+                    collection_status=?, last_poll_time = now(), updated_at = now()
                 where id = ? and (mgmt_ip, snmp_version, snmp_community) = (?, ?, ?)
-                """, switchId, switchRow.get("mgmt_ip"), switchRow.get("snmp_version"), switchRow.get("snmp_community"));
+                """, timeout,Math.max(1,offlineThreshold),partial,timeout,partial,partial?"PARTIAL":"FAILED", switchId, switchRow.get("mgmt_ip"), switchRow.get("snmp_version"), switchRow.get("snmp_community"));
             throw new CollectionFailure(reason);
         }
         int updated = jdbcTemplate.update(
             """
             update nms_switches
             set sys_name = ?,
-                sys_descr = ?,
-                sys_object_id = ?,
+                sys_descr = coalesce(?,sys_descr),
+                sys_object_id = coalesce(?,sys_object_id),
                 online_status = ?,
                 last_poll_time = now(),
                 last_successful_poll_at = now(),
@@ -117,6 +150,29 @@ public class NmsSnmpPollingService {
         if (updated == 0) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "交换机 SNMP 配置已变更，请刷新后重新采集");
         }
+        jdbcTemplate.update("""
+            update nms_switches set reach_failures=0,collection_status=?,
+              inventory_at=case when ? then now() else inventory_at end,
+              discovery_at=case when ? then now() else discovery_at end where id=?
+            """,snapshot.metrics().containsKey("partial")?"PARTIAL":"COMPLETE",
+            snmpTarget.inventory() && snapshot.sysDescr()!=null,
+            snmpTarget.discovery() && !snapshot.metrics().containsKey("partial"),switchId);
+        try {
+            jdbcTemplate.update("insert into switch_metrics(switch_id,metrics) values (?,?::jsonb)", switchId,
+                new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(snapshot.metrics()));
+        } catch (com.fasterxml.jackson.core.JsonProcessingException failure) {
+            throw new IllegalStateException("指标序列化失败",failure);
+        }
+        // A new Trap received during a walk must still produce a subsequent check.
+        jdbcTemplate.update("""
+            update nms_switches set recheck_at=case
+               when exists(select 1 from switch_traps where switch_id=? and state='PENDING' and last_seen_at>now())
+               then greatest(recheck_at,clock_timestamp()) else null end
+            where id=? and recheck_at<=now()
+            """,switchId,switchId);
+        if (!snapshot.metrics().containsKey("partial"))
+            jdbcTemplate.update("update switch_traps set state='REVIEWED' where switch_id=? and state='PENDING' and last_seen_at<=now()",switchId);
+        if (events!=null) events.publishEvent(new SwitchPollScheduler.Sample(switchId));
         Long customerId = number(switchRow.get("customer_id"));
         jdbcTemplate.update(
             "update nms_switch_ports set status = 'STALE', mac_count = 0, last_mac = null, admin_status = 'UNKNOWN', oper_status = 'UNKNOWN', device_port_id = null, binding_method = null where switch_id = ?",
@@ -129,6 +185,7 @@ public class NmsSnmpPollingService {
         }
         int boundPorts = portBindingService.rebuildBindings(switchId);
         recordPortChanges(switchId);
+        recordSamples(switchId);
         int macs = 0;
         for (SnmpMacEntry mac : snapshot.macEntries()) {
             insertMacSnapshot(customerId, switchId, mac, scanJobId, switchRow);
@@ -155,6 +212,29 @@ public class NmsSnmpPollingService {
             "macs", macs,
             "status", "ONLINE"
         );
+    }
+
+    private void recordSamples(Long switchId) {
+        jdbcTemplate.update("""
+            with samples as (
+                select p.id,p.device_port_id,p.oper_status,p.admin_status,p.if_index::text as idx,
+                    coalesce(nullif((m.metrics->'highSpeed'->>p.if_index::text)::bigint,0),p.speed_mbps) as speed,
+                    m.metrics as cur,previous.metrics as prev,extract(epoch from now()-previous.sampled_at) as seconds
+                from nms_switch_ports p join switch_metrics m on m.switch_id=p.switch_id and m.sampled_at=now()
+                left join lateral (select * from switch_metrics where switch_id=m.switch_id and sampled_at<now()
+                    order by sampled_at desc limit 1) previous on true
+                where p.switch_id=? and p.last_poll_time=now() and p.status<>'STALE'
+            ), deltas as (
+                select *,greatest(switch_delta(prev,cur,'hcIn',idx),switch_delta(prev,cur,'hcOut',idx)) as hc,
+                    greatest(switch_delta(prev,cur,'inOctets',idx),switch_delta(prev,cur,'outOctets',idx)) as octets,
+                    greatest(switch_delta(prev,cur,'crc',idx),switch_delta(prev,cur,'inErrors',idx),
+                        switch_delta(prev,cur,'outErrors',idx)) as errors from samples
+            )
+            insert into switch_port_samples(switch_port_id,device_port_id,admin_status,oper_status,speed_mbps,utilization,errors_per_sec)
+            select id,device_port_id,admin_status,oper_status,speed,
+                800*coalesce(hc,case when speed*seconds*125000<4294967296 then octets end)/nullif(speed*seconds*1000000,0),
+                errors/nullif(seconds,0) from deltas
+            """,switchId);
     }
 
     private void recordPortChanges(Long switchId) {
@@ -208,14 +288,6 @@ public class NmsSnmpPollingService {
         return result;
     }
 
-    @Transactional
-    @Scheduled(fixedDelayString = "${app.nms.snmp.fixed-delay-ms:120000}")
-    public void scheduledPoll() {
-        if (enabled) {
-            pollAllEnabled();
-        }
-    }
-
     private NmsSnmpTarget target(Map<String, Object> switchRow) {
         String version = string(switchRow.get("snmp_version"));
         String community = string(switchRow.get("snmp_community"));
@@ -223,11 +295,17 @@ public class NmsSnmpPollingService {
         if (host == null || community == null || !("v1".equalsIgnoreCase(version) || "v2c".equalsIgnoreCase(version))) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请在设备管理中填写管理 IP、SNMP v1 或 v2c 及团体字后再采集");
         }
+        Map<String,String> health = new java.util.LinkedHashMap<>();
+        for (String key : List.of("cpu","memory","temperature")) {
+            String column=string(switchRow.get(key+"_oid"));
+            if (column!=null && column.length()<=160 && column.matches("1[.]3[.]6[.]1[.]4[.]1([.][0-9]{1,9}){3,32}"))
+                health.put(key,column);
+        }
         return new NmsSnmpTarget(
             number(switchRow.get("id")),
             host,
             version.toLowerCase(),
-            community
+            community, Boolean.TRUE.equals(switchRow.get("inventory")), Boolean.TRUE.equals(switchRow.get("discovery")),health
         );
     }
 

@@ -84,7 +84,8 @@ class FinalSchemaBaselineTest {
                     "V3__cad_recognition_review_protection.sql", "V4__panel_rfid_verification.sql",
                     "V5__device_model_rear_image.sql", "V6__basic_data.sql", "V7__system_config.sql", "V8__dtu_config_tasks.sql",
                     "V9__spp_network_operations.sql", "V10__spp_operations_account_roles.sql",
-                    "V11__rename_default_device_panel_images.sql");
+                    "V11__rename_default_device_panel_images.sql", "V12__panel_monitoring.sql",
+                    "V13__switch_observation.sql", "V14__port_observation.sql", "V15__monitor_freshness.sql");
         }
     }
 

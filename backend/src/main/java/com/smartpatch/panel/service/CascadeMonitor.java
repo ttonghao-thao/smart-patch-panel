@@ -1,0 +1,95 @@
+package com.smartpatch.panel.service;
+
+import java.util.*;
+import java.util.stream.Collectors;
+import lombok.RequiredArgsConstructor;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Service;
+
+@Service
+@RequiredArgsConstructor
+public class CascadeMonitor {
+    private final PanelMonitoring monitoring;
+    private final MonitorAlerts alerts;
+    @org.springframework.beans.factory.annotation.Value("${app.monitor.flap-count:6}")
+    private int flapCount = 6;
+    private final JdbcTemplate jdbc;
+
+    record Finding(String type, boolean critical, String reason) {}
+
+    static Finding analyze(PanelMonitoring.Bus bus) {
+        var rows = bus.panels();
+        if (rows.isEmpty() || !"ONLINE".equals(bus.dtuStatus())) return null;
+        if (bus.unknown()>0) return new Finding("MONITOR_STALE",false,"监控数据不足或已过期，暂不判断故障");
+        if (bus.offline()==0) return null;
+        if (bus.port()!=null && bus.offline()==rows.size())
+            return new Finding("DTU_PORT_OFFLINE",true,"配线架全部离线，疑似管理口或总线异常");
+        if (bus.offline()==1) return new Finding("PANEL_OFFLINE",false,"疑似单配线架异常");
+        for (int i=0; i<rows.size(); i++) {
+            if (bus.port()==null || !Objects.equals(rows.get(i).get("confirmed_position"),i+1))
+                return new Finding("PANEL_MULTIPLE",false,"多设备通信异常，级联顺序未确认");
+        }
+        int first = (int)bus.online();
+        if (first>0 && rows.subList(first,rows.size()).stream().allMatch(r -> "OFFLINE".equals(r.get("communication"))))
+            return new Finding("CASCADE_INTERRUPTED",true,"疑似级联通信中断，最后正常 " + rows.get(first-1).get("panel_id")
+                + "，首个异常 " + rows.get(first).get("panel_id") + "，仅为疑似边界");
+        return new Finding("PANEL_MULTIPLE",false,"多设备离线，检查总线通信质量");
+    }
+
+    @Scheduled(fixedDelayString="${app.monitor.check-ms:30000}")
+    public void check() {
+        Set<String> active = new HashSet<>(jdbc.queryForList("""
+            select merge_key from alerts where source_type='DTU'
+              and lifecycle_status in ('ACTIVE','ACKED','PROCESSING')
+            """,String.class));
+        var groups = monitoring.load(null).stream().collect(Collectors.groupingBy(PanelMonitoring.Bus::dtuId));
+        groups.forEach((id,buses) -> {
+            var bus = buses.get(0);
+            if ("OFFLINE".equals(bus.dtuStatus())) {
+                alerts.observe("DTU:"+id,"DTU_OFFLINE",true,"DTU",id,bus.code()+" 离线",
+                    bus.location()+" · 上级通信不可达，请检查 DTU 供电、网络与 MQTT",Map.of("ports",buses));
+                return;
+            }
+            if (!"ONLINE".equals(bus.dtuStatus())) return;
+            if (active.contains("DTU:"+id)) alerts.observe("DTU:"+id,null,false,"DTU",id,"","DTU 已恢复有效通信",Map.of());
+            for (var item : buses) {
+                if (item.panels().isEmpty()) continue;
+                String key = "BUS:"+id+":"+Objects.requireNonNullElse(item.port(),0);
+                var finding = analyze(item);
+                if (finding==null) {
+                    if (active.contains(key)) alerts.observe(key,null,false,"DTU",id,"","全部配线架已收到有效心跳",Map.of());
+                    continue;
+                }
+                if (item.unknown()>0 && active.contains(key)) continue;
+                String affected = item.panels().stream().filter(p -> !"ONLINE".equals(p.get("communication")))
+                    .map(p -> p.get("panel_id").toString()).collect(Collectors.joining("、"));
+                alerts.observe(key,finding.type(),finding.critical(),"DTU",id,
+                    item.code()+" · "+(item.port()==null ? "管理口待确认" : "PORT-"+item.port())+" · "+finding.reason(),
+                    item.location()+" · 核查供电、接头与总线 · 影响 "+affected.substring(0,Math.min(700,affected.length())),
+                    Map.of("ports",List.of(item)));
+            }
+        });
+        for (var change : jdbc.queryForList("""
+            select p.id,p.panel_id,p.dtu_id,c.kind,count(*) as changes,max(c.observed_at) as latest
+            from panel_state_changes c join panel_runtime p on p.id=c.panel_row_id
+            where p.active and p.communication<>'UNREACHABLE' and c.observed_at>now()-interval '5 minutes'
+            group by p.id,p.panel_id,p.dtu_id,c.kind having c.kind='TOPOLOGY' or count(*)>=?
+            """, Math.max(2,flapCount))) {
+            boolean topology = "TOPOLOGY".equals(change.get("kind"));
+            alerts.observe("CHANGE:"+change.get("kind")+":"+change.get("id"),
+                topology ? "PANEL_TOPOLOGY" : "PANEL_FLAPPING",false,"DTU",((Number)change.get("dtu_id")).longValue(),
+                change.get("panel_id")+(topology ? " 拓扑关系变化" : " 通信频繁异常"),"请核对现场拓扑与通信记录",change);
+        }
+        for (var stable : jdbc.queryForList("""
+            select p.id,p.dtu_id from panel_runtime p join alerts a on a.merge_key='CHANGE:COMMUNICATION:'||p.id
+            where a.lifecycle_status in ('ACTIVE','ACKED','PROCESSING') and p.communication='ONLINE'
+                and p.last_success_at>a.last_seen_at and not exists (
+                  select 1 from panel_state_changes c where c.panel_row_id=p.id and c.kind='COMMUNICATION'
+                    and c.observed_at>now()-interval '5 minutes')
+            """)) {
+            alerts.observe("CHANGE:COMMUNICATION:"+stable.get("id"),null,false,"DTU",
+                ((Number)stable.get("dtu_id")).longValue(),"","通信已稳定并收到新心跳",stable);
+        }
+    }
+}

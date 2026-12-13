@@ -284,7 +284,7 @@ I29 内部契约已由用户批准。`jobId` 按正十进制 ASCII 字符串传�
 | 数据与缓存 | PostgreSQL 16、Redis 7 的宿主端口默认映射到 `127.0.0.1`。Compose 要求 `POSTGRES_PASSWORD`。Flyway 位置及当前迁移链见 [运行 Schema](DOMAIN_MODEL.md#schema) |
 | MQTT | `APP_MQTT_*` 同步默认配置，Gateway 管理单一活动连接、重试和重载。可选 `mqtt-broker` profile 或外部 Broker。内置 Mosquitto 默认允许匿名接入，宿主绑定由 `MQTT_BIND_ADDRESS` 控制 |
 | 身份与时效 | `JWT_SECRET` 至少 32 字节。新库默认用 `APP_BOOTSTRAP_ADMIN_PASSWORD` 创建 `admin` 并要求首次改密。用户缓存默认 15s，WebSocket 一次性票据默认 30s，均在当前进程。按实际来源设置 `APP_CORS_ALLOWED_ORIGINS` |
-| 观测 | SNMP周期默认关闭、120s间隔；RFID 核验与独立 SNMP 诊断新鲜度分别默认 5m，后台每 10 秒检查失效或待重算的台账；DTU心跳超时180s、指标历史7天 |
+| 观测 | SNMP周期默认关闭、300s间隔；RFID 核验与独立 SNMP 诊断新鲜度分别默认 5m，后台每 10 秒检查失效或待重算的台账；DTU心跳超时180s、指标历史7天 |
 | VCT | APP_NMS_VCT_CREDENTIAL_KEY默认空，max-output-chars默认50000；存在代码不等于凭据已配置 |
 | 文件/CAD | 普通上传 20 MiB、CAD 256 MiB。Spring 文件 256 MB、请求 260 MB，Nginx 260m。转换参数 4 MiB、单文件结果 32 MiB、执行默认 600 秒。等待容量默认 20，计算并发为 1。Backend 连接 10 秒、响应读取 660 秒 |
 | Excel预览 | Compose 将 `APP_IMPORT_PREVIEW_*` 传给 Backend，默认 TTL 30m、MAX_ENTRIES 100、MAX_ROWS 50000、CLEANUP_DELAY_MS 60000，作用域为当前进程 |
@@ -320,3 +320,19 @@ I29 内部契约已由用户批准。`jobId` 按正十进制 ASCII 字符串传�
 | `GET /api/nms-vct/jobs/{id}`、`/{id}/output` | 独立返回实际任务状态与诊断结果。需要 O 权限才能读取新版任务的脱敏原始输出。没有确定终态的中断任务保留为 `UNKNOWN`，由操作者发起新检测。 |
 
 跨页参数 `switchId` 为 `nms_switches.id`，`deviceId` 为资产主键，`devicePortId` 为 `ports.id`，`switchPortId` 为观测接口主键。另支持 `mac/scanJobId/vctJobId/eventId/alertId`。机柜、信息点、告警和工单通过真实关联主键定位，删除对象及不匹配端口返回明确反馈。
+
+## 设备监控接口
+
+新增查询均需认证。原有接口、MQTT 主题和报文格式保持兼容。DTU 快照中的 panelCount、panelOnline、panelOffline 改用持久化关联和有效观测，并新增 panelUnknown。不可达计入未知，明细标明原因。
+
+| 方法与路径 | 契约 |
+|---|---|
+| GET /api/dtu-ports?dtuId= | 可省略 ID。按 DTU 和管理口分组，port 为空表示待确认。返回 state、online、offline、unknown 和 panels。通信为 ONLINE、OFFLINE、UNKNOWN、UNREACHABLE，口另有 EMPTY、PARTIAL。 |
+| PUT /api/dtu-ports/{id}/{port} | ADMIN 或 SUPER_ADMIN。空对象登记实际管理口。可提交 panelRowId 与 position，前者为 dtu_panels.id，省略后者表示顺序未知。管理口及顺序均为 1 至 128，位置冲突返回 409。 |
+| GET /api/nms/observations | 全局数量与接收状态。可选 switchId 限定健康明细。COMPLETE、PARTIAL、FAILED、UNKNOWN 与查询时计算的 STALE 区分。未支持或无效指标不补零。 |
+| PUT /api/nms/observations/{id}/interval?seconds= | ADMIN 或 SUPER_ADMIN。交换机采集投影 ID，30 到 86400 秒，0 恢复全局。 |
+| GET /api/nms/observations/traps | 最近 2000 条中按时间桶和来源、事件、端口、处理状态汇总最近 100 组。UNVERIFIED 身份不符，UNKNOWN 未映射，PENDING 待查，REVIEWED 已有后续完整查询。处理成功不等于确认故障。 |
+| GET /api/nms/observations/trend?devicePortId= | 资产端口 ID，最近 24 条，速率 Mbps，利用率百分比，CRC 与收发错误增速取最大值，单位次每秒。 |
+| MAC 策略原保存接口 | 可增加 important、baselineMbps，0 表示关闭降速判断。新增端口用途 PRINTER、CAMERA、ACCESS_CONTROL、IP_PHONE、AP_TUNNEL、DOWNSTREAM、VIRTUAL、RESERVED、UNKNOWN。 |
+
+支持标准 BRIDGE-MIB 与 Q-BRIDGE-MIB，按桥端口映射接口。仅唯一映射的转发域填写 VLAN。共享或未知域不猜 VLAN。扩展指标配置、周期、保留和受信监听见[部署说明](DEPLOYMENT.md#monitoring)。

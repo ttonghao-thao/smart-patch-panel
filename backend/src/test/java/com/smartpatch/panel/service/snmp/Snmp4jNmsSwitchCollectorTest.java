@@ -152,6 +152,27 @@ class Snmp4jNmsSwitchCollectorTest {
             .hasMessageContaining("OID 未递增").hasMessageContaining(IF_NAME);
     }
 
+    @Test void mapsUniqueVlanButDoesNotGuessSharedDomain() {
+        var replies = new HashMap<OID,VariableBinding>();
+        String fdb="1.3.6.1.2.1.17.7.1.2.2.1.2", vlan="1.3.6.1.2.1.17.7.1.4.2.1.3";
+        mapWalk(replies,BRIDGE_PORT_MAP,row(BRIDGE_PORT_MAP+".9",new Integer32(2)));
+        mapWalk(replies,fdb,row(fdb+".7"+FIRST_MAC_INDEX,new Integer32(9)));
+        mapWalk(replies,vlan,row(vlan+".0.100",new Integer32(7)));
+        assertThat(collectFrom(replies).macEntries()).containsExactly(new SnmpMacEntry(2,"52:11:22:33:44:55",100));
+        mapWalk(replies,vlan,row(vlan+".0.100",new Integer32(7)),row(vlan+".0.200",new Integer32(7)));
+        assertThat(collectFrom(replies).macEntries()).containsExactly(new SnmpMacEntry(2,"52:11:22:33:44:55",null));
+    }
+
+    @Test void acceptsNumericVendorHealthWithoutTreatingMissingSensorsAsZero() {
+        var replies = new HashMap<OID,VariableBinding>();
+        String sensor="1.3.6.1.4.1.999.1.2.3";
+        mapWalk(replies,sensor,row(sensor+".1",new Integer32(32)),row(sensor+".2",new OctetString("unknown")));
+        var device = new NmsSnmpTarget(5L,"127.0.0.1","v2c","fixture",false,false,
+            Map.of("temperature",sensor,"memory",sensor+".4"));
+        var metrics = collectFrom(replies,device).metrics();
+        assertThat(metrics).containsEntry("temperature",Map.of("1","32")).doesNotContainKey("memory");
+    }
+
     private void mapWalk(Map<OID, VariableBinding> replies, String baseOid, VariableBinding... rows) {
         OID current = new OID(baseOid);
         for (VariableBinding row : rows) {
@@ -165,6 +186,10 @@ class Snmp4jNmsSwitchCollectorTest {
     }
 
     private NmsSnmpSnapshot collectFrom(Map<OID, VariableBinding> walkReplies) {
+        return collectFrom(walkReplies,target);
+    }
+
+    private NmsSnmpSnapshot collectFrom(Map<OID, VariableBinding> walkReplies,NmsSnmpTarget target) {
         try (var transport = mockConstruction(DefaultUdpTransportMapping.class);
              var session = mockConstruction(Snmp.class, (snmp, context) -> {
                  when(snmp.get(any(), any())).thenAnswer(call -> reply(snmp, call.getArgument(0), new OctetString("switch")));

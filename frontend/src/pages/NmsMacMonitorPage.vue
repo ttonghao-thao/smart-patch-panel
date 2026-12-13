@@ -47,13 +47,13 @@ const locationVisible = ref(false);
 const form = reactive({
   deviceId: undefined as number | undefined, devicePortId: undefined as number | undefined, policyName:'',
   portRole:'NORMAL_TERMINAL', macPolicy:'STRICT_SINGLE', macLimit:1, lostGraceSeconds:180,
-  flappingWindowSeconds:300, flappingThreshold:5
+  important:false, baselineMbps:0, flappingWindowSeconds:300, flappingThreshold:5
 });
 const eventNames: Record<string,string> = {
   MAC_NEW:'新增 MAC', MAC_LOST:'基线 MAC 丢失', MAC_CHANGE:'基线变更', MAC_MOVED:'位置变化',
   MAC_DRIFT:'多端口漂移', MAC_FLAPPING:'震荡', MAC_OVER_LIMIT:'MAC 超限'
 };
-const roleNames: Record<string,string> = { NORMAL_TERMINAL:'普通终端', AP_BRIDGE:'AP / 桥接', UPLINK:'上联' };
+const roleNames: Record<string,string> = { NORMAL_TERMINAL:'普通终端', AP_BRIDGE:'AP / 桥接', UPLINK:'上联', PRINTER:'打印机', CAMERA:'摄像头', ACCESS_CONTROL:'门禁', IP_PHONE:'IP 电话', AP_TUNNEL:'AP 隧道', DOWNSTREAM:'下级交换机', VIRTUAL:'虚拟化服务器', RESERVED:'预留端口', UNKNOWN:'未知用途 · 观察' };
 const policyNames: Record<string,string> = { STRICT_SINGLE:'严格单 MAC', AP_BRIDGE:'AP / 桥接' };
 const eventId = computed(() => queryId(route.query.eventId));
 const eventVisible = computed({
@@ -164,7 +164,7 @@ function editPolicy(row?:OpsRow) {
     deviceId:row?.device_id, devicePortId:row?.device_port_id, policyName:row?.policy_name || '',
     portRole:row?.port_role || 'NORMAL_TERMINAL', macPolicy:row?.mac_policy || 'STRICT_SINGLE',
     macLimit:row?.mac_limit ?? 1, lostGraceSeconds:row?.lost_grace_seconds ?? 180,
-    flappingWindowSeconds:row?.flapping_window_seconds ?? 300, flappingThreshold:row?.flapping_threshold ?? 5
+    important:!!row?.important, baselineMbps:row?.baseline_mbps ?? 0, flappingWindowSeconds:row?.flapping_window_seconds ?? 300, flappingThreshold:row?.flapping_threshold ?? 5
   });
   editing.value = true;
 }
@@ -390,6 +390,8 @@ if (tab.value === 'events') void loadEvents();
         <div class="ops-filters">
           <el-form-item label="端口角色"><el-select v-model="form.portRole"><el-option v-for="(label,key) in roleNames" :key="key" :value="key" :label="label" /></el-select></el-form-item>
           <el-form-item label="MAC 策略"><el-select v-model="form.macPolicy"><el-option v-for="(label,key) in policyNames" :key="key" :value="key" :label="label" /></el-select></el-form-item>
+          <el-form-item label="重要端口"><el-switch v-model="form.important" /></el-form-item>
+          <el-form-item label="速率基线 Mbps（0 关闭）"><el-input-number v-model="form.baselineMbps" :min="0" /></el-form-item>
           <el-form-item label="MAC 上限"><el-input-number v-model="form.macLimit" :min="1" :max="4096" /></el-form-item>
         </div>
         <details :open="!!editId">

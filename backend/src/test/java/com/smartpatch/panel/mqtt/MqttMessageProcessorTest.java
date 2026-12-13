@@ -158,12 +158,14 @@ class MqttMessageProcessorTest {
             insert into mqtt_messages(topic, msg_id, customer_id, dtu_code, message_type, direction, payload)
             values (?, ?, ?, ?, ?, 'UPLINK', ?::jsonb)
             """), eq("线架系统/CUST_001/dtu/DTU_001/register"), eq("reg_001"), eq("CUST_001"), eq("DTU_001"), eq("REGISTER"), any(String.class));
+        verify(jdbcTemplate, never()).update(contains("update dtu_panels set active = false"), any(Object[].class));
+        verify(jdbcTemplate, never()).update(contains("update nms_patch_panels set online_status = 'OFFLINE'"), any(Object[].class));
         verify(jdbcTemplate).update(contains("record_source = 'MQTT'"), eq("DTU_001"), eq("CUST_001"), eq("DTU_001"), eq("v1.2.3"), eq("v2.0"), eq(2), eq("ethernet"), eq(null), eq(3600000L), eq("MQTT"), eq("discover_001"), eq("discover_001"), eq(1718092800000L));
         verify(jdbcTemplate).update(contains("insert into dtu_panels"), eq(7L), eq(null), eq("PANEL_001"), eq("7:1"), eq(1), eq(1), eq(true), eq(null), eq(null));
         verify(jdbcTemplate).update(contains("insert into dtu_panels"), eq(7L), eq(null), eq("PANEL_002"), eq("7:2"), eq(2), eq(2), eq(true), eq(null), eq(null));
         verify(jdbcTemplate).queryForObject(contains("insert into devices"), eq(Long.class), eq("PANEL_DTU_001_1"), eq("ELECTRONIC_PATCH_PANEL"), eq("CUST_001"));
-        verify(jdbcTemplate).update(contains("insert into nms_dtu_rs485_nodes"), eq(null), eq(7L), eq(null), eq("PANEL_001"), eq(1), eq(1), eq(true), eq(null), eq(null), eq("ONLINE"));
-        verify(jdbcTemplate).update(contains("insert into nms_dtu_rs485_nodes"), eq(null), eq(7L), eq(null), eq("PANEL_002"), eq(2), eq(2), eq(true), eq(null), eq(null), eq("ONLINE"));
+        verify(jdbcTemplate).update(contains("insert into nms_dtu_rs485_nodes"), eq(null), eq(7L), eq(null), eq("PANEL_001"), eq(1), eq(true), eq(null), eq(null), eq("ONLINE"));
+        verify(jdbcTemplate).update(contains("insert into nms_dtu_rs485_nodes"), eq(null), eq(7L), eq(null), eq("PANEL_002"), eq(2), eq(true), eq(null), eq(null), eq("ONLINE"));
     }
 
     @Test
@@ -174,7 +176,7 @@ class MqttMessageProcessorTest {
         verify(jdbcTemplate).update(contains("insert into dtu_controllers"), eq("dtu_001"), eq("default_customer"), eq("dtu_001"), eq("v1.0.2"), eq("v1.0"), eq(2), eq("ethernet"), eq(null), eq(979534L), eq("MQTT"), eq(null), eq(null), eq(1795489080799L));
         verify(jdbcTemplate).update(contains("insert into dtu_panels"), eq(7L), eq(null), eq("PANEL_dtu_001_3"), eq("7:3"), eq(3), eq(2), eq(true), eq(null), eq(null));
         verify(jdbcTemplate).queryForObject(contains("insert into nms_patch_panels"), eq(Long.class), eq(null), eq("PANEL_dtu_001_3"), eq("PANEL_dtu_001_3"), eq(7L), eq(null), eq(3), eq(2), eq("ONLINE"), eq(null), eq(null));
-        verify(jdbcTemplate).update(contains("insert into nms_dtu_rs485_nodes"), eq(null), eq(7L), eq(null), eq("PANEL_dtu_001_3"), eq(3), eq(2), eq(true), eq(null), eq(null), eq("ONLINE"));
+        verify(jdbcTemplate).update(contains("insert into nms_dtu_rs485_nodes"), eq(null), eq(7L), eq(null), eq("PANEL_dtu_001_3"), eq(3), eq(true), eq(null), eq(null), eq("ONLINE"));
         verify(jdbcTemplate).update(contains("insert into mqtt_messages"), eq("线架系统/default_customer/dtu/dtu_001/register"), eq("reg_1795489080799_99fc32"), eq("default_customer"), eq("dtu_001"), eq("REGISTER"), eq(FIELD_REGISTER));
         verify(discoveryTracker, never()).recordResponse(anyString(), anyString(), anyString(), anyString());
         verify(jdbcTemplate, never()).update(contains("panel_uid"), any(Object[].class));

@@ -63,7 +63,8 @@ class DeviceManagementServiceTest {
         ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
         verify(jdbcTemplate).queryForList(sql.capture(), any(Object[].class));
         assertThat(sql.getValue()).contains(
-            "where panel.address is not null or not exists (",
+            "where panel.active and (panel.address is not null or not exists (",
+            "offline_panel.communication='OFFLINE'", "panel.communication='OFFLINE'",
             "addressed.dtu_id = panel.dtu_id and addressed.device_id = panel.device_id",
             "addressed.panel_id = panel.panel_id and addressed.address is not null",
             "left join overview_panels panel on panel.device_id = d.id",

@@ -1,0 +1,117 @@
+<script setup lang="ts">
+import { ref, watch } from 'vue';
+import http from '../../api/http';
+import OpsTime from './OpsTime.vue';
+import { ElMessageBox, ElMessage } from 'element-plus';
+import { useOpsPermissions, type OpsRow } from '../../utils/operations';
+
+const props = defineProps<{ traps?:boolean; switchId?:number; devicePortId?:number }>();
+const result = ref<OpsRow>();
+const failed = ref(false);
+function sensor(row: OpsRow, key: string, unit: string) {
+  if (!row[key]) return row.collection_status === 'COMPLETE' ? '不支持' : '暂无有效值';
+  try {
+    const entries = Object.entries(JSON.parse(row[key]));
+    return entries.map(([index,value]) => (entries.length > 1 ? '#' + index + ' ' : '') + value + unit).join(' / ');
+  } catch { return '暂无有效值'; }
+}
+const {canConfigure} = useOpsPermissions();
+async function interval(row: OpsRow) {
+  try {
+    const {value} = await ElMessageBox.prompt('30 至 86400 秒，0 继承全局设置', '设备采集周期', {
+      inputValue:String(row.poll_seconds ?? 0), inputValidator:s => /^\d+$/.test(s) && (+s === 0 || +s >= 30 && +s <= 86400)
+    });
+    await http.put('/nms/observations/'+row.id+'/interval',null,{params:{seconds:Number(value)}});
+    row.poll_seconds = Number(value) || null;
+    ElMessage.success('已更新采集周期');
+  } catch (e) {
+    if (e !== 'cancel' && e !== 'close') ElMessage.error('采集周期更新失败');
+  }
+}
+const fields = { online:'在线', offline:'离线', unknown:'未知或过期', ports:'监控端口', abnormal:'异常端口', suspect:'疑似私接', alerts:'活跃告警' };
+const labels:Record<string,string> = { DISABLED:'未启用', ERROR:'启动失败', LISTENING:'监听中', PENDING:'待复查', UNVERIFIED:'未通过校验',
+  REVIEWED:'已复查', UNKNOWN:'未知', COMPLETE:'完整', PARTIAL:'部分采集', FAILED:'失败', STALE:'已过期' };
+watch(() => [props.traps,props.switchId,props.devicePortId], (_,__,cleanup) => {
+  const request = new AbortController();
+  result.value = undefined;
+  let busy = false;
+  async function load() {
+    if (busy) return;
+    busy = true;
+    try {
+      const endpoint = props.traps ? '/traps' : props.devicePortId ? '/trend' : '';
+      const {data} = await http.get('/nms/observations'+endpoint, { signal:request.signal,
+        params:{switchId:props.switchId,devicePortId:props.devicePortId} });
+      if (!request.signal.aborted) {
+        result.value = Array.isArray(data) ? {rows:data} : data;
+        failed.value = false;
+      }
+    } catch {
+      if (!request.signal.aborted) failed.value = true;
+    } finally { busy = false; }
+  }
+  void load();
+  const timer = window.setInterval(load,15000);
+  cleanup(() => { request.abort(); window.clearInterval(timer); });
+},{immediate:true});
+</script>
+<template>
+  <section class="observation">
+    <p v-if="failed" role="alert">读取失败，已显示的数据可能过期</p>
+    <template v-if="result">
+      <template v-if="devicePortId">
+        <h3>端口性能 · 最近 24 次采集</h3>
+        <el-table :data="result.rows" max-height="250" size="small" empty-text="暂无历史样本">
+          <el-table-column label="时间" min-width="148"><template #default="{row}"><OpsTime :value="row.sampled_at"/></template></el-table-column>
+          <el-table-column v-for="(name,key) in {speed_mbps:'速率 Mbps',utilization:'利用率 %',errors_per_sec:'错误 / 秒'}" :key="key" :label="name">
+            <template #default="{row}">{{row[key] ?? '—'}}</template>
+          </el-table-column>
+        </el-table>
+      </template>
+      <template v-else-if="traps">
+        <div class="line">
+          <strong>UDP · {{labels[result.receiver.state]}}</strong><span>队列 {{result.receiver.queued}}</span>
+          <span>丢弃 {{result.receiver.dropped}}</span><span>处理失败 {{result.receiver.failed}}</span>
+          <span>聚合窗口 {{result.window}} 秒 · 最近 100 组</span>
+        </div>
+        <el-table :data="result.rows" max-height="560" empty-text="暂无接收记录">
+          <el-table-column type="expand"><template #default="{row}"><pre>{{row.oid}} · {{row.bindings}}</pre></template></el-table-column>
+          <el-table-column label="最后收到" min-width="170"><template #default="{row}"><OpsTime :value="row.last_seen_at"/></template></el-table-column>
+          <el-table-column label="来源" min-width="148"><template #default="{row}">
+            <router-link v-if="row.switch_id" :to="{path:'/nms/switch-ops',query:{switchId:row.switch_id}}">{{row.switch_name}}</router-link>
+            <div>{{row.source_ip}}</div></template></el-table-column>
+          <el-table-column prop="version" label="版本" width="76" />
+          <el-table-column prop="event_type" label="事件" min-width="124" />
+          <el-table-column label="ifIndex"><template #default="{row}">{{row.if_index ?? '—'}}</template></el-table-column>
+          <el-table-column prop="total" label="接收数" />
+          <el-table-column prop="events" label="去重后" />
+          <el-table-column label="处理状态" min-width="112"><template #default="{row}">{{labels[row.state]}}</template></el-table-column>
+        </el-table>
+      </template>
+      <template v-else>
+        <div class="metrics">
+          <div v-for="(label,key) in fields" :key="key">{{ label }}<b>{{result[key]}}</b></div>
+        </div>
+        <div class="line">
+          <router-link to="/nms/traps">Trap · {{labels[result.receiver.state]}}</router-link>
+          <span>最近成功采集 <OpsTime :value="result.latest"/></span>
+          <router-link to="/phase2/alerts?active=1">查看活跃告警</router-link>
+          <details v-if="result.health.length"><summary>设备健康（{{result.health.length}}）</summary>
+            <p v-for="s in result.health" :key="s.id">{{s.switch_name}} · {{labels[s.collection_status]}} · 连续无响应 {{s.reach_failures}} · 运行 {{s.ticks == null ? '—' : Math.floor(Number(s.ticks)/6000)+' 分钟'}} · CPU {{sensor(s,'cpu','%')}} · 内存 {{sensor(s,'memory','%')}} · 温度 {{sensor(s,'temperature','℃')}} · {{s.poll_seconds ? s.poll_seconds+' 秒' : '全局周期'}}
+              <el-button v-if="canConfigure" link type="primary" @click="interval(s)">调整周期</el-button>
+            </p>
+          </details>
+        </div>
+      </template>
+    </template>
+  </section>
+</template>
+<style scoped>
+.observation {min-width:0;font-size:13px}
+.metrics {display:grid;grid-template-columns:repeat(auto-fit,minmax(94px,1fr));gap:10px}
+.metrics div {padding:12px 16px;background:var(--el-fill-color-blank);border:1px solid var(--el-border-color-light);border-radius:8px;color:var(--el-text-color-secondary)}
+b {display:block;font-size:24px;margin-top:6px;color:var(--el-text-color-primary)}
+.line {display:flex;align-items:baseline;gap:18px;flex-wrap:wrap;padding:12px 0}
+a,summary {color:var(--el-color-primary);cursor:pointer}
+pre {white-space:pre-wrap;overflow-wrap:anywhere;padding:0 20px}
+</style>

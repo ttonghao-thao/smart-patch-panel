@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDateTime } from '../utils/opsMonitor';
 import { Bell, Download } from '@element-plus/icons-vue';
 import { ElMessage } from 'element-plus';
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
@@ -8,6 +9,11 @@ import { openAuthenticatedWebSocket } from '../utils/realtime';
 
 const alerts = ref<Record<string, any>[]>([]);
 const selectedAlert = ref<Record<string, any>>();
+const evidence = computed(() => {
+  const payload = selectedAlert.value?.last_payload;
+  const value = payload?.value ?? payload;
+  try { return typeof value === 'string' ? JSON.parse(value) : value; } catch { return null; }
+});
 const alertActions = ref<Record<string, any>[]>([]);
 const alertTimeline = ref<Record<string, any>[]>([]);
 const detailVisible = ref(false);
@@ -200,8 +206,26 @@ onUnmounted(() => {
           <el-descriptions-item label="状态">{{ selectedAlert.lifecycle_status || 'ACTIVE' }}</el-descriptions-item>
           <el-descriptions-item label="定位">{{ selectedAlert.location_summary || '-' }}</el-descriptions-item>
           <el-descriptions-item label="标题">{{ selectedAlert.title }}</el-descriptions-item>
+          <el-descriptions-item label="首次异常">{{ selectedAlert.first_seen_at }} · 持续 {{ Math.max(0, Math.floor(((Date.parse(selectedAlert.recovered_at) || Date.now()) - Date.parse(selectedAlert.first_seen_at)) / 60000)) }} 分钟</el-descriptions-item>
           <el-descriptions-item label="内容">{{ selectedAlert.content }}</el-descriptions-item>
         </el-descriptions>
+        <p v-if="evidence?.switch_id && evidence.device_port_id">
+          {{evidence.location || "物理链路未确认"}} ·
+          <router-link :to="{path:'/nms/switch-ops',query:{switchId:evidence.switch_id,devicePortId:evidence.device_port_id}}">查看端口</router-link> ·
+          <router-link :to="{path:'/nms/vct',query:{switchId:evidence.switch_id,devicePortId:evidence.device_port_id,alertId:selectedAlert?.id}}">进入 VCT 检测</router-link>
+        </p>
+        <p v-if="evidence?.jumper_event">同期跳线事件 {{ evidence.jumper_event }} · {{ formatDateTime(evidence.jumper_event_at) }}，请核实关联</p>
+        <p v-if="evidence?.panel_observed_at">配线架观测 {{ evidence.panel_status }} · {{ formatDateTime(evidence.panel_observed_at) }}</p>
+        <p v-if="evidence?.neighbor">LLDP 桥接邻居 {{evidence.neighbor}} · {{ evidence.unregistered ? '未匹配登记名称' : '已匹配登记名称' }}</p>
+        <section v-for="bus in evidence?.ports || []" :key="bus.port">
+          <h3>{{ bus.name }} · {{ bus.port ? 'PORT-' + bus.port : '管理口待确认' }}</h3>
+          <p>{{ bus.location }}</p>
+          <el-table :data="bus.panels" max-height="260">
+            <el-table-column prop="panel_id" label="关联设备" />
+            <el-table-column label="通信状态"><template #default="{row}">{{ ({ONLINE:'在线',OFFLINE:'离线',UNKNOWN:'未知',UNREACHABLE:'上级不可达'} as Record<string,string>)[row.communication] }}</template></el-table-column>
+            <el-table-column label="最后成功心跳" min-width="150"><template #default="{row}">{{row.last_success_at ? formatDateTime(row.last_success_at) : '暂无心跳记录'}}</template></el-table-column>
+          </el-table>
+        </section>
         <h3 class="drawer-subtitle">处理记录</h3>
         <el-timeline>
           <el-timeline-item v-for="item in alertActions" :key="`${item.action}-${item.created_at}`" :timestamp="item.created_at">

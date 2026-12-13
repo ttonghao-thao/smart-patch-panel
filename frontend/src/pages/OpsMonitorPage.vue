@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import DtuPortTable from '../components/DtuPortTable.vue';
 import { ArrowLeft, ArrowRight, Connection, Cpu, Monitor, Refresh, Share, TrendCharts } from '@element-plus/icons-vue';
 import * as echarts from 'echarts';
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
@@ -449,7 +450,7 @@ onUnmounted(() => {
             <div>
               <h3>
                 <el-icon><Monitor /></el-icon>
-                设备详情
+                <RouterLink :to="{ path: '/devices', query: { dtuId: selectedDtuId } }">设备详情</RouterLink>
               </h3>
               <p>最后心跳：{{ formatDateTime(device.heartbeatTime) }}</p>
             </div>
@@ -470,7 +471,7 @@ onUnmounted(() => {
             </div>
             <div class="device-info-item">
               <span>配线架数量</span>
-              <strong>{{ panelTotal }} 台 · 在线 {{ panelOnline }} · 离线 {{ panelOffline }}</strong>
+              <strong>{{ panelTotal }} 台 · 在线 {{ panelOnline }} · 离线 {{ panelOffline }} · {{ device.onlineStatus === 'OFFLINE' ? '不可达' : '未知' }} {{ device.panelUnknown ?? '—' }}</strong>
             </div>
             <div class="device-info-item"><span>RS-485 状态</span><strong>{{ rs485Label(device.rs485Status) }}</strong></div>
             <div class="device-info-item device-info-item--wide"><span>设备运行时间</span><strong>{{ device.uptimeInvalid ? '运行时间数据异常' : formatMonitorUptime(device.uptimeMs) }}</strong></div>
@@ -478,6 +479,7 @@ onUnmounted(() => {
           </div>
         </div>
       </div>
+      <DtuPortTable :dtu-id="selectedDtuId" />
     </template>
 
   </section>

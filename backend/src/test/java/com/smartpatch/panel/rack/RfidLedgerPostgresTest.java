@@ -43,7 +43,7 @@ class RfidLedgerPostgresTest {
         try {
             source.setSchema(schema);
             try (var migrations = Files.list(Path.of("src/main/resources/db/final-schema"))) {
-                for (var file : migrations.sorted().toList()) {
+                for (var file : migrations.sorted(java.util.Comparator.comparingInt(path -> Integer.parseInt(path.getFileName().toString().split("__")[0].substring(1)))).toList()) {
                     if (file.getFileName().toString().startsWith("V4__")) {
                         jdbc.execute(Files.readString(Path.of("src/test/resources/rack/rfid-ledger.sql")));
                     }

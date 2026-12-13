@@ -139,14 +139,20 @@ public class OpsMonitorController {
                    signal_strength,
                    online_status,
                    heartbeat_time,
-                   panel_count,
-                   panel_online,
-                   panel_offline,
+                   totals.registered as panel_count,
+                   totals.connected as panel_online,
+                   totals.disconnected as panel_offline,
                    rs485_status,
                    uptime_ms,
                    last_register_at,
                    offline_reason
-            from dtu_controllers
+            from dtu_controllers d
+            cross join lateral (
+                select count(*)::integer as registered,
+                       count(*) filter(where communication='ONLINE')::integer as connected,
+                       count(*) filter(where communication='OFFLINE')::integer as disconnected
+                from panel_runtime where dtu_id=d.id and active
+            ) totals
             where id = ? and archived = false
             """,
             id
@@ -198,7 +204,9 @@ public class OpsMonitorController {
         boolean online = "ONLINE".equalsIgnoreCase(String.valueOf(dtu.get("online_status")));
         int panelOnline = online ? Math.min(panelCount, Math.max(0, number(dtu.get("panel_online")))) : 0;
         device.put("panelOnline", panelOnline);
-        device.put("panelOffline", Math.max(0, panelCount - panelOnline));
+        int offline = online ? number(dtu.get("panel_offline")) : 0;
+        device.put("panelOffline", offline);
+        device.put("panelUnknown", panelCount - panelOnline - offline);
         device.put("rs485Status", dtu.get("rs485_status"));
         device.put("uptimeMs", currentUptime(dtu, online));
         device.put("uptimeInvalid", numberLong(dtu.get("uptime_ms")) >= 1_000_000_000_000L);

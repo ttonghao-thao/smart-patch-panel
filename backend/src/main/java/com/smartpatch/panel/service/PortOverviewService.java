@@ -94,6 +94,7 @@ public class PortOverviewService {
             order by model.device_category, model.model_code
             """));
         result.put("deviceTypes", List.of(
+            Map.of("value", "DTU", "label", "DTU控制器"),
             Map.of("value", "ELECTRONIC_PATCH_PANEL", "label", "配线架"),
             Map.of("value", "SWITCH", "label", "交换机")
         ));
@@ -282,11 +283,11 @@ public class PortOverviewService {
         try {
             target = jdbcTemplate.queryForMap("""
                 select port.id as "portId", port.port_id as "businessPortId", device.device_id as "deviceId",
-                       panel.dtu_id as "dtuId", panel.panel_id as "panelId", panel.online as "panelOnline",
+                       panel.dtu_id as "dtuId", panel.panel_id as "panelId", (panel.communication='ONLINE') as "panelOnline", panel.communication as "panelCommunication",
                        controller.online_status as "dtuOnlineStatus"
                 from ports port
                 join devices device on device.id = port.device_id and device.device_type = 'ELECTRONIC_PATCH_PANEL'
-                join dtu_panels panel on panel.device_id = device.id and panel.active = true
+                join panel_runtime panel on panel.device_id = device.id and panel.active = true
                 join dtu_controllers controller on controller.id = panel.dtu_id and controller.archived = false
                 where port.id = ?
                 order by panel.updated_at desc
@@ -359,7 +360,7 @@ public class PortOverviewService {
                    building.id as "buildingId", building.code as "buildingCode", building.name as "buildingName",
                    panel.dtu_id as "dtuId", controller.code as "dtuCode", controller.customer_id as "customerId",
                    controller.online_status as "dtuOnlineStatus", panel.panel_id as "panelId",
-                   panel.address as "panelAddress", panel.position as "panelPosition", panel.online as "panelOnline",
+                   panel.address as "panelAddress", panel.confirmed_position as "panelPosition", (panel.communication='ONLINE') as "panelOnline", panel.communication as "panelCommunication",
                    panel.last_seen_at as "panelLastSeenAt", nms_panel.id as "nmsPanelId",
                    nms_port.id as "nmsPanelPortId", coalesce(observed.raw_dtu_status, nms_port.raw_dtu_status, 'UNKNOWN') as "mqttStatus",
                    coalesce(observed.jumper_uid, nms_port.actual_jumper_uid) as "jumperUid",
@@ -402,7 +403,7 @@ public class PortOverviewService {
             left join floors floor on floor.id = room.floor_id
             left join buildings building on building.id = floor.building_id
             left join lateral (
-                select item.* from dtu_panels item
+                select item.* from panel_runtime item
                 where item.device_id = device.id and item.active = true
                 order by item.updated_at desc, item.id desc limit 1
             ) panel on device.device_type = 'ELECTRONIC_PATCH_PANEL'
@@ -515,7 +516,7 @@ public class PortOverviewService {
             "deviceDbId", "deviceId", "deviceType", "modelId", "modelCode", "brandName", "startU", "uHeight",
             "rackId", "rackCode", "rackName", "roomId", "roomCode", "roomName", "floorId", "floorName", "floorNo",
             "buildingId", "buildingCode", "buildingName", "dtuId", "dtuCode", "customerId", "dtuOnlineStatus",
-            "panelId", "panelAddress", "panelPosition", "panelOnline", "panelLastSeenAt", "nmsSwitchId", "nmsSwitchCode",
+            "panelId", "panelAddress", "panelPosition", "panelOnline", "panelCommunication", "panelLastSeenAt", "nmsSwitchId", "nmsSwitchCode",
             "snmpOnlineStatus", "switchLastPollTime"
         )) {
             device.put(key, port.get(key));

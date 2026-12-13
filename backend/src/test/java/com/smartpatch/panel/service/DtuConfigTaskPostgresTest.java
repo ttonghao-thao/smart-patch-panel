@@ -33,7 +33,7 @@ class DtuConfigTaskPostgresTest {
         jdbc.execute("create schema " + schema);
         source.setSchema(schema);
         try (var migrations = Files.list(Path.of("src/main/resources/db/final-schema"))) {
-            for (var migration : migrations.sorted().toList()) jdbc.execute(Files.readString(migration));
+            for (var migration : migrations.sorted(java.util.Comparator.comparingInt(path -> Integer.parseInt(path.getFileName().toString().split("__")[0].substring(1)))).toList()) jdbc.execute(Files.readString(migration));
             runScenario(jdbc, new DataSourceTransactionManager(source));
         } finally {
             source.setSchema("public");

@@ -191,20 +191,20 @@ public class MqttMessageProcessor {
         Long dtuDeviceId = upsertMqttDevice(topic.customerId(), envelope.dtuId(), "DTU");
         jdbcTemplate.update("update dtu_controllers set device_id = ? where id = ?", dtuDeviceId, dtuId);
         confirmOtaByRegister(dtuId, requiredText(payload, "firmware_version"));
-        jdbcTemplate.update("update dtu_panels set active = false, online = false, updated_at = now() where dtu_id = ?", dtuId);
-        jdbcTemplate.update("update nms_patch_panels set online_status = 'OFFLINE', updated_at = now() where dtu_id = ?", dtuId);
+        // REGISTER is a discovery snapshot, not a complete inventory or an unbind command.
         JsonNode panels = payload.get("panels");
         if (panels != null && panels.isArray()) {
             for (JsonNode panel : panels) {
                 String panelId = requiredText(panel, "panel_id");
                 Integer address = intValue(panel, "address");
                 Integer position = intValue(panel, "position");
+                if (conflicts(dtuId, panelId, address, null)) continue;
                 String panelAssetId = panelAssetId(envelope.dtuId(), address);
-                Long panelDeviceId = upsertMqttDevice(topic.customerId(), panelAssetId, "ELECTRONIC_PATCH_PANEL");
+                Long panelDeviceId = boundPanelDevice(dtuId,address,topic.customerId(),panelAssetId);
                 upsertPanel(dtuId, panelDeviceId, panelId, address, position, true, null);
                 Long nmsPanelId = upsertNmsPanel(topic.customerId(), dtuId, panelDeviceId, panelId, address, position, true, null);
                 deviceManagementService.inheritPanelModel(dtuId, panelDeviceId);
-                upsertRs485Node(topic.customerId(), dtuId, nmsPanelId, panelId, address, position, true, null);
+                upsertRs485Node(topic.customerId(), dtuId, nmsPanelId, panelId, address, true, null);
             }
         }
         if (discoveryRequestId != null) {
@@ -418,12 +418,22 @@ public class MqttMessageProcessor {
         Integer position = intValue(payload, "position");
         boolean online = boolValue(payload, "online", true);
         Long lastPollTime = longValue(payload, "last_poll_time");
+        if (conflicts(dtuId, panelId, address, envelope.timestamp())) return;
+        if (envelope.timestamp()>System.currentTimeMillis()+30000) return;
+        if (lastPollTime != null && (lastPollTime < 946684800000L || lastPollTime > envelope.timestamp())) lastPollTime = null;
         String panelAssetId = panelAssetId(envelope.dtuId(), address);
-        Long panelDeviceId = upsertMqttDevice(topic.customerId(), panelAssetId, "ELECTRONIC_PATCH_PANEL");
+        Long panelDeviceId = boundPanelDevice(dtuId,address,topic.customerId(),panelAssetId);
         upsertPanel(dtuId, panelDeviceId, panelId, address, position, online, lastPollTime);
+        jdbcTemplate.update("""
+            update dtu_panels set status_sample_ms = ?, status_received_at = now(),
+                offline_since = case when not ? then coalesce(offline_since,now())
+                    when to_timestamp(?::bigint / 1000.0)>offline_since then null else offline_since end,
+                last_success_at = greatest(last_success_at,to_timestamp(?::bigint / 1000.0))
+            where dtu_id = ? and panel_id = ? and active
+            """, envelope.timestamp(), online, lastPollTime, lastPollTime, dtuId, panelId);
         Long nmsPanelId = upsertNmsPanel(topic.customerId(), dtuId, panelDeviceId, panelId, address, position, online, lastPollTime);
         deviceManagementService.inheritPanelModel(dtuId, panelDeviceId);
-        upsertRs485Node(topic.customerId(), dtuId, nmsPanelId, panelId, address, position, online, lastPollTime);
+        upsertRs485Node(topic.customerId(), dtuId, nmsPanelId, panelId, address, online, lastPollTime);
         List<Integer> changedPortIds = new ArrayList<>();
         JsonNode ports = payload.get("ports");
         if (ports != null && ports.isArray()) {
@@ -471,7 +481,7 @@ public class MqttMessageProcessor {
             if (binding != null) {
                 Long nmsPanelId = upsertNmsPanel(topic.customerId(), dtuId, binding.deviceId(), panelId, binding.address(), position, true, null);
                 deviceManagementService.inheritPanelModel(dtuId, binding.deviceId());
-                upsertRs485Node(topic.customerId(), dtuId, nmsPanelId, panelId, binding.address(), position, true, null);
+                upsertRs485Node(topic.customerId(), dtuId, nmsPanelId, panelId, binding.address(), true, null);
             }
             List<Integer> changedPortIds = new ArrayList<>();
             JsonNode ports = panel.get("ports");
@@ -773,28 +783,32 @@ public class MqttMessageProcessor {
         }
     }
 
+    private boolean conflicts(Long dtuId, String panelId, Integer address, Long sample) {
+        if (address==null || address<1 || address>247) return true;
+        // Serialize identity decisions with concurrent reports. Retain conflicting observations in the inbox.
+        jdbcTemplate.queryForList("select pg_advisory_xact_lock(hashtext(?))", "panel:" + panelId);
+        return Boolean.TRUE.equals(jdbcTemplate.queryForObject("""
+            select exists(select 1 from dtu_panels where (not active and topology_updated_at is not null and identity_key=?) or active and (
+                (panel_id = ? and identity_key <> ?) or
+                (identity_key = ? and (panel_id <> ? or status_sample_ms >= ?::bigint))))
+            """, Boolean.class, dtuId + ":" + address, panelId, dtuId + ":" + address, dtuId + ":" + address, panelId, sample));
+    }
+
     private void upsertPanel(Long dtuId, Long deviceId, String panelId, int address, Integer position, boolean online, Long lastPollTime) {
         String identityKey = dtuId + ":" + address;
-        // DTU or RS485 address changes create a new asset. Only the current
-        // operational projection for the reported protocol panel_id stays active.
-        jdbcTemplate.update(
-            "update dtu_panels set active = false, online = false, updated_at = now() where panel_id = ? and identity_key <> ? and active = true",
-            panelId,
-            identityKey
-        );
         jdbcTemplate.update(
             """
-            insert into dtu_panels(dtu_id, device_id, panel_id, identity_key, address, position, online, active, last_seen_at, updated_at)
-            values (?, ?, ?, ?, ?, ?, ?, true, now(), now())
+            insert into dtu_panels(dtu_id, device_id, panel_id, identity_key, address, position, online, active, last_seen_at, updated_at, last_poll_time)
+            values (?, ?, ?, ?, ?, ?, ?, true, now(), now(), case when ?::bigint is null then null else to_timestamp(?::bigint / 1000.0) end)
             on conflict (identity_key) do update set
                 device_id = coalesce(excluded.device_id, dtu_panels.device_id),
                 panel_id = excluded.panel_id,
                 address = coalesce(excluded.address, dtu_panels.address),
                 position = coalesce(excluded.position, dtu_panels.position),
-                online = excluded.online,
+                online = case when excluded.last_poll_time is null and excluded.online then dtu_panels.online else excluded.online end,
                 active = true,
                 last_seen_at = now(),
-                last_poll_time = coalesce(case when ?::bigint is null then null else to_timestamp(?::bigint / 1000.0) end, dtu_panels.last_poll_time),
+                last_poll_time = greatest(excluded.last_poll_time, dtu_panels.last_poll_time),
                 updated_at = now()
             """,
             dtuId,
@@ -1087,6 +1101,15 @@ public class MqttMessageProcessor {
         );
     }
 
+    private Long boundPanelDevice(Long dtuId,int address,String customerId,String generatedId) {
+        // A confirmed migration retains the original asset and its physical links.
+        return jdbcTemplate.queryForList("""
+            select p.device_id from dtu_panels p join devices d on d.id=p.device_id
+            where p.identity_key=? and p.active and d.customer_id is not distinct from ?
+            """,Long.class,dtuId+":"+address,customerId).stream().findFirst()
+            .orElseGet(() -> upsertMqttDevice(customerId,generatedId,"ELECTRONIC_PATCH_PANEL"));
+    }
+
     private Long upsertMqttDevice(String customerId, String deviceId, String deviceType) {
         return jdbcTemplate.queryForObject(
             """
@@ -1147,16 +1170,15 @@ public class MqttMessageProcessor {
 
     private record PanelBinding(long deviceId, int address) {}
 
-    private void upsertRs485Node(String customerCode, Long dtuId, Long patchPanelId, String panelId, Integer address, Integer position, boolean online, Long lastPollTime) {
+    private void upsertRs485Node(String customerCode, Long dtuId, Long patchPanelId, String panelId, Integer address, boolean online, Long lastPollTime) {
         jdbcTemplate.update(
             """
             insert into nms_dtu_rs485_nodes(customer_id, dtu_id, bus_no, patch_panel_id, panel_id, modbus_address, chain_position, online, last_poll_time, status, updated_at)
-            values (?, ?, 1, ?, ?, ?, coalesce(?, 1), ?, case when ?::bigint is null then null else to_timestamp(?::bigint / 1000.0) end, ?, now())
+            values (?, ?, 1, ?, ?, ?, null, ?, case when ?::bigint is null then null else to_timestamp(?::bigint / 1000.0) end, ?, now())
             on conflict (dtu_id, bus_no, panel_id) do update set
                 customer_id = coalesce(excluded.customer_id, nms_dtu_rs485_nodes.customer_id),
                 patch_panel_id = coalesce(excluded.patch_panel_id, nms_dtu_rs485_nodes.patch_panel_id),
                 modbus_address = coalesce(excluded.modbus_address, nms_dtu_rs485_nodes.modbus_address),
-                chain_position = excluded.chain_position,
                 online = excluded.online,
                 last_poll_time = coalesce(excluded.last_poll_time, nms_dtu_rs485_nodes.last_poll_time),
                 status = excluded.status,
@@ -1167,7 +1189,6 @@ public class MqttMessageProcessor {
             patchPanelId,
             panelId,
             address,
-            position,
             online,
             lastPollTime,
             lastPollTime,
