@@ -1,6 +1,13 @@
 package com.smartpatch.panel.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import org.snmp4j.PDU;
+import org.snmp4j.smi.OID;
+import org.snmp4j.smi.VariableBinding;
+import org.snmp4j.smi.OctetString;
+import org.snmp4j.mp.SnmpConstants;
+import org.springframework.security.test.context.support.WithMockUser;
+import com.smartpatch.panel.controller.SwitchObservationController;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -15,6 +22,55 @@ import org.springframework.transaction.annotation.Transactional;
 class MonitoringPostgresTest {
     @Autowired JdbcTemplate jdbc;
     @Autowired PanelMonitoring monitoring;
+    @Autowired SwitchTrapReceiver traps;
+    @Autowired SwitchSnmpBindingService binding;
+    @Autowired SwitchObservationController observations;
+
+    @Test
+    @WithMockUser(roles="ADMIN")
+    void onlyManagedTrapsHaveOrderedPacketsAndKnownEventsScheduleReview() {
+        String ip = "192.0.2.217";
+        byte[] key = "lab-trap".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        var pdu = new PDU();
+        pdu.setType(PDU.TRAP);
+        var oid = new OID("1.3.6.1.4.1.999.1");
+        pdu.add(new VariableBinding(SnmpConstants.snmpTrapOID,oid));
+        pdu.add(new VariableBinding(oid,new OctetString("first")));
+        pdu.add(new VariableBinding(oid,new OctetString("second")));
+        var notice = TrapDecoder.parse(pdu,java.util.Map.of());
+        traps.record(ip,"v2c",key,notice);
+        Long device = jdbc.queryForObject("""
+            insert into devices(device_id,device_type,ip_address,snmp_version,snmp_community)
+            values('LAB-TRAP','SWITCH',?,'v2c','lab-trap') returning id
+            """,Long.class,ip);
+        long id = binding.syncDevice(device);
+        traps.record(ip,"v1",key,notice);
+        traps.record(ip,"v2c",new byte[]{1},notice);
+        jdbc.update("update nms_switches set device_id=null where id=?",id);
+        traps.record(ip,"v2c",key,notice);
+        jdbc.update("update nms_switches set device_id=? where id=?",device,id);
+        assertThat(jdbc.queryForObject("select count(*) from switch_traps where source_ip=?",Integer.class,ip)).isZero();
+        for (int i=0; i<7; i++) traps.record(ip,"v2c",key,notice);
+        long trap = jdbc.queryForObject("select id from switch_traps where switch_id=? and repeats=7 and state='UNKNOWN'",Long.class,id);
+        assertThat(observations.traps().toString()).contains("PRIVATE").doesNotContain("first","second","lab-trap");
+        var page = observations.packets(trap,null);
+        assertThat(page.rows()).hasSize(5);
+        assertThat(observations.packets(trap,Long.valueOf(page.nextBefore())).rows()).hasSize(2);
+        assertThat(observations.packets(trap,null).rows().get(0).get("detail").toString()).containsSubsequence("first","second").doesNotContain("lab-trap");
+        assertThat(jdbc.queryForObject("select recheck_at is null from nms_switches where id=?",Boolean.class,id)).isTrue();
+        pdu.get(0).setVariable(new OID("1.3.6.1.6.3.1.1.5.4"));
+        traps.record(ip,"v2c",key,TrapDecoder.parse(pdu,java.util.Map.of()));
+        assertThat(jdbc.queryForObject("select recheck_at is not null from nms_switches where id=?",Boolean.class,id)).isTrue();
+        jdbc.update("delete from switch_traps where id=?",trap);
+        assertThat(observations.packets(trap,null).rows()).isEmpty();
+    }
+
+    @Test
+    @WithMockUser(roles="OPERATOR")
+    void operatorCannotReadPacketValues() {
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> observations.packets(1,null))
+            .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+    }
 
     @Autowired com.smartpatch.panel.mqtt.MqttMessageProcessor processor;
 
@@ -47,7 +103,7 @@ class MonitoringPostgresTest {
         assertThat(bus.port()).isEqualTo(2);
         assertThat(bus.panels()).hasSize(1);
         assertThat(bus.panels().get(0)).containsEntry("confirmed_position",1);
-        assertThat(jdbc.queryForObject("select round(extract(epoch from last_success_at)*1000) from dtu_panels where dtu_id=?",
+        assertThat(jdbc.queryForObject("select round(extract(epoch from last_success_at::timestamptz)*1000) from dtu_panels where dtu_id=?",
             Long.class,id)).isEqualTo(t);
     }
 

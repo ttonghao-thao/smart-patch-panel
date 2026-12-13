@@ -4,6 +4,8 @@
 
 ## 索引
 
+- [SPP-TRAP 受管交换机 Trap 与部署配置](2026-12-13-trap.md)
+
 - [RACK-03 设备型号样张与端口校准](2026-12-12-device-panel-port-editor.md)
 - [DOC-02 项目文档、生产基线与上下文治理](2026-12-12-document-governance.md)
 - [交换机 SNMP 采集失败诊断](2026-12-11-snmp-collection-diagnostics.md)

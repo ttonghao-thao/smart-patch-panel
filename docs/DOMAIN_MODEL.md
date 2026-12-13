@@ -5,7 +5,7 @@
 <a id="schema"></a>
 ## 运行 Schema
 
-本分支从合并后的 V1 起步，V2/V3 为 CAD 与复核保护、V4 为 RFID 核验、V5 为背面样张、V6 为基础资料、V7 为系统配置审计与原 OPERATOR 约束、V8 为 DTU 参数任务、V9 为 SPP 采集事实、V10 为账号角色与 VIEWER、V11 为内置设备样张路径迁移。
+本分支从合并后的 V1 起步，V2/V3 为 CAD 与复核保护、V4 为 RFID 核验、V5 为背面样张、V6 为基础资料、V7 为系统配置审计与原 OPERATOR 约束、V8 为 DTU 参数任务、V9 为 SPP 采集事实、V10 为账号角色与 VIEWER、V11 为内置设备样张路径迁移。V12–V15 引入面板与交换机监控，V16 增加逐包 Trap 明细，V17 校正中断时钟。
 
 [application.yml](../backend/src/main/resources/application.yml) 启用 Flyway、扫描 `classpath:db/final-schema` 并设置 `baseline-on-migrate: false`。同链只追加迁移。历史 `db/migration` 供追溯，旧链库的接管边界见 [ADR-033](decisions/ADR-033-reset-to-single-final-schema.md)。
 
@@ -156,4 +156,6 @@ commands/command_logs、查询等待集合和映射目标描述控制生命周�
 - V12 在 dtu_panels 保存 management_port、confirmed_position、topology_updated_at 和独立的状态样本时间、接收时间、有效心跳及离线起点。dtu_management_ports 只登记实际存在的口。active 关联的确认位置在同一口内唯一。panel_state_changes 保留拓扑和通信变化。上报 position 和旧投影默认的 bus_no=1 不具备人工确认效力。
 - V13 在 nms_switches 分开保存采集周期、连续可达性失败次数、采集状态、下次复查与清单时钟。switch_metrics 保存按交换机及采样时间索引的 JSONB，switch_traps 保存来源、版本、OID、脱敏变量、次数及处理状态。
 - V14 增加策略速率基线、重要端口标志、switch_port_samples 性能序列和 switch_port_location 关系视图。switch_delta 遇到运行时间不递增或无法解释的清零返回空。仅高位到低位的边界变化按回绕处理。高速端口缺少可信高容量计数时宁可缺测。
+- V16 的 switch_traps.binding_hash 用于去重，switch_trap_packets 以 trap_id 引用汇总，随汇总过期级联删除。每次接收的 header 与有序 bindings 保存在 detail JSONB。旧汇总无明细，无法还原被覆盖或脱敏的值。
+- V17 的 panel_runtime 使用会话时区把 last_outage_at 转为时间点再比较协议毫秒值，保留原有五分钟与恢复判定条件。
 - V15 允许旧 RS485 投影级联位置为空，增加 DTU 最近中断时钟。panel_runtime 优先判上级不可达，两侧样本超出五分钟、缺报或尚无中断后的新证据均为未知。最后成功时间来自有效 last_poll_time，不能用离线报文时间或当前时间填补。自动发现的身份仍为 DTU 主键与地址，管理员显式迁移是保留资产主键的例外。

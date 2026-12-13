@@ -184,6 +184,8 @@ CONTROL.payload={command,target,params}。下表target为报文目标，不是RE
 
 `POST /api/devices` 和 `PUT /api/devices/{id}` 允许交换机的 `ipAddress`、`snmpVersion`、`snmpCommunity` 分别留空，空白归一为 `null`。`snmpVersion` 填写时仅接受 v1 或 v2c。旧 v3 可查看，保存时可清空版本或改为受支持的版本。设备型号及上架校验继续按设备规则执行。
 
+Trap 使用 UDP 源地址校验，要求唯一启用采集的活动 SWITCH 资产与目标的管理 IP、版本、团体字一致，再校验请求版本与团体字。v1 使用 enterprise、agentAddress、genericTrap、specificTrap、timeTicks，v2c 记录 requestId、errorStatus、errorIndex，事件 OID 来自 snmpTrapOID。参数数组按报文顺序保留重复项，包含 oid、syntax、tag、value、hex、name、meaning。计数值使用字符串，字节串以 hex 为准，合法文本另供阅读。只取唯一正 ifIndex，不据此推断物理端口。仅标准或显式映射的通知安排复查。[范围与启用](DEPLOYMENT.md#trap)
+
 SNMP4J Collector 从管理 IP、受支持版本和团体字均已配置的目标读取系统、接口和 MAC。清空任一配置后，已有目标保留历史观测并暂停 SNMP 采集。资料补齐后复用原目标。OID、端口命名、物理识别及绑定以 [Snmp4jNmsSwitchCollector.java](../backend/src/main/java/com/smartpatch/panel/service/snmp/Snmp4jNmsSwitchCollector.java) 和 [NmsSnmpPollingService.java](../backend/src/main/java/com/smartpatch/panel/service/NmsSnmpPollingService.java) 为准。扫描范围为已配置交换机，覆盖 v1/v2c 支持的系统、接口及 MAC 数据。
 
 `dot1dTpFdbAddress` 和 `dot1dTpFdbPort` 支持同一表列内乱序返回的唯一 OID。MAC 地址和转发表端口按索引关联，桥端口通过 `dot1dBasePortIfIndex` 映射到观测接口。两列遇到重复 OID、超时或协议错误则终止采集。接口列和桥端口映射列校验 OID 递增。
@@ -276,7 +278,7 @@ I29 内部契约已由用户批准。`jobId` 按正十进制 ASCII 字符串传�
 <a id="config"></a>
 ## 运行配置契约
 
-以下为仓库默认值。实际部署用独立环境文件，Compose 解析文件并以同名 shell 变量优先。[application.yml](../backend/src/main/resources/application.yml) · [docker-compose.yml](../docker-compose.yml) · [.env.example](../.env.example) · [云端容器部署](DEPLOYMENT.md)
+以下为仓库默认值。实际部署用独立环境文件，Compose 解析文件并以同名 shell 变量优先。[application.yml](../backend/src/main/resources/application.yml) · [docker-compose.yml](../docker-compose.yml) · [.env.example](../.env.example) · [云端容器部署](DEPLOYMENT.md) · [环境变量逐项说明](CONFIGURATION.md)
 
 | 边界 | 当前默认/行为 |
 |---|---|
@@ -331,7 +333,8 @@ I29 内部契约已由用户批准。`jobId` 按正十进制 ASCII 字符串传�
 | PUT /api/dtu-ports/{id}/{port} | ADMIN 或 SUPER_ADMIN。空对象登记实际管理口。可提交 panelRowId 与 position，前者为 dtu_panels.id，省略后者表示顺序未知。管理口及顺序均为 1 至 128，位置冲突返回 409。 |
 | GET /api/nms/observations | 全局数量与接收状态。可选 switchId 限定健康明细。COMPLETE、PARTIAL、FAILED、UNKNOWN 与查询时计算的 STALE 区分。未支持或无效指标不补零。 |
 | PUT /api/nms/observations/{id}/interval?seconds= | ADMIN 或 SUPER_ADMIN。交换机采集投影 ID，30 到 86400 秒，0 恢复全局。 |
-| GET /api/nms/observations/traps | 最近 2000 条中按时间桶和来源、事件、端口、处理状态汇总最近 100 组。UNVERIFIED 身份不符，UNKNOWN 未映射，PENDING 待查，REVIEWED 已有后续完整查询。处理成功不等于确认故障。 |
+| GET /api/nms/observations/traps | 最近 2000 条中按时间桶和来源、事件、端口、处理状态汇总最近 100 组。bindings 为最近脱敏摘要，packet_groups 为有明细的去重事件 ID，逗号分隔、最新在前。UNVERIFIED 只用于历史记录，UNKNOWN 未映射（企业树 event_type 为 PRIVATE），PENDING 待查，REVIEWED 已有后续完整查询。receiver.rejected 为本进程身份拒收数。 |
+| GET /api/nms/observations/traps/{id}/packets | ADMIN、SUPER_ADMIN。按去重事件 ID 倒序取最多 5 包，响应 rows 与 nextBefore（无后续时为空），下一次用 before 传游标。每项 packet_id 为十进制字符串，received_at 为接收时间，detail 为 JSON 字符串。无记录返回空页。 |
 | GET /api/nms/observations/trend?devicePortId= | 资产端口 ID，最近 24 条，速率 Mbps，利用率百分比，CRC 与收发错误增速取最大值，单位次每秒。 |
 | MAC 策略原保存接口 | 可增加 important、baselineMbps，0 表示关闭降速判断。新增端口用途 PRINTER、CAMERA、ACCESS_CONTROL、IP_PHONE、AP_TUNNEL、DOWNSTREAM、VIRTUAL、RESERVED、UNKNOWN。 |
 

@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue';
 import http from '../../api/http';
+import TrapPackets from './TrapPackets.vue';
 import OpsTime from './OpsTime.vue';
 import { ElMessageBox, ElMessage } from 'element-plus';
 import { useOpsPermissions, type OpsRow } from '../../utils/operations';
 
 const props = defineProps<{ traps?:boolean; switchId?:number; devicePortId?:number }>();
 const result = ref<OpsRow>();
+const selected = ref<OpsRow>();
 const failed = ref(false);
 function sensor(row: OpsRow, key: string, unit: string) {
   if (!row[key]) return row.collection_status === 'COMPLETE' ? '不支持' : '暂无有效值';
@@ -69,9 +71,12 @@ watch(() => [props.traps,props.switchId,props.devicePortId], (_,__,cleanup) => {
         </el-table>
       </template>
       <template v-else-if="traps">
+        <el-drawer v-if="canConfigure && selected" :model-value="true" title="Trap 报文明细" size="min(920px, 96vw)" append-to-body @close="selected = undefined">
+          <TrapPackets :groups="selected.packet_groups" :oid="selected.oid" />
+        </el-drawer>
         <div class="line">
           <strong>UDP · {{labels[result.receiver.state]}}</strong><span>队列 {{result.receiver.queued}}</span>
-          <span>丢弃 {{result.receiver.dropped}}</span><span>处理失败 {{result.receiver.failed}}</span>
+          <span>身份拒收 {{result.receiver.rejected}}</span><span>丢弃 {{result.receiver.dropped}}</span><span>处理失败 {{result.receiver.failed}}</span>
           <span>聚合窗口 {{result.window}} 秒 · 最近 100 组</span>
         </div>
         <el-table :data="result.rows" max-height="560" empty-text="暂无接收记录">
@@ -81,7 +86,15 @@ watch(() => [props.traps,props.switchId,props.devicePortId], (_,__,cleanup) => {
             <router-link v-if="row.switch_id" :to="{path:'/nms/switch-ops',query:{switchId:row.switch_id}}">{{row.switch_name}}</router-link>
             <div>{{row.source_ip}}</div></template></el-table-column>
           <el-table-column prop="version" label="版本" width="76" />
-          <el-table-column prop="event_type" label="事件" min-width="124" />
+          <el-table-column label="事件" min-width="150">
+            <template #default="{row}">{{row.event_type === 'PRIVATE' ? '厂商私有 · 未映射' : row.event_type}}</template>
+          </el-table-column>
+          <el-table-column v-if="canConfigure" label="参数" width="100">
+            <template #default="{row}">
+              <el-button v-if="row.packet_groups" link type="primary" @click="selected = row">查看明细</el-button>
+              <span v-else>仅摘要</span>
+            </template>
+          </el-table-column>
           <el-table-column label="ifIndex"><template #default="{row}">{{row.if_index ?? '—'}}</template></el-table-column>
           <el-table-column prop="total" label="接收数" />
           <el-table-column prop="events" label="去重后" />

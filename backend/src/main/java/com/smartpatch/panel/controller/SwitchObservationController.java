@@ -33,14 +33,30 @@ public class SwitchObservationController {
         return Map.of("receiver",receiver.status(),"window",window,"rows",jdbc.queryForList("""
             select sw.switch_name,t.switch_id,t.source_ip,t.version,t.event_type,t.if_index,t.state,t.oid,
                 max(t.last_seen_at) as last_seen_at,sum(t.repeats) as total,count(*) as events,
+                string_agg(t.id::text,',' order by t.last_seen_at desc,t.id desc) filter(where t.binding_hash is not null) as packet_groups,
                 (array_agg(t.bindings::text order by t.last_seen_at desc))[1] as bindings
-            from (select * from switch_traps order by last_seen_at desc limit 2000) t
+            from (select * from switch_traps order by last_seen_at desc,id desc limit 2000) t
             left join nms_switches sw on sw.id=t.switch_id
             group by sw.switch_name,t.switch_id,t.source_ip,t.version,t.event_type,t.if_index,t.state,t.oid,
                 floor(extract(epoch from t.received_at)/?)
             order by last_seen_at desc limit 100
             """,Math.max(window,1)));
     }
+
+    @GetMapping("/traps/{id}/packets")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN')")
+    public PacketPage packets(@PathVariable long id, @RequestParam(required=false) Long before) {
+        var rows = jdbc.queryForList("""
+            select id::text as packet_id,received_at,detail::text as detail
+            from switch_trap_packets where trap_id=? and id<?
+            order by id desc limit 6
+            """,id,before == null ? Long.MAX_VALUE : before);
+        boolean more = rows.size() > 5;
+        if (more) rows.remove(5);
+        return new PacketPage(rows, more ? rows.get(4).get("packet_id").toString() : null);
+    }
+
+    public record PacketPage(List<Map<String,Object>> rows, String nextBefore) {}
 
     @GetMapping
     public Map<String,Object> summary(@RequestParam(required=false) Long switchId) {

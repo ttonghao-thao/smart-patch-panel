@@ -15,10 +15,10 @@ class SwitchTrapReceiverTest {
         pdu.add(new VariableBinding(SnmpConstants.snmpTrapOID,new OID("1.3.6.1.6.3.1.1.5.3")));
         pdu.add(new VariableBinding(new OID("1.3.6.1.2.1.2.2.1.1.19"),new Integer32(19)));
         pdu.add(new VariableBinding(new OID("1.3.6.1.2.1.1.5.0"),new OctetString("sensitive")));
-        var event=SwitchTrapReceiver.parse(pdu,Map.of());
+        var event=TrapDecoder.parse(pdu,Map.of());
         assertThat(event.type()).isEqualTo("LINK_DOWN");
         assertThat(event.index()).isEqualTo(19);
-        assertThat(event.bindings().toString()).doesNotContain("sensitive");
+        assertThat(event.summary().toString()).doesNotContain("sensitive");
     }
     @Test void privateTrapRequiresMapping() {
         var pdu=new PDUv1();
@@ -26,9 +26,37 @@ class SwitchTrapReceiverTest {
         pdu.setGenericTrap(6);
         pdu.setSpecificTrap(10);
         pdu.setEnterprise(new OID("1.3.6.1.4.1.999"));
-        assertThat(SwitchTrapReceiver.parse(pdu,Map.of()).type()).isEqualTo("UNKNOWN");
-        assertThat(SwitchTrapReceiver.parse(pdu,Map.of("1.3.6.1.4.1.999.0.10","REPORT")).type()).isEqualTo("REPORT");
+        assertThat(TrapDecoder.parse(pdu,Map.of()).type()).isEqualTo("PRIVATE");
+        assertThat(TrapDecoder.parse(pdu,Map.of("1.3.6.1.4.1.999.0.10","REPORT")).type()).isEqualTo("REPORT");
     }
+    @Test void orderedTypedValuesSurviveWithoutMib() {
+        var pdu = new PDU();
+        pdu.setType(PDU.TRAP);
+        var key = new OID("1.3.6.1.4.1.999.1");
+        pdu.add(new VariableBinding(SnmpConstants.snmpTrapOID,key));
+        pdu.add(new VariableBinding(key,new OctetString(new byte[]{0,-1})));
+        pdu.add(new VariableBinding(key,new Counter64(-1)));
+        pdu.add(new VariableBinding(new OID("1.3.6.1.2.1.2.2.1.8.12"),new Integer32(7)));
+        for (int i=0;i<70;i++) pdu.add(new VariableBinding(key,new OctetString("中文")));
+        var event = TrapDecoder.parse(pdu,Map.of());
+        assertThat(event.known()).isFalse();
+        assertThat(event.bindings()).hasSize(74);
+        assertThat(event.bindings().get(1).hex()).isEqualTo("00ff");
+        assertThat(event.bindings().get(2).value()).isEqualTo("18446744073709551615");
+        assertThat(event.bindings().get(3).meaning()).isEqualTo("lowerLayerDown");
+        assertThat(event.bindings().get(73).value()).isEqualTo("中文");
+    }
+    @Test void standardV1EventsAndEnterpriseSuffix() {
+        var pdu = new PDUv1();
+        pdu.setType(PDU.V1TRAP);
+        pdu.setEnterprise(new OID("1.3.6.1.4.1.999.0"));
+        pdu.setGenericTrap(4);
+        assertThat(TrapDecoder.parse(pdu,Map.of()).type()).isEqualTo("AUTHENTICATION_FAILURE");
+        pdu.setGenericTrap(6);
+        pdu.setSpecificTrap(22);
+        assertThat(TrapDecoder.parse(pdu,Map.of()).oid()).isEqualTo("1.3.6.1.4.1.999.0.0.22");
+    }
+
     @Test void capsBursts() {
         var receiver=new SwitchTrapReceiver(null,null,null);
         receiver.rate=10;

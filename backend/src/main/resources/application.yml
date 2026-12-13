@@ -94,5 +94,3 @@ app:
     snmp:
       enabled: ${APP_NMS_SNMP_ENABLED:false}
       fixed-delay-ms: ${APP_NMS_SNMP_FIXED_DELAY_MS:300000}
-    correlation:
-      fixed-delay-ms: ${APP_NMS_CORRELATION_FIXED_DELAY_MS:60000}

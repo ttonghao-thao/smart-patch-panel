@@ -5,7 +5,7 @@
 在云端 Linux 主机执行。需要 Git、Bash、Python 3 和 Docker Compose 2.20 或更新版本。
 
 ```bash
-git clone --branch main https://github.com/ttonghao-thao/smart-patch-panel.git
+git clone --branch fix/cad-recognition-audit https://github.com/ttonghao-thao/smart-patch-panel.git
 cd smart-patch-panel
 test -e .env || cp .env.example .env
 chmod 600 .env
@@ -14,7 +14,7 @@ ${EDITOR:-vi} .env
 ./scripts/build-and-redeploy.sh
 ```
 
-将随机值填入 `JWT_SECRET`，设置单独的 `POSTGRES_PASSWORD` 和至少 8 字符的 `APP_BOOTSTRAP_ADMIN_PASSWORD`。新库创建 `admin`，默认首次登录必须改密。将浏览器访问的完整 Origin（协议、域名及非默认端口）加入 `APP_CORS_ALLOWED_ORIGINS`。配置键见 [.env.example](../.env.example) 和[运行配置契约](INTERFACES.md#config)。
+将随机值填入 `JWT_SECRET`，设置单独的 `POSTGRES_PASSWORD` 和至少 8 字符的 `APP_BOOTSTRAP_ADMIN_PASSWORD`。新库创建 `admin`，默认首次登录必须改密。将浏览器访问的完整 Origin（协议、域名及非默认端口）加入 `APP_CORS_ALLOWED_ORIGINS`。逐项作用、示例和建议见[配置手册](CONFIGURATION.md)。配置键见 [.env.example](../.env.example) 和[运行配置契约](INTERFACES.md#config)。
 
 从云端实际域名或宿主 `NGINX_HTTP_PORT`（默认 `8088`）访问。只在受控网络中暴露匿名的内置 Mosquitto。使用外部 Broker 时清空 `COMPOSE_PROFILES`，填写对应的 `APP_MQTT_BROKER_URI` 与凭据。Broker 已经随旧部署启动时，是否停止它取决于现有 DTU 接入与迁移安排。
 
@@ -27,7 +27,7 @@ git pull --ff-only
 ./scripts/build-and-redeploy.sh
 ```
 
-先确认当前分支及其跟踪分支是本次获准部署的版本，再更新。首次部署示例使用 `main`；分支预验收应选择获准的分支。沿用当前 Compose 项目、`.env` 和宿主持久化目录。脚本接受位置参数指定环境文件，例如 `./scripts/build-and-redeploy.sh /etc/smart-patch-panel/.env`。同名 shell 环境变量优先于文件中的值。
+先确认当前分支及其跟踪分支是本次获准部署的版本，再更新。首次部署示例使用 `fix/cad-recognition-audit`；分支预验收应选择获准的分支。沿用当前 Compose 项目、`.env` 和宿主持久化目录。脚本接受位置参数指定环境文件，例如 `./scripts/build-and-redeploy.sh /etc/smart-patch-panel/.env`。同名 shell 环境变量优先于文件中的值。
 
 - 沿用已部署的数据库口令和 JWT 密钥。历史 Compose 自带默认值的部署须先落实自己的配置。已初始化 PostgreSQL 的登录口令由数据库角色决定，改 `.env` 不会改库内口令。切换 JWT 密钥后需要重新登录。
 - PostgreSQL、Redis 和 Backend 的宿主端口默认仅绑定 `127.0.0.1`。确有远程客户端时，在 `.env` 设置相应的 `*_BIND_ADDRESS` 并配置访问范围。Nginx 继续作为浏览器入口。
@@ -109,13 +109,41 @@ CAD_UPLOAD_ROOT="$PWD/backend/uploads" CAD_HOST=127.0.0.1 /tmp/spp-cad-venv/bin/
 <a id="monitoring"></a>
 ## MON-01 设备监控上线与回退
 
-1. 先确认镜像、Git 提交、Flyway 历史、设备数量、MQTT 在线率与回退点。备份数据库、配置及上传目录并在隔离库恢复。先测 V11 到 V15 的建索引时间与锁等待，尤其是 MAC 历史表。无有效来源的 inactive 映射导出交现场复核，禁止按编号补位或整表激活。检查设备时钟及管理口登记。
+1. 先确认镜像、Git 提交、Flyway 历史、设备数量、MQTT 在线率与回退点。备份数据库、配置及上传目录并在隔离库恢复。先测 V11 到 V17 的建索引时间与锁等待，尤其是 MAC 历史表。无有效来源的 inactive 映射导出交现场复核，禁止按编号补位或整表激活。检查设备时钟及管理口登记。
 2. 同版本更新前后端，核验健康检查、权限、现有查询、设备心跳及未结告警。新告警分析随 Backend 启动，建议先在禁止外部通知的隔离环境评估存量过期项。周期轮询、Trap 分别启用。只在实验设备核实型号、团体字、ACL 和超时参数，禁止在工单、日志、仓库中保存团体字。
 3. 使用 `APP_NMS_SNMP_ENABLED=true` 开周期采集，默认间隔 `APP_NMS_SNMP_FIXED_DELAY_MS=300000`，设备级设置覆盖全局。每次查询超时 3000 ms，重试 1 次，单表最多 32768 行，默认遍历预算 90 秒，在发下一次 GETNEXT 前检查。按周期读取系统运行时间、接口、流量、差错、丢弃、双工、MAC 和 LLDP。接口地址和 VLAN 清单每小时刷新，设备描述和对象 ID 每日刷新，转发表关联的 VLAN 映射随表采集。未解析的型号和固件信息沿用 sysDescr。
 4. 健康指标默认尝试 HOST-RESOURCES-MIB 的处理器负载。经现场 MIB 核实后，可给已关联的 ACTIVE `nms_mib_profiles.capability_json` 设置 `healthColumns` 对象，键为 cpu、memory、temperature，值为厂商企业树下的完整数值列 OID。仅接受无需换算的整数或小数，单位须分别为百分比、百分比、摄氏度。未提供已验证的型号配置时保持空值，不直接启用未经复核的 OID。
 5. Trap 默认关闭。设置 `APP_NMS_TRAP_BIND` 为进程可绑定的管理网私有地址，`APP_NMS_TRAP_PORT` 默认 UDP 1162。在容器中需固定容器管理网地址并单独把宿主机管理地址的同一 UDP 端口映射到该地址。默认 Compose 不发布此端口。限制防火墙来源为已登记设备管理 IP，保留报文源地址。不得向公网开放。接收 v1 Trap 和 v2c Trap，未实现 v3、Inform 或设备自动下发。设备原生管理页面配置目标管理地址和端口，版本及团体字与采集目标一致。团体字校验不提供加密或防伪保证。无 Trap 设备继续周期轮询。
-6. 标准事件覆盖 Link Up/Down、Cold/Warm Start、STP。厂商扩展环境变量 `APP_NMS_TRAP_PRIVATE_OIDS` 按逗号分隔的 `OID=类型` 填写。类型可用 MAC_ADD、MAC_DELETE、MAC_MOVE、MAC_FLAP、SECURITY、STP、HEALTH、REPORT，需先核对厂商定义和原始回包。仅做分类与调度复查。保留来源、事件 OID、数值变量和处理结果，字符串脱敏，不留含凭据的原始数据包。
+6. 先保持 `APP_NMS_TRAP_PRIVATE_OIDS` 为空。未映射私有事件仍完整保存参数。管理员在「Trap 事件 → 查看明细」核对数字 OID、类型和原值。未知事件不自动复查；标准事件或显式映射进入待复查，后续完整采集才标为已复查。不得把此状态视作故障结论。
 7. 以单台设备灰度。核对实际端口绑定、查询耗时、队列与丢弃计数、数据库增长、MAC 基线、告警去重和恢复。再做断电、链路中断、换端和恢复测试，需隔离设备及维护窗口。生产网络不得自动触发 VCT。评估通过后再扩大范围。
+
+<a id="trap"></a>
+### Linux Compose 启用 Trap
+
+1. 在 SPP 登记活动交换机，确认管理 IP 唯一、SNMP 版本和团体字与采集目标一致，设备轮询标志启用。先用立即采集验证。防火墙仅放行管理源到指定 UDP 端口，禁止代理或 SNAT 改写源地址。若只需轮询，保留默认配置，跳过本节。
+2. 核对 `ip -4 addr`、`ip route`、`docker network ls` 和当前项目网络。以下仅为地址示例。把宿主地址换成实际管理网 IP，给 Backend 在 Docker 默认子网内选一个未占用地址。新建子网不得与宿主或设备网重叠。存量网络优先沿用现有子网，变更网络须安排停机窗口，先确认其他容器和数据卷依赖。
+3. 编辑已有 `.env` 对应项，Linux 覆盖文件分隔符为冒号。若已用其他覆盖文件，保留原链并追加本覆盖文件。不要重复定义变量。
+
+```dotenv
+COMPOSE_FILE=docker-compose.yml:compose.trap.yml
+APP_NMS_TRAP_HOST_IP=192.168.10.20
+APP_NMS_TRAP_SUBNET=172.29.40.0/24
+APP_NMS_TRAP_BIND=172.29.40.20
+APP_NMS_TRAP_PORT=1162
+APP_NMS_TRAP_PRIVATE_OIDS=
+```
+
+4. 校验后部署，确认只在预期宿主地址发布 UDP。若配置报错或地址不匹配，停止接入，检查环境文件和 shell 同名覆盖变量。
+
+```bash
+docker compose --env-file .env config --quiet
+./scripts/build-and-redeploy.sh
+docker compose --env-file .env port --protocol udp backend 1162
+```
+
+5. 换端口时同步修改上条命令。交换机发送到宿主地址和映射端口。确认页面为「监听中」，发送已知和私有测试通知，逐条核对来源、计数和内容。拒收增长先查来源 IP、活动资产、投影、版本和团体字。丢弃增长查速率与队列，处理失败查数据库及容量。关闭时先停设备上报，撤下覆盖文件并清空绑定，再重新部署并确认 UDP 映射消失。
+6. 标准事件包括 Cold/Warm Start、Link Down/Up、Authentication Failure、EGP Neighbor Loss 和桥接 STP。厂商有明确依据时才配置逗号分隔的 `完整数字OID=类型`，仅企业树 `1.3.6.1.4.1.*`，类型可用 MAC_ADD、MAC_DELETE、MAC_MOVE、MAC_FLAP、SECURITY、STP、HEALTH、REPORT。只分类并安排复查，参数仍保留原值。暂不支持导入私有 MIB。
+7. V16 新报文首份和重复份均占空间，按每日接收量、平均明细大小与保留期估算，另留索引及备份余量。协议头团体字不保存，厂商载荷可能含敏感信息，限制数据库和备份访问。V17 修正非 UTC 下 DTU 中断时间比较，核验恢复后新样本可生效。
 
 ### 运行阈值
 
