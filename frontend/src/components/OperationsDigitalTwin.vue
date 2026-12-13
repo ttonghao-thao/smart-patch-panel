@@ -2,11 +2,14 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { CSS2DObject, CSS2DRenderer } from 'three/examples/jsm/renderers/CSS2DRenderer.js';
-import { onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import type { DigitalTwinFloor, DigitalTwinRack, DigitalTwinSceneData } from '../types/operationsScreen';
-import { rackSceneDimensions, rackScenePositions, sceneSignature } from '../utils/digitalTwin';
+import { rackSceneDimensions, rackScenePosition, planSize, sceneSignature } from '../utils/digitalTwin';
 
-type SceneMode = 'building' | 'cutaway';
+import { useScreenPlans } from '../utils/screenPlans';
+import OperationsFloorView from './OperationsFloorView.vue';
+
+type SceneMode = 'building' | 'cutaway' | 'plan';
 
 interface FloorSceneEntry {
   floor: DigitalTwinFloor;
@@ -14,6 +17,8 @@ interface FloorSceneEntry {
   slab: THREE.Mesh<THREE.BoxGeometry, THREE.MeshStandardMaterial>;
   edge: THREE.LineSegments<THREE.EdgesGeometry, THREE.LineBasicMaterial>;
   label: CSS2DObject;
+  drawing: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
+  rackGroup: THREE.Group;
   racks: RackSceneEntry[];
 }
 
@@ -25,9 +30,9 @@ interface RackSceneEntry {
 
 const BUILDING_WIDTH = 8.8;
 const BUILDING_DEPTH = 5.35;
-const FLOOR_HEIGHT = 1.42;
+const FLOOR_HEIGHT = 2.15;
 const FLOOR_SLAB_HEIGHT = 0.13;
-const CUTAWAY_OFFSET = 1.55;
+const CUTAWAY_OFFSET = 1.8;
 const STATE_COLORS = { alert: 0xfb7185, offline: 0xfbbf24, normal: 0x34d399, unknown: 0x7c94ad };
 
 const props = defineProps<{
@@ -50,6 +55,9 @@ const hoveredFloor = ref<DigitalTwinFloor>();
 const hoveredRack = ref<DigitalTwinRack>();
 const sceneMode = ref<SceneMode>('building');
 const autoRotate = ref(false);
+const expanded = ref(true);
+const layers = reactive({ 房间: true, 信息点: true, 机柜: true, 告警: true });
+let pointerStart: { x: number; y: number } | undefined;
 
 let renderer: THREE.WebGLRenderer | undefined;
 let labelRenderer: CSS2DRenderer | undefined;
@@ -64,6 +72,25 @@ let interactiveObjects: THREE.Object3D[] = [];
 let floorEntries: FloorSceneEntry[] = [];
 let hoveredObject: THREE.Object3D | undefined;
 let needsRender = true;
+const selectedFloor = computed(() => props.data.floors.find(f => f.id === props.selectedFloorId));
+const { plans, refresh } = useScreenPlans(
+  () => props.data.floors.map(f => f.id),
+  () => sceneMode.value === 'plan' ? props.selectedFloorId : undefined,
+  id => {
+    const entry = floorEntries.find(item => item.floor.id === id);
+    if (entry) {
+      applyDrawing(entry);
+      syncBuildingState();
+    }
+  }
+);
+watch(expanded, () => updateFloorTargets());
+const selectedPlan = computed(() => plans.get(props.selectedFloorId ?? -1));
+defineExpose({ refreshPlans: refresh });
+watch(sceneMode, mode => {
+  clearHover();
+  if (mode !== 'plan') handleResize();
+}, { flush: 'post' });
 
 watch(() => props.data, () => {
   if (!scene) return;
@@ -80,7 +107,10 @@ watch(() => props.selectedFloorId, () => {
 
 watch(() => props.selectedRackId, () => updateHighlights());
 watch(() => props.focusRequest, () => {
-  if (props.selectedFloorId != null) setSceneMode('cutaway');
+  if (props.selectedFloorId == null) return;
+  if (sceneMode.value !== 'plan') setSceneMode('cutaway');
+  layers.机柜 = true;
+  layers.告警 = true;
 });
 
 function floorLabel(floor: DigitalTwinFloor) {
@@ -173,7 +203,7 @@ function addBackdrop() {
   const materials = Array.isArray(grid.material) ? grid.material : [grid.material];
   materials.forEach((material) => {
     material.transparent = true;
-    material.opacity = 0.34;
+    material.opacity = 0.22;
   });
   grid.position.y = buildingBottom(props.data.floors.length) - 0.26;
   buildingModel?.add(grid);
@@ -200,9 +230,8 @@ function addBuilding(floors: DigitalTwinFloor[]) {
   const model = buildingModel;
   if (!model || !floors.length) return;
   const bottom = buildingBottom(floors.length);
-  const top = buildingTop(floors.length);
+
   addBuildingBase(bottom);
-  addStructureFrame(bottom, top);
 
   floors.forEach((floor, index) => {
     const baseY = floorBaseY(index, floors.length);
@@ -224,14 +253,36 @@ function addBuilding(floors: DigitalTwinFloor[]) {
     group.add(slab);
     interactiveObjects.push(slab);
 
-    addFloorWalls(group, baseY);
     const edge = addFloorEdges(group, baseY);
     const label = addFloorLabel(group, baseY);
-    const racks = addRacks(group, floor, baseY);
-    floorEntries.push({ floor, group, slab, edge, label, racks });
+    const drawing = new THREE.Mesh(new THREE.PlaneGeometry(1, 1),
+      new THREE.MeshBasicMaterial({ toneMapped: false }));
+    drawing.rotation.x = -Math.PI / 2;
+    drawing.position.y = baseY + FLOOR_SLAB_HEIGHT / 2 + 0.005;
+    const rackGroup = new THREE.Group();
+    group.add(drawing, rackGroup);
+    const entry = { floor, group, slab, edge, label, drawing, rackGroup, racks: [] };
+    floorEntries.push(entry);
+    applyDrawing(entry);
   });
+}
 
-  addRoof(top);
+function applyDrawing(entry: FloorSceneEntry) {
+  const { floor, drawing, slab, edge, rackGroup } = entry;
+  const plan = plans.get(floor.id);
+  const size = planSize(plan?.ratio || BUILDING_WIDTH / BUILDING_DEPTH, BUILDING_WIDTH, BUILDING_DEPTH);
+  drawing.scale.set(size.width, size.depth, 1);
+  slab.scale.set(size.width / BUILDING_WIDTH, 1, size.depth / BUILDING_DEPTH);
+  edge.scale.copy(slab.scale);
+  drawing.material.map = plan?.texture ?? null;
+  drawing.material.needsUpdate = true;
+  drawing.visible = !!plan?.texture;
+  const old = new Set<THREE.Object3D>(entry.racks.map(r => r.body));
+  if (hoveredObject && old.has(hoveredObject)) clearHover();
+  interactiveObjects = interactiveObjects.filter(obj => !old.has(obj));
+  disposeObjects(rackGroup);
+  rackGroup.clear();
+  entry.racks = addRacks(rackGroup, floor, slab.position.y, size);
 }
 
 function addBuildingBase(bottom: number) {
@@ -256,68 +307,6 @@ function addBuildingBase(bottom: number) {
   buildingModel?.add(inset);
 }
 
-function addStructureFrame(bottom: number, top: number) {
-  const height = top - bottom;
-  const columnGeometry = new THREE.BoxGeometry(0.13, height, 0.13);
-  const columnMaterial = new THREE.MeshStandardMaterial({
-    color: 0x557392,
-    emissive: 0x22364e,
-    emissiveIntensity: 0.12,
-    metalness: 0.72,
-    roughness: 0.25
-  });
-  [
-    [-BUILDING_WIDTH / 2, -BUILDING_DEPTH / 2],
-    [BUILDING_WIDTH / 2, -BUILDING_DEPTH / 2],
-    [-BUILDING_WIDTH / 2, BUILDING_DEPTH / 2],
-    [BUILDING_WIDTH / 2, BUILDING_DEPTH / 2]
-  ].forEach(([x, z]) => {
-    const column = new THREE.Mesh(columnGeometry, columnMaterial);
-    column.position.set(x, bottom + height / 2, z);
-    buildingModel?.add(column);
-  });
-
-  const facadeMaterial = new THREE.MeshPhysicalMaterial({
-    color: 0x57769b,
-    transparent: true,
-    opacity: 0.075,
-    roughness: 0.2,
-    metalness: 0.05,
-    side: THREE.DoubleSide,
-    depthWrite: false
-  });
-  const back = new THREE.Mesh(new THREE.PlaneGeometry(BUILDING_WIDTH, height), facadeMaterial);
-  back.position.set(0, bottom + height / 2, -BUILDING_DEPTH / 2);
-  buildingModel?.add(back);
-  const left = new THREE.Mesh(new THREE.PlaneGeometry(BUILDING_DEPTH, height), facadeMaterial);
-  left.rotation.y = Math.PI / 2;
-  left.position.set(-BUILDING_WIDTH / 2, bottom + height / 2, 0);
-  buildingModel?.add(left);
-}
-
-function addRoof(top: number) {
-  const roof = new THREE.Mesh(
-    new THREE.BoxGeometry(BUILDING_WIDTH + 0.18, 0.16, BUILDING_DEPTH + 0.18),
-    new THREE.MeshStandardMaterial({
-      color: 0x455e7c,
-      emissive: 0x2b4263,
-      emissiveIntensity: 0.12,
-      metalness: 0.55,
-      roughness: 0.3,
-      transparent: true,
-      opacity: 0.82
-    })
-  );
-  roof.position.y = top;
-  buildingModel?.add(roof);
-  const roofEdge = new THREE.LineSegments(
-    boxEdges(BUILDING_WIDTH + 0.2, 0.18, BUILDING_DEPTH + 0.2),
-    new THREE.LineBasicMaterial({ color: 0x92a9c5, transparent: true, opacity: 0.68 })
-  );
-  roofEdge.position.y = top;
-  buildingModel?.add(roofEdge);
-}
-
 function boxEdges(width: number, height: number, depth: number) {
   const box = new THREE.BoxGeometry(width, height, depth);
   const edges = new THREE.EdgesGeometry(box);
@@ -327,36 +316,12 @@ function boxEdges(width: number, height: number, depth: number) {
 
 function addFloorEdges(group: THREE.Group, baseY: number) {
   const edge = new THREE.LineSegments(
-    boxEdges(BUILDING_WIDTH, FLOOR_HEIGHT - 0.12, BUILDING_DEPTH),
+    boxEdges(BUILDING_WIDTH, FLOOR_SLAB_HEIGHT, BUILDING_DEPTH),
     new THREE.LineBasicMaterial({ transparent: true, opacity: 0.53 })
   );
-  edge.position.y = baseY + (FLOOR_HEIGHT - 0.12) / 2;
+  edge.position.y = baseY;
   group.add(edge);
   return edge;
-}
-
-function addFloorWalls(group: THREE.Group, baseY: number) {
-  const material = new THREE.MeshPhysicalMaterial({
-    color: 0x547497,
-    transparent: true,
-    opacity: 0.095,
-    roughness: 0.18,
-    metalness: 0.04,
-    side: THREE.DoubleSide,
-    depthWrite: false
-  });
-  const wallHeight = FLOOR_HEIGHT - 0.2;
-  const walls = [
-    { geometry: new THREE.PlaneGeometry(BUILDING_WIDTH - 0.14, wallHeight), position: [0, baseY + wallHeight / 2, -BUILDING_DEPTH / 2 + 0.04], rotationY: 0 },
-    { geometry: new THREE.PlaneGeometry(BUILDING_DEPTH - 0.14, wallHeight), position: [-BUILDING_WIDTH / 2 + 0.04, baseY + wallHeight / 2, 0], rotationY: Math.PI / 2 },
-    { geometry: new THREE.PlaneGeometry(BUILDING_DEPTH - 0.14, wallHeight), position: [BUILDING_WIDTH / 2 - 0.04, baseY + wallHeight / 2, 0], rotationY: Math.PI / 2 }
-  ];
-  walls.forEach((wall) => {
-    const mesh = new THREE.Mesh(wall.geometry, material);
-    mesh.position.set(wall.position[0], wall.position[1], wall.position[2]);
-    mesh.rotation.y = wall.rotationY;
-    group.add(mesh);
-  });
 }
 
 function addFloorLabel(group: THREE.Group, baseY: number) {
@@ -365,17 +330,19 @@ function addFloorLabel(group: THREE.Group, baseY: number) {
   element.setAttribute('aria-hidden', 'true');
   element.append(document.createElement('strong'), document.createElement('span'));
   const label = new CSS2DObject(element);
-  label.position.set(-BUILDING_WIDTH / 2 - 0.32, baseY + 0.72, BUILDING_DEPTH / 2 - 0.25);
+  label.position.set(-BUILDING_WIDTH / 2, baseY + 0.28, 1.5);
   group.add(label);
   return label;
 }
 
-function addRacks(group: THREE.Group, floor: DigitalTwinFloor, baseY: number) {
-  const positions = rackScenePositions(floor.racks);
-  return floor.racks.map((rack, index) => {
+function addRacks(group: THREE.Group, floor: DigitalTwinFloor, baseY: number, size: { width: number; depth: number }) {
+  const locations = plans.get(floor.id)?.locations;
+  return floor.racks.flatMap(rack => {
+    const point = locations?.get(rack.id);
+    if (!point) return [];
+    const position = rackScenePosition(point, size);
     const dimensions = rackSceneDimensions(rack, FLOOR_HEIGHT);
     const rackGroup = new THREE.Group();
-    const position = positions[index];
     rackGroup.position.set(position.x, baseY + FLOOR_SLAB_HEIGHT / 2, position.z);
     rackGroup.rotation.y = Number(rack.rotation_y || 0);
     group.add(rackGroup);
@@ -435,8 +402,9 @@ function syncBuildingState() {
     entry.label.element.dataset.state = state;
     entry.label.element.querySelector('strong')!.textContent = floorLabel(floor);
     entry.label.element.querySelector('span')!.textContent = `机柜 ${floor.rack_count} · 告警 ${floor.alert_count}`;
-    entry.racks.forEach((entry, rackIndex) => {
-      const rack = floor.racks[rackIndex];
+    const racks = new Map(floor.racks.map(rack => [rack.id, rack]));
+    entry.racks.forEach(entry => {
+      const rack = racks.get(entry.body.userData.rack.id)!;
       const color = STATE_COLORS[floorState(rack)];
       entry.body.userData = { kind: 'rack', rack, floor };
       entry.body.material.emissive.setHex(color);
@@ -453,7 +421,7 @@ function syncBuildingState() {
 
 function setSceneMode(mode: SceneMode) {
   sceneMode.value = mode;
-  if (mode === 'cutaway' && !props.selectedFloorId && props.data.floors[0]) {
+  if (mode !== 'building' && !props.selectedFloorId && props.data.floors[0]) {
     emit('floorSelect', props.data.floors[0]);
   }
   updateFloorTargets();
@@ -461,7 +429,7 @@ function setSceneMode(mode: SceneMode) {
 }
 
 function selectFloorFromNavigator(floor: DigitalTwinFloor) {
-  sceneMode.value = 'cutaway';
+  if (sceneMode.value !== 'plan') sceneMode.value = 'cutaway';
   emit('floorSelect', floor);
   updateFloorTargets(Number(floor.id));
   updateHighlights(Number(floor.id));
@@ -469,6 +437,7 @@ function selectFloorFromNavigator(floor: DigitalTwinFloor) {
 
 function resetScene() {
   sceneMode.value = 'building';
+  expanded.value = true;
   updateFloorTargets();
   updateHighlights();
   resetCamera();
@@ -477,6 +446,8 @@ function resetScene() {
 function updateFloorTargets(selectedId = props.selectedFloorId) {
   floorEntries.forEach((entry) => {
     const active = Number(entry.floor.id) === Number(selectedId);
+    const compact = sceneMode.value === 'building' && !expanded.value;
+    entry.group.userData.targetY = compact ? -0.36 * (entry.slab.position.y - buildingBottom(floorEntries.length)) : 0;
     entry.group.userData.targetX = sceneMode.value === 'cutaway' && active ? CUTAWAY_OFFSET : 0;
   });
 }
@@ -488,6 +459,7 @@ function updateHighlights(selectedId = props.selectedFloorId) {
     const hovered = Number(entry.floor.id) === Number(hoveredFloor.value?.id);
     const dimmed = sceneMode.value === 'cutaway' && !active;
     const state = floorState(entry.floor);
+    entry.drawing.visible = !dimmed && !!entry.drawing.material.map;
     material.opacity = dimmed ? 0.34 : active || hovered ? 0.96 : Number(entry.slab.userData.baseOpacity || 0.82);
     material.emissiveIntensity = active || hovered ? 0.3 : 0.12;
     entry.edge.material.color.setHex(active ? 0x60a5fa : STATE_COLORS[state]);
@@ -512,7 +484,7 @@ function resetCamera() {
   if (!camera || !controls) return;
   const floorCount = Math.max(props.data.floors.length, 1);
   const sceneHeight = Math.max(FLOOR_HEIGHT * floorCount, 2.2);
-  const targetY = buildingBottom(floorCount) + sceneHeight * 0.52;
+  const targetY = buildingBottom(floorCount) + sceneHeight * 0.43;
   const target = new THREE.Vector3(0.1, targetY, 0);
   const buildingRadius = Math.sqrt(
     (BUILDING_WIDTH / 2) ** 2
@@ -521,11 +493,11 @@ function resetCamera() {
   );
   const halfFov = THREE.MathUtils.degToRad(camera.fov / 2);
   const fitAngle = Math.min(halfFov, Math.atan(Math.tan(halfFov) * camera.aspect));
-  const distance = Math.max(14, buildingRadius / Math.sin(fitAngle) * 1.05);
+  const distance = Math.max(13, buildingRadius / Math.sin(fitAngle) * 1.01);
   controls.maxDistance = Math.max(28, distance * 1.6);
   camera.far = Math.max(120, distance * 3);
   camera.updateProjectionMatrix();
-  const viewDirection = new THREE.Vector3(0.53, 0.42, 0.73).normalize();
+  const viewDirection = new THREE.Vector3(0.39, 0.56, 0.83).normalize();
   const position = target.clone().add(viewDirection.multiplyScalar(distance));
   camera.position.copy(position);
   controls.target.copy(target);
@@ -536,6 +508,7 @@ function resetCamera() {
 
 function bindPointerEvents() {
   if (!renderer) return;
+  renderer.domElement.addEventListener('pointerdown', onPointerDown);
   renderer.domElement.addEventListener('pointermove', onPointerMove);
   renderer.domElement.addEventListener('pointerleave', clearHover);
   renderer.domElement.addEventListener('click', onPointerClick);
@@ -561,7 +534,12 @@ function clearHover() {
   updateHighlights();
 }
 
+function onPointerDown(event: PointerEvent) {
+  pointerStart = { x: event.clientX, y: event.clientY };
+}
+
 function onPointerClick(event: MouseEvent) {
+  if (pointerStart && Math.hypot(event.clientX - pointerStart.x, event.clientY - pointerStart.y) > 5) return;
   const object = hitObject(event);
   const floor = object?.userData.floor as DigitalTwinFloor | undefined;
   if (object?.userData.kind === 'rack') {
@@ -596,13 +574,16 @@ function hitObject(event: MouseEvent | PointerEvent) {
 
 function animate() {
   animationId = requestAnimationFrame(animate);
-  if (document.hidden || !renderer || !scene || !camera) return;
+  if (sceneMode.value === 'plan' || document.hidden || !renderer || !scene || !camera) return;
   floorEntries.forEach((entry) => {
-    const target = Number(entry.group.userData.targetX || 0);
-    if (entry.group.position.x === target) return;
-    entry.group.position.x = Math.abs(entry.group.position.x - target) < 0.002
-      ? target : THREE.MathUtils.lerp(entry.group.position.x, target, 0.14);
-    invalidate();
+    for (const axis of ['x', 'y'] as const) {
+      const target = axis === 'x' ? entry.group.userData.targetX : entry.group.userData.targetY;
+      const current = entry.group.position[axis];
+      if (current === target) continue;
+      entry.group.position[axis] = Math.abs(current - target) < 0.002
+        ? target : THREE.MathUtils.lerp(current, target, 0.14);
+      invalidate();
+    }
   });
   if (controls) {
     controls.autoRotate = autoRotate.value && sceneMode.value === 'building' && !hoveredObject;
@@ -617,7 +598,7 @@ function animate() {
 
 function handleResize() {
   const host = canvasHost.value;
-  if (!host || !renderer || !labelRenderer || !camera) return;
+  if (sceneMode.value === 'plan' || !host || !renderer || !labelRenderer || !camera) return;
   const width = Math.max(host.clientWidth, 1);
   const height = Math.max(host.clientHeight, 1);
   camera.aspect = width / height;
@@ -643,6 +624,7 @@ function disposeScene() {
   controls?.dispose();
   controls = undefined;
   if (renderer) {
+    renderer.domElement.removeEventListener('pointerdown', onPointerDown);
     renderer.domElement.removeEventListener('pointermove', onPointerMove);
     renderer.domElement.removeEventListener('pointerleave', clearHover);
     renderer.domElement.removeEventListener('click', onPointerClick);
@@ -686,10 +668,6 @@ function buildingBottom(floorCount: number) {
   return -Math.max(floorCount, 1) * FLOOR_HEIGHT / 2;
 }
 
-function buildingTop(floorCount: number) {
-  return buildingBottom(floorCount) + Math.max(floorCount, 1) * FLOOR_HEIGHT + 0.08;
-}
-
 function floorBaseY(index: number, floorCount: number) {
   return buildingBottom(floorCount) + (floorCount - 1 - index) * FLOOR_HEIGHT;
 }
@@ -704,17 +682,17 @@ onUnmounted(disposeScene);
 
 <template>
   <div class="digital-twin-shell" :data-scene-mode="sceneMode">
-    <div v-if="webglAvailable && data.floors.length" ref="canvasHost" class="digital-twin-host"></div>
-    <div v-else-if="webglAvailable" class="digital-twin-empty">
-      <span>当前楼栋暂无楼层与机柜数据</span>
-    </div>
-    <div v-else class="digital-twin-fallback">
+    <OperationsFloorView v-if="sceneMode === 'plan' && selectedFloor" :layers="layers" :floor="selectedFloor"
+      :plan="selectedPlan" :selected-rack-id="selectedRackId" :focus-request="focusRequest"
+      @rack-select="emit('rackSelect', $event)" @rack-open="emit('rackOpen', $event)" @retry="refresh" />
+    <div v-if="webglAvailable && data.floors.length" v-show="sceneMode !== 'plan'" ref="canvasHost" class="digital-twin-host"></div>
+    <div v-else-if="sceneMode !== 'plan'" class="digital-twin-fallback">
       <strong>浏览器未启用 WebGL</strong>
       <span>已切换为楼层数据概览，三维场景暂不可用</span>
     </div>
 
     <nav v-if="data.floors.length" class="floor-navigator" aria-label="楼层导航">
-      <span class="floor-nav-title">楼层</span>
+      <span class="floor-nav-title">楼层 · 机柜数</span>
       <button
         v-for="floor in data.floors"
         :key="floor.id"
@@ -728,23 +706,31 @@ onUnmounted(disposeScene);
         <i :class="floorState(floor)" aria-hidden="true"></i>
         <strong>{{ floorLabel(floor) }}</strong>
         <small>{{ floor.rack_count }}</small>
+        <span class="plan-status" :class="{ failed: plans.get(floor.id)?.status === '加载失败' }">
+          {{ plans.get(floor.id)?.status === '已加载' ? (plans.get(floor.id)?.asset?.sourceSheetId ? 'CAD' : '户型图') : plans.get(floor.id)?.status || '等待加载' }}
+        </span>
       </button>
     </nav>
 
-    <div v-if="data.floors.length && webglAvailable" class="scene-mode-control">
-      <button type="button" :aria-pressed="sceneMode === 'building'" @click="setSceneMode('building')">整栋</button>
+    <div v-if="data.floors.length" class="scene-mode-control">
+      <button type="button" :aria-pressed="sceneMode === 'building'" @click="setSceneMode('building')">3D 整栋</button>
       <button type="button" :aria-pressed="sceneMode === 'cutaway'" @click="setSceneMode('cutaway')">剖视</button>
-      <button type="button" title="恢复默认视角" @click="resetScene">重置</button>
-      <button type="button" title="整栋视图自动旋转" :aria-pressed="autoRotate" @click="autoRotate = !autoRotate">自动旋转</button>
+      <button type="button" :aria-pressed="sceneMode === 'plan'" @click="setSceneMode('plan')">2D 平面图</button>
+      <button v-if="sceneMode === 'building' && webglAvailable" type="button" :aria-pressed="expanded"
+        @click="expanded = !expanded">分层展开</button>
+      <button v-if="sceneMode !== 'plan' && webglAvailable" type="button" title="恢复默认视角" @click="resetScene">重置</button>
+      <button v-if="sceneMode !== 'plan' && webglAvailable" type="button" title="整栋视图自动旋转" :aria-pressed="autoRotate" @click="autoRotate = !autoRotate">自动旋转</button>
     </div>
 
-    <div v-if="hoveredRack" class="digital-twin-hover-card">
+    <span v-if="sceneMode !== 'plan' && selectedRackId && selectedPlan && !selectedPlan.locations.has(selectedRackId) && selectedPlan.status !== '加载中'"
+      class="missing-pin" role="status">所选机柜无可靠坐标，仅列表展示</span>
+    <div v-if="hoveredRack && sceneMode !== 'plan'" class="digital-twin-hover-card">
       <strong>{{ hoveredRack.name }}</strong>
       <span>{{ hoveredRack.code }} · {{ hoveredRack.room_name || '未关联机房' }}</span>
       <span>设备 {{ hoveredRack.device_count || 0 }} · DTU {{ hoveredRack.dtu_online || 0 }}/{{ hoveredRack.dtu_total || 0 }}</span>
       <small>双击进入机柜工作台</small>
     </div>
-    <div v-else-if="hoveredFloor" class="digital-twin-hover-card">
+    <div v-else-if="hoveredFloor && sceneMode !== 'plan'" class="digital-twin-hover-card">
       <strong>{{ floorLabel(hoveredFloor) }}</strong>
       <span>房间 {{ hoveredFloor.room_count }} · 机柜 {{ hoveredFloor.rack_count }}</span>
       <span>设备 {{ hoveredFloor.device_count }} · 告警 {{ hoveredFloor.alert_count }}</span>
@@ -763,7 +749,6 @@ onUnmounted(disposeScene);
 }
 
 .digital-twin-host,
-.digital-twin-empty,
 .digital-twin-fallback {
   grid-area: 2 / 2;
   position: relative;
@@ -775,7 +760,6 @@ onUnmounted(disposeScene);
   background: var(--ops-canvas);
 }
 
-.digital-twin-empty,
 .digital-twin-fallback {
   display: flex;
   flex-direction: column;
@@ -826,6 +810,9 @@ onUnmounted(disposeScene);
   padding-right: 3px;
 }
 
+.plan-status { grid-column: 2 / -1; color: var(--ops-muted); font-size: 11px; }
+.plan-status.failed { color: var(--ops-danger); }
+.digital-twin-host { background: radial-gradient(ellipse at 48% 40%, var(--ops-panel), var(--ops-selected)); }
 .floor-nav-title {
   padding: 5px 6px;
   color: var(--ops-muted);
@@ -867,7 +854,7 @@ onUnmounted(disposeScene);
 
 .scene-mode-control { grid-area: 1 / 2; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
 
-.digital-twin-hover-card {
+.missing-pin, .digital-twin-hover-card {
   position: absolute;
   left: max(100px, 22%);
   bottom: 8px;
@@ -884,5 +871,6 @@ onUnmounted(disposeScene);
   pointer-events: none;
 }
 
+.missing-pin { color: var(--ops-warning); }
 .digital-twin-hover-card strong { color: var(--ops-text); }
 </style>

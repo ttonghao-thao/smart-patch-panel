@@ -66,7 +66,7 @@ DTU 参数下发统一使用独立任务事务。先提交任务、目标、尝�
 
 全局主题在 [theme.css](../frontend/src/styles/theme.css) 定义。侧栏和工作台按账号与页面记忆浏览器内的布局。机柜、端口与楼层页面复用 [WorkbenchLayout](../frontend/src/components/WorkbenchLayout.vue) 分配导航、画布及详情空间。实施阶段、组件约定与浏览器回归入口统一见[前端 UI 设计与实施](FRONTEND_UI.md)。
 
-端口概览以认证SSE接收失效通知再重读REST；机柜/告警WebSocket先通过认证REST取得30秒一次性票据，再在握手时消费票据并建立用户Principal。票据存于Backend进程内，因此当前单实例拓扑下有效；若Backend改为多实例，必须先改为共享或可验证票据。DTU/CAD/扫描/VCT仍使用轮询。具体契约见[INTERFACES认证](INTERFACES.md#auth)。Three.js运营场景是程序构造的资源视图，不是实测BIM。
+端口概览以认证SSE接收失效通知再重读REST；机柜/告警WebSocket先通过认证REST取得30秒一次性票据，再在握手时消费票据并建立用户Principal。票据存于Backend进程内，因此当前单实例拓扑下有效；若Backend改为多实例，必须先改为共享或可验证票据。DTU/CAD/扫描/VCT仍使用轮询。具体契约见[INTERFACES认证](INTERFACES.md#auth)。Three.js 运营场景按层叠放正式底图，层距和各层缩放仅用于展示。2D 视图与楼栋工作台共享百分比坐标、配准和标记组件。[大屏设计](changes/2026-11-30-operations-screen.md)
 
 ## 部署拓扑
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { DigitalTwinRack, DigitalTwinSceneData } from '../types/operationsScreen';
-import { rackSceneDimensions, rackScenePositions, ratioPercent, sceneSignature } from './digitalTwin';
+import type { DigitalTwinSceneData } from '../types/operationsScreen';
+import { rackSceneDimensions, rackScenePosition, planSize, ratioPercent, sceneSignature } from './digitalTwin';
 
 describe('digital twin scene helpers', () => {
   it('calculates bounded percentages and handles empty totals', () => {
@@ -12,29 +12,11 @@ describe('digital twin scene helpers', () => {
     expect(ratioPercent(-10, 100)).toBe(0);
   });
 
-  it('normalizes explicit rack layout coordinates into the scene', () => {
-    const racks = [
-      { id: 1, code: 'R1', name: 'R1', x: 10, z: 20 },
-      { id: 2, code: 'R2', name: 'R2', x: 30, z: 40 }
-    ] satisfies DigitalTwinRack[];
-    expect(rackScenePositions(racks)).toEqual([
-      { x: -2.7, z: -1.25 },
-      { x: 2.7, z: 1.25 }
-    ]);
-  });
-
-  it('uses a stable centered grid when no rack layout coordinates exist', () => {
-    const racks = Array.from({ length: 4 }, (_, index) => ({
-      id: index + 1,
-      code: `R${index + 1}`,
-      name: `机柜 ${index + 1}`
-    })) satisfies DigitalTwinRack[];
-    expect(rackScenePositions(racks)).toEqual([
-      { x: -0.46, z: -0.39 },
-      { x: 0.46, z: -0.39 },
-      { x: -0.46, z: 0.39 },
-      { x: 0.46, z: 0.39 }
-    ]);
+  it('preserves drawing aspect and top-left percent origin for every floor', () => {
+    const landscape = planSize(2, 8, 5);
+    expect(landscape).toEqual({ width: 8, depth: 4 });
+    expect(planSize(.5, 8, 5)).toEqual({ width: 2.5, depth: 5 });
+    expect(rackScenePosition([25, 100], landscape)).toEqual({ x: -2, z: 2 });
   });
 
   it('changes the scene signature for geometry without rebuilding it for timestamps or operating status', () => {

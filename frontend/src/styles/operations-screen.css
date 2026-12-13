@@ -1,17 +1,34 @@
-.operations-screen {
-  --ops-background: #0c1422;
-  --ops-panel: #111d30;
-  --ops-canvas: #0e192a;
-  --ops-border: #293a50;
-  --ops-text: #e2e8f0;
-  --ops-muted: #94a3b8;
-  --ops-accent: #60a5fa;
-  --ops-selected: #1b3554;
-  --ops-good: #34d399;
-  --ops-warning: #fbbf24;
-  --ops-danger: #fb7185;
-  --ops-gap: clamp(8px, .8vw, 16px);
+.operations-screen[data-theme="dark"] {
+  --ops-background: #152338;
+  --ops-panel: #21334b;
+  --ops-canvas: #1b2b42;
+  --ops-border: #405571;
+  --ops-text: #f0f5fd;
+  --ops-muted: #b1c3da;
+  --ops-accent: #83bdff;
+  --ops-selected: #29496b;
+  --ops-good: #54e1ba;
+  --ops-warning: #ffca66;
+  --ops-danger: #ff919d;
   color-scheme: dark;
+}
+
+.operations-screen {
+  --ops-background: #edf2f8;
+  --ops-panel: #fff;
+  --ops-canvas: #f5f8fc;
+  --ops-border: #d5dfeb;
+  --ops-text: #152944;
+  --ops-muted: #536781;
+  --ops-accent: #155eca;
+  --ops-selected: #e6f1ff;
+  --ops-good: #00735f;
+  --ops-warning: #a25105;
+  --ops-danger: #c02c47;
+  color-scheme: light;
+  --ops-gap: clamp(8px, .8vw, 16px);
+  --spp-radius: 10px;
+  --spp-radius-small: 6px;
   display: flex;
   flex-direction: column;
   gap: var(--ops-gap);
@@ -61,8 +78,8 @@
   width: 28px;
   height: 28px;
   border-radius: var(--spp-radius);
-  color: #b8d6ff;
-  background: var(--ops-selected);
+  color: white;
+  background: linear-gradient(135deg, #348bfb, #1750bc);
   font-weight: 700;
 }
 .screen-header-meta { gap: 12px; color: var(--ops-muted); }
@@ -103,11 +120,13 @@ a.screen-button { color: var(--ops-text); }
 }
 
 .screen-metrics {
+  margin-top: 0;
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: var(--ops-gap);
   flex: none;
 }
+.metric, .screen-panel { box-shadow: 0 3px 10px #1535580a, 0 1px 2px #15355808; }
 .metric {
   position: relative;
   display: flex;
@@ -122,13 +141,13 @@ a.screen-button { color: var(--ops-text); }
 }
 a.metric { color: var(--ops-text); }
 .metric:hover { border-color: var(--ops-accent); }
-.metric > span { padding-right: 13px; font-weight: 550; }
-.metric strong { margin-block: auto; font-size: clamp(24px, 2.05vw, 40px); font-weight: 650; line-height: 1.18; }
+.metric > span { min-width: 0; color: var(--ops-muted); padding-right: 13px; font-weight: 550; }
+.metric strong { color: var(--ops-text); letter-spacing: -.025em; margin-block: auto; font-size: clamp(24px, 2.05vw, 40px); font-weight: 650; line-height: 1.18; }
 .metric small { padding-top: 2px; color: var(--ops-muted); font-size: 12px; }
 .metric-arrow { position: absolute; top: 11px; right: 7px; width: 12px; height: 12px; color: var(--ops-muted); }
-.tone-danger { color: var(--ops-danger); }
-.tone-warning { color: var(--ops-warning); }
-.tone-good { color: var(--ops-good); }
+.metric .tone-danger, .tone-danger { color: var(--ops-danger); }
+.metric .tone-warning, .tone-warning { color: var(--ops-warning); }
+.metric .tone-good, .tone-good { color: var(--ops-good); }
 .metric strong, .capacity-metrics dd, .selection-metrics dd, time { font-variant-numeric: tabular-nums; }
 
 .screen-layout {
@@ -148,6 +167,7 @@ a.metric { color: var(--ops-text); }
 .left-column { grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); }
 .right-column { grid-template-rows: minmax(0, 1.18fr) minmax(0, .82fr); }
 .screen-panel {
+  padding: 0;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -158,6 +178,7 @@ a.metric { color: var(--ops-text); }
   background: var(--ops-panel);
 }
 .panel-header {
+  background: linear-gradient(110deg, var(--ops-canvas), var(--ops-panel));
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -196,7 +217,7 @@ a.metric { color: var(--ops-text); }
   display: grid;
   gap: 3px;
   width: 100%;
-  padding: 6px 8px;
+  padding: 10px;
   border: 1px solid var(--ops-border);
   border-radius: var(--spp-radius-small);
   background: var(--ops-canvas);
@@ -231,7 +252,6 @@ a.metric { color: var(--ops-text); }
 .twin-header > div { min-width: 0; }
 .twin-header p { overflow-wrap: anywhere; }
 .twin-header-status { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
-.scene-tag { padding: 2px 6px; border: 1px solid var(--ops-border); border-radius: var(--spp-radius-small); font-size: 12px; }
 .screen-scene { flex: 1; min-height: 0; padding: 8px 9px; }
 .scene-empty {
   display: flex;
@@ -273,7 +293,7 @@ a.metric { color: var(--ops-text); }
   align-items: start;
   width: 100%;
   gap: 5px;
-  padding: 6px 0;
+  padding: 9px 0;
   border: 0;
   border-bottom: 1px solid var(--ops-border);
   background: transparent;

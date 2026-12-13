@@ -20,8 +20,12 @@ import { useRoute, useRouter } from 'vue-router';
 import http, { listResource } from '../api/http';
 import WorkbenchLayout from '../components/WorkbenchLayout.vue';
 import { useAuthStore } from '../stores/auth';
-import { cadTransform } from '../utils/cadGeometryView';
-import type { CadGeometry, CadPosition, CadRegistration } from '../types/cadRecognition';
+import FloorPlan from '../components/FloorPlan.vue';
+import {
+  type MapAsset, type FloorMarker, type MarkerType, type InfoPointDetail, type PublishedDrawingFeature,
+  normalizeMapAsset, normalizeMarker, normalizeInfoPoint, projectFeatures,
+  numberValue, stringValue, booleanValue, record
+} from '../utils/floorPlan';
 
 interface Building {
   id: number;
@@ -52,35 +56,7 @@ interface Room {
   remark?: string;
 }
 
-interface MapAsset {
-  id: number;
-  floorId: number;
-  fileName: string;
-  fileUrl: string;
-  contentType?: string;
-  assetType?: 'RASTER' | 'CAD_SVG' | 'CAD_RASTER';
-  sourceType?: 'MANUAL_UPLOAD' | 'CAD_IMPORT';
-  sourceSheetId?: number;
-  versionNo?: number;
-}
-
-type MarkerType = 'INFO_POINT' | 'NORMAL_ROOM' | 'WIRING_ROOM';
 type TreeNodeType = 'building' | 'floor' | 'room';
-
-interface FloorMarker {
-  id: number;
-  floorId: number;
-  markerType: MarkerType;
-  label?: string;
-  xPercent: number;
-  yPercent: number;
-  targetType?: string;
-  targetId?: number;
-  targetCode?: string;
-  targetName?: string;
-  targetNormalRoom?: boolean;
-  targetWiringRoom?: boolean;
-}
 
 interface ResourceTreeNode {
   key: string;
@@ -91,33 +67,6 @@ interface ResourceTreeNode {
   floor?: Floor;
   room?: Room;
   children?: ResourceTreeNode[];
-}
-
-interface InfoPointDetail {
-  id?: number;
-  floorId?: number;
-  roomId?: number;
-  mapAssetId?: number;
-  code?: string;
-  name?: string;
-  hostName?: string;
-  location?: string;
-  department?: string;
-  personName?: string;
-  macAddress?: string;
-  ipAddress?: string;
-  phone?: string;
-  importanceLevel?: string;
-  serviceType?: string;
-  status?: string;
-  xPercent?: number;
-  yPercent?: number;
-  buildingName?: string;
-  floorName?: string;
-  floorNo?: number;
-  roomName?: string;
-  roomCode?: string;
-  roomType?: string;
 }
 
 interface InfoPointSummary {
@@ -304,34 +253,10 @@ const treeProps = {
 const selectedBuilding = computed(() => buildings.value.find((item) => item.id === selectedBuildingId.value));
 const selectedFloor = computed(() => floors.value.find((item) => item.id === selectedFloorId.value));
 const selectedMap = computed(() => maps.value.find((item) => item.id === selectedMapId.value));
-type PublishedDrawingFeature = {
-  id: number; sheetId: number; targetSheetId?: number; registration?: CadRegistration; featureType: string;
-  geometry?: CadGeometry; plannedPath?: CadGeometry; xPercent?: number; yPercent?: number; label?: string;
-  estimatedMeters?: number;
-};
 const publishedDrawing = ref<PublishedDrawingFeature[]>([]);
 const showPlanning = ref(false);
 const planningWarning = ref('');
-const floorPlanning = computed(() => {
-  const sheet = selectedMap.value?.sourceSheetId;
-  if (!sheet) return [];
-  return publishedDrawing.value.flatMap(feature => {
-    const transform = feature.sheetId !== sheet && feature.targetSheetId === sheet && feature.registration
-      ? cadTransform(feature.registration) : undefined;
-    if (feature.sheetId !== sheet && !transform) return [];
-    const apply = transform?.apply || ((point: CadPosition) => point);
-    const geometry = feature.plannedPath || feature.geometry;
-    const asPath = (points: CadPosition[]) => points.map(apply).map(([x, y]) => `${x},${y}`).join(' L ');
-    const symbol = feature.featureType === 'CABINET' || feature.featureType === 'DEVICE';
-    return [{
-      ...feature,
-      path: geometry?.type === 'LineString' ? `M ${asPath(geometry.coordinates)}`
-        : geometry?.type === 'Polygon' ? geometry.coordinates.map(ring => `M ${asPath(ring)} Z`).join(' ') : undefined,
-      position: symbol && feature.xPercent != null && feature.yPercent != null
-        ? apply([feature.xPercent, feature.yPercent]) : undefined
-    }];
-  });
-});
+const floorPlanning = computed(() => projectFeatures(publishedDrawing.value, selectedMap.value?.sourceSheetId));
 
 watch([selectedFloorId, () => selectedMap.value?.sourceSheetId, showPlanning], async ([floor, source, enabled], _old, onCleanup) => {
   publishedDrawing.value = [];
@@ -1585,19 +1510,6 @@ function selectMarker(marker: FloorMarker) {
   }
 }
 
-function markerClass(type: MarkerType) {
-  return {
-    'floor-marker': true,
-    'marker-info': type === 'INFO_POINT',
-    'marker-normal': type === 'NORMAL_ROOM',
-    'marker-wiring': type === 'WIRING_ROOM'
-  };
-}
-
-function markerLabel(type: MarkerType) {
-  return markerTypes.find((item) => item.type === type)?.icon || '标';
-}
-
 function markerTooltip(marker: FloorMarker) {
   const room = markerRoomLabel(marker);
   if (marker.markerType === 'INFO_POINT') {
@@ -1707,36 +1619,6 @@ function markerCount(type: MarkerType) {
   return markers.value.filter((marker) => marker.markerType === type).length;
 }
 
-function normalizeInfoPoint(value: unknown): InfoPointDetail {
-  const item = record(value);
-  return {
-    id: numberValue(item.id),
-    floorId: numberOrUndefined(item.floorId ?? item.floor_id),
-    roomId: numberOrUndefined(item.roomId ?? item.room_id),
-    mapAssetId: numberOrUndefined(item.mapAssetId ?? item.map_asset_id),
-    code: stringValue(item.code),
-    name: stringValue(item.name),
-    hostName: stringValue(item.hostName ?? item.name),
-    location: stringValue(item.location),
-    department: stringValue(item.department),
-    personName: stringValue(item.personName ?? item.person_name),
-    macAddress: stringValue(item.macAddress ?? item.mac_address),
-    ipAddress: stringValue(item.ipAddress ?? item.ip_address),
-    phone: stringValue(item.phone),
-    importanceLevel: stringValue(item.importanceLevel ?? item.importance_level),
-    serviceType: stringValue(item.serviceType ?? item.service_type),
-    status: stringValue(item.status),
-    xPercent: item.xPercent == null && item.x_percent == null ? undefined : numberValue(item.xPercent ?? item.x_percent),
-    yPercent: item.yPercent == null && item.y_percent == null ? undefined : numberValue(item.yPercent ?? item.y_percent),
-    buildingName: stringValue(item.buildingName),
-    floorName: stringValue(item.floorName),
-    floorNo: numberOrUndefined(item.floorNo),
-    roomName: stringValue(item.roomName),
-    roomCode: stringValue(item.roomCode),
-    roomType: stringValue(item.roomType)
-  };
-}
-
 function normalizeBuilding(value: unknown): Building {
   const item = record(value);
   return {
@@ -1776,71 +1658,6 @@ function normalizeRoom(value: unknown): Room {
     wiringRoom,
     remark: stringValue(item.remark)
   };
-}
-
-function normalizeMapAsset(value: unknown): MapAsset {
-  const item = record(value);
-  return {
-    id: numberValue(item.id),
-    floorId: numberValue(item.floorId ?? item.floor_id),
-    fileName: stringValue(item.fileName ?? item.file_name),
-    fileUrl: stringValue(item.fileUrl ?? item.file_url),
-    contentType: stringValue(item.contentType ?? item.content_type),
-    assetType: stringValue(item.assetType ?? item.asset_type) as MapAsset['assetType'],
-    sourceType: stringValue(item.sourceType ?? item.source_type) as MapAsset['sourceType'],
-    sourceSheetId: numberOrUndefined(item.sourceSheetId ?? item.source_sheet_id),
-    versionNo: numberValue(item.versionNo ?? item.version_no)
-  };
-}
-
-function normalizeMarker(value: unknown): FloorMarker {
-  const item = record(value);
-  return {
-    id: numberValue(item.id),
-    floorId: numberValue(item.floorId ?? item.floor_id),
-    markerType: stringValue(item.markerType ?? item.marker_type) as MarkerType,
-    label: stringValue(item.label),
-    xPercent: numberValue(item.xPercent ?? item.x_percent),
-    yPercent: numberValue(item.yPercent ?? item.y_percent),
-    targetType: stringValue(item.targetType ?? item.target_type),
-    targetId: numberOrUndefined(item.targetId ?? item.target_id),
-    targetCode: stringValue(item.targetCode ?? item.target_code),
-    targetName: stringValue(item.targetName ?? item.target_name),
-    targetNormalRoom: booleanValue(item.targetNormalRoom ?? item.target_normal_room),
-    targetWiringRoom: booleanValue(item.targetWiringRoom ?? item.target_wiring_room)
-  };
-}
-
-function numberValue(value: unknown) {
-  if (typeof value === 'number') {
-    return value;
-  }
-  if (value === null || value === undefined || value === '') {
-    return 0;
-  }
-  return Number(value);
-}
-
-function numberOrUndefined(value: unknown) {
-  if (value === null || value === undefined || value === '') {
-    return undefined;
-  }
-  const number = Number(value);
-  return Number.isFinite(number) ? number : undefined;
-}
-
-function stringValue(value: unknown) {
-  return value === null || value === undefined ? '' : String(value);
-}
-
-function booleanValue(value: unknown) {
-  if (typeof value === 'boolean') {
-    return value;
-  }
-  if (typeof value === 'string') {
-    return value === 'true' || value === '1';
-  }
-  return Boolean(value);
 }
 
 function clamp(value: number) {
@@ -1884,10 +1701,6 @@ function uploadError(message: string) {
     method: 'POST',
     url: '/api/maps/upload'
   };
-}
-
-function record(value: unknown): Record<string, unknown> {
-  return (value || {}) as Record<string, unknown>;
 }
 
 watch(
@@ -2091,59 +1904,18 @@ onBeforeUnmount(() => {
         </div>
         <div class="plan-viewport" data-scroll-region="floor-plan">
           <div ref="planStage" class="plan-stage" :style="{ width: `${planZoom * 100}%` }" @click="addMarker">
-            <img v-if="selectedMap && canUsePlanImage" class="plan-image" draggable="false" :src="selectedMap.fileUrl" :alt="selectedMap.fileName" />
+            <FloorPlan v-if="selectedMap && canUsePlanImage" :src="selectedMap.fileUrl" :alt="selectedMap.fileName"
+              :features="floorPlanning" :markers="markers" :points="visibleInfoPoints"
+              :marker-title="markerTooltip" :point-title="infoPointTooltip" :editable="canOperate"
+              :selected-marker="selectedMarkerId" :selected-point="selectedInfoPointId"
+              @drag-start="startIconDrag" @marker-select="selectMarker" @marker-open="openMarkerTarget"
+              @point-select="point => { selectedInfoPointId = point.id; selectedMarkerId = undefined; selectedMarkerRoomId = point.roomId }"
+              @point-open="openInfoPointTarget" />
             <div v-else class="plan-placeholder">
               <el-icon><Picture /></el-icon>
               <strong>{{ selectedMap ? '当前文件不是可直接预览的图片' : '请选择或上传楼层图' }}</strong>
               <span>{{ selectedMap ? '请重新上传 JPG、JPEG、PNG，或通过 CAD 图纸识别发布 SVG 底图' : '上传失败或未选择底图时不能标记' }}</span>
             </div>
-            <svg v-if="showPlanning && floorPlanning.length" class="published-cad-geometry" viewBox="0 0 100 100"
-              preserveAspectRatio="none" role="img" aria-label="已发布的 CAD 空间和规划">
-              <template v-for="item in floorPlanning" :key="item.id">
-                <path v-if="item.path" :d="item.path" fill-rule="evenodd" vector-effect="non-scaling-stroke"
-                  :class="item.featureType === 'ROOM' ? 'room' : 'route'" />
-                <rect v-if="item.position" :x="item.position[0] - 0.65" :y="item.position[1] - 0.65"
-                  width="1.3" height="1.3" class="asset" vector-effect="non-scaling-stroke" />
-              </template>
-            </svg>
-            <el-tooltip
-              v-for="marker in markers"
-              :key="marker.id"
-              :content="markerTooltip(marker)"
-              placement="top"
-            >
-              <button
-                type="button"
-                :class="[markerClass(marker.markerType), { selected: marker.id === selectedMarkerId }]"
-                :style="{ left: `${marker.xPercent}%`, top: `${marker.yPercent}%` }"
-                :title="markerTooltip(marker)"
-                :aria-label="markerTooltip(marker)"
-                @pointerdown.stop="startIconDrag($event, 'marker', marker.id)"
-                @click.stop="selectMarker(marker)"
-                @dblclick.stop="openMarkerTarget(marker)"
-              >
-                {{ markerLabel(marker.markerType) }}
-              </button>
-            </el-tooltip>
-            <el-tooltip
-              v-for="point in visibleInfoPoints"
-              :key="`info-${point.id}`"
-              :content="infoPointTooltip(point)"
-              placement="top"
-            >
-              <button
-                type="button"
-                :class="[markerClass('INFO_POINT'), { selected: point.id === selectedInfoPointId }]"
-                :style="{ left: `${point.xPercent}%`, top: `${point.yPercent}%` }"
-                :title="infoPointTooltip(point)"
-                :aria-label="infoPointTooltip(point)"
-                @pointerdown.stop="startIconDrag($event, 'info-point', Number(point.id))"
-                @click.stop="selectedInfoPointId = point.id; selectedMarkerId = undefined; selectedMarkerRoomId = point.roomId"
-                @dblclick.stop="openInfoPointTarget(point)"
-              >
-                <el-icon aria-hidden="true"><Location /></el-icon>
-              </button>
-            </el-tooltip>
           </div>
         </div>
       </section>
@@ -2591,17 +2363,6 @@ onBeforeUnmount(() => {
   text-align: center;
 }
 
-.plan-image {
-  display: block;
-  width: 100%;
-  height: auto;
-}
-
-.published-cad-geometry { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
-.published-cad-geometry .room { fill: #3675ba24; stroke: #2490d0; stroke-width: 1.5; }
-.published-cad-geometry .route { fill: none; stroke: #087f75; stroke-width: 2; }
-.published-cad-geometry .asset { fill: #ffc266; stroke: #8a4c08; stroke-width: 1.5; }
-
 .plan-placeholder {
   display: grid;
   min-height: 245px;
@@ -2659,49 +2420,6 @@ onBeforeUnmount(() => {
 .floor-selection .el-button {
   justify-self: start;
   padding-inline: 0;
-}
-
-.floor-marker {
-  position: absolute;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 30px;
-  height: 30px;
-  color: #ffffff;
-  font-size: 12px;
-  font-weight: 700;
-  border: 2px solid #ffffff;
-  border-radius: 6px;
-  box-shadow: 0 6px 16px rgba(20, 33, 61, 0.22);
-  transform: translate(-50%, -50%);
-  cursor: grab;
-  touch-action: none;
-  user-select: none;
-}
-
-.floor-marker:active {
-  cursor: grabbing;
-}
-
-.floor-marker.selected {
-  outline: 3px solid rgba(47, 111, 237, 0.35);
-}
-
-.marker-info {
-  background: var(--spp-accent);
-}
-
-.marker-info .el-icon {
-  font-size: 18px;
-}
-
-.marker-normal {
-  background: #24a35a;
-}
-
-.marker-wiring {
-  background: #d92d0b;
 }
 
 .marker-summary {

@@ -2,6 +2,8 @@
 
 ## 恢复检查点
 
+- SCREEN-01 · 2026-12-12 · 基于 `12876ea` 完成双主题与楼层图纸适配。[本地回归](regression/operations-screen-digital-twin.md#图纸专项) 后仍需目标云端实图和长时间值守验证。
+
 - 2026-12-12 · `fix/cad-recognition-audit` · 业务基线 `c709e5d`。用 `git status --short --branch` 和 `git log -5 --oneline` 校准当前 HEAD。
 - MON-01 · 2026-12-13 · 基于 `12876ea` 的设备监控与主动运维。[阶段记录](#mon-01)和[验收范围](regression/spp-network-operations.md#monitor-evidence)。本地通过，现场阻塞，未准入。恢复时先核对工作区和 V15，再补真实设备及云端验证。
 - 最近业务验证基线 `8258ea2` · 隔离 V1–V10 启动、20 项定向、前端 153 项及构建通过。后端 512 项中 1 失败、4 跳过；机柜浏览器专项与远端 CI 另有失败。 [分范围证据](changes/2026-12-12-document-governance.md#基线与分支)
@@ -75,7 +77,7 @@
 | CI-01 工作流解析与远端诊断 | 待实施 · P0 · YAML 修复、远端复验窗口 | 发布质量门槛，确认当前提交的远端检查可执行 | `5170bac` 的失败仍未关闭；`dff5fe2`、`8258ea2`、`c709e5d` 均为 failure、jobs 为空。当前 CAD 安装命令的未引用冒号使 YAML 在第 211 行解析失败；内存改为块标量后解析通过。 [工作流](../.github/workflows/ci.yml#L211) · [最新运行](https://github.com/ttonghao-thao/smart-patch-panel/actions/runs/48718950931) | 后续单独修订 YAML，先解析再经获准 PR 验证实际作业和日志。开发分支 push 记录与声明的 main 触发范围差异仍需远端证据。 |
 | UI-01 五页 UI 原型 | 验证通过 · P1 · DEP-01 | 前端原型方案，建立统一主题、分栏和权限 | 五页原型已实现并有本地验证。 [原型记录](changes/2026-11-29-frontend-ui-prototype.md) | 云端按三种分辨率验证实际数据、角色及实时刷新，确认后解锁 UI-02。 |
 | UI-02 UI 规范推广 | 待实施 · P2 · UI-01 云端确认 | 项目原 NEXT：将已确认规则应用到型号编辑等页面 | SPP 等专项已有独立交付，不视为所有页面已推广。 [UI 规范](FRONTEND_UI.md) | 先明确剩余页面和各页验收范围，再按影响逐页实施。复验表格、操作入口、权限与布局。 |
-| SCREEN-01 综合运营大屏 | 验证通过 · P1 · DEP-01、现场告警 | 深色三栏、大屏定位及六项数据指标 | 已实现并有浏览器及隔离记录。 [专项变更](changes/2026-11-30-operations-screen.md) | 在目标云端验证真实告警、设备定位、楼层下钻和不同角色的可见性。 [回归](regression/operations-screen-digital-twin.md) |
+| SCREEN-01 综合运营大屏 | 验证通过 · P1 · DEP-01、现场告警 | 双主题三栏、图纸 3D/2D、告警定位及六项指标 | 本地隔离浏览器验证，生产实图待验。 [专项变更](changes/2026-11-30-operations-screen.md) | 在目标云端验证真实告警、设备定位、楼层下钻和不同角色的可见性。 [回归](regression/operations-screen-digital-twin.md) |
 | REQ-01 历史需求适用性及边界 | 待确认 · P2 · 需求责任方 | 早期功能表包含 SNMP/LLDP、全网链路和跨楼宇 GIS，保留来源与现行状态映射 | 已核对功能表、旧缺口分析、PROJECT_CORE 和有效 ADR；当前 SNMP、规划链路与独立诊断已有实现。两份工作簿的第 6、8 行对楼层电子地图及弱电间描述有差异。 [历史差异](archive/reference/2026-06-09-full-requirements-gap-analysis.md) · [有效边界](PROJECT_CORE.md) | 用户明确恢复前保持当前范围。复核实际比例、放线估算、图纸导入范围、多柜跨柜连接及旧表其他条款；按原始逐行覆盖保留未确认项。 [原始覆盖表](archive/baseline-2026-09-12/reports/CODE_DOCUMENTATION_CONSISTENCY.md#82-功能工作簿逐行覆盖判定) |
 
 ## 延期

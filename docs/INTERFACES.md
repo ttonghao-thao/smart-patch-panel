@@ -98,7 +98,7 @@
 - `GET /api/screen/overview` 保留原字段，新增 `alertSummary.total` 与 `alertSummary.bySeverity`。两者统计所有活跃告警，与 `activeAlerts` 共用活跃口径。列表按等级、时间降序取前十条，等级依次为 CRITICAL、MAJOR、WARNING、MINOR、其他。
 - `buildings` 增加 `dtu_total`、`dtu_online`、`alert_count`。楼栋、楼层和机柜的 DTU 计数均排除归档记录，空间计数只覆盖已关联机柜的资源。楼层和机柜告警数与楼栋统计使用相同的解析逻辑。
 - `activeAlerts` 增加 `alert_type` 及可空的 `building_id/name`、`floor_id/name`、`rack_id/name`。使用 RACK、配线架观测端口或配置端口的主键关系定位。配线架投影与正式设备上架记录冲突时不返回空间位置。未定位的记录仍参与全局统计。
-- `GET /api/screen/digital-twin?buildingId={id}` 保留楼栋、楼层、房间、机柜响应。机柜坐标为空时以示意布局展示。`patchPanelPortUsage.abnormal` 单独统计，可以与占用重叠。
+- `GET /api/screen/digital-twin?buildingId={id}` 保留楼栋、楼层、房间、机柜响应。大屏沿用 `/maps`、`/cad/floors/{id}/geometry`、`/floors/{id}/markers` 和 `/info-points/map-markers`，仅凭当前图纸内已发布的 CABINET 与本层正式机柜 ID 映射定位，缺少可靠坐标时保留列表。`patchPanelPortUsage.abnormal` 单独统计，可以与占用重叠。
 - `GET /api/alerts?active=true` 增加活跃过滤及分页，覆盖 ACTIVE、ACKED、PROCESSING 并排除历史终态。既有状态参数及 `/api/alarms` 默认行为延续。大屏传 `/phase2/alerts?alertId={id}` 打开指定告警详情，后端鉴权与处置权限沿用现有规则。
 
 ## 实时通道与文件

@@ -1,3 +1,4 @@
+import floorPlanSource from '../components/FloorPlan.vue?raw';
 import { describe, expect, it } from 'vitest';
 import adminLayoutSource from '../layout/AdminLayout.vue?raw';
 import routerSource from '../router/index.ts?raw';
@@ -51,12 +52,12 @@ describe('building management workbench', () => {
   });
 
   it('drags room and real information-point icons and persists percent coordinates', () => {
-    expect(buildingWorkbenchSource).toContain("startIconDrag($event, 'marker', marker.id)");
-    expect(buildingWorkbenchSource).toContain("startIconDrag($event, 'info-point', Number(point.id))");
+    expect(buildingWorkbenchSource).toContain('@drag-start="startIconDrag"');
+    expect(buildingWorkbenchSource).toContain('@point-open="openInfoPointTarget"');
     expect(buildingWorkbenchSource).toContain('/markers/${id}');
     expect(buildingWorkbenchSource).toContain('/info-points/${point.id}/position');
     expect(buildingWorkbenchSource).toContain("http.get<Record<string, unknown>[]>('/info-points/map-markers'");
-    expect(buildingWorkbenchSource).toContain('<el-icon aria-hidden="true"><Location /></el-icon>');
+    expect(floorPlanSource).toContain('<el-icon aria-hidden="true"><Location /></el-icon>');
     expect(buildingWorkbenchSource).toContain("['legend-marker', item.type.toLowerCase().replace('_', '-')]");
     expect(buildingWorkbenchSource).toContain('<template v-else>{{ item.icon }}</template>');
     expect(buildingWorkbenchSource).toContain('.legend-marker.normal-room');

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowLeft, ArrowRight, DataLine, FullScreen, OfficeBuilding, Refresh, Warning } from '@element-plus/icons-vue';
+import { Moon, Sunny, ArrowLeft, ArrowRight, DataLine, FullScreen, OfficeBuilding, Refresh, Warning } from '@element-plus/icons-vue';
 import { computed, onMounted, onUnmounted, ref, shallowRef } from 'vue';
 import { useRouter } from 'vue-router';
 import http from '../api/http';
@@ -9,11 +9,19 @@ import type {
   DigitalTwinFloor, DigitalTwinRack, DigitalTwinSceneData,
   ScreenActiveAlert, ScreenBuildingOption, ScreenEvent, ScreenOverview
 } from '../types/operationsScreen';
-import { hasRackCoordinates, ratioPercent } from '../utils/digitalTwin';
+import { ratioPercent } from '../utils/digitalTwin';
 
 const router = useRouter();
 const auth = useAuthStore();
+const themeKey = `smart_patch_screen_theme_${auth.user?.id ?? 'local'}`;
+const theme = ref<'light' | 'dark'>(localStorage.getItem(themeKey) === 'dark' ? 'dark' : 'light');
+function toggleTheme() {
+  theme.value = theme.value === 'light' ? 'dark' : 'light';
+  localStorage.setItem(themeKey, theme.value);
+}
+
 const screen = ref<HTMLElement>();
+const twin = ref<InstanceType<typeof OperationsDigitalTwin>>();
 const overview = shallowRef<ScreenOverview>();
 const scene = shallowRef<DigitalTwinSceneData>();
 const selectedBuildingId = ref<number>();
@@ -65,9 +73,6 @@ const scopedDeviceCount = computed(() => currentAsset.value
   ? currentAsset.value.device_count
   : currentScene.value?.floors.reduce((sum, floor) => sum + floor.device_count, 0));
 const selectedAlert = computed(() => overview.value?.activeAlerts.find((alert) => alert.id === selectedAlertId.value));
-const usesSchematicLayout = computed(() => currentScene.value?.floors.some((floor) =>
-  floor.racks.some((rack) => !hasRackCoordinates(rack))
-));
 
 const portUsage = computed(() => overview.value?.patchPanelPortUsage);
 const dtuUsage = computed(() => overview.value?.dtuUsage);
@@ -305,7 +310,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <main ref="screen" class="operations-screen">
+  <main ref="screen" class="operations-screen" :data-theme="theme">
     <header class="screen-header">
       <div class="screen-brand"><span class="brand-mark" aria-hidden="true">SP</span><h1>综合运营大屏</h1></div>
       <div class="screen-header-meta">
@@ -318,7 +323,10 @@ onUnmounted(() => {
         <time class="screen-clock">{{ clock.format(currentTime) }}</time>
       </div>
       <div class="screen-actions">
-        <button class="screen-button" type="button" :disabled="overviewLoading" @click="refresh"><Refresh aria-hidden="true" />刷新</button>
+        <button class="screen-button" type="button" @click="toggleTheme">
+          <Moon v-if="theme === 'light'" /><Sunny v-else />{{ theme === 'light' ? '深色' : '浅色' }}
+        </button>
+        <button class="screen-button" type="button" :disabled="overviewLoading" @click="refresh(); twin?.refreshPlans()"><Refresh aria-hidden="true" />刷新</button>
         <button class="screen-button" type="button" @click="toggleFullscreen"><FullScreen aria-hidden="true" />{{ isFullscreen ? '退出全屏' : '全屏' }}</button>
         <RouterLink class="screen-button" to="/workbench/dtu-monitor"><ArrowLeft aria-hidden="true" />返回系统</RouterLink>
       </div>
@@ -393,12 +401,11 @@ onUnmounted(() => {
           <div><h2 id="screen-twin">楼宇数字孪生</h2><p v-if="selectedBuilding">{{ selectedBuilding.name }} · {{ count(selectedBuilding.floor_count) }} 层 · {{ count(selectedBuilding.rack_count) }} 机柜</p></div>
           <div class="twin-header-status">
             <span v-if="sceneStale" class="tone-warning" role="status">{{ currentScene ? '楼栋数据过期' : '楼栋加载失败' }}</span>
-            <span v-if="usesSchematicLayout" class="scene-tag">机柜示意布局</span>
           </div>
         </header>
 
         <div v-if="currentScene?.floors.length" class="screen-scene">
-          <OperationsDigitalTwin :key="selectedBuildingId" :data="currentScene" :selected-floor-id="selectedFloorId"
+          <OperationsDigitalTwin ref="twin" :key="selectedBuildingId" :data="currentScene" :selected-floor-id="selectedFloorId"
             :selected-rack-id="selectedRackId" :focus-request="focusRequest"
             @floor-select="selectFloor" @rack-select="selectRack" @rack-open="openRack" />
         </div>
