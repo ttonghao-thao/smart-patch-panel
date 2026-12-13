@@ -2,6 +2,8 @@
 
 ## 恢复检查点
 
+- CI-01 · 2026-12-13 · `fix/cad-recognition-audit` 已修正 CAD 安装步骤 YAML 和 push 触发范围。按[修复记录](changes/2026-12-13-ci.md)核对最新提交的五项远端作业。
+
 - LINK-01 · 2026-12-13 · `fix/cad-recognition-audit` · T01–T04 本地通过，目标部署与实机待验。升级前核对 V19 和采集开关，按[协同运维记录](changes/2026-12-13-link-health.md)复验现场触发与恢复。
 
 - ASSET-04 · 2026-12-13 · 分支 `fix/cad-recognition-audit`。本地验证通过。部署后核对 V18、历史事件可追溯性和离线归属。[进度和恢复步骤](changes/2026-12-13-asset-ownership.md)
@@ -19,7 +21,7 @@
 - RACK-03 的五种默认型号已映射至十张 `default-*` 正背面。隔离环境验证 V10→V11 及 OPERATOR 三种 U 高的正背面上传尺寸。 [默认样张映射](changes/2026-12-12-device-panel-port-editor.md#默认样张映射)
 - 生产提交、镜像、Flyway、容器和配置版本均未知。 [DEP-01](#platform) · [取证入口](DEPLOYMENT.md#生产基线只读取证)
 - DOC-02 已完成基线、专题、台账及恢复验证，随治理记录所在提交交接。 [检查记录](changes/2026-12-12-document-governance.md)
-- 下次按所选任务恢复。先修复 CI-01 YAML，准备 DEP-01、RACK-03 现场取证及 CAD-03 标注；发布候选核对 DEP-02。 [专题入口](#topics)
+- 下次按所选任务恢复。核对 CI-01 远端结果，准备 DEP-01、RACK-03 现场取证及 CAD-03 标注；发布候选核对 DEP-02。 [专题入口](#topics)
 
 ## 状态口径
 
@@ -82,7 +84,7 @@
 |---|---|---|---|---|
 | DEP-01 云端版本和整栈验收 | 阻塞 · P0 · 目标 Linux、访问及备份 | Linux Compose 正式交付、整栈重启、备份和恢复 | 已统一构建发布入口，V1–V10 空库、V8→V10 升级在隔离 PostgreSQL 有证据。 [部署](DEPLOYMENT.md) · [SPP 验收](changes/2026-12-09-spp-network-operations.md#验收证据) | 先只读确认提交、镜像、Flyway、容器和配置版本。再对获准目标核对 Nginx、角色、实时通道、CAD、导入/报表、Broker、重启和同点备份恢复。[取证](DEPLOYMENT.md#生产基线只读取证) |
 | DEP-02 主线与发布候选选择 | 待确认 · P0 · DEP-01 生产版本、CI-01、候选发布授权 | 本次发现主线回退、分支未合并和历史 PR 的迁移冲突，保持现有分支 | 主线和开发分支对象已核对。主线回退后自动合并模拟无文本冲突，旧告警 PR 存在内容和 V8 冲突。 [分支证据](changes/2026-12-12-document-governance.md#基线与分支) | 发布前由责任方明确目标分支/提交和机柜回退适用范围，核对证据与迁移版本。对 PR #14 单独判定保留需求，禁止复用其 V8；经对应 CI、隔离升级和验收后确认候选。 |
-| CI-01 工作流解析与远端诊断 | 待实施 · P0 · YAML 修复、远端复验窗口 | 发布质量门槛，确认当前提交的远端检查可执行 | `5170bac` 的失败仍未关闭；`dff5fe2`、`8258ea2`、`c709e5d` 均为 failure、jobs 为空。当前 CAD 安装命令的未引用冒号使 YAML 在第 211 行解析失败；内存改为块标量后解析通过。 [工作流](../.github/workflows/ci.yml#L211) · [最新运行](https://github.com/ttonghao-thao/smart-patch-panel/actions/runs/48718950931) | 后续单独修订 YAML，先解析再经获准 PR 验证实际作业和日志。开发分支 push 记录与声明的 main 触发范围差异仍需远端证据。 |
+| CI-01 工作流解析与远端诊断 | 编码完成 · P0 | 分支推送后执行完整 CI | [工作流修复和验证](changes/2026-12-13-ci.md) | 按交付提交 SHA 核实五项作业结论 |
 | UI-01 五页 UI 原型 | 验证通过 · P1 · DEP-01 | 前端原型方案，建立统一主题、分栏和权限 | 五页原型已实现并有本地验证。 [原型记录](changes/2026-11-29-frontend-ui-prototype.md) | 云端按三种分辨率验证实际数据、角色及实时刷新，确认后解锁 UI-02。 |
 | UI-02 UI 规范推广 | 待实施 · P2 · UI-01 云端确认 | 项目原 NEXT：将已确认规则应用到型号编辑等页面 | SPP 等专项已有独立交付，不视为所有页面已推广。 [UI 规范](FRONTEND_UI.md) | 先明确剩余页面和各页验收范围，再按影响逐页实施。复验表格、操作入口、权限与布局。 |
 | SCREEN-01 综合运营大屏 | 验证通过 · P1 · DEP-01、现场告警 | 双主题三栏、图纸 3D/2D、告警定位及六项指标 | 本地隔离浏览器验证，生产实图待验。 [专项变更](changes/2026-11-30-operations-screen.md) | 在目标云端验证真实告警、设备定位、楼层下钻和不同角色的可见性。 [回归](regression/operations-screen-digital-twin.md) |
