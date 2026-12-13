@@ -1,0 +1,111 @@
+<script setup lang="ts">
+import { onUnmounted, ref, watch } from 'vue';
+import http from '../../api/http';
+import { healthLabels, linkLabel, type LinkFilter, type LinkPage } from '../../utils/linkHealth';
+import OpsTime from './OpsTime.vue';
+import OpsPagination from './OpsPagination.vue';
+
+const props = defineProps<{ filter?: LinkFilter }>();
+const result = ref<LinkPage>();
+const current = ref(1);
+const size = ref(props.filter ? 10 : 20);
+const status = ref('');
+const search = ref('');
+const query = ref('');
+const retry = ref(0);
+const failed = ref(false);
+const tick = window.setInterval(() => {
+  if (!document.hidden && result.value) retry.value++;
+}, 30000);
+onUnmounted(() => window.clearInterval(tick));
+function refresh() {
+  query.value = search.value.trim();
+  current.value = 1;
+  retry.value++;
+}
+watch(() => [JSON.stringify(props.filter), status.value, size.value], () => { current.value = 1; });
+watch([() => JSON.stringify(props.filter), status, current, size, query, retry], (values, previous, cleanup) => {
+  const controller = new AbortController();
+  cleanup(() => controller.abort());
+  if (values.slice(0,5).some((value,i) => value !== previous[i])) result.value = undefined;
+  failed.value = false;
+  if (props.filter && !Object.values(props.filter).some(id => Number.isSafeInteger(id) && id > 0)) return;
+  http.get<LinkPage>('/link-health', {
+    params: { ...props.filter, status: status.value, q: query.value, current: current.value, size: size.value },
+    signal: controller.signal
+  }).then(({ data }) => { if (!controller.signal.aborted) result.value = data; })
+    .catch(() => { if (!controller.signal.aborted) failed.value = true; });
+}, { immediate: true });
+</script>
+
+<template>
+  <section class="link-health" aria-label="链路诊断">
+    <div class="line">
+      <strong>链路诊断</strong>
+      <template v-if="!filter || filter.dtuId">
+        <el-input v-model="search" clearable placeholder="位置、设备或信息点" maxlength="160" @keyup.enter="refresh" @clear="refresh" />
+        <el-select v-model="status" clearable placeholder="全部状态">
+          <el-option v-for="(label, key) in healthLabels" :key="key" :label="label" :value="key" />
+        </el-select>
+      </template>
+      <el-button link type="primary" @click="refresh">{{ failed ? '重试' : '刷新' }}</el-button>
+    </div>
+    <p v-if="failed" role="alert">链路诊断读取失败</p>
+    <template v-else-if="result">
+      <div v-for="a in result.alerts" :key="a.id" class="line">
+        <router-link :to="{path:'/phase2/alerts',query:{alertId:a.id}}">
+          {{ a.parent_alert_id ? '关联告警' : result.alerts.length > 1 ? '主告警' : '告警' }} #{{ a.id }} · {{ a.title }}
+        </router-link>
+        {{ a.lifecycle_status }}
+        <span v-if="a.recovered_at">恢复于 <OpsTime :value="a.recovered_at" /></span>
+      </div>
+      <p v-for="entry in result.history" :key="entry.planned_link_id">
+        事件发生时 · #{{ entry.planned_link_id }} {{ entry.location }} · {{ linkLabel(entry.diagnosis) }}
+        <OpsTime :value="entry.observed_at" /> · 规划版本 <OpsTime :value="entry.plan_version" />
+      </p>
+      <p v-if="!result.rows.length">暂无匹配的当前规划链路</p>
+      <details v-for="row in result.rows" :key="row.planned_link_id" :open="!!filter && result.rows.length === 1">
+        <summary>
+          <el-tag :type="({FAULT:'danger', WARNING:'warning', NORMAL:'success', UNKNOWN:'info'} as const)[row.status]">{{ linkLabel(row.status) }}</el-tag>
+          #{{ row.planned_link_id }} · {{ row.location }}
+          <span>管理 {{ linkLabel(row.evidence.management) }} · 业务 {{ linkLabel(row.evidence.business) }}</span>
+          <strong>{{ linkLabel(row.evidence.diagnosis) }}</strong>
+        </summary>
+        <div class="line">
+          <router-link :to="{path:'/racks',query:{rackId:row.rack_id,portId:row.port_a_id}}">定位机柜</router-link>
+          计算于 <OpsTime :value="row.computed_at" />
+        </div>
+        <div class="metrics">
+          <div>RFID · {{ linkLabel(row.evidence.rfid) }} {{ row.evidence.uid }} <OpsTime :value="row.evidence.panel_observed_at" /></div>
+          <div>交换机端口 #{{ row.evidence.switch_port_id ?? '—' }} · {{ linkLabel(row.evidence.business) }} <OpsTime :value="row.evidence.last_poll_time" /></div>
+          <div>登记 MAC · {{ row.evidence.expected_mac || '—' }} · {{ linkLabel(row.evidence.terminal) }}
+            <span v-if="row.evidence.lost_event_id">事件 #{{ row.evidence.lost_event_id }}</span>
+          </div>
+          <div>质量 · {{ linkLabel(row.evidence.quality) }}</div>
+          <div>协商 / 基线 {{ row.evidence.speed_mbps ?? '—' }} / {{ row.evidence.baseline_mbps ?? '—' }} Mbps · CRC 增量 {{ row.evidence.crc_delta ?? '—' }}</div>
+          <div>最近 VCT · {{ row.evidence.vct || '无记录' }} <OpsTime v-if="row.evidence.test_time" :value="row.evidence.test_time" /></div>
+        </div>
+        <p v-if="row.evidence.candidates?.length">候选交换机端口 · {{ (row.evidence.candidate_names || row.evidence.candidates).join('、') }}，仅供人工核对</p>
+        <div v-for="e in row.timeline" :key="e.id" class="line evidence">
+          <OpsTime :value="e.observed_at" /> {{ linkLabel(e.diagnosis) }}
+          <span v-if="e.fact_id">RFID #{{ e.fact_id }} {{ e.uid }}</span>
+          <span v-if="e.trap_id">Trap #{{ e.trap_id }} · 定向复查 {{ e.port_check || '暂无结果' }} <OpsTime v-if="e.checked_at" :value="e.checked_at" /></span>
+          <span v-if="e.mac_event_id">MAC #{{ e.mac_event_id }} {{ e.mac }} · 候选 {{ e.candidates.join('、') }}</span>
+        </div>
+      </details>
+      <OpsPagination v-if="result.total > 10" v-model:current="current" v-model:size="size" :total="result.total" />
+    </template>
+    <span v-else>正在读取诊断…</span>
+  </section>
+</template>
+
+<style scoped>
+.link-health { min-width:0; padding:12px; color:var(--el-text-color-primary); background:var(--el-bg-color); border:1px solid var(--el-border-color-light); border-radius:8px; font-size:13px; overflow-wrap:anywhere; }
+.line, .metrics { display:flex; align-items:center; flex-wrap:wrap; gap:8px 16px; padding:6px 0; }
+.metrics > div { flex:1 1 240px; padding:8px; background:var(--el-fill-color-light); border-radius:4px; }
+.el-input { width:220px; }
+.el-select { width:130px; }
+details, .evidence { border-top:1px solid var(--el-border-color-lighter); }
+summary { cursor:pointer; line-height:2; padding:8px 0; }
+summary span, summary strong { display:inline-block; margin-inline:6px; }
+</style>

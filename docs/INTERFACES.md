@@ -30,6 +30,7 @@
 | `/api/system/device-brands、/api/device-model-management` | 品牌与型号生命周期；全量configuration为A、受限panel-configuration及rear-image为O | [DeviceBrandController.java](../backend/src/main/java/com/smartpatch/panel/controller/DeviceBrandController.java)、[DeviceModelManagementController.java](../backend/src/main/java/com/smartpatch/panel/controller/DeviceModelManagementController.java) |
 | `/api/device-models` | visual-editor、supported-types、templates、panel-image、ports识别/生成/保存、apply-to-device等仍有处理器；不是均已退役的URL | [DeviceTemplateActionController.java](../backend/src/main/java/com/smartpatch/panel/controller/DeviceTemplateActionController.java) |
 | `/api/ports、/api/port-overview` | 配置端口查询、导航/详情、受控LED与命令状态；/api/ports写为denyAll | [PortController.java](../backend/src/main/java/com/smartpatch/panel/controller/PortController.java)、[PortOverviewController.java](../backend/src/main/java/com/smartpatch/panel/controller/PortOverviewController.java)、[PortOverviewRealtimeController.java](../backend/src/main/java/com/smartpatch/panel/controller/PortOverviewRealtimeController.java) |
+| `GET /api/link-health` | 登录用户只读查询统一诊断 | [LinkHealthController.java](../backend/src/main/java/com/smartpatch/panel/controller/LinkHealthController.java) |
 | `/api/info-points` | 台账、map-marker(s)、position、operation、room-summary/operation-detail | [InfoPointController.java](../backend/src/main/java/com/smartpatch/panel/controller/InfoPointController.java) |
 | `/api/mobile/info-points/{code}、/api/qrcodes` | 公开扫码详情；认证二维码PNG及批量ZIP | [MobileInfoPointController.java](../backend/src/main/java/com/smartpatch/panel/controller/MobileInfoPointController.java)、[QrBatchController.java](../backend/src/main/java/com/smartpatch/panel/controller/QrBatchController.java) |
 | `/api/information-points/import、/api/rack/static-links/import` | template/validate/commit；详见导入契约 | [TemplateImportController.java](../backend/src/main/java/com/smartpatch/panel/controller/TemplateImportController.java) |
@@ -345,3 +346,9 @@ I29 内部契约已由用户批准。`jobId` 按正十进制 ASCII 字符串传�
 | MAC 策略原保存接口 | 可增加 important、baselineMbps，0 表示关闭降速判断。新增端口用途 PRINTER、CAMERA、ACCESS_CONTROL、IP_PHONE、AP_TUNNEL、DOWNSTREAM、VIRTUAL、RESERVED、UNKNOWN。 |
 
 支持标准 BRIDGE-MIB 与 Q-BRIDGE-MIB，按桥端口映射接口。仅唯一映射的转发域填写 VLAN。共享或未知域不猜 VLAN。扩展指标配置、周期、保留和受信监听见[部署说明](DEPLOYMENT.md#monitoring)。
+
+## 链路诊断
+
+`GET /api/link-health` 支持可选查询 `linkId`、`devicePortId`（交换机设备端口）、`pointId`、`dtuId`、`trapId`、`macEventId`、`alertId`、`q`（位置子串，最多 160 字符）、`status`（NORMAL、WARNING、FAULT、UNKNOWN）。分页 `current` 从 1 开始，`size` 默认 20，范围 1–100。无效分页、状态或过长关键字返回 400。响应含 total、rows、alerts、history。rows 中 evidence 为当前六维诊断证据，timeline 为当前版本最近 10 条记录。超过一分钟未计算或缺少当前版本快照时返回 UNKNOWN。alerts 提供所选告警的主子关系。history 可按 Trap 或 MAC 事件查原版本位置，不替代当前规划。
+
+Trap 汇总行增加最近一条 trap_id 和 port_check（UP、DOWN、UNKNOWN、FAILED 或空）。逐包权限不变。新 PLANNED_LINK 主告警的手动 recover 和 resolve 返回 409，恢复由后续有效观测确认。已有关闭和忽略操作保留。

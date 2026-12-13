@@ -4,6 +4,8 @@
 
 ## 索引
 
+- [LINK-01 物理链路与交换机协同运维](2026-12-13-link-health.md)
+
 - [ASSET-04 离线资产与 MAC 定位](2026-12-13-asset-ownership.md)
 
 - [SPP-TRAP 受管交换机 Trap 与部署配置](2026-12-13-trap.md)

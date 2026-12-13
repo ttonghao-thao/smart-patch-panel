@@ -81,6 +81,7 @@ const router = createRouter({
         { path: 'nms/port-relations', redirect: '/ports' },
         { path: 'nms/mib-profiles', redirect: '/nms/switch-ops' },
         { path: 'nms/mac-monitor', component: NmsMacMonitorPage, meta: { title: 'MAC 监控' } },
+        { path: 'nms/link-health', component: () => import('../pages/LinkHealthPage.vue'), meta: { title: '链路诊断' } },
         { path: 'nms/traps', component: () => import('../pages/NmsTrapPage.vue'), meta: { title: 'Trap 事件' } },
         { path: 'nms/terminal-macs', redirect: '/nms/mac-monitor' },
         { path: 'nms/mac-events', redirect: '/nms/mac-monitor' },

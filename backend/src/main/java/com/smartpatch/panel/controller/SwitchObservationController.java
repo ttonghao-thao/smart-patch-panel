@@ -32,6 +32,8 @@ public class SwitchObservationController {
     public Map<String,Object> traps() {
         return Map.of("receiver",receiver.status(),"window",window,"rows",jdbc.queryForList("""
             select sw.switch_name,t.switch_id,t.source_ip,t.version,t.event_type,t.if_index,t.state,t.oid,
+                (array_agg(t.id order by t.last_seen_at desc,t.id desc))[1] as trap_id,
+                (array_agg(t.port_check order by t.last_seen_at desc,t.id desc))[1] as port_check,
                 max(t.last_seen_at) as last_seen_at,sum(t.repeats) as total,count(*) as events,
                 string_agg(t.id::text,',' order by t.last_seen_at desc,t.id desc) filter(where t.binding_hash is not null) as packet_groups,
                 (array_agg(t.bindings::text order by t.last_seen_at desc))[1] as bindings

@@ -39,9 +39,31 @@ public class SwitchPollScheduler {
         if (dirty.getAndSet(false)) mac.analyzeRecentSnapshots();
     }
 
+    private final Set<Long> checking = ConcurrentHashMap.newKeySet();
+
+    @TransactionalEventListener
+    public void received(SwitchTrapReceiver.Received event) {
+        check(event.switchId());
+    }
+
+    private void check(long id) {
+        if (!enabled || !checking.add(id)) return;
+        try {
+            workers.execute(() -> {
+                try { polling.checkTrapPort(id); }
+                catch (RuntimeException error) { log.warn("端口复查失败 switch={} type={}",id,error.getClass().getSimpleName()); }
+                finally { checking.remove(id); }
+            });
+        } catch (RejectedExecutionException full) { checking.remove(id); }
+    }
+
     @Scheduled(scheduler="switchScheduler",fixedDelay=5000)
     public void dispatch() {
         if (!enabled) return;
+        jdbc.queryForList("""
+            select distinct switch_id from switch_traps where port_check is null and switch_id is not null
+            and if_index>0 and event_type in ('LINK_UP','LINK_DOWN') and received_at>=now()-interval '5 minutes'
+            """,Long.class).forEach(this::check);
         for (Long id : jdbc.queryForList("""
             select sw.id from nms_switches sw left join devices d on d.id=sw.device_id
             where sw.polling_enabled and (d.id is null or d.status='ACTIVE')

@@ -1,0 +1,40 @@
+import { expect, test } from '@playwright/test';
+
+test('只读诊断保留端口歧义、证据与失败重试', async ({ page }) => {
+  const user = { id: 7, role: 'OPERATOR', name: '运维', username: 'ops', active: true };
+  await page.addInitScript(profile => {
+    localStorage.setItem('smart_patch_token', 'link-test');
+    localStorage.setItem('smart_patch_user', JSON.stringify(profile));
+  }, user);
+  let fail = true;
+  await page.route(url => url.pathname.startsWith('/api/'), async route => {
+    const url = new URL(route.request().url());
+    if (url.pathname === '/api/link-health') {
+      expect(route.request().method()).toBe('GET');
+      if (fail) {
+        fail = false;
+        return route.fulfill({ status: 503, json: {} });
+      }
+      const rows = url.searchParams.get('q') ? [] : [{
+        planned_link_id: 7, status: 'FAULT', rack_id: 8, port_a_id: 9, location: 'LAB / A08',
+        evidence: { rfid: 'CORRECT', management: 'ONLINE', business: 'DOWN', diagnosis: 'AMBIGUOUS', candidates: [3,4] },
+        timeline: [{ id: 1, trap_id: 5, port_check: 'DOWN', fact_id: 2, diagnosis: 'TRAP_ONLY' }]
+      }];
+      return route.fulfill({ json: { total: rows.length, rows, alerts: [] } });
+    }
+    await route.fulfill({ json: url.pathname === '/api/auth/me' ? user : { records: [] } });
+  });
+  await page.goto('/nms/link-health');
+  const panel = page.locator('.link-health');
+  await expect(panel).toContainText('链路诊断读取失败');
+  await panel.getByText('重试').click();
+  await panel.locator('summary').click();
+  await expect(panel).toContainText('多个候选');
+  await expect(panel).toContainText('3、4');
+  await expect(panel).toContainText('管理 在线 · 业务 DOWN');
+  await expect(panel).toContainText('定向复查 DOWN');
+  await expect(panel.getByText('定位机柜')).toHaveAttribute('href', /racks.*rackId=8.*portId=9/);
+  await panel.getByPlaceholder('位置、设备或信息点').fill('其他');
+  await panel.getByPlaceholder('位置、设备或信息点').press('Enter');
+  await expect(panel).toContainText('暂无匹配');
+});

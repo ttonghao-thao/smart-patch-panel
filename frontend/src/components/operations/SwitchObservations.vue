@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import LinkHealth from './LinkHealth.vue';
 import { ref, watch } from 'vue';
 import http from '../../api/http';
 import TrapPackets from './TrapPackets.vue';
@@ -80,7 +81,9 @@ watch(() => [props.traps,props.switchId,props.devicePortId], (_,__,cleanup) => {
           <span>聚合窗口 {{result.window}} 秒 · 最近 100 组</span>
         </div>
         <el-table :data="result.rows" max-height="560" empty-text="暂无接收记录">
-          <el-table-column type="expand"><template #default="{row}"><pre>{{row.oid}} · {{row.bindings}}</pre></template></el-table-column>
+          <el-table-column type="expand"><template #default="{row}">
+            <LinkHealth v-if="row.trap_id" :filter="{trapId:Number(row.trap_id)}" />
+            <pre>{{row.oid}} · {{row.bindings}}</pre></template></el-table-column>
           <el-table-column label="最后收到" min-width="170"><template #default="{row}"><OpsTime :value="row.last_seen_at"/></template></el-table-column>
           <el-table-column label="来源" min-width="148"><template #default="{row}">
             <router-link v-if="row.switch_id" :to="{path:'/nms/switch-ops',query:{switchId:row.switch_id}}">{{row.switch_name}}</router-link>
@@ -96,6 +99,7 @@ watch(() => [props.traps,props.switchId,props.devicePortId], (_,__,cleanup) => {
             </template>
           </el-table-column>
           <el-table-column label="ifIndex"><template #default="{row}">{{row.if_index ?? '—'}}</template></el-table-column>
+          <el-table-column label="最近端口复查" width="122"><template #default="{row}">{{row.port_check || '—'}}</template></el-table-column>
           <el-table-column prop="total" label="接收数" />
           <el-table-column prop="events" label="去重后" />
           <el-table-column label="处理状态" min-width="112"><template #default="{row}">{{labels[row.state]}}</template></el-table-column>

@@ -2,6 +2,8 @@
 
 ## 恢复检查点
 
+- LINK-01 · 2026-12-13 · `fix/cad-recognition-audit` · T01–T04 本地通过，目标部署与实机待验。升级前核对 V19 和采集开关，按[协同运维记录](changes/2026-12-13-link-health.md)复验现场触发与恢复。
+
 - ASSET-04 · 2026-12-13 · 分支 `fix/cad-recognition-audit`。本地验证通过。部署后核对 V18、历史事件可追溯性和离线归属。[进度和恢复步骤](changes/2026-12-13-asset-ownership.md)
 
 - SPP-TRAP · 2026-12-13 · 基于 `fix/cad-recognition-audit` 的 `ff678e2`，已完成接收与明细、配置和部署手册，本地验证通过。恢复时核对 V16–V17、管理网 UDP 来源、数据库容量和实机复查。[实施与验证](changes/2026-12-13-trap.md) · [配置](CONFIGURATION.md)
@@ -57,6 +59,7 @@
 | RACK-01 机柜尺寸、正背面、全柜和端口刷新 | 编码完成 · P1 · RACK-03、DEP-01 | 实物尺寸图、双面和刷新反馈，保持热区、U 位和链路对齐 | 已有参数化 SVG、安装面校准、双面及全柜模式。设备样张横向统一到安装面外沿，三种视口的专项浏览器回归通过。 [设计](rack-visualization-redesign.md) · [样张宽度修复](changes/2026-12-10-rack-panel-width.md) | 现基线仍有浏览器用例失败。先处理 RACK-03，再用现场样张及安装耳复验真实比例、切柜/缩放/移动、背面只读和端点误差 ≤2 CSS px。 |
 | RACK-02 交换机 SNMP 选填 | 编码完成 · P1 · RACK-03、SPP-02 | 用户确认先登记/上架、配置齐后再采集 | 前端表单和后端保存可空，采集端只纳入活动且配置完整的 v1/v2c；已复验 21 项定向后端测试。 [代码与历史证据](changes/2026-12-07-rack-dimensions-optional-snmp.md) | 设备表单既有 Playwright 用例失败。核对创建、上架、部分保存、清空停采及补齐恢复，再对真实交换机验收。 |
 | RACK-03 型号样张尺寸、识别和连续补录 | 验证通过 · P0 · DEP-01 目标部署和实物样张 | 用户报告 P27 左上角、48 口坐标偏位、补录重叠，确认 1U/2U/4U 等宽、等倍高度，并要求优化内置 1U 和 2U 图 | 优化正背面上传，校准内置端口并支持连续框选保存。浏览器和隔离 PostgreSQL 验证 1U/2U/4U 的实际显示及端口身份。7 张 1U 图和 2 张 2U 图通过本地专项验证。 [样张验收](changes/2026-12-12-device-panel-port-editor.md#本地验证) · [1U 素材](changes/2026-12-12-device-panel-port-editor.md#内置-1u-样张清晰度) · [2U 素材](changes/2026-12-12-device-panel-port-editor.md#内置-2u-样张清晰度) | 目标环境上传真实图片并复核识别和手工保存。旧设备移动、尺寸预设及 SNMP 表单用例的遗留回归见 RACK-01/02 与 [历史宽度回归](changes/2026-12-10-rack-panel-width.md#验证)。 |
+| LINK-01 物理链路与交换机协同运维 | 本地通过 · DEP-01 | 事件关联、改线提示、统一健康和告警收敛 | [V19 与验证](changes/2026-12-13-link-health.md) | 真实插拔、换线、管理故障、VCT 与恢复待验 |
 | ASSET-04 离线资产与 MAC 定位 | 本地通过 · P1 · DEP-01 | 门户截图、离线删除和动态分类 | [V18 与回归](changes/2026-12-13-asset-ownership.md) | 云端核对原始事件及 DTU 归属，禁止用生产资产试删 |
 | ASSET-01 基础资料与设备身份 | 验证通过 · P1 · DEP-01、RACK-03 | 基础资料 T01–T05，确认动态类型、品牌、房间/信息点、CAD 代入和资产身份 | V6/V7 与基础资料工作流已经通过隔离验证。CAD 按现有楼栋选择楼层和户型，未配置室/资料的资产保留业务边界。 [变更](changes/2026-12-09-basic-data-system-config.md) · [发布反馈整改](changes/2026-12-07-rack-fit-cad-floor-review.md) | 用生产备份隔离升级，核对既有编码和授权，再用现场图纸验证 CAD 发布到目标楼层；交换机样张单列 RACK-03。 |
 

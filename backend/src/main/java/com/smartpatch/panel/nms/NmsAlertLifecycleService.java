@@ -59,9 +59,18 @@ public class NmsAlertLifecycleService {
         Map<String, Object> alert;
         if (active.isEmpty()) {
             alert = create(type, severity, sourceType, sourceId, title, content, effectiveMergeKey, payload);
+            if (sourceType!=null && java.util.Set.of("DTU","MAC_EVENT","SWITCH_PORT","PATCH_PANEL_PORT","PLANNED_LINK").contains(sourceType)) {
+                int related = jdbcTemplate.update("""
+                    update alerts a set parent_alert_id=r.parent_id from link_alarm_relations r
+                    where a.id=r.child_id and (r.child_id=? or r.parent_id=?)
+                    """,alert.get("id"),alert.get("id"));
+                if (related>0 && !"DTU_OFFLINE".equals(type)) publish=false;
+            }
             if (publish) notificationService.notifyActiveUsers("ALERT_CREATED", title, content, ((Number) alert.get("id")).longValue());
         } else {
             alert = merge(active.get(0).get("id"), severity, title, content, payload);
+            if (alert.get("parent_alert_id")!=null && Boolean.TRUE.equals(jdbcTemplate.queryForObject(
+                "select exists(select from link_alarm_relations where child_id=?)",Boolean.class,alert.get("id")))) publish=false;
             if ("warning".equalsIgnoreCase(String.valueOf(active.get(0).get("severity")))
                 && "critical".equalsIgnoreCase(severity)) {
                 Long alertId = ((Number) active.get(0).get("id")).longValue();
@@ -69,7 +78,7 @@ public class NmsAlertLifecycleService {
                     alertId, "平台规则将告警从 WARNING 升级为 CRITICAL");
                 jdbcTemplate.update("insert into nms_alert_rule_hits(alert_id, rule_code, severity_before, severity_after, reason) values (?, 'REPEATED_EXCEPTION_ESCALATION', 'warning', 'critical', ?)",
                     alertId, "同一活跃告警满足连续异常升级条件");
-                notificationService.notifyActiveUsers("ALERT_ESCALATED", title, content, alertId);
+                if (publish) notificationService.notifyActiveUsers("ALERT_ESCALATED", title, content, alertId);
             }
         }
         timeline(((Number) alert.get("id")).longValue(), "ALERT_" + (active.isEmpty() ? "CREATED" : "MERGED"), title, payload);
@@ -80,6 +89,20 @@ public class NmsAlertLifecycleService {
     @Transactional
     public Map<String, Object> transition(Long id, String action, String operator, String message) {
         AlertTransition transition = transitionOf(action);
+        if (transition.recovered() && Boolean.TRUE.equals(jdbcTemplate.queryForObject(
+                "select exists(select from alerts where id=? and source_type='PLANNED_LINK')",Boolean.class,id))) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                org.springframework.http.HttpStatus.CONFLICT,"链路主告警等待新观测自动确认恢复");
+        }
+        return applyTransition(id,transition,action,operator,message);
+    }
+
+    @Transactional
+    public Map<String,Object> recoverObservedLink(long id,String message) {
+        return applyTransition(id,transitionOf("recover"),"recover","system",message);
+    }
+
+    private Map<String,Object> applyTransition(Long id, AlertTransition transition, String action, String operator, String message) {
         Map<String, Object> alert = jdbcTemplate.queryForMap(
             """
             update alerts
@@ -109,7 +132,7 @@ public class NmsAlertLifecycleService {
             message
         );
         timeline(id, "ALERT_" + transition.actionCode(), message, Map.of("operator", operator));
-        if ("RECOVER".equals(transition.actionCode()) && "system".equals(operator)) {
+        if ("RECOVER".equals(transition.actionCode()) && "system".equals(operator) && alert.get("parent_alert_id")==null) {
             notificationService.notifyActiveUsers("ALERT_RECOVERED", "告警已自动恢复", message, id);
         }
         jdbcTemplate.update(

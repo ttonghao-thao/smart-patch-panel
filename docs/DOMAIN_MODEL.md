@@ -5,7 +5,7 @@
 <a id="schema"></a>
 ## 运行 Schema
 
-本分支从合并后的 V1 起步，V2/V3 为 CAD 与复核保护、V4 为 RFID 核验、V5 为背面样张、V6 为基础资料、V7 为系统配置审计与原 OPERATOR 约束、V8 为 DTU 参数任务、V9 为 SPP 采集事实、V10 为账号角色与 VIEWER、V11 为内置设备样张路径迁移。V12–V15 引入面板与交换机监控，V16 增加逐包 Trap 明细，V17 校正中断时钟。V18 增加资产归属视图和 MAC 位置快照。
+本分支从合并后的 V1 起步，V2/V3 为 CAD 与复核保护、V4 为 RFID 核验、V5 为背面样张、V6 为基础资料、V7 为系统配置审计与原 OPERATOR 约束、V8 为 DTU 参数任务、V9 为 SPP 采集事实、V10 为账号角色与 VIEWER、V11 为内置设备样张路径迁移。V12–V15 引入面板与交换机监控，V16 增加逐包 Trap 明细，V17 校正中断时钟。V18 增加资产归属视图和 MAC 位置快照。V19 增加协同诊断。当前规划版本取 `planned_port_links.updated_at`，只读取活动规划。`link_event_correlations` 按规划 ID、版本和来源键去重，保留位置与来源 ID，源记录过期或规划删除后仍保留历史。`link_health_states` 每个规划最多一条，读时校验版本和计算时间。候选端口使用 `nms_switch_ports.id`，不能作为设备端口或物理连接写回。`alerts.parent_alert_id` 记录关联，子告警保留自己的生命周期。
 
 `panel_asset_ownership` 使用同租户、未归档控制器与配线架资产主键。活动关系优先，同一身份优先有地址行。旧 REGISTER 停用的唯一归属在离线且没有后续拓扑变更时可显示为离线。显式迁移、冲突或不唯一的关系不作历史回填。视图供台账及删除校验使用，不改变 panel_runtime、监控、下行和型号批量操作范围。
 

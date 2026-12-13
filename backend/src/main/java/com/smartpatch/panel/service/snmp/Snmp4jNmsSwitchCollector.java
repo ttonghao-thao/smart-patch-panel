@@ -48,6 +48,19 @@ public class Snmp4jNmsSwitchCollector implements NmsSnmpSwitchCollector {
     private static final String DOT1D_TP_FDB_PORT = "1.3.6.1.2.1.17.4.3.1.2";
 
     @Override
+    public String checkPort(NmsSnmpTarget target, int index) {
+        if (index <= 0) return "UNKNOWN";
+        try (TransportMapping<UdpAddress> transport = new DefaultUdpTransportMapping();
+             Snmp snmp = new Snmp(transport)) {
+            transport.listen();
+            String value = get(snmp, target(target), IF_OPER_STATUS + "." + index, false);
+            return "1".equals(value) ? "UP" : "2".equals(value) ? "DOWN" : "UNKNOWN";
+        } catch (IOException | CollectionException error) {
+            return "FAILED";
+        }
+    }
+
+    @Override
     public NmsSnmpSnapshot collect(NmsSnmpTarget target) {
         try (TransportMapping<UdpAddress> transport = new DefaultUdpTransportMapping();
              Snmp snmp = new Snmp(transport)) {

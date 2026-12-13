@@ -28,7 +28,8 @@ public class MonitorAlerts {
             var row = active.get(0);
             long alert = ((Number) row.get("id")).longValue();
             if (type == null) {
-                lifecycle.transition(alert,"recover","system",content);
+                if ("PLANNED_LINK".equals(source)) lifecycle.recoverObservedLink(alert,content);
+                else lifecycle.transition(alert,"recover","system",content);
                 return;
             }
             if (type.equals(row.get("alert_type")) && content.equals(row.get("content")) && title.equals(row.get("title"))) return;

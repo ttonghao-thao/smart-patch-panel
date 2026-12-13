@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import LinkHealth from '../components/operations/LinkHealth.vue';
 import { useBasicData } from '../composables/useBasicData';
 import { Delete, Download, Edit, Plus, Refresh, Search, UploadFilled } from '@element-plus/icons-vue';
 import type { UploadRequestOptions } from 'element-plus';
@@ -525,6 +526,7 @@ watch([roomId, linkedPointId], () => {
     </div>
 
     <el-table v-loading="loading" :data="points" border stripe table-layout="fixed">
+      <el-table-column type="expand"><template #default="{row}"><LinkHealth :filter="{pointId:Number(row.id)}" /></template></el-table-column>
       <el-table-column prop="code" label="信息点ID" width="130" fixed />
       <el-table-column prop="ipAddress" label="信息点IP" min-width="130" />
       <el-table-column prop="macAddress" label="信息点MAC" min-width="150" />

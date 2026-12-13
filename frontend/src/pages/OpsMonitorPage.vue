@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import LinkHealth from '../components/operations/LinkHealth.vue';
 import DtuPortTable from '../components/DtuPortTable.vue';
 import { ArrowLeft, ArrowRight, Connection, Cpu, Monitor, Refresh, Share, TrendCharts } from '@element-plus/icons-vue';
 import * as echarts from 'echarts';
@@ -479,6 +480,7 @@ onUnmounted(() => {
           </div>
         </div>
       </div>
+      <LinkHealth v-if="selectedDtuId" :filter="{dtuId:selectedDtuId}" />
       <DtuPortTable :dtu-id="selectedDtuId" />
     </template>
 

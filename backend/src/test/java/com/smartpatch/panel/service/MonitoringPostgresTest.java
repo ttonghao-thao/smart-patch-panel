@@ -22,6 +22,26 @@ import org.springframework.transaction.annotation.Transactional;
 class MonitoringPostgresTest {
     @Autowired JdbcTemplate jdbc;
     @Autowired PanelMonitoring monitoring;
+    @Autowired com.smartpatch.panel.controller.LinkHealthController links;
+
+    @Test
+    @WithMockUser(roles="VIEWER")
+    void diagnosticsAreReadOnlyAndValidatePagination() throws Exception {
+        assertThat(links.search(null,null,null,null,null,null,null,"UNKNOWN","",1,10))
+            .containsKeys("rows","total","history","alerts");
+        org.assertj.core.api.Assertions.assertThatThrownBy(() ->
+            links.search(null,null,null,null,null,null,null,"UNKNOWN","",1,101))
+            .isInstanceOf(org.springframework.web.server.ResponseStatusException.class);
+    }
+
+    @Test
+    @org.springframework.security.test.context.support.WithAnonymousUser
+    void anonymousUsersCannotReadLinkEvidence() {
+        org.assertj.core.api.Assertions.assertThatThrownBy(() ->
+            links.search(null,null,null,null,null,null,null,"","",1,10))
+            .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+    }
+
     @Autowired SwitchTrapReceiver traps;
     @Autowired SwitchSnmpBindingService binding;
     @Autowired SwitchObservationController observations;

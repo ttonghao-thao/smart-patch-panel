@@ -81,6 +81,7 @@
 | 变量 | 示例值 | 作用与配置建议 |
 |---|---|---|
 | `APP_NMS_SNMP_ENABLED` | `false` | 周期轮询开关，先单台验证再开启，自动 Trap 复查依赖此开关 |
+| `APP_NMS_LINK_WINDOW_SECONDS` | `10` | RFID 设备事件时钟与 Trap 接收时钟的前后窗口秒数，整数，最低按 1 执行。仅影响关联取证 |
 | `APP_NMS_SNMP_FIXED_DELAY_MS` | `300000` | 默认轮询周期毫秒，最低按 30000 执行，单台周期优先 |
 | `APP_NMS_SNMP_TIMEOUT_MS` | `3000` | 单次请求超时毫秒，实际限制在 250 至 10000，按管理网延迟设置 |
 | `APP_NMS_SNMP_RETRIES` | `1` | 超时重试次数，范围 0 至 3，0 表示不重试，增加会延长故障等待 |

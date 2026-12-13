@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import LinkHealth from '../components/operations/LinkHealth.vue';
 import { Plus, Refresh, Search } from '@element-plus/icons-vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { computed, reactive, ref, shallowRef, watch } from 'vue';
@@ -365,6 +366,7 @@ if (tab.value === 'events') void loadEvents();
           <router-link v-if="currentEvent.info_point_id" :to="{path:'/info-points',query:{infoPointId:currentEvent.info_point_id,roomId:currentEvent.room_id || undefined}}">{{ currentEvent.info_point_code }}</router-link>
           <el-button link type="primary" @click="openTerminal(currentEvent.mac_address)">终端轨迹</el-button>
         </div>
+        <LinkHealth v-if="currentEvent.id" :filter="{macEventId:Number(currentEvent.id)}" />
         <h3>当前台账关联</h3><OpsPortLinks :switch-id="currentEvent.switch_id || undefined" :device-port-id="currentEvent.device_port_id || undefined" />
         <details v-if="Object.keys(evidence).length"><summary>事件证据</summary><pre class="ops-wrap">{{ JSON.stringify(evidence,null,2) }}</pre></details>
         <el-button v-if="canOperate && currentEvent.status === 'OPEN'" :loading="busy" @click="closeEvent">关闭事件</el-button>

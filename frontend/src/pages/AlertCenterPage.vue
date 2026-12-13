@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import LinkHealth from '../components/operations/LinkHealth.vue';
 import { formatDateTime } from '../utils/opsMonitor';
 import { Bell, Download } from '@element-plus/icons-vue';
 import { ElMessage } from 'element-plus';
@@ -185,7 +186,8 @@ onUnmounted(() => {
           <el-button size="small" type="primary" @click="createWorkOrder(row.id)">转工单</el-button>
           <el-button size="small" @click="lifecycle(row.id, 'ack')">确认</el-button>
           <el-button size="small" type="warning" @click="lifecycle(row.id, 'process')">处理</el-button>
-          <el-button size="small" type="success" @click="lifecycle(row.id, 'recover')">恢复</el-button>
+          <el-button v-if="row.source_type !== 'PLANNED_LINK'" size="small" type="success" @click="lifecycle(row.id, 'recover')">恢复</el-button>
+          <span v-else>自动验证恢复</span>
           <el-button size="small" type="info" @click="lifecycle(row.id, 'ignore')">忽略</el-button>
           <el-button size="small" type="primary" @click="lifecycle(row.id, 'close')">关闭</el-button>
         </template>
@@ -199,6 +201,7 @@ onUnmounted(() => {
 
     <el-drawer v-model="detailVisible" title="告警详情" size="520px">
       <template v-if="selectedAlert">
+        <LinkHealth v-if="detailVisible" :filter="{alertId:Number(selectedAlert.id)}" />
         <el-descriptions :column="1" border>
           <el-descriptions-item label="编号">{{ selectedAlert.alert_no }}</el-descriptions-item>
           <el-descriptions-item label="类型">{{ selectedAlert.alert_type }}</el-descriptions-item>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import LinkHealth from '../components/operations/LinkHealth.vue';
 import SwitchObservations from '../components/operations/SwitchObservations.vue';
 import { Cpu, Refresh } from '@element-plus/icons-vue';
 import { ElMessage } from 'element-plus';
@@ -340,6 +341,7 @@ watch(macPage, () => void loadMac());
         <el-button v-if="detail.nms_switch_port_id" type="primary" plain @click="showMac(detail)">查看此端口的 MAC</el-button>
         <router-link v-if="detail.vct_ready && canOperate" class="ops-port-vct" :to="{path:'/nms/vct',query:{switchId,devicePortId:detail.id}}">发起 VCT</router-link>
         <SwitchObservations v-if="detail.device_port_id" :device-port-id="detail.device_port_id" />
+        <LinkHealth v-if="detail.device_port_id" :filter="{devicePortId:Number(detail.device_port_id)}" />
         <h3>台账关联</h3><OpsPortLinks :switch-id="switchId" :device-port-id="detail.device_port_id" />
         <h3>最近检测</h3>
         <template v-if="detailHistory.data.value?.records?.length">

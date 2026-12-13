@@ -100,7 +100,7 @@ const menuGroups: Array<{ title: string; items: MenuItem[] }> = [
         icon: Monitor,
         activePaths: [
           '/nms/switch-ops',
-          '/nms/mac-monitor', '/nms/traps',
+          '/nms/mac-monitor', '/nms/traps', '/nms/link-health',
           '/nms/vct',
           '/phase2/snmp-scan'
         ]
@@ -144,7 +144,7 @@ const moduleNavigations: ModuleNavigation[] = [
   {
     paths: [
       '/nms/switch-ops',
-      '/nms/mac-monitor', '/nms/traps',
+      '/nms/mac-monitor', '/nms/traps', '/nms/link-health',
       '/nms/vct',
       '/phase2/snmp-scan'
     ],
@@ -153,6 +153,7 @@ const moduleNavigations: ModuleNavigation[] = [
       { path: '/phase2/snmp-scan', label: 'SNMP MAC 扫描' },
       { path: '/nms/mac-monitor', label: 'MAC 监控' },
       { path: '/nms/traps', label: 'Trap 事件' },
+      { path: '/nms/link-health', label: '链路诊断' },
       { path: '/nms/vct', label: 'VCT 检测' }
     ]
   },

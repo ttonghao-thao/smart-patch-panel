@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import LinkHealth from '../operations/LinkHealth.vue';
 import { ArrowRightBold, Connection, Delete, EditPen } from '@element-plus/icons-vue';
 import { computed, onUnmounted, ref, watch } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
@@ -633,6 +634,7 @@ async function removeLink(link: PortLink) {
       <el-empty v-else :description="snapshot.plannedLinks.length ? '没有符合筛选条件的链路' : '暂无规划链路'" :image-size="54" />
 
       <article v-if="selectedLink" class="selected-link-detail">
+        <LinkHealth :filter="{linkId:Number(selectedLink.id)}" />
         <div class="selected-link-heading">
           <strong>链路 #{{ selectedLink.id }}</strong>
           <div class="selected-link-tags">

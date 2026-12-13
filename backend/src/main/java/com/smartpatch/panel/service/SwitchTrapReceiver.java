@@ -25,6 +25,10 @@ import org.springframework.transaction.support.TransactionTemplate;
 @RequiredArgsConstructor
 @Slf4j
 public class SwitchTrapReceiver implements CommandResponder {
+    @org.springframework.beans.factory.annotation.Autowired
+    private org.springframework.context.ApplicationEventPublisher events;
+
+    record Received(long switchId) {}
     private final JdbcTemplate jdbc;
     private final TransactionTemplate transaction;
     private final ObjectMapper mapper;
@@ -138,6 +142,7 @@ public class SwitchTrapReceiver implements CommandResponder {
         if (existing.isEmpty() && n.known()) jdbc.update("""
             update nms_switches set recheck_at=least(recheck_at,now()+?*interval '1 second') where id=?
             """,Math.max(1,delay),id);
+        if (events != null && n.known()) events.publishEvent(new Received(id));
     }
 
     @PreDestroy void close() throws IOException {

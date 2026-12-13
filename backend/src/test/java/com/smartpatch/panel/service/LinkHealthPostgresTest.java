@@ -1,0 +1,177 @@
+package com.smartpatch.panel.service;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import com.smartpatch.panel.service.snmp.NmsSnmpSwitchCollector;
+import static org.mockito.Mockito.*;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.smartpatch.panel.nms.*;
+import com.smartpatch.panel.phase2.*;
+import java.util.Map;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.transaction.support.TransactionTemplate;
+
+@EnabledIfEnvironmentVariable(named = "RFID_TEST_POSTGRES_URL", matches = ".+")
+class LinkHealthPostgresTest {
+
+    @Test
+    void replaysEvidenceAndRequiresFreshRecovery() throws Exception {
+        var source = new DriverManagerDataSource(System.getenv("RFID_TEST_POSTGRES_URL"),
+            System.getenv("RFID_TEST_POSTGRES_USER"), System.getenv("RFID_TEST_POSTGRES_PASSWORD"));
+        String schema = "rfid_test_" + UUID.randomUUID().toString().replace("-", "");
+        var jdbc = new JdbcTemplate(source);
+        jdbc.execute("create schema " + schema);
+        try {
+            source.setSchema(schema);
+            try (var migrations = Files.list(Path.of("src/main/resources/db/final-schema"))) {
+                for (var file : migrations.sorted(java.util.Comparator.comparingInt(path -> Integer.parseInt(path.getFileName().toString().split("__")[0].substring(1)))).toList()) {
+                    if (file.getFileName().toString().startsWith("V4__")) {
+                        jdbc.execute(Files.readString(Path.of("src/test/resources/rack/rfid-ledger.sql")));
+                    }
+                    jdbc.execute(Files.readString(file));
+                }
+            }
+            var tx = new TransactionTemplate(new DataSourceTransactionManager(source));
+            var notifications = mock(NotificationService.class);
+            var lifecycle = new NmsAlertLifecycleService(jdbc,mock(AlertWebSocketHandler.class),notifications,
+                mock(NmsOperationAuditService.class),new ObjectMapper());
+            var monitor = new MonitorAlerts(jdbc,lifecycle);
+            var alarms = new LinkAlarmCorrelationService(jdbc,monitor);
+            var health = new LinkHealthService(jdbc);
+            var events = new LinkEventCorrelationService(jdbc,tx,health,alarms);
+            Runnable sweep = () -> tx.executeWithoutResult(t -> {
+                events.correlate();
+                health.compute(false,new Long[]{1L},new Long[0]);
+                alarms.evaluate();
+            });
+            jdbc.execute("""
+                update planned_port_links set updated_at=now()-interval '3 minutes';
+                update dtu_panels set status_received_at=now(),status_sample_ms=extract(epoch from now())*1000,last_success_at=now();
+                update planned_link_verifications set panel_online=true,panel_observed_at=now(),state='ERROR',
+                    reason_code='PANEL_DISCONNECTED';
+                update nms_switches set last_poll_time=now(),last_successful_poll_at=now(),online_status='ONLINE',collection_status='COMPLETE';
+                insert into nms_switch_ports(id,switch_id,device_port_id,if_index,if_name,admin_status,oper_status,last_poll_time)
+                    values(1,1,1,3,'GE3','UP','DOWN',now());
+                insert into switch_traps(switch_id,source_ip,version,oid,event_type,if_index,state,bindings)
+                    values(1,'192.0.2.1','v2c','test','LINK_DOWN',3,'PENDING','{}');
+                """);
+            jdbc.execute("""
+                update devices set ip_address='192.0.2.1',snmp_version='v2c',snmp_community='qa' where id=1;
+                update nms_switches set polling_enabled=true,snmp_version='v2c';
+                """);
+            var collector = mock(NmsSnmpSwitchCollector.class);
+            when(collector.checkPort(any(),eq(3))).thenReturn("DOWN");
+            var polls = new NmsSnmpPollingService(jdbc,collector,null,null,null,null);
+            var previous = jdbc.queryForObject("select last_successful_poll_at from nms_switches",Object.class);
+            tx.executeWithoutResult(t -> polls.checkTrapPort(1));
+            tx.executeWithoutResult(t -> polls.checkTrapPort(1));
+            verify(collector,times(1)).checkPort(any(),eq(3));
+            verifyNoMoreInteractions(collector);
+            assertEquals(previous,jdbc.queryForObject("select last_successful_poll_at from nms_switches",Object.class));
+            sweep.run();
+            assertEquals("DOWN",jdbc.queryForObject("select port_check from link_event_correlations",String.class));
+            assertEquals("TRAP_ONLY",jdbc.queryForObject("select diagnosis from link_event_correlations where trap_id is not null",String.class));
+            jdbc.execute("""
+                insert into nms_patch_panel_event_facts(customer_id,dtu_id,dtu_code,panel_id,port_no,mqtt_msg_id,
+                    fact_type,event_type,payload_timestamp)
+                values('QA',1,'qa','PANEL_qa_3',3,'one','EVENT','DISCONNECT',extract(epoch from now())*1000);
+                """);
+            sweep.run();
+            sweep.run();
+            assertEquals("DISCONNECTED_DOWN",jdbc.queryForObject("select diagnosis from link_event_correlations where trap_id is not null",String.class));
+            assertEquals("FAULT",jdbc.queryForObject("select status from link_health_states",String.class));
+            assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                () -> lifecycle.transition(1L,"recover","operator","manual"));
+            tx.executeWithoutResult(t -> monitor.observe("IMPORTANT_DOWN:1","IMPORTANT_DOWN",false,"SWITCH_PORT",1,"down","down",Map.of()));
+            assertEquals(1,jdbc.queryForObject("select count(*) from alerts where parent_alert_id is not null",Integer.class));
+            verify(notifications,times(1)).notifyActiveUsers(eq("ALERT_CREATED"),any(),any(),anyLong());
+            jdbc.execute("update nms_switches set collection_status='PARTIAL'; update planned_link_verifications set state='CORRECT',reason_code='PANEL_UID_MATCH',panel_observed_at=now()");
+            sweep.run();
+            assertEquals("UNKNOWN",jdbc.queryForObject("select status from link_health_states",String.class));
+            assertEquals(2,jdbc.queryForObject("select count(*) from alerts where lifecycle_status='ACTIVE'",Integer.class));
+            jdbc.execute("""
+                update nms_switches set collection_status='COMPLETE',last_poll_time=now(),last_successful_poll_at=now();
+                update nms_switch_ports set oper_status='UP',last_poll_time=now();
+                """);
+            sweep.run();
+            assertEquals(1,jdbc.queryForObject("select count(*) from alerts where lifecycle_status='ACTIVE'",Integer.class));
+            var api = new com.smartpatch.panel.controller.LinkHealthController(
+                new org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate(jdbc),new ObjectMapper());
+            assertEquals(1L,api.search(1L,1L,null,1L,1L,null,1L,"","QA",1,20).get("total"));
+            jdbc.execute("""
+                insert into switch_port_samples(switch_port_id,device_port_id,oper_status,sampled_at,speed_mbps,crc_delta)
+                    select 1,1,'UP',last_poll_time-interval '30 seconds',100,4 from nms_switches
+                    union all select 1,1,'UP',last_poll_time,100,3 from nms_switches;
+                """);
+            sweep.run();
+            assertEquals("DEGRADED",jdbc.queryForObject("select evidence->>'quality' from link_health_states",String.class));
+            jdbc.execute("""
+                update nms_switches set last_poll_time=now(),last_successful_poll_at=now();
+                update nms_switch_ports set last_poll_time=now();
+                insert into switch_port_samples(switch_port_id,device_port_id,oper_status,sampled_at,speed_mbps,crc_delta)
+                    values(1,1,'UP',now()-interval '1 millisecond',1000,0),(1,1,'UP',now(),1000,0);
+                update dtu_panels set offline_since=now();
+                """);
+            sweep.run();
+            assertEquals("MANAGEMENT_ONLY",jdbc.queryForObject("select evidence->>'diagnosis' from link_health_states",String.class));
+            assertEquals("RECOVERED",jdbc.queryForObject("select lifecycle_status from alerts where alert_type='LINK_QUALITY'",String.class));
+            jdbc.execute("""
+                update dtu_panels set offline_since=null;
+                insert into info_points(id,code,name) values(1,'P1','P1');
+                insert into info_point_profiles(info_point_id,mac_address) values(1,'001122334455');
+                update planned_port_links set info_point_id=1;
+                insert into ports(id,device_id,port_id,port_name,port_type) values (3,1,4,'GE4','RJ45'),(4,1,5,'GE5','RJ45');
+                update nms_switches set last_poll_time=now(),last_successful_poll_at=now();
+                update nms_switch_ports set last_poll_time=now(),oper_status='DOWN';
+                insert into nms_switch_ports(id,switch_id,device_port_id,if_index,if_name,admin_status,oper_status,mac_count,last_poll_time)
+                    values(2,1,3,4,'GE4','UP','UP',1,now()),(3,1,4,5,'GE5','UP','UP',1,now());
+                update nms_switch_ports set physical_interface=true;
+                insert into nms_mac_policies(device_port_id,policy_name,port_role)
+                    values(1,'a','NORMAL_TERMINAL'),(3,'b','UPLINK'),(4,'c','NORMAL_TERMINAL');
+                insert into switch_port_state_changes(device_port_id,admin_status,oper_status,previous_oper_status,observed_at,changed_at)
+                    select device_port_id,'UP',oper_status,case when id=1 then 'UP' else 'DOWN' end,now(),now()-interval '10 seconds'
+                    from nms_switch_ports;
+                update nms_patch_panel_event_facts set payload_timestamp=extract(epoch from now()-interval '30 seconds')*1000;
+                insert into nms_patch_panel_event_facts(customer_id,dtu_id,dtu_code,panel_id,port_no,mqtt_msg_id,
+                    fact_type,event_type,actual_jumper_uid,payload_timestamp)
+                    values('QA',1,'qa','PANEL_qa_3',3,'two','STATUS','CONNECTED','65C3893F751F5301',
+                        extract(epoch from now()-interval '20 seconds')*1000);
+                update planned_link_verifications set panel_jumper_uid='65C3893F751F5301',panel_observed_at=now();
+                insert into nms_mac_snapshots(switch_id,switch_port_id,mac_address) values(1,2,'001122334455');
+                insert into nms_mac_events(switch_id,switch_port_id,previous_switch_port_id,event_type,mac_address,detail_json)
+                    values(1,2,1,'MAC_MOVED','001122334455','{"planned_link_id":1}');
+                """);
+            sweep.run();
+            String diagnosis = "select evidence->>'diagnosis' from link_health_states";
+            assertEquals("TERMINAL_OR_CABLE",jdbc.queryForObject(diagnosis,String.class));
+            jdbc.execute("update nms_mac_policies set port_role='NORMAL_TERMINAL' where device_port_id=3");
+            sweep.run();
+            assertEquals("SUSPECTED_SWITCH_PORT_MOVE",jdbc.queryForObject(diagnosis,String.class));
+            jdbc.execute("""
+                insert into nms_mac_snapshots(switch_id,switch_port_id,mac_address,snapshot_time)
+                    select 1,3,'001122334455',last_poll_time from nms_switches;
+                insert into nms_mac_events(switch_id,switch_port_id,previous_switch_port_id,event_type,mac_address,detail_json)
+                    values(1,3,1,'MAC_MOVED','001122334455','{"planned_link_id":1}');
+                """);
+            sweep.run();
+            assertEquals("AMBIGUOUS",jdbc.queryForObject(diagnosis,String.class));
+            assertEquals(1L,jdbc.queryForObject("select port_a_id from planned_port_links",Long.class));
+            jdbc.execute("""
+                update planned_port_links set updated_at=now();
+                """);
+            sweep.run();
+            var historical = api.search(null,null,null,null,1L,null,null,"","",1,20);
+            assertEquals(0,historical.get("total"));
+            assertEquals(1,((java.util.List<?>)historical.get("history")).size());
+        } finally {
+            jdbc.execute("drop schema " + schema + " cascade");
+        }
+    }
+}

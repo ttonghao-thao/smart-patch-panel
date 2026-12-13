@@ -76,6 +76,31 @@ public class NmsSnmpPollingService {
             """,Boolean.class,switchId,intervalMs,extraSeconds))) collectLocked(switchId,null,null);
     }
 
+    @Transactional
+    public void checkTrapPort(long switchId) {
+        if (!tryLock(switchId)) return;
+        var rows = jdbcTemplate.queryForList("""
+            select sw.id,sw.mgmt_ip,sw.snmp_version,sw.snmp_community,t.if_index
+            from switch_traps t join nms_switches sw on sw.id=t.switch_id join devices d on d.id=sw.device_id
+            where sw.id=? and sw.polling_enabled and d.status='ACTIVE' and d.ip_address=sw.mgmt_ip
+              and d.device_type='SWITCH' and lower(d.snmp_version)=t.version
+              and sw.mgmt_ip=t.source_ip and lower(sw.snmp_version)=t.version and sw.snmp_community=d.snmp_community
+              and t.port_check is null and t.if_index>0 and t.event_type in ('LINK_DOWN','LINK_UP')
+              and t.received_at between now()-interval '5 minutes' and now()
+            order by t.received_at limit 1
+            """,switchId);
+        if (rows.isEmpty()) return;
+        var row = rows.get(0);
+        int index = (Integer) row.get("if_index");
+        String result = collector.checkPort(target(row),index);
+        // A GET confirms only this interface. Never refresh the FDB or device freshness clock.
+        jdbcTemplate.update("""
+            update switch_traps set port_check=?,checked_at=clock_timestamp()
+            where switch_id=? and if_index=? and port_check is null and event_type in ('LINK_DOWN','LINK_UP')
+              and source_ip=? and received_at between now()-interval '5 minutes' and now()
+            """,result,switchId,index,row.get("mgmt_ip"));
+    }
+
     private boolean tryLock(Long switchId) {
         return Boolean.TRUE.equals(jdbcTemplate.queryForObject(
             "select pg_try_advisory_xact_lock(hashtextextended('spp-snmp:' || cast(? as text), 0))", Boolean.class, switchId));
@@ -230,10 +255,10 @@ public class NmsSnmpPollingService {
                     greatest(switch_delta(prev,cur,'crc',idx),switch_delta(prev,cur,'inErrors',idx),
                         switch_delta(prev,cur,'outErrors',idx)) as errors from samples
             )
-            insert into switch_port_samples(switch_port_id,device_port_id,admin_status,oper_status,speed_mbps,utilization,errors_per_sec)
+            insert into switch_port_samples(switch_port_id,device_port_id,admin_status,oper_status,speed_mbps,utilization,errors_per_sec,crc_delta)
             select id,device_port_id,admin_status,oper_status,speed,
                 800*coalesce(hc,case when speed*seconds*125000<4294967296 then octets end)/nullif(speed*seconds*1000000,0),
-                errors/nullif(seconds,0) from deltas
+                errors/nullif(seconds,0),switch_delta(prev,cur,'crc',idx) from deltas
             """,switchId);
     }
 
