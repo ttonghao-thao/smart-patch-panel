@@ -288,7 +288,9 @@ if (tab.value === 'events') void loadEvents();
         <OpsError :error="events.error.value || filterPorts.error.value" @retry="applyEvents" />
         <OpsTable fit-viewport name="mac-events" :rows="events.data.value?.records || []" :columns="eventColumns" :loading="events.loading.value">
           <template #event_type="{row}">{{ eventNames[row.event_type] || row.event_type }}</template>
-          <template #port_name="{row}">{{ displayValue(row.port_name || row.if_name) }}</template>
+          <template #switch_name="{row}">{{ row.switch_name || '历史关联缺失' }}</template>
+          <template #port_name="{row}">{{ row.port_name || row.if_name || '历史关联缺失' }}</template>
+          <template #info_point_code="{row}">{{ row.info_point_code || '无关联记录' }}</template>
           <template #actions="{row}"><el-button link type="primary" @click="openEvent(row.id)">详情</el-button></template>
           <OpsPagination v-model:current="eventPage.current" v-model:size="eventPage.size" :total="events.data.value?.total || 0" />
         </OpsTable>
@@ -350,6 +352,7 @@ if (tab.value === 'events') void loadEvents();
         <dl class="ops-detail">
           <div><dt>发生时间</dt><dd><OpsTime :value="currentEvent.event_time" /></dd></div>
           <div><dt>交换机 / 端口</dt><dd>{{ displayValue(currentEvent.switch_name) }} / {{ displayValue(currentEvent.port_name || currentEvent.if_name) }}</dd></div>
+          <div><dt>信息点</dt><dd>{{ currentEvent.info_point_code || '无关联记录' }}</dd></div>
           <div><dt>观测 MAC</dt><dd>{{ displayValue(currentEvent.mac_address) }}</dd></div>
           <div><dt>预期 MAC</dt><dd>{{ displayValue(currentEvent.expected_mac) }}</dd></div>
           <div><dt>来源快照</dt><dd>{{ displayValue(evidence.snapshot_id) }} · <OpsTime :value="evidence.observed_at" /></dd></div>

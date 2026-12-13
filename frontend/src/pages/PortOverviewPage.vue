@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import DtuPortTable from '../components/DtuPortTable.vue';
 import { Aim, Close, Filter, Refresh, Search } from '@element-plus/icons-vue';
 import { ElMessage } from 'element-plus';
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
@@ -11,9 +10,10 @@ import { useAuthStore } from '../stores/auth';
 import { readApiErrorMessage } from '../utils/apiError';
 import { commandStatusBadge } from '../utils/controlInterface';
 import { formatDateTime } from '../utils/opsMonitor';
-import { deviceTypeLabel, mappingSyncMeta, mappingVersionSuffix, peerLabel, portStateMeta, verificationReasonText } from '../utils/portOverview';
+import { mappingSyncMeta, mappingVersionSuffix, peerLabel, portStateMeta, verificationReasonText } from '../utils/portOverview';
 import {
   buildNavigationSections,
+  navigationCategory,
   navigationGroupKey,
   navigationSectionKey,
   plannedDtuSummary,
@@ -64,7 +64,6 @@ const summary = ref<DataRow>({});
 const refreshedAt = ref('');
 const navigationKeyword = ref('');
 const deviceCatalog = useBasicData('device-types');
-const showBuses = ref(route.query.deviceType === 'DTU');
 const navigationType = ref<NavigationType>('ALL');
 const expandedNavigation = ref(new Set<string>());
 const selectedPort = ref<DataRow>();
@@ -114,6 +113,7 @@ const currentCommandBadge = computed(() => commandStatusBadge(
 const deviceCounts = computed(() => ({
   all: devices.value.length,
   panels: devices.value.filter((item) => item.deviceType === 'ELECTRONIC_PATCH_PANEL').length,
+  others: devices.value.filter(item => navigationCategory(item) === 'OTHER').length,
   switches: devices.value.filter((item) => item.deviceType === 'SWITCH').length
 }));
 const navigationSections = computed(() => buildNavigationSections(devices.value, navigationType.value, navigationKeyword.value));
@@ -152,14 +152,13 @@ function onRoomChange() {
 
 function onDeviceTypeChange() {
   filters.modelId = undefined;
-  showBuses.value = filters.deviceType === 'DTU';
 }
 
 function requestParams() {
   return {
     ...filters,
     keyword: filters.keyword.trim() || undefined,
-    deviceType: filters.deviceType === 'DTU' ? undefined : filters.deviceType || undefined,
+    deviceType: filters.deviceType || undefined,
     state: filters.state || undefined
   };
 }
@@ -266,21 +265,20 @@ async function selectDevice(device: DataRow) {
 }
 
 async function selectNavigationType(type: NavigationType) {
-  showBuses.value = false;
   navigationType.value = type;
   const current = devices.value.find((device) => Number(device.deviceDbId) === selectedDeviceId.value);
-  if (type === 'ALL' || current?.deviceType === type) {
+  if (type === 'ALL' || (current && navigationCategory(current) === type)) {
     expandSelectedNavigation(current);
     return;
   }
-  const next = devices.value.find((device) => device.deviceType === type);
+  const next = devices.value.find((device) => navigationCategory(device) === type);
   if (next) await selectDevice(next);
 }
 
 function expandSelectedNavigation(device = devices.value.find((item) => Number(item.deviceDbId) === selectedDeviceId.value)) {
   if (!device) return;
   const next = new Set(expandedNavigation.value);
-  next.add(navigationSectionKey(device.deviceType));
+  next.add(navigationSectionKey(navigationCategory(device)));
   next.add(navigationGroupKey(device));
   expandedNavigation.value = next;
 }
@@ -458,7 +456,6 @@ function abnormalCount(device: DataRow) {
 function resetFilters() {
   Object.assign(filters, { buildingId: undefined, floorId: undefined, roomId: undefined, rackId: undefined, deviceType: '', modelId: undefined, state: '', keyword: '', abnormalOnly: false });
   navigationKeyword.value = '';
-  showBuses.value = false;
   navigationType.value = 'ALL';
   void queryOverview();
 }
@@ -611,8 +608,8 @@ onUnmounted(() => {
 <template>
   <section class="port-overview-page" data-workbench-page v-loading="loading">
     <div class="ui-metric-grid port-metrics">
-      <div class="ui-metric"><span>配线架</span><strong>{{ summary.patchPanels || 0 }}</strong></div>
-      <div class="ui-metric"><span>交换机</span><strong>{{ summary.switches || 0 }}</strong></div>
+      <div class="ui-metric"><span>{{ deviceCatalog.label('ELECTRONIC_PATCH_PANEL') }}</span><strong>{{ summary.patchPanels || 0 }}</strong></div>
+      <div class="ui-metric"><span>{{ deviceCatalog.label('SWITCH') }}</span><strong>{{ summary.switches || 0 }}</strong></div>
       <div class="ui-metric"><span>端口总数</span><strong>{{ summary.ports || 0 }}</strong></div>
       <div class="ui-metric state-correct"><span>配线架 UID 匹配</span><strong>{{ summary.correct || 0 }}</strong></div>
       <div class="ui-metric state-error"><span>错误</span><strong>{{ summary.error || 0 }}</strong></div>
@@ -624,7 +621,7 @@ onUnmounted(() => {
     <section class="filters-panel ui-surface">
       <div class="filter-row ui-action-row">
         <el-input v-model="filters.keyword" clearable :prefix-icon="Search" placeholder="设备ID / 端口 / 信息点" @keyup.enter="queryOverview" />
-        <el-select v-model="filters.deviceType" clearable placeholder="设备类型" @change="onDeviceTypeChange"><el-option v-for="item in deviceCatalog.entries.value" :key="item.code" :label="item.name" :value="item.code" /></el-select>
+        <el-select v-model="filters.deviceType" clearable placeholder="设备类型" @change="onDeviceTypeChange"><el-option v-for="item in deviceCatalog.entries.value.filter(type => type.code !== 'DTU')" :key="item.code" :label="item.name" :value="item.code" /></el-select>
         <el-select v-model="filters.state" clearable placeholder="综合状态"><el-option label="配线架 UID 匹配" value="CORRECT" /><el-option label="错误" value="ERROR" /><el-option label="未知" value="UNKNOWN" /><el-option label="核验中" value="PENDING" /><el-option label="空闲" value="IDLE" /></el-select>
         <el-popover trigger="click" placement="bottom-start" :width="244">
           <template #reference>
@@ -668,7 +665,7 @@ onUnmounted(() => {
       view="ports"
       :navigation-width="236"
       :inspector-width="344"
-      :inspector-available="!showBuses && Boolean(selectedPort)"
+      :inspector-available="Boolean(selectedPort)"
     >
       <template #tools>
         <div class="port-toolbar ui-action-row">
@@ -682,16 +679,16 @@ onUnmounted(() => {
           <header><strong>设备导航</strong><span>{{ devices.length }} 台设备 · {{ navigationType === 'SWITCH' ? '按机柜' : '滚动浏览' }}</span></header>
           <el-input v-model="navigationKeyword" clearable :prefix-icon="Search" placeholder="搜索设备ID / DTU / 机柜" />
           <div class="navigation-tabs">
-            <button type="button" :class="{ active: !showBuses && navigationType === 'ALL' }" @click="selectNavigationType('ALL')">全部 {{ deviceCounts.all }}</button>
-            <button type="button" :class="{ active: showBuses }" @click="showBuses = true">DTU控制器</button>
-            <button type="button" :class="{ active: !showBuses && navigationType === 'ELECTRONIC_PATCH_PANEL' }" @click="selectNavigationType('ELECTRONIC_PATCH_PANEL')">配线架 {{ deviceCounts.panels }}</button>
-            <button type="button" :class="{ active: !showBuses && navigationType === 'SWITCH' }" @click="selectNavigationType('SWITCH')">交换机 {{ deviceCounts.switches }}</button>
+            <button type="button" :class="{ active: navigationType === 'ALL' }" @click="selectNavigationType('ALL')">全部 {{ deviceCounts.all }}</button>
+            <button type="button" :class="{ active: navigationType === 'ELECTRONIC_PATCH_PANEL' }" @click="selectNavigationType('ELECTRONIC_PATCH_PANEL')">{{ deviceCatalog.label('ELECTRONIC_PATCH_PANEL') }} {{ deviceCounts.panels }}</button>
+            <button type="button" :class="{ active: navigationType === 'SWITCH' }" @click="selectNavigationType('SWITCH')">{{ deviceCatalog.label('SWITCH') }} {{ deviceCounts.switches }}</button>
+            <button type="button" :class="{ active: navigationType === 'OTHER' }" @click="selectNavigationType('OTHER')">其他设备 {{ deviceCounts.others }}</button>
           </div>
-          <div v-if="!showBuses" class="device-navigation__list">
+          <div class="device-navigation__list">
             <section v-for="section in navigationSections" :key="section.key" class="navigation-section">
               <button v-if="navigationType === 'ALL'" type="button" class="navigation-node navigation-node--type" :aria-expanded="navigationExpanded(section.key)" @click="toggleNavigation(section.key)">
                 <span class="navigation-node__arrow" :class="{ expanded: navigationExpanded(section.key) }">›</span>
-                <strong>{{ section.label }}</strong>
+                <strong>{{ section.deviceType === 'OTHER' ? section.label : deviceCatalog.label(section.deviceType) }}</strong>
                 <span>{{ section.deviceCount }} 台</span>
                 <em :class="{ danger: section.abnormalCount > 0 }">异常 {{ section.abnormalCount }}</em>
               </button>
@@ -705,10 +702,10 @@ onUnmounted(() => {
                   </button>
                   <div v-show="navigationExpanded(group.key)" class="navigation-devices">
                     <button v-for="device in group.devices" :key="device.deviceDbId" type="button" class="device-navigation__item" :class="{ selected: Number(device.deviceDbId) === selectedDeviceId }" @click="selectDevice(device)">
-                      <div><strong>{{ device.deviceId }}</strong><el-tag size="small" :type="deviceOnline(device) ? 'success' : 'warning'">{{ deviceRuntime(device) }}</el-tag></div>
-                      <span>{{ device.modelCode || '未配置型号' }} · {{ device.portCount }} 口</span>
+                      <div><strong>{{ device.deviceId }}</strong><el-tag v-if="navigationCategory(device) !== 'OTHER'" size="small" :type="deviceOnline(device) ? 'success' : 'warning'">{{ deviceRuntime(device) }}</el-tag></div>
+                      <span>{{ deviceCatalog.label(device.deviceType) }} · {{ device.modelCode || '未配置型号' }} · {{ device.portCount }} 口</span>
                       <span v-if="device.deviceType === 'ELECTRONIC_PATCH_PANEL'">address={{ device.panelAddress ?? '—' }} · position={{ device.panelPosition ?? '—' }}</span>
-                      <span v-else>{{ device.startU == null ? '未上架' : `U${device.startU}` }} · {{ plannedDtuSummary(device) }}</span>
+                      <span v-else-if="device.deviceType === 'SWITCH'">{{ device.startU == null ? '未上架' : `U${device.startU}` }} · {{ plannedDtuSummary(device) }}</span>
                       <em :class="{ danger: abnormalCount(device) > 0 }">异常 {{ abnormalCount(device) }}</em>
                     </button>
                   </div>
@@ -720,13 +717,12 @@ onUnmounted(() => {
         </div>
       </template>
 
-      <DtuPortTable v-if="showBuses" :keyword="navigationKeyword" />
-      <section v-else class="device-workspace" v-loading="deviceLoading">
+      <section class="device-workspace" v-loading="deviceLoading">
         <template v-if="selectedDevice">
           <header class="device-header">
             <div class="device-identity ui-action-row">
-              <strong>{{ deviceTypeLabel(selectedDevice.deviceType) }} · {{ selectedDevice.deviceId }}</strong>
-              <el-tag size="small" :type="deviceOnline(selectedDevice) ? 'success' : 'warning'">{{ deviceRuntime(selectedDevice) }}</el-tag>
+              <strong>{{ deviceCatalog.label(selectedDevice.deviceType) }} · {{ selectedDevice.deviceId }}</strong>
+              <el-tag v-if="navigationCategory(selectedDevice) !== 'OTHER'" size="small" :type="deviceOnline(selectedDevice) ? 'success' : 'warning'">{{ deviceRuntime(selectedDevice) }}</el-tag>
               <span>{{ selectedDevice.modelCode || '未配置型号' }} · {{ selectedDevice.portCount }} 口</span>
             </div>
             <div class="device-runtime ui-action-row">
@@ -738,7 +734,8 @@ onUnmounted(() => {
             </div>
           </header>
           <div ref="portViewport" class="port-grid-scroll" data-scroll-region="port-grid">
-            <div class="port-grid" :style="portGridStyle(selectedDevice)">
+            <el-empty v-if="!selectedDevice.portCount" description="该设备暂无配置端口" />
+            <div v-else class="port-grid" :style="portGridStyle(selectedDevice)">
               <button v-for="(port, index) in selectedDevice.ports" :key="port.id" type="button" class="port-card" :class="[stateClass(port.state), { 'is-selected': selectedPort?.id === port.id }]" :aria-pressed="selectedPort?.id === port.id" :style="portPosition(port, index, selectedDevice)" @click="openPort(port)">
                 <div class="port-card__title"><strong>{{ port.businessPortId }}</strong><span>{{ port.portName }}</span></div>
                 <template v-if="selectedDevice.deviceType === 'ELECTRONIC_PATCH_PANEL'">
@@ -769,7 +766,7 @@ onUnmounted(() => {
           </header>
           <div class="detail-title"><div><strong>{{ selectedPort.deviceId }} / {{ selectedPort.portName }}</strong><span>端口号 {{ selectedPort.businessPortId }}</span></div><el-tag :type="portStateMeta(selectedPort.state).type" effect="dark">{{ portStateMeta(selectedPort.state).label }}</el-tag></div>
 
-          <section class="detail-section"><h3>基本信息</h3><dl class="detail-list"><div><dt>设备类型</dt><dd>{{ deviceTypeLabel(selectedPort.deviceType) }}</dd></div><div><dt>设备型号</dt><dd>{{ selectedPort.modelCode || '—' }}</dd></div><div><dt>端口类型 / 速率</dt><dd>{{ selectedPort.portType || '—' }} / {{ selectedPort.speed || selectedPort.speedMbps || '—' }}</dd></div><div><dt>完整位置</dt><dd>{{ locationLabel(selectedPort) }}</dd></div><div><dt>模板位置</dt><dd>第 {{ selectedPort.rowNo || '—' }} 行 / 第 {{ selectedPort.colNo || '—' }} 列</dd></div></dl><p class="section-note">端口位置来自【系统 > 设备端口管理】中的型号模板，本页不能修改。</p></section>
+          <section class="detail-section"><h3>基本信息</h3><dl class="detail-list"><div><dt>设备类型</dt><dd>{{ deviceCatalog.label(selectedPort.deviceType) }}</dd></div><div><dt>设备型号</dt><dd>{{ selectedPort.modelCode || '—' }}</dd></div><div><dt>端口类型 / 速率</dt><dd>{{ selectedPort.portType || '—' }} / {{ selectedPort.speed || selectedPort.speedMbps || '—' }}</dd></div><div><dt>完整位置</dt><dd>{{ locationLabel(selectedPort) }}</dd></div><div><dt>模板位置</dt><dd>第 {{ selectedPort.rowNo || '—' }} 行 / 第 {{ selectedPort.colNo || '—' }} 列</dd></div></dl><p class="section-note">端口位置来自【系统 > 设备端口管理】中的型号模板，本页不能修改。</p></section>
 
           <section class="detail-section"><h3>规划与核验证据</h3><div class="relation-grid"><div><strong>规划关系 · {{ selectedPort.plannedStatus }}</strong><span>来源：{{ selectedPort.plannedSource || '—' }}</span><span>对端：{{ peerLabel(selectedPort) }}</span><span>信息点：{{ selectedPort.infoPointCode || '—' }}</span></div><div><strong>配线架 RFID 核验 · {{ portStateMeta(selectedPort.state).label }}</strong><span>原因：{{ verificationReasonText(selectedPort.verificationReasonCode) }}</span><span>原因码：{{ selectedPort.verificationReasonCode || '—' }}</span><span>证据级别：{{ selectedPort.verificationLevel || '—' }}</span><span>jumper_uid：{{ selectedPort.jumperUid || '—' }}</span><span>核验时间：{{ formatDateTime(selectedPort.verifiedAt) }}</span></div></div><p class="section-note">配线架 UID 匹配表示该端口的新鲜读数符合平台期望。交换机对端按规划展示，端口运行状态见 SNMP 诊断。</p></section>
 

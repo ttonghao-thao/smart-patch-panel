@@ -26,7 +26,7 @@
 | `/api/maps` | GET列表/详情、POST upload multipart、DELETE底图；专用楼层资源校验 | [MapController.java](../backend/src/main/java/com/smartpatch/panel/controller/MapController.java) |
 | `/api/racks` | 机柜CRUD、overview、visualization、delete-impact；写入A | [RackController.java](../backend/src/main/java/com/smartpatch/panel/controller/RackController.java) |
 | `/api/racks/{rackId}/planned-links、/mapping-sync` | 规划/核验/期望映射；写入A，预检与命令状态读取 | [RackTopologyController.java](../backend/src/main/java/com/smartpatch/panel/controller/RackTopologyController.java) |
-| `/api/devices` | 资产/上架、available-for-rack、dtu-options-for-rack、management-overview、DTU组级panel-model；写入A | [DeviceController.java](../backend/src/main/java/com/smartpatch/panel/controller/DeviceController.java) |
+| `/api/devices` | 资产/上架、available-for-rack、dtu-options-for-rack、management-overview、DTU组级panel-model；离线删除 O，其他写入 A | [DeviceController.java](../backend/src/main/java/com/smartpatch/panel/controller/DeviceController.java) |
 | `/api/system/device-brands、/api/device-model-management` | 品牌与型号生命周期；全量configuration为A、受限panel-configuration及rear-image为O | [DeviceBrandController.java](../backend/src/main/java/com/smartpatch/panel/controller/DeviceBrandController.java)、[DeviceModelManagementController.java](../backend/src/main/java/com/smartpatch/panel/controller/DeviceModelManagementController.java) |
 | `/api/device-models` | visual-editor、supported-types、templates、panel-image、ports识别/生成/保存、apply-to-device等仍有处理器；不是均已退役的URL | [DeviceTemplateActionController.java](../backend/src/main/java/com/smartpatch/panel/controller/DeviceTemplateActionController.java) |
 | `/api/ports、/api/port-overview` | 配置端口查询、导航/详情、受控LED与命令状态；/api/ports写为denyAll | [PortController.java](../backend/src/main/java/com/smartpatch/panel/controller/PortController.java)、[PortOverviewController.java](../backend/src/main/java/com/smartpatch/panel/controller/PortOverviewController.java)、[PortOverviewRealtimeController.java](../backend/src/main/java/com/smartpatch/panel/controller/PortOverviewRealtimeController.java) |
@@ -53,7 +53,13 @@
 
 注册表中的每个resource键、表、可写字段和搜索列集中在[ResourceRegistry.java](../backend/src/main/java/com/smartpatch/panel/resource/ResourceRegistry.java)；调用端必须查该定义，不臆造资源名。SNMP观测ID、统一设备/端口ID和MQTT业务ID的区别见[领域身份](DOMAIN_MODEL.md#ports)。
 
-`GET /api/devices/management-overview` 对同一 DTU、同一资产主键、同一 `panel_id` 的有地址与无地址关系使用有地址行，台账、筛选及汇总采用同一口径。其他已关联资产的历史关系仍可在台账查看，原始关系可通过只读资源 `dtu-panels` 查询。
+`GET /api/devices/management-overview` 对同一 DTU、同一资产主键、同一 `panel_id` 的有地址与无地址关系使用有地址行，台账、筛选及汇总采用同一口径。离线归属按 [V18 规则](DOMAIN_MODEL.md#schema) 展示，原始关系可通过只读资源 `dtu-panels` 查询。筛选仅匹配子项时保留上级标识。
+
+`DELETE /api/devices/{id}/offline` 允许 O 角色删除离线 MQTT 资产，id 为 devices 主键，无请求体。服务端在同一事务锁定控制器和关系，复核归属及状态。单删配线架须为 OFFLINE，未知和上级不可达均不允许单删。删除 OFFLINE 的 DTU 时包含其全部归属配线架，保留已迁走的资产。同步清理相关端口、静态及规划链路、运行投影与控制器级联记录。成功返回 deleted、id、deletedPanels（实际删除配线架数）。无权限返回 403，资产不存在返回 404，状态或归属冲突返回 409。原通用删除权限不变。
+
+`GET /api/port-overview` 与设备导航、详情排除 DTU 本体。无端口设备的 portCount 为 0，详情 ports 为空数组，不计入端口统计。
+
+`GET /api/nms-mac/timeline`、事件详情及仪表盘近期事件共用位置查询。switch_name、port_name、info_point_code 优先用事件快照。历史证据不足时字段可空。名称可还原但实体已删除时，不提供失效的实体跳转。
 
 `PUT /api/devices/{id}` 首次上架 MQTT 配线架时，若请求省略 `dtuControllerId`，服务端按配线架资产主键确认已有活动控制关系。控制 DTU 须为未归档的 MQTT DTU，配线架已登记租户时须与 DTU 租户一致。查无有效关联时返回 400。有有效关联时沿用该配线架的 MQTT 身份，按设备型号校验机柜容量和 U 位占用并保存安装位置。
 

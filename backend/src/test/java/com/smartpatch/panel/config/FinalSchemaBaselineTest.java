@@ -86,7 +86,8 @@ class FinalSchemaBaselineTest {
                     "V9__spp_network_operations.sql", "V10__spp_operations_account_roles.sql",
                     "V11__rename_default_device_panel_images.sql", "V12__panel_monitoring.sql",
                     "V13__switch_observation.sql", "V14__port_observation.sql", "V15__monitor_freshness.sql",
-                    "V16__trap_packets.sql", "V17__panel_outage_timezone.sql");
+                    "V16__trap_packets.sql", "V17__panel_outage_timezone.sql",
+                    "V18__asset_ownership_and_mac_context.sql");
         }
     }
 

@@ -36,7 +36,8 @@ class PortOverviewServiceTest {
         service.options();
 
         ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
-        verify(jdbcTemplate, times(5)).queryForList(sql.capture());
+        verify(jdbcTemplate, times(6)).queryForList(sql.capture());
+        assertThat(sql.getAllValues()).allMatch(query -> query.contains("<> 'DTU'"));
         String rackOptionsSql = sql.getAllValues().stream()
             .filter(value -> value.contains("from racks rack") && value.contains("rack.display_order"))
             .findFirst()
@@ -140,7 +141,7 @@ class PortOverviewServiceTest {
         verify(jdbcTemplate, times(2)).queryForList(sql.capture(), args.capture());
         assertThat(sql.getAllValues().get(1))
             .contains("link.status = 'ACTIVE'")
-            .contains("panel.active = true")
+            .contains("join panel_asset_ownership panel")
             .contains("controller.archived = false")
             .doesNotContain("actual_port_links");
         assertThat(args.getAllValues().get(1)).containsExactly(21L);

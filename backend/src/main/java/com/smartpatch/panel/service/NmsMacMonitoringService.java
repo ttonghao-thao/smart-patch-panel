@@ -160,11 +160,30 @@ public class NmsMacMonitoringService {
 
     private static final String EVENT_SOURCE = """
         from nms_mac_events e
-        left join nms_switch_ports sp on sp.id = e.switch_port_id
-        left join nms_switches sw on sw.id = coalesce(e.switch_id, sp.switch_id)
-        left join ports port on port.id = e.device_port_id and port.device_id = sw.device_id
-        left join planned_port_links link on link.id::text = e.detail_json->>'planned_link_id'
-        left join info_points ip on ip.id = link.info_point_id
+        left join lateral (
+            select min(s.switch_id) as switch_id, min(s.device_port_id) as device_port_id,
+                   min(s.switch_port_id) as switch_port_id
+            from nms_mac_snapshots s
+            where e.switch_port_id is null and e.device_port_id is null
+              and (e.switch_id is null or s.switch_id = e.switch_id)
+              and s.customer_id is not distinct from e.customer_id
+              and regexp_replace(upper(btrim(s.mac_address)), '[:.-]', '', 'g')
+                  = regexp_replace(upper(btrim(e.mac_address)), '[:.-]', '', 'g')
+              and (s.id = mac_context_id(e.detail_json->>'snapshot_id')
+                   or (e.detail_json->>'snapshot_id' is null and e.detail_json->>'observed_at' is not null
+                       and to_jsonb(s.snapshot_time) = e.detail_json->'observed_at'))
+            having count(*) = 1
+        ) evidence on true
+        left join nms_switch_ports sp on sp.id = coalesce(e.switch_port_id, evidence.switch_port_id)
+            and (e.switch_id is null or sp.switch_id = e.switch_id)
+        left join planned_port_links link on link.id = mac_context_id(e.detail_json->>'planned_link_id')
+        left join ports port on port.id = coalesce(e.device_port_id, evidence.device_port_id, sp.device_port_id,
+            case when e.event_type in ('MAC_NEW','MAC_CHANGE','MAC_LOST','MAC_OVER_LIMIT')
+                 then link.port_a_id end)
+        left join nms_switches sw on sw.id = coalesce(e.switch_id, evidence.switch_id, sp.switch_id,
+            (select id from nms_switches where device_id = port.device_id))
+        left join devices asset on asset.id = port.device_id and asset.device_type = 'SWITCH' and sw.id is null
+        left join info_points ip on ip.id = coalesce(mac_context_id(e.detail_json->>'info_point_id'), link.info_point_id)
         left join lateral (
             select id from alerts where source_type = 'MAC_EVENT' and source_id = e.id order by id desc limit 1
         ) alert on true
@@ -172,7 +191,10 @@ public class NmsMacMonitoringService {
     private static final String EVENT_FIELDS = """
         e.id, e.customer_id, e.switch_port_id, e.previous_switch_port_id, e.event_type, e.mac_address,
         e.message, e.event_time, e.status, e.severity, e.closed_at, e.detail_json, e.created_at, e.updated_at,
-        sp.if_name, sw.id as switch_id, sw.switch_name, port.id as device_port_id, port.port_name, ip.code as info_point_code,
+        sp.if_name, sw.id as switch_id, coalesce(e.detail_json->>'switch_name', sw.switch_name, asset.device_id) as switch_name,
+        case when port.device_id = sw.device_id then port.id end as device_port_id,
+        coalesce(e.detail_json->>'port_name', case when port.device_id = sw.device_id or asset.id is not null then port.port_name end, sp.if_name) as port_name,
+        coalesce(e.detail_json->>'info_point_code', ip.code) as info_point_code,
         ip.id as info_point_id, ip.room_id, ip.floor_id, alert.id as alert_id, e.detail_json->>'expected_mac' as expected_mac
         """;
 
@@ -190,7 +212,7 @@ public class NmsMacMonitoringService {
             .contains(OperationsQuery.macExpression("e.mac_address"), OperationsQuery.normalizedMac(macAddress))
             .equal("e.event_type", text(eventType, "").toUpperCase(java.util.Locale.ROOT))
             .equal("e.status", text(status, "").toUpperCase(java.util.Locale.ROOT)).equal("sw.id", switchId)
-            .equal("port.id", devicePortId).dates("e.event_time", from, to)
+            .equal("case when port.device_id = sw.device_id then port.id end", devicePortId).dates("e.event_time", from, to)
             .page(jdbcTemplate, EVENT_FIELDS, EVENT_SOURCE, "e.event_time desc, e.id desc", current, size, 200);
     }
 

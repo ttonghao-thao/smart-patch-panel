@@ -14,6 +14,9 @@ test('refreshes device runtime status every ten seconds and prioritizes a manual
   }, user);
   await page.route((url) => url.pathname.startsWith('/api/'), async (route) => {
     const url = new URL(route.request().url());
+    if (new URL(route.request().url()).pathname === '/api/system/device-types/options') {
+      return route.fulfill({ json: [{ code: 'SWITCH', name: '交换机', enabled: true }, { code: 'DTU', name: 'DTU', enabled: true }] });
+    }
     if (url.pathname === '/api/devices/management-overview') {
       requests.push(url);
       const dtu = { id: 1, deviceId: 'test-dtu', deviceType: 'DTU', runtimeStatus };
@@ -76,8 +79,8 @@ test('refreshes device runtime status every ten seconds and prioritizes a manual
     await expect(panel).toBeVisible();
     await expect(page.getByRole('row').filter({ hasText: 'test-panel' }).locator('.el-tag__content').last()).toHaveText('在线');
 
-    await page.getByRole('menuitem', { name: '设备品牌' }).click();
-    await expect(page).toHaveURL(/\/system\/device-brands$/);
+    await page.getByRole('menuitem', { name: '基础资料' }).click();
+    await expect(page).toHaveURL(/\/system\/basic-data\/device-types$/);
     await page.clock.fastForward(20_000);
     expect(requests).toHaveLength(4);
   } finally {

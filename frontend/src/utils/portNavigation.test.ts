@@ -32,3 +32,10 @@ describe('port navigation hierarchy', () => {
     expect(matchedByRelation[0].groups[0].devices[0].deviceId).toBe('SW-1U');
   });
 });
+
+it('keeps DTU controllers out of custom and zero-port assets', () => {
+  const other = [{ deviceType: 'CABLE_MANAGER', portCount: 0 }, { deviceType: 'UPS' }];
+  const rows = [...devices, { deviceType: 'DTU' }, ...other];
+  expect(buildNavigationSections(rows, 'OTHER', '')[0].deviceCount).toBe(2);
+  expect(buildNavigationSections(rows, 'ALL', '').map(section => section.deviceCount)).toEqual([2, 2, 2]);
+});

@@ -184,6 +184,67 @@ public class DeviceController extends BaseCrudController<Device> {
         return Map.of("deleted", true, "id", id);
     }
 
+    @DeleteMapping("/{id}/offline")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')")
+    @Transactional
+    @CacheEvict(value = "dashboard", allEntries = true)
+    public Map<String, Object> deleteOffline(@PathVariable Long id) {
+        Device asset = deviceMapper.selectById(id);
+        if (asset == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "设备已不存在");
+        boolean cascade = "DTU".equals(asset.getDeviceType());
+        if (!"MQTT".equals(asset.getSourceType()) || !(cascade || "ELECTRONIC_PATCH_PANEL".equals(asset.getDeviceType()))) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "仅支持删除离线 MQTT 设备");
+        }
+
+        // Serialize with REGISTER and presence updates before checking the latest panel samples.
+        var owners = jdbcTemplate.queryForList("""
+            select id from dtu_controllers where not archived and
+            """ + (cascade ? "device_id = ? and online_status = 'OFFLINE'"
+                : "id in (select dtu_id from panel_asset_ownership where device_id = ?)") + " for update",
+            Long.class, id);
+        if (owners.size() != 1) throw new ResponseStatusException(HttpStatus.CONFLICT, "DTU 未离线或归属已变化");
+        Long owner = owners.get(0);
+        jdbcTemplate.queryForList("select id from dtu_panels where dtu_id = ? order by id for update", owner);
+        var panels = jdbcTemplate.queryForList("""
+            select a.id, p.panel_id, p.communication, a.source_type
+            from panel_asset_ownership p join devices a on a.id=p.device_id
+            where p.dtu_id=? and (? or a.id=?) order by a.id for update of a
+            """, owner, cascade, id);
+        if (!cascade && (panels.size() != 1 || !"OFFLINE".equals(panels.get(0).get("communication")))) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "配线架未确认离线或归属已变化");
+        }
+        if (cascade && Boolean.TRUE.equals(jdbcTemplate.queryForObject("""
+            select exists(select 1 from dtu_panels p where p.dtu_id=? and p.device_id is not null
+                and not exists (select 1 from panel_asset_ownership o where o.device_id=p.device_id))
+            """, Boolean.class, owner))) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "存在归属不明确的配线架，请先核对关系");
+        }
+        for (var panel : panels) {
+            if (!"MQTT".equals(panel.get("source_type"))) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "配线架资产来源异常");
+            }
+            Long panelDevice = (Long) panel.get("id");
+            cleanDeviceResources(panelDevice);
+            jdbcTemplate.update("delete from dtu_port_states where dtu_id=? and panel_id=?", owner, panel.get("panel_id"));
+            jdbcTemplate.update("delete from nms_dtu_rs485_nodes where dtu_id=? and panel_id=?", owner, panel.get("panel_id"));
+            jdbcTemplate.update("delete from nms_patch_panels where device_id=?", panelDevice);
+            jdbcTemplate.update("delete from dtu_panels where device_id=?", panelDevice);
+            deleteAsset(panelDevice);
+        }
+        if (cascade) {
+            cleanDeviceResources(id);
+            jdbcTemplate.update("delete from dtu_controllers where id=?", owner);
+            deleteAsset(id);
+        }
+        return Map.of("deleted", true, "id", id, "deletedPanels", panels.size());
+    }
+
+    private void deleteAsset(Long id) {
+        if (deviceMapper.deleteById(id) != 1) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "资产已变化，请刷新后重试");
+        }
+    }
+
     @GetMapping("/available-for-rack")
     public Map<String, Object> availableForRack() {
         return Map.of("records", jdbcTemplate.queryForList(

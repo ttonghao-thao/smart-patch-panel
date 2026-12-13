@@ -10,6 +10,9 @@ test('creates and clears optional switch SNMP settings from device management', 
   await page.route((url) => url.pathname.startsWith('/api/'), async (route) => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
+    if (new URL(route.request().url()).pathname === '/api/system/device-types/options') {
+      return route.fulfill({ json: [{ code: 'SWITCH', name: '交换机', enabled: true }, { code: 'DTU', name: 'DTU', enabled: true }] });
+    }
     if (path === '/api/auth/me') return route.fulfill({ json: user });
     if (path === '/api/realtime/tickets') return route.fulfill({ status: 503 });
     if (path === '/api/phase2/device-models') return route.fulfill({ json: {

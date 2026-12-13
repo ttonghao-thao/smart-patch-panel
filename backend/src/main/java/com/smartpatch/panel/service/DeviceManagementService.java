@@ -32,14 +32,6 @@ public class DeviceManagementService {
 
     public Map<String, Object> overview(String keyword, String customerId, Long rackId, String profileStatus, String online) {
         StringBuilder sql = new StringBuilder("""
-            with overview_panels as not materialized (
-                select panel.* from panel_runtime panel
-                where panel.active and (panel.address is not null or not exists (
-                    select 1 from dtu_panels addressed
-                    where addressed.dtu_id = panel.dtu_id and addressed.device_id = panel.device_id
-                      and addressed.panel_id = panel.panel_id and addressed.address is not null and addressed.active
-                ))
-            )
             select d.id as \"id\", d.device_id as \"deviceId\", d.device_type as \"deviceType\",
                    d.source_type as \"sourceType\", d.customer_id as \"customerId\",
                    d.profile_status as \"profileStatus\", d.model_id as \"modelId\", d.model as \"model\",
@@ -69,7 +61,7 @@ public class DeviceManagementService {
             left join buildings building on building.id = floor.building_id
             left join dtu_controllers dtu on dtu.device_id = d.id and dtu.archived = false
             left join device_models default_model on default_model.id = dtu.default_panel_model_id
-            left join overview_panels panel on panel.device_id = d.id
+            left join panel_asset_ownership panel on panel.device_id = d.id
             left join dtu_controllers parent_dtu on parent_dtu.id = panel.dtu_id
             left join devices parent_device on parent_device.id = parent_dtu.device_id
             where true
@@ -84,9 +76,9 @@ public class DeviceManagementService {
             args.add(customerId.trim());
         }
         if (rackId != null) {
-            sql.append("""
+            sql.append(' ').append("""
                 and (d.rack_id = ? or (d.device_type = 'DTU' and exists (
-                    select 1 from overview_panels selected_panel
+                    select 1 from panel_asset_ownership selected_panel
                     join devices selected_device on selected_device.id = selected_panel.device_id
                     where selected_panel.dtu_id = dtu.id and selected_device.rack_id = ?
                 )))
@@ -99,15 +91,15 @@ public class DeviceManagementService {
             args.add(profileStatus.trim().toUpperCase());
         }
         if ("ONLINE".equalsIgnoreCase(online)) {
-            sql.append("""
+            sql.append(' ').append("""
                 and ((d.device_type = 'DTU' and (dtu.online_status = 'ONLINE' or exists (
-                    select 1 from overview_panels online_panel where online_panel.dtu_id = dtu.id and online_panel.communication = 'ONLINE'
+                    select 1 from panel_asset_ownership online_panel where online_panel.dtu_id = dtu.id and online_panel.communication = 'ONLINE'
                 ))) or (d.device_type = 'ELECTRONIC_PATCH_PANEL' and panel.communication='ONLINE'))
                 """);
         } else if ("OFFLINE".equalsIgnoreCase(online)) {
-            sql.append("""
+            sql.append(' ').append("""
                 and ((d.device_type = 'DTU' and (dtu.online_status = 'OFFLINE' or exists (
-                    select 1 from overview_panels offline_panel where offline_panel.dtu_id = dtu.id and offline_panel.communication='OFFLINE'
+                    select 1 from panel_asset_ownership offline_panel where offline_panel.dtu_id = dtu.id and offline_panel.communication='OFFLINE'
                 ))) or (d.device_type = 'ELECTRONIC_PATCH_PANEL' and panel.communication='OFFLINE'))
                 """);
         }
@@ -136,7 +128,8 @@ public class DeviceManagementService {
                 if (parentControllerId == null) {
                     orphanPanels.add(asset);
                 } else {
-                    Map<String, Object> group = groupsByController.computeIfAbsent(parentControllerId, ignored -> newGroup(record, null));
+                    Map<String, Object> group = groupsByController.computeIfAbsent(parentControllerId,
+                        ignored -> newGroup(record, Map.of("deviceId", Objects.toString(record.get("parentDtuDeviceId"), "—"))));
                     @SuppressWarnings("unchecked")
                     List<Map<String, Object>> panels = (List<Map<String, Object>>) group.get("panels");
                     panels.add(asset);

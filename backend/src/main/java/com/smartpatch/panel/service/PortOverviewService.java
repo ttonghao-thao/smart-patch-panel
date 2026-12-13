@@ -53,8 +53,7 @@ public class PortOverviewService {
             join rooms room on room.floor_id = floor.id and room.wiring_room = true
             join racks rack on rack.room_id = room.id
             join devices device on device.rack_id = rack.id
-            join ports port on port.device_id = device.id
-            where device.status = 'ACTIVE'
+            where device.status = 'ACTIVE' and device.device_type <> 'DTU'
             order by building.name, building.id
             """));
         result.put("floors", jdbcTemplate.queryForList("""
@@ -63,8 +62,7 @@ public class PortOverviewService {
             join rooms room on room.floor_id = floor.id and room.wiring_room = true
             join racks rack on rack.room_id = room.id
             join devices device on device.rack_id = rack.id
-            join ports port on port.device_id = device.id
-            where device.status = 'ACTIVE'
+            where device.status = 'ACTIVE' and device.device_type <> 'DTU'
             order by floor.building_id, floor.floor_no, floor.id
             """));
         result.put("rooms", jdbcTemplate.queryForList("""
@@ -72,32 +70,26 @@ public class PortOverviewService {
             from rooms room
             join racks rack on rack.room_id = room.id
             join devices device on device.rack_id = rack.id
-            join ports port on port.device_id = device.id
-            where room.wiring_room = true and device.status = 'ACTIVE'
+            where room.wiring_room = true and device.status = 'ACTIVE' and device.device_type <> 'DTU'
             order by room.floor_id, room.code, room.id
             """));
         result.put("racks", jdbcTemplate.queryForList("""
             select rack.id, rack.room_id as "roomId", rack.code, rack.name
             from racks rack
             join devices device on device.rack_id = rack.id
-            join ports port on port.device_id = device.id
-            where device.status = 'ACTIVE'
+            where device.status = 'ACTIVE' and device.device_type <> 'DTU'
             group by rack.id, rack.room_id, rack.code, rack.name, rack.display_order
             order by rack.room_id, rack.display_order, rack.id
             """));
         result.put("models", jdbcTemplate.queryForList("""
             select distinct model.id, model.model_code as "modelCode", model.device_category as "deviceType"
             from device_models model
-            join devices device on device.model_id = model.id and device.status = 'ACTIVE'
-            join ports port on port.device_id = device.id
-            where exists (select 1 from device_model_ports mp where mp.model_id = model.id and mp.visual_role = 'PORT')
+            join devices device on device.model_id = model.id and device.status = 'ACTIVE' and device.device_type <> 'DTU'
             order by model.device_category, model.model_code
             """));
-        result.put("deviceTypes", List.of(
-            Map.of("value", "DTU", "label", "DTU控制器"),
-            Map.of("value", "ELECTRONIC_PATCH_PANEL", "label", "配线架"),
-            Map.of("value", "SWITCH", "label", "交换机")
-        ));
+        result.put("deviceTypes", jdbcTemplate.queryForList("""
+            select code as value, name as label from device_types where code <> 'DTU' order by sort_order, id
+            """));
         result.put("states", List.of(
             Map.of("value", "CORRECT", "label", "配线架 UID 匹配"),
             Map.of("value", "ERROR", "label", "错误"),
@@ -170,7 +162,7 @@ public class PortOverviewService {
             from active_endpoints endpoint
             join ports switch_port on switch_port.id = endpoint.switch_port_id
             join ports panel_port on panel_port.id = endpoint.panel_port_id
-            join dtu_panels panel on panel.device_id = panel_port.device_id and panel.active = true
+            join panel_asset_ownership panel on panel.device_id = panel_port.device_id
             join dtu_controllers controller on controller.id = panel.dtu_id and controller.archived = false
             left join planned_link_verifications verification on verification.planned_link_id = endpoint.link_id
             where switch_port.device_id in (%s)
@@ -210,7 +202,7 @@ public class PortOverviewService {
         Map<String, Object> device = deviceView(rows.get(0));
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> ports = (List<Map<String, Object>>) device.get("ports");
-        ports.addAll(rows);
+        rows.stream().filter(row -> row.get("id") != null).forEach(ports::add);
         finishDeviceView(device);
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("device", device);
@@ -223,22 +215,23 @@ public class PortOverviewService {
         String stateFilter = filter == null ? null : normalizeUpper(filter.state());
         boolean abnormalOnly = filter != null && Boolean.TRUE.equals(filter.abnormalOnly());
 
-        List<Map<String, Object>> visible = ports.stream()
-            .map(this::enrichState)
+        List<Map<String, Object>> matching = ports.stream()
+            .map(row -> row.get("id") == null ? row : enrichState(row))
             .filter(port -> matchesKeyword(port, keyword))
             .filter(port -> !StringUtils.hasText(stateFilter) || stateFilter.equals(port.get("state")))
             .filter(port -> !abnormalOnly || Set.of("ERROR", "UNKNOWN").contains(String.valueOf(port.get("state"))))
             .toList();
 
         Map<Long, Map<String, Object>> devices = new LinkedHashMap<>();
-        for (Map<String, Object> port : visible) {
+        for (Map<String, Object> port : matching) {
             Long deviceDbId = number(port.get("deviceDbId"));
             Map<String, Object> device = devices.computeIfAbsent(deviceDbId, ignored -> deviceView(port));
             @SuppressWarnings("unchecked")
             List<Map<String, Object>> devicePorts = (List<Map<String, Object>>) device.get("ports");
-            devicePorts.add(port);
+            if (port.get("id") != null) devicePorts.add(port);
         }
         devices.values().forEach(this::finishDeviceView);
+        List<Map<String, Object>> visible = matching.stream().filter(row -> row.get("id") != null).toList();
 
         Map<String, Object> summary = new LinkedHashMap<>();
         summary.put("patchPanels", devices.values().stream().filter(device -> "ELECTRONIC_PATCH_PANEL".equals(device.get("deviceType"))).count());
@@ -393,8 +386,8 @@ public class PortOverviewService {
                    planned_device.device_id as "plannedPeerDeviceId", planned_device.device_type as "plannedPeerDeviceType",
                    verification.state as "verificationState", verification.reason_code as "verificationReasonCode",
                    verification.verification_level as "verificationLevel", verification.verified_at as "verifiedAt"
-            from ports port
-            join devices device on device.id = port.device_id
+            from devices device
+            left join ports port on device.id = port.device_id
             left join device_models model on model.id = device.model_id
             left join device_brands brand on brand.id = model.brand_id
             left join device_model_ports template on template.id = port.model_port_id
@@ -402,11 +395,7 @@ public class PortOverviewService {
             left join rooms room on room.id = rack.room_id
             left join floors floor on floor.id = room.floor_id
             left join buildings building on building.id = floor.building_id
-            left join lateral (
-                select item.* from panel_runtime item
-                where item.device_id = device.id and item.active = true
-                order by item.updated_at desc, item.id desc limit 1
-            ) panel on device.device_type = 'ELECTRONIC_PATCH_PANEL'
+            left join panel_asset_ownership panel on panel.device_id = device.id
             left join dtu_controllers controller on controller.id = panel.dtu_id and controller.archived = false
             left join dtu_port_states observed
               on observed.dtu_id = panel.dtu_id and observed.panel_id = panel.panel_id and observed.port_id = port.port_id
@@ -428,7 +417,7 @@ public class PortOverviewService {
             left join ports planned_peer on planned_peer.id = planned.peer_port_id
             left join devices planned_device on planned_device.id = planned_peer.device_id
             left join planned_link_verifications verification on verification.planned_link_id = planned.id
-            where device.status = 'ACTIVE'
+            where device.status = 'ACTIVE' and device.device_type <> 'DTU'
             """);
         List<Object> args = new ArrayList<>();
         appendEquals(sql, args, "building.id", filter.buildingId());

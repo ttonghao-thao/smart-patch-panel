@@ -5,7 +5,11 @@
 <a id="schema"></a>
 ## 运行 Schema
 
-本分支从合并后的 V1 起步，V2/V3 为 CAD 与复核保护、V4 为 RFID 核验、V5 为背面样张、V6 为基础资料、V7 为系统配置审计与原 OPERATOR 约束、V8 为 DTU 参数任务、V9 为 SPP 采集事实、V10 为账号角色与 VIEWER、V11 为内置设备样张路径迁移。V12–V15 引入面板与交换机监控，V16 增加逐包 Trap 明细，V17 校正中断时钟。
+本分支从合并后的 V1 起步，V2/V3 为 CAD 与复核保护、V4 为 RFID 核验、V5 为背面样张、V6 为基础资料、V7 为系统配置审计与原 OPERATOR 约束、V8 为 DTU 参数任务、V9 为 SPP 采集事实、V10 为账号角色与 VIEWER、V11 为内置设备样张路径迁移。V12–V15 引入面板与交换机监控，V16 增加逐包 Trap 明细，V17 校正中断时钟。V18 增加资产归属视图和 MAC 位置快照。
+
+`panel_asset_ownership` 使用同租户、未归档控制器与配线架资产主键。活动关系优先，同一身份优先有地址行。旧 REGISTER 停用的唯一归属在离线且没有后续拓扑变更时可显示为离线。显式迁移、冲突或不唯一的关系不作历史回填。视图供台账及删除校验使用，不改变 panel_runtime、监控、下行和型号批量操作范围。
+
+`nms_mac_events.detail_json` 新增事件时保留交换机名、端口名和可确认的信息点 ID 与编码。旧事件沿配置端口、观测接口、原规划及信息点 ID 查询。缺少端口引用时允许按客户、MAC 及快照 ID 或精确观测时间恢复唯一采样。位置变化事件的规划端口不能替代实际观测端口。
 
 [application.yml](../backend/src/main/resources/application.yml) 启用 Flyway、扫描 `classpath:db/final-schema` 并设置 `baseline-on-migrate: false`。同链只追加迁移。历史 `db/migration` 供追溯，旧链库的接管边界见 [ADR-033](decisions/ADR-033-reset-to-single-final-schema.md)。
 

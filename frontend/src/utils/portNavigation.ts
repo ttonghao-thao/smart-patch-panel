@@ -26,6 +26,7 @@ export function navigationGroupKey(device: NavigationDevice) {
   if (device.deviceType === 'ELECTRONIC_PATCH_PANEL') {
     return `panel-dtu:${device.dtuId ?? 'orphan'}`;
   }
+  if (device.deviceType !== 'SWITCH') return `other-rack:${device.rackId ?? 'unplaced'}`;
   return `switch-rack:${device.rackId ?? 'unplaced'}`;
 }
 
@@ -45,7 +46,8 @@ export function buildNavigationSections(
 ): NavigationSection[] {
   const keyword = rawKeyword.trim().toLowerCase();
   const visible = devices.filter((device) => {
-    if (navigationType !== 'ALL' && category(device) !== navigationType) return false;
+    if (device.deviceType === 'DTU') return false;
+    if (navigationType !== 'ALL' && navigationCategory(device) !== navigationType) return false;
     if (!keyword) return true;
     const plannedDtus = Array.isArray(device.plannedDtuRelations)
       ? device.plannedDtuRelations.flatMap((relation: NavigationDevice) => [relation.dtuCode, relation.customerId])
@@ -62,11 +64,11 @@ export function buildNavigationSections(
 
   return (['ELECTRONIC_PATCH_PANEL', 'SWITCH', 'OTHER'] as const)
     .filter((deviceType) => navigationType === 'ALL' || navigationType === deviceType)
-    .map((deviceType) => buildSection(visible.filter((device) => category(device) === deviceType), deviceType))
+    .map((deviceType) => buildSection(visible.filter((device) => navigationCategory(device) === deviceType), deviceType))
     .filter((section) => section.deviceCount > 0);
 }
 
-function category(device: NavigationDevice) {
+export function navigationCategory(device: NavigationDevice) {
   if (device.deviceType === 'ELECTRONIC_PATCH_PANEL' || device.deviceType === 'SWITCH') return device.deviceType;
   return 'OTHER';
 }

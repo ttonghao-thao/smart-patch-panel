@@ -26,16 +26,19 @@ const deviceCatalog = useBasicData('device-types');
 const otherTypeFilter = ref('');
 const manualTypes = computed(() => deviceCatalog.options().filter(({ code }) => !['DTU', 'ELECTRONIC_PATCH_PANEL'].includes(code)));
 const selectedDeviceType = computed(() => deviceCatalog.entries.value.find(({ code }) => code === form.value.deviceType));
-const otherAssets = computed(() => allAssets.value.filter(({ deviceType }) =>
-  !['DTU', 'ELECTRONIC_PATCH_PANEL', 'SWITCH'].includes(deviceType) && (!otherTypeFilter.value || deviceType === otherTypeFilter.value)));
+const otherDevices = computed(() => allAssets.value.filter(({ deviceType }) =>
+  !['DTU', 'ELECTRONIC_PATCH_PANEL', 'SWITCH'].includes(deviceType)));
+const otherAssets = computed(() => otherDevices.value.filter(({ deviceType }) =>
+  !otherTypeFilter.value || deviceType === otherTypeFilter.value));
 const canOperate = computed(() => ['SUPER_ADMIN', 'ADMIN'].includes(String(auth.user?.role || '').toUpperCase()));
+const canRemoveOffline = computed(() => canOperate.value || auth.user?.role === 'OPERATOR');
 const loading = ref(false);
 const hasOverview = ref(false);
 const saving = ref(false);
 const dialogVisible = ref(false);
 const modelDialogVisible = ref(false);
 const viewMode = ref<'RELATION' | 'RACK'>('RELATION');
-const relationTab = ref<'DTU' | 'SWITCH' | 'CABLE_MANAGER'>('DTU');
+const relationTab = ref<'DTU' | 'SWITCH' | 'OTHER'>('DTU');
 const keyword = ref('');
 const customerFilter = ref('');
 const rackFilter = ref<number>();
@@ -231,13 +234,17 @@ async function save() {
 }
 
 async function remove(asset: DeviceAsset) {
+  const offline = ['DTU', 'ELECTRONIC_PATCH_PANEL'].includes(asset.deviceType);
+  const cascade = asset.deviceType === 'DTU';
+  const label = typeLabel(asset.deviceType);
+  const impact = cascade ? '将一并删除全部归属配线架（包括筛选隐藏项）、控制器运行记录、端口及链路。' : '将清理关联端口与链路。';
   try {
-    await ElMessageBox.confirm(`确认删除交换机「${asset.deviceId}」？此操作会清理关联端口与链路。`, '删除交换机', { type: 'warning' });
-    await http.delete(`/devices/${asset.id}`);
-    ElMessage.success('交换机已删除');
+    await ElMessageBox.confirm(`确认删除${label}「${asset.deviceId}」？${impact}${offline ? '设备再次上报后可能重新登记。' : ''}`, `删除${label}`, { type: 'warning', confirmButtonText: '确认删除' });
+    const { data } = await http.delete(`/devices/${asset.id}${offline ? '/offline' : ''}`);
+    ElMessage.success(cascade ? `已删除 DTU 和 ${data.deletedPanels} 台配线架` : `${label}已删除`);
     await loadData();
   } catch (error) {
-    if (error !== 'cancel' && error !== 'close') ElMessage.error(readApiErrorMessage(error, '交换机删除失败'));
+    if (error !== 'cancel' && error !== 'close') ElMessage.error(readApiErrorMessage(error, `${label}删除失败`));
   }
 }
 
@@ -278,10 +285,10 @@ onUnmounted(() => {
 <template>
   <section class="device-page" v-loading="loading && !hasOverview">
     <div class="ui-metric-grid asset-metrics">
-      <div class="ui-metric"><span>DTU</span><strong>{{ summary.dtus || 0 }}</strong></div>
-      <div class="ui-metric"><span>配线架</span><strong>{{ summary.panels || 0 }}</strong></div>
-      <div class="ui-metric"><span>交换机</span><strong>{{ summary.switches || 0 }}</strong></div>
-      <div class="ui-metric"><span>理线架</span><strong>{{ summary.cableManagers || 0 }}</strong></div>
+      <div class="ui-metric"><span>{{ deviceCatalog.label('DTU') }}</span><strong>{{ summary.dtus || 0 }}</strong></div>
+      <div class="ui-metric"><span>{{ deviceCatalog.label('ELECTRONIC_PATCH_PANEL') }}</span><strong>{{ summary.panels || 0 }}</strong></div>
+      <div class="ui-metric"><span>{{ deviceCatalog.label('SWITCH') }}</span><strong>{{ summary.switches || 0 }}</strong></div>
+      <div class="ui-metric"><span>其他设备</span><strong>{{ otherDevices.length }}</strong></div>
       <div class="ui-metric warning"><span>待完善型号</span><strong>{{ summary.pendingProfiles || 0 }}</strong></div>
       <div class="ui-metric"><span>未上架</span><strong>{{ summary.unplaced || 0 }}</strong></div>
     </div>
@@ -344,16 +351,27 @@ onUnmounted(() => {
                 </template>
               </el-table-column>
               <el-table-column label="型号" min-width="115" show-overflow-tooltip><template #default="{ row }">{{ row.modelCode || (row.rowKind === 'DTU' ? '待完善' : '继承待设置') }}</template></el-table-column>
-              <el-table-column label="配线架" min-width="132" show-overflow-tooltip><template #default="{ row }"><template v-if="row.rowKind === 'DTU'">{{ row.group.activePanelCount }} 台活动配线架<span v-if="row.group.inactivePanelCount">，{{ row.group.inactivePanelCount }} 台非活动</span></template><template v-else>位置 {{ row.chainPosition ?? '-' }} · 地址 {{ row.modbusAddress ?? '-' }}</template></template></el-table-column>
+              <el-table-column label="配线架" min-width="132" show-overflow-tooltip><template #default="{ row }"><template v-if="row.rowKind === 'DTU'">{{ row.group.panels.length }} 台配线架</template><template v-else>位置 {{ row.chainPosition ?? '-' }} · 地址 {{ row.modbusAddress ?? '-' }}</template></template></el-table-column>
               <el-table-column label="安装位置" min-width="194" show-overflow-tooltip><template #default="{ row }">{{ row.locationLabel }}</template></el-table-column>
               <el-table-column label="配置" width="82"><template #default="{ row }"><el-tag :type="profileType(row.profileStatus)" size="small">{{ row.profileStatus === 'READY' ? '已完善' : '待完善' }}</el-tag></template></el-table-column>
               <el-table-column label="运行" width="68"><template #default="{ row }"><el-tag :type="runtimeType(row.runtimeStatus)" size="small">{{ row.runtimeStatus === 'ONLINE' ? '在线' : row.runtimeStatus === 'OFFLINE' ? '离线' : row.runtimeStatus === 'UNREACHABLE' ? '不可达' : '未知' }}</el-tag></template></el-table-column>
-            <el-table-column v-if="canOperate" label="操作" width="276" fixed="right"><template #default="{ row }"><div class="operation-cell"><el-button link type="primary" :icon="Edit" @click="openEdit(row)">编辑</el-button><el-button v-if="row.rowKind === 'DTU'" link type="primary" :icon="Setting" @click="openPanelModel(row.group)">统一配线架型号</el-button><el-button v-if="row.rackId" link @click="goRack(row)">查看机柜</el-button></div></template></el-table-column>
+              <el-table-column v-if="canRemoveOffline" label="操作" width="320" fixed="right">
+                <template #default="{ row }">
+                  <div v-if="row.id" class="operation-cell">
+                    <template v-if="canOperate">
+                      <el-button link type="primary" :icon="Edit" @click="openEdit(row)">编辑</el-button>
+                      <el-button v-if="row.rowKind === 'DTU'" link type="primary" :icon="Setting" @click="openPanelModel(row.group)">统一配线架型号</el-button>
+                      <el-button v-if="row.rackId" link @click="goRack(row)">查看机柜</el-button>
+                    </template>
+                    <el-button v-if="row.runtimeStatus === 'OFFLINE'" link type="danger" :icon="Delete" @click="remove(row)">删除</el-button>
+                  </div>
+                </template>
+              </el-table-column>
             </el-table>
             <el-alert v-if="orphanPanels.length" class="orphan-alert" type="error" :closable="false" title="发现未关联 DTU 的配线架资产"><template #default>{{ orphanPanels.map((panel) => panel.deviceId).join('、') }}。请检查 MQTT REGISTER 与 dtu_panels 关系数据。</template></el-alert>
           </el-tab-pane>
-          <el-tab-pane v-for="tab in [{ label: '交换机', name: 'SWITCH' }, { label: '其他设备', name: 'CABLE_MANAGER' }]" :key="tab.name" :label="tab.label" :name="tab.name">
-            <el-select v-if="tab.name === 'CABLE_MANAGER'" v-model="otherTypeFilter" placeholder="设备类型" clearable>
+          <el-tab-pane v-for="tab in [{ label: typeLabel('SWITCH'), name: 'SWITCH' }, { label: '其他设备', name: 'OTHER' }]" :key="tab.name" :label="tab.label" :name="tab.name">
+            <el-select v-if="tab.name === 'OTHER'" v-model="otherTypeFilter" placeholder="设备类型" clearable>
               <el-option v-for="type in deviceCatalog.entries.value.filter(({ code }) => !['DTU', 'ELECTRONIC_PATCH_PANEL', 'SWITCH'].includes(code))" :key="type.code" :label="type.name" :value="type.code" />
             </el-select>
             <el-table class="asset-table ui-table" :data="tab.name === 'SWITCH' ? switches : otherAssets" table-layout="fixed">
@@ -362,6 +380,7 @@ onUnmounted(() => {
                   <el-button link type="primary" class="asset-link" @click="detailAssetId = row.id">{{ row.deviceId }}</el-button>
                 </template>
               </el-table-column>
+              <el-table-column v-if="tab.name !== 'SWITCH'" label="设备类型" min-width="115"><template #default="{ row }">{{ typeLabel(row.deviceType) }}</template></el-table-column>
               <el-table-column label="厂商 / 型号" min-width="190" show-overflow-tooltip><template #default="{ row }">{{ brandName(row) }} / {{ row.modelCode || '待完善' }}</template></el-table-column>
               <el-table-column v-if="tab.name === 'SWITCH'" label="端口数" width="90" show-overflow-tooltip><template #default="{ row }">{{ row.portCount ?? '-' }}</template></el-table-column>
               <el-table-column v-if="tab.name === 'SWITCH'" prop="ipAddress" label="管理IP" min-width="140" show-overflow-tooltip><template #default="{ row }">{{ row.ipAddress || '-' }}</template></el-table-column>

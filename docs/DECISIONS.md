@@ -17,6 +17,7 @@
 | 型号/实例边界 | 型号与现场资产分离，确认端口原子保存并稳定绑定；具体身份与型号限制只见DOMAIN_MODEL | [ADR-008](decisions/ADR-008-device-model-rack-instance-boundary.md)、[ADR-017](decisions/ADR-017-device-model-port-atomic-configuration.md)、[ADR-026](decisions/ADR-026-device-panel-sample-height-and-operator-boundary.md) |
 | 型号样张尺寸 | 新上传的正背面样张等比缩放到对应 U 高度的画布，1U、2U、4U 等宽，显示及识别共用型号图 | 2026-12-12 用户确认 · [ADR-026](decisions/ADR-026-device-panel-sample-height-and-operator-boundary.md) |
 | 型号背面与机柜显示 | 背面样张按型号管理，机柜背面只读；规划操作使用正面端口和链路台账 | [机柜正背面与端口实时刷新](changes/2026-12-08-rack-rear-and-port-refresh.md) |
+| ASSET-04 离线资产 | 离线保留归属。设备管理允许运维人员删除已确认离线的配线架，删除离线 DTU 时清理当前归属资产。替代 ADR-010 的禁止删除和 REGISTER 缺报失效规则 | [范围与验证](changes/2026-12-13-asset-ownership.md) |
 | MQTT资产来源 | DTU/配线架由上报建档；资产资料与协议身份分离。通用事实写入及HTTP heartbeat旁路已按ADR-030关闭 | [ADR-010](decisions/ADR-010-mqtt-managed-device-assets.md)、[ADR-012](decisions/ADR-012-dtu-panel-model-policy-and-device-views.md) |
 | 数据库迁移基线 | 最终基线采用单一运行迁移链，版本维护在 [运行 Schema](DOMAIN_MODEL.md#schema)。旧链跨基线接管无通用升级路径 | [ADR-011](decisions/ADR-011-final-schema-baseline.md)、[ADR-033](decisions/ADR-033-reset-to-single-final-schema.md) |
 | 基础资料与业务身份 | 保留四种内置设备的身份及专项操作，新增通用分类。房间分类派生机柜资格，端口用途独立于接口。 | [基础资料](DOMAIN_MODEL.md#基础资料) |

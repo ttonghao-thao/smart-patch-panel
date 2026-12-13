@@ -4,6 +4,8 @@
 
 ## 索引
 
+- [ASSET-04 离线资产与 MAC 定位](2026-12-13-asset-ownership.md)
+
 - [SPP-TRAP 受管交换机 Trap 与部署配置](2026-12-13-trap.md)
 
 - [RACK-03 设备型号样张与端口校准](2026-12-12-device-panel-port-editor.md)

@@ -25,6 +25,9 @@ test('updates port cards and the selected detail without mounting any refresh ma
   const refreshReads: string[] = [];
   await page.route((url) => url.pathname.startsWith('/api/'), async (route) => {
     const path = new URL(route.request().url()).pathname;
+    if (new URL(route.request().url()).pathname === '/api/system/device-types/options') {
+      return route.fulfill({ json: [{ code: 'SWITCH', name: '交换机', enabled: true }, { code: 'DTU', name: 'DTU', enabled: true }] });
+    }
     if (path === '/api/auth/me') return route.fulfill({ json: user });
     if (path === '/api/port-overview/options') return route.fulfill({ json: {} });
     if (path.startsWith('/api/port-overview/') && changed) {
