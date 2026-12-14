@@ -4,6 +4,7 @@ import http from '../../api/http';
 import { healthLabels, linkLabel, type LinkFilter, type LinkPage } from '../../utils/linkHealth';
 import OpsTime from './OpsTime.vue';
 import OpsPagination from './OpsPagination.vue';
+import { errorText } from '../../utils/operations';
 
 const props = defineProps<{ filter?: LinkFilter }>();
 const result = ref<LinkPage>();
@@ -13,7 +14,7 @@ const status = ref('');
 const search = ref('');
 const query = ref('');
 const retry = ref(0);
-const failed = ref(false);
+const failure = ref('');
 const tick = window.setInterval(() => {
   if (!document.hidden && result.value) retry.value++;
 }, 30000);
@@ -28,13 +29,13 @@ watch([() => JSON.stringify(props.filter), status, current, size, query, retry],
   const controller = new AbortController();
   cleanup(() => controller.abort());
   if (values.slice(0,5).some((value,i) => value !== previous[i])) result.value = undefined;
-  failed.value = false;
+  failure.value = '';
   if (props.filter && !Object.values(props.filter).some(id => Number.isSafeInteger(id) && id > 0)) return;
   http.get<LinkPage>('/link-health', {
     params: { ...props.filter, status: status.value, q: query.value, current: current.value, size: size.value },
     signal: controller.signal
   }).then(({ data }) => { if (!controller.signal.aborted) result.value = data; })
-    .catch(() => { if (!controller.signal.aborted) failed.value = true; });
+    .catch(error => { if (!controller.signal.aborted) failure.value = errorText(error); });
 }, { immediate: true });
 </script>
 
@@ -48,9 +49,9 @@ watch([() => JSON.stringify(props.filter), status, current, size, query, retry],
           <el-option v-for="(label, key) in healthLabels" :key="key" :label="label" :value="key" />
         </el-select>
       </template>
-      <el-button link type="primary" @click="refresh">{{ failed ? '重试' : '刷新' }}</el-button>
+      <el-button link type="primary" @click="refresh">{{ failure ? '重试' : '刷新' }}</el-button>
     </div>
-    <p v-if="failed" role="alert">链路诊断读取失败</p>
+    <p v-if="failure" role="alert">{{ failure }}</p>
     <template v-else-if="result">
       <div v-for="a in result.alerts" :key="a.id" class="line">
         <router-link :to="{path:'/phase2/alerts',query:{alertId:a.id}}">
@@ -62,6 +63,7 @@ watch([() => JSON.stringify(props.filter), status, current, size, query, retry],
       <p v-for="entry in result.history" :key="entry.planned_link_id">
         事件发生时 · #{{ entry.planned_link_id }} {{ entry.location }} · {{ linkLabel(entry.diagnosis) }}
         <OpsTime :value="entry.observed_at" /> · 规划版本 <OpsTime :value="entry.plan_version" />
+        <span v-if="entry.port_check_diagnostic"> · {{ entry.port_check_diagnostic }}</span>
       </p>
       <p v-if="!result.rows.length">暂无匹配的当前规划链路</p>
       <details v-for="row in result.rows" :key="row.planned_link_id" :open="!!filter && result.rows.length === 1">
@@ -89,7 +91,7 @@ watch([() => JSON.stringify(props.filter), status, current, size, query, retry],
         <div v-for="e in row.timeline" :key="e.id" class="line evidence">
           <OpsTime :value="e.observed_at" /> {{ linkLabel(e.diagnosis) }}
           <span v-if="e.fact_id">RFID #{{ e.fact_id }} {{ e.uid }}</span>
-          <span v-if="e.trap_id">Trap #{{ e.trap_id }} · 定向复查 {{ e.port_check || '暂无结果' }} <OpsTime v-if="e.checked_at" :value="e.checked_at" /></span>
+          <span v-if="e.trap_id">Trap #{{ e.trap_id }} · 定向复查 {{ e.port_check_diagnostic || (e.port_check ? linkLabel(e.port_check) : '暂无结果') }} <OpsTime v-if="e.checked_at" :value="e.checked_at" /></span>
           <span v-if="e.mac_event_id">MAC #{{ e.mac_event_id }} {{ e.mac }} · 候选 {{ e.candidates.join('、') }}</span>
         </div>
       </details>

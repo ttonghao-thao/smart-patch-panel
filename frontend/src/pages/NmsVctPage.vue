@@ -61,11 +61,14 @@ const unavailable = computed(() => {
   if (!selectedPort.value.nms_switch_port_id) return '端口未采集或未建立唯一 SNMP 绑定';
   if (selectedPort.value.physical_interface !== true || selectedPort.value.medium_type !== 'COPPER') return '端口尚未确认为物理电口';
   if (!(selectedPort.value.if_name || selectedPort.value.port_no)) return '缺少 CLI 接口名称';
-  if (!selectedPort.value.vct_ready) return '端口没有近期有效的 SNMP 观测，请先重新采集';
-  if (readiness.data.value?.online_status !== 'ONLINE') return '交换机当前没有在线采集状态';
+  if (!selectedPort.value.vct_ready || readiness.data.value?.online_status !== 'ONLINE') {
+    return readiness.data.value?.last_poll_diagnostic || '端口没有近期有效的 SNMP 观测，请先重新采集';
+  }
   if (!readiness.data.value?.credentialEncryptionConfigured) return '服务端未配置 VCT 凭据加密';
   if (!readiness.data.value?.configured || !readiness.data.value?.enabled) return '交换机未启用 CLI / SSH 配置';
-  if (readiness.data.value?.last_test_status === 'FAILED') return 'SSH 连接验证失败，请复核配置和主机指纹';
+  if (readiness.data.value?.last_test_status === 'FAILED') {
+    return readiness.data.value.last_test_message || 'SSH 连接验证失败，请复核配置和主机指纹';
+  }
   return '';
 });
 const jobStates = [
@@ -170,6 +173,7 @@ function selectTarget(value:number | number[] | undefined) {
   target.switchId = typeof value === 'number' ? value : undefined;
   target.devicePortId = undefined;
   target.alertId = undefined;
+  formError.value = '';
 }
 async function submit() {
   if (!riskConfirmed.value || unavailable.value || !selectedPort.value || busy.value) return;
@@ -230,6 +234,7 @@ async function saveConfig() {
     config.password = '';
     configuring.value = false;
     riskConfirmed.value = false;
+    formError.value = '';
     ElMessage.success('CLI / SSH 配置已保存');
     void loadReadiness();
   } catch (error) { configError.value = errorText(error); }
@@ -330,7 +335,7 @@ void capabilities.run(signal => http.get('/nms-vct/capabilities',{signal}).then(
         <el-button :disabled="!readiness.data.value?.enabled" :loading="busy" @click="testConnection">测试 SSH 连接</el-button>
       </div>
       <OpsError v-if="configError && !configuring" :error="configError" @retry="openConfig" />
-      <el-alert v-if="formError" type="error" :title="formError" :closable="false" />
+      <el-alert v-if="formError && formError !== unavailable" type="error" :title="formError" :closable="false" />
       <el-checkbox v-model="riskConfirmed" :disabled="!!unavailable || busy">
         我确认对 {{ selectedPort?.port_name || '所选端口' }} 执行检测，连接可能短暂中断
       </el-checkbox>

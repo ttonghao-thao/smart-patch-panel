@@ -118,7 +118,7 @@ class NmsSnmpPollingServiceTest {
         assertEquals(HttpStatus.BAD_GATEWAY, error.getStatusCode());
         assertEquals(reason, error.getReason());
         verify(jdbcTemplate).update(startsWith("update nms_switches set online_status = case"),
-            eq(true),eq(3),eq(false),eq(true),eq(false),eq("FAILED"),
+            eq(true),eq(3),eq(false),eq(true),eq(false),eq("FAILED"),eq(reason),
             eq(3L), eq("192.168.1.2"), eq("v2c"), eq("fixture-community"));
         verifyNoInteractions(portBindingService);
     }

@@ -192,7 +192,8 @@ async function collect() {
   polling.value = id;
   try {
     const { data } = await http.post('/switches/' + id + '/poll', null, { timeout: 120_000 });
-    ElMessage.success('采集完成 · 接口 ' + data.interfaces + ' · 已绑定 ' + data.boundPorts + ' · MAC 记录 ' + data.macs);
+    if (data.diagnostic) ElMessage.warning(data.diagnostic);
+    else ElMessage.success('采集完成 · 接口 ' + data.interfaces + ' · 已绑定 ' + data.boundPorts + ' · MAC 记录 ' + data.macs);
   } catch (error) {
     ElMessage.error(errorText(error));
   } finally {
@@ -250,8 +251,10 @@ watch(macPage, () => void loadMac());
       <dl class="ops-detail">
         <div><dt>最近成功采集</dt><dd><OpsTime :value="switchRow.last_successful_poll_at" /></dd></div>
         <div><dt>最近采集尝试</dt><dd><OpsTime :value="switchRow.last_poll_time" /></dd></div>
-        <div><dt>数据状态</dt><dd>{{ switchRow.online_status === 'OFFLINE' ? '最近采集失败，保留历史数据' : switchRow.last_successful_poll_at ? '已采集' : '未采集' }}</dd></div>
+        <div><dt>数据状态</dt><dd>{{ switchRow.collection_status === 'FAILED' || switchRow.online_status === 'OFFLINE'
+          ? '最近采集失败，保留历史数据' : switchRow.collection_status === 'PARTIAL' ? '采集结果不完整' : switchRow.last_successful_poll_at ? '已采集' : '未采集' }}</dd></div>
       </dl>
+      <el-alert v-if="switchRow.last_poll_diagnostic" :title="switchRow.last_poll_diagnostic" type="warning" :closable="false" />
       <dl class="ops-metrics"><div v-for="[label,value] in metrics" :key="label"><dt>{{ label }}</dt><dd>{{ displayValue(value) }}</dd></div></dl>
       <el-button link type="primary" class="ops-panel-toggle" @click="panelOpen = !panelOpen">{{ panelOpen ? '收起端口面板' : '展开端口面板' }}</el-button>
       <div v-if="panelOpen">

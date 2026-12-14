@@ -25,7 +25,7 @@ public class SwitchObservationController {
             throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.BAD_REQUEST,
                 "采集间隔需在 30 至 86400 秒之间，0 表示继承全局设置");
         if (jdbc.update("update nms_switches set poll_seconds=nullif(?,0) where id=?",seconds,id)==0)
-            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.NOT_FOUND);
+            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.NOT_FOUND, "交换机不存在，无法更新采集周期");
     }
 
     @GetMapping("/traps")
@@ -34,6 +34,7 @@ public class SwitchObservationController {
             select sw.switch_name,t.switch_id,t.source_ip,t.version,t.event_type,t.if_index,t.state,t.oid,
                 (array_agg(t.id order by t.last_seen_at desc,t.id desc))[1] as trap_id,
                 (array_agg(t.port_check order by t.last_seen_at desc,t.id desc))[1] as port_check,
+                (array_agg(t.port_check_diagnostic order by t.last_seen_at desc,t.id desc))[1] as port_check_diagnostic,
                 max(t.last_seen_at) as last_seen_at,sum(t.repeats) as total,count(*) as events,
                 string_agg(t.id::text,',' order by t.last_seen_at desc,t.id desc) filter(where t.binding_hash is not null) as packet_groups,
                 (array_agg(t.bindings::text order by t.last_seen_at desc))[1] as bindings
@@ -83,7 +84,7 @@ public class SwitchObservationController {
             """,period);
         result.put("receiver",receiver.status());
         result.put("health",jdbc.queryForList("""
-            select s.id,s.switch_name,s.poll_seconds,s.last_poll_time,s.online_status,s.reach_failures,
+            select s.id,s.switch_name,s.poll_seconds,s.last_poll_time,s.online_status,s.reach_failures,s.last_poll_diagnostic,
              case when last_poll_time<now()-2*coalesce(poll_seconds*1000,?)*interval '1 millisecond' then 'STALE'
                 else collection_status end as collection_status,
              m.metrics->>'ticks' as ticks,m.metrics->>'cpu' as cpu,m.metrics->>'memory' as memory,m.metrics->>'temperature' as temperature

@@ -2,6 +2,8 @@
 
 ## 恢复检查点
 
+- SPP-02 · 2026-12-14 · SW1 探测主机指纹时 TCP 连接被拒绝，用户确认管理地址为 `192.168.98.240`。SW2 的只读 SSH 测试阶段仍待取证。V20 统一交换机运维失败反馈，现场部署后核对 SW1 的监听及管理网策略，再复测两台交换机。[取证与本地验证](changes/2026-12-14-vct-ssh-diagnostics.md)
+
 - CI-01 · 2026-12-14 · `fix/cad-recognition-audit` 已启用全部 PostgreSQL 测试和 Surefire 报告检查。本地 550 项通过。按[修复记录](changes/2026-12-13-ci.md)和交付 SHA 核对五项远端作业及后端零跳过。
 
 - LINK-01 · 2026-12-13 · `fix/cad-recognition-audit` · T01–T04 本地通过，目标部署与实机待验。升级前核对 V19 和采集开关，按[协同运维记录](changes/2026-12-13-link-health.md)复验现场触发与恢复。
@@ -71,7 +73,7 @@
 | 编号及任务 | 状态 · 优先级 · 依赖 | 需求来源与目标 | 已完成与证据 | 剩余风险 · 下一步和验收 |
 |---|---|---|---|---|
 | SPP-01 四页运维工作台 | 验证通过 · P1 · SPP-02 | 用户 T01–T09，真实扫描、MAC 策略、VCT 与台账联动 | V9/V10、隔离 PostgreSQL 和三分辨率 15 项浏览器验证。 [原方案](archive/plans/2026-12-09-spp-network-operations-original.md) · [交付证据](changes/2026-12-09-spp-network-operations.md#验收证据) | 继续 SPP-02 现场验收，确认运行中恢复、快照与稳定端口身份、权限、告警联动和现场截图。 |
-| SPP-02 真实 SNMP、SSH 与 VCT | 阻塞 · P0 · DEP-01、现场交换机及 VCT 维护窗口 | SPP T08 与 ADR-025/027，确认目标机型的实机兼容性 | 隔离验证覆盖超时、逐台失败、定向重试和权限。现场定位 H3C 转发表乱序引起的 502，采集器支持两列 MAC 转发数据乱序并保留失败阶段。 [现行回归](regression/spp-network-operations.md) · [502 诊断记录](changes/2026-12-11-snmp-collection-diagnostics.md) | 最近同容器查询 `sysName.0` 超时。先核对宿主与容器 UDP 回包，再在目标部署复验立即采集和失败目标重试，逐机核对真实绑定、MAC 流转与厂商 VCT 回包。记录异常、耗时和未支持机型。 |
+| SPP-02 真实 SNMP、SSH 与 VCT | 阻塞 · P0 · DEP-01、现场交换机及 VCT 维护窗口 | SPP T08 与 ADR-025/027，确认目标机型的实机兼容性 | 隔离验证覆盖扫描、定向重试、权限和 V20 的交换机失败反馈。H3C 转发表乱序已修复，后续 SNMP 超时据现场反馈已消除。[SNMP 诊断](changes/2026-12-11-snmp-collection-diagnostics.md) · [运维失败反馈](changes/2026-12-14-vct-ssh-diagnostics.md) | 在目标部署复验 SNMP、SW1 指纹探测和两台交换机的只读 SSH 测试，核对真实端口绑定、MAC 流转与厂商 VCT 回包。[现行回归](regression/spp-network-operations.md) |
 | DTU-01 系统配置与 DTU 下发任务 | 验证通过 · P1 · DTU-02、DEP-01 | 基础资料及系统配置 T06–T09，保留租户范围、任务及设备级结果 | V7 审计与 V8 任务闭环通过隔离验证。 [实现及验证](changes/2026-12-09-basic-data-system-config.md) | 核对实际 MQTT 租户、邮件、控制测试及真实成功/部分失败/超时；用固件原始回包验证配置版本，不能以发布成功作为设备成功。 |
 | LINK-01 RFID 台账与端口链路现场复验 | 验证通过 · P1 · DTU-02、SPP-02 | ADR-034、JUMPER_STATUS 重复登记、配线架首次上架及后台刷新 | RFID 台账独立于交换机诊断；重复登记与首次上架修复已有专项证据。 [台账](changes/2026-12-03-panel-rfid-ledger.md) · [身份](changes/2026-11-30-jumper-status-panel-identity.md) · [首次上架](changes/2026-11-30-device-panel-placement.md) | 用真实 DTU/RFID 复验同地址重注册、预期 UID 与跳线台账、端口实时刷新、独立 SNMP 变化及回滚。 |
 | OPS-01 告警、工单与通知现场闭环 | 阻塞 · P1 · DEP-01、DTU-02、目标 SMTP 与真实告警 | 原 P1-1～P1-6 的告警证据、处置、幂等及通知，逐条核对仍适用范围。 [历史候选 PR](https://github.com/ttonghao-thao/smart-patch-panel/pull/14) | 当前 V1 有告警事实、规则证据、时间线及工单唯一约束，API 已覆盖转单、处置与日志。映射/下发回归分别见 LINK-01、DTU-01。 [原证据](changes/2026-08-14-alert-evidence-timeline.md) | 先区分当前实现与未合并 PR 的独有行为。现场核对真实告警证据、角色、一次转单、状态日志、邮件及失败记录。 [业务回归](regression/service-center-command-query.md) |

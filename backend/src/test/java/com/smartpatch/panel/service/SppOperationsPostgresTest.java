@@ -69,9 +69,12 @@ class SppOperationsPostgresTest {
         var original = await(() -> scans.job(first), "PARTIAL_FAILED");
         assertThat(original).containsEntry("success_count", 1).containsEntry("failure_count", 1).containsEntry("result_count", 0L);
         var rows = jdbc.queryForList("select * from scan_job_targets where job_id = ? order by id", first);
+        Long switchId = jdbc.queryForObject("select id from nms_switches where device_id = ?", Long.class, retry);
         assertThat(rows.get(0)).containsEntry("status", "SUCCESS").containsEntry("mac_count", 0);
         assertThat(rows.get(1)).containsEntry("status", "FAILED").containsEntry("error_code", "COLLECTION_FAILED")
             .containsEntry("error_message", failureReason);
+        assertThat(jdbc.queryForMap("select last_poll_diagnostic from nms_switches where id = ?", switchId))
+            .containsEntry("last_poll_diagnostic", failureReason);
         assertThatThrownBy(() -> scans.retry(first, List.of((Long) rows.get(0).get("id")), "test"))
             .isInstanceOf(ResponseStatusException.class);
 
@@ -83,7 +86,8 @@ class SppOperationsPostgresTest {
             .containsEntry("device_port_id", retryPort).containsEntry("if_index", 101);
         assertThat(jdbc.queryForObject("select count(*) from nms_mac_snapshots where scan_job_id = ?", Long.class, second)).isEqualTo(1);
 
-        Long switchId = jdbc.queryForObject("select id from nms_switches where device_id = ?", Long.class, retry);
+        assertThat(jdbc.queryForMap("select last_poll_diagnostic from nms_switches where id = ?", switchId))
+            .containsEntry("last_poll_diagnostic", null);
         vct.saveCliConfig(switchId, Map.of("vendorProfile", "CISCO_IOS", "username", "test", "password", "fixture-password",
             "hostKeyFingerprint", "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"), "test");
         assertThatThrownBy(() -> vct.requestManualTestForDevicePort(retryPort, "MANUAL", "test", false))
@@ -104,6 +108,12 @@ class SppOperationsPostgresTest {
         var result = await(() -> vct.job(job), "COMPLETED");
         assertThat(result).containsEntry("result_status", "FAULT").doesNotContainKeys("raw_result", "result_json");
         assertThat(vct.output(job).get("output").toString()).contains("已脱敏").doesNotContain("fixture-password");
+
+        String sshFailure = "SSH TCP 连接被拒绝，请核对交换机管理地址、服务监听端口与管理网访问策略";
+        when(cli.execute(any(), anyList())).thenThrow(new SwitchCliClient.ExecutionFailure(sshFailure,
+            new IllegalStateException("raw transport detail")));
+        Long failedJob = (Long) vct.requestManualTestForDevicePort(retryPort, "MANUAL", "test", true).get("id");
+        assertThat(await(() -> vct.job(failedJob), "FAILED")).containsEntry("error_message", sshFailure);
     }
 
     @Test

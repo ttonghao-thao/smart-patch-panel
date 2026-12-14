@@ -5,12 +5,12 @@ import http from '../../api/http';
 import TrapPackets from './TrapPackets.vue';
 import OpsTime from './OpsTime.vue';
 import { ElMessageBox, ElMessage } from 'element-plus';
-import { useOpsPermissions, type OpsRow } from '../../utils/operations';
+import { errorText, useOpsPermissions, type OpsRow } from '../../utils/operations';
 
 const props = defineProps<{ traps?:boolean; switchId?:number; devicePortId?:number }>();
 const result = ref<OpsRow>();
 const selected = ref<OpsRow>();
-const failed = ref(false);
+const failure = ref('');
 function sensor(row: OpsRow, key: string, unit: string) {
   if (!row[key]) return row.collection_status === 'COMPLETE' ? '不支持' : '暂无有效值';
   try {
@@ -28,7 +28,7 @@ async function interval(row: OpsRow) {
     row.poll_seconds = Number(value) || null;
     ElMessage.success('已更新采集周期');
   } catch (e) {
-    if (e !== 'cancel' && e !== 'close') ElMessage.error('采集周期更新失败');
+    if (e !== 'cancel' && e !== 'close') ElMessage.error(errorText(e));
   }
 }
 const fields = { online:'在线', offline:'离线', unknown:'未知或过期', ports:'监控端口', abnormal:'异常端口', suspect:'疑似私接', alerts:'活跃告警' };
@@ -37,6 +37,7 @@ const labels:Record<string,string> = { DISABLED:'未启用', ERROR:'启动失败
 watch(() => [props.traps,props.switchId,props.devicePortId], (_,__,cleanup) => {
   const request = new AbortController();
   result.value = undefined;
+  failure.value = '';
   let busy = false;
   async function load() {
     if (busy) return;
@@ -47,10 +48,10 @@ watch(() => [props.traps,props.switchId,props.devicePortId], (_,__,cleanup) => {
         params:{switchId:props.switchId,devicePortId:props.devicePortId} });
       if (!request.signal.aborted) {
         result.value = Array.isArray(data) ? {rows:data} : data;
-        failed.value = false;
+        failure.value = '';
       }
-    } catch {
-      if (!request.signal.aborted) failed.value = true;
+    } catch (error) {
+      if (!request.signal.aborted) failure.value = errorText(error);
     } finally { busy = false; }
   }
   void load();
@@ -60,7 +61,7 @@ watch(() => [props.traps,props.switchId,props.devicePortId], (_,__,cleanup) => {
 </script>
 <template>
   <section class="observation">
-    <p v-if="failed" role="alert">读取失败，已显示的数据可能过期</p>
+    <p v-if="failure" role="alert">{{ failure }}<template v-if="result">，已显示的数据可能过期</template></p>
     <template v-if="result">
       <template v-if="devicePortId">
         <h3>端口性能 · 最近 24 次采集</h3>
@@ -99,7 +100,9 @@ watch(() => [props.traps,props.switchId,props.devicePortId], (_,__,cleanup) => {
             </template>
           </el-table-column>
           <el-table-column label="ifIndex"><template #default="{row}">{{row.if_index ?? '—'}}</template></el-table-column>
-          <el-table-column label="最近端口复查" width="122"><template #default="{row}">{{row.port_check || '—'}}</template></el-table-column>
+          <el-table-column label="最近端口复查" min-width="150" show-overflow-tooltip>
+            <template #default="{row}">{{row.port_check_diagnostic || labels[row.port_check] || row.port_check || '—'}}</template>
+          </el-table-column>
           <el-table-column prop="total" label="接收数" />
           <el-table-column prop="events" label="去重后" />
           <el-table-column label="处理状态" min-width="112"><template #default="{row}">{{labels[row.state]}}</template></el-table-column>
@@ -115,6 +118,7 @@ watch(() => [props.traps,props.switchId,props.devicePortId], (_,__,cleanup) => {
           <router-link to="/phase2/alerts?active=1">查看活跃告警</router-link>
           <details v-if="result.health.length"><summary>设备健康（{{result.health.length}}）</summary>
             <p v-for="s in result.health" :key="s.id">{{s.switch_name}} · {{labels[s.collection_status]}} · 连续无响应 {{s.reach_failures}} · 运行 {{s.ticks == null ? '—' : Math.floor(Number(s.ticks)/6000)+' 分钟'}} · CPU {{sensor(s,'cpu','%')}} · 内存 {{sensor(s,'memory','%')}} · 温度 {{sensor(s,'temperature','℃')}} · {{s.poll_seconds ? s.poll_seconds+' 秒' : '全局周期'}}
+              <span v-if="s.last_poll_diagnostic"> · {{ s.last_poll_diagnostic }}</span>
               <el-button v-if="canConfigure" link type="primary" @click="interval(s)">调整周期</el-button>
             </p>
           </details>

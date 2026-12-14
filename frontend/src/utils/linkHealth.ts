@@ -24,17 +24,17 @@ export interface LinkResult {
   };
   timeline: {
     id: number; observed_at: string; diagnosis: string; fact_id?: number; trap_id?: number;
-    mac_event_id?: number; port_check?: string; checked_at?: string; candidates: number[]; uid?: string; mac?: string;
+    mac_event_id?: number; port_check?: string; port_check_diagnostic?: string; checked_at?: string; candidates: number[]; uid?: string; mac?: string;
   }[];
 }
 export interface LinkPage {
   total: number;
   rows: LinkResult[];
-  history?: { planned_link_id: number; plan_version: string; location: string; diagnosis: string; observed_at: string }[];
+  history?: { planned_link_id: number; plan_version: string; location: string; diagnosis: string; observed_at: string; port_check_diagnostic?: string }[];
   alerts: { id: number; title: string; lifecycle_status: string; parent_alert_id?: number; recovered_at?: string }[];
 }
 const labels: Record<string,string> = {
-  ...healthLabels, UP:'UP', DOWN:'DOWN', ONLINE:'在线', OFFLINE:'离线', UNREACHABLE:'DTU 不可达',
+  ...healthLabels, UP:'UP', DOWN:'DOWN', FAILED:'失败', ONLINE:'在线', OFFLINE:'离线', UNREACHABLE:'DTU 不可达',
   CORRECT:'UID 匹配', ERROR:'核验异常', MATCH:'符合登记', LOST:'未观测到登记 MAC', PENDING:'待核验',
   VCT_FAULT:'近期 VCT 检测异常', CONNECT:'跳线插入', DISCONNECT:'跳线拔出', MOVE:'跳线移动',
   ILLEGAL_CONNECT:'非法接入', ILLEGAL_DISCONNECT:'非法拔出',

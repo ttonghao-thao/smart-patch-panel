@@ -308,14 +308,17 @@ I29 内部契约已由用户批准。`jobId` 按正十进制 ASCII 字符串传�
 
 分页字段为 `records, total, current, size`。可选 `from/to` 使用 `YYYY-MM-DD`，截止日包含全天，按数据库业务时间。登录账号可查询；O 可执行采集、扫描、分析、关闭事件、调整 MAC 策略与 VCT。A 可读取和管理 CLI 配置及探测指纹和测试 SSH。VIEWER 可查询，与身份相关的改密及实时票据仍可使用。现有账号和权限由 V10 保留。
 
+交换机运维业务拒绝沿用 HTTP 状态，JSON `message` 指明实际操作条件或失败阶段。数据库访问失败使用安全说明，浏览器遇到无响应正文的网关错误或自身请求超时时会提示先核对操作状态。异步扫描与 VCT 以任务或目标的已保存原因作为现场证据。
+
 | 路径 | 约定 |
 |---|---|
-| `GET /api/switches`、`GET /api/switches/{id}` | 采集投影，返回字段白名单、最近尝试与最近成功时间，不返回 SNMP 团体字。 |
-| `POST /api/switches/{id}/poll`、`/{id}/discover` | 立即采集。SNMP 采集异常返回 HTTP 502，响应 `message` 描述未收到响应、系统标量不可读或表读取失败阶段。表读取失败提供表 OID 和当次已读取行数。 |
+| `GET /api/switches`、`GET /api/switches/{id}` | 采集投影含最近尝试、最近成功时间、`collection_status` 与 `last_poll_diagnostic`。已完整采集或尚未记录原因时，诊断为空。字段白名单省略团体字。 |
+| `POST /api/switches/{id}/poll`、`/{id}/discover` | 立即采集。SNMP 采集异常返回 HTTP 502，`message` 说明未回应、标量不可读或表读取失败。表读取失败提供表 OID 和行数。接口和 MAC 成功而附加指标不完整时返回 `collectionStatus=PARTIAL` 和 `diagnostic`。 |
 | `GET /api/switches/assets[/{deviceId}]`、`GET /api/switches/assets/{deviceId}/ports` | 活动交换机分页及资产详情；资产有 `device_id`，未创建网络投影时 `id` 为空。配置端口基于 `ports`，可脱离采集查看。列表支持 `keyword/snmpOnly`。 |
 | `GET /api/switches/{id}/observed-ports?unmatchedOnly=true` | 未建立绑定的有效观测接口。原因 `NON_PHYSICAL` 表示采集明确判定为非物理，`UNBOUND` 表示没有稳定绑定。 |
 | `GET /api/switches/{id}/mac-snapshot` | 最近成功快照，支持 `mac/vlan/devicePortId/switchPortId/current/size`。返回 `collected/snapshotAt` 与全快照去重 MAC、学习接口统计。旧 `mac-table?limit=` 仍提供原历史查询。 |
 | `GET /api/switches/device-ports/{id}/context` | 使用 `ports.id` 查询交换机配置端口、所在机柜和已有规划信息点。传 `switchId` 时校验归属。 |
+| `GET /api/nms/observations/traps`、`/api/link-health` | Trap 定向复查保留 `port_check`，同时返回 `port_check_diagnostic` 说明无响应、接口状态不可读或 UDP 通信失败。链路诊断可读取当前仍保留的源 Trap 原因。 |
 | `POST /api/scan-jobs[/preview]` | 请求体使用 `startIp/endIp` 或 `deviceIds`（资产主键），上限 1024 台。仅活动且 SNMP v1/v2c 配置完整的已登记 IPv4 交换机。预览不发送报文；创建时重新校验并保留目标快照。 |
 | `GET /api/scan-jobs[/{id}]` | 列表支持 `jobId/ip/status/from/to` 并统计筛选范围。进度根据成功、失败和未知目标计算，`has_target_details=false` 代表旧任务缺少逐台事实。 |
 | `GET /api/scan-jobs/{id}/targets`、`/{id}/results` | 目标按状态及设备编码/IP 筛选。采集失败保留 `error_code=COLLECTION_FAILED`，`error_message` 使用与立即采集相同的诊断。结果按 `switchId/mac/port/vlan` 分页，只包含成功采集获得的记录。 |
@@ -324,7 +327,9 @@ I29 内部契约已由用户批准。`jobId` 按正十进制 ASCII 字符串传�
 | `GET /api/nms-mac/terminal?mac=` | 接收标准化完整 MAC；按观测交换机、接口、稳定配置端口和 VLAN 分组，保留每组最近观测及历史标记。 |
 | `GET/POST /api/nms-mac/policies`、`POST /policies/{id}/status` | 关联配置端口 `devicePortId`。查询支持角色、设备与策略状态；启停状态为 `ACTIVE/INACTIVE`，关闭保留历史。 |
 | `GET /api/nms-vct/history` | 默认全网，按 `switchId/switchPortId/devicePortId/jobStatus/resultStatus/triggerType/from/to` 搜索，返回同范围服务端汇总。 |
-| `GET /api/nms-vct/switches/{id}/readiness`、`/capabilities` | 读取连接准备状态和厂商适配能力。管理员使用原 CLI 配置接口，SSH 密码全程不回显。 |
+| `GET /api/nms-vct/switches/{id}/readiness`、`/capabilities` | 读取连接准备状态和厂商适配能力。`readiness` 返回已保存的 `last_poll_diagnostic`、`last_test_status`、`last_test_message`、`last_tested_at`，读取时不发起 SSH 连接。 |
+| `POST /api/nms-vct/switches/{id}/probe-host-key` | A 使用交换机管理地址及当前表单的 `sshPort`、`connectTimeoutSeconds` 探测候选主机指纹。探测失败时返回 HTTP 502 和安全 `message`。探测阶段不登录，不写入指纹或最近连接测试状态。 |
+| `POST /api/nms-vct/switches/{id}/test-connection` | A 发起已保存 CLI 配置的只读连接测试。测试失败仍返回 HTTP 502，JSON `message` 提供失败阶段和排查方向，并写入最近测试状态及审计。响应不包含底层异常原文、密码、密文或 CLI 回显。 |
 | `POST /api/nms-vct/manual`、`/from-alert/{id}` | 显式风险确认后创建任务。告警入口必须证明与所选交换机/端口的关系。执行时验证活动目标、近 30 分钟有效 SNMP、电口、稳定绑定、CLI 接口与核对的主机指纹。 |
 | `GET /api/nms-vct/jobs/{id}`、`/{id}/output` | 独立返回实际任务状态与诊断结果。需要 O 权限才能读取新版任务的脱敏原始输出。没有确定终态的中断任务保留为 `UNKNOWN`，由操作者发起新检测。 |
 

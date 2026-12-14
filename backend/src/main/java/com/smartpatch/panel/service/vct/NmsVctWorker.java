@@ -51,9 +51,18 @@ public class NmsVctWorker {
         }
 
         Map<String, Object> context;
+        String stage = "VCT 执行前读取目标失败，请检查后台服务日志";
         try {
-            context = loadContext(jobId);
+            try {
+                context = loadContext(jobId);
+            } catch (org.springframework.dao.EmptyResultDataAccessException missing) {
+                stage = "目标绑定、接口、设备地址或 CLI 配置已变更，请重新确认后发起检测";
+                throw missing;
+            }
+            stage = "VCT 厂商适配器或 CLI 接口名称无效，请核对目标端口配置";
             VctVendorProfile profile = VctVendorProfile.parse(text(context.get("vendor_profile")));
+            var commands = profile.vctCommands(interfaceName(context));
+            stage = "SSH 凭据读取失败，请核对服务端 VCT 加密密钥与已保存密码";
             SwitchCliClient.Target target = new SwitchCliClient.Target(
                 text(context.get("mgmt_ip")),
                 integer(context.get("ssh_port")),
@@ -63,12 +72,16 @@ public class NmsVctWorker {
                 integer(context.get("connect_timeout_seconds")),
                 integer(context.get("command_timeout_seconds"))
             );
-            String rawOutput = cliClient.execute(target, profile.vctCommands(interfaceName(context)));
+            stage = "VCT SSH 调用失败，请查看后端日志";
+            String rawOutput = cliClient.execute(target, commands);
+            stage = "VCT CLI 回显解析失败，请检查厂商适配器与设备回显";
             VctParsedResult parsed = resultParser.parse(rawOutput);
+            stage = "VCT 结果保存失败，请检查后台服务日志和交换机状态后再决定是否重测";
             complete(jobId, context, parsed, truncate(redact(rawOutput, target.password())));
         } catch (RuntimeException error) {
-            log.warn("VCT SSH execution failed jobId={} type={}", jobId, error.getClass().getSimpleName());
-            fail(jobId, failureReason(error));
+            String reason = error instanceof SwitchCliClient.ExecutionFailure failure ? failure.getMessage() : stage;
+            log.warn("VCT execution failed jobId={} type={} reason={}", jobId, error.getClass().getSimpleName(), reason);
+            fail(jobId, reason);
         }
     }
 
@@ -172,7 +185,18 @@ public class NmsVctWorker {
             jobId
         );
         Map<String, Object> rawResult = Map.of("source", "SSH_CLI", "resultStatus", "FAILED", "message", message);
-        new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+        Boolean recorded = new TransactionTemplate(transactionManager).execute(status -> {
+            if (jdbcTemplate.update(
+                """
+                update nms_vct_jobs
+                set status = 'FAILED', error_message = ?, message = ?, result_json = ?::jsonb,
+                    finished_at = now(), updated_at = now()
+                where id = ? and status = 'RUNNING'
+                """,
+                message, message, toJson(rawResult), jobId
+            ) != 1) {
+                return false;
+            }
             jdbcTemplate.update(
                 """
                 insert into nms_vct_test_records(
@@ -185,16 +209,11 @@ public class NmsVctWorker {
                 job.get("trigger_alert_id"), job.get("trigger_work_order_id"), toJson(rawResult),
                 message, job.get("requested_by")
             );
-            jdbcTemplate.update(
-                """
-                update nms_vct_jobs
-                set status = 'FAILED', error_message = ?, message = ?, result_json = ?::jsonb,
-                    finished_at = now(), updated_at = now()
-                where id = ?
-                """,
-                message, message, toJson(rawResult), jobId
-            );
+            return true;
         });
+        if (!Boolean.TRUE.equals(recorded)) {
+            return;
+        }
         healthService.markFailure(
             "VCT_WORKER",
             "VCT CLI/SSH 线缆检测",
@@ -261,17 +280,4 @@ public class NmsVctWorker {
         return sanitized.replaceAll("(?im)(password|passphrase|community|secret)([\\s:=]+)[^\\r\\n]+", "$1$2[已脱敏]");
     }
 
-    private String failureReason(Throwable error) {
-        if (error instanceof org.springframework.dao.EmptyResultDataAccessException) {
-            return "目标绑定、接口、设备地址或 CLI 配置已变更，请重新确认后发起检测";
-        }
-        String message = error.getMessage() == null ? "" : error.getMessage().toLowerCase(java.util.Locale.ROOT);
-        if (message.contains("host key") || message.contains("fingerprint")) {
-            return "SSH 主机指纹核验失败";
-        }
-        if (message.contains("timeout") || message.contains("超时")) {
-            return "SSH 连接或 VCT 命令超时";
-        }
-        return "SSH 连接、认证、命令执行或结果保存失败";
-    }
 }

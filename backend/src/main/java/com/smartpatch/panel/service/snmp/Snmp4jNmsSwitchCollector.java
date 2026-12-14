@@ -48,15 +48,27 @@ public class Snmp4jNmsSwitchCollector implements NmsSnmpSwitchCollector {
     private static final String DOT1D_TP_FDB_PORT = "1.3.6.1.2.1.17.4.3.1.2";
 
     @Override
-    public String checkPort(NmsSnmpTarget target, int index) {
-        if (index <= 0) return "UNKNOWN";
+    public PortCheck checkPort(NmsSnmpTarget target, int index) {
+        if (index <= 0) return new PortCheck("UNKNOWN", "Trap 没有可用于 SNMP 复查的 ifIndex");
         try (TransportMapping<UdpAddress> transport = new DefaultUdpTransportMapping();
              Snmp snmp = new Snmp(transport)) {
             transport.listen();
-            String value = get(snmp, target(target), IF_OPER_STATUS + "." + index, false);
-            return "1".equals(value) ? "UP" : "2".equals(value) ? "DOWN" : "UNKNOWN";
-        } catch (IOException | CollectionException error) {
-            return "FAILED";
+            var communityTarget = target(target);
+            String value;
+            try {
+                value = get(snmp, communityTarget, IF_OPER_STATUS + "." + index, "ifOperStatus");
+            } catch (CollectionException error) {
+                return new PortCheck("UNKNOWN", error.getMessage());
+            }
+            return switch (value) {
+                case "1" -> new PortCheck("UP", null);
+                case "2" -> new PortCheck("DOWN", null);
+                default -> new PortCheck("UNKNOWN", "交换机返回的 ifOperStatus 未确认端口为 UP 或 DOWN");
+            };
+        } catch (CollectionException error) {
+            return new PortCheck("FAILED", error.getMessage());
+        } catch (IOException error) {
+            return new PortCheck("FAILED", "SNMP 端口复查 UDP 通信失败，请检查管理网连通性");
         }
     }
 
@@ -68,9 +80,9 @@ public class Snmp4jNmsSwitchCollector implements NmsSnmpSwitchCollector {
             transport.listen();
             CommunityTarget<UdpAddress> communityTarget = target(target);
             // RFC 3418 permits an empty sysName in a successful response.
-            String sysName = get(snmp, communityTarget, SYS_NAME, true);
-            String sysDescr = target.inventory() ? get(snmp, communityTarget, SYS_DESCR, false) : null;
-            String sysObjectId = target.inventory() ? get(snmp, communityTarget, SYS_OBJECT_ID, false) : null;
+            String sysName = get(snmp, communityTarget, SYS_NAME, "sysName");
+            String sysDescr = target.inventory() ? get(snmp, communityTarget, SYS_DESCR, null) : null;
+            String sysObjectId = target.inventory() ? get(snmp, communityTarget, SYS_OBJECT_ID, null) : null;
             Map<Integer, String> ifNames = walkIndexed(snmp, communityTarget, IF_NAME);
             Map<Integer, String> ifDescrs = walkIndexed(snmp, communityTarget, IF_DESCR);
             Map<Integer, String> ifTypes = walkIndexed(snmp, communityTarget, IF_TYPE);
@@ -100,7 +112,10 @@ public class Snmp4jNmsSwitchCollector implements NmsSnmpSwitchCollector {
                 PDU response = responsePdu(snmp.get(uptime,communityTarget));
                 if (response != null && response.size()>0 && response.get(0).getVariable() instanceof org.snmp4j.smi.TimeTicks ticks)
                     metrics.put("ticks",ticks.getValue());
-                if (response==null) metrics.put("partial",true);
+                if (response==null) {
+                    metrics.put("partial",true);
+                    metrics.put("partialReason", "SNMP 读取 sysUpTime 未收到响应，接口及 MAC 已采集");
+                }
                 var columns = new LinkedHashMap<String,String>();
                 columns.put("inOctets","2.2.1.10");
                 columns.put("outOctets","2.2.1.16");
@@ -147,8 +162,12 @@ public class Snmp4jNmsSwitchCollector implements NmsSnmpSwitchCollector {
                     readings.values().removeIf(value -> !value.matches("-?[0-9]{1,10}([.][0-9]+)?"));
                     if (!readings.isEmpty()) metrics.put(column.getKey(),readings);
                 }
-            } catch (CollectionException | IOException optional) {
+            } catch (CollectionException optional) {
                 metrics.put("partial",true);
+                metrics.put("partialReason", "接口及 MAC 已采集，附加指标读取失败：" + optional.getMessage());
+            } catch (IOException optional) {
+                metrics.put("partial",true);
+                metrics.put("partialReason", "接口及 MAC 已采集，读取附加指标时 SNMP UDP 通信失败");
             }
             return new NmsSnmpSnapshot(sysName, sysDescr, sysObjectId, ports, macEntries,metrics);
         } catch (IOException error) {
@@ -177,22 +196,22 @@ public class Snmp4jNmsSwitchCollector implements NmsSnmpSwitchCollector {
         return communityTarget;
     }
 
-    private String get(Snmp snmp, CommunityTarget<UdpAddress> target, String oid, boolean required) throws IOException {
+    private String get(Snmp snmp, CommunityTarget<UdpAddress> target, String oid, String requiredField) throws IOException {
         OID requested = new OID(oid);
         PDU pdu = new PDU();
         pdu.setType(PDU.GET);
         pdu.add(new VariableBinding(requested));
         PDU reply = responsePdu(snmp.get(pdu, target));
         if (reply == null) {
-            if (required) {
-                throw new CollectionException("SNMP 读取 sysName 未收到响应，请检查管理 IP、UDP 161、版本、团体字和来源 ACL");
+            if (requiredField != null) {
+                throw new CollectionException("SNMP 读取 " + requiredField + " 未收到响应，请检查管理 IP、UDP 161、版本、团体字和来源 ACL");
             }
             return null;
         }
         if (reply.getErrorStatus() != PDU.noError || reply.size() == 0
             || reply.get(0).isException() || !requested.equals(reply.get(0).getOid())) {
-            if (required) {
-                throw new CollectionException("交换机已响应，但 SNMP sysName 不可读，请检查设备的 MIB 读取权限");
+            if (requiredField != null) {
+                throw new CollectionException("交换机已响应，但 SNMP " + requiredField + " 不可读，请检查设备的 MIB 读取权限");
             }
             return null;
         }

@@ -67,7 +67,7 @@ class LinkHealthPostgresTest {
                 update nms_switches set polling_enabled=true,snmp_version='v2c';
                 """);
             var collector = mock(NmsSnmpSwitchCollector.class);
-            when(collector.checkPort(any(),eq(3))).thenReturn("DOWN");
+            when(collector.checkPort(any(),eq(3))).thenReturn(new NmsSnmpSwitchCollector.PortCheck("DOWN", null));
             var polls = new NmsSnmpPollingService(jdbc,collector,null,null,null,null);
             var previous = jdbc.queryForObject("select last_successful_poll_at from nms_switches",Object.class);
             tx.executeWithoutResult(t -> polls.checkTrapPort(1));
@@ -170,6 +170,15 @@ class LinkHealthPostgresTest {
             var historical = api.search(null,null,null,null,1L,null,null,"","",1,20);
             assertEquals(0,historical.get("total"));
             assertEquals(1,((java.util.List<?>)historical.get("history")).size());
+
+            jdbc.execute("""
+                insert into switch_traps(switch_id,source_ip,version,oid,event_type,if_index,state,bindings)
+                    values(1,'192.0.2.1','v2c','test','LINK_DOWN',99,'PENDING','{}');
+                """);
+            String reason = "SNMP 读取 ifOperStatus 未收到响应";
+            when(collector.checkPort(any(),eq(99))).thenReturn(new NmsSnmpSwitchCollector.PortCheck("UNKNOWN", reason));
+            tx.executeWithoutResult(t -> polls.checkTrapPort(1));
+            assertEquals(reason, jdbc.queryForObject("select port_check_diagnostic from switch_traps where if_index=99", String.class));
         } finally {
             jdbc.execute("drop schema " + schema + " cascade");
         }

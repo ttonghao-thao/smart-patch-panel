@@ -8,6 +8,13 @@ public interface SwitchCliClient {
 
     String probeHostKey(String host, int port, int connectTimeoutSeconds);
 
+    final class ExecutionFailure extends IllegalStateException {
+
+        public ExecutionFailure(String message, Throwable cause) {
+            super(message, cause);
+        }
+    }
+
     record Target(
         String host,
         int port,

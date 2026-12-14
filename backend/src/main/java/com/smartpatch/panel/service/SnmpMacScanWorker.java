@@ -6,6 +6,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
+import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Async;
@@ -72,9 +73,12 @@ public class SnmpMacScanWorker {
             failTarget(targetId, "COLLECTION_FAILED", error.getReason());
         } catch (ResponseStatusException error) {
             failTarget(targetId, "TARGET_UNAVAILABLE", error.getReason());
+        } catch (DataAccessException error) {
+            log.warn("MAC scan database failure jobId={} targetId={} type={}", jobId, targetId, error.getClass().getSimpleName());
+            failTarget(targetId, "COLLECTION_FAILED", "扫描目标或结果数据读取／保存失败，请检查后台服务日志");
         } catch (RuntimeException error) {
             log.warn("SNMP collection failed jobId={} targetId={} type={}", jobId, targetId, error.getClass().getSimpleName());
-            failTarget(targetId, "COLLECTION_FAILED", "SNMP 采集或结果保存失败，请检查地址、网络连通性和采集配置");
+            failTarget(targetId, "COLLECTION_FAILED", "MAC 扫描后台处理异常，请管理员根据任务和目标编号检查日志");
         }
     }
 

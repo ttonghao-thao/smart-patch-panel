@@ -76,9 +76,10 @@ public class LinkHealthController {
             )
             select p.planned_link_id,p.location,p.rack_id,p.port_a_id,p.status,p.computed_at,
                 p.evidence::text as evidence,(select count(*) from matches) as total,
-                (select json_agg(t)::text from (select * from link_event_correlations c
+                (select json_agg(t)::text from (select c.*, trap.port_check_diagnostic from link_event_correlations c
+                    left join switch_traps trap on trap.id=c.trap_id
                     where c.planned_link_id=p.planned_link_id and c.plan_version=p.plan_version
-                    order by observed_at desc,id desc limit 10) t) as timeline
+                    order by c.observed_at desc,c.id desc limit 10) t) as timeline
             from page p
             """,params);
         for (var row : rows) {
@@ -92,9 +93,9 @@ public class LinkHealthController {
             where selected.id=:alert order by a.parent_alert_id nulls first,a.id
             """,params);
         var history = trapId==null && macEventId==null ? List.of() : jdbc.queryForList("""
-            select c.planned_link_id,c.plan_version,c.location,c.diagnosis,c.observed_at,c.port_check,
+            select c.planned_link_id,c.plan_version,c.location,c.diagnosis,c.observed_at,c.port_check,trap.port_check_diagnostic,
                 c.fact_id,c.trap_id,c.mac_event_id,c.uid,c.mac
-            from link_event_correlations c where
+            from link_event_correlations c left join switch_traps trap on trap.id=c.trap_id where
             """+(trapId!=null ? "c.trap_id=:trap" : "c.mac_event_id=:event")+" order by c.observed_at desc limit 10",params);
         return Map.of("rows",rows,"total",rows.isEmpty()?0:rows.get(0).get("total"),"alerts",related,"history",history);
     }

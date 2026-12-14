@@ -4,6 +4,8 @@
 
 ## 索引
 
+- [SPP-02 VCT SSH 连接测试失败诊断](2026-12-14-vct-ssh-diagnostics.md)
+
 - [CI-01 恢复开发分支完整检查](2026-12-13-ci.md)
 
 - [LINK-01 物理链路与交换机协同运维](2026-12-13-link-health.md)

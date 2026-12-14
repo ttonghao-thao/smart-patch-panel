@@ -33,8 +33,12 @@ public class VctResultParser {
     );
     private static final Pattern IN_PROGRESS = Pattern.compile("(?i)(in[ -]?progress|test is running|testing)");
     private static final Pattern COMMAND_ERROR = Pattern.compile(
-        "(?im)(%\\s*(?:invalid input|incomplete command|unknown command)|unrecognized command|wrong parameter|error\\s*:|failed to execute)"
+        "(?im)(%\\s*(?:invalid input|incomplete command|unknown command)|unrecognized command|wrong parameter|error\\s*:|failed to execute|permission denied|authorization failed|insufficient privilege)"
     );
+
+    public static boolean commandRejected(String output) {
+        return output != null && COMMAND_ERROR.matcher(ANSI.matcher(output).replaceAll("")).find();
+    }
 
     public VctParsedResult parse(String rawOutput) {
         String output = sanitize(rawOutput);
@@ -112,7 +116,7 @@ public class VctResultParser {
         } else if (IN_PROGRESS.matcher(output).find()) {
             status = "IN_PROGRESS";
             message = "交换机仍在执行 VCT，请稍后重试";
-        } else if (COMMAND_ERROR.matcher(output).find()) {
+        } else if (commandRejected(output)) {
             status = "FAILED";
             message = "交换机拒绝或无法识别 VCT CLI 命令";
         } else {

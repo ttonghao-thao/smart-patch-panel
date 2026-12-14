@@ -285,7 +285,8 @@ void loadJobs().then(schedule);
           <el-progress :percentage="detail.total_count ? Math.round(done / detail.total_count * 100) : 0" />
         </template>
         <el-alert v-else title="旧任务缺少逐台记录，无法按目标重试" type="info" :closable="false" />
-        <el-alert v-if="detail.error_message" :title="detail.error_message" type="warning" :closable="false" />
+        <el-alert v-if="detail.error_message || detail.failure_count || detail.unknown_count"
+          :title="detail.error_message || '有目标采集失败或结果未确认，请在扫描目标中查看逐台原因'" type="warning" :closable="false" />
         <el-tabs v-model="detailTab"><el-tab-pane name="targets" label="目标设备" /><el-tab-pane name="results" label="MAC 结果" /></el-tabs>
         <template v-if="detailTab === 'targets'">
           <div class="ops-filters">

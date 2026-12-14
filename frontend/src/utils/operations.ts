@@ -2,6 +2,7 @@ import { onScopeDispose, ref, shallowRef } from 'vue';
 import { useAuthStore } from '../stores/auth';
 import { computed } from 'vue';
 import type { LocationQueryValue } from 'vue-router';
+import { isAxiosError } from 'axios';
 
 export type OpsRow = Record<string, any>;
 export interface OpsColumn {
@@ -36,8 +37,28 @@ export function displayTime(value: unknown) {
 }
 
 export function errorText(error: unknown) {
-  const value = error as { response?: { data?: { message?: string; detail?: string } }; message?: string };
-  return value?.response?.data?.message || value?.response?.data?.detail || value?.message || '请求失败';
+  if (!isAxiosError(error)) return error instanceof Error && error.message ? error.message : '运维请求失败，请重试';
+
+  const body: unknown = error.response?.data;
+  if (body && typeof body === 'object') {
+    const { message, detail } = body as Record<string, unknown>;
+    if (typeof message === 'string' && message.trim()) return message;
+    if (typeof detail === 'string' && detail.trim()) return detail;
+  }
+  if (error.code === 'ECONNABORTED' || error.code === 'ETIMEDOUT') return '等待后台响应超时，请刷新状态，确认操作结果后再重试';
+  if (error.code === 'ERR_CANCELED') return '运维请求已取消，请刷新状态后再试';
+  switch (error.response?.status) {
+    case undefined: return '无法连接运维服务，请检查网络和后台服务状态';
+    case 400: return '运维请求参数无效，请核对选择和输入后再试';
+    case 401: return '登录已失效，请重新登录后再试';
+    case 403: return '当前账号无权执行此运维操作';
+    case 404: return '运维目标或接口不存在，请刷新页面后核对目标';
+    case 409: return '操作条件已变更或已有任务执行，请刷新状态后再试';
+    case 502:
+    case 503:
+    case 504: return '后台服务未返回运维结果，请检查服务状态，确认操作结果后再重试';
+    default: return '后台未提供运维失败详情，请管理员检查服务日志';
+  }
 }
 
 export function readJson(value: unknown): OpsRow {

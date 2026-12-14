@@ -35,7 +35,8 @@ public class SwitchSnmpBindingService {
             jdbcTemplate.update(
                 """
                     update nms_switches
-                    set snmp_community = null, online_status = 'UNKNOWN', last_successful_poll_at = null, updated_at = now()
+                    set snmp_community = null, online_status = 'UNKNOWN', collection_status = 'UNKNOWN',
+                        last_successful_poll_at = null, last_poll_diagnostic = null, updated_at = now()
                     where device_id = ? and snmp_community is not null
                     """,
                 deviceId
@@ -58,6 +59,12 @@ public class SwitchSnmpBindingService {
                     last_successful_poll_at = case when (nms_switches.mgmt_ip, nms_switches.snmp_version, nms_switches.snmp_community)
                         is distinct from (excluded.mgmt_ip, excluded.snmp_version, excluded.snmp_community)
                         then null else nms_switches.last_successful_poll_at end,
+                    collection_status = case when (nms_switches.mgmt_ip, nms_switches.snmp_version, nms_switches.snmp_community)
+                        is distinct from (excluded.mgmt_ip, excluded.snmp_version, excluded.snmp_community)
+                        then 'UNKNOWN' else nms_switches.collection_status end,
+                    last_poll_diagnostic = case when (nms_switches.mgmt_ip, nms_switches.snmp_version, nms_switches.snmp_community)
+                        is distinct from (excluded.mgmt_ip, excluded.snmp_version, excluded.snmp_community)
+                        then null else nms_switches.last_poll_diagnostic end,
                     mgmt_ip = excluded.mgmt_ip,
                     vendor = excluded.vendor,
                     model = excluded.model,

@@ -92,13 +92,13 @@ public class NmsSnmpPollingService {
         if (rows.isEmpty()) return;
         var row = rows.get(0);
         int index = (Integer) row.get("if_index");
-        String result = collector.checkPort(target(row),index);
+        NmsSnmpSwitchCollector.PortCheck result = collector.checkPort(target(row),index);
         // A GET confirms only this interface. Never refresh the FDB or device freshness clock.
         jdbcTemplate.update("""
-            update switch_traps set port_check=?,checked_at=clock_timestamp()
+            update switch_traps set port_check=?,port_check_diagnostic=?,checked_at=clock_timestamp()
             where switch_id=? and if_index=? and port_check is null and event_type in ('LINK_DOWN','LINK_UP')
               and source_ip=? and received_at between now()-interval '5 minutes' and now()
-            """,result,switchId,index,row.get("mgmt_ip"));
+            """,result.status(),result.diagnostic(),switchId,index,row.get("mgmt_ip"));
     }
 
     private boolean tryLock(Long switchId) {
@@ -146,9 +146,10 @@ public class NmsSnmpPollingService {
                 update nms_switches set online_status = case when ? and reach_failures+1>=? then 'OFFLINE'
                     when ? then 'ONLINE' else online_status end,
                     reach_failures=case when ? then reach_failures+1 when ? then 0 else reach_failures end,
-                    collection_status=?, last_poll_time = now(), updated_at = now()
+                    collection_status=?, last_poll_diagnostic=?, last_poll_time = now(), updated_at = now()
                 where id = ? and (mgmt_ip, snmp_version, snmp_community) = (?, ?, ?)
-                """, timeout,Math.max(1,offlineThreshold),partial,timeout,partial,partial?"PARTIAL":"FAILED", switchId, switchRow.get("mgmt_ip"), switchRow.get("snmp_version"), switchRow.get("snmp_community"));
+                """, timeout,Math.max(1,offlineThreshold),partial,timeout,partial,partial?"PARTIAL":"FAILED",
+                reason, switchId, switchRow.get("mgmt_ip"), switchRow.get("snmp_version"), switchRow.get("snmp_community"));
             throw new CollectionFailure(reason);
         }
         int updated = jdbcTemplate.update(
@@ -175,13 +176,16 @@ public class NmsSnmpPollingService {
         if (updated == 0) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "交换机 SNMP 配置已变更，请刷新后重新采集");
         }
+        boolean partial = snapshot.metrics().containsKey("partial");
+        String partialReason = string(snapshot.metrics().get("partialReason"));
+        String diagnostic = partial ? (partialReason == null ? "接口及 MAC 已采集，附加指标不完整" : partialReason) : null;
         jdbcTemplate.update("""
-            update nms_switches set reach_failures=0,collection_status=?,
+            update nms_switches set reach_failures=0,collection_status=?,last_poll_diagnostic=?,
               inventory_at=case when ? then now() else inventory_at end,
               discovery_at=case when ? then now() else discovery_at end where id=?
-            """,snapshot.metrics().containsKey("partial")?"PARTIAL":"COMPLETE",
+            """,partial?"PARTIAL":"COMPLETE",diagnostic,
             snmpTarget.inventory() && snapshot.sysDescr()!=null,
-            snmpTarget.discovery() && !snapshot.metrics().containsKey("partial"),switchId);
+            snmpTarget.discovery() && !partial,switchId);
         try {
             jdbcTemplate.update("insert into switch_metrics(switch_id,metrics) values (?,?::jsonb)", switchId,
                 new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(snapshot.metrics()));
@@ -235,6 +239,8 @@ public class NmsSnmpPollingService {
             "ports", ports,
             "boundPorts", boundPorts,
             "macs", macs,
+            "collectionStatus", partial ? "PARTIAL" : "COMPLETE",
+            "diagnostic", diagnostic == null ? "" : diagnostic,
             "status", "ONLINE"
         );
     }

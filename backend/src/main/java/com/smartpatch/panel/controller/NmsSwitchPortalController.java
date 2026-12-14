@@ -4,18 +4,14 @@ import com.smartpatch.panel.service.NmsSnmpPollingService;
 import com.smartpatch.panel.service.NmsVctService;
 import com.smartpatch.panel.service.OperationsQuery;
 import com.smartpatch.panel.nms.NmsOperationAuditService;
-import jakarta.servlet.http.HttpServletRequest;
 import java.security.Principal;
-import java.util.Date;
 import java.util.Map;
 import java.util.LinkedHashMap;
 import org.springframework.http.HttpStatus;
-import org.springframework.http.ResponseEntity;
 import org.springframework.web.server.ResponseStatusException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.access.prepost.PreAuthorize;
-import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -42,6 +38,7 @@ public class NmsSwitchPortalController {
         sw.snmp_profile_id, sw.mib_profile_id, coalesce(device.rack_id, sw.rack_id) as rack_id,
         coalesce(device.start_u, sw.u_position) as u_position, rack.code as rack_code, rack.name as rack_name,
         coalesce(sw.online_status, 'UNKNOWN') as online_status, sw.last_poll_time, sw.last_successful_poll_at,
+        sw.collection_status, sw.last_poll_diagnostic,
         sw.polling_enabled, sw.remark, sw.created_at, sw.updated_at, device.id as device_id, device.device_id as device_code,
         model.panel_image_url, model.standard_width as panel_width, model.standard_height as panel_height,
         coalesce(device.status, 'ACTIVE') = 'ACTIVE'
@@ -119,20 +116,6 @@ public class NmsSwitchPortalController {
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')")
     public Map<String, Object> poll(@PathVariable Long id, Principal principal) {
         return pollAndAudit(id, "SWITCH_SNMP_POLL", "交换机 SNMP 采集", principal);
-    }
-
-    @ExceptionHandler(NmsSnmpPollingService.CollectionFailure.class)
-    public ResponseEntity<Map<String, Object>> collectionFailure(
-        NmsSnmpPollingService.CollectionFailure failure, HttpServletRequest request
-    ) {
-        HttpStatus status = HttpStatus.BAD_GATEWAY;
-        return ResponseEntity.status(status).body(Map.of(
-            "timestamp", new Date(),
-            "status", status.value(),
-            "error", status.getReasonPhrase(),
-            "path", request.getRequestURI(),
-            "message", failure.getReason()
-        ));
     }
 
     private static final String PORT_SOURCE = """
@@ -296,7 +279,8 @@ public class NmsSwitchPortalController {
             operationAuditService.log(operator, action, "SWITCH", id, result, "SUCCESS", actionName + "完成");
             return result;
         } catch (RuntimeException error) {
-            String message = error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage();
+            String message = error instanceof ResponseStatusException failure && failure.getReason() != null
+                ? failure.getReason() : actionName + "处理失败，请检查后台服务日志";
             operationAuditService.log(operator, action, "SWITCH", id, Map.of("switchId", id), "FAILED", message);
             throw error;
         }

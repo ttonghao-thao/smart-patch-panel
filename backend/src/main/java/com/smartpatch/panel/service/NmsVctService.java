@@ -4,6 +4,7 @@ import com.smartpatch.panel.nms.NmsOperationAuditService;
 import com.smartpatch.panel.service.vct.SwitchCliClient;
 import com.smartpatch.panel.service.vct.VctCredentialCipher;
 import com.smartpatch.panel.service.vct.VctJobRequested;
+import com.smartpatch.panel.service.vct.VctResultParser;
 import com.smartpatch.panel.service.vct.VctVendorProfile;
 import java.time.LocalDate;
 import java.util.LinkedHashMap;
@@ -11,6 +12,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.EmptyResultDataAccessException;
@@ -23,6 +25,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 @Service
 @RequiredArgsConstructor
+@Slf4j
 public class NmsVctService {
 
     private final JdbcTemplate jdbcTemplate;
@@ -93,8 +96,9 @@ public class NmsVctService {
     public Map<String, Object> readiness(Long switchId) {
         loadSwitch(switchId);
         var state = jdbcTemplate.queryForMap("""
-            select sw.online_status, (cfg.switch_id is not null) as configured, coalesce(cfg.enabled, false) as enabled,
-                   cfg.last_test_status, cfg.last_tested_at
+            select sw.online_status, sw.last_poll_diagnostic,
+                   (cfg.switch_id is not null) as configured, coalesce(cfg.enabled, false) as enabled,
+                   cfg.last_test_status, cfg.last_test_message, cfg.last_tested_at
             from nms_switches sw left join nms_switch_cli_configs cfg on cfg.switch_id = sw.id where sw.id = ?
             """, switchId);
         state.put("credentialEncryptionConfigured", credentialCipher.isConfigured());
@@ -138,7 +142,14 @@ public class NmsVctService {
         String encryptedPassword = existingEncryptedPassword(switchId);
         String password = text(payload.get("password"));
         if (password != null) {
-            encryptedPassword = credentialCipher.encrypt(password);
+            if (!credentialCipher.isConfigured()) {
+                throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "服务端未配置 VCT 凭据加密，无法保存 SSH 密码");
+            }
+            try {
+                encryptedPassword = credentialCipher.encrypt(password);
+            } catch (IllegalStateException failure) {
+                throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "SSH 密码加密失败，请检查后端加密配置", failure);
+            }
         }
         if (encryptedPassword == null) {
             throw badRequest("首次配置必须填写 SSH 密码");
@@ -185,7 +196,13 @@ public class NmsVctService {
         Map<String, Object> target = loadSwitch(switchId);
         int port = boundedInt(payload.get("sshPort"), 22, 1, 65535, "SSH 端口");
         int timeout = boundedInt(payload.get("connectTimeoutSeconds"), 10, 3, 60, "连接超时");
-        String fingerprint = cliClient.probeHostKey(text(target.get("mgmt_ip")), port, timeout);
+        String fingerprint;
+        try {
+            fingerprint = cliClient.probeHostKey(text(target.get("mgmt_ip")), port, timeout);
+        } catch (SwitchCliClient.ExecutionFailure failure) {
+            log.warn("VCT SSH host key probe failed switchId={} sshPort={} message={}", switchId, port, failure.getMessage());
+            throw new SshOperationFailure(failure.getMessage(), failure);
+        }
         return Map.of(
             "switchId", switchId,
             "mgmtIp", target.get("mgmt_ip"),
@@ -198,25 +215,44 @@ public class NmsVctService {
     public Map<String, Object> testCliConfig(Long switchId, String operator) {
         Map<String, Object> config = loadEnabledConfig(switchId);
         VctVendorProfile profile = VctVendorProfile.parse(text(config.get("vendor_profile")));
+        String failureMessage = "SSH 凭据读取失败，请核对服务端 VCT 加密密钥与已保存密码";
         try {
-            String output = cliClient.execute(target(config), profile.connectionTestCommands());
+            SwitchCliClient.Target sshTarget = target(config);
+            failureMessage = "SSH 连接测试失败，请查看后端日志";
+            String output = cliClient.execute(sshTarget, profile.connectionTestCommands());
             if (!StringUtils.hasText(output)) {
-                throw new IllegalStateException("SSH 已连接，但交换机未返回 CLI 输出");
+                failureMessage = "SSH 已连接，但交换机未返回 CLI 输出";
+                throw new IllegalStateException(failureMessage);
             }
-            updateTestStatus(switchId, "SUCCESS", "SSH 登录及只读版本命令验证成功");
-            auditService.log(
-                operator, "VCT_CLI_CONNECTION_TEST", "SWITCH", switchId,
-                Map.of("vendorProfile", profile.name()), "SUCCESS", "VCT SSH 连接测试成功"
-            );
-            return Map.of("status", "SUCCESS", "message", "SSH 登录及只读版本命令验证成功");
+            if (VctResultParser.commandRejected(output)) {
+                failureMessage = "SSH 已登录，但交换机拒绝或无法识别只读 CLI 命令，请核对账号权限和厂商适配器";
+                throw new IllegalStateException(failureMessage);
+            }
         } catch (RuntimeException error) {
-            String message = "SSH 连接验证失败，请检查连通性、登录配置和主机指纹";
+            String message = error instanceof SwitchCliClient.ExecutionFailure failure ? failure.getMessage() : failureMessage;
+            Throwable cause = error.getCause() == null ? error : error.getCause();
+            log.warn("VCT SSH connection test failed switchId={} profile={} type={} message={}",
+                switchId, profile, cause.getClass().getSimpleName(), message);
             updateTestStatus(switchId, "FAILED", message);
             auditService.log(
                 operator, "VCT_CLI_CONNECTION_TEST", "SWITCH", switchId,
                 Map.of("vendorProfile", profile.name()), "FAILED", message
             );
-            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, message, error);
+            throw new SshOperationFailure(message, error);
+        }
+        String message = "SSH 登录及只读版本命令验证成功";
+        updateTestStatus(switchId, "SUCCESS", message);
+        auditService.log(
+            operator, "VCT_CLI_CONNECTION_TEST", "SWITCH", switchId,
+            Map.of("vendorProfile", profile.name()), "SUCCESS", "VCT SSH 连接测试成功"
+        );
+        return Map.of("status", "SUCCESS", "message", message);
+    }
+
+    public static final class SshOperationFailure extends ResponseStatusException {
+
+        private SshOperationFailure(String message, Throwable cause) {
+            super(HttpStatus.BAD_GATEWAY, message, cause);
         }
     }
 
@@ -285,7 +321,9 @@ public class NmsVctService {
         Map<String, Object> config = loadEnabledConfig(switchId);
         rejectNonCopperPort(port);
         if ("FAILED".equals(config.get("last_test_status"))) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "SSH 连接验证失败，请由管理员复核并重新测试");
+            String reason = text(config.get("last_test_message"));
+            throw new ResponseStatusException(HttpStatus.CONFLICT, reason == null
+                ? "SSH 连接验证失败，请由管理员复核并重新测试" : reason);
         }
         String interfaceName = text(port.get("if_name"));
         if (interfaceName == null) {
@@ -433,7 +471,8 @@ public class NmsVctService {
                 switchPortId
             );
         } catch (EmptyResultDataAccessException error) {
-            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "交换机端口不存在");
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND,
+                "目标端口没有可用的 SNMP 绑定或最近 30 分钟有效采集，请核对设备状态、端口绑定并重新采集");
         }
     }
 
