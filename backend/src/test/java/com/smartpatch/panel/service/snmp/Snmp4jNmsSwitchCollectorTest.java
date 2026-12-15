@@ -25,6 +25,26 @@ import org.snmp4j.transport.DefaultUdpTransportMapping;
 
 class Snmp4jNmsSwitchCollectorTest {
 
+    @Test
+    void decodesCapwapStationAndReplacesRoamingSnapshot() throws Exception {
+        var oid = new OID("1.3.6.1.2.1.196.1.2.5.1.2.6.170.17.34.51.68.85");
+        var rows = Snmp4jNmsSwitchCollector.stations(java.util.List.of(
+            new VariableBinding(oid,new OctetString(new byte[]{0,1,2,3,4,5})),
+            new VariableBinding(new OID(oid).append(9),new OctetString("invalid"))));
+        assertThat(rows).containsExactly(Map.entry("AA1122334455","000102030405"));
+        var reader = org.mockito.Mockito.mock(NmsSnmpSwitchCollector.class);
+        when(reader.stationTable(any())).thenReturn(rows).thenReturn(Map.of("AA1122334455","000102030406"))
+            .thenThrow(new java.io.IOException());
+        var provider = new com.smartpatch.panel.topology.CapwapAssociationProvider(reader,"192.0.2.1","fixture");
+        provider.poll();
+        assertThat(provider.snapshot()).singleElement().matches(a -> a.apIdentity().equals("000102030405"));
+        provider.poll();
+        assertThat(provider.snapshot()).singleElement().matches(a -> a.apIdentity().equals("000102030406"));
+        provider.poll();
+        assertThat(provider.snapshot()).isEmpty();
+        assertThat(provider.status()).isEqualTo("FAILED");
+    }
+
     private static final String IF_NAME = "1.3.6.1.2.1.31.1.1.1.1";
     private static final String IF_DESCR = "1.3.6.1.2.1.2.2.1.2";
     private static final String BRIDGE_PORT_MAP = "1.3.6.1.2.1.17.1.4.1.2";
@@ -40,6 +60,13 @@ class Snmp4jNmsSwitchCollectorTest {
     void collectsAnInterfaceAndItsMacWithAnEmptySysName() {
         var mib = new TreeMap<OID, Variable>();
         mib.put(new OID("1.3.6.1.2.1.2.2.1.2.1"), new OctetString("Ethernet1/0/1"));
+        mib.put(new OID("1.0.8802.1.1.2.1.3.7.1.3.17"),new OctetString("Ethernet1/0/1"));
+        String remote = "1.0.8802.1.1.2.1.4.1.1.";
+        mib.put(new OID(remote+"4.0.17.1"),new Integer32(4));
+        mib.put(new OID(remote+"5.0.17.1"),new OctetString(new byte[]{0,1,2,3,4,5}));
+        mib.put(new OID(remote+"7.0.17.1"),new OctetString("eth0"));
+        mib.put(new OID(remote+"9.0.17.1"),new OctetString("AP-X"));
+        mib.put(new OID(remote+"12.0.17.1"),new OctetString(new byte[]{16,0}));
         mib.put(new OID("1.3.6.1.2.1.17.1.4.1.2.9"), new Integer32(1));
         mib.put(new OID("1.3.6.1.2.1.17.4.3.1.1.2.17.34.51.68.85"),
             new OctetString(new byte[] {2, 17, 34, 51, 68, 85}));
@@ -61,6 +88,9 @@ class Snmp4jNmsSwitchCollectorTest {
             NmsSnmpSnapshot snapshot = collector.collect(target);
 
             assertThat(snapshot.sysName()).isEmpty();
+            assertThat(snapshot.metrics().get("neighbors")).isEqualTo(Map.of(1,java.util.List.of(Map.of(
+                "name","AP-X","kind","AP","index","0.17.1","remotePort","eth0",
+                "chassis","000102030405","chassisSubtype","4"))));
             assertThat(snapshot.ports()).extracting(SnmpPortSnapshot::ifIndex).containsExactly(1);
             assertThat(snapshot.macEntries()).containsExactly(new SnmpMacEntry(1, "02:11:22:33:44:55", null));
         }

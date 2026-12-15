@@ -4,6 +4,8 @@ public interface NmsSnmpSwitchCollector {
 
     NmsSnmpSnapshot collect(NmsSnmpTarget target);
 
+    java.util.Map<String,String> stationTable(NmsSnmpTarget ac) throws java.io.IOException;
+
     PortCheck checkPort(NmsSnmpTarget target, int index);
 
     record PortCheck(String status, String diagnostic) {}

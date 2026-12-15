@@ -129,24 +129,6 @@ public class Snmp4jNmsSwitchCollector implements NmsSnmpSwitchCollector {
                 columns.put("hcIn","31.1.1.1.6");
                 columns.put("hcOut","31.1.1.1.10");
                 columns.put("highSpeed","31.1.1.1.15");
-                // LLDP local port number is not necessarily the interface index.
-                var names = indexedValues(snmp,communityTarget,"1.0.8802.1.1.2.1.4.1.1.9");
-                if (!names.isEmpty()) {
-                    var local = walkIndexed(snmp,communityTarget,"1.0.8802.1.1.2.1.3.7.1.3");
-                    var bridges = new LinkedHashMap<Integer,String>();
-                    for (var cap:walk(snmp,communityTarget,"1.0.8802.1.1.2.1.4.1.1.12")) {
-                        if (!(cap.getVariable() instanceof OctetString bits) || bits.length()==0 ||
-                            (bits.get(0)&0x20)==0 || (bits.get(0)&0x14)!=0) continue;
-                        String suffix=cap.getOid().toDottedString().substring("1.0.8802.1.1.2.1.4.1.1.12.".length());
-                        String name=names.get(suffix);
-                        String portName=local.get(cap.getOid().get(cap.getOid().size()-2));
-                        if (name==null || name.isBlank() || portName==null || portName.isBlank()) continue;
-                        var matches=ports.stream().filter(p->portName.equals(p.ifName()) || portName.equals(p.ifDescr())).toList();
-                        if (matches.size()==1) bridges.put(matches.get(0).ifIndex(), name);
-                    }
-                    metrics.put("lldp",names);
-                    metrics.put("bridges",bridges);
-                }
                 if (target.discovery()) {
                     columns.put("ifMac","2.2.1.6");
                     columns.put("vlan","17.7.1.4.3.1.1");
@@ -162,6 +144,54 @@ public class Snmp4jNmsSwitchCollector implements NmsSnmpSwitchCollector {
                     readings.values().removeIf(value -> !value.matches("-?[0-9]{1,10}([.][0-9]+)?"));
                     if (!readings.isEmpty()) metrics.put(column.getKey(),readings);
                 }
+                // LLDP local port number is not necessarily the interface index.
+                String remote = "1.0.8802.1.1.2.1.4.1.1.";
+                var names = indexedValues(snmp,communityTarget,remote+"9");
+                Map<String,String> chassis = new HashMap<>(), subtypes = Map.of(), remotePorts = Map.of();
+                try {
+                    subtypes = indexedValues(snmp,communityTarget,remote+"4");
+                    for (var item : walk(snmp,communityTarget,remote+"5")) {
+                        String index = item.getOid().toDottedString().substring((remote+"5.").length());
+                        String value = item.getVariable() instanceof OctetString bytes && "4".equals(subtypes.get(index))
+                            ? java.util.HexFormat.of().withUpperCase().formatHex(bytes.getValue()) : item.getVariable().toString();
+                        chassis.put(index,value);
+                    }
+                    if (!names.isEmpty() || !chassis.isEmpty()) remotePorts = indexedValues(snmp,communityTarget,remote+"7");
+                } catch (IOException | CollectionException unavailable) {
+                    metrics.put("neighborDetailUnavailable",true);
+                }
+                if (!names.isEmpty() || !chassis.isEmpty()) {
+                    var local = walkIndexed(snmp,communityTarget,"1.0.8802.1.1.2.1.3.7.1.3");
+                    var bridges = new LinkedHashMap<Integer,String>();
+                    var neighbors = new LinkedHashMap<Integer,List<Map<String,String>>>();
+                    var capabilities = new HashMap<String,Integer>();
+                    for (var cap : walk(snmp,communityTarget,remote+"12")) {
+                        if (cap.getVariable() instanceof OctetString bits && bits.length()>0)
+                            capabilities.put(cap.getOid().toDottedString().substring((remote+"12.").length()),bits.get(0)&255);
+                    }
+                    var indices = new java.util.TreeSet<>(chassis.keySet());
+                    indices.addAll(names.keySet());
+                    for (String suffix : indices) {
+                        OID key = new OID(suffix);
+                        if (key.size()!=3) continue;
+                        String portName = local.get(key.get(1));
+                        if (portName==null || portName.isBlank()) continue;
+                        var matches=ports.stream().filter(p->portName.equals(p.ifName()) || portName.equals(p.ifDescr())).toList();
+                        if (matches.size()!=1) continue;
+                        int index = matches.get(0).ifIndex();
+                        String name = names.getOrDefault(suffix,"");
+                        int bits = capabilities.getOrDefault(suffix,0);
+                        boolean bridge = (bits&0x20)!=0 && (bits&0x14)==0;
+                        if (bridge && !name.isBlank()) bridges.put(index,name);
+                        neighbors.computeIfAbsent(index, ignored -> new ArrayList<>()).add(Map.of(
+                            "name",name,"chassisSubtype",subtypes.getOrDefault(suffix,""),"chassis",chassis.getOrDefault(suffix,""),
+                            "remotePort",remotePorts.getOrDefault(suffix,""),"index",suffix,
+                            "kind",(bits&0x10)!=0 ? "AP" : bridge ? "BRIDGE" : "NEIGHBOR"));
+                    }
+                    metrics.put("neighbors",neighbors);
+                    metrics.put("lldp",names);
+                    metrics.put("bridges",bridges);
+                }
             } catch (CollectionException optional) {
                 metrics.put("partial",true);
                 metrics.put("partialReason", "接口及 MAC 已采集，附加指标读取失败：" + optional.getMessage());
@@ -173,6 +203,41 @@ public class Snmp4jNmsSwitchCollector implements NmsSnmpSwitchCollector {
         } catch (IOException error) {
             throw new CollectionException("SNMP UDP 通信失败，请检查采集端网络和交换机管理 IP");
         } finally { deadline.remove(); }
+    }
+
+    // RFC 5833 capwapBaseStationWtpId, indexed by the variable-length station ID.
+    static final String STATION_WTP = "1.3.6.1.2.1.196.1.2.5.1.2";
+
+    public Map<String,String> stationTable(NmsSnmpTarget ac) throws IOException {
+        deadline.set(System.nanoTime()+Math.max(5000,budget)*1000000L);
+        try (TransportMapping<UdpAddress> transport = new DefaultUdpTransportMapping();
+             Snmp snmp = new Snmp(transport)) {
+            transport.listen();
+            return stations(walk(snmp,target(ac),STATION_WTP));
+        } finally {
+            deadline.remove();
+        }
+    }
+
+    static Map<String,String> stations(List<VariableBinding> rows) {
+        var result = new LinkedHashMap<String,String>();
+        OID base = new OID(STATION_WTP);
+        for (var row : rows) {
+            OID oid = row.getOid();
+            if (!oid.startsWith(base) || oid.size()<=base.size()) continue;
+            int length = oid.get(base.size());
+            if ((length!=6 && length!=8) || oid.size()!=base.size()+1+length
+                || !(row.getVariable() instanceof OctetString ap) || (ap.length()!=6 && ap.length()!=8)) continue;
+            byte[] station = new byte[length];
+            for (int i=0;i<length;i++) {
+                int b = oid.get(base.size()+1+i);
+                if (b<0 || b>255) throw new CollectionException("无线终端索引无效");
+                station[i] = (byte)b;
+            }
+            var hex = java.util.HexFormat.of().withUpperCase();
+            result.put(hex.formatHex(station),hex.formatHex(ap.getValue()));
+        }
+        return result;
     }
 
     private CommunityTarget<UdpAddress> target(NmsSnmpTarget target) {

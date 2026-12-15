@@ -11,7 +11,10 @@ import lombok.RequiredArgsConstructor;
 import java.security.Principal;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -31,6 +34,12 @@ public class RackTopologyController {
     private final PortLinkStatusService statusService;
     private final PlannedLinkVerificationWorker verificationService;
     private final NmsMappingSyncService mappingSyncService;
+
+    @ExceptionHandler(PortTopologyService.PlanningValidationException.class)
+    @ResponseStatus(HttpStatus.BAD_REQUEST)
+    public Map<String, String> planningValidation(PortTopologyService.PlanningValidationException failure) {
+        return Map.of("message", failure.getReason());
+    }
 
     @GetMapping("/planned-links")
     public List<Map<String, Object>> plannedLinks(@PathVariable Long rackId) {

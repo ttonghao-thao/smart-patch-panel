@@ -93,3 +93,9 @@ LinkEventCorrelationService 在事务提交后合并变更，2 秒调度受影�
 [SwitchDiagnostics](../backend/src/main/java/com/smartpatch/panel/service/SwitchDiagnostics.java) 按新鲜完整观测分析端口，接入口按显式策略和规划基线判断。普通终端、打印机、摄像头和门禁的变化与超限要求前一次有效样本也支持判断。上联、AP、合法级联电话、下级交换机和虚拟化场景不套用单终端规则。未设策略按观察处理。预留端口有终端单独提示。漂移和震荡区分客户与已知 VLAN，同时多点可形成漂移，不能按端口编号排序推断迁移次数。未观测到基线 MAC 只登记观察事件，可能是表老化。LLDP 桥接能力、唯一接口名和已登记名称比对仅提供线索，无法凭 MAC 数量判定私接或检测隐藏在 NAT 后的终端。
 
 统一使用 NmsAlertLifecycleService 保存事件、合并、通知和恢复。对当前规划端口提取机柜、配线架端口、信息点及房间，关联同一物理端口和观测附近的 RFID 跳线事实。缺失事件不能证明跳线未动。VCT 入口仍需原有权限、端口核对和人工风险确认。见[部署与准入](DEPLOYMENT.md#monitoring)。
+
+## 网络拓扑
+
+`TopologyQueryService` 使用 PostgreSQL 只读可重复读事务组合 V21 资产、link_endpoints、link_port_observations、同版诊断和 panel_runtime。拓扑无独立布线台账。LLDP 邻居随现有 switch_metrics 快照保存，按本地端口 ID 唯一匹配接口名或描述，不能用 LLDP 本地编号直接代替 ifIndex。交换机合并需要同客户、双向名称和端口相符。AP 仅用 MAC 类型 chassis 与 AC 的 WTP 标识精确比对，多个候选不指定上联。
+
+`CapwapAssociationProvider` 在 switchScheduler 周期读取单个 AC，轮次完成后延迟 60 秒，快照自轮次开始有效 120 秒，采集失败清空。图查询只读进程内快照。多实例各自采集，重启不保留关联历史。详见[接口](INTERFACES.md#网络拓扑)。

@@ -2,6 +2,10 @@
 
 ## 恢复检查点
 
+- LINK-03 · 2026-12-16 · [直连预检与错误反馈](changes/2026-12-16-direct-precheck.md)本地通过，与 NET-01 同分支交付。按交付 SHA 核对五项 CI，现场待确认同型号端口用途并复测。
+
+- NET-01 · 2026-12-15 · `fix/cad-recognition-audit` · [网络拓扑](changes/2026-12-15-topology.md)本地验证通过，数据库仍为 V21。待交付 SHA 五项 CI 与现场 LLDP、CAPWAP、管理链路核验。
+
 - LINK-02 · 2026-12-15 · `fix/cad-recognition-audit` · V21 直连与静态导入、SSH/Telnet、Trap 简化及大屏排序已实施。按[验证与现场步骤](changes/2026-12-15-direct-cli.md)核对交付 SHA 五项 CI。部署前备份，实机和生产验收待补。
 
 - SPP-02 · 2026-12-14 · SW1 探测主机指纹时 TCP 连接被拒绝，用户确认管理地址为 `192.168.98.240`。SW2 的只读 SSH 测试阶段仍待取证。V20 统一交换机运维失败反馈，现场部署后核对 SW1 的监听及管理网策略，再复测两台交换机。[取证与本地验证](changes/2026-12-14-vct-ssh-diagnostics.md)
@@ -74,6 +78,7 @@
 
 | 编号及任务 | 状态 · 优先级 · 依赖 | 需求来源与目标 | 已完成与证据 | 剩余风险 · 下一步和验收 |
 |---|---|---|---|---|
+| NET-01 网络拓扑 | 本地通过 · LINK-02 | 全局物理、动态接入与管理路径 | [实现与验证](changes/2026-12-15-topology.md) | 实机与大规模现场验收待补 |
 | SPP-01 四页运维工作台 | 验证通过 · P1 · SPP-02 | 用户 T01–T09，真实扫描、MAC 策略、VCT 与台账联动 | V9/V10、隔离 PostgreSQL 和三分辨率 15 项浏览器验证。 [原方案](archive/plans/2026-12-09-spp-network-operations-original.md) · [交付证据](changes/2026-12-09-spp-network-operations.md#验收证据) | 继续 SPP-02 现场验收，确认运行中恢复、快照与稳定端口身份、权限、告警联动和现场截图。 |
 | SPP-02 真实 SNMP、SSH 与 VCT | 阻塞 · P0 · DEP-01、现场交换机及 VCT 维护窗口 | SPP T08 与 ADR-025/027，确认目标机型的实机兼容性 | 隔离验证覆盖扫描、定向重试、权限和 V20 的交换机失败反馈。H3C 转发表乱序已修复，后续 SNMP 超时据现场反馈已消除。[SNMP 诊断](changes/2026-12-11-snmp-collection-diagnostics.md) · [运维失败反馈](changes/2026-12-14-vct-ssh-diagnostics.md) | 在目标部署复验 SNMP、SW1 指纹探测和两台交换机的只读 SSH 测试，核对真实端口绑定、MAC 流转与厂商 VCT 回包。[现行回归](regression/spp-network-operations.md) |
 | DTU-01 系统配置与 DTU 下发任务 | 验证通过 · P1 · DTU-02、DEP-01 | 基础资料及系统配置 T06–T09，保留租户范围、任务及设备级结果 | V7 审计与 V8 任务闭环通过隔离验证。 [实现及验证](changes/2026-12-09-basic-data-system-config.md) | 核对实际 MQTT 租户、邮件、控制测试及真实成功/部分失败/超时；用固件原始回包验证配置版本，不能以发布成功作为设备成功。 |

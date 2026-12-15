@@ -4,6 +4,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import com.smartpatch.panel.service.snmp.NmsSnmpSwitchCollector;
 import static org.mockito.Mockito.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.smartpatch.panel.nms.*;
 import com.smartpatch.panel.phase2.*;
@@ -56,7 +59,126 @@ class LinkHealthPostgresTest {
         });
     }
 
+    @Test
+    void directPlanningReportsUnconfirmedPurposeAndAllowsMissingPointProfile() throws Exception {
+        withLedger(jdbc -> {
+            jdbc.execute("""
+                delete from planned_port_links;
+                update devices set profile_status='READY';
+                update ports set port_purpose='UNKNOWN', port_name='P2' where id=1;
+                insert into info_points(id,code,name,room_id,floor_id) values(1,'AP-2','',1,1);
+                """);
+            var topology = new com.smartpatch.panel.rack.PortTopologyService(jdbc,
+                mock(com.smartpatch.panel.rack.RackEventPublisher.class), mock(NmsOperationAuditService.class),
+                mock(com.smartpatch.panel.rack.PlannedLinkVerificationService.class));
+            var controller = new com.smartpatch.panel.controller.RackTopologyController(topology, null, null, null);
+            var mvc = org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(controller).build();
+            String path = "/api/racks/1/planned-links";
+            String body = "{\"portAId\":1,\"portBId\":null,\"infoPointId\":1}";
+            for (String url : java.util.List.of(path + "/precheck", path)) {
+                var result = mvc.perform(post(url).contentType("application/json").content(body))
+                    .andExpect(status().isBadRequest()).andReturn();
+                String message = new ObjectMapper().readTree(result.getResponse().getContentAsByteArray()).path("message").asText();
+                org.junit.jupiter.api.Assertions.assertTrue(message.contains("QA-SW / P2 用途待核对"), message);
+            }
+            jdbc.update("update ports set port_purpose='MANAGEMENT' where id=1");
+            mvc.perform(post(path).contentType("application/json").content(body)).andExpect(status().isBadRequest());
+            assertEquals(0, jdbc.queryForObject("select count(*) from planned_port_links", Integer.class));
+            jdbc.update("update ports set port_purpose='BUSINESS' where id=1");
+            mvc.perform(post(path + "/precheck").contentType("application/json").content(body)).andExpect(status().isOk());
+            mvc.perform(post(path).contentType("application/json").content(body)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.verification_state").value("DIRECT"))
+                .andExpect(jsonPath("$.info_point_code").value("AP-2"));
+        });
+    }
+
     private interface LedgerTest { void accept(JdbcTemplate jdbc) throws Exception; }
+
+    @Test
+    void topologyKeepsManagementSeparateAndDirectLinksPanelFree() throws Exception {
+        withLedger(jdbc -> {
+            var service = new com.smartpatch.panel.topology.TopologyQueryService(jdbc,new ObjectMapper(),java.util.List.of());
+            var graph = service.graph();
+            assertEquals(java.util.List.of("device:1","device:2"),graph.paths().get(0).nodes());
+            assertEquals("RS485",graph.paths().get(1).evidence());
+            jdbc.execute("""
+                insert into info_points(id,code,name,room_id,floor_id) values(1,'DATA1','DATA1',1,1);
+                update planned_port_links set port_b_id=null,info_point_id=1;
+                """);
+            assertEquals(java.util.List.of("device:1","point:1"),service.graph().paths().get(0).nodes());
+        });
+    }
+
+    private void freshTopology(JdbcTemplate jdbc) {
+        jdbc.execute("""
+            update planned_port_links set updated_at=now()-interval '3 minutes';
+            update nms_switches set online_status='ONLINE',collection_status='COMPLETE',
+                last_poll_time=now(),last_successful_poll_at=now();
+            insert into nms_switch_ports(id,switch_id,device_port_id,if_index,if_name,admin_status,oper_status,last_poll_time)
+                values(1,1,1,3,'GE3','UP','UP',now());
+            insert into nms_mac_snapshots(switch_id,switch_port_id,device_port_id,mac_address)
+                values(1,1,1,'AA1122334455'),(1,1,1,'AA1122334466');
+            insert into switch_metrics(switch_id,sampled_at,metrics) values
+                (1,now()-interval '1 minute','{"ticks":100,"hcIn":{"3":100}}'),
+                (1,now(),'{"ticks":6100,"hcIn":{"3":7500100},"neighbors":{"3":[{"index":"1.3.1","kind":"AP","chassisSubtype":"4","chassis":"00:11:22:33:44:66","name":"AP-X"}]}}');
+            insert into switch_port_samples(switch_port_id,device_port_id,sampled_at) values(1,1,now()-interval '1 minute');
+            """);
+    }
+
+    @Test
+    void topologySeparatesFdbFromLldpAndExpiresObservations() throws Exception {
+        withLedger(jdbc -> {
+            freshTopology(jdbc);
+            var service = new com.smartpatch.panel.topology.TopologyQueryService(jdbc,new ObjectMapper(),java.util.List.of());
+            var graph = service.graph();
+            assertEquals(2,graph.paths().stream().filter(p->p.evidence().equals("FDB") && p.nodes().contains("group:port:1")).count());
+            assertEquals(1,graph.paths().stream().filter(p->p.evidence().equals("LLDP")).count());
+            assertEquals("1.0000",graph.paths().get(0).detail().get("in_mbps").toString());
+            jdbc.execute("update nms_switches set collection_status='PARTIAL'");
+            assertEquals(2,service.graph().paths().size());
+        });
+    }
+
+    @Test
+    void topologySuppressesTransitMacsAndUsesOnlyValidWirelessAssociations() throws Exception {
+        withLedger(jdbc -> {
+            freshTopology(jdbc);
+            jdbc.execute("insert into nms_mac_policies(device_port_id,port_role,policy_name) values(1,'UPLINK','test')");
+            var now = java.time.Instant.now();
+            com.smartpatch.panel.topology.WirelessAssociationProvider provider = () -> java.util.List.of(
+                new com.smartpatch.panel.topology.WirelessAssociationProvider.Association("001122334466","AP-X",now.minusSeconds(5),
+                    now.plusSeconds(60),java.util.List.of(new com.smartpatch.panel.topology.WirelessAssociationProvider.Station(
+                        "001122334455",null,"PHONE"))));
+            var service = new com.smartpatch.panel.topology.TopologyQueryService(jdbc,new ObjectMapper(),java.util.List.of(provider));
+            assertEquals(0,service.graph().paths().stream().filter(p->p.evidence().equals("FDB")).count());
+            assertEquals(java.util.List.of("device:1","device:2","ap:001122334466","ap:001122334466:WIRELESS:001122334455"),
+                service.graph().paths().stream().filter(p->p.evidence().equals("WIRELESS")).findFirst().orElseThrow().nodes());
+        });
+    }
+
+    @Test
+    void reciprocalBridgeNeedsMatchingRemotePortAndCustomer() throws Exception {
+        withLedger(jdbc -> {
+            freshTopology(jdbc);
+            jdbc.execute("""
+                update nms_switches set sys_name='A';
+                insert into devices(id,device_id,device_type,rack_id,start_u,u_height) values(3,'QA-SW2','SWITCH',1,3,1);
+                insert into ports(id,device_id,port_id,port_name,port_type) values(3,3,1,'GE1','RJ45');
+                insert into nms_switches(id,device_id,switch_code,switch_name,mgmt_ip,snmp_community,rack_id,sys_name,
+                    online_status,collection_status,last_poll_time,last_successful_poll_at)
+                    values(2,3,'QA-SW2','B','192.0.2.2','qa',1,'B','ONLINE','COMPLETE',now(),now());
+                insert into nms_switch_ports(id,switch_id,device_port_id,if_index,if_name,admin_status,oper_status,last_poll_time)
+                    values(2,2,3,1,'GE1','UP','UP',now());
+                update switch_metrics set metrics='{"neighbors":{"3":[{"index":"0.3.1","kind":"BRIDGE","name":"B","remotePort":"GE1"}]}}';
+                insert into switch_metrics(switch_id,metrics)
+                    values(2,'{"neighbors":{"1":[{"index":"0.1.1","kind":"BRIDGE","name":"A","remotePort":"GE3"}]}}');
+                """);
+            var service = new com.smartpatch.panel.topology.TopologyQueryService(jdbc,new ObjectMapper(),java.util.List.of());
+            assertEquals(2,service.graph().paths().stream().filter(p->Boolean.TRUE.equals(p.detail().get("reciprocal"))).count());
+            jdbc.execute("update nms_switch_ports set if_name='GE5' where id=2");
+            assertEquals(0,service.graph().paths().stream().filter(p->Boolean.TRUE.equals(p.detail().get("reciprocal"))).count());
+        });
+    }
 
     private void withLedger(LedgerTest test) throws Exception {
         var source = new DriverManagerDataSource(System.getenv("RFID_TEST_POSTGRES_URL"),

@@ -99,7 +99,7 @@ const menuGroups: Array<{ title: string; items: MenuItem[] }> = [
         label: 'SPP 运维',
         icon: Monitor,
         activePaths: [
-          '/nms/switch-ops',
+          '/nms/topology', '/nms/switch-ops',
           '/nms/mac-monitor', '/nms/traps', '/nms/link-health',
           '/nms/vct',
           '/phase2/snmp-scan'
@@ -143,12 +143,13 @@ const moduleNavigations: ModuleNavigation[] = [
   { paths: basicDataNavigation.map((item) => item.path), items: basicDataNavigation },
   {
     paths: [
-      '/nms/switch-ops',
+      '/nms/topology', '/nms/switch-ops',
       '/nms/mac-monitor', '/nms/traps', '/nms/link-health',
       '/nms/vct',
       '/phase2/snmp-scan'
     ],
     items: [
+      { path: '/nms/topology', label: '网络拓扑' },
       { path: '/nms/switch-ops', label: '交换机运维' },
       { path: '/phase2/snmp-scan', label: 'SNMP MAC 扫描' },
       { path: '/nms/mac-monitor', label: 'MAC 监控' },

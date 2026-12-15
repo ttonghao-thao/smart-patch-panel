@@ -72,6 +72,7 @@ const router = createRouter({
         { path: 'nms/health', redirect: '/nms/switch-ops' },
         { path: 'nms/core', redirect: '/nms/switch-ops' },
         { path: 'nms/customers', redirect: '/nms/switch-ops' },
+        { path: 'nms/topology', component: () => import('../pages/NetworkTopologyPage.vue'), meta: { title: '网络拓扑' } },
         { path: 'nms/switch-ops', component: NmsSwitchOpsPage, meta: { title: '交换机运维' } },
         { path: 'nms/switches', redirect: '/nms/switch-ops' },
         { path: 'nms/switch-ports', redirect: '/nms/switch-ops' },

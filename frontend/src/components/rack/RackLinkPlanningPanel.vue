@@ -222,7 +222,31 @@ function ledgerPath(link: PortLink) {
   return path.join(' → ');
 }
 
+const checkingEndpoints = ref(false);
+const planningError = ref('');
+watch([() => props.rackId, direct, switchPortPk, panelPortPk], () => { planningError.value = ''; });
+
+async function checkAndOpenPlanning() {
+  const rackId = props.rackId;
+  const portAId = selectedSwitchPort.value?.id;
+  const portBId = direct.value ? null : selectedPanelPort.value?.id;
+  if (!portAId || portBId === undefined || checkingEndpoints.value) return;
+  const unchanged = () => rackId === props.rackId && portAId === selectedSwitchPort.value?.id
+    && portBId === (direct.value ? null : selectedPanelPort.value?.id);
+  checkingEndpoints.value = true;
+  planningError.value = '';
+  try {
+    await http.post(`/racks/${rackId}/planned-links/precheck`, { portAId, portBId });
+    if (unchanged()) openPlanning();
+  } catch (error) {
+    if (unchanged()) planningError.value = readApiErrorMessage(error, '端口预检失败，请刷新后重试');
+  } finally {
+    checkingEndpoints.value = false;
+  }
+}
+
 function openPlanning() {
+  planningError.value = '';
   if (!selectedSwitchPort.value || (!direct.value && !selectedPanelPort.value)) {
     ElMessage.warning('请先选择交换机端口和配线架端口');
     return;
@@ -561,7 +585,7 @@ async function removeLink(link: PortLink) {
       <div class="planning-heading">
         <h4>新建链路</h4>
         <el-tag :type="selectedSwitchPort && (direct || selectedPanelPort) ? 'success' : 'info'">
-          {{ selectedSwitchPort && (direct || selectedPanelPort) ? '端点已就绪' : '请选择端口' }}
+          {{ selectedSwitchPort && (direct || selectedPanelPort) ? '已选择端口' : '请选择端口' }}
         </el-tag>
       </div>
 
@@ -569,7 +593,7 @@ async function removeLink(link: PortLink) {
         <el-radio-button :value="false">经配线架</el-radio-button>
         <el-radio-button :value="true">直连信息点</el-radio-button>
       </el-radio-group>
-      <p v-if="direct" class="planning-mode-help">选择交换机端口和信息点即可。无端口理线架无需登记，不支持 RFID、配线架亮灯或 UID 映射。</p>
+      <p v-if="direct" class="planning-mode-help">请选择用途已确认为业务的 RJ45 铜缆交换机端口和同楼栋信息点。无端口理线架无需登记，不支持 RFID、配线架亮灯或 UID 映射。</p>
       <p v-else class="planning-mode-help">可直接在机柜立面依次点击交换机端口、配线架端口；下面的下拉框用于精确查找或无图形端口时兜底。</p>
 
       <div class="endpoint-block">
@@ -607,7 +631,8 @@ async function removeLink(link: PortLink) {
       </div>
 
       <div v-if="canOperate" class="rack-link-actions endpoint-create-action">
-        <el-button type="primary" :icon="Connection" :disabled="!selectedSwitchPort || (!direct && !selectedPanelPort)" @click="openPlanning">继续选择信息点</el-button>
+        <el-alert v-if="planningError" type="error" :title="planningError" :closable="false" />
+        <el-button type="primary" :icon="Connection" :disabled="!selectedSwitchPort || (!direct && !selectedPanelPort)" @click="checkAndOpenPlanning" :loading="checkingEndpoints">继续选择信息点</el-button>
       </div>
     </section>
 

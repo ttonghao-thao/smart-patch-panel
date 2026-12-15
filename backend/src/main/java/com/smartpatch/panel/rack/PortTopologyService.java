@@ -484,7 +484,7 @@ public class PortTopologyService {
     private EndpointPair normalizeSwitchPatchEndpoints(Long portAId, Long portBId) {
         List<Map<String, Object>> rows = jdbcTemplate.queryForList(
             """
-                select p.id,
+                select p.id, d.device_id, p.port_name,
                        coalesce(p.port_type, '') as port_type, p.port_purpose, pt.media,
                        coalesce(d.device_type, '') as device_type
                 from ports p
@@ -500,9 +500,15 @@ public class PortTopologyService {
             throw badRequest("端口不存在，请刷新后重新选择");
         }
         rows.forEach(row -> {
-            if (!"RJ45".equals(row.get("port_type")) || !"BUSINESS".equals(row.get("port_purpose"))
-                || !"COPPER".equals(row.get("media"))) {
-                throw badRequest("规划链路只允许已确认的 RJ45 铜缆业务端口");
+            String endpoint = row.get("device_id") + " / " + row.get("port_name");
+            if (!"RJ45".equals(row.get("port_type")) || !"COPPER".equals(row.get("media"))) {
+                throw badRequest(endpoint + " 不符合 RJ45 铜缆接口要求，请核对端口类型");
+            }
+            if ("UNKNOWN".equals(row.get("port_purpose"))) {
+                throw badRequest(endpoint + " 用途待核对。请在设备型号管理核实该端口，确认为业务口后选择“业务”并保存。修改会同步到同型号设备");
+            }
+            if (!"BUSINESS".equals(row.get("port_purpose"))) {
+                throw badRequest(endpoint + " 不是业务口，请选择 RJ45 铜缆业务端口");
             }
         });
         Map<String, Object> first = rows.stream()
@@ -655,8 +661,14 @@ public class PortTopologyService {
         eventPublisher.publish(rackId, "RACK_STATUS_SNAPSHOT", Map.of("rackId", rackId));
     }
 
-    private ResponseStatusException badRequest(String message) {
-        return new ResponseStatusException(HttpStatus.BAD_REQUEST, message);
+    public static final class PlanningValidationException extends ResponseStatusException {
+        private PlanningValidationException(String message) {
+            super(HttpStatus.BAD_REQUEST, message);
+        }
+    }
+
+    private PlanningValidationException badRequest(String message) {
+        return new PlanningValidationException(message);
     }
 
     private ResponseStatusException conflict(String message) {

@@ -80,6 +80,8 @@
 
 | 变量 | 示例值 | 作用与配置建议 |
 |---|---|---|
+| `APP_CAPWAP_HOST` | 空 | 单个 AC 管理地址。默认关闭，独立于交换机轮询开关。仅用于授权管理网的 SNMP v2c UDP 161，需能读取 [RFC 5833](https://www.rfc-editor.org/rfc/rfc5833.html) 的 capwapBaseStationWtpId |
+| `APP_CAPWAP_COMMUNITY` | 空 | AC 只读团体字，仅写入部署环境。地址已填而此项为空时提示配置不完整，不发送请求。沿用下方 SNMP 超时、重试及预算 |
 | `APP_NMS_SNMP_ENABLED` | `false` | 周期轮询开关，先单台验证再开启，自动 Trap 复查依赖此开关 |
 | `APP_NMS_LINK_WINDOW_SECONDS` | `10` | RFID 设备事件时钟与 Trap 接收时钟的前后窗口秒数，整数，最低按 1 执行。仅影响关联取证 |
 | `APP_NMS_SNMP_FIXED_DELAY_MS` | `300000` | 默认轮询周期毫秒，最低按 30000 执行，单台周期优先 |

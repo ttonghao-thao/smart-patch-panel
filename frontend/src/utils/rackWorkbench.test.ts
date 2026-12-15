@@ -330,6 +330,10 @@ describe('rack workbench model', () => {
     expect(rackPageSource).toContain('!canOperate.value || !snapshot.value');
     expect(rackCanvasSource).toContain(':planning-mode="Boolean(planningFirstPortId)"');
     expect(rackPageSource).toContain('/planned-links/precheck');
+    expect(rackLinkPlanningPanelSource).toContain('@click="checkAndOpenPlanning"');
+    expect(rackLinkPlanningPanelSource).toContain('/planned-links/precheck');
+    expect(rackLinkPlanningPanelSource).toContain('if (unchanged()) openPlanning()');
+    expect(rackLinkPlanningPanelSource).toContain(':title="planningError"');
     expect(rackPageSource).toContain('planningPanelRef.value?.openForPorts');
     expect(rackPageSource).toContain('/endpoint`');
     expect(linkOverlaySource).toContain("movingEnd: 'SWITCH' | 'PANEL'");

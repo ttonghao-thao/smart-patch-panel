@@ -85,6 +85,8 @@
 
 型号页使用 `POST /api/device-models/{id}/ports/detect?save=false`。已上传图片传 `imageUrl`，内置样张传 `imageUrl` 和 `imageData`。响应 `imageWidth`、`imageHeight` 为坐标基准；`calibrated=true` 表示命中了当前内置源图的标注。未匹配的图片使用像素候选和建议编号，需对照实物确认。
 
+手动规划在选择信息点前调用预检，提交时再次校验。规划业务校验失败返回 HTTP 400 和安全的 message。端口须为 RJ45 铜缆业务口，UNKNOWN 用途须先核实。直连不要求信息点 IP、MAC、主机名或联系人。
+
 机柜 GET /api/racks/{rackId}/available-info-points 的 panelPortId 与 switchPortId 二选一。直连用 switchPortId。直连返回 port_b_id=null、verification_state=DIRECT、verification_reason_code=NOT_APPLICABLE，端口概览 state=DIRECT、plannedStatus=PLANNED。链路诊断的 management、rfid 为 NOT_APPLICABLE。直连没有重新核验或映射下发能力。
 
 机柜 planned-links 和 visualization 的 plannedLinks 共用读模型。verification_state、verification_reason_code 和 verification_level 表示配线架 RFID 核验。switch_diagnostic_status 为 OBSERVED / UNBOUND / OFFLINE / STALE，最近采集的管理状态、运行状态、时间与最近有效变化独立展示。mapping_version、applied_mapping_version、mapping_applied_jumper_uid、mapping_last_error_code/message 分别展示平台请求、设备确认及交付错误。
@@ -363,3 +365,12 @@ I29 内部契约已由用户批准。`jobId` 按正十进制 ASCII 字符串传�
 `GET /api/link-health` 支持可选查询 `linkId`、`devicePortId`（交换机设备端口）、`pointId`、`dtuId`、`trapId`、`macEventId`、`alertId`、`q`（位置子串，最多 160 字符）、`status`（NORMAL、WARNING、FAULT、UNKNOWN）。分页 `current` 从 1 开始，`size` 默认 20，范围 1–100。无效分页、状态或过长关键字返回 400。响应含 total、rows、alerts、history。rows 中 evidence 为当前六维诊断证据，timeline 为当前版本最近 10 条记录。超过一分钟未计算或缺少当前版本快照时返回 UNKNOWN。alerts 提供所选告警的主子关系。history 可按 Trap 或 MAC 事件查原版本位置，不替代当前规划。
 
 Trap 汇总行增加最近一条 trap_id 和 port_check（UP、DOWN、UNKNOWN、FAILED 或空）。逐包权限不变。新 PLANNED_LINK 主告警的手动 recover 和 resolve 返回 409，恢复由后续有效观测确认。已有关闭和忽略操作保留。
+
+## 网络拓扑
+
+`GET /api/nms/topology/graph` 要求登录，读取全局只读快照，无请求参数。客户端按位置筛选整条路径，搜索、展开、统计和详情共用该快照。未登录返回 401。此接口不触发设备采集或写入资产。
+
+- `nodes[]` 以 `id` 唯一标识，含 `name`、`kind` 和可用的位置、登记 IP、设备状态、采样时间。资产使用 device、point、dtu 命名空间，动态观测节点不具有正式资产身份。
+- `paths[]` 含 `id`、有序的 `nodes` ID 数组、`evidence` 和 `detail`。相邻节点组成边，合并显示保留原始路径。PLANNED_LINK 使用现行规划，FDB 使用当前端口学习记录，LLDP 使用邻居观测，WIRELESS 使用 AC 关联，RS485 只在管理视图展示。
+- `detail` 按证据提供 `planned_link_id`、`device_port_id`、`source_port`、`panel_port`、`status`、`rfid`、`diagnosis`、`alert_id`、`observed_at`、`in_mbps`、`out_mbps` 等。状态引用同版本一分钟内的链路诊断，管理关系则显示通信状态。带宽均指交换机口。AC 的 `association_time`、`ap_identity` 独立于有线采样时间。有线上联未确认时仅返回 AP 到终端。RS485 的 `bus`、`address`、`confirmed_position` 不以默认总线、上报顺序或 U 位补齐。
+- `wirelessStatus` 为 DISABLED、INCOMPLETE、PENDING、READY、NO_EVIDENCE、STALE 或 FAILED。空表与未实现标准表可能无法区分。见[配置](CONFIGURATION.md#snmp-主动采集)。
