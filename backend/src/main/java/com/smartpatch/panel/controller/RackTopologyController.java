@@ -104,13 +104,19 @@ public class RackTopologyController {
     @GetMapping("/available-info-points")
     public List<Map<String, Object>> availableInfoPoints(
         @PathVariable Long rackId,
-        @RequestParam Long panelPortId,
+        @RequestParam(required = false) Long panelPortId,
+        @RequestParam(required = false) Long switchPortId,
         @RequestParam(required = false) Long floorId,
         @RequestParam(required = false) Long roomId,
         @RequestParam(required = false) Long excludeLinkId,
         @RequestParam(required = false) String keyword
     ) {
-        return topologyService.availableInfoPoints(rackId, panelPortId, floorId, roomId, excludeLinkId, keyword);
+        if ((panelPortId == null) == (switchPortId == null)) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                org.springframework.http.HttpStatus.BAD_REQUEST, "请指定一个配线架端口或直连交换机端口");
+        }
+        return topologyService.availableInfoPoints(rackId, switchPortId == null ? panelPortId : switchPortId,
+            floorId, roomId, excludeLinkId, keyword);
     }
 
     @DeleteMapping("/planned-links/{linkId}")

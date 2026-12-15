@@ -62,8 +62,8 @@ public class PortTopologyService {
                        building.name as info_point_building_name,
                        floor.name as info_point_floor_name,
                        room.name as info_point_room_name,
-                       coalesce(verification.state, 'PENDING') as verification_state,
-                       coalesce(verification.reason_code, 'AWAITING_EVIDENCE') as verification_reason_code,
+                       case when link.port_b_id is null then 'DIRECT' else coalesce(verification.state, 'PENDING') end as verification_state,
+                       case when link.port_b_id is null then 'NOT_APPLICABLE' else coalesce(verification.reason_code, 'AWAITING_EVIDENCE') end as verification_reason_code,
                        coalesce(verification.verification_level, 'NONE') as verification_level,
                        verification.panel_status,
                        verification.panel_jumper_uid,
@@ -81,9 +81,9 @@ public class PortTopologyService {
                        verification.verified_at
                 from planned_port_links link
                 join ports switch_port on switch_port.id = link.port_a_id
-                join ports panel_port on panel_port.id = link.port_b_id
+                left join ports panel_port on panel_port.id = link.port_b_id
                 join devices switch_device on switch_device.id = switch_port.device_id
-                join devices panel_device on panel_device.id = panel_port.device_id
+                left join devices panel_device on panel_device.id = panel_port.device_id
                 left join nms_switches sw on sw.device_id = switch_device.id
                 left join nms_switch_ports sw_port on sw_port.switch_id = sw.id and sw_port.device_port_id = switch_port.id
                 left join switch_port_state_changes changes on changes.device_port_id = sw_port.device_port_id
@@ -111,6 +111,7 @@ public class PortTopologyService {
 
     @Transactional
     public Map<String, Object> createPlannedLink(Long rackId, Long portAId, Long portBId, Long infoPointId, String label) {
+        if (portBId == null && infoPointId == null) throw badRequest("直连必须绑定信息点");
         Map<String, Object> link = createPlannedLinkRecord(
             rackId,
             portAId,
@@ -156,7 +157,7 @@ public class PortTopologyService {
         validateRackPorts(rackId, portAId, portBId);
         EndpointPair endpoints = normalizeSwitchPatchEndpoints(portAId, portBId);
         if (infoPointId != null) {
-            validateInfoPoint(rackId, endpoints.panelPortId(), infoPointId, excludedLinkId);
+            validateInfoPoint(rackId, portBId == null ? portAId : endpoints.panelPortId(), infoPointId, excludedLinkId);
         }
         Set<Long> occupied = new HashSet<>(jdbcTemplate.queryForList(
             """
@@ -205,7 +206,7 @@ public class PortTopologyService {
             staticLinkId,
             label
         );
-        verificationService.request(((Number) link.get("id")).longValue(), "PLAN_CREATED");
+        if (portBId != null) verificationService.request(((Number) link.get("id")).longValue(), "PLAN_CREATED");
         publishSnapshot(rackId, "LINK_CHANGED", link);
         return link;
     }
@@ -218,7 +219,7 @@ public class PortTopologyService {
         Long excludedLinkId,
         String keyword
     ) {
-        Long buildingId = panelBuildingId(rackId, panelPortId);
+        Long buildingId = endpointBuildingId(rackId, panelPortId);
         List<Object> args = new ArrayList<>();
         args.add(buildingId);
         args.add(excludedLinkId);
@@ -305,7 +306,9 @@ public class PortTopologyService {
         requireManual(existing);
         Long panelPortId = number(existing.get("port_b_id"));
         if (infoPointId != null) {
-            validateInfoPoint(rackId, panelPortId, infoPointId, linkId);
+            validateInfoPoint(rackId, panelPortId == null ? number(existing.get("port_a_id")) : panelPortId, infoPointId, linkId);
+        } else if (panelPortId == null) {
+            throw badRequest("直连必须绑定信息点");
         }
         Map<String, Object> updated = jdbcTemplate.queryForMap(
             """
@@ -346,6 +349,9 @@ public class PortTopologyService {
         String normalizedEnd = normalize(movingEnd);
         Long oldSwitchPortId = number(existing.get("port_a_id"));
         Long oldPanelPortId = number(existing.get("port_b_id"));
+        if (targetPortId == null || (oldPanelPortId == null && !"SWITCH".equals(normalizedEnd))) {
+            throw badRequest("请选择有效的链路端点");
+        }
         Long candidateA;
         Long candidateB;
         if ("SWITCH".equals(normalizedEnd)) {
@@ -387,7 +393,7 @@ public class PortTopologyService {
         payload.put("newPanelPortId", endpoints.panelPortId());
         payload.put("infoPointId", nullable(existing.get("info_point_id")));
         audit(operator, "RACK_PLANNED_LINK_ENDPOINT_MOVE", linkId, payload, "手动规划端点已移动");
-        verificationService.request(linkId, "PLAN_ENDPOINT_MOVED");
+        if (candidateB != null) verificationService.request(linkId, "PLAN_ENDPOINT_MOVED");
         publishSnapshot(rackId, "LINK_CHANGED", updated);
         return plannedLink(rackId, linkId);
     }
@@ -421,13 +427,13 @@ public class PortTopologyService {
     }
 
     public void validateEndpointPair(Long portAId, Long portBId, Set<Long> occupiedEndpoints) {
-        if (portAId == null || portBId == null) {
-            throw badRequest("请选择两个端口");
+        if (portAId == null) {
+            throw badRequest("请选择交换机端口");
         }
         if (portAId.equals(portBId)) {
             throw badRequest("链路两端不能是同一个端口");
         }
-        if (occupiedEndpoints.contains(portAId) || occupiedEndpoints.contains(portBId)) {
+        if (occupiedEndpoints.contains(portAId) || (portBId != null && occupiedEndpoints.contains(portBId))) {
             throw badRequest("规划链路端口已被其他活动链路占用");
         }
     }
@@ -470,7 +476,7 @@ public class PortTopologyService {
             portAId,
             portBId
         );
-        if (count == null || count != 2) {
+        if (count == null || count != (portBId == null ? 1 : 2)) {
             throw badRequest("端口、设备、机柜或所属位置不存在、未启用或不属于当前机柜");
         }
     }
@@ -490,19 +496,23 @@ public class PortTopologyService {
             portAId,
             portBId
         );
-        if (rows.size() != 2) {
+        if (rows.size() != (portBId == null ? 1 : 2)) {
             throw badRequest("端口不存在，请刷新后重新选择");
         }
         rows.forEach(row -> {
             if (!"RJ45".equals(row.get("port_type")) || !"BUSINESS".equals(row.get("port_purpose"))
                 || !"COPPER".equals(row.get("media"))) {
-                throw badRequest("交换机至配线架的规划链路只允许已确认的 RJ45 铜缆业务端口");
+                throw badRequest("规划链路只允许已确认的 RJ45 铜缆业务端口");
             }
         });
         Map<String, Object> first = rows.stream()
             .filter(row -> ((Number) row.get("id")).longValue() == portAId)
             .findFirst()
             .orElseThrow(() -> badRequest("端口不存在，请刷新后重新选择"));
+        if (portBId == null) {
+            if (!isSwitch(normalize(String.valueOf(first.get("device_type"))))) throw badRequest("直连必须选择交换机端口");
+            return new EndpointPair(portAId, null);
+        }
         Map<String, Object> second = rows.stream()
             .filter(row -> ((Number) row.get("id")).longValue() == portBId)
             .findFirst()
@@ -516,7 +526,7 @@ public class PortTopologyService {
     }
 
     private void validateInfoPoint(Long rackId, Long panelPortId, Long infoPointId, Long excludedLinkId) {
-        Long buildingId = panelBuildingId(rackId, panelPortId);
+        Long buildingId = endpointBuildingId(rackId, panelPortId);
         Integer count = jdbcTemplate.queryForObject(
             """
                 select count(*)
@@ -540,7 +550,7 @@ public class PortTopologyService {
             excludedLinkId
         );
         if (count == null || count != 1) {
-            throw badRequest("信息点不存在、未启用、已被占用或不属于配线架所在楼栋");
+            throw badRequest("信息点不存在、未启用、已被占用或不属于机柜所在楼栋");
         }
     }
 
@@ -584,7 +594,7 @@ public class PortTopologyService {
         return value == null ? null : ((Number) value).longValue();
     }
 
-    private Long panelBuildingId(Long rackId, Long panelPortId) {
+    private Long endpointBuildingId(Long rackId, Long panelPortId) {
         List<Long> buildingIds = jdbcTemplate.queryForList(
             """
                 select floor.building_id
@@ -600,7 +610,9 @@ public class PortTopologyService {
                   and device.profile_status = 'READY'
                   and upper(coalesce(port.status, 'FREE')) not in ('INACTIVE', 'DISABLED')
                   and (
-                    upper(coalesce(device.device_type, '')) like '%PATCH%'
+                    upper(coalesce(device.device_type, '')) like '%SWITCH%'
+                    or device.device_type like '%交换机%'
+                    or upper(coalesce(device.device_type, '')) like '%PATCH%'
                     or upper(coalesce(device.device_type, '')) like '%PANEL%'
                     or coalesce(device.device_type, '') like '%配线%'
                   )
@@ -610,7 +622,7 @@ public class PortTopologyService {
             panelPortId
         );
         if (buildingIds.size() != 1) {
-            throw badRequest("所选配线架端口不存在或不属于当前机柜");
+            throw badRequest("所选端口不存在或不属于当前机柜");
         }
         return buildingIds.get(0);
     }

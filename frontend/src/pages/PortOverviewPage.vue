@@ -614,6 +614,7 @@ onUnmounted(() => {
       <div class="ui-metric state-correct"><span>配线架 UID 匹配</span><strong>{{ summary.correct || 0 }}</strong></div>
       <div class="ui-metric state-error"><span>错误</span><strong>{{ summary.error || 0 }}</strong></div>
       <div class="ui-metric state-unknown"><span>未知</span><strong>{{ summary.unknown || 0 }}</strong></div>
+      <div class="ui-metric state-direct"><span>直连信息点</span><strong>{{ summary.direct || 0 }}</strong></div>
       <div class="ui-metric state-pending"><span>核验中</span><strong>{{ summary.pending || 0 }}</strong></div>
       <div class="ui-metric state-idle"><span>空闲</span><strong>{{ summary.idle || 0 }}</strong></div>
     </div>
@@ -622,7 +623,7 @@ onUnmounted(() => {
       <div class="filter-row ui-action-row">
         <el-input v-model="filters.keyword" clearable :prefix-icon="Search" placeholder="设备ID / 端口 / 信息点" @keyup.enter="queryOverview" />
         <el-select v-model="filters.deviceType" clearable placeholder="设备类型" @change="onDeviceTypeChange"><el-option v-for="item in deviceCatalog.entries.value.filter(type => type.code !== 'DTU')" :key="item.code" :label="item.name" :value="item.code" /></el-select>
-        <el-select v-model="filters.state" clearable placeholder="综合状态"><el-option label="配线架 UID 匹配" value="CORRECT" /><el-option label="错误" value="ERROR" /><el-option label="未知" value="UNKNOWN" /><el-option label="核验中" value="PENDING" /><el-option label="空闲" value="IDLE" /></el-select>
+        <el-select v-model="filters.state" clearable placeholder="综合状态"><el-option label="配线架 UID 匹配" value="CORRECT" /><el-option label="错误" value="ERROR" /><el-option label="未知" value="UNKNOWN" /><el-option label="核验中" value="PENDING" /><el-option label="直连信息点" value="DIRECT" /><el-option label="空闲" value="IDLE" /></el-select>
         <el-popover trigger="click" placement="bottom-start" :width="244">
           <template #reference>
             <el-button :icon="Filter" :type="advancedFilterCount ? 'primary' : 'default'" :plain="advancedFilterCount > 0">
@@ -742,7 +743,7 @@ onUnmounted(() => {
                   <span :title="port.infoPointCode">信息点：{{ port.infoPointCode || '—' }}</span>
                   <span :title="peerLabel(port)">交换机：{{ peerLabel(port) }}</span>
                 </template>
-                <template v-else-if="selectedDevice.deviceType === 'SWITCH'"><span :title="peerLabel(port)">配线架：{{ peerLabel(port) }}</span><span>SNMP：{{ port.adminStatus || 'UNKNOWN' }} / {{ port.operStatus || 'UNKNOWN' }}</span></template>
+                <template v-else-if="selectedDevice.deviceType === 'SWITCH'"><span :title="peerLabel(port)">{{ port.state === 'DIRECT' ? '信息点' : '配线架' }}：{{ peerLabel(port) }}</span><span>SNMP：{{ port.adminStatus || 'UNKNOWN' }} / {{ port.operStatus || 'UNKNOWN' }}</span></template>
                 <span class="port-state-label">{{ portStateMeta(port.state).label }}</span>
               </button>
             </div>
@@ -751,6 +752,7 @@ onUnmounted(() => {
             <span class="state-correct">● 配线架 UID 匹配</span>
             <span class="state-error">● 错误</span>
             <span class="state-unknown">● 未知</span>
+            <span class="state-direct">● 直连信息点</span>
             <span class="state-pending">● 核验中</span>
             <span class="state-idle">● 空闲</span>
             <span class="last-refreshed">上次读取 {{ formatDateTime(refreshedAt) }}</span>
@@ -768,7 +770,7 @@ onUnmounted(() => {
 
           <section class="detail-section"><h3>基本信息</h3><dl class="detail-list"><div><dt>设备类型</dt><dd>{{ deviceCatalog.label(selectedPort.deviceType) }}</dd></div><div><dt>设备型号</dt><dd>{{ selectedPort.modelCode || '—' }}</dd></div><div><dt>端口类型 / 速率</dt><dd>{{ selectedPort.portType || '—' }} / {{ selectedPort.speed || selectedPort.speedMbps || '—' }}</dd></div><div><dt>完整位置</dt><dd>{{ locationLabel(selectedPort) }}</dd></div><div><dt>模板位置</dt><dd>第 {{ selectedPort.rowNo || '—' }} 行 / 第 {{ selectedPort.colNo || '—' }} 列</dd></div></dl><p class="section-note">端口位置来自【系统 > 设备端口管理】中的型号模板，本页不能修改。</p></section>
 
-          <section class="detail-section"><h3>规划与核验证据</h3><div class="relation-grid"><div><strong>规划关系 · {{ selectedPort.plannedStatus }}</strong><span>来源：{{ selectedPort.plannedSource || '—' }}</span><span>对端：{{ peerLabel(selectedPort) }}</span><span>信息点：{{ selectedPort.infoPointCode || '—' }}</span></div><div><strong>配线架 RFID 核验 · {{ portStateMeta(selectedPort.state).label }}</strong><span>原因：{{ verificationReasonText(selectedPort.verificationReasonCode) }}</span><span>原因码：{{ selectedPort.verificationReasonCode || '—' }}</span><span>证据级别：{{ selectedPort.verificationLevel || '—' }}</span><span>jumper_uid：{{ selectedPort.jumperUid || '—' }}</span><span>核验时间：{{ formatDateTime(selectedPort.verifiedAt) }}</span></div></div><p class="section-note">配线架 UID 匹配表示该端口的新鲜读数符合平台期望。交换机对端按规划展示，端口运行状态见 SNMP 诊断。</p></section>
+          <section class="detail-section"><h3>规划与核验证据</h3><div class="relation-grid"><div><strong>规划关系 · {{ selectedPort.plannedStatus }}</strong><span>来源：{{ selectedPort.plannedSource || '—' }}</span><span>对端：{{ peerLabel(selectedPort) }}</span><span>信息点：{{ selectedPort.infoPointCode || '—' }}</span></div><div v-if="selectedPort.state === 'DIRECT'">直连信息点，无配线架 RFID 核验。</div><div v-else><strong>配线架 RFID 核验 · {{ portStateMeta(selectedPort.state).label }}</strong><span>原因：{{ verificationReasonText(selectedPort.verificationReasonCode) }}</span><span>原因码：{{ selectedPort.verificationReasonCode || '—' }}</span><span>证据级别：{{ selectedPort.verificationLevel || '—' }}</span><span>jumper_uid：{{ selectedPort.jumperUid || '—' }}</span><span>核验时间：{{ formatDateTime(selectedPort.verifiedAt) }}</span></div></div><p v-if="selectedPort.state !== 'DIRECT'" class="section-note">配线架 UID 匹配表示该端口的新鲜读数符合平台期望。交换机对端按规划展示，端口运行状态见 SNMP 诊断。</p></section>
 
           <section class="detail-section"><h3>原始状态</h3><dl class="detail-list"><div><dt>MQTT 原始状态</dt><dd>{{ selectedPort.mqttStatus || '—' }}</dd></div><div><dt>物理状态</dt><dd>{{ selectedPort.physicalStatus || '—' }}</dd></div><div><dt>合规状态</dt><dd>{{ selectedPort.complianceStatus || '—' }}</dd></div><div><dt>活动端口告警</dt><dd>{{ selectedPort.activeAlarmType || '—' }}</dd></div><div><dt>SNMP admin / oper</dt><dd>{{ selectedPort.adminStatus || '—' }} / {{ selectedPort.operStatus || '—' }}</dd></div><div><dt>最后 MQTT</dt><dd>{{ formatDateTime(selectedPort.mqttLastSeenAt) }}</dd></div><div><dt>最后 SNMP</dt><dd>{{ formatDateTime(selectedPort.portLastPollTime || selectedPort.switchLastPollTime) }}</dd></div></dl></section>
 
@@ -1076,6 +1078,7 @@ onUnmounted(() => {
 .state-correct { --port-color: var(--spp-verification-correct); }
 .state-error { --port-color: var(--spp-verification-error); }
 .state-unknown { --port-color: var(--spp-verification-unknown); }
+.state-direct { --port-color: #0d9488; }
 .state-pending { --port-color: var(--spp-verification-pending); }
 .state-idle { --port-color: var(--spp-verification-idle); }
 

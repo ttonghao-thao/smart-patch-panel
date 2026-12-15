@@ -22,7 +22,43 @@ import org.springframework.transaction.support.TransactionTemplate;
 class LinkHealthPostgresTest {
 
     @Test
-    void replaysEvidenceAndRequiresFreshRecovery() throws Exception {
+    void directPointHasNoPanelVerificationOrSyntheticPeer() throws Exception {
+        withLedger(jdbc -> {
+            jdbc.execute("""
+                delete from planned_port_links;
+                update devices set profile_status='READY';
+                update ports set port_purpose='BUSINESS';
+                insert into info_points(id,code,name,room_id,floor_id) values(1,'P1','P1',1,1);
+                """);
+            var verifier = mock(com.smartpatch.panel.rack.PlannedLinkVerificationService.class);
+            var topology = new com.smartpatch.panel.rack.PortTopologyService(jdbc,
+                mock(com.smartpatch.panel.rack.RackEventPublisher.class), mock(NmsOperationAuditService.class), verifier);
+            assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                () -> topology.createPlannedLink(1L, 1L, null, null, ""));
+            assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                () -> topology.createPlannedLink(1L, 2L, null, 1L, ""));
+            var link = topology.createPlannedLink(1L, 1L, null, 1L, "");
+            long id = ((Number)link.get("id")).longValue();
+            assertEquals("DIRECT", link.get("verification_state"));
+            assertEquals("P1", link.get("info_point_code"));
+            assertEquals(null, link.get("port_b_id"));
+            assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                () -> topology.updateManualInfoPoint(1L, id, null, "ops", "trace"));
+            assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                () -> topology.createPlannedLink(1L, 1L, 2L, null, ""));
+            var port = new com.smartpatch.panel.rack.PortLinkStatusService(jdbc).statusesForRack(1L).get(0);
+            assertEquals("DIRECT", port.state().name());
+            assertEquals(null, port.plannedPeerId());
+            new LinkHealthService(jdbc).compute(false, new Long[]{id}, new Long[0]);
+            assertEquals("NOT_APPLICABLE", jdbc.queryForObject(
+                "select evidence->>'rfid' from link_health_states where planned_link_id=?", String.class, id));
+            org.mockito.Mockito.verifyNoInteractions(verifier);
+        });
+    }
+
+    private interface LedgerTest { void accept(JdbcTemplate jdbc) throws Exception; }
+
+    private void withLedger(LedgerTest test) throws Exception {
         var source = new DriverManagerDataSource(System.getenv("RFID_TEST_POSTGRES_URL"),
             System.getenv("RFID_TEST_POSTGRES_USER"), System.getenv("RFID_TEST_POSTGRES_PASSWORD"));
         String schema = "rfid_test_" + UUID.randomUUID().toString().replace("-", "");
@@ -38,6 +74,16 @@ class LinkHealthPostgresTest {
                     jdbc.execute(Files.readString(file));
                 }
             }
+            test.accept(jdbc);
+        } finally {
+            jdbc.execute("drop schema " + schema + " cascade");
+        }
+    }
+
+    @Test
+    void replaysEvidenceAndRequiresFreshRecovery() throws Exception {
+        withLedger(jdbc -> {
+            var source = jdbc.getDataSource();
             var tx = new TransactionTemplate(new DataSourceTransactionManager(source));
             var notifications = mock(NotificationService.class);
             var lifecycle = new NmsAlertLifecycleService(jdbc,mock(AlertWebSocketHandler.class),notifications,
@@ -179,8 +225,6 @@ class LinkHealthPostgresTest {
             when(collector.checkPort(any(),eq(99))).thenReturn(new NmsSnmpSwitchCollector.PortCheck("UNKNOWN", reason));
             tx.executeWithoutResult(t -> polls.checkTrapPort(1));
             assertEquals(reason, jdbc.queryForObject("select port_check_diagnostic from switch_traps where if_index=99", String.class));
-        } finally {
-            jdbc.execute("drop schema " + schema + " cascade");
-        }
+        });
     }
 }

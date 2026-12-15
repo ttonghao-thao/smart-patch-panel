@@ -31,6 +31,7 @@ let clickable: THREE.Object3D[] = [];
 
 function stateColor(state: PortLinkState | undefined) {
   return {
+    DIRECT: 0x0d9488,
     IDLE: 0x94a3b8,
     PENDING: 0x3b82f6,
     CORRECT: 0x22c55e,

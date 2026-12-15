@@ -1,4 +1,4 @@
-export type PortLinkState = 'IDLE' | 'PENDING' | 'CORRECT' | 'ERROR' | 'UNKNOWN';
+export type PortLinkState = 'DIRECT' | 'IDLE' | 'PENDING' | 'CORRECT' | 'ERROR' | 'UNKNOWN';
 export type RackViewMode = '2d' | '3d';
 
 export interface RackRecord {
@@ -111,7 +111,7 @@ export interface PortLink {
   id: number;
   rack_id: number;
   port_a_id: number;
-  port_b_id: number;
+  port_b_id: number | null;
   port_a_name?: string | null;
   port_b_name?: string | null;
   device_a_id?: string | null;

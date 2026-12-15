@@ -86,7 +86,7 @@ interface InfoPointTopology {
   patchPanelPort?: string;
   infoPointName?: string;
   relationStatus?: string;
-  comparisonStatus?: 'MATCHED' | 'NOT_CONNECTED' | 'MISMATCH' | 'UNKNOWN' | 'NO_STATIC' | 'STATIC_INVALID';
+  comparisonStatus?: 'DIRECT' | 'MATCHED' | 'NOT_CONNECTED' | 'MISMATCH' | 'UNKNOWN' | 'NO_STATIC' | 'STATIC_INVALID';
   staticLinkCode?: string;
   staticLinkName?: string;
   relationCode?: string;
@@ -1567,6 +1567,7 @@ function relationStatusText(value?: string) {
     MATCHED: '配线架 UID 匹配',
     NOT_CONNECTED: '尚未开始配线架 RFID 核验',
     MISMATCH: '配线架 RFID 核验异常',
+    DIRECT: '直连信息点 · RFID 不适用',
     NO_STATIC: '未配置静态链路',
     STATIC_INVALID: '静态链路数据异常'
   }[status] || status || '未知';
@@ -2110,7 +2111,11 @@ onBeforeUnmount(() => {
             </el-radio-group>
           </div>
 
-          <section class="info-point-topology">
+          <section v-if="topologyComparisonStatus === 'DIRECT'" class="info-point-status-row">
+            <strong>{{ activeInfoPointTopology.switchName }} / {{ activeInfoPointTopology.switchPort }}</strong>
+            → {{ activeInfoPointTopology.infoPointName }}
+          </section>
+          <section v-else class="info-point-topology">
             <div class="topology-node" :class="{ missing: !hasTopologySwitch }">
               <strong>{{ hasTopologySwitch ? activeInfoPointTopology.switchName : '交换机' }}</strong>
               <span>{{ activeInfoPointTopology.switchPort || '' }}</span>
@@ -2136,7 +2141,7 @@ onBeforeUnmount(() => {
           </section>
 
           <div class="info-point-status-row">
-            <el-tag :type="activeInfoPointTopology.hasTopology ? 'info' : 'warning'">
+            <el-tag v-if="topologyComparisonStatus !== 'DIRECT'" :type="activeInfoPointTopology.hasTopology ? 'info' : 'warning'">
               {{ activeInfoPointTopology.hasTopology ? '静态链路已配置' : '静态链路未配置' }}
             </el-tag>
             <el-tag :type="topologyStatusTagType">{{ relationStatusText(topologyComparisonStatus) }}</el-tag>

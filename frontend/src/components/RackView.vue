@@ -151,6 +151,7 @@ function cable(link: PortLink, kind: 'planned') {
 
 function portColor(state: PortLinkState | undefined) {
   return {
+    DIRECT: '#0d9488',
     IDLE: '#94a3b8',
     PENDING: '#3b82f6',
     CORRECT: '#22c55e',

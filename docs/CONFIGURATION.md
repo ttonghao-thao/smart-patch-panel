@@ -95,8 +95,7 @@
 |---|---|---|
 | `COMPOSE_FILE` | 默认注释 | Linux 启用映射才填 `docker-compose.yml:compose.trap.yml`，已有覆盖文件须合并保留 |
 | `APP_NMS_TRAP_HOST_IP` | 留空 | 仅 [Trap 覆盖文件](../compose.trap.yml) 使用，填宿主机管理网 IPv4，禁止通配或公网地址 |
-| `APP_NMS_TRAP_SUBNET` | 留空 | 仅覆盖文件使用，填默认 Docker 网络的私有 CIDR，须包含容器地址且与现场路由无重叠 |
-| `APP_NMS_TRAP_BIND` | 留空 | 进程监听的管理网私有 IP 或回环地址，容器内填容器地址，留空关闭 |
+| `APP_NMS_TRAP_BIND` | 原生部署留空关闭 | 原生进程可填管理网私有 IP 或回环地址。Compose 覆盖文件自动设为 container，用户无需设置 |
 | `APP_NMS_TRAP_PORT` | `1162` | 监听 UDP 端口，建议保留 1162，设备指向映射后的宿主端口 |
 | `APP_NMS_TRAP_RATE` | `100` | 每秒全局接收上限，超限丢弃，按峰值和数据库吞吐调整 |
 | `APP_NMS_TRAP_DEDUP` | `10` | 去重秒数，0 关闭合并，逐包明细仍保存 |
@@ -124,7 +123,7 @@
 
 | 变量 | 示例值 | 作用与配置建议 |
 |---|---|---|
-| `APP_NMS_VCT_CREDENTIAL_KEY` | 留空 | SSH 密码 AES-GCM 密钥，Base64 编码的 32 字节随机值，使用 openssl rand -base64 32，切勿随意轮换 |
+| `APP_NMS_VCT_CREDENTIAL_KEY` | 留空 | SSH / Telnet 密码 AES-GCM 密钥，Base64 编码的 32 字节随机值，使用 openssl rand -base64 32，切勿随意轮换 |
 | `APP_NMS_VCT_MAX_OUTPUT_CHARS` | `50000` | VCT 命令输出字符上限，按设备输出规模调整 |
 
 ## 普通上传与 Excel 导入

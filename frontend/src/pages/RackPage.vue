@@ -20,7 +20,7 @@ const auth = useAuthStore();
 const canOperate = computed(() => ['SUPER_ADMIN', 'ADMIN'].includes(String(auth.user?.role || '').toUpperCase()));
 const rackStore = useRackVisualizationStore();
 interface PlanningPanelExpose {
-  openForPorts: (switchPortId: number, panelPortId: number) => Promise<void>;
+  openForPorts: (switchPortId: number, panelPortId: number | null) => Promise<void>;
 }
 const planningPanelRef = ref<PlanningPanelExpose>();
 const workspaceMode = ref<RackWorkspaceMode>('layout');
@@ -206,7 +206,7 @@ const allPorts = computed(() => (snapshot.value?.deviceDetails || []).flatMap((d
   detail.ports
 ));
 const statusCounts = computed(() => {
-  const counts = { IDLE: allPorts.value.filter((port) => (port.link_state || 'IDLE') === 'IDLE').length, PENDING: 0, CORRECT: 0, ERROR: 0, UNKNOWN: 0 };
+  const counts = { IDLE: allPorts.value.filter((port) => (port.link_state || 'IDLE') === 'IDLE').length, DIRECT: 0, PENDING: 0, CORRECT: 0, ERROR: 0, UNKNOWN: 0 };
   (snapshot.value?.plannedLinks || []).forEach((link) => {
     const state = link.verification_state || 'PENDING';
     counts[state === 'IDLE' ? 'PENDING' : state] += 1;
@@ -523,6 +523,22 @@ function onRackClick() {
   quickFirstPortId.value = undefined;
   rackStore.selectPort();
   rackStore.selectDevice();
+}
+
+async function planDirect() {
+  const id = quickFirstPortId.value;
+  if (!id || !selectedRackId.value || checkingQuickLink.value) return;
+  checkingQuickLink.value = true;
+  try {
+    await http.post(`/racks/${selectedRackId.value}/planned-links/precheck`, { portAId: id, portBId: null });
+    if (id !== quickFirstPortId.value) return;
+    quickFirstPortId.value = undefined;
+    await planningPanelRef.value?.openForPorts(id, null);
+  } catch (error) {
+    ElMessage.error(readApiErrorMessage(error, '所选端口不能直连'));
+  } finally {
+    checkingQuickLink.value = false;
+  }
 }
 
 async function onPortClick(port: RackPort | WorkbenchPort) {
@@ -1099,6 +1115,7 @@ function readError(error: unknown) {
           <span><i class="port-dot correct"></i>配线架 UID 匹配 {{ statusCounts.CORRECT }}</span>
           <span><i class="port-dot error"></i>错误 {{ statusCounts.ERROR }}</span>
           <span><i class="port-dot unknown"></i>未知 {{ statusCounts.UNKNOWN }}</span>
+          <span>直连 {{ statusCounts.DIRECT }}</span>
           <span><i class="port-dot pending"></i>核验中 {{ statusCounts.PENDING }}</span>
           <span title="未选线路弱化，颜色表示配线架 RFID 核验状态">规划链路 {{ snapshot.plannedLinks.length }}</span>
         </div>
@@ -1118,6 +1135,7 @@ function readError(error: unknown) {
       </template>
 
       <template v-if="quickFirstPortId" #link-actions>
+        <el-button v-if="portContext(quickFirstPortId)?.kind === 'SWITCH'" :loading="checkingQuickLink" @click="planDirect">直连信息点</el-button>
         <p role="status">请选择另一类空闲端口创建链路，Esc 取消</p>
       </template>
 
@@ -1258,7 +1276,7 @@ function readError(error: unknown) {
     </div>
     <el-alert
       v-if="staticLinkImportPreview?.invalidCount"
-      title="交换机和配线架必须位于配线间；错误行不会被导入。"
+      title="交换机和配线架必须位于配线间。H–M 六列全空表示直连，部分填写将报错。请核对接入方式后提交。"
       type="warning"
       show-icon
       :closable="false"
@@ -1278,6 +1296,9 @@ function readError(error: unknown) {
         <template #default="{ row }">
           <el-tag :type="row.valid ? 'success' : 'danger'" size="small">{{ row.valid ? '通过' : '错误' }}</el-tag>
         </template>
+      </el-table-column>
+      <el-table-column label="接入方式" width="110">
+        <template #default="{ row }">{{ row.valid ? (row.direct ? '直连信息点' : '经配线架') : '—' }}</template>
       </el-table-column>
       <el-table-column label="错误原因" min-width="260" fixed>
         <template #default="{ row }">{{ (row.errors || []).join('；') || '-' }}</template>

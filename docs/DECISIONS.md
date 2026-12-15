@@ -23,13 +23,14 @@
 | 数据库迁移基线 | 最终基线采用单一运行迁移链，版本维护在 [运行 Schema](DOMAIN_MODEL.md#schema)。旧链跨基线接管无通用升级路径 | [ADR-011](decisions/ADR-011-final-schema-baseline.md)、[ADR-033](decisions/ADR-033-reset-to-single-final-schema.md) |
 | 基础资料与业务身份 | 保留四种内置设备的身份及专项操作，新增通用分类。房间分类派生机柜资格，端口用途独立于接口。 | [基础资料](DOMAIN_MODEL.md#基础资料) |
 | DTU 参数任务 | 先持久化快照与执行关联再发布，按设备证据确认结果。重试定向发送同一快照，按协议和任务证据阻止潜在覆盖。 | [任务契约](INTERFACES.md#dtu-config-tasks) |
+| LINK-02 直连 | 交换机到信息点可省略配线架，无端口理线架仅占用 U 位。直连独立计数，不推断 RFID 或实际接线。 | [接入与验收](changes/2026-12-15-direct-cli.md) |
 | 规划与核验证据 | 手工与静态来源分开，配线架实测 RFID 对比平台期望，交换机 SNMP 独立诊断，不构造精确实际跳线。详细规则只见DOMAIN_MODEL | [ADR-034](decisions/ADR-034-panel-rfid-ledger.md)、[ADR-014](decisions/ADR-014-manual-planning-static-actual-boundary.md)、[ADR-016](decisions/ADR-016-rfid-snmp-planned-link-verification.md) |
 | 交换机 Trap | 仅接纳唯一活动交换机与启用采集目标一致的通知。标准语义由后端解析，私有变量逐包保留并限权查看，按已核实定义扩展，不提供厂商 MIB 导入。 | [SPP-TRAP](changes/2026-12-13-trap.md) |
 | SPP 运维证据和恢复 | SNMP 采集事实与逐台目标同事务。中断的扫描或 VCT 使用 UNKNOWN，由人工重新发起；配置端口身份延续 ADR-027。 | [实施与证据](changes/2026-12-09-spp-network-operations.md) |
 | 只读观测与受控动作 | 实例端口概览与型号编辑分开；LED和映射操作是受控硬件动作。生产映射与协议联调保留各自入口 | [ADR-015](decisions/ADR-015-port-instance-overview-and-controlled-led.md)、[ADR-021](decisions/ADR-021-formal-mapping-sync-entry.md) |
 | 产品范围收缩 | 维持当前SPP运维与服务中心；退出旧GIS/巡检/分析/集成/批量运维页面，保留正式业务导出 | [ADR-019](decisions/ADR-019-p2-scope-cleanup-and-real-snmp-mac-scan.md)、[ADR-020](decisions/ADR-020-remove-health-and-consolidate-ops-loop.md)、[ADR-022](decisions/ADR-022-remove-legacy-batch-operations.md)、[ADR-024](decisions/ADR-024-service-command-query-and-test-command-boundary.md) |
 | DTU配置范围 | 7.15按已注册租户广播；指定一台或多台走正式APPLY命令，旧通用执行旁路已关闭 | [ADR-023](decisions/ADR-023-dtu-broadcast-config-tenant-scope.md)、[ADR-031](decisions/ADR-031-confirmed-baseline-domain-and-cad-rules.md) |
-| 真实VCT | 只通过受控SSH厂商适配器执行并留原始结果，不用模拟正常结果或任意CLI | [ADR-025](decisions/ADR-025-vct-cli-ssh-execution.md) |
+| 真实VCT | 默认 SSH，可显式选择隔离管理网 Telnet，替代 ADR-025 中仅限 SSH 的约束。两者通过受控厂商适配器执行并留脱敏结果，不用模拟正常结果或任意CLI | [ADR-025](decisions/ADR-025-vct-cli-ssh-execution.md) |
 | 配置端口与观测接口 | 稳定配置事实独立于SNMP接口，不用ifIndex推断物理端口；MAC策略和VCT依赖明确边界。交换机可先登记与上架，配置齐备后参与 SNMP 采集 | [ADR-027](decisions/ADR-027-switch-configured-observed-port-boundary.md)、[设备保存契约](INTERFACES.md#switch) |
 | CAD 候选与引擎 | 选择已有楼栋。V2 是唯一识别引擎，PostgreSQL 单并发排队。CAD 候选与业务发布分开，保留来源、人工确认、事务和版本校验 | [ADR-028](decisions/ADR-028-building-multi-floor-dxf-review-publish.md)、[V2 替换](changes/2026-12-01-cad-recognition-v2.md) |
 | CAD 内部身份和编号证据 | I29 正式采用严格任务 ID、UUID 和共享目录。F113 使用属性、直连引线、块内文字、邻近关系、局部最优和人工确认的优先顺序。有效冲突保留来源并逐项确认。T27 保留 V1 离线对照与回滚资料，V2 全验收后才切换生产 | 2026-12-01 用户确认 · [整改追溯](changes/2026-12-01-cad-v2-remediation.md#第二轮整改) |

@@ -41,7 +41,7 @@ public class NmsVctService {
                    sw.online_status, sw.last_poll_time,
                    cfg.vendor_profile, cfg.enabled as cli_enabled,
                    (cfg.switch_id is not null) as cli_configured,
-                   cfg.last_test_status, cfg.last_test_message, cfg.last_tested_at,
+                   cfg.protocol, cfg.last_test_status, cfg.last_test_message, cfg.last_tested_at,
                    count(port.id) as port_count,
                    count(sp.id) filter (
                      where sp.physical_interface = true
@@ -54,7 +54,7 @@ public class NmsVctService {
             left join nms_switch_ports sp
               on sp.switch_id = sw.id and sp.device_port_id = port.id and sp.status <> 'STALE'
             group by sw.id, cfg.switch_id, cfg.vendor_profile, cfg.enabled,
-                     cfg.last_test_status, cfg.last_test_message, cfg.last_tested_at
+                     cfg.protocol, cfg.last_test_status, cfg.last_test_message, cfg.last_tested_at
             order by sw.switch_name, sw.switch_code
             """
         );
@@ -98,7 +98,7 @@ public class NmsVctService {
         var state = jdbcTemplate.queryForMap("""
             select sw.online_status, sw.last_poll_diagnostic,
                    (cfg.switch_id is not null) as configured, coalesce(cfg.enabled, false) as enabled,
-                   cfg.last_test_status, cfg.last_test_message, cfg.last_tested_at
+                   cfg.protocol, cfg.last_test_status, cfg.last_test_message, cfg.last_tested_at
             from nms_switches sw left join nms_switch_cli_configs cfg on cfg.switch_id = sw.id where sw.id = ?
             """, switchId);
         state.put("credentialEncryptionConfigured", credentialCipher.isConfigured());
@@ -109,7 +109,7 @@ public class NmsVctService {
         loadSwitch(switchId);
         List<Map<String, Object>> rows = jdbcTemplate.queryForList(
             """
-            select switch_id, vendor_profile, ssh_port, username, host_key_fingerprint,
+            select switch_id, protocol, vendor_profile, ssh_port, username, host_key_fingerprint,
                    connect_timeout_seconds, command_timeout_seconds, enabled,
                    last_test_status, last_test_message, last_tested_at,
                    (encrypted_password is not null and btrim(encrypted_password) <> '') as password_configured,
@@ -132,27 +132,34 @@ public class NmsVctService {
     public Map<String, Object> saveCliConfig(Long switchId, Map<String, Object> payload, String operator) {
         loadSwitch(switchId);
         VctVendorProfile profile = VctVendorProfile.parse(text(payload.get("vendorProfile")));
-        int sshPort = boundedInt(payload.get("sshPort"), 22, 1, 65535, "SSH 端口");
+        String protocol = text(payload.getOrDefault("protocol", "SSH"));
+        boolean telnet = "TELNET".equals(protocol);
+        if (!telnet && !"SSH".equals(protocol)) throw badRequest("请选择 SSH 或 Telnet");
+        int sshPort = boundedInt(payload.get("sshPort"), telnet ? 23 : 22, 1, 65535, "CLI 端口");
         int connectTimeout = boundedInt(payload.get("connectTimeoutSeconds"), 10, 3, 60, "连接超时");
         int commandTimeout = boundedInt(payload.get("commandTimeoutSeconds"), 45, 10, 180, "命令超时");
-        String username = requiredText(payload.get("username"), "SSH 用户名");
-        String fingerprint = validateFingerprint(requiredText(payload.get("hostKeyFingerprint"), "SSH 主机指纹"));
+        String username = requiredText(payload.get("username"), "CLI 用户名");
+        String fingerprint = telnet ? null : validateFingerprint(requiredText(payload.get("hostKeyFingerprint"), "SSH 主机指纹"));
         boolean enabled = payload.get("enabled") == null || Boolean.parseBoolean(String.valueOf(payload.get("enabled")));
 
-        String encryptedPassword = existingEncryptedPassword(switchId);
+        String encryptedPassword = existingEncryptedPassword(switchId, protocol);
         String password = text(payload.get("password"));
+        if (telnet && (username.chars().anyMatch(Character::isISOControl)
+            || (password != null && password.chars().anyMatch(Character::isISOControl)))) {
+            throw badRequest("Telnet 凭据不允许控制字符");
+        }
         if (password != null) {
             if (!credentialCipher.isConfigured()) {
-                throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "服务端未配置 VCT 凭据加密，无法保存 SSH 密码");
+                throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "服务端未配置 VCT 凭据加密，无法保存 CLI 密码");
             }
             try {
                 encryptedPassword = credentialCipher.encrypt(password);
             } catch (IllegalStateException failure) {
-                throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "SSH 密码加密失败，请检查后端加密配置", failure);
+                throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "CLI 密码加密失败，请检查后端加密配置", failure);
             }
         }
         if (encryptedPassword == null) {
-            throw badRequest("首次配置必须填写 SSH 密码");
+            throw badRequest("首次配置或切换协议必须填写 CLI 密码");
         }
 
         jdbcTemplate.update(
@@ -160,10 +167,11 @@ public class NmsVctService {
             insert into nms_switch_cli_configs(
                 switch_id, vendor_profile, ssh_port, username, encrypted_password,
                 host_key_fingerprint, connect_timeout_seconds, command_timeout_seconds,
-                enabled, created_by, updated_by
-            ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                enabled, created_by, updated_by, protocol
+            ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             on conflict (switch_id) do update set
                 vendor_profile = excluded.vendor_profile,
+                protocol = excluded.protocol,
                 ssh_port = excluded.ssh_port,
                 username = excluded.username,
                 encrypted_password = excluded.encrypted_password,
@@ -178,16 +186,16 @@ public class NmsVctService {
                 updated_at = now()
             """,
             switchId, profile.name(), sshPort, username, encryptedPassword, fingerprint,
-            connectTimeout, commandTimeout, enabled, operator, operator
+            connectTimeout, commandTimeout, enabled, operator, operator, protocol
         );
         auditService.log(
             operator,
             "VCT_CLI_CONFIG_UPDATE",
             "SWITCH",
             switchId,
-            Map.of("vendorProfile", profile.name(), "sshPort", sshPort, "username", username, "enabled", enabled),
+            Map.of("vendorProfile", profile.name(), "protocol", protocol, "sshPort", sshPort, "username", username, "enabled", enabled),
             "SUCCESS",
-            "VCT CLI/SSH 配置已更新"
+            "VCT CLI 配置已更新"
         );
         return cliConfig(switchId);
     }
@@ -215,23 +223,24 @@ public class NmsVctService {
     public Map<String, Object> testCliConfig(Long switchId, String operator) {
         Map<String, Object> config = loadEnabledConfig(switchId);
         VctVendorProfile profile = VctVendorProfile.parse(text(config.get("vendor_profile")));
-        String failureMessage = "SSH 凭据读取失败，请核对服务端 VCT 加密密钥与已保存密码";
+        String protocol = String.valueOf(config.getOrDefault("protocol", "SSH"));
+        String failureMessage = protocol + " 凭据读取失败，请核对服务端 VCT 加密密钥与已保存密码";
         try {
             SwitchCliClient.Target sshTarget = target(config);
-            failureMessage = "SSH 连接测试失败，请查看后端日志";
+            failureMessage = protocol + " 连接测试失败，请查看后端日志";
             String output = cliClient.execute(sshTarget, profile.connectionTestCommands());
             if (!StringUtils.hasText(output)) {
-                failureMessage = "SSH 已连接，但交换机未返回 CLI 输出";
+                failureMessage = protocol + " 已连接，但交换机未返回 CLI 输出";
                 throw new IllegalStateException(failureMessage);
             }
             if (VctResultParser.commandRejected(output)) {
-                failureMessage = "SSH 已登录，但交换机拒绝或无法识别只读 CLI 命令，请核对账号权限和厂商适配器";
+                failureMessage = protocol + " 已登录，但交换机拒绝或无法识别只读 CLI 命令，请核对账号权限和厂商适配器";
                 throw new IllegalStateException(failureMessage);
             }
         } catch (RuntimeException error) {
             String message = error instanceof SwitchCliClient.ExecutionFailure failure ? failure.getMessage() : failureMessage;
             Throwable cause = error.getCause() == null ? error : error.getCause();
-            log.warn("VCT SSH connection test failed switchId={} profile={} type={} message={}",
+            log.warn("VCT CLI connection test failed switchId={} profile={} type={} message={}",
                 switchId, profile, cause.getClass().getSimpleName(), message);
             updateTestStatus(switchId, "FAILED", message);
             auditService.log(
@@ -240,11 +249,11 @@ public class NmsVctService {
             );
             throw new SshOperationFailure(message, error);
         }
-        String message = "SSH 登录及只读版本命令验证成功";
+        String message = protocol + " 登录及只读版本命令验证成功";
         updateTestStatus(switchId, "SUCCESS", message);
         auditService.log(
             operator, "VCT_CLI_CONNECTION_TEST", "SWITCH", switchId,
-            Map.of("vendorProfile", profile.name()), "SUCCESS", "VCT SSH 连接测试成功"
+            Map.of("vendorProfile", profile.name()), "SUCCESS", "VCT " + protocol + " 连接测试成功"
         );
         return Map.of("status", "SUCCESS", "message", message);
     }
@@ -323,7 +332,7 @@ public class NmsVctService {
         if ("FAILED".equals(config.get("last_test_status"))) {
             String reason = text(config.get("last_test_message"));
             throw new ResponseStatusException(HttpStatus.CONFLICT, reason == null
-                ? "SSH 连接验证失败，请由管理员复核并重新测试" : reason);
+                ? "CLI 连接验证失败，请由管理员复核并重新测试" : reason);
         }
         String interfaceName = text(port.get("if_name"));
         if (interfaceName == null) {
@@ -343,14 +352,14 @@ public class NmsVctService {
                 insert into nms_vct_jobs(
                     job_no, switch_id, switch_port_id, trigger_type, trigger_alert_id, requested_by,
                     status, execution_mode, command_profile, requested_at, result_json, message,
-                    device_port_id, target_if_name, target_mgmt_ip, target_fingerprint
-                ) values (?, ?, ?, ?, ?, ?, 'PENDING', 'SSH_CLI', ?, now(), '{}'::jsonb, '等待 SSH CLI 执行', ?, ?, ?, ?)
+                    device_port_id, target_if_name, target_mgmt_ip, target_fingerprint, target_cli_port
+                ) values (?, ?, ?, ?, ?, ?, 'PENDING', ?, ?, now(), '{}'::jsonb, '等待 CLI 执行', ?, ?, ?, ?, ?)
                 returning id
                 """,
                 Long.class,
                 jobNo, switchId, switchPortId, normalizedTrigger, triggerAlertId, normalizeOperator(operator),
-                config.get("vendor_profile"), port.get("device_port_id"), interfaceName, port.get("mgmt_ip"),
-                config.get("host_key_fingerprint")
+                config.getOrDefault("protocol", "SSH") + "_CLI", config.get("vendor_profile"), port.get("device_port_id"), interfaceName, port.get("mgmt_ip"),
+                config.get("host_key_fingerprint"), config.get("ssh_port")
             );
         } catch (DataIntegrityViolationException error) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "该交换机已有等待中或执行中的 VCT 任务", error);
@@ -359,7 +368,7 @@ public class NmsVctService {
         auditService.log(
             normalizeOperator(operator), "VCT_TEST_REQUEST", "SWITCH_PORT", switchPortId,
             requestAuditPayload(jobId, switchId, normalizedTrigger, triggerAlertId),
-            "PENDING", "VCT SSH CLI 任务已创建"
+            "PENDING", "VCT CLI 任务已创建"
         );
         return job(jobId);
     }
@@ -512,7 +521,7 @@ public class NmsVctService {
                 switchId
             );
         } catch (EmptyResultDataAccessException error) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "该交换机尚未启用 VCT CLI/SSH 配置");
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "该交换机尚未启用 VCT CLI 配置");
         }
     }
 
@@ -521,7 +530,7 @@ public class NmsVctService {
             text(config.get("mgmt_ip")), integer(config.get("ssh_port")), text(config.get("username")),
             credentialCipher.decrypt(text(config.get("encrypted_password"))),
             text(config.get("host_key_fingerprint")), integer(config.get("connect_timeout_seconds")),
-            integer(config.get("command_timeout_seconds"))
+            integer(config.get("command_timeout_seconds")), text(config.getOrDefault("protocol", "SSH"))
         );
     }
 
@@ -536,11 +545,11 @@ public class NmsVctService {
         );
     }
 
-    private String existingEncryptedPassword(Long switchId) {
+    private String existingEncryptedPassword(Long switchId, String protocol) {
         List<String> values = jdbcTemplate.queryForList(
-            "select encrypted_password from nms_switch_cli_configs where switch_id = ?",
+            "select encrypted_password from nms_switch_cli_configs where switch_id = ? and protocol = ?",
             String.class,
-            switchId
+            switchId, protocol
         );
         return values.isEmpty() ? null : values.get(0);
     }

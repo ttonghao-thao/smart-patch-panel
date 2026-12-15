@@ -12,7 +12,7 @@ export interface Rack {
 
 export type RackDeviceType = 'switch' | 'patchPanel' | 'dtu' | 'cableManager' | 'generic' | 'unsupported';
 export type PortType = string;
-export type PortStatus = 'idle' | 'pending' | 'normal' | 'error' | 'unknown';
+export type PortStatus = 'direct' | 'idle' | 'pending' | 'normal' | 'error' | 'unknown';
 export type LinkMode = 'none' | 'all';
 export type RackWorkspaceMode = 'layout' | 'rack';
 

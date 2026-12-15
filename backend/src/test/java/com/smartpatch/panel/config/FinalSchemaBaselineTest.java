@@ -87,7 +87,8 @@ class FinalSchemaBaselineTest {
                     "V11__rename_default_device_panel_images.sql", "V12__panel_monitoring.sql",
                     "V13__switch_observation.sql", "V14__port_observation.sql", "V15__monitor_freshness.sql",
                     "V16__trap_packets.sql", "V17__panel_outage_timezone.sql",
-                    "V18__asset_ownership_and_mac_context.sql", "V19__link_health.sql", "V20__switch_poll_diagnostic.sql");
+                    "V18__asset_ownership_and_mac_context.sql", "V19__link_health.sql", "V20__switch_poll_diagnostic.sql",
+                    "V21__direct_links_and_cli_transport.sql");
         }
     }
 

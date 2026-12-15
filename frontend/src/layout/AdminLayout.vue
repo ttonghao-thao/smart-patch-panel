@@ -76,8 +76,8 @@ const menuGroups: Array<{ title: string; items: MenuItem[] }> = [
   {
     title: '工作台',
     items: [
-      { path: '/workbench/dtu-monitor', label: 'DTU监控大屏', icon: Monitor },
-      { path: '/screen', label: '综合运营大屏', icon: TrendCharts }
+      { path: '/screen', label: '综合运营大屏', icon: TrendCharts },
+      { path: '/workbench/dtu-monitor', label: 'DTU监控大屏', icon: Monitor }
     ]
   },
   {

@@ -112,7 +112,7 @@ class PortTopologyServiceTest {
             topologyService.validatePlannedLink(7L, 11L, 22L, 33L)
         );
 
-        assertEquals("信息点不存在、未启用、已被占用或不属于配线架所在楼栋", exception.getReason());
+        assertEquals("信息点不存在、未启用、已被占用或不属于机柜所在楼栋", exception.getReason());
     }
 
     @Test

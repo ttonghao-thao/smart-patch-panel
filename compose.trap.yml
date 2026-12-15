@@ -1,13 +1,8 @@
-# Optional Linux management-network overlay. Activate with COMPOSE_FILE in the deployment env.
+# Publish only on the host management interface. Docker assigns the container address.
 services:
   backend:
-    networks:
-      default:
-        ipv4_address: "${APP_NMS_TRAP_BIND:?Set the backend container private IPv4 address}"
+    environment:
+      APP_NMS_TRAP_BIND: "container"
+      APP_NMS_TRAP_HOST_IP: "${APP_NMS_TRAP_HOST_IP:?Set the host management IPv4 address}"
     ports:
       - "${APP_NMS_TRAP_HOST_IP:?Set the host management IPv4 address}:${APP_NMS_TRAP_PORT:-1162}:${APP_NMS_TRAP_PORT:-1162}/udp"
-networks:
-  default:
-    ipam:
-      config:
-        - subnet: "${APP_NMS_TRAP_SUBNET:?Set an unused private Docker subnet}"

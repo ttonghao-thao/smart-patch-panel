@@ -280,6 +280,12 @@ describe('rack workbench model', () => {
     expect(rackPageSource).not.toContain('await http.delete(`/devices/${device.id}`)');
   });
 
+  it('keeps direct plans distinct from idle and verified panel ports', () => {
+    expect(mapPortStatus('DIRECT')).toBe('direct');
+    expect(rackLinkPlanningPanelSource).toContain('portBId: direct.value ? null');
+    expect(rackLinkPlanningPanelSource).toContain('选择信息点（必选）');
+  });
+
   it('creates switch-to-panel manual plans with an optional information point', () => {
     expect(rackLinkPlanningPanelSource).toContain('detail.device.deviceId');
     expect(rackLinkPlanningPanelSource).toContain('port.port_id');
@@ -292,7 +298,7 @@ describe('rack workbench model', () => {
     expect(rackLinkPlanningPanelSource).toContain('v-if="canOperate"');
     expect(rackLinkPlanningPanelSource).toContain('固定楼栋：{{ fixedBuildingName }}');
     expect(rackLinkPlanningPanelSource).toContain('class="planning-filter-row"');
-    expect(rackLinkPlanningPanelSource).toContain('仅显示配线架所在楼栋内未占用的信息点');
+    expect(rackLinkPlanningPanelSource).toContain('仅显示机柜所在楼栋内未占用的信息点');
     expect(rackLinkPlanningPanelSource).toContain('keyword: infoPointKeyword.value.trim() || undefined');
     expect(rackLinkPlanningPanelSource).toContain('class="planning-path-overview"');
     expect(rackLinkPlanningPanelSource).toContain('planning-path-node--info-point');

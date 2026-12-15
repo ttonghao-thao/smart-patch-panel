@@ -62,6 +62,8 @@ UI_E2E_PRODUCTION=1 UI_VISUAL=1 npm run test:ui
 
 ## 综合运营大屏
 
+工作台菜单按综合运营大屏、DTU 监控大屏排列。登录默认仍进入 /screen。机柜和端口概览用独立的直连状态，不以空闲或 RFID 匹配代替。
+
 `/screen` 默认浅色，按浏览器和账号保存深浅主题。图纸背景独立，保留六项全局指标。三栏保留楼栋与容量、楼宇数字孪生、活跃告警与最新事件。已登记资产在空间未建档时仍可查看。楼层和机柜操作沿用现有工作台，告警定位以明确的资产关联为据。[专项设计](https://chatgpt.com/s/t_6b0c490a37cc8191b9bcbaf4f757e1ba) · [容器浏览器验收](regression/operations-screen-digital-twin.md)
 
 ## 系统配置与基础资料

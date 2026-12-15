@@ -33,6 +33,7 @@ public class SwitchTrapReceiver implements CommandResponder {
     private final TransactionTemplate transaction;
     private final ObjectMapper mapper;
     @Value("${app.nms.trap.bind:}") String bind;
+    @Value("${APP_NMS_TRAP_HOST_IP:}") String hostIp = "";
     @Value("${app.nms.trap.port:1162}") int port;
     @Value("${app.nms.trap.rate:100}") int rate;
     @Value("${app.nms.trap.dedup:10}") int dedup;
@@ -58,8 +59,12 @@ public class SwitchTrapReceiver implements CommandResponder {
                     parts[1].matches("MAC_(ADD|DELETE|MOVE|FLAP)|SECURITY|STP|HEALTH|REPORT"))
                     mappings.put(parts[0],parts[1]);
             }
-            var address=InetAddress.getByName(bind);
-            if (!address.isSiteLocalAddress() && !address.isLoopbackAddress()) throw new IOException();
+            boolean container = "container".equals(bind);
+            var address = InetAddress.getByName(container ? hostIp : bind);
+            if (container) {
+                if (!address.isSiteLocalAddress() || !address.getHostAddress().equals(hostIp)) throw new IOException();
+                address = InetAddress.getByName("0.0.0.0");
+            } else if (!address.isSiteLocalAddress() && !address.isLoopbackAddress()) throw new IOException();
             var transport = new DefaultUdpTransportMapping(new UdpAddress(address,port));
             transport.setMaxInboundMessageSize(65535);
             receiver = new Snmp(transport);
@@ -73,7 +78,7 @@ public class SwitchTrapReceiver implements CommandResponder {
     }
 
     public Map<String,Object> status() {
-        return Map.of("state",state,"rejected",rejected.sum(),"dropped",dropped.sum(),"failed",failed.sum(),"queued",worker.getQueue().size());
+        return Map.of("state",state,"port",port,"address","container".equals(bind) ? hostIp : bind,"rejected",rejected.sum(),"dropped",dropped.sum(),"failed",failed.sum(),"queued",worker.getQueue().size());
     }
 
     synchronized boolean allow(long second) {

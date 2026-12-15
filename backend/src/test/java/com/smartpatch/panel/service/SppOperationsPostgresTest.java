@@ -114,6 +114,18 @@ class SppOperationsPostgresTest {
             new IllegalStateException("raw transport detail")));
         Long failedJob = (Long) vct.requestManualTestForDevicePort(retryPort, "MANUAL", "test", true).get("id");
         assertThat(await(() -> vct.job(failedJob), "FAILED")).containsEntry("error_message", sshFailure);
+
+        var telnet = Map.<String, Object>of("vendorProfile", "CISCO_IOS", "username", "ops", "protocol", "TELNET");
+        assertThatThrownBy(() -> vct.saveCliConfig(switchId, telnet, "test"))
+            .isInstanceOf(ResponseStatusException.class).hasMessageContaining("切换协议");
+        var credentials = new java.util.HashMap<>(telnet);
+        credentials.put("password", "new-password");
+        vct.saveCliConfig(switchId, credentials, "test");
+        assertThat(vct.cliConfig(switchId)).containsEntry("protocol", "TELNET").containsEntry("ssh_port", 23)
+            .containsEntry("host_key_fingerprint", null).doesNotContainKeys("encrypted_password", "password");
+        org.mockito.Mockito.doReturn("Pair A length: 9 meters\nPair A state: Open").when(cli).execute(any(), anyList());
+        Long telnetJob = (Long) vct.requestManualTestForDevicePort(retryPort, "MANUAL", "test", true).get("id");
+        assertThat(await(() -> vct.job(telnetJob), "COMPLETED")).containsEntry("execution_mode", "TELNET_CLI");
     }
 
     @Test

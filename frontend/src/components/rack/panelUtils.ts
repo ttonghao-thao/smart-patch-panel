@@ -1,6 +1,7 @@
 import type { DevicePort, PortStatus } from '../../types/rackWorkbench';
 
 export const PORT_STATUS_COLOR: Record<PortStatus, string> = {
+  direct: '#0d9488',
   idle: '#94a3b8',
   pending: '#3b82f6',
   normal: '#22c55e',
@@ -14,6 +15,7 @@ export function portColor(port: DevicePort, selected = false) {
 
 export function statusLabel(status?: PortStatus) {
   return {
+    direct: '直连信息点',
     idle: '空闲',
     pending: '核验中',
     normal: '配线架 UID 匹配',
@@ -23,7 +25,7 @@ export function statusLabel(status?: PortStatus) {
 }
 
 export function portTooltip(port: DevicePort) {
-  const planned = port.plannedLinkedTo ? `${port.plannedLinkedTo.deviceId}/${port.plannedLinkedTo.portId}` : '无';
+  const planned = port.status === 'direct' ? '直连信息点' : port.plannedLinkedTo ? `${port.plannedLinkedTo.deviceId}/${port.plannedLinkedTo.portId}` : '无';
   return `${port.portName} · ${statusLabel(port.status)}\n规划连接：${planned}`;
 }
 

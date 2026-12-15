@@ -51,14 +51,14 @@ function measureImage(event: Event) {
 function planningPortClass(port: DevicePort) {
   if (!props.planningMode) return '';
   if (props.planningTargetType && props.device.type !== props.planningTargetType) return 'planning-disabled';
-  if (port.plannedLinkedTo || ['INACTIVE', 'DISABLED'].includes(String(port.resourceStatus || '').toUpperCase())) {
+  if (port.status === 'direct' || port.plannedLinkedTo || ['INACTIVE', 'DISABLED'].includes(String(port.resourceStatus || '').toUpperCase())) {
     return 'planning-disabled';
   }
   return ['switch', 'patchPanel'].includes(props.device.type) ? 'planning-eligible' : 'planning-disabled';
 }
 
 function hotspotTitle(port: DevicePort) {
-  if (props.planningMode && port.plannedLinkedTo) return `${portTooltip(port)} · 已被活动规划占用`;
+  if (props.planningMode && (port.status === 'direct' || port.plannedLinkedTo)) return `${portTooltip(port)} · 已被活动规划占用`;
   if (props.planningMode && props.planningTargetType && props.device.type !== props.planningTargetType) {
     return `${portTooltip(port)} · 下一端必须选择${props.planningTargetType === 'switch' ? '交换机' : '配线架'}端口`;
   }
@@ -199,6 +199,10 @@ function portStyle(port: DevicePort) {
 
 .rack-port-hotspot.idle {
   background: rgba(148, 163, 184, 0.25);
+}
+
+.rack-port-hotspot.direct {
+  background: rgba(13, 148, 136, 0.5);
 }
 
 .rack-port-hotspot.normal {

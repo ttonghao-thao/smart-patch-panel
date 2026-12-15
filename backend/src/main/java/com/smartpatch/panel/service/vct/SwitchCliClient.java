@@ -22,7 +22,11 @@ public interface SwitchCliClient {
         String password,
         String hostKeyFingerprint,
         int connectTimeoutSeconds,
-        int commandTimeoutSeconds
+        int commandTimeoutSeconds,
+        String protocol
     ) {
+        public Target(String host, int port, String username, String password, String fingerprint, int connect, int command) {
+            this(host, port, username, password, fingerprint, connect, command, "SSH");
+        }
     }
 }

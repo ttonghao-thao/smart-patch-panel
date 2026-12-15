@@ -47,7 +47,7 @@ class BasicDataPostgresTest {
             }
             org.flywaydb.core.Flyway.configure().dataSource(source).schemas(schema)
                 .locations("classpath:db/final-schema").load().migrate();
-            assertEquals("20", jdbc.queryForObject("select version from flyway_schema_history order by installed_rank desc limit 1", String.class));
+            assertEquals("21", jdbc.queryForObject("select version from flyway_schema_history order by installed_rank desc limit 1", String.class));
             var registry = new ResourceRegistry();
             var service = new BasicDataService(jdbc, registry, new GenericCrudService(jdbc, registry));
             assertEquals(4, service.options("device-types").size());

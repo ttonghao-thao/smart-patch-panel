@@ -32,9 +32,9 @@ public class PlannedLinkVerificationWorker {
     public void requestForRack(Long rackId, Long linkId, String operator) {
         List<Map<String, Object>> targets = jdbcTemplate.queryForList(
             """
-            select panel.panel_id, dtu.id as dtu_id, panel.online, dtu.online_status
+            select link.port_b_id, panel.panel_id, dtu.id as dtu_id, panel.online, dtu.online_status
             from planned_port_links link
-            join ports p on p.id = link.port_b_id
+            left join ports p on p.id = link.port_b_id
             left join dtu_panels panel on panel.device_id = p.device_id and panel.active
             left join dtu_controllers dtu on dtu.id = panel.dtu_id and not dtu.archived
             where link.id = ? and link.rack_id = ? and link.status = 'ACTIVE'
@@ -44,6 +44,9 @@ public class PlannedLinkVerificationWorker {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "规划链路不存在");
         }
         Map<String, Object> target = targets.get(0);
+        if (target.containsKey("port_b_id") && target.get("port_b_id") == null) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "直连信息点不支持配线架核验");
+        }
         if (targets.size() != 1 || target.get("dtu_id") == null) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "配线架未唯一绑定活动 DTU");
         }

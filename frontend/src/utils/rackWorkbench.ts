@@ -97,6 +97,7 @@ export function mapPortStatus(state?: PortLinkState | string): PortStatus {
     case 'FAILED':
     case 'ABNORMAL':
       return 'error';
+    case 'DIRECT': return 'direct';
     case 'UNKNOWN':
       return 'unknown';
     case 'PENDING':
@@ -148,7 +149,7 @@ export function portSummary(ports: DevicePort[]) {
   return ports.reduce((summary, port) => {
     summary[port.status] += 1;
     return summary;
-  }, { idle: 0, pending: 0, normal: 0, error: 0, unknown: 0 } as Record<PortStatus, number>);
+  }, { direct: 0, idle: 0, pending: 0, normal: 0, error: 0, unknown: 0 } as Record<PortStatus, number>);
 }
 
 function toWorkbenchDevice(
@@ -222,6 +223,7 @@ function linkPeerMap(links: PortLink[], deviceByPortId: Map<number, SnapshotDevi
   const result = new Map<number, DevicePort['linkedTo']>();
   links.forEach((link) => {
     const portA = Number(link.port_a_id);
+    if (link.port_b_id == null) return;
     const portB = Number(link.port_b_id);
     const deviceA = deviceByPortId.get(portA);
     const deviceB = deviceByPortId.get(portB);
@@ -249,6 +251,7 @@ function clampRatio(value: number) {
 
 function mapLinkStatus(link: PortLink): PortStatus {
   switch (link.verification_state) {
+    case 'DIRECT': return 'direct';
     case 'CORRECT': return 'normal';
     case 'ERROR': return 'error';
     case 'PENDING': return 'pending';

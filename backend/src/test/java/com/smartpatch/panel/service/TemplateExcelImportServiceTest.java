@@ -231,6 +231,28 @@ class TemplateExcelImportServiceTest {
     }
 
     @Test
+    void directRowImportsWithoutPanelNode() throws Exception {
+        var jdbc = mock(JdbcTemplate.class);
+        var topology = mock(PortTopologyService.class);
+        when(jdbc.queryForList(contains("where b.name = ?"), any(Object[].class)))
+            .thenReturn(List.of(location(1L, 10L, true)), List.of(location(1L, 20L, false)));
+        when(jdbc.queryForList(contains("from devices d"), any(Object[].class))).thenReturn(List.of(device(101L, 7L, "SWITCH")));
+        when(jdbc.queryForList(contains("from ports"), any(Object[].class))).thenReturn(List.of(port(11L, 1, "GE1")));
+        when(jdbc.queryForList(contains("from info_points"), any(Object[].class)))
+            .thenReturn(List.of(Map.of("id", 33L, "status", "ACTIVE")));
+        when(jdbc.queryForObject(contains("insert into static_links"), eq(Long.class), any(Object[].class))).thenReturn(44L);
+        when(jdbc.queryForObject(contains("insert into static_link_nodes"), eq(Long.class), any(Object[].class))).thenReturn(51L, 52L);
+        var service = new TemplateExcelImportService(jdbc, topology);
+        var preview = service.validateStaticLinks(workbook("静态链路信息", TemplateExcelImportService.STATIC_LINK_HEADERS,
+            List.of(List.of("一号楼", "一层", "弱电间", "配线间", "SW-01", "1", "GE1", "", "", "", "", "", "",
+                "一号楼", "一层", "办公室", "普通房间", "IP-001"))));
+        assertEquals(1, preview.get("validCount"));
+        assertEquals(1, service.commitStaticLinks(Map.of("importId", preview.get("importId"), "onlyValid", true)).get("imported"));
+        verify(topology).createStaticPlannedLink(7L, 11L, null, 33L, 44L, "IP-001 配线链路");
+        verify(jdbc, org.mockito.Mockito.times(2)).queryForObject(contains("insert into static_link_nodes"), eq(Long.class), any(Object[].class));
+    }
+
+    @Test
     void validateInfoPointsAcceptsLegacyXlsWorkbook() throws Exception {
         JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
         when(jdbcTemplate.queryForList(anyString(), any(Object[].class))).thenReturn(List.of(Map.of(

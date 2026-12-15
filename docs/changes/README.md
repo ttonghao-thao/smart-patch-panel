@@ -4,6 +4,8 @@
 
 ## 索引
 
+- [LINK-02 直连与交换机接入](2026-12-15-direct-cli.md)
+
 - [SPP-02 VCT SSH 连接测试失败诊断](2026-12-14-vct-ssh-diagnostics.md)
 
 - [CI-01 恢复开发分支完整检查](2026-12-13-ci.md)

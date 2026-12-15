@@ -85,6 +85,7 @@ interface MappingSyncPreview {
 
 const switchDevicePk = ref<number>();
 const switchPortPk = ref<number>();
+const direct = ref(false);
 const panelDevicePk = ref<number>();
 const panelPortPk = ref<number>();
 const planningVisible = ref(false);
@@ -123,8 +124,8 @@ const selectedInfoPointLocation = computed(() => [
   selectedInfoPoint.value?.floorName,
   selectedInfoPoint.value?.roomName
 ].filter(Boolean).join(' / '));
-const canSelectInfoPoint = computed(() => Boolean(selectedPanelPort.value));
-const canConfirm = computed(() => Boolean(selectedSwitchPort.value && selectedPanelPort.value && !saving.value));
+const canSelectInfoPoint = computed(() => Boolean(direct.value ? selectedSwitchPort.value : selectedPanelPort.value));
+const canConfirm = computed(() => Boolean(selectedSwitchPort.value && (direct.value ? selectedInfoPoint.value : selectedPanelPort.value) && !saving.value));
 const filteredLinks = computed(() => {
   const keyword = linkKeyword.value.trim().toLowerCase();
   return props.snapshot.plannedLinks.filter((link) => {
@@ -214,8 +215,15 @@ function infoPointRowClass({ row }: { row: InfoPointOption }) {
   return row.id === selectedInfoPointPk.value ? 'planning-info-point-row--selected' : '';
 }
 
+function ledgerPath(link: PortLink) {
+  const path = [`${link.switch_device_id} / ${link.switch_port_name}`];
+  if (link.port_b_id != null) path.push(`${link.panel_device_id} / ${link.panel_port_name}`);
+  path.push(link.info_point_code || '未绑定信息点');
+  return path.join(' → ');
+}
+
 function openPlanning() {
-  if (!selectedSwitchPort.value || !selectedPanelPort.value) {
+  if (!selectedSwitchPort.value || (!direct.value && !selectedPanelPort.value)) {
     ElMessage.warning('请先选择交换机端口和配线架端口');
     return;
   }
@@ -228,18 +236,19 @@ function openPlanning() {
   void loadInfoPoints();
 }
 
-function selectEndpointPorts(switchPortId: number, panelPortId: number) {
+function selectEndpointPorts(switchPortId: number, panelPortId: number | null) {
   const switchDetail = switchDevices.value.find((detail) => detail.ports.some((port) => port.id === switchPortId));
   const panelDetail = panelDevices.value.find((detail) => detail.ports.some((port) => port.id === panelPortId));
-  if (!switchDetail || !panelDetail) return false;
+  if (!switchDetail || (panelPortId != null && !panelDetail)) return false;
+  direct.value = panelPortId == null;
   switchDevicePk.value = switchDetail.device.id;
-  panelDevicePk.value = panelDetail.device.id;
+  panelDevicePk.value = panelDetail?.device.id;
   switchPortPk.value = switchPortId;
-  panelPortPk.value = panelPortId;
+  panelPortPk.value = panelPortId ?? undefined;
   return true;
 }
 
-async function openForPorts(switchPortId: number, panelPortId: number) {
+async function openForPorts(switchPortId: number, panelPortId: number | null) {
   if (!selectEndpointPorts(switchPortId, panelPortId)) {
     ElMessage.error('所选端口不在当前机柜快照中，请刷新后重试');
     return;
@@ -248,7 +257,7 @@ async function openForPorts(switchPortId: number, panelPortId: number) {
 }
 
 async function openInfoPointEditor(link: PortLink) {
-  if (!selectEndpointPorts(Number(link.port_a_id), Number(link.port_b_id))) {
+  if (!selectEndpointPorts(Number(link.port_a_id), link.port_b_id)) {
     ElMessage.error('规划链路端点无法定位，请刷新后重试');
     return;
   }
@@ -265,12 +274,12 @@ async function openInfoPointEditor(link: PortLink) {
 async function loadInfoPoints(resetSelection = true) {
   if (resetSelection) selectedInfoPointPk.value = undefined;
   infoPoints.value = [];
-  if (!canSelectInfoPoint.value || !selectedPanelPort.value) return;
+  if (!canSelectInfoPoint.value) return;
   loadingInfoPoints.value = true;
   try {
     const { data } = await http.get<InfoPointOption[]>(`/racks/${props.rackId}/available-info-points`, {
       params: {
-        panelPortId: selectedPanelPort.value.id,
+        ...(direct.value ? { switchPortId: selectedSwitchPort.value?.id } : { panelPortId: selectedPanelPort.value?.id }),
         floorId: planningFloorId.value,
         roomId: planningRoomId.value,
         keyword: infoPointKeyword.value.trim() || undefined,
@@ -286,7 +295,7 @@ async function loadInfoPoints(resetSelection = true) {
 }
 
 async function createPlannedLink() {
-  if (!selectedSwitchPort.value || !selectedPanelPort.value) return;
+  if (!canConfirm.value || !selectedSwitchPort.value) return;
   saving.value = true;
   try {
     if (editingLink.value) {
@@ -296,9 +305,9 @@ async function createPlannedLink() {
     } else {
       await http.post(`/racks/${props.rackId}/planned-links`, {
         portAId: selectedSwitchPort.value.id,
-        portBId: selectedPanelPort.value.id,
+        portBId: direct.value ? null : selectedPanelPort.value?.id,
         infoPointId: selectedInfoPointPk.value,
-        label: `${selectedSwitch.value?.device.deviceId}:${selectedSwitchPort.value.port_id}-${selectedPanel.value?.device.deviceId}:${selectedPanelPort.value.port_id}`
+        label: direct.value ? `直连 ${selectedSwitch.value?.device.deviceId}:${selectedSwitchPort.value.port_id}` : `${selectedSwitch.value?.device.deviceId}:${selectedSwitchPort.value.port_id}-${selectedPanel.value?.device.deviceId}:${selectedPanelPort.value?.port_id}`
       });
     }
     planningVisible.value = false;
@@ -515,7 +524,7 @@ async function removeLink(link: PortLink) {
       clearMappingFirst = true;
     } else {
       await ElMessageBox.confirm(
-        `确认移除 ${link.switch_device_id || '-'} / 端口ID ${link.switch_port_id || '-'} 到 ${link.panel_device_id || '-'} / 端口ID ${link.panel_port_id || '-'} 的规划链路？`,
+        `确认移除 ${ledgerPath(link)} 的规划链路？`,
         '移除规划链路',
         { type: 'warning', confirmButtonText: '确认移除', cancelButtonText: '取消' }
       );
@@ -551,12 +560,17 @@ async function removeLink(link: PortLink) {
     <section v-if="canOperate" class="planning-section endpoint-planning-section">
       <div class="planning-heading">
         <h4>新建链路</h4>
-        <el-tag :type="selectedSwitchPort && selectedPanelPort ? 'success' : 'info'">
-          {{ selectedSwitchPort && selectedPanelPort ? '端点已就绪' : '请选择两个端点' }}
+        <el-tag :type="selectedSwitchPort && (direct || selectedPanelPort) ? 'success' : 'info'">
+          {{ selectedSwitchPort && (direct || selectedPanelPort) ? '端点已就绪' : '请选择端口' }}
         </el-tag>
       </div>
 
-      <p class="planning-mode-help">可直接在机柜立面依次点击交换机端口、配线架端口；下面的下拉框用于精确查找或无图形端口时兜底。</p>
+      <el-radio-group v-model="direct" size="small">
+        <el-radio-button :value="false">经配线架</el-radio-button>
+        <el-radio-button :value="true">直连信息点</el-radio-button>
+      </el-radio-group>
+      <p v-if="direct" class="planning-mode-help">选择交换机端口和信息点即可。无端口理线架无需登记，不支持 RFID、配线架亮灯或 UID 映射。</p>
+      <p v-else class="planning-mode-help">可直接在机柜立面依次点击交换机端口、配线架端口；下面的下拉框用于精确查找或无图形端口时兜底。</p>
 
       <div class="endpoint-block">
         <strong><span class="step-index">1</span>交换机端口</strong>
@@ -575,7 +589,7 @@ async function removeLink(link: PortLink) {
         </div>
       </div>
 
-      <div class="endpoint-block">
+      <div v-if="!direct" class="endpoint-block">
         <strong><span class="step-index">2</span>配线架端口</strong>
         <div class="endpoint-fields">
           <el-select v-model="panelDevicePk" filterable placeholder="配线架">
@@ -593,7 +607,7 @@ async function removeLink(link: PortLink) {
       </div>
 
       <div v-if="canOperate" class="rack-link-actions endpoint-create-action">
-        <el-button type="primary" :icon="Connection" :disabled="!selectedSwitchPort || !selectedPanelPort" @click="openPlanning">继续选择信息点</el-button>
+        <el-button type="primary" :icon="Connection" :disabled="!selectedSwitchPort || (!direct && !selectedPanelPort)" @click="openPlanning">继续选择信息点</el-button>
       </div>
     </section>
 
@@ -606,6 +620,7 @@ async function removeLink(link: PortLink) {
         <el-input v-model="linkKeyword" clearable placeholder="搜索设备、端口、信息点或 DTU" />
         <el-select v-model="linkStateFilter" clearable placeholder="全部核验状态">
           <el-option label="待核验" value="PENDING" />
+          <el-option label="直连信息点" value="DIRECT" />
           <el-option label="配线架 UID 匹配" value="CORRECT" />
           <el-option label="异常" value="ERROR" />
           <el-option label="未知" value="UNKNOWN" />
@@ -625,8 +640,8 @@ async function removeLink(link: PortLink) {
           :class="{ 'link-ledger-row--selected': Number(selectedLink?.id) === Number(link.id) }"
           @click="chooseLink(link)"
         >
-          <span class="link-ledger-path" :title="`${link.switch_device_id} / ${link.switch_port_name} → ${link.panel_device_id} / ${link.panel_port_name}`">
-            {{ link.switch_device_id }} / {{ link.switch_port_name }} → {{ link.panel_device_id }} / {{ link.panel_port_name }}
+          <span class="link-ledger-path" :title="ledgerPath(link)">
+            {{ ledgerPath(link) }}
           </span>
           <el-tag size="small" :type="portStateMeta(link.verification_state).type">{{ portStateMeta(link.verification_state).label }}</el-tag>
         </button>
@@ -639,16 +654,18 @@ async function removeLink(link: PortLink) {
           <strong>链路 #{{ selectedLink.id }}</strong>
           <div class="selected-link-tags">
             <el-tag size="small" :type="selectedLink.source === 'STATIC' ? 'warning' : 'success'">{{ selectedLink.source === 'STATIC' ? '静态导入' : '手动创建' }}</el-tag>
-            <el-tag size="small" :type="selectedLink.mapping_version ? mappingStatusType(selectedLink.mapping_sync_status) : 'info'">{{ selectedLink.mapping_version ? mappingStatusLabel(selectedLink.mapping_sync_status) : '未配置' }}</el-tag>
+            <el-tag size="small" v-if="selectedLink.port_b_id" :type="selectedLink.mapping_version ? mappingStatusType(selectedLink.mapping_sync_status) : 'info'">{{ selectedLink.mapping_version ? mappingStatusLabel(selectedLink.mapping_sync_status) : '未配置' }}</el-tag>
           </div>
         </div>
         <dl>
           <dt>交换机</dt>
           <dd>{{ selectedLink.switch_device_id }} · 端口ID {{ selectedLink.switch_port_id }} · {{ selectedLink.switch_port_name }} · {{ linkUPosition(selectedLink.switch_start_u ?? undefined, selectedLink.switch_u_height ?? undefined) }}</dd>
-          <dt>配线架</dt>
-          <dd>{{ selectedLink.panel_device_id }} · 端口ID {{ selectedLink.panel_port_id }} · {{ selectedLink.panel_port_name }} · {{ linkUPosition(selectedLink.panel_start_u ?? undefined, selectedLink.panel_u_height ?? undefined) }}</dd>
+          <dt>接入方式</dt>
+          <dd v-if="!selectedLink.port_b_id">直连信息点 · RFID 与 DTU 映射不适用</dd>
+          <dd v-else>{{ selectedLink.panel_device_id }} · 端口ID {{ selectedLink.panel_port_id }} · {{ selectedLink.panel_port_name }} · {{ linkUPosition(selectedLink.panel_start_u ?? undefined, selectedLink.panel_u_height ?? undefined) }}</dd>
           <dt>信息点</dt>
           <dd>{{ selectedLink.info_point_code || '-' }} · {{ [selectedLink.info_point_building_name, selectedLink.info_point_floor_name, selectedLink.info_point_room_name].filter(Boolean).join(' / ') || '-' }}</dd>
+          <template v-if="selectedLink.port_b_id">
           <dt>配线架 RFID 核验</dt>
           <dd>{{ verificationReasonText(selectedLink.verification_reason_code) }}（{{ selectedLink.verification_reason_code || 'AWAITING_EVIDENCE' }}）</dd>
           <dt>RFID 映射</dt>
@@ -665,6 +682,7 @@ async function removeLink(link: PortLink) {
             <span v-else>尚无设备确认记录</span>
             <span v-if="selectedLink.mapping_sync_status === 'FAILED'">失败原因：{{ selectedLink.mapping_last_error_message || '未记录' }}{{ selectedLink.mapping_last_error_code != null ? '（' + selectedLink.mapping_last_error_code + '）' : '' }}</span>
           </dd>
+          </template>
           <dt>交换机 SNMP 诊断</dt>
           <dd class="mapping-status-cell">
             <span>{{ switchDiagnosticLabel[selectedLink.switch_diagnostic_status || 'UNBOUND'] }}</span>
@@ -674,7 +692,7 @@ async function removeLink(link: PortLink) {
         </dl>
         <span v-if="mappingCommand?.commandId" class="mapping-command-hint">最近命令 {{ mappingCommand.commandNo || mappingCommand.commandId }}：{{ mappingCommand.status }}</span>
         <div v-if="canOperate" class="planned-link-actions">
-          <el-button text type="primary" :loading="verifyingLinkId === Number(selectedLink.id)" @click="reverifyLink(selectedLink)">重新核验</el-button>
+          <el-button v-if="selectedLink.port_b_id" text type="primary" :loading="verifyingLinkId === Number(selectedLink.id)" @click="reverifyLink(selectedLink)">重新核验</el-button>
           <el-button v-if="selectedLink.dtu_id" text type="primary" :loading="mappingSyncingLinkId === Number(selectedLink.id)" @click="syncPlannedLinkMapping(selectedLink, 'CURRENT')">采用当前 UID</el-button>
           <el-button v-if="selectedLink.dtu_id" text type="warning" :loading="mappingSyncingLinkId === Number(selectedLink.id)" @click="syncPlannedLinkMapping(selectedLink, 'CLEAR')">清除期望映射</el-button>
           <el-button v-if="selectedLink.source === 'MANUAL'" text type="primary" :icon="EditPen" @click="openInfoPointEditor(selectedLink)">{{ selectedLink.info_point_id ? '变更信息点' : '补充信息点' }}</el-button>
@@ -716,17 +734,17 @@ async function removeLink(link: PortLink) {
         <el-input v-model="infoPointKeyword" clearable placeholder="信息点、IP、MAC、主机或部门" @keyup.enter="loadInfoPoints()">
           <template #append><el-button @click="loadInfoPoints()">搜索</el-button></template>
         </el-input>
-        <span class="planning-filter-help">仅显示配线架所在楼栋内未占用的信息点</span>
+        <span class="planning-filter-help">仅显示机柜所在楼栋内未占用的信息点</span>
       </div>
 
-      <div class="planning-path-overview">
+      <div class="planning-path-overview" :class="{ direct }">
         <article class="planning-path-node">
           <span class="planning-path-node-title">交换机</span>
           <strong>{{ selectedSwitch?.device.deviceId }}</strong>
           <span>端口ID {{ selectedSwitchPort?.port_id }} · {{ selectedSwitchPort?.port_name }} · {{ uPosition(selectedSwitch) }}</span>
         </article>
-        <el-icon class="planning-path-arrow"><ArrowRightBold /></el-icon>
-        <article class="planning-path-node">
+        <el-icon v-if="!direct" class="planning-path-arrow"><ArrowRightBold /></el-icon>
+        <article v-if="!direct" class="planning-path-node">
           <span class="planning-path-node-title">配线架</span>
           <strong>{{ selectedPanel?.device.deviceId }}</strong>
           <span>端口ID {{ selectedPanelPort?.port_id }} · {{ selectedPanelPort?.port_name }} · {{ uPosition(selectedPanel) }}</span>
@@ -735,14 +753,14 @@ async function removeLink(link: PortLink) {
         <article class="planning-path-node planning-path-node--info-point">
           <span class="planning-path-node-title">信息点</span>
           <strong>{{ selectedInfoPoint?.infoPointId || '暂未选择' }}</strong>
-          <span>{{ selectedInfoPointLocation || '信息点可在创建后补充' }}</span>
+          <span>{{ selectedInfoPointLocation || (direct ? '直连必须选择信息点' : '信息点可在创建后补充') }}</span>
         </article>
       </div>
 
       <div class="planning-info-heading">
-        <h4>选择信息点（可选）</h4>
+        <h4>{{ direct ? '选择信息点（必选）' : '选择信息点（可选）' }}</h4>
         <div class="planning-info-heading-actions">
-          <el-button v-if="selectedInfoPointPk" text type="primary" @click="clearInfoPointSelection">暂不选择信息点</el-button>
+          <el-button v-if="!direct && selectedInfoPointPk" text type="primary" @click="clearInfoPointSelection">暂不选择信息点</el-button>
           <span>共 {{ infoPoints.length }} 条可用</span>
         </div>
       </div>
@@ -777,12 +795,12 @@ async function removeLink(link: PortLink) {
       <template #footer>
         <div class="planning-dialog-footer">
           <span class="planning-selection-summary">
-            {{ selectedInfoPoint ? `已选择：信息点 ${selectedInfoPoint.infoPointId}` : '未选择信息点，将仅创建交换机端口与配线架端口规划' }}
+            {{ selectedInfoPoint ? `已选择：信息点 ${selectedInfoPoint.infoPointId}` : direct ? '请选择直连信息点' : '未选择信息点，将仅创建交换机端口与配线架端口规划' }}
           </span>
           <div class="planning-dialog-actions">
             <el-button @click="planningVisible = false">取消</el-button>
             <el-button type="primary" :icon="Connection" :loading="saving" :disabled="!canConfirm" @click="createPlannedLink">
-              {{ editingLink ? '保存信息点' : (selectedInfoPoint ? '创建完整规划' : '创建端口链路') }}
+              {{ editingLink ? '保存信息点' : (direct ? '创建直连' : selectedInfoPoint ? '创建完整规划' : '创建端口链路') }}
             </el-button>
           </div>
         </div>
@@ -1027,6 +1045,7 @@ async function removeLink(link: PortLink) {
   line-height: 1.5;
 }
 
+.planning-path-overview.direct { grid-template-columns: minmax(0, 1fr) 52px minmax(0, 1fr); }
 .planning-path-overview {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 52px minmax(0, 1fr) 52px minmax(0, 1fr);

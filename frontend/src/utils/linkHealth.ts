@@ -34,6 +34,7 @@ export interface LinkPage {
   alerts: { id: number; title: string; lifecycle_status: string; parent_alert_id?: number; recovered_at?: string }[];
 }
 const labels: Record<string,string> = {
+  NOT_APPLICABLE:'不适用（直连）',
   ...healthLabels, UP:'UP', DOWN:'DOWN', FAILED:'失败', ONLINE:'在线', OFFLINE:'离线', UNREACHABLE:'DTU 不可达',
   CORRECT:'UID 匹配', ERROR:'核验异常', MATCH:'符合登记', LOST:'未观测到登记 MAC', PENDING:'待核验',
   VCT_FAULT:'近期 VCT 检测异常', CONNECT:'跳线插入', DISCONNECT:'跳线拔出', MOVE:'跳线移动',

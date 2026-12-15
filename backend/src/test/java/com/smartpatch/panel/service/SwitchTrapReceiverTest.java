@@ -9,6 +9,23 @@ import org.snmp4j.mp.SnmpConstants;
 import org.snmp4j.smi.*;
 
 class SwitchTrapReceiverTest {
+    @Test void containerListenerRequiresPrivateHostAndReportsDestination() throws Exception {
+        var receiver = new SwitchTrapReceiver(null, null, null);
+        receiver.bind = "container";
+        receiver.privateOids = "";
+        receiver.port = 0;
+        try {
+            receiver.hostIp = "0.0.0.0";
+            receiver.start();
+            assertThat(receiver.status()).containsEntry("state", "ERROR");
+            receiver.hostIp = "192.168.10.20";
+            receiver.start();
+            assertThat(receiver.status()).containsEntry("state", "LISTENING").containsEntry("address", receiver.hostIp);
+        } finally {
+            receiver.close();
+        }
+    }
+
     @Test void parseAndRedact() {
         PDU pdu=new PDU();
         pdu.setType(PDU.TRAP);

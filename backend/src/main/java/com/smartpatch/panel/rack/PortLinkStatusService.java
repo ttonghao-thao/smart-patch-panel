@@ -14,7 +14,7 @@ public class PortLinkStatusService {
     private final JdbcTemplate jdbcTemplate;
 
     public PortStatusView calculate(Long portId, Long plannedLinkId, Long plannedPeerId, String verificationState, String reasonCode) {
-        PortLinkState state = plannedPeerId == null
+        PortLinkState state = "DIRECT".equals(verificationState) ? PortLinkState.DIRECT : plannedPeerId == null
             ? PortLinkState.IDLE
             : verificationState == null ? PortLinkState.PENDING : PortLinkState.valueOf(verificationState);
         return new PortStatusView(portId, plannedLinkId, plannedPeerId, state, reasonCode);
@@ -34,8 +34,8 @@ public class PortLinkStatusService {
         List<Map<String, Object>> plannedRows = jdbcTemplate.queryForList(
             """
                 select link.id, link.port_a_id, link.port_b_id,
-                       coalesce(verification.state, 'PENDING') as verification_state,
-                       coalesce(verification.reason_code, 'AWAITING_EVIDENCE') as reason_code
+                       case when link.port_b_id is null then 'DIRECT' else coalesce(verification.state, 'PENDING') end as verification_state,
+                       case when link.port_b_id is null then 'NOT_APPLICABLE' else coalesce(verification.reason_code, 'AWAITING_EVIDENCE') end as reason_code
                 from planned_port_links link
                 left join planned_link_verifications verification on verification.planned_link_id = link.id
                 where link.rack_id = ? and link.status = 'ACTIVE'
@@ -52,11 +52,11 @@ public class PortLinkStatusService {
             String state = String.valueOf(row.get("verification_state"));
             String reasonCode = String.valueOf(row.get("reason_code"));
             plannedLinkIds.put(number(row.get("port_a_id")), linkId);
-            plannedLinkIds.put(number(row.get("port_b_id")), linkId);
+            if (row.get("port_b_id") != null) plannedLinkIds.put(number(row.get("port_b_id")), linkId);
             verificationStates.put(number(row.get("port_a_id")), state);
-            verificationStates.put(number(row.get("port_b_id")), state);
+            if (row.get("port_b_id") != null) verificationStates.put(number(row.get("port_b_id")), state);
             reasonCodes.put(number(row.get("port_a_id")), reasonCode);
-            reasonCodes.put(number(row.get("port_b_id")), reasonCode);
+            if (row.get("port_b_id") != null) reasonCodes.put(number(row.get("port_b_id")), reasonCode);
         }
         return portRows.stream()
             .map(row -> number(row.get("id")))
@@ -75,6 +75,7 @@ public class PortLinkStatusService {
         for (Map<String, Object> row : rows) {
             Long portA = number(row.get("port_a_id"));
             Long portB = number(row.get("port_b_id"));
+            if (portB == null) continue;
             peers.putIfAbsent(portA, portB);
             peers.putIfAbsent(portB, portA);
         }

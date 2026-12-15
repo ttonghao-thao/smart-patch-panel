@@ -1,11 +1,12 @@
 import type { TagProps } from 'element-plus';
 
-export type PortState = 'CORRECT' | 'ERROR' | 'UNKNOWN' | 'PENDING' | 'IDLE';
+export type PortState = 'DIRECT' | 'CORRECT' | 'ERROR' | 'UNKNOWN' | 'PENDING' | 'IDLE';
 
 const STATE_META: Record<PortState, { label: string; type: TagProps['type'] }> = {
   CORRECT: { label: '配线架 UID 匹配', type: 'success' },
   ERROR: { label: '错误', type: 'danger' },
   UNKNOWN: { label: '未知', type: 'warning' },
+  DIRECT: { label: '直连信息点', type: 'info' },
   PENDING: { label: '核验中', type: 'primary' },
   IDLE: { label: '空闲', type: 'info' }
 };
@@ -92,6 +93,7 @@ export function deviceTypeLabel(type: unknown) {
 }
 
 export function peerLabel(port: Record<string, any>) {
+  if (port.state === 'DIRECT') return `直连 · ${port.infoPointCode || '信息点'}`;
   const device = port.plannedPeerDeviceId;
   const businessPort = port.plannedPeerBusinessPortId;
   const name = port.plannedPeerPortName;

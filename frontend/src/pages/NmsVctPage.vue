@@ -42,7 +42,7 @@ const riskConfirmed = ref(false);
 const rawVisible = ref(false);
 const configSwitchId = ref<number>();
 const config = reactive({
-  vendorProfile:'', sshPort:22, username:'', password:'', hostKeyFingerprint:'',
+  protocol:'SSH', vendorProfile:'', sshPort:22, username:'', password:'', hostKeyFingerprint:'',
   connectTimeoutSeconds:10, commandTimeoutSeconds:45, enabled:true, passwordConfigured:false
 });
 const detailId = computed(() => queryId(route.query.vctJobId));
@@ -65,9 +65,9 @@ const unavailable = computed(() => {
     return readiness.data.value?.last_poll_diagnostic || '端口没有近期有效的 SNMP 观测，请先重新采集';
   }
   if (!readiness.data.value?.credentialEncryptionConfigured) return '服务端未配置 VCT 凭据加密';
-  if (!readiness.data.value?.configured || !readiness.data.value?.enabled) return '交换机未启用 CLI / SSH 配置';
+  if (!readiness.data.value?.configured || !readiness.data.value?.enabled) return '交换机未启用 CLI 配置';
   if (readiness.data.value?.last_test_status === 'FAILED') {
-    return readiness.data.value.last_test_message || 'SSH 连接验证失败，请复核配置和主机指纹';
+    return readiness.data.value.last_test_message || 'CLI 连接验证失败，请复核配置';
   }
   return '';
 });
@@ -202,11 +202,17 @@ async function openConfig() {
   const data = await configuration.run(signal => http.get('/nms-vct/switches/' + id + '/cli-config',{signal}).then(response => response.data),true);
   if (!data || id !== target.switchId) { configError.value = configuration.error.value; return; }
   Object.assign(config,{
-    vendorProfile:data.vendor_profile || '',sshPort:data.ssh_port ?? 22,username:data.username || '',password:'',
+    protocol:data.protocol || 'SSH',vendorProfile:data.vendor_profile || '',sshPort:data.ssh_port ?? 22,username:data.username || '',password:'',
     hostKeyFingerprint:data.host_key_fingerprint || '',connectTimeoutSeconds:data.connect_timeout_seconds ?? 10,
     commandTimeoutSeconds:data.command_timeout_seconds ?? 45,enabled:data.enabled !== false,passwordConfigured:!!data.password_configured
   });
   configuring.value = true;
+}
+function changeProtocol() {
+  config.sshPort = config.protocol === 'SSH' ? 22 : 23;
+  config.hostKeyFingerprint = '';
+  config.password = '';
+  config.passwordConfigured = false;
 }
 async function probeFingerprint() {
   const id = configSwitchId.value;
@@ -220,7 +226,7 @@ async function probeFingerprint() {
       await ElMessageBox.confirm('从现场资料或交换机控制台独立核对以下指纹：' + data.hostKeyFingerprint,
         '核对 SSH 主机指纹',{type:'warning',confirmButtonText:'已独立核对',cancelButtonText:'取消'});
     } catch { return; }
-    if (configuring.value && id === configSwitchId.value) config.hostKeyFingerprint = data.hostKeyFingerprint;
+    if (config.protocol === 'SSH' && configuring.value && id === configSwitchId.value) config.hostKeyFingerprint = data.hostKeyFingerprint;
   } catch (error) { configError.value = errorText(error); }
   finally { busy.value = false; }
 }
@@ -235,7 +241,7 @@ async function saveConfig() {
     configuring.value = false;
     riskConfirmed.value = false;
     formError.value = '';
-    ElMessage.success('CLI / SSH 配置已保存');
+    ElMessage.success('CLI 配置已保存');
     void loadReadiness();
   } catch (error) { configError.value = errorText(error); }
   finally { busy.value = false; }
@@ -246,7 +252,7 @@ async function testConnection() {
   formError.value = '';
   try {
     await http.post('/nms-vct/switches/' + target.switchId + '/test-connection',null,{timeout:250000});
-    ElMessage.success('SSH 只读连接测试通过');
+    ElMessage.success('CLI 只读连接测试通过');
   } catch (error) { formError.value = errorText(error); }
   finally { busy.value = false; riskConfirmed.value = false; void loadReadiness(); }
 }
@@ -328,11 +334,12 @@ void capabilities.run(signal => http.get('/nms-vct/capabilities',{signal}).then(
         </el-form-item>
       </el-form>
       <h3>执行条件</h3>
-      <p>{{ unavailable || '目标为已绑定电口，已启用 CLI / SSH 配置。连接时会核对主机指纹。' }}</p>
+      <p v-if="readiness.data.value?.protocol === 'TELNET'">当前使用 Telnet 明文连接</p>
+      <p>{{ unavailable || '目标为已绑定电口，已启用 CLI 配置。' }}</p>
       <p v-if="target.alertId">关联告警 #{{ target.alertId }}。服务端会验证告警与目标端口的关系。</p>
       <div v-if="canConfigure && target.switchId" class="ops-actions">
-        <el-button :icon="Setting" :loading="configuration.loading.value" :disabled="busy" @click="openConfig">CLI / SSH 配置</el-button>
-        <el-button :disabled="!readiness.data.value?.enabled" :loading="busy" @click="testConnection">测试 SSH 连接</el-button>
+        <el-button :icon="Setting" :loading="configuration.loading.value" :disabled="busy" @click="openConfig">CLI 配置</el-button>
+        <el-button :disabled="!readiness.data.value?.enabled" :loading="busy" @click="testConnection">测试 CLI 连接</el-button>
       </div>
       <OpsError v-if="configError && !configuring" :error="configError" @retry="openConfig" />
       <el-alert v-if="formError && formError !== unavailable" type="error" :title="formError" :closable="false" />
@@ -342,22 +349,29 @@ void capabilities.run(signal => http.get('/nms-vct/capabilities',{signal}).then(
       <template #footer><el-button :disabled="busy" @click="creating=false">取消</el-button>
         <el-button type="primary" :disabled="!!unavailable || !riskConfirmed" :loading="busy" @click="submit">提交检测</el-button></template>
     </el-drawer>
-    <el-drawer v-model="configuring" append-to-body class="ops-drawer" title="CLI / SSH 配置" size="min(620px, 100vw)">
+    <el-drawer v-model="configuring" append-to-body class="ops-drawer" title="CLI 配置" size="min(620px, 100vw)">
       <el-form label-position="top">
+        <el-form-item label="连接方式">
+          <el-radio-group v-model="config.protocol" @change="changeProtocol">
+            <el-radio-button value="SSH">SSH</el-radio-button>
+            <el-radio-button value="TELNET">Telnet</el-radio-button>
+          </el-radio-group>
+        </el-form-item>
+        <el-alert v-if="config.protocol === 'TELNET'" type="warning" :closable="false" title="Telnet 明文传输账号、密码和命令，无法校验主机身份。仅限隔离管理网，切换协议须重新输入密码。" />
         <el-form-item label="厂商适配器"><el-select v-model="config.vendorProfile">
           <el-option v-for="profile in capabilities.data.value?.profiles || []" :key="profile.value" v-bind="profile" />
         </el-select></el-form-item>
         <div class="ops-filters">
-          <el-form-item label="SSH 端口"><el-input-number v-model="config.sshPort" :min="1" :max="65535" /></el-form-item>
+          <el-form-item label="连接端口"><el-input-number v-model="config.sshPort" :min="1" :max="65535" /></el-form-item>
           <el-form-item label="连接超时（秒）"><el-input-number v-model="config.connectTimeoutSeconds" :min="3" :max="60" /></el-form-item>
           <el-form-item label="命令超时（秒）"><el-input-number v-model="config.commandTimeoutSeconds" :min="10" :max="180" /></el-form-item>
         </div>
-        <el-form-item label="SSH 用户名"><el-input v-model="config.username" autocomplete="off" /></el-form-item>
-        <el-form-item label="SSH 密码"><el-input v-model="config.password" type="password" autocomplete="new-password"
+        <el-form-item label="用户名"><el-input v-model="config.username" autocomplete="off" /></el-form-item>
+        <el-form-item label="密码"><el-input v-model="config.password" type="password" autocomplete="new-password"
           :placeholder="config.passwordConfigured ? '留空保留已保存密码' : '首次配置需要填写'" /></el-form-item>
-        <el-form-item label="SSH 主机指纹"><el-input v-model="config.hostKeyFingerprint" placeholder="SHA256:…" />
+        <el-form-item v-if="config.protocol === 'SSH'" label="SSH 主机指纹"><el-input v-model="config.hostKeyFingerprint" placeholder="SHA256:…" />
           <el-button :disabled="busy" @click="probeFingerprint">探测并核对指纹</el-button></el-form-item>
-        <el-form-item label="启用 CLI / SSH"><el-switch v-model="config.enabled" /></el-form-item>
+        <el-form-item label="启用 CLI"><el-switch v-model="config.enabled" /></el-form-item>
       </el-form>
       <el-alert v-if="configError" type="error" :title="configError" :closable="false" />
       <template #footer>

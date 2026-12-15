@@ -113,7 +113,7 @@ public class RackController extends BaseCrudController<Rack> {
                        (select count(*) from planned_port_links link
                          left join planned_link_verifications verification on verification.planned_link_id = link.id
                          where link.rack_id = rack.id and link.status = 'ACTIVE'
-                           and coalesce(verification.state, 'PENDING') = 'PENDING') as "pendingLinkCount"
+                           and link.port_b_id is not null and coalesce(verification.state, 'PENDING') = 'PENDING') as "pendingLinkCount"
                 from racks rack
                 join rooms room on room.id = rack.room_id and room.wiring_room = true
                 join floors floor on floor.id = room.floor_id

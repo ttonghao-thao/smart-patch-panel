@@ -2,7 +2,7 @@
 
 smart-patch-panel 管理楼宇、弱电空间、机柜、设备、端口及规划链路。Vue 前端、Spring Boot 后端、Python CAD 转换器和 PostgreSQL/Redis 由仓库维护，经 Linux Compose 交付。DTU、RS485 配线架固件和交换机由外部提供。
 
-平台接收 DTU 上报，用配线架实测 RFID 核验规划，独立采集交换机 SNMP 并提供受控 SSH VCT。CAD 识别先产生候选，再经复核发布。独立巡检、园区 GIS/光缆、通用 DWG/GeoJSON 和桌面客户端处于当前范围外。生产状态与剩余验收见 [恢复检查点](TASK_BOARD.md#恢复检查点)。
+平台接收 DTU 上报，用配线架实测 RFID 核验规划，独立采集交换机 SNMP 并提供受控 SSH/Telnet VCT。支持交换机端口直连信息点，直连无配线架实测证据。CAD 识别先产生候选，再经复核发布。独立巡检、园区 GIS/光缆、通用 DWG/GeoJSON 和桌面客户端处于当前范围外。生产状态与剩余验收见 [恢复检查点](TASK_BOARD.md#恢复检查点)。
 
 MQTT 协议源为 `docs/线架系统功能需求与MQTT协议设计.md`。CAD 原始交付要求见 [B 级说明](<CAD-DXF文件交付与系统处理说明（B级）.docx>)，差异按 [CAD 任务](TASK_BOARD.md#cad) 核对。
 

@@ -2,6 +2,8 @@
 
 ## 恢复检查点
 
+- LINK-02 · 2026-12-15 · `fix/cad-recognition-audit` · V21 直连与静态导入、SSH/Telnet、Trap 简化及大屏排序已实施。按[验证与现场步骤](changes/2026-12-15-direct-cli.md)核对交付 SHA 五项 CI。部署前备份，实机和生产验收待补。
+
 - SPP-02 · 2026-12-14 · SW1 探测主机指纹时 TCP 连接被拒绝，用户确认管理地址为 `192.168.98.240`。SW2 的只读 SSH 测试阶段仍待取证。V20 统一交换机运维失败反馈，现场部署后核对 SW1 的监听及管理网策略，再复测两台交换机。[取证与本地验证](changes/2026-12-14-vct-ssh-diagnostics.md)
 
 - CI-01 · 2026-12-14 · `fix/cad-recognition-audit` 已启用全部 PostgreSQL 测试和 Surefire 报告检查。本地 550 项通过。按[修复记录](changes/2026-12-13-ci.md)和交付 SHA 核对五项远端作业及后端零跳过。

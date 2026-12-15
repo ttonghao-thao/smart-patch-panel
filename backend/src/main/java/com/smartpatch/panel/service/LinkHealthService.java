@@ -21,8 +21,8 @@ public class LinkHealthService {
                 select *,2*coalesce(poll_seconds*1000,?)*interval '1 millisecond' as lifetime
                 from link_port_observations where last_poll_time>now()-2*coalesce(poll_seconds*1000,?)*interval '1 millisecond'
             ), observations as (
-                select l.*,coalesce(l.communication,'UNKNOWN') as management,
-                    coalesce(v.state,'UNKNOWN') as rfid,v.reason_code,v.panel_jumper_uid as uid,v.panel_observed_at,
+                select l.*,case when l.port_b_id is null then 'NOT_APPLICABLE' else coalesce(l.communication,'UNKNOWN') end as management,
+                    case when l.port_b_id is null then 'NOT_APPLICABLE' else coalesce(v.state,'UNKNOWN') end as rfid,v.reason_code,v.panel_jumper_uid as uid,v.panel_observed_at,
                     coalesce(p.oper_status,'UNKNOWN') as business,p.last_poll_time,p.speed_mbps,p.baseline_mbps,
                     p.crc_delta,p.prior_crc,p.prior_speed,p.prior_time,p.prior_oper,
                     test.result_status as vct,test.test_time,
@@ -116,7 +116,7 @@ public class LinkHealthService {
             select planned_link_id,plan_version,case
                 when rfid='ERROR' or business='DOWN' or quality='VCT_FAULT' then 'FAULT'
                 when management in ('OFFLINE','UNREACHABLE') or quality='DEGRADED' or terminal='LOST' then 'WARNING'
-                when rfid='CORRECT' and business='UP' and management='ONLINE' and terminal='MATCH'
+                when (port_b_id is null or (rfid='CORRECT' and management='ONLINE')) and business='UP' and terminal='MATCH'
                     and quality='NORMAL' then 'NORMAL' else 'UNKNOWN' end,to_jsonb(c) from classified c
             on conflict(planned_link_id) do update set evidence=excluded.evidence,status=excluded.status,
                 plan_version=excluded.plan_version,computed_at=now()

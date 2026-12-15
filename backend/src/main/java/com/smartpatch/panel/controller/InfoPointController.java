@@ -225,6 +225,11 @@ public class InfoPointController extends BaseCrudController<InfoPoint> {
     @Transactional
     @CacheEvict(value = "dashboard", allEntries = true)
     public Map<String, Object> delete(@PathVariable Long id) {
+        if (Boolean.TRUE.equals(jdbcTemplate.queryForObject("""
+            select exists(select from planned_port_links where info_point_id=? and status='ACTIVE' and port_b_id is null)
+            """, Boolean.class, id))) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "请先在机柜管理变更或移除直连链路");
+        }
         return super.delete(id);
     }
 
@@ -277,6 +282,23 @@ public class InfoPointController extends BaseCrudController<InfoPoint> {
         List<Map<String, Object>> staticNodes = staticLinkRows(id);
         List<Map<String, Object>> verifications = verificationRows(staticNodes);
         Map<String, Object> topology = topology(point, staticNodes, verifications);
+        var direct = jdbcTemplate.queryForList("""
+            select l.id as "plannedLinkId", d.device_id as "switchName", p.port_name as "switchPort",
+                   p.port_id as "switchBusinessPortId", d.rack_id as "switchRackId",
+                   d.start_u as "switchStartU", d.u_height as "switchUHeight", ip.code as "infoPointName"
+            from planned_port_links l join ports p on p.id=l.port_a_id join devices d on d.id=p.device_id
+            join info_points ip on ip.id=l.info_point_id
+            where l.info_point_id=? and l.status='ACTIVE' and l.port_b_id is null
+            """, id);
+        if (!direct.isEmpty()) {
+            topology = new LinkedHashMap<>(direct.get(0));
+            topology.put("hasSwitch", true);
+            topology.put("hasInfoPoint", true);
+            topology.put("hasTopology", true);
+            topology.put("hasPatchPanel", false);
+            topology.put("comparisonStatus", "DIRECT");
+            topology.put("relationStatus", "DIRECT");
+        }
         return Map.of(
             "point", point,
             "topology", topology,

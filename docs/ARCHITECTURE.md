@@ -16,13 +16,13 @@ flowchart LR
     Backend <--> MQTT[MQTT Broker]
     MQTT <--> DTU[外部DTU]
     DTU <--> Panel[RS485配线架]
-    Backend <-->|SNMP / SSH| Switch[外部交换机]
+    Backend <-->|SNMP / SSH / Telnet| Switch[外部交换机]
 ```
 
 | 模块 | 职责与代码入口 |
 |---|---|
 | Frontend | 页面、权限可见性、型号几何/机柜/楼层视图、异步任务反馈；业务页面按路由懒加载，ECharts、Three.js、OpenLayers只随对应页面进入；[AdminLayout.vue](../frontend/src/layout/AdminLayout.vue)、[index.ts](../frontend/src/router/index.ts) |
-| Backend | API、身份校验、业务事务、MQTT/SNMP/SSH适配、任务与审计；[pom.xml](../backend/pom.xml) |
+| Backend | API、身份校验、业务事务、MQTT/SNMP/SSH/Telnet适配、任务与审计；[pom.xml](../backend/pom.xml) |
 | cad-converter | CPU 单任务进程组执行格式标准化、矢量优先识别和 SVG 渲染；业务权限、复核与发布由 Backend 执行；[app.py](../cad-converter/app.py) |
 | PostgreSQL | 配置、设备投影、观测、任务和业务记录；Flyway 执行 final-schema V1 和后续增量迁移 |
 | Redis | Spring 业务缓存，例如 Dashboard 摘要；鉴权用户短缓存、Excel 预览及实时票据由 Backend 进程持有 |
@@ -40,7 +40,7 @@ flowchart LR
 | backend/.../service、rack | 资源、导入、扫描、机柜上架、端口读模型、规划核验等业务 |
 | backend/.../mqtt | Gateway、活动连接、入站收件箱、协议校验、消息投影、查询/response关联和超时 |
 | backend/.../security、config | JWT、用户详情缓存、首次改密、角色、CORS和实时连接配置 |
-| backend/.../service/snmp、service/vct | SNMP采集、固定厂商CLI适配、凭据加密、SSH执行和结果解析 |
+| backend/.../service/snmp、service/vct | SNMP采集、固定厂商CLI适配、凭据加密、SSH/Telnet执行和结果解析 |
 | backend/.../resource、phase2、nms | 通用资源注册表、告警/通知及遗留底层服务；仍在同一应用中 |
 | backend/src/main/resources/db/final-schema | 运行迁移见 [Schema 基线](DOMAIN_MODEL.md#schema) |
 
@@ -51,12 +51,12 @@ flowchart LR
 1. 人工资源：Vue → Axios → 专用Controller/Service或受限通用CRUD → PostgreSQL。通用资源按phase分组，观测/协议事实与任务记录只读，敏感字段由服务端移除；业务校验不由前端独占。
 2. MQTT观测：Paho按当前活动配置订阅 → 独立事务收件箱 → 按当前完整根Topic路由 → 协议/身份校验 → 业务投影和事实记录。根Topic可为多层，连接重载会重新订阅，路由器处理每条消息时读取当前根；未知DTU消息等待REGISTER重放，错误保留。[PahoMqttGateway.java](../backend/src/main/java/com/smartpatch/panel/mqtt/PahoMqttGateway.java)、[MqttMessageProcessor.java](../backend/src/main/java/com/smartpatch/panel/mqtt/MqttMessageProcessor.java)。
 3. 正式控制：业务服务 → 命令/等待集合/映射目标准备 → Gateway → 协议完成主题 → 状态或超时。旧通用commands/run、cancel已返回410，不能作为控制入口。[NmsCommandDispatchService.java](../backend/src/main/java/com/smartpatch/panel/service/NmsCommandDispatchService.java)、[CommandActionController.java](../backend/src/main/java/com/smartpatch/panel/controller/CommandActionController.java)。
-4. SNMP：已配置资产 → 采集接口/MAC → 唯一物理绑定 → MAC分析和交换机端口变化诊断。VCT另走SSHworker，不用SNMP模拟检测。[NmsSnmpPollingService.java](../backend/src/main/java/com/smartpatch/panel/service/NmsSnmpPollingService.java)、[NmsVctWorker.java](../backend/src/main/java/com/smartpatch/panel/service/vct/NmsVctWorker.java)。
+4. SNMP：已配置资产 → 采集接口/MAC → 唯一物理绑定 → MAC分析和交换机端口变化诊断。VCT另走 CLI worker，不用SNMP模拟检测。[NmsSnmpPollingService.java](../backend/src/main/java/com/smartpatch/panel/service/NmsSnmpPollingService.java)、[NmsVctWorker.java](../backend/src/main/java/com/smartpatch/panel/service/vct/NmsVctWorker.java)。
 5. 规划：保存规划及PENDING → 提交后读取在线配线架观测 → 比对实测与期望 UID → 保存核验 → 推送变化。采集失败不回滚已保存的规划。[PlannedLinkVerificationWorker.java](../backend/src/main/java/com/smartpatch/panel/rack/PlannedLinkVerificationWorker.java)。
 6. Excel：预校验保存为有TTL和容量上限的进程内预览；提交先原子占用importId，再按行事务执行，整批可部分成功。CAD：Backend 在 PostgreSQL 事务内保存任务和规则快照，按 FIFO 原子领取一个执行记录。FastAPI 以共享目录文件锁约束单任务进程组，并通过执行令牌隔离进度、心跳、原图和派生文件。识别只生成候选，管理员通过版本化复核和一个数据库事务完成发布。[TemplateExcelImportService.java](../backend/src/main/java/com/smartpatch/panel/service/TemplateExcelImportService.java)、[CadImportService.java](../backend/src/main/java/com/smartpatch/panel/service/CadImportService.java)。
 7. 报表：ReportController区分当前存量或期间事件语义；页面冻结最近成功请求的类型与筛选供展示、XLSX导出和分页下钻复用，并拒绝用已变更的输入解释旧结果。当前存量不接受日期；命令和端口告警使用各自事件时间。[ReportController.java](../backend/src/main/java/com/smartpatch/panel/controller/ReportController.java)、[ReportCenterPage.vue](../frontend/src/pages/ReportCenterPage.vue)。
 
-工单分配、处理、关闭及告警转工单由WorkOrderActionService在事务内更新状态与日志；告警转工单锁定告警行以避免并发重复。MQTT/SSH外部副作用不能靠数据库回滚撤回；正式控制入口分别定义失败与超时边界。完整缺口与处置入口见[TASK_BOARD](TASK_BOARD.md)。
+工单分配、处理、关闭及告警转工单由WorkOrderActionService在事务内更新状态与日志；告警转工单锁定告警行以避免并发重复。MQTT/CLI外部副作用不能靠数据库回滚撤回；正式控制入口分别定义失败与超时边界。完整缺口与处置入口见[TASK_BOARD](TASK_BOARD.md)。
 
 DTU 参数下发统一使用独立任务事务。先提交任务、目标、尝试及底层指令，再由 Backend 调用 MQTT Gateway。入站处理在同一事务记录报文及关联结果。后台依据持久化截止时间处理等待和重启遗留，不重放不确定发布。任务创建与重试使用租户级事务锁，设备并发由数据库唯一索引保护。 [接口与执行判据](INTERFACES.md#dtu-config-tasks)
 
@@ -78,7 +78,7 @@ DTU 参数下发统一使用独立任务事务。先提交任务、目标、尝�
 
 定时轮询、立即采集和扫描继续使用同一个 SNMP 适配与绑定服务。PostgreSQL 事务锁阻止同一交换机并发采集。扫描结果、MAC 快照及目标成功状态在一次事务提交，避免扫描与监控各写一套观测事实。批次汇总按持久化目标更新；服务重启将未完成状态转为可人工重试的未知结果。
 
-VCT 继续使用独立 SSH 队列和厂商适配器。数据库防止同一交换机并发检测；执行前复查目标身份、接口、地址和指纹。后台不重复执行结果不确定的任务。客户端串行轮询只负责读取状态，不影响后台执行。
+VCT 继续使用独立 CLI 队列和厂商适配器。数据库防止同一交换机并发检测；执行前复查目标身份、接口、地址、协议、端口和 SSH 指纹。后台不重复执行结果不确定的任务。客户端串行轮询只负责读取状态，不影响后台执行。
 
 ## 设备通信与主动运维
 

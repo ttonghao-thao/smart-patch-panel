@@ -69,8 +69,8 @@
 | 操作 | 请求与结果 |
 |---|---|
 | 型号配置 | PUT /api/device-model-management/models/{id}/configuration；panel-configuration为受限样张/端口保存；removed_port_ids必须与服务端差集一致；字段由DeviceModelManagementService解析 |
-| 规划创建/预检 | POST /api/racks/{rackId}/planned-links及/precheck；portAId/portBId（亦接受snake_case），创建可带infoPointId/label；都是配置端口主键 |
-| 移动/信息点 | PATCH .../planned-links/{linkId}/endpoint：movingEnd、targetPortId、expectedVersion、可选traceId（接受snake_case）；PUT .../info-point：infoPointId可空 |
+| 规划创建/预检 | POST /api/racks/{rackId}/planned-links及/precheck；portAId/portBId（亦接受snake_case），portBId 为空表示直连，portAId 必须是交换机端口主键，直连创建必填 infoPointId；label 可选 |
+| 移动/信息点 | PATCH .../planned-links/{linkId}/endpoint：movingEnd、targetPortId、expectedVersion、可选traceId（接受snake_case）；PUT .../info-point：仅经配线架的手工链路允许 infoPointId 为空 |
 | 核验/映射 | POST .../{linkId}/verify 向目标 panel_id 发送 READ_PANEL_STATUS，发布成功返回 PENDING；无有效目标、离线或同类查询在途返回 409，缺少规划返回 404；7.7 完成查询，目标端口缺失、旧回包及超时记 UNKNOWN；mapping-sync接mode（默认CURRENT）/jumperUid；DTU all发送前GET all/preview，范围跨整个DTU；GET mapping-sync/commands/{commandId}读结果 |
 | 控制测试 | POST /api/system/control-interface-test/commands：{dtuId,command,target,params}，dtuId为DTU台账主键；options/topology提供真实选择；GET commands/{commandId}读取结果和关联的MQTT回包 |
 | MQTT配置 | POST/PUT /api/system/mqtt-configs：client_id/broker_uri/username/password/root_topic/customer_id/enabled；client_id由环境约束；专用响应脱敏；root_topic支持多层并统一规范化 |
@@ -84,6 +84,8 @@
 `PUT /api/device-model-management/models/{id}/rear-image` 接收 multipart `file` 与 `expectedVersion`，按型号在库的高度生成同规格画布。成功返回 `id`、`panel_rear_image_url` 和更新后的 `version`，与正面配置共用版本校验，冲突返回 409。上传即更新型号背面地址、版本和更新时间。型号目录、型号编辑和机柜可视化返回可空的 `panel_rear_image_url`。运维人员可上传正背面样张，输出按型号在库的 U 高确定。1U、2U、4U 分别为 3200 × 300、3200 × 600、3200 × 1200，等比缩放后以透明边补齐。正背面均接受 PNG、JPG、JPEG，大小上限取 `APP_UPLOAD_MAX_FILE_SIZE_BYTES`，输出 PNG 跟随现有持久化目录。
 
 型号页使用 `POST /api/device-models/{id}/ports/detect?save=false`。已上传图片传 `imageUrl`，内置样张传 `imageUrl` 和 `imageData`。响应 `imageWidth`、`imageHeight` 为坐标基准；`calibrated=true` 表示命中了当前内置源图的标注。未匹配的图片使用像素候选和建议编号，需对照实物确认。
+
+机柜 GET /api/racks/{rackId}/available-info-points 的 panelPortId 与 switchPortId 二选一。直连用 switchPortId。直连返回 port_b_id=null、verification_state=DIRECT、verification_reason_code=NOT_APPLICABLE，端口概览 state=DIRECT、plannedStatus=PLANNED。链路诊断的 management、rfid 为 NOT_APPLICABLE。直连没有重新核验或映射下发能力。
 
 机柜 planned-links 和 visualization 的 plannedLinks 共用读模型。verification_state、verification_reason_code 和 verification_level 表示配线架 RFID 核验。switch_diagnostic_status 为 OBSERVED / UNBOUND / OFFLINE / STALE，最近采集的管理状态、运行状态、时间与最近有效变化独立展示。mapping_version、applied_mapping_version、mapping_applied_jumper_uid、mapping_last_error_code/message 分别展示平台请求、设备确认及交付错误。
 
@@ -189,6 +191,10 @@ CONTROL.payload={command,target,params}。下表target为报文目标，不是RE
 <a id="switch"></a>
 ## SNMP、SSH与VCT
 
+管理员 PUT /api/nms-vct/switches/{id}/cli-config 的 protocol 为 SSH（省略默认）或 TELNET。沿用 sshPort 和读取字段 ssh_port，默认分别为 22、23。切换协议须重填密码，SSH 必填 hostKeyFingerprint。配置与 readiness 返回 protocol。执行模式 SSH_CLI 或 TELNET_CLI，不自动降级。Telnet 仅支持用户名、密码和交互式命令提示符，不支持额外验证码、二次登录和提权。Telnet 仅限隔离管理网，传输无加密和主机身份验证。
+
+GET /api/nms/observations/traps 的 receiver 增加 address、port，容器模式显示宿主管理地址。启用方法见[部署手册](DEPLOYMENT.md#trap)。
+
 `POST /api/devices` 和 `PUT /api/devices/{id}` 允许交换机的 `ipAddress`、`snmpVersion`、`snmpCommunity` 分别留空，空白归一为 `null`。`snmpVersion` 填写时仅接受 v1 或 v2c。旧 v3 可查看，保存时可清空版本或改为受支持的版本。设备型号及上架校验继续按设备规则执行。
 
 Trap 使用 UDP 源地址校验，要求唯一启用采集的活动 SWITCH 资产与目标的管理 IP、版本、团体字一致，再校验请求版本与团体字。v1 使用 enterprise、agentAddress、genericTrap、specificTrap、timeTicks，v2c 记录 requestId、errorStatus、errorIndex，事件 OID 来自 snmpTrapOID。参数数组按报文顺序保留重复项，包含 oid、syntax、tag、value、hex、name、meaning。计数值使用字符串，字节串以 hex 为准，合法文本另供阅读。只取唯一正 ifIndex，不据此推断物理端口。仅标准或显式映射的通知安排复查。[范围与启用](DEPLOYMENT.md#trap)
@@ -211,7 +217,7 @@ OTA ZIP要求单manifest.yml/.yaml和单bin，校验大小及MD5/SHA256实际值
 GET `/api/information-points/import/template`和`/api/rack/static-links/import/template`返回现行空XLSX。对应POST validate接受multipart字段file（xlsx/xls），返回importId、createdAt、expiresAt、total、validCount、invalidCount、rows[{rowIndex,valid,data,errors}]；POST commit JSON引用importId，onlyValid默认true，信息点duplicateStrategy为overwrite/skip/error（默认overwrite，未知值也回落overwrite）。成功/失败行数以返回结果为准，不能按HTTP200宣称整批成功。
 
 - 信息点Sheet匹配“信息点”，15列顺序：楼栋名称、楼层名称、楼层号、房间名称、房间号、房间类型、信息点ID、信息点IP、信息点MAC、信息点主机名称、部门、联系人、电话、类型、重要程度。
-- 静态链路Sheet匹配“静态链路信息”，18列顺序分三组：交换机7列（楼栋名称、楼层名称、房间名称、房间类型、交换机ID、交换机端口ID、交换机端口名）；配线架6列（楼栋名称、楼层名称、房间名称、房间类型、配线架ID、配线架端口）；信息点5列（楼栋名称、楼层名称、房间名称、房间类型、信息点ID）。全部必填，不创建缺失位置。
+- 静态链路Sheet匹配“静态链路信息”，18列顺序分三组：交换机7列（楼栋名称、楼层名称、房间名称、房间类型、交换机ID、交换机端口ID、交换机端口名）；配线架6列（楼栋名称、楼层名称、房间名称、房间类型、配线架ID、配线架端口）；信息点5列（楼栋名称、楼层名称、房间名称、房间类型、信息点ID）。直连时 H–M 六列全空，其他列必填。经配线架时所有列必填。预览有效行返回 direct 布尔值。直连静态记录仅包含信息点、交换机端口两个节点与一个线段。不创建缺失位置。
 - 表头数量/顺序严格；静态附件旧4列及IODemo/demo不是当前模板。信息点导出同15列，可重新导入。端口ID含义见[领域标识](DOMAIN_MODEL.md#ports)，不能传数据库主键代替模板中的业务端口编号。
 - 预览为Backend进程内有界缓存，默认有效30分钟、最多100份且合计50000行，默认每60秒清理过期项；容量满返回429。提交开始即原子占用并移除importId，同一预览的并发或重复提交只有一个请求可执行；每行独立事务，整批可能部分成功。Backend重启、预览过期、正在/已经提交或请求切换实例后，提交返回400并要求重新上传校验；已提交数据不会撤销。多实例部署需粘性会话或接受重新校验。
 
@@ -306,7 +312,7 @@ I29 内部契约已由用户批准。`jobId` 按正十进制 ASCII 字符串传�
 <a id="spp-operations"></a>
 ## SPP 运维工作台
 
-分页字段为 `records, total, current, size`。可选 `from/to` 使用 `YYYY-MM-DD`，截止日包含全天，按数据库业务时间。登录账号可查询；O 可执行采集、扫描、分析、关闭事件、调整 MAC 策略与 VCT。A 可读取和管理 CLI 配置及探测指纹和测试 SSH。VIEWER 可查询，与身份相关的改密及实时票据仍可使用。现有账号和权限由 V10 保留。
+分页字段为 `records, total, current, size`。可选 `from/to` 使用 `YYYY-MM-DD`，截止日包含全天，按数据库业务时间。登录账号可查询；O 可执行采集、扫描、分析、关闭事件、调整 MAC 策略与 VCT。A 可读取和管理 CLI 配置及探测指纹和测试 CLI。VIEWER 可查询，与身份相关的改密及实时票据仍可使用。现有账号和权限由 V10 保留。
 
 交换机运维业务拒绝沿用 HTTP 状态，JSON `message` 指明实际操作条件或失败阶段。数据库访问失败使用安全说明，浏览器遇到无响应正文的网关错误或自身请求超时时会提示先核对操作状态。异步扫描与 VCT 以任务或目标的已保存原因作为现场证据。
 
@@ -327,7 +333,7 @@ I29 内部契约已由用户批准。`jobId` 按正十进制 ASCII 字符串传�
 | `GET /api/nms-mac/terminal?mac=` | 接收标准化完整 MAC；按观测交换机、接口、稳定配置端口和 VLAN 分组，保留每组最近观测及历史标记。 |
 | `GET/POST /api/nms-mac/policies`、`POST /policies/{id}/status` | 关联配置端口 `devicePortId`。查询支持角色、设备与策略状态；启停状态为 `ACTIVE/INACTIVE`，关闭保留历史。 |
 | `GET /api/nms-vct/history` | 默认全网，按 `switchId/switchPortId/devicePortId/jobStatus/resultStatus/triggerType/from/to` 搜索，返回同范围服务端汇总。 |
-| `GET /api/nms-vct/switches/{id}/readiness`、`/capabilities` | 读取连接准备状态和厂商适配能力。`readiness` 返回已保存的 `last_poll_diagnostic`、`last_test_status`、`last_test_message`、`last_tested_at`，读取时不发起 SSH 连接。 |
+| `GET /api/nms-vct/switches/{id}/readiness`、`/capabilities` | 读取连接准备状态和厂商适配能力。`readiness` 返回已保存的 `last_poll_diagnostic`、`last_test_status`、`last_test_message`、`last_tested_at`，读取时不发起 CLI 连接。 |
 | `POST /api/nms-vct/switches/{id}/probe-host-key` | A 使用交换机管理地址及当前表单的 `sshPort`、`connectTimeoutSeconds` 探测候选主机指纹。探测失败时返回 HTTP 502 和安全 `message`。探测阶段不登录，不写入指纹或最近连接测试状态。 |
 | `POST /api/nms-vct/switches/{id}/test-connection` | A 发起已保存 CLI 配置的只读连接测试。测试失败仍返回 HTTP 502，JSON `message` 提供失败阶段和排查方向，并写入最近测试状态及审计。响应不包含底层异常原文、密码、密文或 CLI 回显。 |
 | `POST /api/nms-vct/manual`、`/from-alert/{id}` | 显式风险确认后创建任务。告警入口必须证明与所选交换机/端口的关系。执行时验证活动目标、近 30 分钟有效 SNMP、电口、稳定绑定、CLI 接口与核对的主机指纹。 |

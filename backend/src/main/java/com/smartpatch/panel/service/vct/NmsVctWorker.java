@@ -62,7 +62,7 @@ public class NmsVctWorker {
             stage = "VCT 厂商适配器或 CLI 接口名称无效，请核对目标端口配置";
             VctVendorProfile profile = VctVendorProfile.parse(text(context.get("vendor_profile")));
             var commands = profile.vctCommands(interfaceName(context));
-            stage = "SSH 凭据读取失败，请核对服务端 VCT 加密密钥与已保存密码";
+            stage = "CLI 凭据读取失败，请核对服务端 VCT 加密密钥与已保存密码";
             SwitchCliClient.Target target = new SwitchCliClient.Target(
                 text(context.get("mgmt_ip")),
                 integer(context.get("ssh_port")),
@@ -70,9 +70,9 @@ public class NmsVctWorker {
                 credentialCipher.decrypt(text(context.get("encrypted_password"))),
                 text(context.get("host_key_fingerprint")),
                 integer(context.get("connect_timeout_seconds")),
-                integer(context.get("command_timeout_seconds"))
+                integer(context.get("command_timeout_seconds")), text(context.get("protocol"))
             );
-            stage = "VCT SSH 调用失败，请查看后端日志";
+            stage = "VCT CLI 调用失败，请查看后端日志";
             String rawOutput = cliClient.execute(target, commands);
             stage = "VCT CLI 回显解析失败，请检查厂商适配器与设备回显";
             VctParsedResult parsed = resultParser.parse(rawOutput);
@@ -92,7 +92,7 @@ public class NmsVctWorker {
                    j.trigger_alert_id, j.trigger_work_order_id, j.requested_by,
                    sw.customer_id, sw.switch_code, sw.switch_name, sw.mgmt_ip,
                    sp.if_name, sp.if_descr, sp.port_no, sp.port_type,
-                   cfg.vendor_profile, cfg.ssh_port, cfg.username, cfg.encrypted_password,
+                   j.execution_mode, cfg.protocol, cfg.vendor_profile, cfg.ssh_port, cfg.username, cfg.encrypted_password,
                    cfg.host_key_fingerprint, cfg.connect_timeout_seconds, cfg.command_timeout_seconds
             from nms_vct_jobs j
             join nms_switches sw on sw.id = j.switch_id
@@ -107,7 +107,8 @@ public class NmsVctWorker {
               and sw.online_status = 'ONLINE' and sw.mgmt_ip = j.target_mgmt_ip
               and sp.last_poll_time = sw.last_successful_poll_at
               and sw.last_successful_poll_at > now() - interval '30 minutes'
-              and cfg.host_key_fingerprint = j.target_fingerprint and cfg.vendor_profile = j.command_profile
+              and cfg.protocol || '_CLI' = j.execution_mode and cfg.ssh_port = j.target_cli_port
+              and cfg.host_key_fingerprint is not distinct from j.target_fingerprint and cfg.vendor_profile = j.command_profile
               and cfg.last_test_status is distinct from 'FAILED'
             """,
             jobId
@@ -122,7 +123,7 @@ public class NmsVctWorker {
         };
         String errorMessage = "COMPLETED".equals(jobStatus) ? null : parsed.message();
         Map<String, Object> resultPayload = new LinkedHashMap<>();
-        resultPayload.put("source", "SSH_CLI");
+        resultPayload.put("source", context.get("execution_mode"));
         resultPayload.put("profile", context.get("vendor_profile"));
         resultPayload.put("resultStatus", parsed.resultStatus());
         resultPayload.put("pairs", parsed.pairs());
@@ -159,9 +160,9 @@ public class NmsVctWorker {
         });
 
         if ("COMPLETED".equals(jobStatus)) {
-            healthService.markSuccess("VCT_WORKER", "VCT CLI/SSH 线缆检测", Map.of("jobId", jobId, "result", parsed.resultStatus()));
+            healthService.markSuccess("VCT_WORKER", "VCT CLI 线缆检测", Map.of("jobId", jobId, "result", parsed.resultStatus()));
         } else {
-            healthService.markFailure("VCT_WORKER", "VCT CLI/SSH 线缆检测",
+            healthService.markFailure("VCT_WORKER", "VCT CLI 线缆检测",
                 new IllegalStateException(errorMessage), Map.of("jobId", jobId));
         }
         auditService.log(
@@ -178,13 +179,13 @@ public class NmsVctWorker {
     private void fail(Long jobId, String message) {
         Map<String, Object> job = jdbcTemplate.queryForMap(
             """
-            select switch_id, switch_port_id, trigger_type, trigger_alert_id,
+            select execution_mode, switch_id, switch_port_id, trigger_type, trigger_alert_id,
                    trigger_work_order_id, requested_by
             from nms_vct_jobs where id = ?
             """,
             jobId
         );
-        Map<String, Object> rawResult = Map.of("source", "SSH_CLI", "resultStatus", "FAILED", "message", message);
+        Map<String, Object> rawResult = Map.of("source", job.get("execution_mode"), "resultStatus", "FAILED", "message", message);
         Boolean recorded = new TransactionTemplate(transactionManager).execute(status -> {
             if (jdbcTemplate.update(
                 """
@@ -216,7 +217,7 @@ public class NmsVctWorker {
         }
         healthService.markFailure(
             "VCT_WORKER",
-            "VCT CLI/SSH 线缆检测",
+            "VCT CLI 线缆检测",
             new IllegalStateException(message),
             Map.of("jobId", jobId)
         );

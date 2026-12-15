@@ -95,6 +95,7 @@ public class PortOverviewService {
             Map.of("value", "ERROR", "label", "错误"),
             Map.of("value", "UNKNOWN", "label", "未知"),
             Map.of("value", "PENDING", "label", "核验中"),
+            Map.of("value", "DIRECT", "label", "直连信息点"),
             Map.of("value", "IDLE", "label", "空闲")
         ));
         return result;
@@ -237,7 +238,7 @@ public class PortOverviewService {
         summary.put("patchPanels", devices.values().stream().filter(device -> "ELECTRONIC_PATCH_PANEL".equals(device.get("deviceType"))).count());
         summary.put("switches", devices.values().stream().filter(device -> "SWITCH".equals(device.get("deviceType"))).count());
         summary.put("ports", visible.size());
-        for (String state : List.of("CORRECT", "ERROR", "UNKNOWN", "PENDING", "IDLE")) {
+        for (String state : List.of("CORRECT", "ERROR", "UNKNOWN", "PENDING", "DIRECT", "IDLE")) {
             summary.put(state.toLowerCase(Locale.ROOT), visible.stream().filter(port -> state.equals(port.get("state"))).count());
         }
 
@@ -444,10 +445,11 @@ public class PortOverviewService {
             : normalizeUpper(string(port.get("operStatus")));
         boolean illegal = Boolean.TRUE.equals(port.get("alarmActive")) || "ILLEGAL".equals(rawStatus);
         String verificationState = normalizeUpper(string(port.get("verificationState")));
-        String state = aggregateState(plannedPeer, verificationState, deviceType, rawStatus, illegal);
+        boolean direct = plannedPeer == null && port.get("plannedLinkId") != null;
+        String state = direct ? "DIRECT" : aggregateState(plannedPeer, verificationState, deviceType, rawStatus, illegal);
         port.put("state", state);
         port.put("rawStatus", rawStatus == null || rawStatus.isBlank() ? "UNKNOWN" : rawStatus);
-        port.put("plannedStatus", plannedPeer == null ? "NONE" : "PLANNED");
+        port.put("plannedStatus", !direct && plannedPeer == null ? "NONE" : "PLANNED");
         port.put("verificationStatus", plannedPeer == null ? "NOT_APPLICABLE" : state);
         port.put("telemetryKnown", telemetryKnown(port, deviceType, rawStatus));
         port.put("ledAvailable", "ELECTRONIC_PATCH_PANEL".equals(deviceType)

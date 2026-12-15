@@ -113,7 +113,7 @@ CAD_UPLOAD_ROOT="$PWD/backend/uploads" CAD_HOST=127.0.0.1 /tmp/spp-cad-venv/bin/
 2. 同版本更新前后端，核验健康检查、权限、现有查询、设备心跳及未结告警。新告警分析随 Backend 启动，建议先在禁止外部通知的隔离环境评估存量过期项。周期轮询、Trap 分别启用。只在实验设备核实型号、团体字、ACL 和超时参数，禁止在工单、日志、仓库中保存团体字。
 3. 使用 `APP_NMS_SNMP_ENABLED=true` 开周期采集，默认间隔 `APP_NMS_SNMP_FIXED_DELAY_MS=300000`，设备级设置覆盖全局。每次查询超时 3000 ms，重试 1 次，单表最多 32768 行，默认遍历预算 90 秒，在发下一次 GETNEXT 前检查。按周期读取系统运行时间、接口、流量、差错、丢弃、双工、MAC 和 LLDP。接口地址和 VLAN 清单每小时刷新，设备描述和对象 ID 每日刷新，转发表关联的 VLAN 映射随表采集。未解析的型号和固件信息沿用 sysDescr。
 4. 健康指标默认尝试 HOST-RESOURCES-MIB 的处理器负载。经现场 MIB 核实后，可给已关联的 ACTIVE `nms_mib_profiles.capability_json` 设置 `healthColumns` 对象，键为 cpu、memory、temperature，值为厂商企业树下的完整数值列 OID。仅接受无需换算的整数或小数，单位须分别为百分比、百分比、摄氏度。未提供已验证的型号配置时保持空值，不直接启用未经复核的 OID。
-5. Trap 默认关闭。设置 `APP_NMS_TRAP_BIND` 为进程可绑定的管理网私有地址，`APP_NMS_TRAP_PORT` 默认 UDP 1162。在容器中需固定容器管理网地址并单独把宿主机管理地址的同一 UDP 端口映射到该地址。默认 Compose 不发布此端口。限制防火墙来源为已登记设备管理 IP，保留报文源地址。不得向公网开放。接收 v1 Trap 和 v2c Trap，未实现 v3、Inform 或设备自动下发。设备原生管理页面配置目标管理地址和端口，版本及团体字与采集目标一致。团体字校验不提供加密或防伪保证。无 Trap 设备继续周期轮询。
+5. Trap 默认关闭。原生进程设置 `APP_NMS_TRAP_BIND` 为管理网私有地址，`APP_NMS_TRAP_PORT` 默认 UDP 1162。容器按下节开启管理网 UDP 映射。默认 Compose 不发布此端口。限制防火墙来源为已登记设备管理 IP，保留报文源地址。不得向公网开放。接收 v1 Trap 和 v2c Trap，未实现 v3、Inform 或设备自动下发。设备原生管理页面配置目标管理地址和端口，版本及团体字与采集目标一致。团体字校验不提供加密或防伪保证。无 Trap 设备继续周期轮询。
 6. 先保持 `APP_NMS_TRAP_PRIVATE_OIDS` 为空。未映射私有事件仍完整保存参数。管理员在「Trap 事件 → 查看明细」核对数字 OID、类型和原值。未知事件不自动复查；标准事件或显式映射进入待复查，后续完整采集才标为已复查。不得把此状态视作故障结论。
 7. 以单台设备灰度。核对实际端口绑定、查询耗时、队列与丢弃计数、数据库增长、MAC 基线、告警去重和恢复。再做断电、链路中断、换端和恢复测试，需隔离设备及维护窗口。生产网络不得自动触发 VCT。评估通过后再扩大范围。
 
@@ -121,16 +121,12 @@ CAD_UPLOAD_ROOT="$PWD/backend/uploads" CAD_HOST=127.0.0.1 /tmp/spp-cad-venv/bin/
 ### Linux Compose 启用 Trap
 
 1. 在 SPP 登记活动交换机，确认管理 IP 唯一、SNMP 版本和团体字与采集目标一致，设备轮询标志启用。先用立即采集验证。防火墙仅放行管理源到指定 UDP 端口，禁止代理或 SNAT 改写源地址。若只需轮询，保留默认配置，跳过本节。
-2. 核对 `ip -4 addr`、`ip route`、`docker network ls` 和当前项目网络。以下仅为地址示例。把宿主地址换成实际管理网 IP，给 Backend 在 Docker 默认子网内选一个未占用地址。新建子网不得与宿主或设备网重叠。存量网络优先沿用现有子网，变更网络须安排停机窗口，先确认其他容器和数据卷依赖。
-3. 编辑已有 `.env` 对应项，Linux 覆盖文件分隔符为冒号。若已用其他覆盖文件，保留原链并追加本覆盖文件。不要重复定义变量。
+2. 用 `ip -4 addr` 找出交换机可达的 SPP 宿主管理网 IPv4。例中为 192.168.10.20。不要填写交换机 IP 或 Docker 地址。覆盖文件只发布该宿主 IP。原有固定子网方案升级前核对现有容器网络与依赖，清理旧的 APP_NMS_TRAP_SUBNET、APP_NMS_TRAP_BIND 项。
+3. 在 .env 中取消 COMPOSE_FILE 行注释并填写 HOST_IP。已有其他覆盖文件时追加 compose.trap.yml。默认端口无需修改。
 
 ```dotenv
 COMPOSE_FILE=docker-compose.yml:compose.trap.yml
 APP_NMS_TRAP_HOST_IP=192.168.10.20
-APP_NMS_TRAP_SUBNET=172.29.40.0/24
-APP_NMS_TRAP_BIND=172.29.40.20
-APP_NMS_TRAP_PORT=1162
-APP_NMS_TRAP_PRIVATE_OIDS=
 ```
 
 4. 校验后部署，确认只在预期宿主地址发布 UDP。若配置报错或地址不匹配，停止接入，检查环境文件和 shell 同名覆盖变量。

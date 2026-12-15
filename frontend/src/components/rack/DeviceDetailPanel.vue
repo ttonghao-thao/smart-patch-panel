@@ -29,6 +29,7 @@ const portById = computed(() => {
 
 function linkText(link: PortLink) {
   const a = portById.value.get(String(link.port_a_id));
+  if (link.port_b_id == null) return `${link.switch_device_id} / ${link.switch_port_name} → ${link.info_point_code}（直连）`;
   const b = portById.value.get(String(link.port_b_id));
   return `${a?.device.deviceId || link.device_a_id || '设备'} / ${a?.port.portName || link.port_a_name || link.port_a_id} → ${b?.device.deviceId || link.device_b_id || '设备'} / ${b?.port.portName || link.port_b_name || link.port_b_id}`;
 }
@@ -83,7 +84,7 @@ function linkText(link: PortLink) {
           <el-descriptions-item label="端口状态">{{ statusLabel(selectedPort.status) }}</el-descriptions-item>
           <el-descriptions-item label="资源状态">{{ selectedPort.resourceStatus || '-' }}</el-descriptions-item>
           <el-descriptions-item label="规划连接">
-            {{ selectedPort.plannedLinkedTo ? `${selectedPort.plannedLinkedTo.deviceId} / ${selectedPort.plannedLinkedTo.portId}` : '-' }}
+            {{ selectedPort.status === 'direct' ? plannedLinks[0]?.info_point_code : selectedPort.plannedLinkedTo ? `${selectedPort.plannedLinkedTo.deviceId} / ${selectedPort.plannedLinkedTo.portId}` : '-' }}
           </el-descriptions-item>
         </el-descriptions>
         <el-descriptions v-else :column="1" border size="small">

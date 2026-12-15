@@ -111,7 +111,7 @@ public class TemplateExcelImportService {
         for (ExcelRow excelRow : excelRows) {
             List<String> errors = new ArrayList<>();
             Map<String, String> data = excelRow.data();
-            requireAll(data, STATIC_LINK_HEADERS, errors);
+            boolean direct = validateStaticFields(data, errors);
 
             String switchRoomType = data.get("D 房间类型");
             String panelRoomType = data.get("K 房间类型");
@@ -128,23 +128,23 @@ public class TemplateExcelImportService {
             if (!StringUtils.hasText(data.get("F 交换机端口ID"))) {
                 errors.add("交换机端口ID不能为空");
             }
-            if (!StringUtils.hasText(data.get("M 配线架端口"))) {
+            if (!direct && !StringUtils.hasText(data.get("M 配线架端口"))) {
                 errors.add("配线架端口不能为空");
             }
 
             duplicateInFile(switchKeys, data.get("E 交换机ID") + "|" + data.get("F 交换机端口ID"), excelRow.rowIndex(), "同一交换机端口在文件内重复绑定", errors);
-            duplicateInFile(panelKeys, data.get("L 配线架ID") + "|" + data.get("M 配线架端口"), excelRow.rowIndex(), "同一配线架端口在文件内重复绑定", errors);
+            if (!direct) duplicateInFile(panelKeys, data.get("L 配线架ID") + "|" + data.get("M 配线架端口"), excelRow.rowIndex(), "同一配线架端口在文件内重复绑定", errors);
             duplicateInFile(pointKeys, data.get("N 楼栋名称") + "|" + data.get("O 楼层名称") + "|" + data.get("P 房间名称") + "|" + data.get("R 信息点ID"), excelRow.rowIndex(), "同一信息点在文件内重复绑定", errors);
 
             Map<String, Object> refs = new LinkedHashMap<>();
             if (errors.isEmpty()) {
                 LocationRef switchLocation = resolveLocation(data.get("A 楼栋名称"), data.get("B 楼层名称"), data.get("C 房间名称"), "配线间", "交换机", errors);
-                LocationRef panelLocation = resolveLocation(data.get("H 楼栋名称"), data.get("I 楼层名称"), data.get("J 房间名称"), "配线间", "配线架", errors);
+                LocationRef panelLocation = direct ? null : resolveLocation(data.get("H 楼栋名称"), data.get("I 楼层名称"), data.get("J 房间名称"), "配线间", "配线架", errors);
                 LocationRef pointLocation = resolveLocation(data.get("N 楼栋名称"), data.get("O 楼层名称"), data.get("P 房间名称"), pointRoomType, "信息点", errors);
                 DeviceRef switchDevice = switchLocation == null ? null : resolveDevice(switchLocation.roomId(), data.get("E 交换机ID"), "SWITCH", "交换机", errors);
                 DeviceRef panelDevice = panelLocation == null ? null : resolveDevice(panelLocation.roomId(), data.get("L 配线架ID"), "PATCH_PANEL", "配线架", errors);
                 Integer switchBusinessPortId = parsePortId(data.get("F 交换机端口ID"), "交换机端口ID", errors);
-                Integer panelBusinessPortId = parsePortId(data.get("M 配线架端口"), "配线架端口ID", errors);
+                Integer panelBusinessPortId = direct ? null : parsePortId(data.get("M 配线架端口"), "配线架端口ID", errors);
                 PortRef switchPort = switchDevice == null || switchBusinessPortId == null
                     ? null
                     : resolvePort(switchDevice.deviceId(), switchBusinessPortId, data.get("G 交换机端口名"), true, "交换机端口", errors);
@@ -155,8 +155,10 @@ public class TemplateExcelImportService {
                 if (switchDevice != null && panelDevice != null && !switchDevice.rackId().equals(panelDevice.rackId())) {
                     errors.add("交换机端口和配线架端口必须位于同一机柜");
                 }
-                if (panelLocation != null && pointLocation != null && !panelLocation.buildingId().equals(pointLocation.buildingId())) {
-                    errors.add("信息点必须属于配线架所在楼栋");
+                refs.put("direct", direct);
+                LocationRef origin = direct ? switchLocation : panelLocation;
+                if (origin != null && pointLocation != null && !origin.buildingId().equals(pointLocation.buildingId())) {
+                    errors.add("信息点必须属于机柜所在楼栋");
                 }
                 putRef(refs, "switchDeviceId", switchDevice == null ? null : switchDevice.deviceId());
                 putRef(refs, "switchRackId", switchDevice == null ? null : switchDevice.rackId());
@@ -170,7 +172,7 @@ public class TemplateExcelImportService {
                         topologyService.validatePlannedLink(
                             switchDevice.rackId(),
                             switchPort.portId(),
-                            panelPort.portId(),
+                            direct ? null : panelPort.portId(),
                             infoPoint.infoPointId()
                         );
                     } catch (ResponseStatusException exception) {
@@ -449,7 +451,10 @@ public class TemplateExcelImportService {
         Long switchPortId = number(row.refs().get("switchPortId"));
         Long panelPortId = number(row.refs().get("panelPortId"));
         Long infoPointId = number(row.refs().get("infoPointId"));
-        String linkCode = "SL-" + sanitize(data.get("E 交换机ID")) + "-" + sanitize(data.get("F 交换机端口ID")) + "-" + sanitize(data.get("L 配线架ID")) + "-" + sanitize(data.get("M 配线架端口")) + "-" + infoPointId;
+        String middle = panelPortId == null ? "DIRECT"
+            : sanitize(data.get("L 配线架ID")) + "-" + sanitize(data.get("M 配线架端口"));
+        String linkCode = "SL-" + sanitize(data.get("E 交换机ID")) + "-" + sanitize(data.get("F 交换机端口ID"))
+            + "-" + middle + "-" + infoPointId;
         String pointLabel = String.join("｜", data.get("N 楼栋名称"), data.get("O 楼层名称"), data.get("P 房间名称"), data.get("R 信息点ID"));
         String panelLabel = String.join("｜", data.get("H 楼栋名称"), data.get("I 楼层名称"), data.get("J 房间名称"), data.get("L 配线架ID"), "端口ID " + data.get("M 配线架端口"));
         String switchLabel = String.join("｜", data.get("A 楼栋名称"), data.get("B 楼层名称"), data.get("C 房间名称"), data.get("E 交换机ID"), "端口ID " + data.get("F 交换机端口ID"), data.get("G 交换机端口名"));
@@ -467,10 +472,15 @@ public class TemplateExcelImportService {
             switchLabel
         );
         Long infoNodeId = createStaticNode(linkId, 1, "INFO_POINT", infoPointId, pointLabel);
-        Long panelNodeId = createStaticNode(linkId, 2, "PATCH_PANEL_PORT", panelPortId, panelLabel);
-        Long switchNodeId = createStaticNode(linkId, 3, "SWITCH_PORT", switchPortId, switchLabel);
-        createStaticSegment(linkId, infoNodeId, panelNodeId, linkCode + "-POINT-PANEL");
-        createStaticSegment(linkId, panelNodeId, switchNodeId, linkCode + "-PANEL-SWITCH");
+        if (Boolean.TRUE.equals(row.refs().get("direct"))) {
+            Long switchNodeId = createStaticNode(linkId, 2, "SWITCH_PORT", switchPortId, switchLabel);
+            createStaticSegment(linkId, infoNodeId, switchNodeId, linkCode + "-POINT-SWITCH");
+        } else {
+            Long panelNodeId = createStaticNode(linkId, 2, "PATCH_PANEL_PORT", panelPortId, panelLabel);
+            Long switchNodeId = createStaticNode(linkId, 3, "SWITCH_PORT", switchPortId, switchLabel);
+            createStaticSegment(linkId, infoNodeId, panelNodeId, linkCode + "-POINT-PANEL");
+            createStaticSegment(linkId, panelNodeId, switchNodeId, linkCode + "-PANEL-SWITCH");
+        }
         if (topologyService == null) {
             throw new IllegalStateException("规划链路服务不可用");
         }
@@ -619,11 +629,15 @@ public class TemplateExcelImportService {
         return cell == null ? "" : formatter.formatCellValue(cell).trim();
     }
 
-    private void requireAll(Map<String, String> data, List<String> headers, List<String> errors) {
-        for (int i = 0; i < headers.size(); i++) {
-            String key = columnLabel(i) + " " + headers.get(i);
-            require(data, key, headers.get(i) + "不能为空", errors);
+    private boolean validateStaticFields(Map<String, String> data, List<String> errors) {
+        boolean direct = java.util.stream.IntStream.range(7, 13)
+            .noneMatch(i -> StringUtils.hasText(data.get(columnLabel(i) + " " + STATIC_LINK_HEADERS.get(i))));
+        for (int i = 0; i < STATIC_LINK_HEADERS.size(); i++) {
+            if (direct && i >= 7 && i < 13) continue;
+            String header = STATIC_LINK_HEADERS.get(i);
+            require(data, columnLabel(i) + " " + header, header + "不能为空", errors);
         }
+        return direct;
     }
 
     private void require(Map<String, String> data, String key, String message, List<String> errors) {
@@ -1067,6 +1081,7 @@ public class TemplateExcelImportService {
         Map<String, Object> toMap() {
             Map<String, Object> result = new LinkedHashMap<>();
             result.put("rowIndex", rowIndex);
+            if (refs.containsKey("direct")) result.put("direct", refs.get("direct"));
             result.put("valid", valid);
             result.put("data", data);
             result.put("errors", errors);

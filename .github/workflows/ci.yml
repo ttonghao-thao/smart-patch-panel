@@ -104,7 +104,7 @@ jobs:
           mvn -B clean test
       - name: Require full backend coverage (no failures, errors or skips)
         if: success() || failure()
-        run: python3 ../scripts/check-backend-tests.py --minimum 558
+        run: python3 ../scripts/check-backend-tests.py --minimum 563
 
   frontend:
     name: Frontend tests and build
