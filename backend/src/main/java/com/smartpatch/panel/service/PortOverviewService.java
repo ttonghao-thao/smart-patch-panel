@@ -3,6 +3,8 @@ package com.smartpatch.panel.service;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.smartpatch.panel.nms.NmsOperationAuditService;
+import com.smartpatch.panel.rack.DevicePortProvisioningService;
+import org.springframework.transaction.annotation.Transactional;
 import java.security.Principal;
 import java.sql.Timestamp;
 import java.time.Duration;
@@ -268,6 +270,44 @@ public class PortOverviewService {
         return result;
     }
 
+    @Transactional
+    public Map<String, Object> setSwitchPurpose(Long portId, String purpose, String expectedVersion, Principal principal) {
+        boolean inherit = "MODEL".equals(purpose);
+        if (!StringUtils.hasText(expectedVersion) || purpose == null
+            || (!inherit && !DevicePortProvisioningService.PORT_PURPOSES.contains(purpose))) {
+            throw badRequest("请选择有效的端口用途并提交当前版本");
+        }
+        var rows = jdbcTemplate.queryForList("""
+            select p.device_id, p.port_purpose, p.purpose_overridden, p.updated_at::text as version,
+                   m.port_purpose as model_purpose
+            from ports p join devices d on d.id=p.device_id
+            left join device_model_ports m on m.id=p.model_port_id and m.model_id=d.model_id and m.visual_role='PORT'
+            where p.id=? and d.device_type='SWITCH' and d.status='ACTIVE'
+            for update of p
+            """, portId);
+        if (rows.isEmpty()) throw badRequest("请选择启用的交换机实例端口");
+        var row = rows.get(0);
+        if (!expectedVersion.equals(row.get("version"))) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "端口资料已更新，请刷新后重试");
+        }
+        String effective = inherit ? (String) row.get("model_purpose") : purpose;
+        if (effective == null) throw badRequest("该端口未关联有效的型号端口，无法恢复默认用途");
+        if (!"BUSINESS".equals(effective) && Boolean.TRUE.equals(jdbcTemplate.queryForObject("""
+            select exists(select 1 from planned_port_links
+                where status='ACTIVE' and (port_a_id=? or port_b_id=?))
+            """, Boolean.class, portId, portId))) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "该端口有活动规划链路，请先调整链路再改为非业务用途");
+        }
+        jdbcTemplate.update("""
+            update ports set port_purpose=?, purpose_overridden=?, updated_at=clock_timestamp() where id=?
+            """, effective, !inherit, portId);
+        operationAuditService.log(principal.getName(), "SWITCH_PORT_PURPOSE", "PORT", portId,
+            Map.of("deviceId", row.get("device_id"), "previous", row.get("port_purpose"),
+                "previousOverride", row.get("purpose_overridden"), "requested", purpose, "effective", effective),
+            "SUCCESS", "交换机端口用途已更新");
+        return detail(portId);
+    }
+
     public Map<String, Object> setLed(Long portId, String requestedMode, Principal principal) {
         String ledMode = normalizeUpper(requestedMode);
         if (!LED_MODES.contains(ledMode)) {
@@ -342,6 +382,8 @@ public class PortOverviewService {
         StringBuilder sql = new StringBuilder("""
             select port.id as "id", port.port_id as "businessPortId", port.port_name as "portName",
                    port.port_type as "portType", port.port_purpose as "portPurpose", port.speed, port.status as "assetPortStatus",
+                   port.purpose_overridden as "purposeOverridden", port.updated_at::text as "purposeVersion",
+                   template.port_purpose as "modelPortPurpose",
                    template.id as "modelPortId", template.row_no as "rowNo", template.col_no as "colNo",
                    template.port_order as "portOrder", template.x_percent as "xPercent", template.y_percent as "yPercent",
                    template.indicator_x_percent as "indicatorXPercent", template.indicator_y_percent as "indicatorYPercent",

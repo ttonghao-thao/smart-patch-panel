@@ -4,6 +4,7 @@ import com.smartpatch.panel.model.entity.Device;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -12,6 +13,9 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @RequiredArgsConstructor
 public class DevicePortProvisioningService {
+
+    public static final Set<String> PORT_PURPOSES = Set.of(
+        "BUSINESS", "MANAGEMENT", "CONSOLE", "CONTROL", "POWER", "OTHER", "UNKNOWN");
 
     private final JdbcTemplate jdbcTemplate;
 
@@ -40,7 +44,7 @@ public class DevicePortProvisioningService {
         jdbcTemplate.update(
             """
                 update ports
-                set model_port_id = null
+                set model_port_id = null, purpose_overridden = false
                 where device_id = ?
                   and model_port_id is not null
                   and model_port_id not in (
@@ -108,7 +112,11 @@ public class DevicePortProvisioningService {
                 );
             } else {
                 jdbcTemplate.update(
-                    "update ports set device_id = ?, model_port_id = ?, port_id = ?, port_name = ?, port_type = ?, port_purpose = ?, updated_at = now() where id = ?",
+                    """
+                        update ports set device_id = ?, model_port_id = ?, port_id = ?, port_name = ?, port_type = ?,
+                            port_purpose = case when purpose_overridden then port_purpose else ? end,
+                            updated_at = now() where id = ?
+                        """,
                     device.getId(),
                     template.id(),
                     template.order(),

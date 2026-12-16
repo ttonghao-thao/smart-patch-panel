@@ -4,6 +4,8 @@
 
 ## 索引
 
+- [PORT-01 交换机实例用途及 SNMP 提示](2026-12-16-switch-port-purpose.md)
+
 - [LINK-03 直连预检与错误反馈](2026-12-16-direct-precheck.md)
 
 - [NET-01 网络拓扑](2026-12-15-topology.md)

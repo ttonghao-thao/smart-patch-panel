@@ -10,7 +10,7 @@ import { useAuthStore } from '../stores/auth';
 import { readApiErrorMessage } from '../utils/apiError';
 import { commandStatusBadge } from '../utils/controlInterface';
 import { formatDateTime } from '../utils/opsMonitor';
-import { mappingSyncMeta, mappingVersionSuffix, peerLabel, portStateMeta, verificationReasonText } from '../utils/portOverview';
+import { type SwitchPurposeRequest, portPurposes, portPurposeLabel, mappingSyncMeta, mappingVersionSuffix, peerLabel, portStateMeta, verificationReasonText } from '../utils/portOverview';
 import {
   buildNavigationSections,
   navigationCategory,
@@ -99,6 +99,37 @@ const POLL_TIMEOUT = 60000;
 const RECONNECT_DELAYS = [1000, 2000, 5000, 10000, 30000];
 const PORT_MIN_WIDTH = 104;
 const PORT_GRID_GAP = 8;
+
+const canSetPurpose = computed(() => ['SUPER_ADMIN', 'ADMIN'].includes(String(auth.user?.role || '').toUpperCase()));
+const purposeChoice = ref<SwitchPurposeRequest['purpose'] | ''>('');
+const savingPurpose = ref(false);
+watch(() => [selectedPort.value?.id, selectedPort.value?.purposeVersion] as const, (next, previous) => {
+  if (next[0] !== previous?.[0] || next[1] !== previous?.[1]) purposeChoice.value = '';
+});
+
+async function savePurpose() {
+  const port = selectedPort.value;
+  if (!port || !canSetPurpose.value || !purposeChoice.value || savingPurpose.value) return;
+  const portId = port.id;
+  savingPurpose.value = true;
+  try {
+    const request: SwitchPurposeRequest = { purpose: purposeChoice.value, expectedVersion: port.purposeVersion };
+    const { data } = await http.put(`/port-overview/ports/${portId}/purpose`, request);
+    if (selectedPort.value?.id === portId) {
+      detailRequestVersion++;
+      selectedPort.value = data;
+      purposeChoice.value = '';
+      detailLoading.value = false;
+    }
+    ElMessage.success(`${port.deviceId} / ${port.portName} 用途已保存为${portPurposeLabel(data.portPurpose)}`);
+    await loadSelectedDevice({ silent: true });
+  } catch (error) {
+    ElMessage.error(readApiErrorMessage(error, '端口用途保存失败'));
+    if (selectedPort.value?.id === portId) await loadDetail(portId, { silent: true });
+  } finally {
+    savingPurpose.value = false;
+  }
+}
 
 const canControlLed = computed(() =>
   ['SUPER_ADMIN', 'ADMIN', 'OPERATOR'].includes(String(auth.user?.role || '').toUpperCase())
@@ -670,7 +701,7 @@ onUnmounted(() => {
     >
       <template #tools>
         <div class="port-toolbar ui-action-row">
-          <strong title="数据只读 · LED 定位受控">设备端口</strong>
+          <strong title="交换机用途与配线架 LED 定位按权限操作">设备端口</strong>
           <span class="realtime-indicator" :class="`is-${realtimeState}`"><i />{{ realtimeLabel }}</span>
           <el-button text size="small" :icon="Refresh" :loading="navigationLoading || deviceLoading" @click="refreshAll()">刷新数据</el-button>
         </div>
@@ -768,7 +799,22 @@ onUnmounted(() => {
           </header>
           <div class="detail-title"><div><strong>{{ selectedPort.deviceId }} / {{ selectedPort.portName }}</strong><span>端口号 {{ selectedPort.businessPortId }}</span></div><el-tag :type="portStateMeta(selectedPort.state).type" effect="dark">{{ portStateMeta(selectedPort.state).label }}</el-tag></div>
 
-          <section class="detail-section"><h3>基本信息</h3><dl class="detail-list"><div><dt>设备类型</dt><dd>{{ deviceCatalog.label(selectedPort.deviceType) }}</dd></div><div><dt>设备型号</dt><dd>{{ selectedPort.modelCode || '—' }}</dd></div><div><dt>端口类型 / 速率</dt><dd>{{ selectedPort.portType || '—' }} / {{ selectedPort.speed || selectedPort.speedMbps || '—' }}</dd></div><div><dt>完整位置</dt><dd>{{ locationLabel(selectedPort) }}</dd></div><div><dt>模板位置</dt><dd>第 {{ selectedPort.rowNo || '—' }} 行 / 第 {{ selectedPort.colNo || '—' }} 列</dd></div></dl><p class="section-note">端口位置来自【系统 > 设备端口管理】中的型号模板，本页不能修改。</p></section>
+          <section class="detail-section"><h3>基本信息</h3><dl class="detail-list"><div><dt>设备类型</dt><dd>{{ deviceCatalog.label(selectedPort.deviceType) }}</dd></div><div><dt>设备型号</dt><dd>{{ selectedPort.modelCode || '—' }}</dd></div><div><dt>端口类型 / 速率</dt><dd>{{ selectedPort.portType || '—' }} / {{ selectedPort.speed || selectedPort.speedMbps || '—' }}</dd></div><div><dt>完整位置</dt><dd>{{ locationLabel(selectedPort) }}</dd></div><div><dt>模板位置</dt><dd>第 {{ selectedPort.rowNo || '—' }} 行 / 第 {{ selectedPort.colNo || '—' }} 列</dd></div></dl><p class="section-note">端口位置由设备型号管理维护。</p></section>
+
+          <section v-if="selectedPort.deviceType === 'SWITCH'" class="detail-section">
+            <h3>端口用途</h3>
+            <p>{{ portPurposeLabel(selectedPort.portPurpose) }} · {{ selectedPort.purposeOverridden ? '单独设置' : selectedPort.modelPortPurpose ? '跟随型号' : '未关联型号端口' }}</p>
+            <template v-if="canSetPurpose">
+              <div class="purpose-actions">
+                <el-select v-model="purposeChoice" aria-label="端口用途" placeholder="选择新用途" :disabled="savingPurpose">
+                  <el-option v-for="option in portPurposes" :key="option.value" v-bind="option" />
+                  <el-option v-if="selectedPort.modelPortPurpose" value="MODEL" :label="`恢复型号默认（${portPurposeLabel(selectedPort.modelPortPurpose)}）`" />
+                </el-select>
+                <el-button type="primary" :disabled="!purposeChoice" :loading="savingPurpose" @click="savePurpose">保存用途</el-button>
+              </div>
+              <p class="section-note">仅修改当前交换机此端口的台账用途，不下发设备配置。单独设置后，同型号同步会保留该用途。</p>
+            </template>
+          </section>
 
           <section class="detail-section"><h3>规划与核验证据</h3><div class="relation-grid"><div><strong>规划关系 · {{ selectedPort.plannedStatus }}</strong><span>来源：{{ selectedPort.plannedSource || '—' }}</span><span>对端：{{ peerLabel(selectedPort) }}</span><span>信息点：{{ selectedPort.infoPointCode || '—' }}</span></div><div v-if="selectedPort.state === 'DIRECT'">直连信息点，无配线架 RFID 核验。</div><div v-else><strong>配线架 RFID 核验 · {{ portStateMeta(selectedPort.state).label }}</strong><span>原因：{{ verificationReasonText(selectedPort.verificationReasonCode) }}</span><span>原因码：{{ selectedPort.verificationReasonCode || '—' }}</span><span>证据级别：{{ selectedPort.verificationLevel || '—' }}</span><span>jumper_uid：{{ selectedPort.jumperUid || '—' }}</span><span>核验时间：{{ formatDateTime(selectedPort.verifiedAt) }}</span></div></div><p v-if="selectedPort.state !== 'DIRECT'" class="section-note">配线架 UID 匹配表示该端口的新鲜读数符合平台期望。交换机对端按规划展示，端口运行状态见 SNMP 诊断。</p></section>
 
@@ -790,6 +836,7 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+.purpose-actions { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
 .port-metrics {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 105px), 1fr));
 }

@@ -1,5 +1,7 @@
 # ADR-015：实例端口只读总览、型号模板边界与受控 LED
 
+> 2026-12-16 [PORT-01](../changes/2026-12-16-switch-port-purpose.md) 允许管理员单独维护交换机实例端口用途。通用 CRUD 写入仍关闭。
+
 > 2026-08-12 更新：端口实例总览与 LED 权限结论继续有效；规划/实际关系和四态聚合定义已被 [ADR-016](ADR-016-rfid-snmp-planned-link-verification.md) 的规划链路联合核验替代。
 
 ## 状态

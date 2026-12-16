@@ -7,6 +7,8 @@
 
 本分支从合并后的 V1 起步，V2/V3 为 CAD 与复核保护、V4 为 RFID 核验、V5 为背面样张、V6 为基础资料、V7 为系统配置审计与原 OPERATOR 约束、V8 为 DTU 参数任务、V9 为 SPP 采集事实、V10 为账号角色与 VIEWER、V11 为内置设备样张路径迁移。V12–V15 引入面板与交换机监控，V16 增加逐包 Trap 明细，V17 校正中断时钟。V18 增加资产归属视图和 MAC 位置快照。V19 增加协同诊断。当前规划版本取 `planned_port_links.updated_at`，只读取活动规划。`link_event_correlations` 按规划 ID、版本和来源键去重，保留位置与来源 ID，源记录过期或规划删除后仍保留历史。`link_health_states` 每个规划最多一条，读时校验版本和计算时间。候选端口使用 `nms_switch_ports.id`，不能作为设备端口或物理连接写回。`alerts.parent_alert_id` 记录关联，子告警保留自己的生命周期。
 
+V22 在 ports 增加 purpose_overridden，默认 false，迁移保持既有 port_purpose。型号定义默认用途，交换机实例单独设置后标记为 true，同一型号同步仍保留有效值。恢复默认读取当前关联型号端口的用途并清除标记。更换型号解除旧模板关联时不继承旧覆盖标记，需重新核对。用途与端口接口、SNMP 接口观测、MAC 监控策略各自独立。
+
 V21 为 CLI 增加 protocol 和任务目标端口，旧配置默认为 SSH。只有 Telnet 允许且要求指纹为空。
 
 V20 追加 `nms_switches.last_poll_diagnostic` 和 `switch_traps.port_check_diagnostic`，保存最近整机采集及指定 Trap 端口复查的安全原因。完整采集或 SNMP 目标配置变化时清空整机原因。迁移前的记录保留原状态，诊断为空。

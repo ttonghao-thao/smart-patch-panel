@@ -359,7 +359,7 @@ public class DeviceModelManagementService {
                 ? requiredText(port.get("port_type"), "端口类型不能为空", 64)
                 : Objects.toString(port.get("port_type"), null);
             String purpose = StringUtils.hasText(text(port.get("port_purpose"))) ? text(port.get("port_purpose")) : null;
-            if (purpose != null && !Set.of("BUSINESS", "MANAGEMENT", "CONSOLE", "CONTROL", "POWER", "OTHER", "UNKNOWN").contains(purpose)) {
+            if (purpose != null && !DevicePortProvisioningService.PORT_PURPOSES.contains(purpose)) {
                 throw badRequest("端口用途无效：" + purpose);
             }
             int portOrder = requiredInt(port.get("port_order"), "端口顺序不能为空");

@@ -11,6 +11,13 @@ describe('device management relationship views', () => {
     expect(source).toContain("snmpCommunity: asset.snmpCommunity || ''");
   });
 
+  it('warns about missing per-switch credentials without blocking asset entry', () => {
+    expect(source).toContain('v-if="missingSnmpFields.length"');
+    expect(source).toContain('if (!form.value.snmpCommunity.trim())');
+    expect(source).toContain('补齐前该交换机无法进行 SNMP 主动采集');
+    expect(source).toContain('snmpCommunity: form.value.snmpCommunity.trim() || null');
+  });
+
   it('keeps patch-panel models at DTU-group scope and shows MQTT position', () => {
     expect(source).toContain('/devices/dtu-groups/${targetGroup.value.dtu.id}/panel-model');
     expect(source).toContain('统一配线架型号');

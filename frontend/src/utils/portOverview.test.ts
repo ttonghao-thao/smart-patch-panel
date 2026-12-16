@@ -52,10 +52,13 @@ describe('port overview', () => {
     });
   });
 
-  it('replaces generic CRUD with the read-only overview and controlled LED action', () => {
+  it('replaces generic CRUD with the controlled instance purpose and LED actions', () => {
     expect(routerSource).toContain("{ path: 'ports', component: PortOverviewPage, meta: { title: '端口管理' } }");
     expect(resourceConfigSource).not.toContain("apiPath: '/ports'");
-    expect(pageSource).toContain('数据只读 · LED 定位受控');
+    expect(pageSource).toContain('v-if="canSetPurpose"');
+    expect(pageSource).toContain('/port-overview/ports/${portId}/purpose');
+    expect(pageSource).toContain('expectedVersion: port.purposeVersion');
+    expect(pageSource).toContain('恢复型号默认');
     expect(pageSource).toContain("http.get('/port-overview/devices'");
     expect(pageSource).toContain('设备导航');
     expect(pageSource).toContain('navigationSections');

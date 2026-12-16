@@ -491,7 +491,7 @@ public class PortTopologyService {
                 join devices d on d.id = p.device_id
                 left join port_types pt on pt.code = p.port_type
                 where p.id in (?, ?)
-                order by p.id
+                order by p.id for update of p
                 """,
             portAId,
             portBId
@@ -505,7 +505,10 @@ public class PortTopologyService {
                 throw badRequest(endpoint + " 不符合 RJ45 铜缆接口要求，请核对端口类型");
             }
             if ("UNKNOWN".equals(row.get("port_purpose"))) {
-                throw badRequest(endpoint + " 用途待核对。请在设备型号管理核实该端口，确认为业务口后选择“业务”并保存。修改会同步到同型号设备");
+                String action = "SWITCH".equals(row.get("device_type"))
+                    ? "请在端口管理核实该交换机端口，确认为业务口后单独设置为“业务”"
+                    : "请在设备型号管理核实该端口用途，修改型号会影响使用默认用途的设备";
+                throw badRequest(endpoint + " 用途待核对。" + action);
             }
             if (!"BUSINESS".equals(row.get("port_purpose"))) {
                 throw badRequest(endpoint + " 不是业务口，请选择 RJ45 铜缆业务端口");

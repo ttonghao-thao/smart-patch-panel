@@ -54,7 +54,7 @@
 | ADR-009“所有devices.device_id全局唯一” | Confirmed | [ADR-031](decisions/ADR-031-confirmed-baseline-domain-and-cad-rules.md)；现行约束见 [设备身份](DOMAIN_MODEL.md#device) |
 | ADR-013两个配线架RFID构造actual_port_links | Superseded（部分） | [ADR-016](decisions/ADR-016-rfid-snmp-planned-link-verification.md)；四类查询完成主题仍有效 |
 | ADR-014精确静态/实际端口对比 | Superseded（部分） | [ADR-016](decisions/ADR-016-rfid-snmp-planned-link-verification.md)；MANUAL/STATIC业务边界保留 |
-| ADR-015规划/实际与旧四态聚合 | Superseded（部分） | [ADR-016](decisions/ADR-016-rfid-snmp-planned-link-verification.md)；端口只读与受控LED保留 |
+| ADR-015规划/实际与旧四态聚合 | Superseded（部分） | [ADR-016](decisions/ADR-016-rfid-snmp-planned-link-verification.md)；通用端口写入仍禁用，保留受控 LED，新增 [PORT-01 交换机实例用途](changes/2026-12-16-switch-port-purpose.md) 专用写入 |
 | ADR-018“聚合但保留全部历史模块” | Superseded（部分） | [ADR-019](decisions/ADR-019-p2-scope-cleanup-and-real-snmp-mac-scan.md)、[ADR-020](decisions/ADR-020-remove-health-and-consolidate-ops-loop.md)、[ADR-022](decisions/ADR-022-remove-legacy-batch-operations.md)、[ADR-024](decisions/ADR-024-service-command-query-and-test-command-boundary.md)；业务主入口+页内导航保留 |
 | ADR-028 首期文件格式与识别执行 | 已替代。支持 DWG、ASCII/Binary DXF 和持久化单并发，保留楼栋、复核、事务发布 | [V2 替换](changes/2026-12-01-cad-recognition-v2.md) |
 | 旧机柜主线改版 `766dfdb` | 在 main 被 `c4dcf27` 回退 | 当前开发分支保留后续演进，使用 [机柜设计入口](rack-visualization-redesign.md)；分支及候选证据见 [DOC-02](changes/2026-12-12-document-governance.md#基线与分支) |

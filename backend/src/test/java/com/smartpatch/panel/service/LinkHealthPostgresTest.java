@@ -92,6 +92,52 @@ class LinkHealthPostgresTest {
         });
     }
 
+    @Test
+    void switchPurposeStaysLocalAcrossModelSyncAndCanReturnToDefault() throws Exception {
+        withLedger(jdbc -> {
+            jdbc.execute("""
+                delete from planned_port_links;
+                insert into device_brands(id,code,name) values(9001,'QA-SW','QA-SW');
+                insert into device_models(id,brand_id,model_code,device_category,port_count,configuration_status)
+                values(9001,9001,'QA-M','SWITCH',1,'READY');
+                insert into device_model_ports(id,model_id,port_name,port_type,port_order,port_purpose)
+                values(9001,9001,'P2','RJ45',2,'UNKNOWN');
+                update devices set model_id=9001,profile_status='READY' where id=1;
+                update ports set model_port_id=9001,port_name='P2',port_id=2,port_purpose='UNKNOWN' where id=1;
+                insert into devices(id,device_id,device_type,rack_id,start_u,u_height,model_id,profile_status)
+                values(3,'QA-SW2','SWITCH',1,3,1,9001,'READY');
+                insert into ports(id,device_id,port_id,port_name,port_type,model_port_id) values(3,3,2,'P2','RJ45',9001);
+                """);
+            var audit = new NmsOperationAuditService(jdbc, new ObjectMapper());
+            var ports = new PortOverviewService(jdbc, new ObjectMapper(), null, null, audit);
+            java.security.Principal admin = () -> "qa-admin";
+            String version = (String) ports.detail(1L).get("purposeVersion");
+            var result = ports.setSwitchPurpose(1L, "BUSINESS", version, admin);
+            assertEquals(true, result.get("purposeOverridden"));
+            assertEquals("UNKNOWN", ports.detail(3L).get("portPurpose"));
+            assertEquals("UNKNOWN", result.get("modelPortPurpose"));
+            assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                () -> ports.setSwitchPurpose(1L, "CONSOLE", version, admin));
+            assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                () -> ports.setSwitchPurpose(2L, "BUSINESS", version, admin));
+            jdbc.update("update device_model_ports set port_purpose='MANAGEMENT' where id=9001");
+            new com.smartpatch.panel.rack.DevicePortProvisioningService(jdbc).provisionPortsForModel(9001L);
+            assertEquals("BUSINESS", ports.detail(1L).get("portPurpose"));
+            assertEquals("MANAGEMENT", ports.detail(3L).get("portPurpose"));
+            String current = (String) ports.detail(1L).get("purposeVersion");
+            jdbc.update("insert into planned_port_links(id,rack_id,port_a_id,port_b_id) values(2,1,1,2)");
+            assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                () -> ports.setSwitchPurpose(1L, "MODEL", current, admin));
+            jdbc.update("delete from planned_port_links");
+            var restored = ports.setSwitchPurpose(1L, "MODEL", current, admin);
+            assertEquals(false, restored.get("purposeOverridden"));
+            assertEquals("MANAGEMENT", restored.get("portPurpose"));
+            assertEquals(2, jdbc.queryForObject(
+                "select count(*) from nms_operation_logs where action='SWITCH_PORT_PURPOSE' and operator_name='qa-admin'",
+                Integer.class));
+        });
+    }
+
     private interface LedgerTest { void accept(JdbcTemplate jdbc) throws Exception; }
 
     @Test

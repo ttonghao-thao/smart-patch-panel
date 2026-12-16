@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { portPurposes } from '../utils/portOverview';
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
 import { Crop, Delete, MagicStick, Plus, Refresh, Select, UploadFilled, ZoomIn, ZoomOut } from '@element-plus/icons-vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
@@ -96,12 +97,6 @@ const modelDefaults: Record<string, { layout: string; portCount: number }> = {
   SWITCH: { layout: 'SWITCH_24_4', portCount: 28 },
   CABLE_MANAGER: { layout: 'CABLE_MANAGER', portCount: 0 }
 };
-const portPurposes = [
-  { value: 'BUSINESS', label: '业务' }, { value: 'MANAGEMENT', label: '管理' },
-  { value: 'CONSOLE', label: 'Console' }, { value: 'CONTROL', label: '控制' },
-  { value: 'POWER', label: '电源' }, { value: 'OTHER', label: '其他' }, { value: 'UNKNOWN', label: '待核对' }
-];
-
 function defaultsFor(type: string) {
   return modelDefaults[type] || { layout: 'GENERIC', portCount: 0 };
 }
@@ -1030,7 +1025,7 @@ onMounted(async () => {
         <h2 v-if="isCableManager">理线架样张</h2>
         <h2 v-else>端口识别</h2>
         <p v-if="isCableManager">理线架按型号高度占用机柜 U 位，2U 和 4U 可上传实物样张。</p>
-        <p v-else>核对端口编号、类型和位置，双击端口名称可修改。</p>
+        <p v-else>核对端口编号、类型和位置，双击端口名称可修改。型号用途为默认值，单台交换机请在端口管理中设置。</p>
       </div>
       <div class="toolbar-actions">
         <el-button v-if="panelReady" :icon="zoomed ? ZoomOut : ZoomIn" :disabled="!!drawingMode" @click="zoomed = !zoomed">{{ zoomed ? '适合宽度' : '放大样张' }}</el-button>

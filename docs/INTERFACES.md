@@ -29,7 +29,7 @@
 | `/api/devices` | 资产/上架、available-for-rack、dtu-options-for-rack、management-overview、DTU组级panel-model；离线删除 O，其他写入 A | [DeviceController.java](../backend/src/main/java/com/smartpatch/panel/controller/DeviceController.java) |
 | `/api/system/device-brands、/api/device-model-management` | 品牌与型号生命周期；全量configuration为A、受限panel-configuration及rear-image为O | [DeviceBrandController.java](../backend/src/main/java/com/smartpatch/panel/controller/DeviceBrandController.java)、[DeviceModelManagementController.java](../backend/src/main/java/com/smartpatch/panel/controller/DeviceModelManagementController.java) |
 | `/api/device-models` | visual-editor、supported-types、templates、panel-image、ports识别/生成/保存、apply-to-device等仍有处理器；不是均已退役的URL | [DeviceTemplateActionController.java](../backend/src/main/java/com/smartpatch/panel/controller/DeviceTemplateActionController.java) |
-| `/api/ports、/api/port-overview` | 配置端口查询、导航/详情、受控LED与命令状态；/api/ports写为denyAll | [PortController.java](../backend/src/main/java/com/smartpatch/panel/controller/PortController.java)、[PortOverviewController.java](../backend/src/main/java/com/smartpatch/panel/controller/PortOverviewController.java)、[PortOverviewRealtimeController.java](../backend/src/main/java/com/smartpatch/panel/controller/PortOverviewRealtimeController.java) |
+| `/api/ports、/api/port-overview` | 配置端口查询、导航/详情、交换机实例用途、受控LED与命令状态；/api/ports写为denyAll | [PortController.java](../backend/src/main/java/com/smartpatch/panel/controller/PortController.java)、[PortOverviewController.java](../backend/src/main/java/com/smartpatch/panel/controller/PortOverviewController.java)、[PortOverviewRealtimeController.java](../backend/src/main/java/com/smartpatch/panel/controller/PortOverviewRealtimeController.java) |
 | `GET /api/link-health` | 登录用户只读查询统一诊断 | [LinkHealthController.java](../backend/src/main/java/com/smartpatch/panel/controller/LinkHealthController.java) |
 | `/api/info-points` | 台账、map-marker(s)、position、operation、room-summary/operation-detail | [InfoPointController.java](../backend/src/main/java/com/smartpatch/panel/controller/InfoPointController.java) |
 | `/api/mobile/info-points/{code}、/api/qrcodes` | 公开扫码详情；认证二维码PNG及批量ZIP | [MobileInfoPointController.java](../backend/src/main/java/com/smartpatch/panel/controller/MobileInfoPointController.java)、[QrBatchController.java](../backend/src/main/java/com/smartpatch/panel/controller/QrBatchController.java) |
@@ -57,6 +57,8 @@
 `GET /api/devices/management-overview` 对同一 DTU、同一资产主键、同一 `panel_id` 的有地址与无地址关系使用有地址行，台账、筛选及汇总采用同一口径。离线归属按 [V18 规则](DOMAIN_MODEL.md#schema) 展示，原始关系可通过只读资源 `dtu-panels` 查询。筛选仅匹配子项时保留上级标识。
 
 `DELETE /api/devices/{id}/offline` 允许 O 角色删除离线 MQTT 资产，id 为 devices 主键，无请求体。服务端在同一事务锁定控制器和关系，复核归属及状态。单删配线架须为 OFFLINE，未知和上级不可达均不允许单删。删除 OFFLINE 的 DTU 时包含其全部归属配线架，保留已迁走的资产。同步清理相关端口、静态及规划链路、运行投影与控制器级联记录。成功返回 deleted、id、deletedPanels（实际删除配线架数）。无权限返回 403，资产不存在返回 404，状态或归属冲突返回 409。原通用删除权限不变。
+
+`PUT /api/port-overview/ports/{portId}/purpose` 仅 SUPER_ADMIN、ADMIN。使用 ports.id，请求 purpose 为 BUSINESS、MANAGEMENT、CONSOLE、CONTROL、POWER、OTHER、UNKNOWN，或 MODEL 恢复型号默认。expectedVersion 原样提交详情的 purposeVersion。成功返回端口详情，含 portPurpose、purposeOverridden、modelPortPurpose、purposeVersion。非启用交换机、无效用途或缺少恢复来源返回 400。过期版本、活动规划改为非业务用途返回 409。业务错误读取 message。操作记入 SWITCH_PORT_PURPOSE 审计，不发设备指令。
 
 `GET /api/port-overview` 与设备导航、详情排除 DTU 本体。无端口设备的 portCount 为 0，详情 ports 为空数组，不计入端口统计。
 

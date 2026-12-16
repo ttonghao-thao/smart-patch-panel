@@ -100,3 +100,18 @@ export function peerLabel(port: Record<string, any>) {
   if (!device || !businessPort) return '—';
   return `${device} / ${name || `P${businessPort}`}（${businessPort}）`;
 }
+
+export const portPurposes = [
+  { value: 'BUSINESS', label: '业务' }, { value: 'MANAGEMENT', label: '管理' },
+  { value: 'CONSOLE', label: 'Console' }, { value: 'CONTROL', label: '控制' },
+  { value: 'POWER', label: '电源' }, { value: 'OTHER', label: '其他' }, { value: 'UNKNOWN', label: '待核对' }
+] as const;
+
+export type SwitchPurposeRequest = {
+  purpose: typeof portPurposes[number]['value'] | 'MODEL';
+  expectedVersion: string;
+};
+
+export function portPurposeLabel(value?: string) {
+  return portPurposes.find(option => option.value === value)?.label || '未关联';
+}

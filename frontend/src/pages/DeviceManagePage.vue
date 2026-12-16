@@ -80,6 +80,14 @@ const selectedPanelModel = computed(() => panelModels.value.find((item) => Numbe
 const unsupportedSnmpVersion = computed(() => form.value.deviceType === 'SWITCH'
   && Boolean(form.value.snmpVersion)
   && !supportedSnmpVersions.includes(form.value.snmpVersion));
+const missingSnmpFields = computed(() => {
+  if (form.value.deviceType !== 'SWITCH') return [];
+  const missing: string[] = [];
+  if (!form.value.ipAddress.trim()) missing.push('管理 IP');
+  if (!form.value.snmpVersion || unsupportedSnmpVersion.value) missing.push('SNMP 版本（v1 或 v2c）');
+  if (!form.value.snmpCommunity.trim()) missing.push('SNMP 团体字');
+  return missing;
+});
 const dtuTreeRows = computed(() => dtuGroups.value.filter(group => !focusDtu.value || group.dtuControllerId === focusDtu.value).map((group) => ({
   ...group.dtu,
   treeKey: `dtu-${group.dtuControllerId}`,
@@ -459,9 +467,11 @@ onUnmounted(() => {
             <div v-if="unsupportedSnmpVersion" class="field-tip">保存前请选择 v1、v2c 或清空版本。</div>
           </el-form-item>
           <el-form-item label="SNMP团体字">
-            <el-input v-model="form.snmpCommunity" clearable placeholder="选填" />
-            <div class="field-tip">管理 IP、SNMP 版本和团体字均已配置的交换机可参与 SNMP 采集。</div>
+            <el-input v-model="form.snmpCommunity" type="password" show-password autocomplete="new-password" clearable placeholder="选填" />
+            <div class="field-tip">每台交换机独立配置。定时采集还需启用平台和设备轮询。</div>
           </el-form-item>
+          <el-alert v-if="missingSnmpFields.length" type="warning" show-icon :closable="false"
+            :title="`缺少${missingSnmpFields.join('、')}。可先保存设备，补齐前该交换机无法进行 SNMP 主动采集。`" />
         </template>
         <el-divider content-position="left">安装位置</el-divider>
         <el-form-item label="所属机柜"><el-select v-model="form.rackId" class="full" clearable filterable placeholder="选择配线间机柜" @change="onRackChange"><el-option v-for="rack in racks" :key="rack.id" :label="rackLabel(rack)" :value="rack.id" /></el-select></el-form-item>

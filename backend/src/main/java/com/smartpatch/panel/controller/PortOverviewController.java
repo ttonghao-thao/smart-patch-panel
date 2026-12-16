@@ -5,10 +5,13 @@ import com.smartpatch.panel.service.PortOverviewService.OverviewFilter;
 import java.security.Principal;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -69,6 +72,21 @@ public class PortOverviewController {
     @GetMapping("/ports/{portId}")
     public Map<String, Object> detail(@PathVariable Long portId) {
         return service.detail(portId);
+    }
+
+    public record PurposeRequest(String purpose, String expectedVersion) {}
+
+    @PutMapping("/ports/{portId}/purpose")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
+    public ResponseEntity<Map<String, Object>> setPurpose(
+        @PathVariable Long portId, @RequestBody PurposeRequest request, Principal principal
+    ) {
+        try {
+            return ResponseEntity.ok(service.setSwitchPurpose(portId, request.purpose(), request.expectedVersion(), principal));
+        } catch (ResponseStatusException failure) {
+            if (!failure.getStatusCode().is4xxClientError() || failure.getReason() == null) throw failure;
+            return ResponseEntity.status(failure.getStatusCode()).body(Map.of("message", failure.getReason()));
+        }
     }
 
     @PostMapping("/ports/{portId}/led")
