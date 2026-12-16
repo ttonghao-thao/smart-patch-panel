@@ -17,3 +17,5 @@ MQTT 协议源为 `docs/线架系统功能需求与MQTT协议设计.md`。CAD �
 | [FRONTEND_UI](FRONTEND_UI.md) · [DECISIONS](DECISIONS.md) · [LESSONS_LEARNED](LESSONS_LEARNED.md) | UI 规范 · 有效决定及替代关系 · 复发问题经验 |
 
 历史设计、原始需求与证据从 [archive](archive/README.md)、[changes](changes/README.md)、[decisions](decisions/README.md)、[regression](regression/README.md) 按需查阅。
+
+V23 扩展信息点接入设备、多级关系与终端变化监控。接入设备按需轻量登记，采集范围取决于现场开放的标准表。见[实施与验收](changes/2026-12-17-access.md)。

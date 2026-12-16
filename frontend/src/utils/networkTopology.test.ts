@@ -59,3 +59,17 @@ it('reports AP changes only across positive wireless observations',()=>{
   expect(roaming(snapshot('a'),snapshot('b'))).toEqual([{mac:'AA1122334455',from:'a',to:'b'}]);
   expect(roaming(snapshot('a'),graph)).toEqual([]);
 });
+
+it('retains point anchors and separates cascading devices from management links',()=>{
+  const extended:Graph={...graph,nodes:[...graph.nodes,
+    {id:'phone',name:'Phone',kind:'ACCESS',depth:1},
+    {id:'pc',name:'PC',kind:'ACCESS',depth:2}],
+    paths:[...graph.paths,
+      {id:'registered',nodes:['a','p','x','phone','pc'],evidence:'MANUAL',detail:{status:'UNKNOWN'}},
+      {id:'managed',nodes:['phone','pc'],evidence:'AC',detail:{status:'UNKNOWN'}}]};
+  const data=project(extended,'access','floor:5','PC',false);
+  expect(data.rows.map(p=>p.nodes)).toEqual([['a','x','phone','pc']]);
+  const scene=layout(data,new Set(),true);
+  expect(scene.nodes.find(n=>n.id==='pc')!.y).toBeGreaterThan(scene.nodes.find(n=>n.id==='phone')!.y);
+  expect(project(extended,'management','','',false).paths.map(p=>p.id)).toEqual(['5','managed']);
+});

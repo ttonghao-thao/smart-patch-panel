@@ -11,6 +11,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.smartpatch.panel.nms.*;
 import com.smartpatch.panel.phase2.*;
 import java.util.Map;
+import com.smartpatch.panel.topology.*;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.UUID;
@@ -223,6 +224,105 @@ class LinkHealthPostgresTest {
             assertEquals(2,service.graph().paths().stream().filter(p->Boolean.TRUE.equals(p.detail().get("reciprocal"))).count());
             jdbc.execute("update nms_switch_ports set if_name='GE5' where id=2");
             assertEquals(0,service.graph().paths().stream().filter(p->Boolean.TRUE.equals(p.detail().get("reciprocal"))).count());
+        });
+    }
+
+    private void accessLedger(LedgerTest test) throws Exception {
+        withLedger(jdbc -> new TransactionTemplate(new DataSourceTransactionManager(jdbc.getDataSource()))
+            .executeWithoutResult(status -> {
+                try { test.accept(jdbc); }
+                catch (Exception failure) { throw new IllegalStateException(failure); }
+            }));
+    }
+
+    private AccessController.Device access(String code,Long id,Long parent,Long point) {
+        return new AccessController.Device(id,1L,code,code,null,"AP",null,null,null,
+            "00:11:22:33:44:55",null,point,parent,null,null,"现场登记",false);
+    }
+
+    @Test
+    void accessTreePreservesPointAndRejectsCyclesAndStaleUpdates() throws Exception {
+        accessLedger(jdbc -> {
+            jdbc.execute("insert into info_points(id,code,name) values(81,'P81','P81')");
+            var api=new AccessController(jdbc,null);
+            var root=api.save(access("root",null,null,81L),()->"ops").get("id");
+            var child=api.save(access("child",null,root,null),()->"ops").get("id");
+            assertEquals(2,api.devices(81L).size());
+            assertEquals("root",api.pointSummary(java.util.List.of(81L)).get(0).get("direct"));
+            assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                ()->api.save(access("root",root,child,null),()->"ops"));
+            api.save(access("child",child,null,null),()->"ops");
+            assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                ()->api.save(access("child",child,root,null),()->"ops"));
+            assertEquals(1,api.devices(81L).size());
+            assertEquals(3,api.events(0,"").size());
+        });
+    }
+
+    @Test
+    void accessGraphKeepsManualEvidenceSeparate() throws Exception {
+        accessLedger(jdbc -> {
+            var api=new AccessController(jdbc,null);
+            var root=api.save(access("root",null,null,null),()->"ops").get("id");
+            api.save(access("child",null,root,null),()->"ops");
+            var query=new TopologyQueryService(jdbc,new ObjectMapper(),java.util.List.of());
+            assertEquals(0,query.graph().paths().stream().filter(p->p.evidence().equals("MANUAL")).count());
+            assertEquals(1,query.expanded().paths().stream().filter(p->p.evidence().equals("MANUAL") && p.nodes().size()==2).count());
+        });
+    }
+
+    @Test
+    void accessPollPersistsRoamButSuppressesFailedEvidence() throws Exception {
+        accessLedger(jdbc -> {
+            var reader=mock(NmsSnmpSwitchCollector.class);
+            var alerts=mock(MonitorAlerts.class);
+            var poller=new AccessPolling(jdbc,reader,new ObjectMapper(),
+                new TransactionTemplate(new DataSourceTransactionManager(jdbc.getDataSource())),alerts,
+                java.util.Base64.getEncoder().encodeToString(new byte[32]));
+            var api=new AccessController(jdbc,poller);
+            long id=api.save(access("ac",null,null,null),()->"ops").get("id");
+            api.configure(id,new AccessPolling.Config("192.0.2.1","CAPWAP",60,true,"fixture","001122334466"),()->"ops");
+            when(reader.stationTable(any())).thenReturn(Map.of("001122334466","001122334455"))
+                .thenReturn(Map.of("001122334466","001122334477")).thenThrow(new java.io.IOException());
+            var query=new TopologyQueryService(jdbc,new ObjectMapper(),java.util.List.of());
+            assertEquals("READY",poller.poll(id,"ops"));
+            assertEquals("READY",query.expanded().wirelessStatus());
+            poller.poll(id,"ops");
+            assertEquals(1,api.events(0,"ROAM").size());
+            assertEquals("TRANSPORT_ERROR",poller.poll(id,"ops"));
+            assertEquals("FAILED",query.expanded().wirelessStatus());
+            assertEquals(null,api.devices(null).get(0).get("samples"));
+        });
+    }
+
+    @Test
+    void queuedAccessPollRejectsDuplicateAndChangedTarget() throws Exception {
+        accessLedger(jdbc -> {
+            var reader=mock(NmsSnmpSwitchCollector.class);
+            var alerts=mock(MonitorAlerts.class);
+            var poller=new AccessPolling(jdbc,reader,new ObjectMapper(),
+                new TransactionTemplate(new DataSourceTransactionManager(jdbc.getDataSource())),alerts,
+                java.util.Base64.getEncoder().encodeToString(new byte[32]));
+            var api=new AccessController(jdbc,poller);
+            long id=api.save(access("ac",null,null,null),()->"ops").get("id");
+            api.configure(id,new AccessPolling.Config("192.0.2.1","CAPWAP",60,true,"fixture","001122334466"),()->"ops");
+            long job=(Long)api.poll(id,()->"ops").get("id");
+            assertThrows(org.springframework.web.server.ResponseStatusException.class,()->api.poll(id,()->"ops"));
+            api.configure(id,new AccessPolling.Config("192.0.2.2","CAPWAP",60,true,"fixture","001122334466"),()->"ops");
+            poller.requested();
+            assertEquals("CANCELLED",api.job(job).get("state"));
+            verifyNoInteractions(reader);
+            when(reader.stationTable(any())).thenReturn(Map.of("001122334466","001122334455"))
+                .thenReturn(Map.of("001122334488","001122334455"));
+            long next=(Long)api.poll(id,()->"ops").get("id");
+            poller.requested();
+            assertEquals("READY",api.job(next).get("state"));
+            poller.poll(id,"ops");
+            assertEquals(0,api.events(0,"LEFT_SOURCE").size());
+            poller.poll(id,"ops");
+            assertEquals(1,api.events(0,"LEFT_SOURCE").size());
+            verify(alerts).observe(anyString(),eq("ACCESS_MISSING"),eq(false),eq("ACCESS_DEVICE"),eq(id),
+                anyString(),anyString(),anyMap());
         });
     }
 

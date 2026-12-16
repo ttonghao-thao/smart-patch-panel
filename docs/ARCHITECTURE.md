@@ -99,3 +99,7 @@ LinkEventCorrelationService 在事务提交后合并变更，2 秒调度受影�
 `TopologyQueryService` 使用 PostgreSQL 只读可重复读事务组合 V21 资产、link_endpoints、link_port_observations、同版诊断和 panel_runtime。拓扑无独立布线台账。LLDP 邻居随现有 switch_metrics 快照保存，按本地端口 ID 唯一匹配接口名或描述，不能用 LLDP 本地编号直接代替 ifIndex。交换机合并需要同客户、双向名称和端口相符。AP 仅用 MAC 类型 chassis 与 AC 的 WTP 标识精确比对，多个候选不指定上联。
 
 `CapwapAssociationProvider` 在 switchScheduler 周期读取单个 AC，轮次完成后延迟 60 秒，快照自轮次开始有效 120 秒，采集失败清空。图查询只读进程内快照。多实例各自采集，重启不保留关联历史。详见[接口](INTERFACES.md#网络拓扑)。
+
+## 接入采集与展示
+
+AccessController 在写事务内检查关系、版本和循环，历史由数据库触发器记录。AccessPolling 通过独立 accessScheduler 调度，只读网络请求在事务外执行。持久化阶段按来源版本复核，同事务更新样本和变化事件。重点标识经 MonitorAlerts 接入原告警及工单流程。TopologyQueryService 按需融合登记、交换机、AC 和 FDB 快照。读取拓扑不触发现场采集。

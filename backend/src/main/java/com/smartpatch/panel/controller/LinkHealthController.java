@@ -65,7 +65,7 @@ public class LinkHealthController {
         }
         var rows = jdbc.queryForList("""
             with matches as (
-                select l.planned_link_id,l.location,l.rack_id,l.port_a_id,l.plan_version,
+                select l.planned_link_id,l.info_point_id,l.location,l.rack_id,l.port_a_id,l.plan_version,
                     coalesce(h.status,'UNKNOWN') as status,h.computed_at,h.evidence
                 from link_endpoints l left join link_health_states h on h.planned_link_id=l.planned_link_id
                     and h.plan_version=l.plan_version and h.computed_at>now()-interval '1 minute'
@@ -74,7 +74,9 @@ public class LinkHealthController {
                 select * from matches order by case status when 'FAULT' then 1 when 'WARNING' then 2
                     when 'UNKNOWN' then 3 else 4 end,planned_link_id limit :size offset :offset
             )
-            select p.planned_link_id,p.location,p.rack_id,p.port_a_id,p.status,p.computed_at,
+            select p.planned_link_id,p.info_point_id,
+                (select count(*) from access_tree t where t.link_id=p.planned_link_id) as registered_count,
+                p.location,p.rack_id,p.port_a_id,p.status,p.computed_at,
                 p.evidence::text as evidence,(select count(*) from matches) as total,
                 (select json_agg(t)::text from (select c.*, trap.port_check_diagnostic from link_event_correlations c
                     left join switch_traps trap on trap.id=c.trap_id

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AccessDevices from '../components/AccessDevices.vue';
 import { useRoute } from 'vue-router';
 import { Delete, Edit, Filter, Plus, Refresh, Search, Setting } from '@element-plus/icons-vue';
 import { computed, onMounted, onUnmounted, ref } from 'vue';
@@ -308,6 +309,7 @@ onUnmounted(() => {
           <el-radio-button value="RACK">机柜位置</el-radio-button>
         </el-radio-group>
         <div class="ui-action-row">
+          <AccessDevices :assets="allAssets" />
           <el-button :icon="Refresh" :loading="loading" @click="loadData">刷新</el-button>
           <el-button v-if="canOperate" type="primary" :icon="Plus" @click="openCreate">新增设备</el-button>
         </div>

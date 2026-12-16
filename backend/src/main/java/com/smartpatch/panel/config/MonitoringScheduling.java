@@ -15,6 +15,14 @@ public class MonitoringScheduling {
     }
 
     @Bean
+    ThreadPoolTaskScheduler accessScheduler() {
+        var scheduler=new ThreadPoolTaskScheduler();
+        scheduler.setThreadNamePrefix("access-poll-");
+        scheduler.setPoolSize(2);
+        return scheduler;
+    }
+
+    @Bean
     ThreadPoolTaskScheduler switchScheduler() {
         var scheduler=new ThreadPoolTaskScheduler();
         scheduler.setThreadNamePrefix("switch-analysis-");

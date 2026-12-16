@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AccessDevices from '../components/AccessDevices.vue';
 import LinkHealth from '../components/operations/LinkHealth.vue';
 import { useBasicData } from '../composables/useBasicData';
 import { Delete, Download, Edit, Plus, Refresh, Search, UploadFilled } from '@element-plus/icons-vue';
@@ -140,6 +141,17 @@ function serviceTypeText(value?: string) {
   return pointCatalog.label(value);
 }
 
+type AccessSummary = {id:number; direct?:string; downstream?:number; mac_count?:number; observed_macs?:string};
+const summaries=ref<Record<number,AccessSummary>>({});
+async function loadAccess() {
+  const ids=points.value.map(p=>p.id).join(',');
+  summaries.value={};
+  if(!ids) return;
+  try {
+    const {data}=await http.get<AccessSummary[]>('/nms/access/points',{params:{ids}});
+    if (points.value.map(p=>p.id).join(',')===ids) summaries.value=Object.fromEntries(data.map(row=>[row.id,row]));
+  } catch(e) { ElMessage.error('接入摘要读取失败，'+readError(e)); }
+}
 async function loadPoints() {
   if (loading.value) {
     return;
@@ -156,6 +168,7 @@ async function loadPoints() {
       }
     });
     points.value = data.records || [];
+    void loadAccess();
     total.value = data.total || 0;
     if (linkedPointId.value && !points.value.length) ElMessage.warning('链接中的信息点已不存在，或不在指定房间');
     if (!selectedPointId.value && points.value.length) {
@@ -526,8 +539,14 @@ watch([roomId, linkedPointId], () => {
     </div>
 
     <el-table v-loading="loading" :data="points" border stripe table-layout="fixed">
-      <el-table-column type="expand"><template #default="{row}"><LinkHealth :filter="{pointId:Number(row.id)}" /></template></el-table-column>
+      <el-table-column type="expand"><template #default="{row}"><AccessDevices :point-id="Number(row.id)" @saved="loadAccess" />
+          <span>本次端口学习 MAC · {{ summaries[row.id]?.observed_macs || '暂无有效记录' }}</span>
+          <LinkHealth :filter="{pointId:Number(row.id)}" /></template></el-table-column>
       <el-table-column prop="code" label="信息点ID" width="130" fixed />
+      <el-table-column label="登记直挂 / 下挂终端" min-width="170" show-overflow-tooltip>
+        <template #default="{row}">{{ summaries[row.id]?.direct || '—' }} / {{ summaries[row.id]?.downstream ?? '—' }}</template>
+      </el-table-column>
+      <el-table-column label="可见 MAC" width="105"><template #default="{row}">{{ summaries[row.id]?.mac_count ?? '未知' }}</template></el-table-column>
       <el-table-column prop="ipAddress" label="信息点IP" min-width="130" />
       <el-table-column prop="macAddress" label="信息点MAC" min-width="150" />
       <el-table-column prop="hostName" label="主机名称" min-width="140" />

@@ -318,9 +318,11 @@ public class NmsMacMonitoringService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "不支持的端口角色");
         }
         String macPolicy = text(request.get("macPolicy"), "STRICT_SINGLE").toUpperCase();
-        if (!List.of("STRICT_SINGLE", "AP_BRIDGE").contains(macPolicy)) {
+        if (!List.of("STRICT_SINGLE", "AP_BRIDGE", "MULTI_LIMIT").contains(macPolicy)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "不支持的 MAC 策略");
         }
+        if ("MULTI_LIMIT".equals(macPolicy) && !List.of("IP_PHONE","DOWNSTREAM","AP_BRIDGE","VIRTUAL").contains(portRole))
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"数量限制仅适用于 IP 电话、下级交换机、桥接 AP 或虚拟化角色");
         Integer lostGraceSeconds = integer(request.get("lostGraceSeconds"), 180);
         Integer flappingWindowSeconds = integer(request.get("flappingWindowSeconds"), 300);
         Integer flappingThreshold = integer(request.get("flappingThreshold"), 5);
@@ -468,7 +470,7 @@ public class NmsMacMonitoringService {
 
     private int insertOverLimitEvents() {
         return jdbcTemplate.update(
-            withCurrentData() +
+            withCurrentData(true) +
             """
             , counts as (
                 select p.planned_link_id, p.switch_port_id, p.mac_limit,
@@ -476,7 +478,7 @@ public class NmsMacMonitoringService {
                        min(o.mac_address) as sample_mac
                 from planned p
                 join observations o on o.switch_port_id = p.switch_port_id
-                where p.port_role in ('NORMAL_TERMINAL','PRINTER','CAMERA','ACCESS_CONTROL') and exists (
+                where (p.port_role in ('NORMAL_TERMINAL','PRINTER','CAMERA','ACCESS_CONTROL') or p.mac_policy='MULTI_LIMIT') and exists (
                     select 1 from nms_mac_snapshots prev where prev.switch_port_id=p.switch_port_id
                       and prev.device_port_id=p.device_port_id and prev.snapshot_time>p.planned_at
                       and prev.snapshot_time=p.previous_poll
@@ -507,7 +509,7 @@ public class NmsMacMonitoringService {
 
     private int insertNewMacEvents() {
         return jdbcTemplate.update(
-            withCurrentData() +
+            withCurrentData(false) +
             """
             insert into nms_mac_events(
                 customer_id, switch_port_id, device_port_id, switch_id, event_type, mac_address, message, status, severity, detail_json
@@ -533,7 +535,7 @@ public class NmsMacMonitoringService {
 
     private int insertChangedEvents() {
         return jdbcTemplate.update(
-            withCurrentData() +
+            withCurrentData(false) +
             """
             insert into nms_mac_events(
                 customer_id, switch_port_id, device_port_id, switch_id, event_type, mac_address, message, status, severity, detail_json
@@ -562,7 +564,7 @@ public class NmsMacMonitoringService {
 
     private int insertMovedEvents() {
         return jdbcTemplate.update(
-            withCurrentData() +
+            withCurrentData(false) +
             """
             insert into nms_mac_events(
                 customer_id, switch_port_id, device_port_id, switch_id, previous_switch_port_id, event_type, mac_address,
@@ -704,7 +706,7 @@ public class NmsMacMonitoringService {
 
     private int insertLostEvents() {
         return jdbcTemplate.update(
-            withCurrentData() +
+            withCurrentData(false) +
             """
             insert into nms_mac_events(
                 customer_id, switch_port_id, device_port_id, switch_id, event_type, mac_address, message, status, severity, detail_json
@@ -810,7 +812,7 @@ public class NmsMacMonitoringService {
                     from nms_mac_snapshots s
                     join nms_switch_ports observed on observed.id = s.switch_port_id
                     left join lateral (
-                        select policy_row.mac_limit, policy_row.port_role
+                        select policy_row.mac_policy, policy_row.mac_limit, policy_row.port_role
                         from nms_mac_policies policy_row
                         where policy_row.device_port_id = observed.device_port_id
                           and policy_row.status = 'ACTIVE'
@@ -818,7 +820,7 @@ public class NmsMacMonitoringService {
                         limit 1
                     ) policy on true
                     where s.switch_port_id = e.switch_port_id
-                      and coalesce(policy.port_role, 'UNKNOWN') in ('NORMAL_TERMINAL','PRINTER','CAMERA','ACCESS_CONTROL')
+                      and (coalesce(policy.port_role, 'UNKNOWN') in ('NORMAL_TERMINAL','PRINTER','CAMERA','ACCESS_CONTROL') or policy.mac_policy='MULTI_LIMIT')
                       and s.snapshot_time = observed.last_poll_time
                     group by s.switch_port_id, coalesce(policy.mac_limit, 1), coalesce(policy.port_role, 'UNKNOWN')
                     having count(distinct regexp_replace(upper(trim(s.mac_address)), '[:.-]', '', 'g')) > coalesce(policy.mac_limit, 1)
@@ -828,7 +830,7 @@ public class NmsMacMonitoringService {
         );
     }
 
-    private String withCurrentData() {
+    private String withCurrentData(boolean limits) {
         return """
             with observations as (
                 select distinct on (regexp_replace(upper(trim(s.mac_address)), '[:.-]', '', 'g'), s.switch_port_id)
@@ -843,15 +845,15 @@ public class NmsMacMonitoringService {
                 where s.snapshot_time > now() - interval '30 minutes'
                   and exists (
                       select 1 from nms_mac_policies policy where policy.device_port_id = observed.device_port_id
-                        and policy.status = 'ACTIVE' and policy.port_role in ('NORMAL_TERMINAL','PRINTER','CAMERA','ACCESS_CONTROL')
+                        and policy.status = 'ACTIVE' and (policy.port_role in ('NORMAL_TERMINAL','PRINTER','CAMERA','ACCESS_CONTROL') %s)
                   )
                 order by regexp_replace(upper(trim(s.mac_address)), '[:.-]', '', 'g'), s.switch_port_id, s.snapshot_time desc, s.id desc
             ), planned as (
                 select link.id as planned_link_id, link.info_point_id,
-                       nsp.id as switch_port_id, nsp.device_port_id, nsp.switch_id, link.created_at as planned_at,
+                       nsp.id as switch_port_id, nsp.device_port_id, nsp.switch_id, link.updated_at as planned_at,
                        max(sw.customer_id) as customer_id,
                        regexp_replace(upper(trim(profile.mac_address)), '[:.-]', '', 'g') as expected_mac,
-                       coalesce(policy.mac_limit, 1) as mac_limit,
+                       max(policy.mac_policy) as mac_policy, coalesce(policy.mac_limit, 1) as mac_limit,
                        coalesce(policy.lost_grace_seconds, 180) as lost_grace_seconds,
                        coalesce(policy.port_role, 'UNKNOWN') as port_role,
                        sw.online_status as switch_online_status,
@@ -866,7 +868,7 @@ public class NmsMacMonitoringService {
                 join nms_switch_ports nsp on nsp.switch_id = sw.id and nsp.device_port_id = switch_port.id
                 left join info_point_profiles profile on profile.info_point_id = link.info_point_id
                 left join lateral (
-                    select policy_row.mac_limit, policy_row.port_role, policy_row.lost_grace_seconds
+                    select policy_row.mac_policy, policy_row.mac_limit, policy_row.port_role, policy_row.lost_grace_seconds
                     from nms_mac_policies policy_row
                     where policy_row.device_port_id = switch_port.id and policy_row.status = 'ACTIVE'
                     order by policy_row.updated_at desc, policy_row.id desc
@@ -878,7 +880,7 @@ public class NmsMacMonitoringService {
                          coalesce(policy.mac_limit, 1), coalesce(policy.port_role, 'UNKNOWN'), policy.lost_grace_seconds,
                          sw.online_status, sw.last_successful_poll_at
             )
-            """;
+            """.formatted(limits ? "or policy.mac_policy='MULTI_LIMIT'" : "");
     }
 
     private Long countRecentSnapshots() {

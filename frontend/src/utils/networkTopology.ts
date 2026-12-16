@@ -1,19 +1,19 @@
 export const kinds = {
-  SWITCH: '交换机', PANEL: '配线架', POINT: '信息点', GROUP: '待确认组', MAC: '终端 MAC',
+  ACCESS:'接入设备', SWITCH: '交换机', PANEL: '配线架', POINT: '信息点', GROUP: '待确认组', MAC: '终端 MAC',
   AP: '无线 AP', BRIDGE: '邻居网桥', NEIGHBOR: '邻居', DTU: 'DTU', BUS: '管理口'
 };
 export const views = { combined: '综合', physical: '物理', access: '接入', management: '管理' };
 export type View = keyof typeof views;
 export interface Asset {
-  id: string; name: string; kind: keyof typeof kinds; status?: string; ip_address?: string;
+  mode?:string; code?:string; depth?: number; id: string; name: string; kind: keyof typeof kinds; status?: string; ip_address?: string;
   rack_id?: number; room_id?: number; building_id?: number; floor_id?: number;
   rack?: string; room?: string; floor?: string; building?: string; start_u?: number;
   switch_id?: number; observed_at?: string; point_type?: string; registered_mac?: string;
 }
 export interface Path {
-  id: string; nodes: string[]; evidence: 'PLANNED_LINK'|'FDB'|'LLDP'|'RS485'|'AC'|'WIRELESS';
+  id: string; nodes: string[]; evidence: 'PLANNED_LINK'|'FDB'|'LLDP'|'RS485'|'AC'|'WIRELESS'|'MANUAL'|'CONFLICT';
   detail: {
-    status: string; source_port?: string; panel_port?: string; device_port_id?: number;
+    interface_name?:string; registered_device?:string; manual_uplink?:boolean; candidates?:string[]; status: string; source_port?: string; panel_port?: string; device_port_id?: number;
     planned_link_id?: number; observed_at?: string; role?: string; speed_mbps?: number;
     in_mbps?: number; out_mbps?: number; diagnosis?: string; rfid?: string; oper_status?: string;
     address?: number; confirmed_position?: number; chassis?: string; remote_port?: string;
@@ -34,14 +34,14 @@ export function matches(value: string, input: string) {
 }
 export function project(graph: Graph, view: View, scope: string, query: string, issues: boolean) {
   const byId = new Map(graph.nodes.map(n => [n.id,n]));
-  const available = graph.paths.filter(p => view === 'management' ? p.evidence === 'RS485'
-    : p.evidence !== 'RS485' && (view === 'physical' ? p.evidence === 'PLANNED_LINK'
+  const available = graph.paths.filter(p => view === 'management' ? ['RS485','AC'].includes(p.evidence)
+    : !['RS485','AC'].includes(p.evidence) && (view === 'physical' ? p.evidence === 'PLANNED_LINK'
       : view !== 'access' || p.evidence !== 'PLANNED_LINK'));
   const used = new Set(available.flatMap(p => p.nodes));
   const sources = graph.nodes.filter(n => used.has(n.id) || (view === 'management' ? n.kind === 'DTU'
     : n.kind === 'SWITCH' || (view !== 'access' && ['PANEL','POINT'].includes(n.kind))));
   const inScope = new Set(sources.filter(n => !scope || scopes(n).includes(scope)).map(n => n.id));
-  const hits = new Set(sources.filter(n => matches([n.name,n.ip_address,n.registered_mac,location(n)].join(' '),query)).map(n => n.id));
+  const hits = new Set(sources.filter(n => matches([n.name,n.code,n.ip_address,n.registered_mac,location(n)].join(' '),query)).map(n => n.id));
   const abnormal = new Set(sources.filter(n => ['OFFLINE','UNREACHABLE'].includes(n.status || '')).map(n => n.id));
   const paths = available.filter(p => p.nodes.some(id => inScope.has(id))
     && (!issues || ['FAULT','WARNING','OFFLINE','UNREACHABLE'].includes(p.detail.status) || p.nodes.some(id => abnormal.has(id)))
@@ -50,7 +50,7 @@ export function project(graph: Graph, view: View, scope: string, query: string, 
   const nodes = sources.filter(n => visible.has(n.id) || (!used.has(n.id) && inScope.has(n.id) && hits.has(n.id)
     && (!issues || abnormal.has(n.id))));
   const rows = paths.map(p => ({ ...p, nodes: view === 'access'
-    ? p.nodes.filter(id => !['PANEL','POINT'].includes(byId.get(id)!.kind)) : p.nodes }));
+    ? p.nodes.filter(id => byId.get(id)!.kind!=='PANEL' && (byId.get(id)!.kind!=='POINT' || p.nodes.some(key=>byId.get(key)?.kind==='ACCESS'))) : p.nodes }));
   return { nodes, rows, paths, byId };
 }
 
@@ -76,7 +76,7 @@ export function layout(data: ReturnType<typeof project>, expanded: Set<string>, 
       if (!open) return;
       visible.add(id);
       const key = parent + '>' + id;
-      const type = row.evidence==='WIRELESS' && data.byId.get(id)?.kind==='AP' ? 'LLDP'
+      const type = data.byId.get(id)?.kind==='ACCESS' ? (row.evidence==='AC'?'AC':'MANUAL') : row.evidence==='WIRELESS' && data.byId.get(id)?.kind==='AP' ? 'LLDP'
         : i === row.nodes.length-1 || data.byId.get(id)?.kind === 'GROUP' ? row.evidence
         : row.evidence === 'RS485' ? 'RS485' : 'PLANNED_LINK';
       if (!edges.has(key)) edges.set(key,{from:parent,to:id,paths:[],active:false,type});
@@ -85,12 +85,21 @@ export function layout(data: ReturnType<typeof project>, expanded: Set<string>, 
       edge.active ||= active;
     });
   }
-  const depth: Record<Asset['kind'],number> = {SWITCH:0,DTU:0,BUS:1,PANEL:1,POINT:2,AP:3,BRIDGE:3,NEIGHBOR:3,GROUP:3,MAC:4};
+  const depth: Record<Asset['kind'],number> = {ACCESS:3,SWITCH:0,DTU:0,BUS:1,PANEL:1,POINT:2,AP:3,BRIDGE:3,NEIGHBOR:3,GROUP:3,MAC:4};
+  const dynamic = new Map<string,number>();
+  for (const row of data.rows) {
+    let last = 0;
+    for (const id of row.nodes) {
+      const node=data.byId.get(id)!;
+      if (node.kind==='ACCESS') last=2+(node.depth||1);
+      else if (node.kind==='MAC' && last) dynamic.set(id,last+1);
+    }
+  }
   const layers = new Map<number,Asset[]>();
   const connected = new Set(data.paths.flatMap(p=>p.nodes));
   for (const n of data.nodes) {
     if (!visible.has(n.id) && (incoming.has(n.id) || connected.has(n.id))) continue;
-    const level = n.kind === 'PANEL' && data.rows[0]?.evidence === 'RS485' ? 2 : depth[n.kind];
+    const level = n.kind==='ACCESS' ? 2+(n.depth||1) : dynamic.get(n.id) ?? (n.kind === 'PANEL' && data.rows[0]?.evidence === 'RS485' ? 2 : depth[n.kind]);
     if (!layers.has(level)) layers.set(level,[]);
     layers.get(level)!.push(n);
   }

@@ -16,7 +16,7 @@ const expanded = ref(new Set<string>()), all = ref(false);
 const selected = ref(''), pathId = ref(''), edge = ref<string[]>([]);
 const failure = ref(''), loading = ref(false), updated = ref(''), interval = ref(30);
 const wireless:Record<string,string> = {
-  DISABLED:'未配置 AC', INCOMPLETE:'AC 配置不完整', READY:'AC 已采集', NO_EVIDENCE:'AC 未返回关联记录',
+  CREDENTIAL_ERROR:'AC 凭据不可用', DISABLED:'未配置 AC', INCOMPLETE:'AC 配置不完整', READY:'AC 已采集', NO_EVIDENCE:'AC 未返回关联记录',
   PENDING:'等待 AC 采集', STALE:'AC 数据过期', FAILED:'AC 采集失败，请核对管理网、SNMP 权限及 CAPWAP 支持'
 };
 let timer:number, request:AbortController | undefined;
@@ -25,7 +25,7 @@ async function refresh() {
   const current = request = new AbortController();
   loading.value = true;
   try {
-    const result = await http.get<Graph>('/nms/topology/graph',{signal:current.signal});
+    const result = await http.get<Graph>('/nms/topology/graph',{params:{expanded:true},signal:current.signal});
     if (current.signal.aborted) return;
     const changes = roaming(graph.value,result.data);
     if (changes.length) moves.value = [...changes,...moves.value].slice(0,10);
@@ -147,7 +147,7 @@ function collapse() {
       </template>
       <div class="center">
         <div class="legend"><span>● 正常</span><span>● 预警</span><span>● 异常</span><span>● 未知</span>
-          <span v-if="view==='management'">RS-485 管理关系</span>
+          <span v-if="view==='management'">RS-485 与 AC 管理关系</span>
           <template v-else><span>··· FDB</span><span>– – 无线</span><span>— · 邻居</span></template>
         </div>
         <TopologyCanvas v-if="scene.nodes.length" :scene="scene" :selected="selected" :path="path" :reset-key="[view,scope,query,issues,all,pathId,...expanded].join('|')" @select="pick" @edge="pickEdge" />
@@ -161,6 +161,7 @@ function collapse() {
             <p>{{ location(asset) }} {{ asset.start_u ? asset.start_u+'U':'' }}</p>
             <p v-if="asset.status">设备状态 · {{ linkLabel(asset.status) }} <OpsTime :value="asset.observed_at" /></p>
             <p v-if="asset.ip_address">登记 IP · {{ asset.ip_address }}</p>
+            <p v-if="asset.kind==='ACCESS'">{{ asset.code }} · {{ asset.mode }}<br>登记标识 {{ asset.registered_mac || '—' }}</p>
             <p v-if="asset.kind==='POINT'">点位类型 · {{ asset.point_type }}<br>登记 MAC · {{ asset.registered_mac || '—' }}</p>
             <router-link v-if="asset.rack_id && asset.id.startsWith('device:')" :to="{path:'/racks',query:{rackId:asset.rack_id,deviceId:asset.id.split(':')[1]}}">机柜定位</router-link>
             <router-link v-if="asset.kind==='POINT'" :to="{path:'/building-workbench',query:{floorId:asset.floor_id,pointId:asset.id.split(':')[1]}}">楼层定位</router-link>
@@ -182,8 +183,12 @@ function collapse() {
               <button @click="pick(id)">{{ data.byId.get(id)?.name }}</button>
               <small>{{ location(data.byId.get(id)!) }}</small>
             </div>
+            <p v-if="path.evidence==='MANUAL'">人工登记路径，尚需核对实测证据</p>
+            <p v-if="detail.registered_device">同路径唯一登记匹配 · {{ data.byId.get(detail.registered_device)?.name }}</p>
+            <p v-if="detail.interface_name">接口 · {{ detail.interface_name }}</p>
+            <p v-if="detail.candidates">冲突来源 · {{ detail.candidates.join(' / ') }}</p>
             <p>来源 · {{ path.evidence }} <OpsTime :value="detail.association_time || detail.observed_at" /></p>
-            <p v-if="path.evidence==='WIRELESS'">CAPWAP 关联 · {{ detail.ap_identity }}{{ detail.source_port ? '' : ' · 有线上联待确认' }}</p>
+            <p v-if="path.evidence==='WIRELESS'">CAPWAP 关联 · {{ detail.ap_identity }}{{ detail.manual_uplink ? ' · 人工登记上联' : detail.source_port ? '' : ' · 有线上联待确认' }}</p>
             <p v-if="path.evidence==='FDB'">仅确认端口学习到 MAC，无法据此确认终端类型、实际跳线或无线归属。</p>
             <p v-if="detail.reciprocal">双方 LLDP 端口已交叉核对</p>
             <p v-if="detail.chassis">邻居 · {{ detail.chassis }} / {{ detail.remote_port || '—' }}</p>

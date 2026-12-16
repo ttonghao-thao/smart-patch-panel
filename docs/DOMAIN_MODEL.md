@@ -169,3 +169,7 @@ commands/command_logs、查询等待集合和映射目标描述控制生命周�
 - V16 的 switch_traps.binding_hash 用于去重，switch_trap_packets 以 trap_id 引用汇总，随汇总过期级联删除。每次接收的 header 与有序 bindings 保存在 detail JSONB。旧汇总无明细，无法还原被覆盖或脱敏的值。
 - V17 的 panel_runtime 使用会话时区把 last_outage_at 转为时间点再比较协议毫秒值，保留原有五分钟与恢复判定条件。
 - V15 允许旧 RS485 投影级联位置为空，增加 DTU 最近中断时钟。panel_runtime 优先判上级不可达，两侧样本超出五分钟、缺报或尚无中断后的新证据均为未知。最后成功时间来自有效 last_poll_time，不能用离线报文时间或当前时间填补。自动发现的身份仍为 DTU 主键与地址，管理员显式迁移是保留资产主键的例外。
+
+## V23 接入设备
+
+[迁移](../backend/src/main/resources/db/final-schema/V23__access.sql) 使用 access_devices 记录身份、设备类型、模式、多个标识及当前人工关系。可关联已有资产，直挂与级联互斥。access_tree 递归关联活动规划。access_sources 存放每台设备的只读来源与最后有效样本，access_jobs 固定受理时来源版本。access_events 保存登记变更和来源观测变化。登记 MAC、规划及 RFID 仍各自独立。LEFT_SOURCE 只表示连续两批有效数据缺少该标识。

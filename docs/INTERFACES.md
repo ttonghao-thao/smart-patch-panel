@@ -376,3 +376,10 @@ Trap 汇总行增加最近一条 trap_id 和 port_check（UP、DOWN、UNKNOWN、
 - `paths[]` 含 `id`、有序的 `nodes` ID 数组、`evidence` 和 `detail`。相邻节点组成边，合并显示保留原始路径。PLANNED_LINK 使用现行规划，FDB 使用当前端口学习记录，LLDP 使用邻居观测，WIRELESS 使用 AC 关联，RS485 只在管理视图展示。
 - `detail` 按证据提供 `planned_link_id`、`device_port_id`、`source_port`、`panel_port`、`status`、`rfid`、`diagnosis`、`alert_id`、`observed_at`、`in_mbps`、`out_mbps` 等。状态引用同版本一分钟内的链路诊断，管理关系则显示通信状态。带宽均指交换机口。AC 的 `association_time`、`ap_identity` 独立于有线采样时间。有线上联未确认时仅返回 AP 到终端。RS485 的 `bus`、`address`、`confirmed_position` 不以默认总线、上报顺序或 U 位补齐。
 - `wirelessStatus` 为 DISABLED、INCOMPLETE、PENDING、READY、NO_EVIDENCE、STALE 或 FAILED。空表与未实现标准表可能无法区分。见[配置](CONFIGURATION.md#snmp-主动采集)。
+
+## V23 信息点接入
+
+- 登录可读 `GET /api/nms/access`，可按 pointId 过滤。返回活动登记路径、来源状态、最新任务及有效 samples（JSON 字符串）。`GET /api/nms/access/points?ids=1,2` 一次 1 至 500 项，返回直挂名称、登记下挂终端数和新鲜的端口 MAC 观测。无有效观测时数量为空。事件使用 `GET /api/nms/access/events?keyword=&before=0`，按 ID 倒序每批 100 条，下页传末条 ID。
+- 管理员 `POST /api/nms/access` 全量保存。code、name、mode、reason 必填，编辑需 id、version。可选 typeCode、brand、model、ip、macs（逗号分隔）、assetId、pointId、parentId、managerId、interfaceName、archived。pointId 与 parentId 互斥。返回 id，关系冲突或版本过期返回 409。mode 支持 UNKNOWN、TERMINAL、PHONE、BRIDGE、TUNNEL、NAT、SWITCH、AC、AP。
+- 管理员 `POST /api/nms/access/{id}/source` 配置 host（IPv4）、protocol（CAPWAP 或 FDB）、seconds（30～86400）、enabled、community（同址留空保留）、可选 watchMac。凭据不回显。运维及管理员 `POST /api/nms/access/{id}/poll` 返回 id 与 PENDING，重复或未启用返回 409。登录查询 `GET /api/nms/access/jobs/{id}`。RUNNING 表示执行中，目标版本变化返回 CANCELLED，超时未确认返回 UNKNOWN。结果 READY、NO_EVIDENCE、CREDENTIAL_ERROR、DUPLICATE_SOURCE、TRANSPORT_ERROR、SNMP_ERROR、FAILED 分别表示取得记录、无证据、凭据错误、全局 AC 重复、通信异常、SNMP 读取异常和其他失败。
+- 拓扑接口增加可选 expanded=true，启用 ACCESS 节点与 MANUAL、AC、CONFLICT 路径。默认保持原路径类型。链路诊断行追加 info_point_id 和 registered_count。MAC 策略 MULTI_LIMIT 限 IP_PHONE、AP_BRIDGE、DOWNSTREAM、VIRTUAL，按显式 macLimit 检查连续超限。

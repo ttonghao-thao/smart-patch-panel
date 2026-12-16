@@ -21,7 +21,7 @@ final class TopologySql {
                     where p.device_id=d.id and l.status='ACTIVE'))
             union all
             select 'point:'||i.id,'POINT',concat_ws(' · ',i.code,nullif(i.name,i.code)),null,i.room_id,i.floor_id,
-                null,pr.ip_address,null,null,null,null,null,coalesce(i.point_type,i.service_type),pr.mac_address
+                null,pr.ip_address,null,null,null,null,null,coalesce(i.service_type,i.point_type),pr.mac_address
             from info_points i left join info_point_profiles pr on pr.info_point_id=i.id where i.status='ACTIVE'
             union all
             select 'dtu:'||d.id,'DTU',d.code||' · '||d.name,coalesce(d.rack_id,a.rack_id),null,null,

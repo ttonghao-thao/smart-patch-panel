@@ -69,6 +69,7 @@ watch([() => JSON.stringify(props.filter), status, current, size, query, retry],
       <details v-for="row in result.rows" :key="row.planned_link_id" :open="!!filter && result.rows.length === 1">
         <summary>
           <el-tag :type="({FAULT:'danger', WARNING:'warning', NORMAL:'success', UNKNOWN:'info'} as const)[row.status]">{{ linkLabel(row.status) }}</el-tag>
+          <span v-if="row.registered_count">登记接入 {{ row.registered_count }} 台</span>
           #{{ row.planned_link_id }} · {{ row.location }}
           <span>管理 {{ linkLabel(row.evidence.management) }} · 业务 {{ linkLabel(row.evidence.business) }}</span>
           <strong>{{ linkLabel(row.evidence.diagnosis) }}</strong>
@@ -78,6 +79,7 @@ watch([() => JSON.stringify(props.filter), status, current, size, query, retry],
           计算于 <OpsTime :value="row.computed_at" />
         </div>
         <div class="metrics">
+          <router-link v-if="row.info_point_id" :to="{path:'/info-points',query:{infoPointId:row.info_point_id}}">信息点接入详情</router-link>
           <div>RFID · {{ linkLabel(row.evidence.rfid) }} {{ row.evidence.uid }} <OpsTime :value="row.evidence.panel_observed_at" /></div>
           <div>交换机端口 #{{ row.evidence.switch_port_id ?? '—' }} · {{ linkLabel(row.evidence.business) }} <OpsTime :value="row.evidence.last_poll_time" /></div>
           <div>登记 MAC · {{ row.evidence.expected_mac || '—' }} · {{ linkLabel(row.evidence.terminal) }}

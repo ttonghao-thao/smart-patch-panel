@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AccessDevices from '../components/AccessDevices.vue';
 import { useBasicData } from '../composables/useBasicData';
 import {
   Delete,
@@ -2181,7 +2182,8 @@ onBeforeUnmount(() => {
       </div>
       <template #footer>
         <el-button :disabled="infoPointDialogSaving" @click="infoPointDialogVisible = false">取消</el-button>
-        <el-button v-if="canOperate" type="primary" :loading="infoPointDialogSaving" :disabled="!activeDialogInfoPoint?.id" @click="saveInfoPointDialog">保存</el-button>
+        <AccessDevices v-if="activeDialogInfoPoint?.id" :key="activeDialogInfoPoint.id" :point-id="Number(activeDialogInfoPoint.id)" />
+          <el-button v-if="canOperate" type="primary" :loading="infoPointDialogSaving" :disabled="!activeDialogInfoPoint?.id" @click="saveInfoPointDialog">保存</el-button>
       </template>
     </el-dialog>
   </div>

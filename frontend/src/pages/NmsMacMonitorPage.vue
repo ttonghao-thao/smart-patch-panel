@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AccessDevices from '../components/AccessDevices.vue';
 import LinkHealth from '../components/operations/LinkHealth.vue';
 import { Plus, Refresh, Search } from '@element-plus/icons-vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
@@ -55,7 +56,7 @@ const eventNames: Record<string,string> = {
   MAC_DRIFT:'多端口漂移', MAC_FLAPPING:'震荡', MAC_OVER_LIMIT:'MAC 超限'
 };
 const roleNames: Record<string,string> = { NORMAL_TERMINAL:'普通终端', AP_BRIDGE:'AP / 桥接', UPLINK:'上联', PRINTER:'打印机', CAMERA:'摄像头', ACCESS_CONTROL:'门禁', IP_PHONE:'IP 电话', AP_TUNNEL:'AP 隧道', DOWNSTREAM:'下级交换机', VIRTUAL:'虚拟化服务器', RESERVED:'预留端口', UNKNOWN:'未知用途 · 观察' };
-const policyNames: Record<string,string> = { STRICT_SINGLE:'严格单 MAC', AP_BRIDGE:'AP / 桥接' };
+const policyNames: Record<string,string> = { STRICT_SINGLE:'严格单 MAC', AP_BRIDGE:'AP / 桥接', MULTI_LIMIT:'多设备数量限制' };
 const eventId = computed(() => queryId(route.query.eventId));
 const eventVisible = computed({
   get: () => route.query.eventId != null,
@@ -251,6 +252,7 @@ if (tab.value === 'events') void loadEvents();
 <template>
   <OpsWorkspace title="MAC 监控" description="查看异常事件、MAC 观测轨迹和配置端口策略。">
     <template #actions>
+      <AccessDevices history-only />
       <el-button :icon="Refresh" :loading="dashboard.loading.value" @click="refresh">刷新数据</el-button>
       <el-button v-if="canOperate" type="primary" :icon="Search" :loading="busy" @click="analyze">立即分析</el-button>
     </template>

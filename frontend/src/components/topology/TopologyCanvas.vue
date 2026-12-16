@@ -12,6 +12,7 @@ let drag: {x:number;y:number} | undefined;
 let observer: ResizeObserver;
 let manualViewport = false;
 const icons = {
+  ACCESS:'M4 4h16v10H4z M12 14v5 M6 19h12',
   SWITCH:'M2 6h20v12H2z M5 11h2m3 0h2m3 0h3M5 15h14',
   PANEL:'M2 5h20v14H2z M5 9h3v5H5z M11 9h3v5h-3z M17 9h2v5h-2z',
   POINT:'M4 3h16v18H4z M8 8h8v6h-2v2h-4v-2H8z',

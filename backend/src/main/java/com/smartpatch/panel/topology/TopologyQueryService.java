@@ -27,6 +27,15 @@ public class TopologyQueryService {
 
     @Transactional(readOnly=true, isolation=Isolation.REPEATABLE_READ)
     public Graph graph() {
+        return build(false);
+    }
+
+    @Transactional(readOnly=true, isolation=Isolation.REPEATABLE_READ)
+    public Graph expanded() {
+        return build(true);
+    }
+
+    private Graph build(boolean expanded) {
         var graph = new Builder();
         jdbc.queryForList(TopologySql.ASSETS,period).forEach(n -> graph.nodes.put(n.get("id").toString(),n));
         var now = Instant.now();
@@ -37,9 +46,14 @@ public class TopologyQueryService {
             graph.addPort(row);
         }
         graph.resolveBridges();
-        associations.values().stream().filter(list -> list.size()==1).forEach(list -> graph.wireless(list.get(0)));
+        String state=wireless.isEmpty() ? "DISABLED" : wireless.get(0).status();
+        if (expanded) {
+            graph.registered();
+            state=graph.collectors(associations,state);
+        }
+        if (!expanded) associations.values().stream().filter(list -> list.size()==1).forEach(list -> graph.wireless(list.get(0)));
         jdbc.queryForList(TopologySql.MANAGEMENT).forEach(graph::management);
-        return new Graph(graph.nodes.values(),graph.paths,wireless.isEmpty() ? "DISABLED" : wireless.get(0).status());
+        return new Graph(graph.nodes.values(),graph.paths,state);
     }
 
     private class Builder {
@@ -144,12 +158,116 @@ public class TopologyQueryService {
             });
         }
 
+        final Map<String,List<String>> registeredPaths=new HashMap<>();
+        final Map<String,Set<String>> identities=new HashMap<>();
+
+        void registered() {
+            var plans=new HashMap<String,Path>();
+            for (var p:paths) if ("PLANNED_LINK".equals(p.evidence()))
+                plans.put(p.nodes().get(p.nodes().size()-1),p);
+            for (var row:jdbc.queryForList("""
+                select 'access:'||d.id id,d.name,d.code,d.mode,d.ip ip_address,
+                    array_to_string(d.macs,',') registered_mac,'point:'||t.point_id point,
+                    'access:'||d.parent_id parent,'access:'||d.manager_id manager,d.interface_name,
+                    cardinality(t.path) depth from access_tree t join access_devices d on d.id=t.id
+                order by depth,d.id
+                """)) {
+                String id=(String)row.get("id");
+                row.put("kind","ACCESS");
+                nodes.put(id,row);
+                String point=(String)row.get("point");
+                String parent=(String)row.get("parent");
+                var chain=new ArrayList<String>();
+                var detail=new LinkedHashMap<String,Object>();
+                if (plans.containsKey(point)) detail.putAll(plans.get(point).detail());
+                if (parent!=null) chain.addAll(registeredPaths.get(parent));
+                else if (point!=null && nodes.containsKey(point)) {
+                    if (plans.containsKey(point)) chain.addAll(plans.get(point).nodes());
+                    else chain.add(point);
+                }
+                chain.add(id);
+                registeredPaths.put(id,chain);
+                for (String mac:row.get("registered_mac").toString().split(","))
+                    if (!mac.isBlank()) identities.computeIfAbsent(mac,k->new HashSet<>()).add(id);
+                detail.put("interface_name",row.get("interface_name"));
+                detail.put("status","UNKNOWN");
+                paths.add(new Path(id,chain,"MANUAL",detail));
+                if (row.get("manager")!=null)
+                    paths.add(new Path("manage:"+id,List.of((String)row.get("manager"),id),"AC",Map.of("status","UNKNOWN")));
+            }
+        }
+
+        String collectors(Map<String,List<Association>> associations,String initial) {
+            var states=new HashSet<String>();
+            states.add(initial);
+            var stations=new HashMap<String,Set<String>>();
+            associations.forEach((ap,list)->list.forEach(a->a.stations().forEach(st->
+                stations.computeIfAbsent(st.mac(),k->new HashSet<>()).add(ap))));
+            for (var row:jdbc.queryForList("""
+                select 'access:'||device_id source,protocol,last_success observed_at,
+                    case when state='READY' and last_success<now()-make_interval(secs=>period_seconds*2)
+                    then 'STALE' else state end status, samples::text data,
+                    last_success+make_interval(secs=>period_seconds*2) expires
+                from access_sources where enabled
+                """)) {
+                String source=(String)row.get("source");
+                boolean ac="CAPWAP".equals(row.get("protocol"));
+                if (ac) states.add(switch ((String)row.get("status")) {
+                    case "TRANSPORT_ERROR","SNMP_ERROR","DUPLICATE_SOURCE","CREDENTIAL_ERROR" -> "FAILED";
+                    default -> row.get("status").toString();
+                });
+                String data=(String)row.remove("data");
+                if (!"READY".equals(row.get("status"))) continue;
+                try {
+                    mapper.readTree(data).fields().forEachRemaining(entry->{
+                        String mac=entry.getKey(), peer=entry.getValue().asText();
+                        if (ac) {
+                            stations.computeIfAbsent(mac,k->new HashSet<>()).add(peer);
+                            var list=associations.computeIfAbsent(peer,k->new ArrayList<>());
+                            var at=((java.sql.Timestamp)row.get("observed_at")).toInstant();
+                            var until=((java.sql.Timestamp)row.get("expires")).toInstant();
+                            list.add(new Association(peer,"AP · "+peer,at,until,
+                                List.of(new WirelessAssociationProvider.Station(mac,null,null))));
+                        } else {
+                            var detail=new LinkedHashMap<>(row);
+                            detail.put("interface_name",peer);
+                            terminal(registeredPaths.get(source),source,mac,"FDB",detail);
+                        }
+                    });
+                } catch (JsonProcessingException e) { throw new IllegalStateException("无法解析接入快照",e); }
+            }
+            associations.forEach((ap,list)->{
+                var unique=new TreeMap<String,Association>();
+                for (var snapshot:list) for (var station:snapshot.stations()) {
+                    if (stations.get(station.mac()).size()!=1) continue;
+                    var sample=new Association(ap,snapshot.name(),snapshot.observedAt(),snapshot.expiresAt(),List.of(station));
+                    unique.merge(station.mac(),sample,(a,b)->a.observedAt().isAfter(b.observedAt())?a:b);
+                }
+                unique.values().forEach(this::wireless);
+            });
+            stations.forEach((mac,aps)->{
+                if (aps.size()>1) terminal(List.of(node("group:conflict","GROUP","无线归属冲突")),
+                    "conflict",mac,"CONFLICT",Map.of("status","WARNING","candidates",aps));
+            });
+            return List.of("READY","FAILED","CREDENTIAL_ERROR","STALE","INCOMPLETE","PENDING","NO_EVIDENCE","DISABLED")
+                .stream().filter(states::contains).findFirst().orElse(initial);
+        }
+
         void wireless(Association ap) {
-            String key = node("ap:"+ap.apIdentity(),"AP",ap.name());
+            String key = "ap:"+ap.apIdentity();
             var neighbors = apNeighbors.getOrDefault(ap.apIdentity(),List.of());
             boolean linked = neighbors.size()==1;
             var chain = linked ? neighbors.get(0).nodes() : List.of(key);
             var detail = linked ? new LinkedHashMap<>(neighbors.get(0).detail()) : new LinkedHashMap<String,Object>();
+            var aliases=identities.getOrDefault(ap.apIdentity(),Set.of());
+            if (neighbors.isEmpty() && aliases.size()==1) {
+                var registered=aliases.iterator().next();
+                if (Set.of("AP","BRIDGE","TUNNEL").contains(nodes.get(registered).get("mode"))) {
+                    chain=registeredPaths.get(registered);
+                    detail.put("manual_uplink",true);
+                }
+            }
+            if (chain.get(0).equals(key)) node(key,"AP",ap.name());
             detail.put("association_time",ap.observedAt());
             detail.put("ap_identity",ap.apIdentity());
             for (var station : ap.stations()) {
@@ -165,6 +283,17 @@ public class TopologyQueryService {
             if ("FDB".equals(source) && (!mac.matches("[0-9A-F][02468ACE][0-9A-F]{10}") || mac.equals("000000000000"))) return;
             var branch = new ArrayList<>(chain);
             String key = id+":"+source+":"+mac;
+            var candidates=identities.getOrDefault(mac,Set.of());
+            if (candidates.size()==1 && !"CONFLICT".equals(source)) {
+                String candidate=candidates.iterator().next();
+                var path=registeredPaths.get(candidate);
+                // A learned address can corroborate an existing branch, never invent a parent.
+                if ("TERMINAL".equals(nodes.get(candidate).get("mode")) && path.size()>chain.size()
+                    && path.subList(0,chain.size()).equals(chain)) {
+                    detail=new LinkedHashMap<>(detail);
+                    detail.put("registered_device",candidate);
+                }
+            }
             branch.add(node(key,"MAC",mac.replaceAll("..(?!$)","$0:")));
             paths.add(new Path(key,branch,source,detail));
         }

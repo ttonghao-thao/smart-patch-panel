@@ -11,6 +11,7 @@ export interface LinkFilter {
 }
 export interface LinkResult {
   planned_link_id: number;
+  info_point_id?: number; registered_count?: number;
   location: string;
   rack_id: number;
   port_a_id: number;

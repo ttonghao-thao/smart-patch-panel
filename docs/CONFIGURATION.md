@@ -150,3 +150,7 @@
 | `CAD_MAX_PROCESS_MEMORY_MB` | `3584` | 进程组内存保护值 MiB，低于容器内存上限并预留系统开销 |
 | `CAD_CONVERTER_MEMORY_LIMIT` | `8g` | 转换器容器内存上限，按主机余量配置，给数据库和后端留空间 |
 | `CAD_CONVERTER_CPUS` | `4` | 转换器 CPU 上限，按主机核数与并发负载调整 |
+
+## 接入设备只读采集
+
+`APP_ACCESS_CREDENTIAL_KEY` 默认留空，无法写入采集配置。启用时用 `openssl rand -base64 32` 生成一次，独立备份，所有实例保持一致。更换或丢失后需重新填写团体字。仅允许受信管理网使用 SNMP v2c。重启后在设备管理的接入设备入口逐台配置。一个地址只启用一个来源。由全局 AC 迁移时先停用同址 APP_CAPWAP_HOST 与 APP_CAPWAP_COMMUNITY 并重建后端，核对新源有效记录。回退先停新来源，再恢复原全局参数。采集任务和状态见[接口说明](INTERFACES.md#v23-信息点接入)。
