@@ -16,6 +16,7 @@ import org.springframework.web.server.ResponseStatusException;
  */
 @Service
 @RequiredArgsConstructor
+@lombok.extern.slf4j.Slf4j
 public class MqttStatusCommandTracker {
 
     public static final String PANEL_STATUS = "PATCH_PANEL_STATUS";
@@ -142,6 +143,7 @@ public class MqttStatusCommandTracker {
             commandId
         );
         if (changed > 0) {
+            log.warn("MQTT command timeout commandId={} reason=no-DTU-response", commandId);
             jdbcTemplate.update("insert into command_logs(command_id, status, message) values (?, 'timeout', ?)", commandId, "等待 DTU 响应超时");
             jdbcTemplate.update(
                 """

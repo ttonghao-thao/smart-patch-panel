@@ -2,6 +2,8 @@
 
 ## 恢复检查点
 
+- LOG-01 · 2026-12-17 · [SPP 失败日志与现场取证](changes/2026-12-17-failure-logs.md)已实施。按交付 SHA 核对五项 CI，升级后用隔离交换机核对 Trap、VCT 和日志容量。
+
 - ACCESS-01～04 · 2026-12-17 · V23 [本地实施与验证](changes/2026-12-17-access.md)。按交付 SHA 核对五项 CI，现场需核对逐台采集和多级归属。
 
 - PORT-01 · 2026-12-16 · [交换机实例用途与 SNMP 提示](changes/2026-12-16-switch-port-purpose.md) V22 本地通过，按交付 SHA 核对五项 CI。现场升级后仅核实目标实例端口。

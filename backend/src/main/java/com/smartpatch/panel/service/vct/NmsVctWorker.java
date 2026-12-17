@@ -1,5 +1,6 @@
 package com.smartpatch.panel.service.vct;
 
+import com.smartpatch.panel.common.FailureDetails;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.smartpatch.panel.nms.NmsOperationAuditService;
@@ -38,7 +39,12 @@ public class NmsVctWorker {
     @Async("vctExecutor")
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
     public void onRequested(VctJobRequested event) {
-        execute(event.jobId());
+        try {
+            execute(event.jobId());
+        } catch (RuntimeException error) {
+            log.error("VCT worker failed jobId={} exception={}", event.jobId(), FailureDetails.describe(error));
+            throw error;
+        }
     }
 
     public void execute(Long jobId) {
@@ -50,7 +56,7 @@ public class NmsVctWorker {
             return;
         }
 
-        Map<String, Object> context;
+        Map<String, Object> context = Map.of();
         String stage = "VCT 执行前读取目标失败，请检查后台服务日志";
         try {
             try {
@@ -76,13 +82,28 @@ public class NmsVctWorker {
             String rawOutput = cliClient.execute(target, commands);
             stage = "VCT CLI 回显解析失败，请检查厂商适配器与设备回显";
             VctParsedResult parsed = resultParser.parse(rawOutput);
+            if (!"NORMAL".equals(parsed.resultStatus())) {
+                log.warn("VCT result jobId={} {} result={} reason={} outputChars={} pairs={} faultDistanceMeters={}",
+                    jobId, targetDetails(context), parsed.resultStatus(), parsed.message(),
+                    rawOutput == null ? 0 : rawOutput.length(), parsed.pairs().size(), parsed.faultDistanceMeters());
+            }
             stage = "VCT 结果保存失败，请检查后台服务日志和交换机状态后再决定是否重测";
             complete(jobId, context, parsed, truncate(redact(rawOutput, target.password())));
         } catch (RuntimeException error) {
             String reason = error instanceof SwitchCliClient.ExecutionFailure failure ? failure.getMessage() : stage;
-            log.warn("VCT execution failed jobId={} type={} reason={}", jobId, error.getClass().getSimpleName(), reason);
+            log.warn("VCT execution failed jobId={} {} reason={} exception={}", jobId, targetDetails(context),
+                FailureDetails.field(reason), FailureDetails.describe(error));
             fail(jobId, reason);
         }
+    }
+
+    private String targetDetails(Map<String, Object> context) {
+        return "switchId=" + context.get("switch_id") + " switchPortId=" + context.get("switch_port_id")
+            + " interface=" + FailureDetails.field(interfaceName(context))
+            + " ip=" + FailureDetails.field(context.get("mgmt_ip")) + " port=" + context.get("ssh_port")
+            + " protocol=" + context.get("protocol") + " profile=" + context.get("vendor_profile")
+            + " connectTimeoutSeconds=" + context.get("connect_timeout_seconds")
+            + " commandTimeoutSeconds=" + context.get("command_timeout_seconds");
     }
 
     private Map<String, Object> loadContext(Long jobId) {

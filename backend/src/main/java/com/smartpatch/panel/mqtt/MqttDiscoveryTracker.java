@@ -1,5 +1,6 @@
 package com.smartpatch.panel.mqtt;
 
+import com.smartpatch.panel.common.FailureDetails;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -16,6 +17,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 @Service
 @RequiredArgsConstructor
+@lombok.extern.slf4j.Slf4j
 public class MqttDiscoveryTracker {
 
     public static final int RESPONSE_TIMEOUT_SECONDS = 5;
@@ -51,6 +53,7 @@ public class MqttDiscoveryTracker {
 
     @Transactional
     public void markFailed(String requestId, RuntimeException error) {
+        log.warn("MQTT discovery failed requestId={} exception={}", FailureDetails.field(requestId), FailureDetails.describe(error));
         String message = error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage();
         jdbcTemplate.update(
             """

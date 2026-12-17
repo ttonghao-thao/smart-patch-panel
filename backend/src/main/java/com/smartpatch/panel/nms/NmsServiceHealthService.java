@@ -1,5 +1,6 @@
 package com.smartpatch.panel.nms;
 
+import com.smartpatch.panel.common.FailureDetails;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.HashMap;
@@ -11,6 +12,7 @@ import org.springframework.stereotype.Service;
 
 @Service
 @RequiredArgsConstructor
+@lombok.extern.slf4j.Slf4j
 public class NmsServiceHealthService {
 
     private final JdbcTemplate jdbcTemplate;
@@ -37,6 +39,7 @@ public class NmsServiceHealthService {
     }
 
     public void markFailure(String component, String displayName, Throwable error, Object detail) {
+        log.warn("SPP service degraded component={} exception={}", component, FailureDetails.describe(error));
         jdbcTemplate.update(
             """
             insert into nms_service_health(component, display_name, status, last_failure_at, failure_count, last_error, detail_json, updated_at)

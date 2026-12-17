@@ -1,5 +1,6 @@
 package com.smartpatch.panel.topology;
 
+import com.smartpatch.panel.common.FailureDetails;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.smartpatch.panel.service.snmp.*;
@@ -14,6 +15,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
 @Service
+@lombok.extern.slf4j.Slf4j
 public class AccessPolling {
     private final JdbcTemplate jdbc;
     private final NmsSnmpSwitchCollector snmp;
@@ -122,6 +124,7 @@ public class AccessPolling {
             boolean wireless="CAPWAP".equals(row.get("protocol"));
             var samples=new TreeMap<String,String>();
             String state;
+            Throwable cause = null;
             if (row.get("address").equals(Objects.toString(legacyHost,"").trim()))
                 return persist(id,actor,row,wireless,samples,"DUPLICATE_SOURCE");
             try {
@@ -138,12 +141,22 @@ public class AccessPolling {
                 state=samples.isEmpty()?"NO_EVIDENCE":"READY";
             } catch (IllegalStateException invalid) {
                 state="CREDENTIAL_ERROR";
+                cause = invalid;
             } catch (NmsSnmpSwitchCollector.CollectionException failure) {
                 state="SNMP_ERROR";
+                cause = failure;
             } catch (java.io.IOException failure) {
                 state="TRANSPORT_ERROR";
+                cause = failure;
             } catch (RuntimeException failure) {
                 state="FAILED";
+                cause = failure;
+            }
+            if (cause != null) {
+                log.warn("Access poll failed deviceId={} ip={} protocol={} state={} reason={} exception={}",
+                    id, row.get("address"), row.get("protocol"), state,
+                    cause instanceof NmsSnmpSwitchCollector.CollectionException ? FailureDetails.field(cause.getMessage()) : state,
+                    FailureDetails.describe(cause));
             }
             return persist(id,actor,row,wireless,samples,state);
         } finally {

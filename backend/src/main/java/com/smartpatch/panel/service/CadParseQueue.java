@@ -22,6 +22,7 @@ import org.springframework.web.multipart.MultipartFile;
 
 @Service
 @RequiredArgsConstructor
+@lombok.extern.slf4j.Slf4j
 public class CadParseQueue {
     private static final Set<String> REPARSEABLE = Set.of("UPLOADED", "FAILED", "CANCELLED", "NEEDS_REVIEW", "READY_TO_PUBLISH");
     private static final Set<String> REVIEWABLE = Set.of("NEEDS_REVIEW", "READY_TO_PUBLISH");
@@ -218,6 +219,9 @@ public class CadParseQueue {
     }
 
     private void finish(Run run, String status, String error) {
+        if ("FAILED".equals(status)) {
+            log.warn("CAD parse failed jobId={} runId={} local={} see=cad_parse_runs.error_message", run.jobId(), run.id(), run.local());
+        }
         String message = error == null ? null : error.substring(0, Math.min(1800, error.length()));
         jdbc.update("update cad_parse_runs set status = ?, error_message = ?, finished_at = now() where id = ?", status, message, run.id());
         setEndStatus(run.jobId(), run.local() ? run.previousStatus() : status, message);

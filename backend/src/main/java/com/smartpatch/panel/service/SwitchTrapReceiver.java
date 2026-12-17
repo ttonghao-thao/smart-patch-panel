@@ -1,5 +1,6 @@
 package com.smartpatch.panel.service;
 
+import com.smartpatch.panel.common.FailureDetails;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
@@ -73,7 +74,8 @@ public class SwitchTrapReceiver implements CommandResponder {
             state="LISTENING";
         } catch (Exception e) {
             state="ERROR";
-            log.warn("Trap 未启动，请检查管理地址和 UDP 端口");
+            log.error("Trap listener failed address={} udpPort={} check=private-address/UDP-bind exception={}",
+                FailureDetails.field("container".equals(bind) ? hostIp : bind), port, FailureDetails.describe(e));
         }
     }
 
@@ -87,24 +89,69 @@ public class SwitchTrapReceiver implements CommandResponder {
     }
 
     @Override public <A extends Address> void processPdu(CommandResponderEvent<A> event) {
-        int version=event.getMessageProcessingModel();
-        if (!(event.getPeerAddress() instanceof UdpAddress peer) ||
-            version!=SnmpConstants.version1 && version!=SnmpConstants.version2c) return;
-        if (!allow(System.nanoTime()/1000000000L)) { dropped.increment(); return; }
+        if (!(event.getPeerAddress() instanceof UdpAddress peer)) return;
+        String ip = peer.getInetAddress().getHostAddress();
+        int model = event.getMessageProcessingModel();
+        if (!allow(System.nanoTime() / 1000000000L)) {
+            drop(ip, String.valueOf(model), "rate-limit");
+            return;
+        }
+        if (model != SnmpConstants.version1 && model != SnmpConstants.version2c) {
+            reject(ip, String.valueOf(model), "unsupported-version", null);
+            return;
+        }
+        String version = model == SnmpConstants.version1 ? "v1" : "v2c";
         var pdu = event.getPDU();
-        if (pdu == null || pdu.getType() != (version == SnmpConstants.version1 ? PDU.V1TRAP : PDU.TRAP)) return;
-        var notice=TrapDecoder.parse(pdu,mappings);
-        if (notice==null || event.getSecurityName()==null) return;
-        var secret=event.getSecurityName().clone();
+        if (pdu == null || pdu.getType() != (model == SnmpConstants.version1 ? PDU.V1TRAP : PDU.TRAP)) {
+            reject(ip, version, "unexpected-pdu", null);
+            return;
+        }
+        TrapDecoder.Notice notice;
+        try {
+            notice = TrapDecoder.parse(pdu, mappings);
+        } catch (RuntimeException error) {
+            failed.increment();
+            log.error("Trap decode failed source={} version={} exception={}", ip, version, FailureDetails.describe(error));
+            return;
+        }
+        if (notice == null || event.getSecurityName() == null) {
+            reject(ip, version, notice == null ? "invalid-genericTrap-or-snmpTrapOID" : "missing-community", notice);
+            return;
+        }
+        var secret = event.getSecurityName().clone();
         try {
             worker.execute(() -> {
                 try {
-                    transaction.executeWithoutResult(tx -> record(peer.getInetAddress().getHostAddress(),
-                        version==SnmpConstants.version1 ? "v1":"v2c",secret,notice));
-                } catch (Exception e) { failed.increment(); }
-                finally { Arrays.fill(secret,(byte)0); }
+                    transaction.executeWithoutResult(tx -> record(ip, version, secret, notice));
+                } catch (Exception error) {
+                    failed.increment();
+                    log.error("Trap transaction failed source={} version={} oid={} event={} ifIndex={} exception={}",
+                        ip, version, FailureDetails.field(notice.oid()), notice.type(), notice.index(), FailureDetails.describe(error));
+                } finally {
+                    Arrays.fill(secret, (byte) 0);
+                }
             });
-        } catch (RejectedExecutionException full) { Arrays.fill(secret,(byte)0); dropped.increment(); }
+        } catch (RejectedExecutionException full) {
+            Arrays.fill(secret, (byte) 0);
+            drop(ip, version, worker.isShutdown() ? "shutdown" : "queue-full");
+        }
+    }
+
+    private long lastDropSecond = -1;
+
+    private synchronized void drop(String ip, String version, String reason) {
+        dropped.increment();
+        long second = System.nanoTime() / 1000000000L;
+        if (second == lastDropSecond) return;
+        lastDropSecond = second;
+        log.warn("Trap dropped source={} version={} reason={} rate={} queued={} droppedTotal={}",
+            ip, version, reason, rate, worker.getQueue().size(), dropped.sum());
+    }
+
+    private void reject(String ip, String version, String reason, TrapDecoder.Notice notice) {
+        rejected.increment();
+        log.warn("Trap rejected source={} version={} reason={} oid={}", ip, version, reason,
+            notice == null ? "-" : FailureDetails.field(notice.oid()));
     }
 
     void record(String ip, String version, byte[] secret, TrapDecoder.Notice n) {
@@ -117,10 +164,13 @@ public class SwitchTrapReceiver implements CommandResponder {
         if (rows.size()!=1 || !version.equals(rows.get(0).get("version")) ||
             !(rows.get(0).get("snmp_community") instanceof String key) ||
             key.isBlank() || !MessageDigest.isEqual(key.getBytes(StandardCharsets.UTF_8),secret)) {
-            rejected.increment();
+            String reason = rows.isEmpty() ? "no-active-matching-switch" : rows.size() > 1 ? "ambiguous-switch"
+                : !version.equals(rows.get(0).get("version")) ? "version-mismatch" : "community-mismatch";
+            reject(ip, version, reason, n);
             return;
         }
         long id = ((Number)rows.get(0).get("id")).longValue();
+        logNotification(id, ip, version, n);
         String json, detail;
         byte[] hash;
         try {
@@ -148,6 +198,26 @@ public class SwitchTrapReceiver implements CommandResponder {
             update nms_switches set recheck_at=least(recheck_at,now()+?*interval '1 second') where id=?
             """,Math.max(1,delay),id);
         if (events != null && n.known()) events.publishEvent(new Received(id));
+    }
+
+    private void logNotification(long id, String ip, String version, TrapDecoder.Notice n) {
+        var header = n.header();
+        int status = (int) header.getOrDefault("errorStatus", 0);
+        int index = (int) header.getOrDefault("errorIndex", 0);
+        String errorOid = index > 0 && index <= n.bindings().size()
+            ? FailureDetails.field(n.bindings().get(index - 1).oid()) : "-";
+        boolean warning = status != 0 || index != 0
+            || Set.of("AUTHENTICATION_FAILURE", "LINK_DOWN", "EGP_NEIGHBOR_LOSS", "SECURITY", "MAC_FLAP").contains(n.type());
+        var states = n.bindings().stream()
+            .filter(b -> ("ifAdminStatus".equals(b.name()) || "ifOperStatus".equals(b.name())) && b.meaning() != null)
+            .limit(8).map(b -> b.name() + "=" + b.meaning()).toList();
+        log.atLevel(warning ? org.slf4j.event.Level.WARN : org.slf4j.event.Level.INFO)
+            .log("Trap received switchId={} source={} version={} oid={} event={} ifIndex={} states={} bindings={} "
+                + "requestId={} errorStatus={} errorIndex={} errorText={} errorOid={} genericTrap={} specificTrap={}",
+                id, ip, version, FailureDetails.field(n.oid()), n.type(), n.index(), states, n.bindings().size(),
+                header.get("requestId"), header.get("errorStatus"), header.get("errorIndex"),
+                status > 0 && status <= PDU.inconsistentName ? PDU.toErrorStatusText(status) : "-", errorOid,
+                header.get("genericTrap"), header.get("specificTrap"));
     }
 
     @PreDestroy void close() throws IOException {

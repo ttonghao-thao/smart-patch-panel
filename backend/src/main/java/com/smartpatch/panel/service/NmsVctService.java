@@ -1,5 +1,6 @@
 package com.smartpatch.panel.service;
 
+import com.smartpatch.panel.common.FailureDetails;
 import com.smartpatch.panel.nms.NmsOperationAuditService;
 import com.smartpatch.panel.service.vct.SwitchCliClient;
 import com.smartpatch.panel.service.vct.VctCredentialCipher;
@@ -208,7 +209,8 @@ public class NmsVctService {
         try {
             fingerprint = cliClient.probeHostKey(text(target.get("mgmt_ip")), port, timeout);
         } catch (SwitchCliClient.ExecutionFailure failure) {
-            log.warn("VCT SSH host key probe failed switchId={} sshPort={} message={}", switchId, port, failure.getMessage());
+            log.warn("VCT SSH host key probe failed switchId={} ip={} sshPort={} message={} exception={}",
+                switchId, FailureDetails.field(target.get("mgmt_ip")), port, failure.getMessage(), FailureDetails.describe(failure));
             throw new SshOperationFailure(failure.getMessage(), failure);
         }
         return Map.of(
@@ -239,9 +241,9 @@ public class NmsVctService {
             }
         } catch (RuntimeException error) {
             String message = error instanceof SwitchCliClient.ExecutionFailure failure ? failure.getMessage() : failureMessage;
-            Throwable cause = error.getCause() == null ? error : error.getCause();
-            log.warn("VCT CLI connection test failed switchId={} profile={} type={} message={}",
-                switchId, profile, cause.getClass().getSimpleName(), message);
+            log.warn("VCT CLI connection test failed switchId={} profile={} protocol={} ip={} port={} message={} exception={}",
+                switchId, profile, protocol, FailureDetails.field(config.get("mgmt_ip")), config.get("ssh_port"),
+                message, FailureDetails.describe(error));
             updateTestStatus(switchId, "FAILED", message);
             auditService.log(
                 operator, "VCT_CLI_CONNECTION_TEST", "SWITCH", switchId,

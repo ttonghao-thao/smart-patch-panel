@@ -615,6 +615,10 @@ public class MqttMessageProcessor {
                 "Ignored duplicate MQTT response msg_id=" + envelope.msgId());
             return;
         }
+        if (!success) {
+            log.warn("MQTT device command failed commandId={} type={} errorCode={}",
+                commandId, commandType, intValue(payload, "error_code"));
+        }
         jdbcTemplate.update("insert into command_logs(command_id, status, message) values (?, ?, ?)", commandId, commandStatus, resultMessage);
         if ("SYNC_PORT_MAPPING".equals(commandType) || "SYNC_ALL_MAPPING".equals(commandType)) {
             applyMappingResponse(commandId, success, intValue(payload, "error_code"), nullableText(payload, "error_message"));

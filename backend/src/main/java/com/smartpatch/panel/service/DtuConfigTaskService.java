@@ -1,5 +1,6 @@
 package com.smartpatch.panel.service;
 
+import com.smartpatch.panel.common.FailureDetails;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -212,7 +213,7 @@ public class DtuConfigTaskService {
                     try {
                         publish(item);
                     } catch (RuntimeException failure) {
-                        log.error("Failed to persist DTU configuration publication for {}", item.messageId(), failure);
+                        log.error("Failed to persist DTU configuration publication for {} exception={}", item.messageId(), FailureDetails.describe(failure));
                     }
                 }
             });
@@ -242,6 +243,8 @@ public class DtuConfigTaskService {
                 result.put("publish", commands.publishPreparedConfiguration(item.commandId()));
             }
         } catch (RuntimeException error) {
+            log.warn("DTU configuration publish failed commandId={} operationId={} exception={}",
+                item.commandId(), item.operationId(), FailureDetails.describe(error));
             String message = error instanceof MqttGateway.PublishRejected ? error.getMessage() : "发布结果不确定，等待合法回包";
             finish(item, error instanceof MqttGateway.PublishRejected ? "PUBLISH_FAILED" : "UNKNOWN", message);
             result.put("success", false);
@@ -289,6 +292,9 @@ public class DtuConfigTaskService {
     private void finish(Dispatch item, String state, String error) {
         tx.executeWithoutResult(transaction -> {
             boolean published = "WAITING_RESPONSE".equals(state);
+            if (!published) {
+                log.warn("DTU configuration incomplete attemptId={} operationId={} state={}", item.attemptId(), item.operationId(), state);
+            }
             boolean definite = "PUBLISH_FAILED".equals(state);
             String criterion = item.operationId() != null ? "operation_id = ?" : "id = ?";
             long id = item.operationId() != null ? item.operationId() : item.attemptId();

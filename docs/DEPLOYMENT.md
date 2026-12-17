@@ -118,6 +118,16 @@ CAD_UPLOAD_ROOT="$PWD/backend/uploads" CAD_HOST=127.0.0.1 /tmp/spp-cad-venv/bin/
 7. 以单台设备灰度。核对实际端口绑定、查询耗时、队列与丢弃计数、数据库增长、MAC 基线、告警去重和恢复。再做断电、链路中断、换端和恢复测试，需隔离设备及维护窗口。生产网络不得自动触发 VCT。评估通过后再扩大范围。
 
 <a id="trap"></a>
+### 操作失败排查
+
+在 Compose 目录按故障时间缩小范围，参考[日志字段和现场复核](changes/2026-12-17-failure-logs.md)。
+
+```bash
+docker compose --env-file .env logs --since 30m --no-color backend | grep -E 'Trap |VCT |HTTP operation failed|WARN|ERROR'
+```
+
+用 switchId、ifIndex、jobId 或 commandId 关联同一次操作。注意 Trap 收包日志早于事务提交，需同时核对事务失败记录和事件明细。默认 INFO 即可排查，DEBUG 可能含完整 MQTT 报文，禁止直接转发原始日志。
+
 ### Linux Compose 启用 Trap
 
 1. 在 SPP 登记活动交换机，确认管理 IP 唯一、SNMP 版本和团体字与采集目标一致，设备轮询标志启用。先用立即采集验证。防火墙仅放行管理源到指定 UDP 端口，禁止代理或 SNAT 改写源地址。若只需轮询，保留默认配置，跳过本节。

@@ -77,6 +77,7 @@ public class MqttCommandTimeoutService {
                 commandId,
                 "等待 DTU 响应超时 commandType=" + command.get("command_type")
             );
+            log.warn("MQTT command timeout commandId={} type={} reason=no-DTU-response", commandId, command.get("command_type"));
             if ("SYNC_PORT_MAPPING".equals(command.get("command_type"))
                 || "SYNC_ALL_MAPPING".equals(command.get("command_type"))) {
                 jdbcTemplate.update(

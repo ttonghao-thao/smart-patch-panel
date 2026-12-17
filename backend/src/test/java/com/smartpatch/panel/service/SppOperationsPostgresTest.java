@@ -47,7 +47,8 @@ class SppOperationsPostgresTest {
     @MockBean SwitchCliClient cli;
 
     @Test
-    void persistsMixedScanAndTargetedRetryAndKeepsVctExecutionSeparateFromCableFault() throws Exception {
+    @org.junit.jupiter.api.extension.ExtendWith(org.springframework.boot.test.system.OutputCaptureExtension.class)
+    void persistsMixedScanAndTargetedRetryAndKeepsVctExecutionSeparateFromCableFault(org.springframework.boot.test.system.CapturedOutput logs) throws Exception {
         Long zero = device("QA-OPS-ZERO", "192.0.2.10");
         Long retry = device("QA-OPS-RETRY", "192.0.2.11");
         Long retryPort = jdbc.queryForObject("""
@@ -114,6 +115,14 @@ class SppOperationsPostgresTest {
             new IllegalStateException("raw transport detail")));
         Long failedJob = (Long) vct.requestManualTestForDevicePort(retryPort, "MANUAL", "test", true).get("id");
         assertThat(await(() -> vct.job(failedJob), "FAILED")).containsEntry("error_message", sshFailure);
+
+        assertThat(logs.getAll()).contains("VCT execution failed jobId=" + failedJob, "protocol=SSH", sshFailure,
+            "result=FAULT", "faultDistanceMeters=9").doesNotContain("raw transport detail", "fixture-password");
+        org.mockito.Mockito.doReturn("% Invalid input secret-cli-echo").when(cli).execute(any(), anyList());
+        Long rejected = (Long) vct.requestManualTestForDevicePort(retryPort, "MANUAL", "test", true).get("id");
+        assertThat(await(() -> vct.job(rejected), "FAILED")).containsEntry("result_status", "FAILED");
+        assertThat(logs.getAll()).contains("VCT result jobId=" + rejected, "交换机拒绝或无法识别 VCT CLI 命令")
+            .doesNotContain("secret-cli-echo");
 
         var telnet = Map.<String, Object>of("vendorProfile", "CISCO_IOS", "username", "ops", "protocol", "TELNET");
         assertThatThrownBy(() -> vct.saveCliConfig(switchId, telnet, "test"))

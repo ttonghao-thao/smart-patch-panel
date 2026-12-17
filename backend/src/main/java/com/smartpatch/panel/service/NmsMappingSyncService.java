@@ -1,5 +1,6 @@
 package com.smartpatch.panel.service;
 
+import com.smartpatch.panel.common.FailureDetails;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.smartpatch.panel.mqtt.MqttStatusCommandTracker;
@@ -25,6 +26,7 @@ import org.springframework.web.server.ResponseStatusException;
  */
 @Service
 @RequiredArgsConstructor
+@lombok.extern.slf4j.Slf4j
 public class NmsMappingSyncService {
 
     private static final Pattern JUMPER_UID = Pattern.compile("^[0-9A-F]{16}$");
@@ -376,7 +378,9 @@ public class NmsMappingSyncService {
     private void audit(String operator, String action, String targetType, Object targetId, Object payload, String status, String message) {
         try {
             auditService.log(operator, action, targetType, targetId, payload, status, message == null ? "映射同步失败" : message);
-        } catch (RuntimeException ignored) {
+        } catch (RuntimeException failure) {
+            log.error("Mapping audit failed action={} targetType={} targetId={} status={} exception={}",
+                action, targetType, targetId, status, FailureDetails.describe(failure));
             // Audit failure must not turn a valid MQTT operation into a false dispatch failure.
         }
     }

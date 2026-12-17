@@ -1,5 +1,6 @@
 package com.smartpatch.panel.service;
 
+import com.smartpatch.panel.common.FailureDetails;
 import jakarta.annotation.PreDestroy;
 import java.util.Set;
 import java.util.concurrent.*;
@@ -51,10 +52,13 @@ public class SwitchPollScheduler {
         try {
             workers.execute(() -> {
                 try { polling.checkTrapPort(id); }
-                catch (RuntimeException error) { log.warn("端口复查失败 switch={} type={}",id,error.getClass().getSimpleName()); }
+                catch (RuntimeException error) { log.warn("端口复查失败 switch={} type={}",id,FailureDetails.describe(error)); }
                 finally { checking.remove(id); }
             });
-        } catch (RejectedExecutionException full) { checking.remove(id); }
+        } catch (RejectedExecutionException full) {
+            checking.remove(id);
+            log.warn("Trap port check deferred switchId={} queued={} shutdown={}", id, workers.getQueue().size(), workers.isShutdown());
+        }
     }
 
     @Scheduled(scheduler="switchScheduler",fixedDelay=5000)
@@ -79,10 +83,14 @@ public class SwitchPollScheduler {
                     try {
                         polling.pollIfDue(id,Math.max(delay,30000),Math.max(extra,10));
                     } catch (RuntimeException failure) {
-                        log.warn("采集未完成 switch={} type={}",id,failure.getClass().getSimpleName());
+                        log.warn("采集未完成 switch={} type={}",id,FailureDetails.describe(failure));
                     } finally { pending.remove(id); }
                 });
-            } catch (RejectedExecutionException full) { pending.remove(id); break; }
+            } catch (RejectedExecutionException full) {
+                pending.remove(id);
+                log.warn("Switch poll deferred switchId={} queued={} shutdown={}", id, workers.getQueue().size(), workers.isShutdown());
+                break;
+            }
         }
     }
 

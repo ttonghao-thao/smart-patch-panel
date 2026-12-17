@@ -1,5 +1,6 @@
 package com.smartpatch.panel.service;
 
+import com.smartpatch.panel.common.FailureDetails;
 import java.util.List;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
@@ -40,7 +41,7 @@ public class SnmpMacScanWorker {
                 summarize(jobId);
             }
         } catch (RuntimeException error) {
-            log.warn("SNMP scan interrupted jobId={} type={}", jobId, error.getClass().getSimpleName());
+            log.warn("SNMP scan interrupted jobId={} exception={}", jobId, FailureDetails.describe(error));
             markInterrupted(jobId, "INTERRUPTED", "扫描中断，剩余目标结果无法确认");
         }
         Long success = jdbcTemplate.queryForObject("select success_count::bigint from scan_jobs where id = ?", Long.class, jobId);
@@ -48,7 +49,7 @@ public class SnmpMacScanWorker {
             try {
                 macMonitoringService.analyzeRecentSnapshots("system");
             } catch (RuntimeException error) {
-                log.warn("MAC analysis failed after SNMP scan jobId={}", jobId, error);
+                log.warn("MAC analysis failed after SNMP scan jobId={} exception={}", jobId, FailureDetails.describe(error));
             }
         }
     }
@@ -74,15 +75,16 @@ public class SnmpMacScanWorker {
         } catch (ResponseStatusException error) {
             failTarget(targetId, "TARGET_UNAVAILABLE", error.getReason());
         } catch (DataAccessException error) {
-            log.warn("MAC scan database failure jobId={} targetId={} type={}", jobId, targetId, error.getClass().getSimpleName());
+            log.warn("MAC scan database failure jobId={} targetId={} exception={}", jobId, targetId, FailureDetails.describe(error));
             failTarget(targetId, "COLLECTION_FAILED", "扫描目标或结果数据读取／保存失败，请检查后台服务日志");
         } catch (RuntimeException error) {
-            log.warn("SNMP collection failed jobId={} targetId={} type={}", jobId, targetId, error.getClass().getSimpleName());
+            log.warn("SNMP collection failed jobId={} targetId={} exception={}", jobId, targetId, FailureDetails.describe(error));
             failTarget(targetId, "COLLECTION_FAILED", "MAC 扫描后台处理异常，请管理员根据任务和目标编号检查日志");
         }
     }
 
     private void failTarget(Long targetId, String code, String message) {
+        log.warn("MAC scan target failed targetId={} code={} reason={}", targetId, code, FailureDetails.field(message));
         jdbcTemplate.update("""
             update scan_job_targets set status = 'FAILED', finished_at = now(), error_code = ?, error_message = ?
             where id = ? and status = 'RUNNING'

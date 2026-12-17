@@ -11,6 +11,7 @@ import org.springframework.stereotype.Component;
 
 @Component
 @RequiredArgsConstructor
+@lombok.extern.slf4j.Slf4j
 public class VctJobRecovery {
 
     private final JdbcTemplate jdbcTemplate;
@@ -18,12 +19,14 @@ public class VctJobRecovery {
 
     @EventListener(ApplicationReadyEvent.class)
     public void onApplicationReady() {
-        jdbcTemplate.update("""
+        jdbcTemplate.queryForList("""
             update nms_vct_jobs
             set status = 'UNKNOWN', message = '服务重启，任务结果未确认，请核对后人工重测',
                 finished_at = now(), updated_at = now()
             where status in ('PENDING', 'RUNNING')
-            """);
+            returning id, switch_id, switch_port_id
+            """).forEach(job -> log.warn("VCT interrupted jobId={} switchId={} switchPortId={} status=UNKNOWN reason=service-restart",
+                job.get("id"), job.get("switch_id"), job.get("switch_port_id")));
     }
 
     @Scheduled(

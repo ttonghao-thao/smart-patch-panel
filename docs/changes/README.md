@@ -4,6 +4,8 @@
 
 ## 索引
 
+- [LOG-01 SPP 失败日志与现场取证](2026-12-17-failure-logs.md)
+
 - [ACCESS-01～04 V23 实施与验收](2026-12-17-access.md)
 
 - [ACCESS-01～04 信息点接入设备与多级终端设计（待实施）](2026-12-16-access-design.md)

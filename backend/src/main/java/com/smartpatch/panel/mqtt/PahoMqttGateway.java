@@ -1,5 +1,6 @@
 package com.smartpatch.panel.mqtt;
 
+import com.smartpatch.panel.common.FailureDetails;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.UUID;
@@ -76,7 +77,7 @@ public class PahoMqttGateway implements MqttGateway, SmartLifecycle {
                         false,
                         cause == null || cause.getMessage() == null ? "MQTT 连接已断开" : "MQTT 连接已断开：" + cause.getMessage()
                     );
-                    log.warn("MQTT connection lost: {}", cause == null ? "unknown" : cause.getMessage());
+                    log.warn("MQTT connection lost: {}", FailureDetails.describe(cause));
                 }
 
                 @Override
@@ -105,7 +106,7 @@ public class PahoMqttGateway implements MqttGateway, SmartLifecycle {
         } catch (MqttException | IllegalArgumentException e) {
             configService.recordConnectionStatus(config.clientId(), false, "MQTT 连接异常：" + safeMessage(e));
             closeClient();
-            log.error("Failed to connect MQTT broker {}", config.brokerUri(), e);
+            log.error("Failed to connect MQTT broker exception={}", FailureDetails.describe(e));
         }
     }
 
@@ -126,12 +127,12 @@ public class PahoMqttGateway implements MqttGateway, SmartLifecycle {
                 currentClient.disconnect();
             }
         } catch (MqttException e) {
-            log.warn("Failed to disconnect MQTT client: {}", e.getMessage());
+            log.warn("Failed to disconnect MQTT client: {}", FailureDetails.describe(e));
         } finally {
             try {
                 currentClient.close();
             } catch (MqttException e) {
-                log.warn("Failed to close MQTT client: {}", e.getMessage());
+                log.warn("Failed to close MQTT client: {}", FailureDetails.describe(e));
             }
         }
     }
@@ -143,7 +144,7 @@ public class PahoMqttGateway implements MqttGateway, SmartLifecycle {
             start();
             log.info("Reloaded MQTT connection after config {} {}", event.configId(), event.operation());
         } catch (RuntimeException ex) {
-            log.error("Failed to reload MQTT connection after config {} {}", event.configId(), event.operation(), ex);
+            log.error("Failed to reload MQTT connection after config {} {} exception={}", event.configId(), event.operation(), FailureDetails.describe(ex));
         }
     }
 
@@ -188,12 +189,12 @@ public class PahoMqttGateway implements MqttGateway, SmartLifecycle {
             );
         } catch (MqttException e) {
             log.error(
-                "MQTT outbound publish failed topic={} qos={} retained={} payloadBytes={}",
+                "MQTT outbound publish failed topic={} qos={} retained={} payloadBytes={} exception={}",
                 topic,
                 qos,
                 retained,
                 payloadBytes,
-                e
+                FailureDetails.describe(e)
             );
             throw new MqttProtocolException("Failed to publish MQTT message to " + topic, e);
         }
@@ -227,7 +228,7 @@ public class PahoMqttGateway implements MqttGateway, SmartLifecycle {
                 result.getOrDefault("duplicate", false)
             );
         } catch (RuntimeException ex) {
-            log.error("Failed to process MQTT message topic={} payloadBytes={}", topic, payloadBytes.length, ex);
+            log.error("Failed to process MQTT message topic={} payloadBytes={} exception={}", topic, payloadBytes.length, FailureDetails.describe(ex));
         }
     }
 

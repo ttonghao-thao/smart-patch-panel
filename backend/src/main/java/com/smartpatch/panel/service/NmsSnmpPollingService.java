@@ -1,5 +1,6 @@
 package com.smartpatch.panel.service;
 
+import com.smartpatch.panel.common.FailureDetails;
 import com.smartpatch.panel.service.snmp.NmsSnmpSnapshot;
 import com.smartpatch.panel.service.snmp.NmsSnmpSwitchCollector;
 import com.smartpatch.panel.service.snmp.NmsSnmpSwitchCollector.CollectionException;
@@ -93,6 +94,10 @@ public class NmsSnmpPollingService {
         var row = rows.get(0);
         int index = (Integer) row.get("if_index");
         NmsSnmpSwitchCollector.PortCheck result = collector.checkPort(target(row),index);
+        if ("UNKNOWN".equals(result.status()) || "FAILED".equals(result.status())) {
+            log.warn("Trap port check switchId={} ip={} ifIndex={} status={} reason={}", switchId,
+                FailureDetails.field(row.get("mgmt_ip")), index, result.status(), FailureDetails.field(result.diagnostic()));
+        }
         // A GET confirms only this interface. Never refresh the FDB or device freshness clock.
         jdbcTemplate.update("""
             update switch_traps set port_check=?,port_check_diagnostic=?,checked_at=clock_timestamp()
@@ -138,8 +143,8 @@ public class NmsSnmpPollingService {
         } catch (RuntimeException error) {
             String reason = error instanceof CollectionException failure ? failure.getMessage()
                 : "交换机未返回可用的 SNMP 采集结果，请检查连通性与 SNMP 配置";
-            log.warn("SNMP collection failed switchId={} ip={} version={} scanJobId={} type={} reason={}",
-                switchId, snmpTarget.host(), snmpTarget.version(), scanJobId, error.getClass().getSimpleName(), reason);
+            log.warn("SNMP collection failed switchId={} ip={} version={} scanJobId={} exception={} reason={}",
+                switchId, snmpTarget.host(), snmpTarget.version(), scanJobId, FailureDetails.describe(error), reason);
             boolean timeout = reason.startsWith("SNMP 读取 sysName 未收到响应");
             boolean partial = reason.startsWith("交换机已响应") || reason.contains("表 OID");
             jdbcTemplate.update("""
@@ -179,6 +184,10 @@ public class NmsSnmpPollingService {
         boolean partial = snapshot.metrics().containsKey("partial");
         String partialReason = string(snapshot.metrics().get("partialReason"));
         String diagnostic = partial ? (partialReason == null ? "接口及 MAC 已采集，附加指标不完整" : partialReason) : null;
+        if (partial) {
+            log.warn("SNMP collection partial switchId={} ip={} scanJobId={} reason={}",
+                switchId, snmpTarget.host(), scanJobId, FailureDetails.field(diagnostic));
+        }
         jdbcTemplate.update("""
             update nms_switches set reach_failures=0,collection_status=?,last_poll_diagnostic=?,
               inventory_at=case when ? then now() else inventory_at end,

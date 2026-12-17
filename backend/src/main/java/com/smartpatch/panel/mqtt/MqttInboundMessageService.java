@@ -1,5 +1,6 @@
 package com.smartpatch.panel.mqtt;
 
+import com.smartpatch.panel.common.FailureDetails;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
@@ -54,6 +55,7 @@ public class MqttInboundMessageService {
             result.put("waitingForDtu", true);
             return result;
         } catch (RuntimeException error) {
+            log.error("MQTT inbound processing failed inboxId={} exception={}", inboxId, FailureDetails.describe(error));
             store.markFailed(inboxId, error);
             throw error;
         }
@@ -76,12 +78,12 @@ public class MqttInboundMessageService {
                     }
                 } catch (RuntimeException error) {
                     log.error(
-                        "Failed to replay MQTT inbound message inboxId={} customerId={} dtuId={} topic={}",
+                        "Failed to replay MQTT inbound message inboxId={} customerId={} dtuId={} topic={} exception={}",
                         pending.id(),
                         customerId,
                         dtuId,
                         pending.topic(),
-                        error
+                        FailureDetails.describe(error)
                     );
                 }
             }

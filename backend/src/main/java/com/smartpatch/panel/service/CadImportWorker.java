@@ -1,5 +1,6 @@
 package com.smartpatch.panel.service;
 
+import com.smartpatch.panel.common.FailureDetails;
 import com.smartpatch.panel.config.CadImportProperties;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -108,6 +109,7 @@ public class CadImportWorker {
             http.postForEntity(converter("/convert/building-dxf"), new HttpEntity<>(request, headers), Void.class);
             saveResult(run, directory);
         } catch (HttpStatusCodeException error) {
+            LOG.warn("CAD converter rejected jobId={} runId={} status={}", run.jobId(), run.id(), error.getStatusCode());
             // A surviving converter (or another Backend) can still hold the run. Leave it claimed.
             if (error.getStatusCode().value() == 503) {
                 unavailable(run, directory);
@@ -127,10 +129,12 @@ public class CadImportWorker {
             }
             queue.fail(run, message.isBlank() ? "转换器拒绝本次 CAD 识别" : message);
         } catch (ResourceAccessException unavailable) {
+            LOG.warn("CAD converter unreachable jobId={} runId={} exception={}",
+                run.jobId(), run.id(), FailureDetails.describe(unavailable));
             // Request outcome is unknown. Reattach to the same token rather than advancing the FIFO.
             unavailable(run, directory);
         } catch (Exception error) {
-            LOG.warn("CAD run failed job={} token={}", run.jobId(), run.token(), error);
+            LOG.warn("CAD run failed jobId={} runId={} exception={}", run.jobId(), run.id(), FailureDetails.describe(error));
             queue.fail(run, error.getMessage() == null ? "读取或保存 CAD 识别结果失败" : error.getMessage());
         }
     }

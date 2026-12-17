@@ -1,5 +1,6 @@
 package com.smartpatch.panel.phase2;
 
+import com.smartpatch.panel.common.FailureDetails;
 import jakarta.mail.internet.MimeMessage;
 import java.util.List;
 import java.util.Map;
@@ -12,6 +13,7 @@ import org.springframework.util.StringUtils;
 
 @Service
 @RequiredArgsConstructor
+@lombok.extern.slf4j.Slf4j
 public class NotificationService {
 
     private final JdbcTemplate jdbcTemplate;
@@ -59,6 +61,8 @@ public class NotificationService {
         } catch (Exception failure) {
             status = "failed";
             error = smtpError(failure);
+            log.warn("SMTP failed eventId={} eventType={} alertId={} configId={} reason={} exception={}",
+                eventId, eventType, alertId, config.get("id"), error, FailureDetails.describe(failure));
         }
         jdbcTemplate.update("""
             update notification_events set status = ?, error_message = ?,
