@@ -31,7 +31,7 @@ public class ManagedSwitchCliClient implements SwitchCliClient {
         if ("SSH".equals(target.protocol())) return ssh.execute(target, commands);
         if (!"TELNET".equals(target.protocol())) throw new ExecutionFailure("不支持的 CLI 协议", null);
         TelnetClient client = new TelnetClient();
-        client.setReaderThread(false);
+        client.setReaderThread(H3cVctSession.handles(commands));
         client.setConnectTimeout(target.connectTimeoutSeconds() * 1000);
         String stage = "Telnet TCP 连接失败，请检查管理地址、监听端口与管理网访问策略";
         try {
@@ -43,6 +43,10 @@ public class ManagedSwitchCliClient implements SwitchCliClient {
             send(client, target.username());
             receive(client.getInputStream(), PASSWORD, login);
             send(client, target.password());
+            if (H3cVctSession.handles(commands)) {
+                client.setSoTimeout(target.commandTimeoutSeconds() * 1000);
+                return H3cVctSession.run(target, commands, client.getInputStream(), client.getOutputStream(), "\r\n");
+            }
             receive(client.getInputStream(), PROMPT, login);
             stage = "Telnet 命令未完成，请检查权限、提示符或超时设置";
             client.setSoTimeout(target.commandTimeoutSeconds() * 1000);
@@ -57,6 +61,8 @@ public class ManagedSwitchCliClient implements SwitchCliClient {
                 TimeUnit.NANOSECONDS.sleep(earliest - System.nanoTime());
             }
             return output.toString().replace(target.password(), "***");
+        } catch (ExecutionFailure failure) {
+            throw failure;
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
             throw new ExecutionFailure("Telnet 执行已中断，请核对设备状态", interrupted);

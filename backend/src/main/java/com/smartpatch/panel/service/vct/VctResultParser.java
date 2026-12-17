@@ -37,7 +37,14 @@ public class VctResultParser {
     );
 
     public static boolean commandRejected(String output) {
-        return output != null && COMMAND_ERROR.matcher(ANSI.matcher(output).replaceAll("")).find();
+        return commandError(output) != null;
+    }
+
+    // Only return a known diagnostic token, never arbitrary CLI text.
+    static String commandError(String output) {
+        if (output == null) return null;
+        Matcher match = COMMAND_ERROR.matcher(ANSI.matcher(output).replaceAll(""));
+        return match.find() ? match.group().replaceAll("\\s+", " ").trim() : null;
     }
 
     public VctParsedResult parse(String rawOutput) {

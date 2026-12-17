@@ -33,9 +33,10 @@ public enum VctVendorProfile {
                 step("display interface " + safeInterface + " virtual-cable-test", 1_200)
             );
             case H3C_COMWARE -> List.of(
-                step("screen-length disable", 400),
-                step("virtual-cable-test interface " + safeInterface, 5_000),
-                step("display virtual-cable-test interface " + safeInterface, 1_200)
+                new CliCommandStep("screen-length disable", Duration.ZERO, View.USER),
+                new CliCommandStep("system-view", Duration.ZERO, View.SYSTEM),
+                new CliCommandStep("interface " + safeInterface, Duration.ZERO, View.INTERFACE),
+                new CliCommandStep("virtual-cable-test", Duration.ZERO, View.INTERFACE)
             );
             case CISCO_IOS -> List.of(
                 step("terminal length 0", 400),
@@ -76,6 +77,11 @@ public enum VctVendorProfile {
         return new CliCommandStep(command, Duration.ofMillis(waitMillis));
     }
 
-    public record CliCommandStep(String command, Duration minimumWait) {
+    enum View { USER, SYSTEM, INTERFACE }
+
+    public record CliCommandStep(String command, Duration minimumWait, View expectedView) {
+        public CliCommandStep(String command, Duration minimumWait) {
+            this(command, minimumWait, null);
+        }
     }
 }

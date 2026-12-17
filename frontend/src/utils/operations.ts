@@ -70,6 +70,49 @@ export function readJson(value: unknown): OpsRow {
   }
 }
 
+export function vctPairRows(value: unknown) {
+  const raw = readJson(value);
+  const pairs = raw.type === 'jsonb' || raw.type === 'json' ? readJson(raw.value) : raw;
+  if (!Object.keys(pairs).length) return [];
+  const keys = ['A','B','C','D','overall'].filter(key => pairs['pair' + key] || pairs[key]);
+  return keys.map(key => {
+    const pair = readJson(pairs['pair' + key] ?? pairs[key]);
+    const state = pair.state || pair.status;
+    return {
+      name: key === 'overall' ? '整体' : key, state: state === 'OPEN' ? 'OPEN_CIRCUIT' : state,
+      length: state === 'NORMAL' ? pair.lengthMeters ?? pair.length_m : null,
+      distance: ['OPEN','SHORT','CROSSTALK','BROKEN'].includes(state) ? pair.distance_m ?? pair.lengthMeters : null,
+      error:pair.error || pair.message
+    };
+  });
+}
+
+export interface TrapRejection {
+  source: string;
+  version: string;
+  time: string;
+  reason: string;
+}
+
+export const trapRejections: Record<string, string> = {
+  'unmatched-management-ip': '源地址未匹配采集目标，请核对交换机 Trap 源接口与登记管理 IP',
+  'missing-asset': '采集目标未关联设备资产',
+  'inactive-asset': '设备资产未启用',
+  'not-switch': '资产类型不是交换机',
+  'polling-disabled': '交换机采集未启用',
+  'asset-ip-mismatch': '资产与采集目标的管理地址不一致',
+  'asset-version-mismatch': '资产与采集目标的 SNMP 版本不一致或缺失',
+  'asset-community-mismatch': '资产与采集目标的团体字不一致或缺失',
+  'multiple-ineligible-targets': '同一地址存在多个无效采集目标',
+  'ambiguous-switch': '同一地址匹配多台交换机',
+  'version-mismatch': '上报版本与采集配置不符',
+  'community-mismatch': '上报团体字与采集配置不符或配置为空',
+  'unsupported-version': '不支持的 SNMP 版本',
+  'unexpected-pdu': '报文类型与 Trap 版本不符',
+  'invalid-genericTrap-or-snmpTrapOID': '通用事件编号或 Trap OID 无效',
+  'missing-community': '报文缺少团体字'
+};
+
 export function useOpsPermissions() {
   const auth = useAuthStore();
   const role = computed(() => String(auth.user?.role || '').toUpperCase());

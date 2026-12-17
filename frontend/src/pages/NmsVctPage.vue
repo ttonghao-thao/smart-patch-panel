@@ -12,7 +12,7 @@ import OpsStatus from '../components/operations/OpsStatus.vue';
 import OpsTime from '../components/operations/OpsTime.vue';
 import OpsError from '../components/operations/OpsError.vue';
 import OpsPortLinks from '../components/operations/OpsPortLinks.vue';
-import { activeTask, displayValue, errorText, queryId, readJson, useOpsPermissions, useOpsPolling, useOpsRequest, type OpsColumn, type OpsRow } from '../utils/operations';
+import { activeTask, displayValue, errorText, queryId, vctPairRows, useOpsPermissions, useOpsPolling, useOpsRequest, type OpsColumn, type OpsRow } from '../utils/operations';
 
 const route = useRoute();
 const router = useRouter();
@@ -87,21 +87,7 @@ const columns: OpsColumn[] = [
   {key:'fault_distance_m',label:'故障距离',width:85},{key:'trigger_type',label:'触发来源',width:91,wide:true},
   {key:'actions',label:'操作',width:90}
 ];
-const pairRows = computed(() => {
-  const pairs = readJson(detail.value?.pair_status_json);
-  if (!Object.keys(pairs).length) return [];
-  const keys = ['A','B','C','D', ...(pairs.overall ? ['overall'] : [])];
-  return keys.map(key => {
-    const pair = readJson(pairs[key]);
-    const state = pair.state || pair.status;
-    return {
-      name: key === 'overall' ? '整体' : key, state: state === 'OPEN' ? 'OPEN_CIRCUIT' : state,
-      length: state === 'NORMAL' ? pair.lengthMeters ?? pair.length_m : null,
-      distance: ['OPEN','SHORT','CROSSTALK','BROKEN'].includes(state) ? pair.distance_m ?? pair.lengthMeters : null,
-      error:pair.error || pair.message
-    };
-  });
-});
+const pairRows = computed(() => vctPairRows(detail.value?.pair_status_json));
 
 function meters(value:unknown) {
   return value == null || value === '' || !Number.isFinite(Number(value)) ? '—' : value + ' m';

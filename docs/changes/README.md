@@ -4,6 +4,8 @@
 
 ## 索引
 
+- [VCT-02 H3C 接口视图与 Trap 拒收诊断](2026-12-17-h3c-vct.md)
+
 - [LOG-01 SPP 失败日志与现场取证](2026-12-17-failure-logs.md)
 
 - [ACCESS-01～04 V23 实施与验收](2026-12-17-access.md)

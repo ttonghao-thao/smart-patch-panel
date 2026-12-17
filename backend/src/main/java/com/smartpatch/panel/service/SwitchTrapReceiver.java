@@ -47,6 +47,7 @@ public class SwitchTrapReceiver implements CommandResponder {
     private final ThreadPoolExecutor worker = new ThreadPoolExecutor(1,1,0,TimeUnit.SECONDS,
         new ArrayBlockingQueue<>(512),r -> new Thread(r,"snmp-traps"));
     private volatile String state = "DISABLED";
+    private volatile Map<String, Object> lastRejection = Map.of();
     private Snmp receiver;
     private long window;
     private int received;
@@ -80,7 +81,9 @@ public class SwitchTrapReceiver implements CommandResponder {
     }
 
     public Map<String,Object> status() {
-        return Map.of("state",state,"port",port,"address","container".equals(bind) ? hostIp : bind,"rejected",rejected.sum(),"dropped",dropped.sum(),"failed",failed.sum(),"queued",worker.getQueue().size());
+        return Map.of("state", state, "port", port, "address", "container".equals(bind) ? hostIp : bind,
+            "rejected", rejected.sum(), "lastRejection", lastRejection, "dropped", dropped.sum(),
+            "failed", failed.sum(), "queued", worker.getQueue().size());
     }
 
     synchronized boolean allow(long second) {
@@ -149,22 +152,40 @@ public class SwitchTrapReceiver implements CommandResponder {
     }
 
     private void reject(String ip, String version, String reason, TrapDecoder.Notice notice) {
+        lastRejection = Map.of("source", ip, "version", version, "reason", reason, "time", java.time.Instant.now().toString());
         rejected.increment();
         log.warn("Trap rejected source={} version={} reason={} oid={}", ip, version, reason,
             notice == null ? "-" : FailureDetails.field(notice.oid()));
     }
 
     void record(String ip, String version, byte[] secret, TrapDecoder.Notice n) {
-        var rows = jdbc.queryForList("""
-            select sw.id,sw.snmp_community,lower(sw.snmp_version) as version from nms_switches sw join devices d on d.id=sw.device_id
-            where sw.mgmt_ip=? and sw.polling_enabled and d.status='ACTIVE' and upper(d.device_type)='SWITCH'
-              and d.ip_address=sw.mgmt_ip and lower(d.snmp_version)=lower(sw.snmp_version)
-              and d.snmp_community=sw.snmp_community
+        // Keep the original eligibility predicate, including SQL NULL semantics.
+        // A stale row must neither authorize a packet nor hide a unique eligible target.
+        var candidates = jdbc.queryForList("""
+            select sw.id, sw.snmp_community, lower(sw.snmp_version) as version,
+              case
+                when d.id is null then 'missing-asset'
+                when d.status is distinct from 'ACTIVE' then 'inactive-asset'
+                when upper(d.device_type) is distinct from 'SWITCH' then 'not-switch'
+                when sw.polling_enabled is not true then 'polling-disabled'
+                when d.ip_address is distinct from sw.mgmt_ip then 'asset-ip-mismatch'
+                when (lower(d.snmp_version) = lower(sw.snmp_version)) is not true then 'asset-version-mismatch'
+                when (d.snmp_community = sw.snmp_community) is not true then 'asset-community-mismatch'
+              end as rejection
+            from nms_switches sw left join devices d on d.id=sw.device_id
+            where sw.mgmt_ip=?
             """, ip);
+        var rows = candidates.stream().filter(row -> row.get("rejection") == null).toList();
+        if (rows.isEmpty()) {
+            String reason = candidates.isEmpty() ? "unmatched-management-ip"
+                : candidates.size() == 1 ? (String) candidates.get(0).get("rejection") : "multiple-ineligible-targets";
+            reject(ip, version, reason, n);
+            return;
+        }
         if (rows.size()!=1 || !version.equals(rows.get(0).get("version")) ||
             !(rows.get(0).get("snmp_community") instanceof String key) ||
             key.isBlank() || !MessageDigest.isEqual(key.getBytes(StandardCharsets.UTF_8),secret)) {
-            String reason = rows.isEmpty() ? "no-active-matching-switch" : rows.size() > 1 ? "ambiguous-switch"
+            String reason = rows.size() > 1 ? "ambiguous-switch"
                 : !version.equals(rows.get(0).get("version")) ? "version-mismatch" : "community-mismatch";
             reject(ip, version, reason, n);
             return;

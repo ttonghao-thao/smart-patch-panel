@@ -57,6 +57,7 @@ public class NmsVctWorker {
         }
 
         Map<String, Object> context = Map.of();
+        SwitchCliClient.Target target = null;
         String stage = "VCT 执行前读取目标失败，请检查后台服务日志";
         try {
             try {
@@ -69,7 +70,7 @@ public class NmsVctWorker {
             VctVendorProfile profile = VctVendorProfile.parse(text(context.get("vendor_profile")));
             var commands = profile.vctCommands(interfaceName(context));
             stage = "CLI 凭据读取失败，请核对服务端 VCT 加密密钥与已保存密码";
-            SwitchCliClient.Target target = new SwitchCliClient.Target(
+            target = new SwitchCliClient.Target(
                 text(context.get("mgmt_ip")),
                 integer(context.get("ssh_port")),
                 text(context.get("username")),
@@ -93,7 +94,8 @@ public class NmsVctWorker {
             String reason = error instanceof SwitchCliClient.ExecutionFailure failure ? failure.getMessage() : stage;
             log.warn("VCT execution failed jobId={} {} reason={} exception={}", jobId, targetDetails(context),
                 FailureDetails.field(reason), FailureDetails.describe(error));
-            fail(jobId, reason);
+            String output = error instanceof SwitchCliClient.ExecutionFailure failure ? failure.output() : null;
+            fail(jobId, reason, target == null || output == null ? null : truncate(redact(output, target.password())));
         }
     }
 
@@ -197,7 +199,7 @@ public class NmsVctWorker {
         );
     }
 
-    private void fail(Long jobId, String message) {
+    private void fail(Long jobId, String message, String output) {
         Map<String, Object> job = jdbcTemplate.queryForMap(
             """
             select execution_mode, switch_id, switch_port_id, trigger_type, trigger_alert_id,
@@ -207,6 +209,8 @@ public class NmsVctWorker {
             jobId
         );
         Map<String, Object> rawResult = Map.of("source", job.get("execution_mode"), "resultStatus", "FAILED", "message", message);
+        Map<String, Object> recordResult = new LinkedHashMap<>(rawResult);
+        if (output != null) recordResult.put("rawOutput", output);
         Boolean recorded = new TransactionTemplate(transactionManager).execute(status -> {
             if (jdbcTemplate.update(
                 """
@@ -228,7 +232,7 @@ public class NmsVctWorker {
                 ) values (?, ?, ?, ?, ?, ?, ?::jsonb, 'FAILED', 'FAILED', ?, ?, now())
                 """,
                 job.get("switch_id"), job.get("switch_port_id"), jobId, job.get("trigger_type"),
-                job.get("trigger_alert_id"), job.get("trigger_work_order_id"), toJson(rawResult),
+                job.get("trigger_alert_id"), job.get("trigger_work_order_id"), toJson(recordResult),
                 message, job.get("requested_by")
             );
             return true;

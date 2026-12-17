@@ -195,6 +195,10 @@ CONTROL.payload={command,target,params}。下表target为报文目标，不是RE
 <a id="switch"></a>
 ## SNMP、SSH与VCT
 
+VCT-02 · GET /api/nms/observations/traps 和返回相同 receiver 的概览增加 `receiver.lastRejection`。无记录时为空对象，否则包含 source、version、time（UTC ISO 时间）、reason（原因码）。仅保留当前进程最近一次拒收，成功接收不会清除。累计 rejected 包含身份及协议拒收。详见[取证步骤](changes/2026-12-17-h3c-vct.md)。
+
+H3C_COMWARE 的 SSH、Telnet VCT 使用独立会话，按用户、系统、目标物理接口视图依次核对提示符，在接口执行一次 `virtual-cable-test` 并直接读取结果。GET /api/nms-vct/jobs/{jobId} 沿用 pair_status_json 的 overall 或 pairA 至 pairD，线对状态 OPEN 的 lengthMeters 为故障距离。任务失败时 error_message 提供执行阶段和安全诊断，脱敏回显仍受 /output 权限限制。
+
 管理员 PUT /api/nms-vct/switches/{id}/cli-config 的 protocol 为 SSH（省略默认）或 TELNET。沿用 sshPort 和读取字段 ssh_port，默认分别为 22、23。切换协议须重填密码，SSH 必填 hostKeyFingerprint。配置与 readiness 返回 protocol。执行模式 SSH_CLI 或 TELNET_CLI，不自动降级。Telnet 仅支持用户名、密码和交互式命令提示符，不支持额外验证码、二次登录和提权。Telnet 仅限隔离管理网，传输无加密和主机身份验证。
 
 GET /api/nms/observations/traps 的 receiver 增加 address、port，容器模式显示宿主管理地址。启用方法见[部署手册](DEPLOYMENT.md#trap)。

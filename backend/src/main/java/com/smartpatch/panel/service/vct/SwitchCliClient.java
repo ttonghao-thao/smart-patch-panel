@@ -10,8 +10,19 @@ public interface SwitchCliClient {
 
     final class ExecutionFailure extends IllegalStateException {
 
+        private final transient String output;
+
         public ExecutionFailure(String message, Throwable cause) {
+            this(message, cause, null);
+        }
+
+        ExecutionFailure(String message, Throwable cause, String output) {
             super(message, cause);
+            this.output = output;
+        }
+
+        String output() {
+            return output;
         }
     }
 

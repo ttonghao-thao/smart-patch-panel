@@ -1,14 +1,15 @@
 <script setup lang="ts">
 import LinkHealth from './LinkHealth.vue';
-import { ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import http from '../../api/http';
 import TrapPackets from './TrapPackets.vue';
 import OpsTime from './OpsTime.vue';
 import { ElMessageBox, ElMessage } from 'element-plus';
-import { errorText, useOpsPermissions, type OpsRow } from '../../utils/operations';
+import { trapRejections, type TrapRejection, errorText, useOpsPermissions, type OpsRow } from '../../utils/operations';
 
 const props = defineProps<{ traps?:boolean; switchId?:number; devicePortId?:number }>();
 const result = ref<OpsRow>();
+const rejection = computed<TrapRejection | undefined>(() => result.value?.receiver?.lastRejection);
 const selected = ref<OpsRow>();
 const failure = ref('');
 function sensor(row: OpsRow, key: string, unit: string) {
@@ -81,8 +82,13 @@ watch(() => [props.traps,props.switchId,props.devicePortId], (_,__,cleanup) => {
           <span v-if="result.receiver.state === 'LISTENING'">交换机发送到 {{ result.receiver.address }} UDP {{ result.receiver.port }}，版本和团体字须与采集目标一致</span>
           <span v-else-if="result.receiver.state === 'DISABLED'">Linux 部署在 .env 取消 COMPOSE_FILE=docker-compose.yml:compose.trap.yml 的注释，APP_NMS_TRAP_HOST_IP 填宿主管理网 IP，重新部署。默认 UDP 1162。</span>
           <span v-else>请检查管理网 IPv4 地址和 UDP 端口占用</span><span>队列 {{result.receiver.queued}}</span>
-          <span>身份拒收 {{result.receiver.rejected}}</span><span>丢弃 {{result.receiver.dropped}}</span><span>处理失败 {{result.receiver.failed}}</span>
+          <span>累计拒收 {{result.receiver.rejected}}</span><span>丢弃 {{result.receiver.dropped}}</span><span>处理失败 {{result.receiver.failed}}</span>
           <span>聚合窗口 {{result.window}} 秒 · 最近 100 组</span>
+        </div>
+        <div v-if="rejection?.source" class="line">
+          <strong>最近拒收</strong><OpsTime :value="rejection.time" />
+          <span>{{ rejection.source }} · {{ rejection.version }}</span>
+          <span>{{ trapRejections[rejection.reason] || rejection.reason }}</span>
         </div>
         <el-table :data="result.rows" max-height="560" empty-text="暂无接收记录">
           <el-table-column type="expand"><template #default="{row}">

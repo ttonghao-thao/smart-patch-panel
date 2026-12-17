@@ -51,9 +51,14 @@ public class SshjSwitchCliClient implements SwitchCliClient {
                 session.allocateDefaultPTY();
                 try (Session.Shell shell = session.startShell()) {
                     failureMessage = "SSH 已打开 CLI，但命令会话失败，请检查命令权限、会话和超时配置";
+                    if (H3cVctSession.handles(commands)) {
+                        return H3cVctSession.run(target, commands, shell.getInputStream(), shell.getOutputStream(), "\n");
+                    }
                     return executeCommands(shell, commands, Duration.ofSeconds(target.commandTimeoutSeconds()));
                 }
             }
+        } catch (ExecutionFailure failure) {
+            throw failure;
         } catch (IOException | RuntimeException error) {
             throw new ExecutionFailure(connectionMessage(error, failureMessage), error);
         }

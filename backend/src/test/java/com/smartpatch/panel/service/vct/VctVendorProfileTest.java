@@ -14,10 +14,7 @@ class VctVendorProfileTest {
             .contains("virtual-cable-test", "display interface GigabitEthernet0/0/1 virtual-cable-test");
         assertThat(VctVendorProfile.H3C_COMWARE.vctCommands("GigabitEthernet1/0/1"))
             .extracting(VctVendorProfile.CliCommandStep::command)
-            .contains(
-                "virtual-cable-test interface GigabitEthernet1/0/1",
-                "display virtual-cable-test interface GigabitEthernet1/0/1"
-            );
+            .containsExactly("screen-length disable", "system-view", "interface GigabitEthernet1/0/1", "virtual-cable-test");
         assertThat(VctVendorProfile.CISCO_IOS.vctCommands("Gi1/0/1"))
             .extracting(VctVendorProfile.CliCommandStep::command)
             .contains("test cable-diagnostics tdr interface Gi1/0/1", "show cable-diagnostics tdr interface Gi1/0/1");

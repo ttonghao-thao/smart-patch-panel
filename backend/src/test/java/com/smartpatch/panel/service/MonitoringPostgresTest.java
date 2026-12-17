@@ -48,6 +48,39 @@ class MonitoringPostgresTest {
 
     @Test
     @WithMockUser(roles="ADMIN")
+    void trapRejectionExplainsSourceAndEligibilityWithoutExposingSecrets() {
+        String ip = "192.0.2.218";
+        byte[] key = "private-community".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        var pdu = new PDU();
+        pdu.setType(PDU.TRAP);
+        pdu.add(new VariableBinding(SnmpConstants.snmpTrapOID, new OID("1.3.6.1.6.3.1.1.5.3")));
+        var notice = TrapDecoder.parse(pdu, java.util.Map.of());
+        java.util.function.Supplier<String> rejection = () -> {
+            traps.record(ip, "v2c", key, notice);
+            var last = (java.util.Map<?, ?>) traps.status().get("lastRejection");
+            assertThat(last.get("source")).isEqualTo(ip);
+            assertThat(last.toString()).doesNotContain("private-community");
+            return last.get("reason").toString();
+        };
+        assertThat(rejection.get()).isEqualTo("unmatched-management-ip");
+        Long device = jdbc.queryForObject("""
+            insert into devices(device_id,device_type,ip_address,snmp_version,snmp_community)
+            values('LAB-TRAP-REJECT','SWITCH',?,'v2c','private-community') returning id
+            """, Long.class, ip);
+        long id = binding.syncDevice(device);
+        jdbc.update("update nms_switches set polling_enabled=false where id=?", id);
+        assertThat(rejection.get()).isEqualTo("polling-disabled");
+        jdbc.update("update nms_switches set polling_enabled=true, snmp_version='v1' where id=?", id);
+        assertThat(rejection.get()).isEqualTo("asset-version-mismatch");
+        jdbc.update("update nms_switches set snmp_version='v2c',snmp_community='different' where id=?", id);
+        assertThat(rejection.get()).isEqualTo("asset-community-mismatch");
+        jdbc.update("update devices set ip_address='192.0.2.219' where id=?", device);
+        assertThat(rejection.get()).isEqualTo("asset-ip-mismatch");
+        assertThat(jdbc.queryForObject("select count(*) from switch_traps where source_ip=?", Integer.class, ip)).isZero();
+    }
+
+    @Test
+    @WithMockUser(roles="ADMIN")
     void onlyManagedTrapsHaveOrderedPacketsAndKnownEventsScheduleReview() {
         String ip = "192.0.2.217";
         byte[] key = "lab-trap".getBytes(java.nio.charset.StandardCharsets.UTF_8);

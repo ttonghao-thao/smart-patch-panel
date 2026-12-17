@@ -6,7 +6,7 @@ import switchOpsSource from '../pages/NmsSwitchOpsPage.vue?raw';
 import macMonitorSource from '../pages/NmsMacMonitorPage.vue?raw';
 import vctSource from '../pages/NmsVctPage.vue?raw';
 import operationsSource from './operations.ts?raw';
-import { activeTask, displayTime, queryId, readJson } from './operations';
+import { activeTask, displayTime, queryId, readJson, vctPairRows, trapRejections } from './operations';
 
 describe('SPP operations entry points', () => {
   it('keeps the four operations routes and legacy redirects', () => {
@@ -72,5 +72,21 @@ describe('SPP operations values', () => {
   it('displays service wall time and converts zoned timestamps to Shanghai time', () => {
     expect(displayTime('2026-12-09T09:10:11.1234')).toBe('2026-12-09 09:10:11');
     expect(displayTime('2026-12-09T01:10:11Z')).toBe('2026-12-09 09:10:11');
+  });
+});
+
+describe('H3C field results', () => {
+  it('shows the overall cable once without fabricating four pairs', () => {
+    const rows = vctPairRows({ type: 'jsonb', value: JSON.stringify({ overall: { state: 'NORMAL', lengthMeters: 1 } }) });
+    expect(rows).toMatchObject([{ name: '整体', state: 'NORMAL', length: 1, distance: null }]);
+  });
+
+  it('shows all four fault distances and supports older letter keys', () => {
+    const pairs = Object.fromEntries([6,7,11,7].map((lengthMeters,i) => ['pair' + 'ABCD'[i],{ state: 'OPEN', lengthMeters }]));
+    const rows = vctPairRows(pairs);
+    expect(rows.map(r => r.distance)).toEqual([6,7,11,7]);
+    expect(rows.every(r => r.state === 'OPEN_CIRCUIT')).toBe(true);
+    expect(vctPairRows({ B: { state: 'NORMAL', length_m: 3 } })).toMatchObject([{ name: 'B', length: 3 }]);
+    expect(trapRejections['unmatched-management-ip']).toContain('源接口');
   });
 });
