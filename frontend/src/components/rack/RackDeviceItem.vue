@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import TypeIcon from "../../icons/TypeIcon.vue"
 import { computed, shallowRef } from 'vue';
 import type { DevicePort, RackDevice } from '../../types/rackWorkbench';
 import { fittedPanelSize } from '../../utils/rackGeometry';
@@ -97,7 +98,7 @@ function portStyle(port: DevicePort) {
         @load="measureImage"
       />
       <div v-else class="rack-device-front-image rack-device-front-fallback" aria-hidden="true">
-        <span>{{ device.model || device.deviceId }}</span>
+        <TypeIcon :code="device.typeCode" /> <span>{{ device.model || device.deviceId }}</span>
       </div>
       <div class="rack-device-port-overlay">
         <button

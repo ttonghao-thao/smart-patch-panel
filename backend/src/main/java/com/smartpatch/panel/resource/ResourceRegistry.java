@@ -17,9 +17,10 @@ public class ResourceRegistry {
     private final Map<String, CrudResource> resources = new LinkedHashMap<>();
 
     public ResourceRegistry() {
-        registerBasicData("device-types", "device_types", List.of("supports_rack", "supports_ports", "supports_ip"));
+        registerBasicData("device-types", "device_types", List.of("supports_rack", "supports_ports", "supports_ip",
+            "category_name", "supports_access", "supports_downstream", "supports_management", "icon_key"));
         registerBasicData("port-types", "port_types", List.of("interface_category", "media"));
-        registerBasicData("info-point-types", "info_point_types", List.of("color"));
+        registerBasicData("info-point-types", "info_point_types", List.of("color", "icon_key"));
         registerBasicData("room-types", "room_types", List.of("base_category"));
         registerOperations("export-jobs", "export_jobs",
             List.of("module", "status", "file_name", "file_url", "parameters", "operator_name"),

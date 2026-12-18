@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import TypeIcon from "../icons/TypeIcon.vue"
 import AccessDevices from '../components/AccessDevices.vue';
 import { useBasicData } from '../composables/useBasicData';
 import {
@@ -1527,9 +1528,9 @@ function infoPointTooltip(point: InfoPointDetail) {
   return [
     `信息点：${point.code || '-'}`,
     `房间：${room ? roomOptionLabel(room) : '-'}`,
-    `IP：${point.ipAddress || '-'}`,
-    `MAC：${point.macAddress || '-'}`,
-    `类型：${serviceTypeText(point.serviceType)}`,
+    `台账 IP：${point.ipAddress || '-'}`,
+    `台账 MAC：${point.macAddress || '-'}`,
+    `用途：${serviceTypeText(point.serviceType)}`,
     `重要程度：${importanceText(point.importanceLevel)}`
   ].join('；');
 }
@@ -2107,14 +2108,14 @@ onBeforeUnmount(() => {
                 :value="point.id"
                 @click="selectDialogInfoPoint(point)"
               >
-                {{ point.code || point.name }}
+                <TypeIcon point :code="point.serviceType" /> {{ point.code || point.name }}
               </el-radio-button>
             </el-radio-group>
           </div>
 
           <section v-if="topologyComparisonStatus === 'DIRECT'" class="info-point-status-row">
             <strong>{{ activeInfoPointTopology.switchName }} / {{ activeInfoPointTopology.switchPort }}</strong>
-            → {{ activeInfoPointTopology.infoPointName }}
+            → <TypeIcon point :code="activeDialogInfoPoint?.serviceType" /> {{ activeInfoPointTopology.infoPointName }}
           </section>
           <section v-else class="info-point-topology">
             <div class="topology-node" :class="{ missing: !hasTopologySwitch }">
@@ -2136,6 +2137,7 @@ onBeforeUnmount(() => {
               <span class="topology-line-label">固定布线</span>
             </div>
             <div class="topology-node info-node" :class="{ missing: !activeInfoPointTopology.hasTopology }">
+              <TypeIcon v-if="activeInfoPointTopology.hasTopology" point :code="activeDialogInfoPoint?.serviceType" />
               <strong>{{ activeInfoPointTopology.hasTopology ? (activeInfoPointTopology.infoPointName || '信息点') : '信息点' }}</strong>
               <span>{{ activeInfoPointTopology.hasTopology ? (activeDialogInfoPoint?.code || '') : '' }}</span>
             </div>
@@ -2156,12 +2158,12 @@ onBeforeUnmount(() => {
             <el-input v-model="infoPointDialogForm.code" />
             <label>位置信息</label>
             <el-input :model-value="currentLocationText" disabled />
-            <label>信息点MAC</label>
-            <el-input v-model="infoPointDialogForm.macAddress" />
+            <label v-if="activeDialogInfoPoint?.id">台账 MAC</label>
+            <el-input v-if="activeDialogInfoPoint?.id" v-model="infoPointDialogForm.macAddress" />
             <label>主机名称</label>
             <el-input v-model="infoPointDialogForm.hostName" />
-            <label>信息点IP</label>
-            <el-input v-model="infoPointDialogForm.ipAddress" />
+            <label v-if="activeDialogInfoPoint?.id">台账 IP</label>
+            <el-input v-if="activeDialogInfoPoint?.id" v-model="infoPointDialogForm.ipAddress" />
             <label>联系人</label>
             <el-input v-model="infoPointDialogForm.personName" />
             <label>归属部门</label>
@@ -2173,8 +2175,9 @@ onBeforeUnmount(() => {
               <el-option label="普通" value="NORMAL" />
               <el-option label="重要" value="IMPORTANT" />
             </el-select>
-            <label>类型</label>
+            <label>信息点用途</label>
             <el-select v-model="infoPointDialogForm.serviceType" clearable placeholder="可不选择">
+              <template #prefix><TypeIcon point :code="infoPointDialogForm.serviceType" /></template>
               <el-option v-for="item in pointCatalog.options(infoPointDialogForm.serviceType)" :key="item.code" :label="item.name" :value="item.code" :disabled="!item.enabled" />
             </el-select>
           </section>

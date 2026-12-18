@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import TypeIcon from "../../icons/TypeIcon.vue"
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import type { DevicePort, LinkMode, Rack, RackDevice, RackWorkspaceMode } from '../../types/rackWorkbench';
 import type { RackVisualizationSnapshot } from '../../types/rackVisualization';
@@ -205,7 +206,7 @@ onUnmounted(() => {
               :style="{ top: `${rect.y}px`, height: `${rect.height}px` }"
             >
               <img v-if="device.rearImageUrl" :src="device.rearImageUrl" :alt="`${device.deviceId} 背面`" draggable="false" />
-              <span v-else>{{ device.deviceId }}</span>
+              <span v-else><TypeIcon :code="device.typeCode" /> {{ device.deviceId }}</span>
             </div>
           </div>
         </div>

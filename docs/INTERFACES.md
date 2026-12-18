@@ -387,3 +387,9 @@ Trap 汇总行增加最近一条 trap_id 和 port_check（UP、DOWN、UNKNOWN、
 - 管理员 `POST /api/nms/access` 全量保存。code、name、mode、reason 必填，编辑需 id、version。可选 typeCode、brand、model、ip、macs（逗号分隔）、assetId、pointId、parentId、managerId、interfaceName、archived。pointId 与 parentId 互斥。返回 id，关系冲突或版本过期返回 409。mode 支持 UNKNOWN、TERMINAL、PHONE、BRIDGE、TUNNEL、NAT、SWITCH、AC、AP。
 - 管理员 `POST /api/nms/access/{id}/source` 配置 host（IPv4）、protocol（CAPWAP 或 FDB）、seconds（30～86400）、enabled、community（同址留空保留）、可选 watchMac。凭据不回显。运维及管理员 `POST /api/nms/access/{id}/poll` 返回 id 与 PENDING，重复或未启用返回 409。登录查询 `GET /api/nms/access/jobs/{id}`。RUNNING 表示执行中，目标版本变化返回 CANCELLED，超时未确认返回 UNKNOWN。结果 READY、NO_EVIDENCE、CREDENTIAL_ERROR、DUPLICATE_SOURCE、TRANSPORT_ERROR、SNMP_ERROR、FAILED 分别表示取得记录、无证据、凭据错误、全局 AC 重复、通信异常、SNMP 读取异常和其他失败。
 - 拓扑接口增加可选 expanded=true，启用 ACCESS 节点与 MANUAL、AC、CONFLICT 路径。默认保持原路径类型。链路诊断行追加 info_point_id 和 registered_count。MAC 策略 MULTI_LIMIT 限 IP_PHONE、AP_BRIDGE、DOWNSTREAM、VIRTUAL，按显式 macLimit 检查连续超限。
+
+## V24 字典与接入扩展
+
+- 两类字典原分页记录、options、POST、PUT 均使用 iconKey。省略保持原值，新建默认空，显式 null 恢复默认。仅允许 [内置资源键](../backend/src/main/resources/mdi-keys.txt)，非法输入返回 400。设备类型另支持 category_name（最多 64 字符）、supports_access、supports_downstream、supports_management。沿用 ADMIN / SUPER_ADMIN 写权限和登录读取权限。
+- 管理员 GET /api/nms/access/assets?keyword= 可按编码搜索活动、未关联资产，最多 100 条，current 可包含正在编辑的资产 ID。POST /api/nms/access 可另传 forwardingMode（UNKNOWN、BRIDGE、TUNNEL、NAT），省略保留；mode 继续兼容旧值。绑定资产时服务端读取类型、品牌、型号和 IP。GET 对应列表新增 asset_code、forwarding_mode；points 摘要新增 direct_ip、direct_macs。events 可按 pointId 查询当时有证据的接入变化。
+- 拓扑资产、登记设备和信息点节点新增 type_code，分别取资产类型、接入类型和 service_type。保留 point_type 原返回语义。移动端点位详情直接返回 iconKey、color，无需授权访问字典。

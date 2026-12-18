@@ -5,7 +5,7 @@ export const kinds = {
 export const views = { combined: '综合', physical: '物理', access: '接入', management: '管理' };
 export type View = keyof typeof views;
 export interface Asset {
-  mode?:string; code?:string; depth?: number; id: string; name: string; kind: keyof typeof kinds; status?: string; ip_address?: string;
+  type_code?:string; mode?:string; code?:string; depth?: number; id: string; name: string; kind: keyof typeof kinds; status?: string; ip_address?: string;
   rack_id?: number; room_id?: number; building_id?: number; floor_id?: number;
   rack?: string; room?: string; floor?: string; building?: string; start_u?: number;
   switch_id?: number; observed_at?: string; point_type?: string; registered_mac?: string;

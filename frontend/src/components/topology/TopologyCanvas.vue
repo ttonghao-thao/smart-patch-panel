@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref, watch } from 'vue';
-import { colors, kinds, type layout, type Path } from '../../utils/networkTopology';
+import { resolveIcon, ink, background } from '../../icons/registry'
+import { useBasicData } from '../../composables/useBasicData'
+import { type Asset, colors, kinds, type layout, type Path } from '../../utils/networkTopology';
 import { linkLabel } from '../../utils/linkHealth';
 
 const props = defineProps<{ scene: ReturnType<typeof layout>; selected: string; path?: Path; resetKey: string }>();
@@ -11,19 +13,21 @@ const x = ref(0), y = ref(0), scale = ref(1), width = ref(1), height = ref(1);
 let drag: {x:number;y:number} | undefined;
 let observer: ResizeObserver;
 let manualViewport = false;
-const icons = {
-  ACCESS:'M4 4h16v10H4z M12 14v5 M6 19h12',
-  SWITCH:'M2 6h20v12H2z M5 11h2m3 0h2m3 0h3M5 15h14',
-  PANEL:'M2 5h20v14H2z M5 9h3v5H5z M11 9h3v5h-3z M17 9h2v5h-2z',
-  POINT:'M4 3h16v18H4z M8 8h8v6h-2v2h-4v-2H8z',
-  AP:'M2 9Q12 -1 22 9M5 12Q12 5 19 12M8 15Q12 11 16 15M11 19h2',
-  MAC:'M3 4h18v13H3z M12 17v3M8 20h8',
-  GROUP:'M2 4h15v10H2z M7 17h14V8 M10 20h5',
-  DTU:'M5 8h14v13H5z M8 8V2M16 8V2M9 13h6M9 17h2',
-  BUS:'M3 6h18v12H3zM7 10v4m5-4v4m5-4v4',
-  BRIDGE:'M2 7h20v10H2zM5 12h14m-4-3 4 3-4 3',
-  NEIGHBOR:'M3 4h18v16H3zM9 9q3-5 6 0t-3 5M12 17h.1'
-};
+const points = useBasicData('info-point-types')
+const devices = useBasicData('device-types')
+const fallback: Partial<Record<Asset['kind'],string>> = {
+  MAC:'mdi:devices', GROUP:'mdi:hub', BUS:'mdi:connection', BRIDGE:'mdi:bridge',
+  NEIGHBOR:'mdi:help-circle', AP:'mdi:access-point'
+}
+function symbol(n: Asset) {
+  const point = n.kind === 'POINT'
+  const code = n.type_code ?? (n.kind==='PANEL' ? 'ELECTRONIC_PATCH_PANEL' : n.kind)
+  const entry = point ? points.lookup(n.type_code) : devices.lookup(code)
+  return resolveIcon(point?'point':'device',{...entry,iconKey:entry.iconKey || fallback[n.kind]})
+}
+function nodeColor(n: Asset) {
+  return ink(n.kind==='POINT' ? points.lookup(n.type_code).color : undefined)
+}
 function shortName(name:string) {
   let size=0, result='';
   for (const c of name) {
@@ -107,8 +111,8 @@ watch(()=>props.resetKey,fit);
           <title>{{ n.name }} · {{ kinds[n.kind] }} · {{ linkLabel(n.status) }}</title>
           <rect x="-95" y="-35" width="190" height="70" rx="11" fill="white"
             :stroke="selected===n.id || path?.nodes.includes(n.id) ? '#265dd0':'#c5d2e3'" :stroke-width="selected===n.id?2.5:1.3"/>
-          <rect x="-84" y="-19" width="38" height="38" rx="9" :fill="n.kind==='AP'?'#dcf5ef':'#eaf2ff'"/>
-          <path transform="translate(-77 -12)" :d="icons[n.kind]" stroke="#255db0" stroke-width="1.7" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+          <rect x="-84" y="-19" width="38" height="38" rx="9" :fill="background(nodeColor(n))"/>
+          <path transform="translate(-77 -12)" :d="symbol(n).path" :data-icon="symbol(n).key" :fill="nodeColor(n)"/>
           <text x="-37" y="-5" font-size="13" font-weight="600" fill="#19263b">{{ shortName(n.name) }}</text>
           <text x="-37" y="17" font-size="12" fill="#52647b">{{ kinds[n.kind] }}{{ n.count?' · '+n.count+' 下级':'' }}</text>
           <circle v-if="n.status" cx="83" cy="13" r="4" :fill="colors[n.status] || colors.UNKNOWN"/>

@@ -19,10 +19,22 @@ public class AccessController {
     private final JdbcTemplate jdbc;
     private final AccessPolling polling;
 
+    @GetMapping("/assets")
+    @PreAuthorize(ADMIN)
+    public List<Map<String,Object>> assets(@RequestParam(defaultValue="") String keyword,
+                                          @RequestParam(required=false) Long current) {
+        return jdbc.queryForList("""
+            select a.* from access_assets a where a.status='ACTIVE' and
+                (a.id=? or (strpos(lower(a.device_id),lower(?))>0 and
+                    not exists(select from access_devices d where d.asset_id=a.id)))
+            order by (a.id=? ) desc,a.device_id limit 100
+            """, current, keyword.trim(), current);
+    }
+
     @GetMapping
     public List<Map<String,Object>> devices(@RequestParam(required=false) Long pointId) {
         return jdbc.queryForList("""
-            select d.id,d.code,d.name,d.asset_id,d.type_code,d.mode,d.brand,d.model,d.ip,
+            select d.id,d.code,d.name,d.asset_id,d.asset_code,d.type_code,d.mode,d.forwarding_mode,d.brand,d.model,d.ip,
                 array_to_string(d.macs,',') macs,d.parent_id,d.point_id,d.manager_id,d.interface_name,d.version,
                 t.point_id root_point,t.point_code,t.switch_code,t.port_name,array_to_string(t.names,' → ') path,
                 t.link_id,t.port_a_id,t.port_b_id,host(s.host) host,s.protocol,s.period_seconds,s.enabled,s.watch_mac,
@@ -33,7 +45,7 @@ public class AccessController {
                     then 'STALE' else s.state end state,
                 case when s.enabled and s.state='READY' and s.last_success>=now()-make_interval(secs=>2*s.period_seconds)
                     then s.samples::text end samples
-            from access_devices d join access_tree t on t.id=d.id left join access_sources s on s.device_id=d.id
+            from access_inventory d join access_tree t on t.id=d.id left join access_sources s on s.device_id=d.id
             where (?::bigint is null or t.point_id=?) order by t.path
             """,pointId,pointId);
     }
@@ -45,7 +57,7 @@ public class AccessController {
     public List<Map<String,Object>> pointSummary(@RequestParam List<Long> ids) {
         if (ids.isEmpty() || ids.size()>500) throw bad("请一次选择 1 至 500 个信息点");
         return new org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate(jdbc).queryForList("""
-            select i.id,a.direct,a.downstream,o.last_poll_time,o.mac_count,
+            select i.id,a.direct,a.direct_ip,a.direct_macs,a.downstream,o.last_poll_time,o.mac_count,
                 case when o.id is null then null else (
                     select string_agg(distinct m.mac_address,', ' order by m.mac_address)
                     from nms_mac_snapshots m where m.switch_port_id=o.id and m.device_port_id=l.port_a_id
@@ -56,8 +68,10 @@ public class AccessController {
                 and o.last_poll_time between now()-2*coalesce(o.poll_seconds*1000,:period)*interval '1 millisecond' and now()
             left join (
                 select t.point_id,max(d.name) filter(where d.parent_id is null) direct,
+                    max(d.ip) filter(where d.parent_id is null) direct_ip,
+                    max(array_to_string(d.macs,',')) filter(where d.parent_id is null) direct_macs,
                     count(distinct d.id) filter(where d.parent_id is not null and d.mode='TERMINAL') downstream
-                from access_tree t join access_devices d on d.id=t.id where t.point_id in (:ids) group by t.point_id
+                from access_tree t join access_inventory d on d.id=t.id where t.point_id in (:ids) group by t.point_id
             ) a on a.point_id=i.id
             where i.id in (:ids)
             """,Map.of("ids",ids,"period",period));
@@ -65,17 +79,20 @@ public class AccessController {
 
     @GetMapping("/events")
     public List<Map<String,Object>> events(@RequestParam(defaultValue="0") long before,
-                                           @RequestParam(defaultValue="") String keyword) {
+                                           @RequestParam(defaultValue="") String keyword,
+                                           @RequestParam(required=false) Long pointId) {
         return jdbc.queryForList("""
             select id,at_time,kind,identity,previous_value,current_value,actor,context::text context
             from access_events e where (?=0 or id<?) and strpos(lower(to_jsonb(e)::text),lower(?))>0
+                and (?::bigint is null or ?::text in (context->>'point_id',context#>>'{before,point_id}',
+                    case when kind in ('REGISTER','CHANGE','ARCHIVE') then current_value::jsonb->>'point_id' end))
             order by id desc limit 100
-            """,before,before,keyword.trim());
+            """,before,before,keyword.trim(),pointId,pointId);
     }
 
     public record Device(Long id, Long version, String code, String name, String typeCode, String mode,
                          String brand, String model, String ip, String macs, Long assetId, Long pointId,
-                         Long parentId, Long managerId, String interfaceName, String reason, boolean archived) {}
+                         Long parentId, Long managerId, String interfaceName, String reason, boolean archived, String forwardingMode) {}
 
     static String addresses(String raw) {
         var values = new LinkedHashSet<String>();
@@ -114,10 +131,25 @@ public class AccessController {
         }
         if (d.pointId()!=null && !exists("select 1 from info_points where id=? and status='ACTIVE'",d.pointId()))
             throw bad("信息点不存在或已停用");
-        if (d.assetId()!=null && !exists("select 1 from devices where id=? and status='ACTIVE'",d.assetId()))
-            throw bad("资产不存在或已停用");
-        if (!blank(d.typeCode()) && !exists("select 1 from device_types where code=? and enabled",d.typeCode()))
-            throw bad("请选择启用的设备类型");
+        String type = d.typeCode(), brand = d.brand(), model = d.model(), ip = d.ip();
+        if (d.assetId()!=null && !d.archived()) {
+            var asset = jdbc.queryForList("select * from access_assets where id=? and status='ACTIVE'",d.assetId())
+                .stream().findFirst().orElseThrow(() -> bad("资产不存在或已停用"));
+            type = (String)asset.get("device_type");
+            brand = (String)asset.get("brand");
+            model = (String)asset.get("model");
+            ip = (String)asset.get("ip_address");
+        }
+        if (d.forwardingMode()!=null && !Set.of("UNKNOWN","BRIDGE","TUNNEL","NAT").contains(d.forwardingMode()))
+            throw bad("请选择有效的转发模式");
+        if (!d.archived()) {
+            if (!blank(type) && !exists("""
+                select from device_types where code=? and (enabled and supports_access or exists(
+                    select from access_inventory where id=? and type_code=? and asset_id is not distinct from ?))
+                """,type,d.id(),type,d.assetId())) throw bad("该类型已停用或不允许登记接入");
+            checkCapability(d.id(),d.parentId(),false);
+            checkCapability(d.id(),d.managerId(),true);
+        }
         if (exists("""
             select 1 from access_devices where id is distinct from ? and
                 (code=? or asset_id=? or (not archived and point_id=?))
@@ -126,18 +158,27 @@ public class AccessController {
         Long id = d.id()==null ? jdbc.queryForObject("select nextval('access_devices_id_seq')",Long.class) : d.id();
         String statement = d.id()==null ? """
             insert into access_devices(code,name,type_code,mode,brand,model,ip,macs,asset_id,point_id,
-                parent_id,manager_id,interface_name,changed_by,reason,archived,id)
-            values(?,?,nullif(?,''),?,?,?,?,string_to_array(?,','),?,?,?,?,?,?,?,?,?)
+                parent_id,manager_id,interface_name,changed_by,reason,archived,forwarding_mode,id)
+            values(?,?,nullif(?,''),?,?,?,?,string_to_array(?,','),?,?,?,?,?,?,?,?,?,?)
             """ : """
             update access_devices set code=?,name=?,type_code=nullif(?,''),mode=?,brand=?,model=?,ip=?,
                 macs=string_to_array(?,','),asset_id=?,point_id=?,parent_id=?,manager_id=?,interface_name=?,
-                changed_by=?,reason=?,archived=? where id=?
+                changed_by=?,reason=?,archived=?,forwarding_mode=coalesce(?,forwarding_mode) where id=?
             """;
-        jdbc.update(statement,d.code().trim(),d.name().trim(),d.typeCode(),d.mode(),d.brand(),d.model(),d.ip(),
+        jdbc.update(statement,d.code().trim(),d.name().trim(),type,d.mode(),brand,model,ip,
             addresses(d.macs()),d.assetId(),d.pointId(),d.parentId(),d.managerId(),d.interfaceName(),
-            user.getName(),d.reason(),d.archived(),id);
+            user.getName(),d.reason(),d.archived(),d.forwardingMode(),id);
         if (d.archived()) jdbc.update("delete from access_sources where device_id=?",id);
         return Map.of("id",id);
+    }
+
+    private void checkCapability(Long id, Long target, boolean manager) {
+        if (target!=null && exists("""
+            select from access_inventory a join device_types t on t.code=a.type_code
+            where a.id=? and not (case when ? then t.supports_management else t.supports_downstream end)
+            and not exists(select from access_devices where id=? and (case when ? then manager_id else parent_id end)=?)
+            """,target,manager,id,manager,target))
+            throw bad(manager ? "该设备类型不支持管理其他设备" : "该设备类型不支持下挂设备");
     }
 
     @PostMapping("/{id}/source")

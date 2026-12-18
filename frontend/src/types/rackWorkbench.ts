@@ -17,6 +17,7 @@ export type LinkMode = 'none' | 'all';
 export type RackWorkspaceMode = 'layout' | 'rack';
 
 export interface RackDevice {
+  typeCode?: string;
   id: string;
   sourceId?: number;
   deviceId: string;

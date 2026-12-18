@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import TypeIcon from "../icons/TypeIcon.vue"
 import AccessDevices from '../components/AccessDevices.vue';
 import LinkHealth from '../components/operations/LinkHealth.vue';
 import { useBasicData } from '../composables/useBasicData';
@@ -141,7 +142,7 @@ function serviceTypeText(value?: string) {
   return pointCatalog.label(value);
 }
 
-type AccessSummary = {id:number; direct?:string; downstream?:number; mac_count?:number; observed_macs?:string};
+type AccessSummary = {id:number; direct_ip?:string; direct_macs?:string; direct?:string; downstream?:number; mac_count?:number; observed_macs?:string};
 const summaries=ref<Record<number,AccessSummary>>({});
 async function loadAccess() {
   const ids=points.value.map(p=>p.id).join(',');
@@ -518,7 +519,7 @@ watch([roomId, linkedPointId], () => {
         <el-input v-model="keyword" placeholder="编号 / MAC / IP / 部门 / 联系人" clearable class="table-search" @keyup.enter="loadPoints">
           <template #prefix><el-icon><Search /></el-icon></template>
         </el-input>
-        <el-select v-model="serviceTypeFilter" placeholder="信息点类型" clearable style="width: 150px" @change="current = 1; loadPoints()">
+        <el-select v-model="serviceTypeFilter" placeholder="信息点用途" clearable style="width: 150px" @change="current = 1; loadPoints()">
           <el-option v-for="item in pointCatalog.entries.value" :key="item.code" :label="item.name" :value="item.code" />
         </el-select>
         <el-button :icon="Refresh" :loading="loading" @click="loadPoints">刷新</el-button>
@@ -540,6 +541,7 @@ watch([roomId, linkedPointId], () => {
 
     <el-table v-loading="loading" :data="points" border stripe table-layout="fixed">
       <el-table-column type="expand"><template #default="{row}"><AccessDevices :point-id="Number(row.id)" @saved="loadAccess" />
+          <span>直挂设备 IP · {{ summaries[row.id]?.direct_ip || '未登记' }}　登记 MAC · {{ summaries[row.id]?.direct_macs || '未登记' }}</span>
           <span>本次端口学习 MAC · {{ summaries[row.id]?.observed_macs || '暂无有效记录' }}</span>
           <LinkHealth :filter="{pointId:Number(row.id)}" /></template></el-table-column>
       <el-table-column prop="code" label="信息点ID" width="130" fixed />
@@ -547,14 +549,14 @@ watch([roomId, linkedPointId], () => {
         <template #default="{row}">{{ summaries[row.id]?.direct || '—' }} / {{ summaries[row.id]?.downstream ?? '—' }}</template>
       </el-table-column>
       <el-table-column label="可见 MAC" width="105"><template #default="{row}">{{ summaries[row.id]?.mac_count ?? '未知' }}</template></el-table-column>
-      <el-table-column prop="ipAddress" label="信息点IP" min-width="130" />
-      <el-table-column prop="macAddress" label="信息点MAC" min-width="150" />
+      <el-table-column prop="ipAddress" label="台账 IP" min-width="130" />
+      <el-table-column prop="macAddress" label="台账 MAC" min-width="150" />
       <el-table-column prop="hostName" label="主机名称" min-width="140" />
       <el-table-column prop="department" label="部门" width="120" />
       <el-table-column prop="personName" label="联系人" width="110" />
       <el-table-column prop="phone" label="电话" width="130" />
-      <el-table-column prop="serviceType" label="类型" width="100">
-        <template #default="{ row }">{{ serviceTypeText(row.serviceType) }}</template>
+      <el-table-column prop="serviceType" label="用途" min-width="134">
+        <template #default="{ row }"><TypeIcon point :code="row.serviceType" /> {{ serviceTypeText(row.serviceType) }}</template>
       </el-table-column>
       <el-table-column prop="importanceLevel" label="重要程度" width="110">
         <template #default="{ row }">
@@ -591,6 +593,7 @@ watch([roomId, linkedPointId], () => {
     </div>
 
     <el-dialog v-model="dialogVisible" :title="dialogTitle" width="min(860px, calc(100vw - 32px))">
+      <p>台账 IP / MAC 保留原有规划与核验基线。当前设备请在信息点展开行登记。</p>
       <el-form label-width="110px" class="crud-form">
         <el-form-item label="信息点ID" required>
           <el-input v-model="form.code" placeholder="仅支持英文字母、数字和短横线，例如 IP-001" />
@@ -610,10 +613,10 @@ watch([roomId, linkedPointId], () => {
             <el-option v-for="room in availableRooms" :key="room.id" :label="`${roomLabel(room.id)} · ${roomTypeText(room.roomType)}`" :value="room.id" />
           </el-select>
         </el-form-item>
-        <el-form-item label="信息点IP">
+        <el-form-item v-if="editingId" label="台账 IP">
           <el-input v-model="form.ipAddress" />
         </el-form-item>
-        <el-form-item label="信息点MAC">
+        <el-form-item v-if="editingId" label="台账 MAC">
           <el-input v-model="form.macAddress" placeholder="例如 AA:BB:CC:DD:EE:FF" />
         </el-form-item>
         <el-form-item label="主机名称">
@@ -634,8 +637,9 @@ watch([roomId, linkedPointId], () => {
             <el-option label="重要" value="IMPORTANT" />
           </el-select>
         </el-form-item>
-        <el-form-item label="类型">
+        <el-form-item label="信息点用途">
           <el-select v-model="form.serviceType" clearable class="full-input" placeholder="可不选择">
+            <template #prefix><TypeIcon point :code="form.serviceType" /></template>
             <el-option v-for="item in pointCatalog.options(form.serviceType)" :key="item.code" :label="item.name" :value="item.code" :disabled="!item.enabled" />
           </el-select>
         </el-form-item>

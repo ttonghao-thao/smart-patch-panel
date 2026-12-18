@@ -107,7 +107,7 @@ const router = createRouter({
         { path: 'system/basic-data/device-types', component: ResourcePage, meta: { title: '设备类型', resourceKey: 'deviceTypes' } },
         { path: 'system/basic-data/device-brands', component: ResourcePage, meta: { title: '设备品牌', resourceKey: 'systemDeviceBrands' } },
         { path: 'system/basic-data/port-types', component: ResourcePage, meta: { title: '端口类型', resourceKey: 'portTypes' } },
-        { path: 'system/basic-data/info-point-types', component: ResourcePage, meta: { title: '信息点类型', resourceKey: 'infoPointTypes' } },
+        { path: 'system/basic-data/info-point-types', component: ResourcePage, meta: { title: '信息点用途', resourceKey: 'infoPointTypes' } },
         { path: 'system/basic-data/room-types', component: ResourcePage, meta: { title: '房间类型', resourceKey: 'roomTypes' } },
         { path: 'system/device-info', component: DeviceTemplatePage, meta: { title: '设备型号管理' } },
         { path: 'system/device-ports', redirect: '/system/device-info' },

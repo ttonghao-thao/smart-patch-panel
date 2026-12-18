@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import TypeIcon from "../../icons/TypeIcon.vue"
 import { computed } from 'vue';
 import type { DevicePort, RackDevice } from '../../types/rackWorkbench';
 import { portColor, portTooltip } from './panelUtils';
@@ -55,6 +56,7 @@ function portRect(port: DevicePort) {
       />
       <foreignObject v-else x="0" y="0" :width="panelWidth" :height="panelHeight">
         <div class="device-template-panel__fallback">
+          <TypeIcon :code="device.typeCode" />
           <strong>{{ device.deviceId }}</strong>
           <span>{{ device.type }}</span>
         </div>

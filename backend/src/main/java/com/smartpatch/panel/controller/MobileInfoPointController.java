@@ -24,7 +24,7 @@ public class MobileInfoPointController {
             Map<String, Object> point = jdbcTemplate.queryForMap(
                 """
                     select ip.*, f.name as floor_name, b.name as building_name, r.name as room_name, rt.name as room_type_name,
-                           coalesce(pt.name, ip.service_type) as service_type_name,
+                           coalesce(pt.name, ip.service_type) as service_type_name, pt.icon_key as "iconKey", pt.color,
                            p.person_name, p.phone, p.department, p.ip_address, p.mac_address
                     from info_points ip
                     left join floors f on f.id = ip.floor_id

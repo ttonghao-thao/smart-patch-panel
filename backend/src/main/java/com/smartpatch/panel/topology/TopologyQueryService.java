@@ -166,10 +166,10 @@ public class TopologyQueryService {
             for (var p:paths) if ("PLANNED_LINK".equals(p.evidence()))
                 plans.put(p.nodes().get(p.nodes().size()-1),p);
             for (var row:jdbc.queryForList("""
-                select 'access:'||d.id id,d.name,d.code,d.mode,d.ip ip_address,
+                select 'access:'||d.id id,d.name,d.code,d.mode,d.type_code,d.ip ip_address,
                     array_to_string(d.macs,',') registered_mac,'point:'||t.point_id point,
                     'access:'||d.parent_id parent,'access:'||d.manager_id manager,d.interface_name,
-                    cardinality(t.path) depth from access_tree t join access_devices d on d.id=t.id
+                    cardinality(t.path) depth from access_tree t join access_inventory d on d.id=t.id
                 order by depth,d.id
                 """)) {
                 String id=(String)row.get("id");

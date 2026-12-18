@@ -115,7 +115,7 @@ button:disabled { opacity: .5; }
   box-shadow: 0 0 0 1px #1328428c;
 }
 .plan-stage :deep(.marker-info) { background: #0872bc; border-radius: 50%; width: 15px; height: 15px; }
-.plan-stage :deep(.marker-info .el-icon) { font-size: 11px; }
+.plan-stage :deep(.marker-info svg) { border-radius:50%; }
 .rack-pin { position: absolute; transform: translate(-50%,-50%); background: #5141ad; color: white; }
 .rack-pin.alarm { background: #be163c; }
 .rack-pin.selected { outline: 3px solid #ffb800; outline-offset: 2px; z-index: 1; }

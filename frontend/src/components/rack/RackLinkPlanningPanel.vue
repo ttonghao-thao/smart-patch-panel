@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { useBasicData } from '../../composables/useBasicData'
+import TypeIcon from "../../icons/TypeIcon.vue"
 import LinkHealth from '../operations/LinkHealth.vue';
 import { ArrowRightBold, Connection, Delete, EditPen } from '@element-plus/icons-vue';
 import { computed, onUnmounted, ref, watch } from 'vue';
@@ -199,7 +201,9 @@ function linkUPosition(startU?: number, uHeight?: number) {
   return Array.from({ length: height }, (_, index) => `U${start + index}`).join(' / ');
 }
 
+const pointCatalog = useBasicData('info-point-types')
 function infoPointTypeLabel(value?: string) {
+  if (value && pointCatalog.byCode.value.has(value)) return pointCatalog.label(value)
   const normalized = String(value || '').trim().toUpperCase();
   if (['VOICE', 'PHONE', '语音'].includes(normalized)) return '语音';
   if (['DATA', 'NETWORK', '数据'].includes(normalized)) return '数据';
@@ -813,7 +817,7 @@ async function removeLink(link: PortLink) {
         <el-table-column prop="contactName" label="联系人" min-width="100" />
         <el-table-column prop="phone" label="电话" min-width="140" />
         <el-table-column label="类型" min-width="90">
-          <template #default="{ row }">{{ infoPointTypeLabel(row.serviceType || row.pointType) }}</template>
+          <template #default="{ row }"><TypeIcon point :code="row.serviceType" /> {{ infoPointTypeLabel(row.serviceType || row.pointType) }}</template>
         </el-table-column>
       </el-table>
 

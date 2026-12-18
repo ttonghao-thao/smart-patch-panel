@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import TypeIcon from "../icons/TypeIcon.vue"
 import { Search } from '@element-plus/icons-vue';
 import { onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
@@ -57,7 +58,7 @@ onMounted(() => {
     <el-table v-loading="loading" :data="results" border stripe>
       <el-table-column prop="type" label="类型" width="130" />
       <el-table-column prop="code" label="编号/IP" />
-      <el-table-column prop="service_type_name" label="信息点类型" />
+      <el-table-column label="信息点用途"><template #default="{row}"><TypeIcon v-if="row.type==='INFO_POINT'" point :code="row.service_type" /> {{ row.service_type_name }}</template></el-table-column>
       <el-table-column prop="label" label="名称" />
       <el-table-column label="操作" width="140">
         <template #default="{ row }">

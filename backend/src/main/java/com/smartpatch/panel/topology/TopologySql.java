@@ -12,7 +12,7 @@ final class TopologySql {
                     and sw.last_poll_time=sw.last_successful_poll_at and sw.last_poll_time between
                     now()-2*coalesce(sw.poll_seconds*1000,?)*interval '1 millisecond' and now()
                     then 'ONLINE' else 'UNKNOWN' end else runtime.communication end status,
-                coalesce(sw.last_poll_time,runtime.last_success_at) observed_at,null::text point_type,null::text registered_mac
+                coalesce(sw.last_poll_time,runtime.last_success_at) observed_at,null::text point_type,null::text registered_mac,d.device_type type_code
             from devices d left join nms_switches sw on sw.device_id=d.id
             left join (select device_id,min(communication) communication,max(last_success_at) last_success_at
                 from panel_runtime where active group by device_id having count(*)=1) runtime on runtime.device_id=d.id
@@ -21,11 +21,11 @@ final class TopologySql {
                     where p.device_id=d.id and l.status='ACTIVE'))
             union all
             select 'point:'||i.id,'POINT',concat_ws(' · ',i.code,nullif(i.name,i.code)),null,i.room_id,i.floor_id,
-                null,pr.ip_address,null,null,null,null,null,coalesce(i.service_type,i.point_type),pr.mac_address
+                null,pr.ip_address,null,null,null,null,null,coalesce(i.service_type,i.point_type),pr.mac_address,i.service_type
             from info_points i left join info_point_profiles pr on pr.info_point_id=i.id where i.status='ACTIVE'
             union all
             select 'dtu:'||d.id,'DTU',d.code||' · '||d.name,coalesce(d.rack_id,a.rack_id),null,null,
-                a.start_u,d.ip_address,null,null,null,d.online_status,d.heartbeat_time,null,null
+                a.start_u,d.ip_address,null,null,null,d.online_status,d.heartbeat_time,null,null,coalesce(a.device_type,'DTU')
             from dtu_controllers d left join devices a on a.id=d.device_id where not d.archived
         )
         select a.*,r.name rack,m.id room_id,m.name room,f.id floor_id,f.name floor,b.id building_id,b.name building

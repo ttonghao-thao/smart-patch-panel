@@ -135,7 +135,7 @@ const basicDataNavigation = [
   { path: '/system/basic-data/device-types', label: '设备类型' },
   { path: '/system/basic-data/device-brands', label: '设备品牌' },
   { path: '/system/basic-data/port-types', label: '端口类型' },
-  { path: '/system/basic-data/info-point-types', label: '信息点类型' },
+  { path: '/system/basic-data/info-point-types', label: '信息点用途' },
   { path: '/system/basic-data/room-types', label: '房间类型' }
 ];
 

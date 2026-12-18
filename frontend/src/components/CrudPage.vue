@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import SppIcon from '../icons/SppIcon.vue'
+import SppIconPicker from '../icons/SppIconPicker.vue'
+import { refreshCatalog } from '../composables/useBasicData'
 import { Delete, Edit, Plus, Refresh, Search } from '@element-plus/icons-vue';
 import type { FormInstance, FormRules } from 'element-plus';
 import { ElMessage, ElMessageBox } from 'element-plus';
@@ -16,6 +19,7 @@ const props = defineProps<{
   hidePageHeading?: boolean;
 }>();
 
+const context = computed(() => props.config.apiPath.endsWith('/info-point-types') ? 'point' : 'device')
 const auth = useAuthStore();
 const canWrite = computed(() => {
   if (props.config.readOnly) {
@@ -122,6 +126,7 @@ function markPasswordEdited(field: CrudField) {
 
 function buildSubmitPayload() {
   const payload = { ...form };
+  if (props.config.apiPath === '/system/info-point-types' && payload.color === '') payload.color = null
   props.config.fields.filter((field) => field.multipleCsv).forEach((field) => {
     payload[field.prop] = (form[field.prop] || []).join(',');
   });
@@ -169,7 +174,7 @@ async function submit() {
       ElMessage.success('已创建');
     }
     dialogVisible.value = false;
-    await loadData();
+    await Promise.all([loadData(),refreshCatalog(props.config.apiPath)]);
   } catch (error) {
     ElMessage.error(readApiErrorMessage(error, '保存失败，请检查输入内容'));
   } finally {
@@ -196,7 +201,7 @@ async function remove(row: EntityRow) {
   try {
     await http.delete(`${props.config.apiPath}/${row.id}`);
     ElMessage.success('已删除');
-    await loadData();
+    await Promise.all([loadData(),refreshCatalog(props.config.apiPath)]);
   } catch (error) {
     ElMessage.error(readApiErrorMessage(error, '删除失败，请稍后重试'));
   } finally {
@@ -212,6 +217,8 @@ function renderValue(row: EntityRow, column: CrudColumn) {
   if (column.options) {
     return column.options.find((option) => option.value === value || String(option.value) === String(value))?.label || value || '-';
   }
+  if (column.prop === 'builtin') return value ? '系统内置' : '自定义'
+  if (column.prop === 'code' && !String(value ?? '').trim()) return '未编码（历史）'
   if (column.type === 'boolean') {
     return value ? '启用' : '停用';
   }
@@ -337,7 +344,8 @@ async function loadLookupOptions() {
         :min-width="column.width"
       >
         <template #default="{ row }">
-          <el-tag v-if="shouldRenderTag(column)" :type="tagType(row[column.prop])" effect="light" size="small">
+          <SppIcon v-if="column.prop==='iconKey'" :context="context" :code="row.code" :icon-key="row.iconKey" :color="row.color" :size="25" />
+          <el-tag v-else-if="shouldRenderTag(column)"  :type="tagType(row[column.prop])" effect="light" size="small">
             {{ renderValue(row, column) }}
           </el-tag>
           <span v-else class="cell-text">{{ renderValue(row, column) }}</span>
@@ -387,8 +395,9 @@ async function loadLookupOptions() {
     <el-dialog v-model="dialogVisible" :title="editingId ? `编辑${config.title}` : `新增${config.title}`" width="min(720px, calc(100vw - 32px))">
       <el-form ref="formRef" :model="form" :rules="rules" label-width="120px" class="crud-form">
         <el-form-item v-for="field in config.fields" :key="field.prop" :label="field.label" :prop="field.prop">
+          <SppIconPicker v-if="field.prop==='iconKey'" v-model="form.iconKey" :context="context" :code="form.code" :color="form.color" :disabled="isFieldDisabled(field)" />
           <el-input-number
-            v-if="field.type === 'number'"
+            v-else-if="field.type === 'number'"
             v-model="form[field.prop]"
             :min="field.min ?? 0"
             :disabled="isFieldDisabled(field)"

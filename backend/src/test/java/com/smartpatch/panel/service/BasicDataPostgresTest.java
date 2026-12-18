@@ -25,6 +25,18 @@ class BasicDataPostgresTest {
         }
     }
 
+    @Test
+    void allowlistRejectsMarkupUrlsAndUnknownResources() {
+        var service = new BasicDataService(null,null,null);
+        for (String value : java.util.List.of("https://example.org","../x","<svg/>","<img>","mdi:absent","x".repeat(129))) {
+            for (String key : java.util.List.of("iconKey","icon_key")) {
+                var error = assertThrows(ResponseStatusException.class, () -> service.create("device-types",
+                    Map.of("code","TEST","name","test",key,value)));
+                assertEquals(400,error.getStatusCode().value());
+            }
+        }
+    }
+
     private void verifyMigration(boolean historical) throws Exception {
         var source = new DriverManagerDataSource(System.getenv("RFID_TEST_POSTGRES_URL"),
             System.getenv("RFID_TEST_POSTGRES_USER"), System.getenv("RFID_TEST_POSTGRES_PASSWORD"));
@@ -44,15 +56,31 @@ class BasicDataPostgresTest {
                     insert into mqtt_broadcast_operations(message_id, operation_type, customer_id, config_version, payload, expires_at)
                     values ('legacy-1','BROADCAST_CONFIG','LEGACY','V1','{"items":{"heartbeat_interval":60}}',now())
                     """);
+                org.flywaydb.core.Flyway.configure().dataSource(source).schemas(schema)
+                    .locations("classpath:db/final-schema").target("23").load().migrate();
+                jdbc.update("update info_point_types set color='#345678' where code='AP'");
+                jdbc.update("update info_points set service_type='AP' where code='legacy'");
             }
             org.flywaydb.core.Flyway.configure().dataSource(source).schemas(schema)
                 .locations("classpath:db/final-schema").load().migrate();
-            assertEquals("23", jdbc.queryForObject("select version from flyway_schema_history order by installed_rank desc limit 1", String.class));
+            assertEquals("24", jdbc.queryForObject("select version from flyway_schema_history order by installed_rank desc limit 1", String.class));
             var registry = new ResourceRegistry();
             var service = new BasicDataService(jdbc, registry, new GenericCrudService(jdbc, registry));
+            for (String type : java.util.List.of("device-types","info-point-types")) {
+                var row = service.options(type).get(0);
+                long id = ((Number)row.get("id")).longValue();
+                assertNull(row.get("iconKey"));
+                service.update(type,id,Map.of("iconKey","mdi:phone"));
+                assertEquals("mdi:phone",service.update(type,id,Map.of("name",row.get("name"))).get("iconKey"));
+                assertEquals("mdi:phone",service.options(type).get(0).get("iconKey"));
+                assertTrue(service.page(type,1,10,"").toString().contains("iconKey=mdi:phone"));
+                assertNull(service.update(type,id,java.util.Collections.singletonMap("iconKey",null)).get("iconKey"));
+            }
             assertEquals(4, service.options("device-types").size());
             assertTrue(service.options("port-types").stream().anyMatch(row -> "SFP+".equals(row.get("code"))));
             if (historical) {
+                assertEquals("#345678", jdbc.queryForObject(
+                    "select color from info_points i join info_point_types t on t.code=i.service_type where i.code='legacy'", String.class));
                 assertEquals("Mixed_Legacy", jdbc.queryForObject("select point_type from info_points where code = 'legacy'", String.class));
                 assertEquals("UNKNOWN", jdbc.queryForObject("select port_purpose from ports where port_name = 'GE-1'", String.class));
                 assertEquals("WIRING", jdbc.queryForObject("select classification_code from rooms where code = 'old'", String.class));

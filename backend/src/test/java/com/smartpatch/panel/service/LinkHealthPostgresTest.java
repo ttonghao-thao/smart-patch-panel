@@ -237,7 +237,7 @@ class LinkHealthPostgresTest {
 
     private AccessController.Device access(String code,Long id,Long parent,Long point) {
         return new AccessController.Device(id,1L,code,code,null,"AP",null,null,null,
-            "00:11:22:33:44:55",null,point,parent,null,null,"现场登记",false);
+            "00:11:22:33:44:55",null,point,parent,null,null,"现场登记",false,null);
     }
 
     @Test
@@ -255,7 +255,9 @@ class LinkHealthPostgresTest {
             assertThrows(org.springframework.web.server.ResponseStatusException.class,
                 ()->api.save(access("child",child,root,null),()->"ops"));
             assertEquals(1,api.devices(81L).size());
-            assertEquals(3,api.events(0,"").size());
+            assertEquals(3,api.events(0,"",null).size());
+            assertEquals(3,api.events(0,"",81L).size());
+            assertEquals(0,api.events(0,"",82L).size());
         });
     }
 
@@ -288,7 +290,7 @@ class LinkHealthPostgresTest {
             assertEquals("READY",poller.poll(id,"ops"));
             assertEquals("READY",query.expanded().wirelessStatus());
             poller.poll(id,"ops");
-            assertEquals(1,api.events(0,"ROAM").size());
+            assertEquals(1,api.events(0,"ROAM",null).size());
             assertEquals("TRANSPORT_ERROR",poller.poll(id,"ops"));
             assertEquals("FAILED",query.expanded().wirelessStatus());
             assertEquals(null,api.devices(null).get(0).get("samples"));
@@ -318,11 +320,29 @@ class LinkHealthPostgresTest {
             poller.requested();
             assertEquals("READY",api.job(next).get("state"));
             poller.poll(id,"ops");
-            assertEquals(0,api.events(0,"LEFT_SOURCE").size());
+            assertEquals(0,api.events(0,"LEFT_SOURCE",null).size());
             poller.poll(id,"ops");
-            assertEquals(1,api.events(0,"LEFT_SOURCE").size());
+            assertEquals(1,api.events(0,"LEFT_SOURCE",null).size());
             verify(alerts).observe(anyString(),eq("ACCESS_MISSING"),eq(false),eq("ACCESS_DEVICE"),eq(id),
                 anyString(),anyString(),anyMap());
+        });
+    }
+
+    @Test
+    void linkedAssetOwnsPropertiesAndCapabilitiesGuardNewRelationships() throws Exception {
+        accessLedger(jdbc -> {
+            var api = new AccessController(jdbc,null);
+            assertEquals(1, api.assets("QA-SW",null).size());
+            var id = api.save(new AccessController.Device(null,null,"alias","alias","AP","SWITCH",
+                "wrong","wrong","wrong",null,1L,null,null,null,null,"test",false,"BRIDGE"),()->"ops").get("id");
+            jdbc.update("update devices set ip_address='192.0.2.9' where id=1");
+            var row = api.devices(null).get(0);
+            assertEquals("SWITCH",row.get("type_code"));
+            assertEquals("BRIDGE",row.get("forwarding_mode"));
+            assertEquals("192.0.2.9",row.get("ip"));
+            jdbc.update("update device_types set supports_downstream=false where code='SWITCH'");
+            assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                () -> api.save(access("child",null,id,null),()->"ops"));
         });
     }
 
@@ -339,7 +359,13 @@ class LinkHealthPostgresTest {
                     if (file.getFileName().toString().startsWith("V4__")) {
                         jdbc.execute(Files.readString(Path.of("src/test/resources/rack/rfid-ledger.sql")));
                     }
-                    jdbc.execute(Files.readString(file));
+                    if (file.getFileName().toString().startsWith("V24__")) {
+                        var links = jdbc.queryForList("select * from planned_port_links order by id");
+                        jdbc.execute(Files.readString(file));
+                        assertEquals(links, jdbc.queryForList("select * from planned_port_links order by id"));
+                    } else {
+                        jdbc.execute(Files.readString(file));
+                    }
                 }
             }
             test.accept(jdbc);

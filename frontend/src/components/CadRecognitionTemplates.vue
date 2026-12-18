@@ -154,7 +154,7 @@ watch(() => props.selectionRevision, () => { if (props.selection && props.canOpe
         </el-select>
       </el-form-item>
       <el-form-item label="类别"><el-select v-model="form.category"><el-option v-for="(label, value) in categories" :key="value" :label="label" :value="value" /></el-select></el-form-item>
-      <el-form-item v-if="form.category === 'INFORMATION_POINT'" label="信息点类型"><el-select v-model="form.serviceType"><el-option v-for="value in serviceTypes" :key="value" :label="value" :value="value" /></el-select></el-form-item>
+      <el-form-item v-if="form.category === 'INFORMATION_POINT'" label="信息点用途"><el-select v-model="form.serviceType"><el-option v-for="value in serviceTypes" :key="value" :label="value" :value="value" /></el-select></el-form-item>
       <el-form-item v-if="form.category === 'INFORMATION_POINT'" label="明确端口数"><el-input-number v-model="form.portCount" :min="1" :max="16" :precision="0" /></el-form-item>
       <el-form-item label="块名别名"><el-input v-model="blockAliases" placeholder="多个别名用逗号分隔" /></el-form-item>
       <el-form-item label="图层别名"><el-input v-model="layerAliases" placeholder="留空时允许匹配各图层" /></el-form-item>

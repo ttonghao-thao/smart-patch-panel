@@ -15,10 +15,13 @@ import Translate from 'ol/interaction/Translate';
 import type { CadBounds, CadPosition, CadShape } from '../types/cadRecognition';
 import VectorLayer from 'ol/layer/Vector';
 import VectorSource from 'ol/source/Vector';
-import { Circle as CircleStyle, Fill, Stroke, Style, Text } from 'ol/style';
+import { markerImage } from '../icons/registry'
+import { useBasicData } from '../composables/useBasicData'
+import { Icon, Circle as CircleStyle, Fill, Stroke, Style, Text } from 'ol/style';
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 
-const props = defineProps<{ url?: string; markers?: { key: string; x: number; y: number; label: string; confirmed: boolean }[]; selectedKey?: string; shapes?: CadShape[];
+const catalog = useBasicData('info-point-types')
+const props = defineProps<{ url?: string; markers?: { key: string; x: number; y: number; label: string; serviceType?: string; confirmed: boolean }[]; selectedKey?: string; shapes?: CadShape[];
   interaction?: 'box' | 'draw-room' | 'edit-room' | 'move-marker'; interactionKey?: string }>();
 const emit = defineEmits<{
   select: [key: string]; pick: [x: number, y: number]; box: [bounds: CadBounds];
@@ -98,7 +101,9 @@ function drawMarkers() {
   for (const marker of props.markers || []) {
     const feature = new Feature(new Point([marker.x / 100 * extent[2]!, (100 - marker.y) / 100 * extent[3]!]));
     feature.setId(marker.key);
-    feature.setStyle(new Style({ image: new CircleStyle({ radius: marker.key === props.selectedKey ? 9 : 5, fill: new Fill({ color: marker.confirmed ? '#16804a' : '#df6b16' }), stroke: new Stroke({ color: '#fff', width: 2 }) }), text: marker.key === props.selectedKey ? new Text({ text: marker.label, offsetY: -18, fill: new Fill({ color: '#111' }), stroke: new Stroke({ color: '#fff', width: 3 }) }) : undefined }));
+    feature.setStyle(new Style({ image: marker.serviceType?.trim()
+      ? new Icon({src:markerImage(catalog.lookup(marker.serviceType),marker.confirmed), scale:marker.key === props.selectedKey ? .44 : .32, anchor:[.5,.5]})
+      : new CircleStyle({ radius: marker.key === props.selectedKey ? 9 : 5, fill: new Fill({ color: marker.confirmed ? '#16804a' : '#df6b16' }), stroke: new Stroke({ color: '#fff', width: 2 }) }), text: marker.key === props.selectedKey ? new Text({ text: marker.label, offsetY: -18, fill: new Fill({ color: '#111' }), stroke: new Stroke({ color: '#fff', width: 3 }) }) : undefined }));
     vectors.addFeature(feature);
   }
 }
@@ -169,6 +174,7 @@ watch(() => props.url, async (url) => {
 onMounted(() => void buildMap());
 watch(() => props.shapes, drawShapes, { deep: true });
 watch(() => [props.interaction, props.interactionKey], configureInteraction);
+watch(catalog.entries, drawMarkers);
 watch(() => [props.markers, props.selectedKey], drawMarkers, { deep: true });
 watch(() => props.selectedKey, (key) => {
   const marker = props.markers?.find((item) => item.key === key);

@@ -4,6 +4,10 @@ import com.smartpatch.panel.resource.GenericCrudService;
 import com.smartpatch.panel.resource.ResourceRegistry;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Set;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import org.springframework.core.io.ClassPathResource;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
@@ -24,17 +28,52 @@ public class BasicDataService {
     private final ResourceRegistry registry;
     private final GenericCrudService crud;
 
+    private static final Set<String> ICONS = loadIcons();
+
+    private static Set<String> loadIcons() {
+        try {
+            return Set.copyOf(new ClassPathResource("mdi-keys.txt")
+                .getContentAsString(StandardCharsets.UTF_8).lines().toList());
+        } catch (IOException e) {
+            throw new IllegalStateException("无法读取预置图标清单", e);
+        }
+    }
+
+    private Map<String, Object> fields(Map<String, Object> payload) {
+        var values = new LinkedHashMap<>(payload);
+        if (values.containsKey("iconKey")) {
+            values.put("icon_key", values.remove("iconKey"));
+        }
+        Object category = values.get("category_name");
+        if (category != null && (!(category instanceof String group) || group.length() > 64)) {
+            throw badRequest("设备分类最多 64 个字符");
+        }
+        Object key = values.get("icon_key");
+        if (key != null && (!(key instanceof String text) || text.length() > 128 || !ICONS.contains(text))) {
+            throw badRequest("请选择预置图标");
+        }
+        return values;
+    }
+
+    private Map<String, Object> present(Map<String, Object> row) {
+        if (row.containsKey("icon_key")) row.put("iconKey", row.remove("icon_key"));
+        return row;
+    }
+
+    @SuppressWarnings("unchecked")
     public Map<String, Object> page(String type, int current, int size, String keyword) {
-        return crud.page(GROUP, type, current, size, keyword);
+        var result = crud.page(GROUP, type, current, size, keyword);
+        ((List<Map<String, Object>>) result.get("records")).forEach(this::present);
+        return result;
     }
 
     public List<Map<String, Object>> options(String type) {
-        return jdbc.queryForList("select * from " + table(type) + " order by sort_order, id");
+        return jdbc.queryForList("select * from " + table(type) + " order by sort_order, id").stream().map(this::present).toList();
     }
 
     @Transactional
     public Map<String, Object> create(String type, Map<String, Object> payload) {
-        var values = new LinkedHashMap<>(payload);
+        var values = fields(payload);
         String code = text(payload.get("code")).toUpperCase(Locale.ROOT);
         if (!code.matches("[A-Z][A-Z0-9_+\\-]{0,63}")) {
             throw badRequest("编码须以字母开头，使用字母、数字、下划线、加号或连字符，最多 64 位");
@@ -46,13 +85,13 @@ public class BasicDataService {
         }
         values.put("code", code);
         values.put("name", name(payload.get("name")));
-        return crud.create(GROUP, type, values);
+        return present(crud.create(GROUP, type, values));
     }
 
     @Transactional
     public Map<String, Object> update(String type, long id, Map<String, Object> payload) {
         Map<String, Object> stored = lock(type, id);
-        var values = new LinkedHashMap<>(payload);
+        var values = fields(payload);
         String code = (String) stored.get("code");
         if (values.containsKey("code") && !Objects.equals(values.remove("code"), code)) {
             throw badRequest("分类编码不可修改");
@@ -70,7 +109,7 @@ public class BasicDataService {
         if (attributesChanged && (builtin || referenced(type, code))) {
             throw conflict("内置或已有引用的分类不可修改业务属性");
         }
-        return crud.update(GROUP, type, id, values);
+        return present(crud.update(GROUP, type, id, values));
     }
 
     @Transactional

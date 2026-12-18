@@ -1,7 +1,10 @@
 <script setup lang="ts">
-import { Location } from '@element-plus/icons-vue';
+import SppIcon from '../icons/SppIcon.vue'
+import { useBasicData } from '../composables/useBasicData'
+import { background } from '../icons/registry'
 import type { FloorMarker, InfoPointDetail, ProjectedFeature } from '../utils/floorPlan';
 
+const catalog = useBasicData('info-point-types')
 defineProps<{
   src: string;
   alt: string;
@@ -49,11 +52,11 @@ const emit = defineEmits<{
   <el-tooltip v-for="point in points" :key="'info-' + point.id"
     :content="pointTitle?.(point) || point.code || point.name" placement="top">
     <button type="button" class="floor-marker marker-info" :class="{ selected: point.id === selectedPoint, editable }"
-      :style="{ left: point.xPercent + '%', top: point.yPercent + '%' }"
+      :style="{ background: background(catalog.lookup(point.serviceType).color), left: point.xPercent + '%', top: point.yPercent + '%' }"
       :aria-label="pointTitle?.(point) || point.code || point.name"
       @pointerdown.stop="editable && emit('dragStart', $event, 'info-point', Number(point.id))"
       @click.stop="emit('pointSelect', point)" @dblclick.stop="emit('pointOpen', point)">
-      <el-icon aria-hidden="true"><Location /></el-icon>
+      <SppIcon context="point" :code="point.serviceType" :icon-key="catalog.lookup(point.serviceType).iconKey" :color="catalog.lookup(point.serviceType).color" />
     </button>
   </el-tooltip>
   <slot />
@@ -99,12 +102,9 @@ const emit = defineEmits<{
   outline: 3px solid rgba(47, 111, 237, 0.35);
 }
 
-.marker-info {
-  background: var(--spp-accent);
-}
-
-.marker-info .el-icon {
-  font-size: 18px;
+.marker-info { padding:0; }
+.marker-info svg {
+  width:80%; height:80%;
 }
 
 .marker-normal {

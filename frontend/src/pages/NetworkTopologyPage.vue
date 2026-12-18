@@ -162,7 +162,7 @@ function collapse() {
             <p v-if="asset.status">设备状态 · {{ linkLabel(asset.status) }} <OpsTime :value="asset.observed_at" /></p>
             <p v-if="asset.ip_address">登记 IP · {{ asset.ip_address }}</p>
             <p v-if="asset.kind==='ACCESS'">{{ asset.code }} · {{ asset.mode }}<br>登记标识 {{ asset.registered_mac || '—' }}</p>
-            <p v-if="asset.kind==='POINT'">点位类型 · {{ asset.point_type }}<br>登记 MAC · {{ asset.registered_mac || '—' }}</p>
+            <p v-if="asset.kind==='POINT'">信息点用途 · {{ asset.type_code || '未分类' }}<br>台账 MAC · {{ asset.registered_mac || '—' }}</p>
             <router-link v-if="asset.rack_id && asset.id.startsWith('device:')" :to="{path:'/racks',query:{rackId:asset.rack_id,deviceId:asset.id.split(':')[1]}}">机柜定位</router-link>
             <router-link v-if="asset.kind==='POINT'" :to="{path:'/building-workbench',query:{floorId:asset.floor_id,pointId:asset.id.split(':')[1]}}">楼层定位</router-link>
             <router-link v-if="asset.kind==='MAC'" :to="{path:'/nms/mac-monitor',query:{mac:asset.name}}">MAC 监控</router-link>

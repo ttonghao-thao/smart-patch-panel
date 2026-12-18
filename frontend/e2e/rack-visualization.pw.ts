@@ -67,9 +67,16 @@ async function installRackApi(page: Page, role = 'ADMIN') {
   await page.route((url) => url.pathname.startsWith('/api/'), async (route) => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
+    if (path === "/api/link-health") return route.fulfill({ json: { total:0, rows:[], alerts:[] } })
     if (path === '/api/auth/me') return route.fulfill({ json: user });
     if (path === '/api/alerts/summary') return route.fulfill({ json: { unhandled: 0 } });
     if (path === '/api/realtime/tickets') return route.fulfill({ status: 503 });
+    if (path === '/api/system/device-types/options') return route.fulfill({ json: [
+      { code:'SWITCH', name:'交换机', enabled:true, supports_ip:true },
+      { code:panelType, name:'配线架', enabled:true },
+      { code:'CABLE_MANAGER', name:'理线架', enabled:true }
+    ] })
+    if (path === '/api/system/info-point-types/options') return route.fulfill({ json: [] })
     if (path === '/api/phase2/device-models') return route.fulfill({ json: { records: models } });
     if (path === '/api/devices/available-for-rack') {
       const records = details.includes(available) ? [] : [

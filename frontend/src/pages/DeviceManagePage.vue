@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import TypeIcon from "../icons/TypeIcon.vue"
 import AccessDevices from '../components/AccessDevices.vue';
 import { useRoute } from 'vue-router';
 import { Delete, Edit, Filter, Plus, Refresh, Search, Setting } from '@element-plus/icons-vue';
@@ -309,7 +310,7 @@ onUnmounted(() => {
           <el-radio-button value="RACK">机柜位置</el-radio-button>
         </el-radio-group>
         <div class="ui-action-row">
-          <AccessDevices :assets="allAssets" />
+          <AccessDevices />
           <el-button :icon="Refresh" :loading="loading" @click="loadData">刷新</el-button>
           <el-button v-if="canOperate" type="primary" :icon="Plus" @click="openCreate">新增设备</el-button>
         </div>
@@ -355,6 +356,7 @@ onUnmounted(() => {
               :expand-row-keys="expandedDtuKeys" :tree-props="{ children: 'children' }" @expand-change="onDtuExpandChange">
               <el-table-column label="设备 / 归属" min-width="178" show-overflow-tooltip>
                 <template #default="{ row }">
+                  <TypeIcon :code="row.deviceType" />
                   <el-button v-if="row.id" link type="primary" class="asset-link" @click="detailAssetId = row.id">{{ row.deviceId }}</el-button>
                   <span v-else>{{ row.deviceId }}</span>
                   <span v-if="row.rowKind === 'DTU'" class="asset-tenant"> · {{ row.customerId || '—' }}</span>
@@ -387,6 +389,7 @@ onUnmounted(() => {
             <el-table class="asset-table ui-table" :data="tab.name === 'SWITCH' ? switches : otherAssets" table-layout="fixed">
               <el-table-column label="设备ID" min-width="155" show-overflow-tooltip>
                 <template #default="{ row }">
+                  <TypeIcon :code="row.deviceType" />
                   <el-button link type="primary" class="asset-link" @click="detailAssetId = row.id">{{ row.deviceId }}</el-button>
                 </template>
               </el-table-column>
@@ -411,6 +414,7 @@ onUnmounted(() => {
             <el-table-column label="U位" width="110" show-overflow-tooltip><template #default="{ row }">{{ uRange(row) }}</template></el-table-column>
             <el-table-column label="设备ID" min-width="155" show-overflow-tooltip>
                 <template #default="{ row }">
+                  <TypeIcon :code="row.deviceType" />
                   <el-button link type="primary" class="asset-link" @click="detailAssetId = row.id">{{ row.deviceId }}</el-button>
                 </template>
               </el-table-column>
@@ -438,7 +442,7 @@ onUnmounted(() => {
           </el-tag>
         </div>
         <el-descriptions :column="1" border>
-          <el-descriptions-item label="设备类型">{{ typeLabel(detailAsset.deviceType) }}</el-descriptions-item>
+          <el-descriptions-item label="设备类型"><TypeIcon :code="detailAsset.deviceType" /> {{ typeLabel(detailAsset.deviceType) }}</el-descriptions-item>
           <el-descriptions-item label="设备型号">{{ detailAsset.modelCode || '待完善' }}</el-descriptions-item>
           <el-descriptions-item label="厂商">{{ brandName(detailAsset) }}</el-descriptions-item>
           <el-descriptions-item label="管理 IP">{{ detailAsset.ipAddress || '—' }}</el-descriptions-item>

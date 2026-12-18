@@ -4,6 +4,8 @@
 
 ## 索引
 
+- [ICON-01 / ACCESS-05 信息点用途、设备接入与本地图标](2026-12-18-icons.md)
+
 - [VCT-02 H3C 接口视图与 Trap 拒收诊断](2026-12-17-h3c-vct.md)
 
 - [LOG-01 SPP 失败日志与现场取证](2026-12-17-failure-logs.md)

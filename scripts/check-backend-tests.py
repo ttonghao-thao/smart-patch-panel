@@ -12,9 +12,9 @@ INTEGRATION_MINIMUM = {
     "service.MonitoringPostgresTest": 12,
     "service.SppOperationsPostgresTest": 2,
     "service.CadUploadPostgresTest": 1,
-    "service.BasicDataPostgresTest": 1,
+    "service.BasicDataPostgresTest": 2,
     "service.DtuConfigTaskPostgresTest": 1,
-    "service.LinkHealthPostgresTest": 12,
+    "service.LinkHealthPostgresTest": 13,
     "rack.RfidLedgerPostgresTest": 1,
 }
 

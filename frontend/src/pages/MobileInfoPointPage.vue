@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SppIcon from "../icons/SppIcon.vue"
 import { onMounted, ref } from 'vue';
 import { useRoute } from 'vue-router';
 import http from '../api/http';
@@ -32,7 +33,7 @@ onMounted(loadDetail);
       <el-descriptions :column="1" border>
         <el-descriptions-item label="房间">{{ detail.point.room_name || '-' }}</el-descriptions-item>
         <el-descriptions-item label="房间类型">{{ detail.point.room_type_name || '-' }}</el-descriptions-item>
-        <el-descriptions-item label="信息点类型">{{ detail.point.service_type_name || '-' }}</el-descriptions-item>
+        <el-descriptions-item label="信息点用途"><SppIcon context="point" :code="detail.point.service_type" :icon-key="detail.point.iconKey" :color="detail.point.color" /> {{ detail.point.service_type_name || '-' }}</el-descriptions-item>
         <el-descriptions-item label="使用人">{{ detail.point.person_name || '-' }}</el-descriptions-item>
         <el-descriptions-item label="部门">{{ detail.point.department || '-' }}</el-descriptions-item>
         <el-descriptions-item label="电话">{{ detail.point.phone || '-' }}</el-descriptions-item>
