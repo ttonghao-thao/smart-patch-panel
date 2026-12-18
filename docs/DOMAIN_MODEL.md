@@ -62,7 +62,7 @@ MQTT协议事实的通用写入已被禁止，遗留HTTP心跳动作返回410；
 
 V6 引入 `device_types`、`port_types`、`info_point_types`、`room_types`，品牌沿用 `device_brands`。资源引用稳定编码。新引用要求启用，已有引用随停用保留，引用约束阻止删除。历史端口接口与用途无法核对时保留原值及 `UNKNOWN`，已有端口、链路与观测身份不变。型号端口和实例端口分别保存物理接口及用途。
 
-信息点用 `service_type` 作为维护及展示分类，`point_type` 保留历史数据；新登记默认 DATA。房间的机柜资格由细分类型的基础类别派生。CAD 在人工复核时可指定分类，算法仍采用原有识别规则。 [V6 迁移](../backend/src/main/resources/db/final-schema/V6__basic_data.sql)
+信息点用 `service_type` 作为维护及展示分类，[V25](../backend/src/main/resources/db/final-schema/V25__retire_legacy_point_types.sql) 将仅由旧字段引用、符合 V6 自动生成特征的停用用途原值从 `point_type` 归档至 `legacy_point_type` 并清理对应字典项；新登记默认 DATA。房间的机柜资格由细分类型的基础类别派生。CAD 在人工复核时可指定分类，算法仍采用原有识别规则。 [V6 迁移](../backend/src/main/resources/db/final-schema/V6__basic_data.sql)
 
 <a id="edge"></a>
 ## DTU、PatchPanel与RS485

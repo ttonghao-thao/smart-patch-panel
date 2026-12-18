@@ -95,7 +95,7 @@ const menuGroups: Array<{ title: string; items: MenuItem[] }> = [
     title: '运维闭环',
     items: [
       {
-        path: '/nms/switch-ops',
+        path: '/nms/topology',
         label: 'SPP 运维',
         icon: Monitor,
         activePaths: [
@@ -132,10 +132,10 @@ const menuGroups: Array<{ title: string; items: MenuItem[] }> = [
 ];
 
 const basicDataNavigation = [
-  { path: '/system/basic-data/device-types', label: '设备类型' },
   { path: '/system/basic-data/device-brands', label: '设备品牌' },
-  { path: '/system/basic-data/port-types', label: '端口类型' },
+  { path: '/system/basic-data/device-types', label: '设备类型' },
   { path: '/system/basic-data/info-point-types', label: '信息点用途' },
+  { path: '/system/basic-data/port-types', label: '端口类型' },
   { path: '/system/basic-data/room-types', label: '房间类型' }
 ];
 

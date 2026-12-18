@@ -49,6 +49,7 @@ class BasicDataPostgresTest {
             if (historical) {
                 org.flywaydb.core.Flyway.configure().dataSource(source).schemas(schema)
                     .locations("classpath:db/final-schema").target("5").load().migrate();
+                jdbc.update("insert into info_points(code,name,service_type) values ('current','current','OldPurpose')");
                 jdbc.update("insert into info_points(code, name, point_type) values ('legacy', 'legacy', 'Mixed_Legacy')");
                 jdbc.update("insert into ports(port_id,port_name,port_type) values (1,'GE-1','GE')");
                 jdbc.update("insert into rooms(code,name,room_type,normal_room,wiring_room) values ('old','old','机房',false,true)");
@@ -63,7 +64,7 @@ class BasicDataPostgresTest {
             }
             org.flywaydb.core.Flyway.configure().dataSource(source).schemas(schema)
                 .locations("classpath:db/final-schema").load().migrate();
-            assertEquals("24", jdbc.queryForObject("select version from flyway_schema_history order by installed_rank desc limit 1", String.class));
+            assertEquals("25", jdbc.queryForObject("select version from flyway_schema_history order by installed_rank desc limit 1", String.class));
             var registry = new ResourceRegistry();
             var service = new BasicDataService(jdbc, registry, new GenericCrudService(jdbc, registry));
             for (String type : java.util.List.of("device-types","info-point-types")) {
@@ -81,7 +82,9 @@ class BasicDataPostgresTest {
             if (historical) {
                 assertEquals("#345678", jdbc.queryForObject(
                     "select color from info_points i join info_point_types t on t.code=i.service_type where i.code='legacy'", String.class));
-                assertEquals("Mixed_Legacy", jdbc.queryForObject("select point_type from info_points where code = 'legacy'", String.class));
+                assertEquals(0, jdbc.queryForObject("select count(*) from info_point_types where code='Mixed_Legacy'", Integer.class));
+                assertEquals(1, jdbc.queryForObject("select count(*) from info_point_types where code='OldPurpose'", Integer.class));
+                assertEquals("Mixed_Legacy", jdbc.queryForObject("select legacy_point_type from info_points where code = 'legacy'", String.class));
                 assertEquals("UNKNOWN", jdbc.queryForObject("select port_purpose from ports where port_name = 'GE-1'", String.class));
                 assertEquals("WIRING", jdbc.queryForObject("select classification_code from rooms where code = 'old'", String.class));
                 assertEquals(0L, jdbc.queryForObject("select count(*) from dtu_config_task_targets", Long.class));

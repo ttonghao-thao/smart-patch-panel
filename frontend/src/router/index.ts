@@ -103,7 +103,7 @@ const router = createRouter({
         { path: 'system/config/control-test', component: ControlInterfaceTestPage, meta: { title: '控制接口测试', roles: testRoles } },
         { path: 'system/config/test-commands', component: CommandManagePage, meta: { title: '测试指令记录', roles: testRoles } },
         { path: 'system/device-brands', redirect: (to) => ({ path: '/system/basic-data/device-brands', query: to.query }) },
-        { path: 'system/basic-data', redirect: '/system/basic-data/device-types' },
+        { path: 'system/basic-data', redirect: '/system/basic-data/device-brands' },
         { path: 'system/basic-data/device-types', component: ResourcePage, meta: { title: '设备类型', resourceKey: 'deviceTypes' } },
         { path: 'system/basic-data/device-brands', component: ResourcePage, meta: { title: '设备品牌', resourceKey: 'systemDeviceBrands' } },
         { path: 'system/basic-data/port-types', component: ResourcePage, meta: { title: '端口类型', resourceKey: 'portTypes' } },

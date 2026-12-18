@@ -98,6 +98,10 @@ describe('second-level page layout', () => {
     expect(primaryMenu).toContain("label: '服务中心'");
     expect(primaryMenu).toContain("label: '报表中心'");
     expect(primaryMenu.indexOf("label: 'SPP 运维'")).toBeGreaterThan(primaryMenu.indexOf("title: '运维闭环'"));
+    expect(primaryMenu).toMatch(/path: '\/nms\/topology',\s+label: 'SPP 运维'/);
+    expect(routerSource).toContain("path: 'system/basic-data', redirect: '/system/basic-data/device-brands'");
+    expect([...adminLayoutSource.matchAll(/path: '\/system\/basic-data\/([^']+)'/g)].map(match => match[1]))
+      .toEqual(['device-brands', 'device-types', 'info-point-types', 'port-types', 'room-types']);
     expect(primaryMenu).not.toContain("label: '运维健康'");
     expect(primaryMenu).not.toContain("title: '自动化'");
     expect(adminLayoutSource).toContain('const activeMenuPath = computed');
