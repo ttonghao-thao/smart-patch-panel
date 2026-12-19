@@ -351,6 +351,8 @@ I29 内部契约已由用户批准。`jobId` 按正十进制 ASCII 字符串传�
 
 ## 设备监控接口
 
+`GET /api/alerts/{id}/detail` 的 last_payload 保留 ports 明细。CASCADE_INTERRUPTED 新增可选 cascadeBoundary，lastOnline、firstAffected、end 依次为最后正常、首个异常、受影响末端的物理位置。registrationGaps 和 runtimeGaps 是注册缺报和运行缺报的位置数组。位置从 1 开始。旧告警及普通单台离线不要求提供该对象。
+
 新增查询均需认证。原有接口、MQTT 主题和报文格式保持兼容。DTU 快照中的 panelCount、panelOnline、panelOffline 改用持久化关联和有效观测，并新增 panelUnknown。不可达计入未知，明细标明原因。
 
 | 方法与路径 | 契约 |

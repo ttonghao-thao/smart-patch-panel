@@ -107,3 +107,34 @@ for (const role of ['OPERATOR', 'VIEWER']) {
     expect(deleted).toEqual(['/api/devices/73/offline', '/api/devices/80/offline']);
   });
 }
+
+test('级联告警详情区分首个异常、下游影响及缺报来源', async ({ page, baseURL }) => {
+  expect(new URL(baseURL!).hostname).toBe('127.0.0.1');
+  const user = { role: 'VIEWER', username: 'lab', active: true };
+  await page.addInitScript(profile => {
+    localStorage.smart_patch_token = 'local-test';
+    localStorage.smart_patch_user = JSON.stringify(profile);
+  }, user);
+  const incident = {
+    id: 8, alert_type: 'CASCADE_INTERRUPTED', title: 'DTU7 · 疑似级联通信中断', severity: 'critical',
+    first_seen_at: '2026-12-19T01:00:00Z', content: '优先检查位置 1 至位置 2 之间的线缆、接口及位置 2 的供电和设备状态。',
+    last_payload: {
+      cascadeBoundary: { lastOnline: 1, firstAffected: 2, end: 3, registrationGaps: [3], runtimeGaps: [] },
+      ports: [{ code: 'DTU7', port: 1, panels: [
+        { position: 1, address: 7, panel_id: 'PANEL_DTU7_7', communication: 'ONLINE' },
+        { position: 2, address: 3, panel_id: 'PANEL_DTU7_3', communication: 'OFFLINE' },
+        { position: 3, address: null, panel_id: null, communication: 'OFFLINE', register_missing: true }
+      ] }]
+    }
+  };
+  await page.route(url => url.pathname.startsWith('/api/'), async route => {
+    const path = new URL(route.request().url()).pathname;
+    await route.fulfill({ json: path === '/api/auth/me' ? user : path === '/api/alerts/8/detail' ? incident : { records: [] } });
+  });
+  await page.goto('/phase2/alerts?alertId=8');
+  const drawer = page.locator('.el-drawer');
+  await expect(drawer).toContainText('优先检查位置 1 至位置 2');
+  await expect(drawer.getByRole('row').filter({ hasText: '最后正常' })).toContainText('PANEL_DTU7_7');
+  await expect(drawer.getByRole('row').filter({ hasText: '首个异常' })).toContainText('PANEL_DTU7_3');
+  await expect(drawer.getByRole('row').filter({ hasText: '下游受影响' })).toContainText('注册缺报');
+});

@@ -4,6 +4,8 @@
 
 ## 索引
 
+- [DTU-33 级联中断告警定位](2026-12-19-cascade-interruption.md)
+
 - [DTU-32 按物理位置核对级联](2026-12-19-position-inventory.md)
 
 - [DTU-31 配线架物理顺序只读](2026-12-19-panel-position.md)

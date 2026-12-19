@@ -59,7 +59,9 @@ class CascadeMonitorTest {
         }
         var finding=CascadeMonitor.analyze(PanelMonitoring.summarize(rows));
         assertThat(finding.type()).isEqualTo("CASCADE_INTERRUPTED");
-        assertThat(finding.reason()).contains("最后正常 P3","首个异常 P2");
+        assertThat(finding.reason()).contains("首个异常 位置 2 P2","连续 2 台离线");
+        assertThat(finding.boundary().lastOnline()).isEqualTo(1);
+        assertThat(finding.boundary().firstAffected()).isEqualTo(2);
         rows.get(0).put("position",2);
         assertThat(CascadeMonitor.analyze(PanelMonitoring.summarize(rows)).type()).isEqualTo("PANEL_MULTIPLE");
     }

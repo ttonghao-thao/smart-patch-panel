@@ -19,7 +19,41 @@ public class CascadeMonitor {
     private int flapCount = 6;
     private final JdbcTemplate jdbc;
 
-    record Finding(String type, boolean critical, String reason) {}
+    record Boundary(int lastOnline, int firstAffected, int end, List<Integer> registrationGaps,
+                    List<Integer> runtimeGaps) {}
+
+    record Finding(String type, boolean critical, String reason, Boundary boundary) {
+        Finding(String type, boolean critical, String reason) {
+            this(type,critical,reason,null);
+        }
+    }
+
+    private static String panelLabel(Map<String,Object> row) {
+        String panel = Objects.toString(row.get("panel_id"),"");
+        return row.get("position")==null ? panel : "位置 " + row.get("position") + (panel.isEmpty() ? "" : " " + panel);
+    }
+
+    private static List<Integer> positions(List<Map<String,Object>> rows,String flag) {
+        return rows.stream().filter(row -> Boolean.TRUE.equals(row.get(flag)))
+            .map(row -> (Integer)row.get("position")).toList();
+    }
+
+    private static String describe(Boundary boundary, PanelMonitoring.Bus bus) {
+        var rows = PanelMonitoring.physicalOrder(bus);
+        int last = boundary.lastOnline();
+        int first = boundary.firstAffected();
+        var downstream = rows.subList(first,rows.size());
+        String affected = downstream.stream().limit(4).map(CascadeMonitor::panelLabel).collect(Collectors.joining("、"));
+        if (downstream.size()>4) affected += " 等 " + downstream.size() + " 台，至位置 " + boundary.end();
+        String evidence = boundary.registrationGaps().isEmpty() ? "" : "，注册缺报位置 " + boundary.registrationGaps();
+        if (!boundary.runtimeGaps().isEmpty()) evidence += "，运行缺报位置 " + boundary.runtimeGaps();
+        return bus.code() + " 共 " + rows.size() + " 台，在线 " + bus.online() + " 台，离线 " + bus.offline()
+            + " 台。最后正常 " + panelLabel(rows.get(last-1)) + "，首个异常 " + panelLabel(rows.get(first-1))
+            + "。优先检查位置 " + last + " 至位置 " + first + " 之间的线缆、接口及位置 " + first
+            + " 的供电和设备状态。下游可能受影响：" + affected + "。恢复上游通信后复核下游。"
+            + (evidence.isEmpty() ? "依据逐台通信状态。" : "依据 DTU 观测" + evidence + "。")
+            + (bus.location()==null || bus.location().isBlank() ? "" : "安装区域：" + bus.location());
+    }
 
     static Finding analyze(PanelMonitoring.Bus bus) {
         var rows = bus.panels();
@@ -29,19 +63,25 @@ public class CascadeMonitor {
         if (bus.offline()==1) {
             for (var row : rows) {
                 if (Boolean.TRUE.equals(row.get("runtime_missing"))) {
-                    return new Finding("PANEL_OFFLINE",false,row.get("panel_id")+" 离线");
+                    return new Finding("PANEL_OFFLINE",false,panelLabel(row)+" 离线");
                 }
             }
         }
         if (bus.port()!=null && bus.offline()==rows.size())
             return new Finding("DTU_PORT_OFFLINE",true,"配线架全部离线，疑似管理口或总线异常");
-        if (bus.offline()==1) return new Finding("PANEL_OFFLINE",false,"疑似单配线架异常");
+        if (bus.offline()==1) {
+            var offline = rows.stream().filter(p -> "OFFLINE".equals(p.get("communication"))).findFirst().orElseThrow();
+            return new Finding("PANEL_OFFLINE",false,panelLabel(offline)+" 离线，疑似单配线架异常");
+        }
         rows = PanelMonitoring.physicalOrder(bus);
         if (rows.isEmpty()) return new Finding("PANEL_MULTIPLE",false,"多设备通信异常，级联位置不完整或重复");
         int first = (int)bus.online();
-        if (first>0 && rows.subList(first,rows.size()).stream().allMatch(r -> "OFFLINE".equals(r.get("communication"))))
-            return new Finding("CASCADE_INTERRUPTED",true,"疑似级联通信中断，最后正常 " + rows.get(first-1).get("panel_id")
-                + "，首个异常 " + rows.get(first).get("panel_id") + "，仅为疑似边界");
+        if (first>0 && rows.subList(first,rows.size()).stream().allMatch(r -> "OFFLINE".equals(r.get("communication")))) {
+            var boundary = new Boundary(first,first+1,rows.size(),positions(rows,"register_missing"),positions(rows,"runtime_missing"));
+            String reason = (boundary.registrationGaps().isEmpty() ? "" : "含注册缺报，")
+                + "疑似级联通信中断，首个异常 " + panelLabel(rows.get(first)) + "，连续 " + bus.offline() + " 台离线";
+            return new Finding("CASCADE_INTERRUPTED",true,reason,boundary);
+        }
         return new Finding("PANEL_MULTIPLE",false,"多设备离线，检查总线通信质量");
     }
 
@@ -96,33 +136,63 @@ public class CascadeMonitor {
                 }
             }
         }
-        observeInventory(buses,active.contains("CASCADE:"+id));
-        for (var busGroup : buses) {
-            // Missing REGISTER slots are already covered by the controller alert.
-            var actual = busGroup.panels().stream()
-                .filter(p -> !Boolean.TRUE.equals(p.get("register_missing"))).toList();
-            if (actual.isEmpty()) continue;
-            var item = actual.size()==busGroup.panels().size() ? busGroup : PanelMonitoring.summarize(actual);
-            String key = "BUS:"+id+":"+Objects.requireNonNullElse(item.port(),0);
-            // Wait for individual samples before attributing the aggregate deficit.
-            if (item.panels().stream().anyMatch(p -> Boolean.TRUE.equals(p.get("awaiting_status")))) continue;
-            var finding = analyze(item);
-            if (finding==null) {
-                if (busGroup.offline()==0 && active.contains(key)) alerts.observe(key,null,false,"DTU",id,"","全部配线架已恢复通信",Map.of());
-                continue;
-            }
-            if (item.unknown()>0 && active.contains(key)) continue;
-            String affected = item.panels().stream().filter(p -> !"ONLINE".equals(p.get("communication")))
-                .map(p -> p.get("panel_id").toString()).collect(Collectors.joining("、"));
-            String detail = item.panels().stream().filter(p -> Boolean.TRUE.equals(p.get("runtime_missing")))
-                .map(p -> p.get("panel_id")+" 最后在线 "+Objects.toString(p.get("last_online_at"),"无记录"))
-                .collect(Collectors.joining("、"));
-            alerts.observe(key,finding.type(),finding.critical(),"DTU",id,
-                item.code()+" · "+(item.port()==null ? "未分配管理口" : "PORT-"+item.port())+" · "+finding.reason(),
-                item.location()+" · 核查供电、接头与总线 · 影响 "+affected.substring(0,Math.min(700,affected.length()))
-                    + (detail.isEmpty() ? "" : " · DTU 汇总与配线架上报核对 · "+detail),
-                Map.of("ports",List.of(item)));
+        observeBus(bus,active);
+    }
+
+    private void observeBus(PanelMonitoring.Bus bus,Set<String> active) {
+        long id = bus.dtuId();
+        String key = "BUS:"+id+":"+Objects.requireNonNullElse(bus.port(),0);
+        var diagnosis = analyze(bus);
+        var actual = bus.panels().stream().filter(p -> !Boolean.TRUE.equals(p.get("register_missing"))).toList();
+        boolean hasGaps = actual.size()!=bus.panels().size();
+        boolean tail = diagnosis!=null && diagnosis.boundary()!=null;
+        boolean tracked = active.contains(key);
+        // A stale upstream sample cannot resolve a known interruption or prove a second fault.
+        if (tracked && hasGaps && bus.unknown()>0) return;
+        boolean remainingGap = tracked && hasGaps && bus.offline()==1 && bus.online()>0
+            && Boolean.TRUE.equals(bus.panels().get(bus.panels().size()-1).get("register_missing"))
+            && !PanelMonitoring.physicalOrder(bus).isEmpty();
+        boolean covered = hasGaps && (tail || remainingGap)
+            && bus.panels().stream().noneMatch(p -> Boolean.TRUE.equals(p.get("register_excess")));
+        if (covered) {
+            if (active.contains("CASCADE:"+id)) alerts.observe("CASCADE:"+id,null,false,"DTU",id,"",
+                "尾段注册缺报已纳入总线故障跟踪",Map.of());
+        } else {
+            observeInventory(List.of(bus),active.contains("CASCADE:"+id));
         }
+        if (tail) {
+            alerts.observe(key,diagnosis.type(),diagnosis.critical(),"DTU",id,
+                bus.code()+" · "+diagnosis.reason(),describe(diagnosis.boundary(),bus),
+                Map.of("ports",List.of(bus),"cascadeBoundary",diagnosis.boundary()));
+            return;
+        }
+        if (remainingGap) {
+            String label = panelLabel(bus.panels().get(bus.panels().size()-1));
+            alerts.observe(key,"PANEL_OFFLINE",false,"DTU",id,bus.code()+" · "+label+" 注册缺报",
+                "上游在线，"+label+" 仍注册缺报，请核查末端连接与供电",Map.of("ports",List.of(bus)));
+            return;
+        }
+        if (actual.isEmpty()) return;
+        var item = actual.size()==bus.panels().size() ? bus : PanelMonitoring.summarize(actual);
+        // Wait for individual samples before attributing the aggregate deficit.
+        if (item.panels().stream().anyMatch(p -> Boolean.TRUE.equals(p.get("awaiting_status")))) return;
+        var finding = item==bus ? diagnosis : analyze(item);
+        if (finding==null) {
+            if (tracked) alerts.observe(key,null,false,"DTU",id,"",
+                hasGaps ? "下游通信已恢复，剩余注册缺报由级联核对告警跟踪" : "全部配线架已恢复通信",Map.of());
+            return;
+        }
+        if (item.unknown()>0 && tracked) return;
+        String affected = item.panels().stream().filter(p -> !"ONLINE".equals(p.get("communication")))
+            .map(p -> panelLabel(p)).collect(Collectors.joining("、"));
+        String detail = item.panels().stream().filter(p -> Boolean.TRUE.equals(p.get("runtime_missing")))
+            .map(p -> p.get("panel_id")+" 最后在线 "+Objects.toString(p.get("last_online_at"),"无记录"))
+            .collect(Collectors.joining("、"));
+        alerts.observe(key,finding.type(),finding.critical(),"DTU",id,
+            item.code()+" · "+(item.port()==null ? "未分配管理口" : "PORT-"+item.port())+" · "+finding.reason(),
+            item.location()+" · 核查供电、接头与总线 · 影响 "+affected.substring(0,Math.min(700,affected.length()))
+                + (detail.isEmpty() ? "" : " · DTU 汇总与配线架上报核对 · "+detail),
+            Map.of("ports",List.of(item)));
     }
 
     private void observeInventory(List<PanelMonitoring.Bus> buses, boolean checkRecovery) {

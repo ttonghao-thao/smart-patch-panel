@@ -15,6 +15,7 @@ const evidence = computed(() => {
   const value = payload?.value ?? payload;
   try { return typeof value === 'string' ? JSON.parse(value) : value; } catch { return null; }
 });
+const boundary = computed(() => evidence.value?.cascadeBoundary);
 const alertActions = ref<Record<string, any>[]>([]);
 const alertTimeline = ref<Record<string, any>[]>([]);
 const detailVisible = ref(false);
@@ -199,7 +200,7 @@ onUnmounted(() => {
     <el-pagination v-if="activeOnly && activeTotal > pageSize" v-model:current-page="currentPage"
       :page-size="pageSize" :total="activeTotal" layout="total, prev, pager, next" @current-change="loadAlerts" />
 
-    <el-drawer v-model="detailVisible" title="告警详情" size="520px">
+    <el-drawer v-model="detailVisible" title="告警详情" :size="boundary ? 'min(880px, 96vw)' : '520px'">
       <template v-if="selectedAlert">
         <LinkHealth v-if="detailVisible" :filter="{alertId:Number(selectedAlert.id)}" />
         <el-descriptions :column="1" border>
@@ -224,10 +225,24 @@ onUnmounted(() => {
           <h3>{{ bus.code || bus.name }} · {{ bus.port ? 'PORT-' + bus.port : '未分配管理口' }}</h3>
           <p>{{ bus.location }}</p>
           <el-table :data="bus.panels" max-height="260">
-            <el-table-column prop="panel_id" label="关联设备" />
+            <el-table-column v-if="boundary" label="故障定位" width="128">
+              <template #default="{row}">
+                <el-tag v-if="row.position === boundary.firstAffected" type="danger">首个异常</el-tag>
+                <el-tag v-else-if="row.position === boundary.lastOnline" type="success">最后正常</el-tag>
+                <el-tag v-else-if="row.position > boundary.firstAffected && row.position <= boundary.end" type="warning">下游受影响</el-tag>
+                <span v-else>—</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="关联设备" min-width="150">
+              <template #default="{row}">{{ row.panel_id ?? '—' }}</template>
+            </el-table-column>
             <el-table-column label="级联位置" width="90"><template #default="{row}">{{ row.position ?? '—' }}</template></el-table-column>
             <el-table-column label="通信地址" width="90"><template #default="{row}">{{ row.address ?? '—' }}</template></el-table-column>
-            <el-table-column label="通信状态"><template #default="{row}">{{ ({ONLINE:'在线',OFFLINE:'离线',UNKNOWN:'未知',UNREACHABLE:'上级不可达'} as Record<string,string>)[row.communication] }}</template></el-table-column>
+            <el-table-column label="通信状态" min-width="112"><template #default="{row}">
+              {{ ({ONLINE:'在线',OFFLINE:'离线',UNKNOWN:'未知',UNREACHABLE:'上级不可达'} as Record<string,string>)[row.communication] }}
+              <small v-if="row.register_missing"> · 注册缺报</small>
+              <small v-else-if="row.runtime_missing"> · 运行缺报</small>
+            </template></el-table-column>
             <el-table-column label="最后成功心跳" min-width="150"><template #default="{row}">{{row.last_success_at ? formatDateTime(row.last_success_at) : '暂无心跳记录'}}</template></el-table-column>
           </el-table>
         </section>

@@ -803,4 +803,97 @@ class MonitoringPostgresTest {
         assertThat(rows.get(0)).containsEntry("position",1).containsEntry("address",null).containsEntry("id",null);
         assertThat(rows.get(1)).containsEntry("position",2).containsEntry("address",7);
     }
+
+    private java.util.Map<String,Object> activeIncident(long id) {
+        return jdbc.queryForMap("""
+            select id,merge_key,alert_type,severity,title,content,occurrence_count,
+                last_payload->'cascadeBoundary'->>'firstAffected' as first_position,
+                last_payload->'cascadeBoundary'->>'end' as end_position
+            from alerts where source_type='DTU' and source_id=? and lifecycle_status in ('ACTIVE','ACKED','PROCESSING')
+            """,id);
+    }
+
+    @Test void missingTailProducesOneLocatedIncidentWithoutInventedIds() {
+        long id=registerAt(System.currentTimeMillis(),3,7,1);
+        cascade.check();
+        cascade.check();
+        var incident=activeIncident(id);
+        assertThat(incident).containsEntry("alert_type","CASCADE_INTERRUPTED").containsEntry("severity","critical")
+            .containsEntry("merge_key","BUS:"+id+":1").containsEntry("first_position","2").containsEntry("end_position","3");
+        assertThat(((Number)incident.get("occurrence_count")).intValue()).isEqualTo(1);
+        assertThat(incident.get("title").toString()).contains("注册缺报","首个异常 位置 2","连续 2 台离线");
+        assertThat(incident.get("content").toString()).contains("最后正常 位置 1 PANEL_GAP27_7","位置 1 至位置 2",
+            "下游可能受影响：位置 3","注册缺报位置 [2, 3]").doesNotContain("null","PANEL_GAP27_2","PANEL_GAP27_3");
+        assertThat(monitoring.load(id).get(0).panels().subList(1,3))
+            .allMatch(row -> incident.get("id").equals(row.get("alert_id")) && !Boolean.TRUE.equals(row.get("can_delete")));
+    }
+
+    @Test void shrinkingRegistrationTailUpdatesTheSameIncidentAndRecovers() {
+        long t=System.currentTimeMillis()-10000;
+        long id=registerPanels(t,4,1,2,3,4);
+        registerPanels(t+1000,4,1);
+        cascade.check();
+        var first=activeIncident(id);
+        assertThat(first.get("content").toString()).contains("首个异常 位置 2 PANEL_GAP27_2","位置 4 PANEL_GAP27_4");
+        registerPanels(t+2000,4,1,2);
+        cascade.check();
+        assertThat(activeIncident(id)).containsEntry("id",first.get("id")).containsEntry("first_position","3");
+        registerPanels(t+3000,4,1,2,3);
+        cascade.check();
+        assertThat(activeIncident(id)).containsEntry("id",first.get("id")).containsEntry("alert_type","PANEL_OFFLINE")
+            .containsEntry("severity","warning").containsEntry("first_position",null);
+        registerPanels(t+4000,4,1,2,3,4);
+        cascade.check();
+        assertThat(jdbc.queryForList("select lifecycle_status from alerts where source_type='DTU' and source_id=?",
+            String.class,id)).containsExactly("RECOVERED");
+    }
+
+    @Test void aggregateDeficitWaitsForPositiveUpstreamEvidenceThenLocatesTail() {
+        long t=System.currentTimeMillis()-10000;
+        long id=registerPanels(t,3,1,2,3);
+        summary(t+1000,1,2);
+        cascade.check();
+        assertThat(jdbc.queryForList("select id from alerts where source_type='DTU' and source_id=?",id)).isEmpty();
+        heartbeat(t+1500,1);
+        cascade.check();
+        var alert=activeIncident(id);
+        assertThat(alert).containsEntry("alert_type","CASCADE_INTERRUPTED").containsEntry("severity","critical");
+        assertThat(alert.get("content").toString()).contains("在线 1 台，离线 2 台","运行缺报位置 [2, 3]",
+            "首个异常 位置 2 PANEL_GAP27_2","下游可能受影响：位置 3 PANEL_GAP27_3").doesNotContain("注册缺报");
+        summary(t+2000,3,0);
+        heartbeat(t+2500,2);
+        heartbeat(t+2600,3);
+        cascade.check();
+        assertThat(jdbc.queryForObject("select lifecycle_status from alerts where id=?",String.class,alert.get("id")))
+            .isEqualTo("RECOVERED");
+    }
+
+    @Test void gapBeforeOnlinePanelCannotEstablishAnInterruptionBoundary() {
+        long t=System.currentTimeMillis()-10000;
+        long id=registerPanels(t,4,1,4);
+        cascade.check();
+        var mismatch=activeIncident(id);
+        assertThat(mismatch).containsEntry("alert_type","DTU_PANEL_MISMATCH").containsEntry("first_position",null);
+        registerPanels(t+1000,4,1,2);
+        cascade.check();
+        assertThat(activeIncident(id)).containsEntry("alert_type","CASCADE_INTERRUPTED").containsEntry("first_position","3");
+        assertThat(jdbc.queryForObject("select lifecycle_status from alerts where id=?",String.class,mismatch.get("id")))
+            .isEqualTo("RECOVERED");
+    }
+
+    @Test void staleUpstreamCannotDuplicateIncidentAndReturningDownstreamChangesDiagnosis() {
+        long t=System.currentTimeMillis()-10000;
+        long id=registerPanels(t,3,1);
+        cascade.check();
+        var incident=activeIncident(id);
+        jdbc.update("update dtu_controllers set last_register_at=now()-interval '6 minutes' where id=?",id);
+        assertThat(monitoring.load(id).get(0).unknown()).isEqualTo(1);
+        cascade.check();
+        assertThat(activeIncident(id)).containsEntry("id",incident.get("id")).containsEntry("alert_type","CASCADE_INTERRUPTED");
+        registerPanels(t+2000,3,1,3);
+        cascade.check();
+        var mismatch=activeIncident(id);
+        assertThat(mismatch).containsEntry("alert_type","DTU_PANEL_MISMATCH");
+        assertThat(mismatch.get("content").toString()).contains("级联位置 [2] 注册缺报","应同时离线");
+    }
 }
