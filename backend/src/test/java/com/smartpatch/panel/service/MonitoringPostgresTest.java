@@ -164,14 +164,14 @@ class MonitoringPostgresTest {
         var result=ports.cascade(id);
         assertThat(result.summary().panels().get(0)).doesNotContainKey("confirmed_position")
             .containsEntry("position",2).containsEntry("address",1).containsEntry("management_port",1);
-        assertThat(result.warning()).contains("缺报地址 [1, 2, 3]");
+        assertThat(result.warning()).contains("未核实位置 [1, 2, 3]");
         cascade.check();
         cascade.check();
         assertThat(jdbc.queryForList("select alert_type from alerts where merge_key=?",String.class,"CASCADE:"+id))
             .containsExactly("DTU_PANEL_MISMATCH");
         jdbc.update("update dtu_controllers set panel_count=1 where id=?",id);
         jdbc.update("""
-            update dtu_panels set status_received_at=now(),status_sample_ms=extract(epoch from now())*1000,
+            update dtu_panels set position=1,status_received_at=now(),status_sample_ms=extract(epoch from now())*1000,
                 last_success_at=now() where id=?
             """,row);
         assertThat(ports.cascade(id).summary().state()).isEqualTo("ONLINE");
@@ -229,7 +229,7 @@ class MonitoringPostgresTest {
         assertThat(jdbc.queryForList("select alert_type from alerts where source_type='DTU' and source_id=?",
             String.class,id)).containsExactly("PANEL_OFFLINE");
         assertThat(jdbc.queryForObject("select title from alerts where merge_key=?",String.class,"BUS:"+id+":1"))
-            .contains("3号配线架离线");
+            .contains("PANEL_GAP27_3 离线");
         return id;
     }
 
@@ -287,11 +287,11 @@ class MonitoringPostgresTest {
         assertThat(monitoring.cascade(id).orElseThrow().summary().state()).isEqualTo("UNREACHABLE");
     }
 
-    @Test void tailGapShowsOfflineAndRecoversFromNewerPanelStatus() {
+    @Test void tailGapNeedsRegistrationWhenNewerStatusHasNoKnownPosition() {
         long t=System.currentTimeMillis()-5000;
         long id=registerPanels(t,3,1,2);
         var result=monitoring.cascade(id).orElseThrow();
-        assertThat(result.warning()).isEqualTo("注册配线架数量为3，实际上报配线架为2，3号配线架离线");
+        assertThat(result.warning()).isEqualTo("注册配线架数量为3，实际上报配线架为2，级联位置 [3] 注册缺报，按离线展示");
         assertThat(result.summary().online()).isEqualTo(2);
         assertThat(result.summary().offline()).isEqualTo(1);
         assertThat(result.summary().panels().get(2)).containsEntry("id",null).containsEntry("register_missing",true);
@@ -309,6 +309,8 @@ class MonitoringPostgresTest {
             {"msg_id":"back27","timestamp":%d,"dtu_id":"GAP27","type":"STATUS",
             "payload":{"panel_id":"PANEL_GAP27_3","address":3,"position":3,"online":true,"last_poll_time":%d,"ports":[]}}
             """.formatted(t+1000,t+1000));
+        assertThat(monitoring.cascade(id).orElseThrow().warning()).contains("待注册位置");
+        registerPanels(t+2000,3,1,2,3);
         cascade.check();
         assertThat(monitoring.cascade(id).orElseThrow().summary().online()).isEqualTo(3);
         assertThat(jdbc.queryForObject("select lifecycle_status from alerts where merge_key=?",String.class,
@@ -321,7 +323,7 @@ class MonitoringPostgresTest {
         Long row=jdbc.queryForObject("select id from dtu_panels where dtu_id=? and address=2",Long.class,id);
         registerPanels(t+1000,3,1,3);
         var result=monitoring.cascade(id).orElseThrow();
-        assertThat(result.warning()).contains("2号配线架离线","请运维人员检查配线架级联关联");
+        assertThat(result.warning()).contains("级联位置 [2] 注册缺报","请运维人员检查配线架级联关联");
         assertThat(result.summary().panels()).extracting(p -> p.get("communication"))
             .containsExactly("ONLINE","OFFLINE","ONLINE");
         assertThat(result.summary().panels().get(1)).containsEntry("id",row);
@@ -344,7 +346,7 @@ class MonitoringPostgresTest {
         long id=registerPanels(System.currentTimeMillis(),3);
         var result=monitoring.cascade(id).orElseThrow();
         assertThat(result.summary().offline()).isEqualTo(3);
-        assertThat(result.warning()).contains("实际上报配线架为0","1、2、3号配线架离线");
+        assertThat(result.warning()).contains("实际上报配线架为0","级联位置 [1, 2, 3] 注册缺报，按离线展示");
         cascade.check();
         assertThat(jdbc.queryForObject("select count(*) from dtu_panels where dtu_id=?",Integer.class,id)).isZero();
     }
@@ -583,20 +585,21 @@ class MonitoringPostgresTest {
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> devices.updateRackPlacement(asset,
             new com.smartpatch.panel.controller.DeviceController.RackPlacementRequest(null,null,other)))
             .isInstanceOf(org.springframework.web.server.ResponseStatusException.class).hasMessageContaining("注册归属");
-        registerPanels(t+1,1,2);
-        assertThat(ports.cascade(id).summary().panels()).extracting(p -> p.get("device_id"))
+        registerAt(t+1,1,2,1);
+        assertThat(ports.cascade(id).summary().panels()).extracting(p -> p.get("address")).containsExactly(2);
+        assertThat(ports.cascade(id).warning()).isNull();
+        assertThat(jdbc.queryForList("select device_id from dtu_panels where dtu_id=?",Long.class,id))
             .contains(asset).hasSize(2).doesNotHaveDuplicates();
     }
 
     @Test @WithMockUser(roles="VIEWER")
     void sparseAddressesDoNotInventOfflineAssets() {
-        long id=registerPanels(System.currentTimeMillis(),2,5,3);
+        long id=registerOrder(System.currentTimeMillis(),1,2);
         var result=ports.cascade(id);
         assertThat(result.summary().panels()).extracting(p -> p.get("address")).containsExactly(3,5);
         assertThat(result.summary().online()).isEqualTo(2);
         assertThat(result.summary().offline()).isZero();
-        assertThat(result.warning()).contains("配线架级联地址配置异常","实际级联地址 [3, 5]","DTU 侧","[1, 2]","不影响设备正常通信")
-            .doesNotContain("缺报地址","应同时离线");
+        assertThat(result.warning()).isNull();
         assertThat(((java.util.Map<?,?>)ops.snapshot(id).get("device")).get("panelOffline")).isEqualTo(0);
     }
 
@@ -605,28 +608,30 @@ class MonitoringPostgresTest {
     @WithMockUser(roles="OPERATOR")
     void sparseCensusLocatesOneSilentMemberAndRecovers(int online,int offline) {
         long t=System.currentTimeMillis()-10000;
-        long id=registerPanels(t,2,5,3);
+        long id=registerOrder(t,1,2);
         summary(t+1000,1,1);
         var pending=ports.cascade(id).summary();
         assertThat(pending.unknown()).isEqualTo(2);
         assertThat(pending.panels()).noneMatch(p -> Boolean.TRUE.equals(p.get("can_delete")));
         heartbeat(t+1500,online);
         var result=ports.cascade(id);
-        assertThat(result.warning()).contains("实际级联地址 [3, 5]").doesNotContain("缺报地址","应同时离线");
+        if (offline==3) assertThat(result.warning()).contains("应同时离线").doesNotContain("地址");
+        else assertThat(result.warning()).isNull();
         assertThat(result.summary().online()).isEqualTo(1);
         assertThat(result.summary().offline()).isEqualTo(1);
         var silent=result.summary().panels().stream().filter(p -> p.get("address").equals(offline)).findFirst().orElseThrow();
         assertThat(silent).containsEntry("runtime_missing",true).containsEntry("can_delete",true);
         assertThat(((java.util.Map<?,?>)ops.snapshot(id).get("device")).get("panelOffline")).isEqualTo(1);
         cascade.check();
-        assertThat(jdbc.queryForList("select alert_type from alerts where source_type='DTU' and source_id=?",
-            String.class,id)).containsExactlyInAnyOrder("PANEL_OFFLINE","DTU_PANEL_MISMATCH");
+        var types=jdbc.queryForList("select alert_type from alerts where source_type='DTU' and source_id=?",String.class,id);
+        if (offline==3) assertThat(types).containsExactlyInAnyOrder("PANEL_OFFLINE","DTU_PANEL_MISMATCH");
+        else assertThat(types).containsExactly("PANEL_OFFLINE");
         summary(t+2000,2,0);
         heartbeat(t+2500,offline);
         cascade.check();
         assertThat(ports.cascade(id).summary().online()).isEqualTo(2);
         assertThat(jdbc.queryForList("select alert_type from alerts where source_type='DTU' and source_id=? and lifecycle_status='ACTIVE'",
-            String.class,id)).containsExactly("DTU_PANEL_MISMATCH");
+            String.class,id)).isEmpty();
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> devices.deleteOffline((Long)silent.get("device_id")))
             .isInstanceOf(org.springframework.web.server.ResponseStatusException.class);
     }
@@ -634,7 +639,7 @@ class MonitoringPostgresTest {
     @Test @WithMockUser(roles="OPERATOR")
     void sparseAllOfflineRequiresFreshTotalsAndSupportsDeletion() {
         long t=System.currentTimeMillis()-10000;
-        long id=registerPanels(t,2,3,5);
+        long id=registerOrder(t,1,2);
         summary(t+1000,0,2);
         assertThat(ports.cascade(id).summary().offline()).isEqualTo(2);
         jdbc.update("update dtu_controllers set panel_summary_ms=panel_summary_ms-300000 where id=?",id);
@@ -646,21 +651,23 @@ class MonitoringPostgresTest {
         var remaining=ports.cascade(id);
         assertThat(remaining.summary().panels()).extracting(p -> p.get("address")).containsExactly(3);
         assertThat(remaining.summary().offline()).isEqualTo(1);
-        assertThat(remaining.warning()).doesNotContain("缺报地址");
+        assertThat(remaining.warning()).isNull();
     }
 
     @Test @WithMockUser(roles="VIEWER")
     void sparseIncompleteRegistrationCannotAuthorizeHistoricalDeletion() {
         long t=System.currentTimeMillis()-10000;
-        long id=registerPanels(t,2,3,5);
-        registerPanels(t+100,2,3);
+        long id=registerOrder(t,1,2);
+        registerAt(t+100,2,3,1);
         summary(t+1000,1,1);
         heartbeat(t+1500,3);
         var result=ports.cascade(id);
-        assertThat(result.summary().offline()).isZero();
+        assertThat(result.summary().offline()).isEqualTo(1);
         assertThat(result.summary().panels()).noneMatch(p -> Boolean.TRUE.equals(p.get("can_delete")));
-        assertThat(result.warning()).contains("DTU 侧").doesNotContain("缺报地址");
+        assertThat(result.warning()).contains("级联位置 [2] 注册缺报");
+        assertThat(result.summary().panels().get(1)).containsEntry("panel_id","PANEL_GAP27_5");
         heartbeat(t+2000,5);
+        assertThat(ports.cascade(id).warning()).isNull();
         summary(t+3000,0,2);
         assertThat(ports.cascade(id).summary().offline()).isEqualTo(2);
     }
@@ -689,7 +696,7 @@ class MonitoringPostgresTest {
         var children=(java.util.List<java.util.Map<String,Object>>)groups.get(0).get("panels");
         assertThat(children).extracting(p -> p.get("modbusAddress")).containsExactly(5,3);
         assertThat(children).extracting(p -> p.get("chainPosition")).containsExactly(1,2);
-        var panel=ports.cascade(id).summary().panels().get(0);
+        var panel=ports.cascade(id).summary().panels().get(1);
         assertThat(panel).containsEntry("address",3).containsEntry("position",2).doesNotContainKey("confirmed_position");
         assertThat(topology.rs485Topology(id)).extracting(p -> p.get("chain_position")).containsExactly(1,2);
         jdbc.update("insert into ports(device_id,port_id,port_name) values(?,1,'P1') on conflict do nothing",panel.get("device_id"));
@@ -701,7 +708,7 @@ class MonitoringPostgresTest {
     @Test @WithMockUser(roles="ADMIN")
     void neitherPlacementApiCanOverrideOrClearRegisteredPosition() {
         long id=registerOrder(System.currentTimeMillis()-5000,2,1);
-        Long row=(Long)ports.cascade(id).summary().panels().get(0).get("id");
+        Long row=(Long)ports.cascade(id).summary().panels().get(1).get("id");
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> ports.confirm(id,1,
             new com.smartpatch.panel.controller.PanelMonitoringController.Confirmation(row,8)))
             .isInstanceOf(org.springframework.web.server.ResponseStatusException.class).hasMessageContaining("不允许修改");
@@ -709,7 +716,7 @@ class MonitoringPostgresTest {
             new com.smartpatch.panel.controller.PanelMonitoringController.Placement(1,8)))
             .isInstanceOf(org.springframework.web.server.ResponseStatusException.class).hasMessageContaining("不允许修改");
         ports.place(id,row,new com.smartpatch.panel.controller.PanelMonitoringController.Placement(1,null));
-        assertThat(ports.cascade(id).summary().panels().get(0)).containsEntry("position",2);
+        assertThat(ports.cascade(id).summary().panels().get(1)).containsEntry("position",2);
         assertThat(jdbc.queryForObject("select confirmed_position from dtu_panels where id=?",Integer.class,row)).isNull();
     }
 
@@ -717,13 +724,13 @@ class MonitoringPostgresTest {
     void onlyRegistrationUpdatesPositionWithoutChangingIdentity() {
         long t=System.currentTimeMillis()-5000;
         long id=registerOrder(t,2,1);
-        var before=ports.cascade(id).summary().panels().get(0);
+        var before=ports.cascade(id).summary().panels().get(1);
         heartbeat(t+500,3);
         processor.process("线架系统/CUST_001/jumper/GAP27/status","""
             {"msg_id":"jumper31","timestamp":%d,"dtu_id":"GAP27","type":"STATUS",
              "payload":{"panels":[{"panel_id":"PANEL_GAP27_3","position":9,"ports":[]}]}}
             """.formatted(t+1000));
-        assertThat(ports.cascade(id).summary().panels().get(0)).containsEntry("position",2);
+        assertThat(ports.cascade(id).summary().panels().get(1)).containsEntry("position",2);
         assertThat(jdbc.queryForObject("select chain_position from nms_patch_panels where device_id=?",
             Integer.class,before.get("device_id"))).isEqualTo(2);
         registerOrder(t+2000,1,2);
@@ -745,6 +752,55 @@ class MonitoringPostgresTest {
             """.formatted(t+1000))).hasMessageContaining("position");
         assertThat(ports.cascade(id).summary().panels().get(0)).containsEntry("position",null);
         registerOrder(t+1500,2,1);
-        assertThat(ports.cascade(id).summary().panels().get(0)).containsEntry("position",2);
+        assertThat(ports.cascade(id).summary().panels().get(1)).containsEntry("position",2);
+    }
+
+    private long registerAt(long time,int count,int address,int position) {
+        processor.process("线架系统/CUST_001/dtu/GAP27/register","""
+            {"msg_id":"single%d","timestamp":%d,"dtu_id":"GAP27","type":"REGISTER",
+             "payload":{"network_type":"ethernet","firmware_version":"lab","uptime":2000,
+             "panel_count":%d,"panels":[{"panel_id":"PANEL_GAP27_%d","address":%d,"position":%d}]}}
+            """.formatted(time,time,count,address,address,position));
+        return jdbc.queryForObject("select id from dtu_controllers where code='GAP27'",Long.class);
+    }
+
+    @Autowired MonitorAlerts alerts;
+
+    @Test void reversedAddressesRecoverLegacyMismatch() {
+        long id=registerOrder(System.currentTimeMillis(),2,1);
+        alerts.observe("CASCADE:"+id,"DTU_PANEL_MISMATCH",false,"DTU",id,"旧告警","级联地址配置异常",java.util.Map.of());
+        cascade.check();
+        assertThat(monitoring.cascade(id).orElseThrow().warning()).isNull();
+        assertThat(monitoring.load(id).get(0).panels()).extracting(p -> p.get("address")).containsExactly(5,3);
+        assertThat(jdbc.queryForObject("select lifecycle_status from alerts where merge_key=?",String.class,
+            "CASCADE:"+id)).isEqualTo("RECOVERED");
+    }
+
+    @Test void duplicatePositionsDoNotCreateOfflineDevices() {
+        long id=registerOrder(System.currentTimeMillis(),1,1);
+        var result=monitoring.cascade(id).orElseThrow();
+        assertThat(result.warning()).contains("重复位置 [1]").doesNotContain("地址");
+        assertThat(result.summary().online()).isEqualTo(2);
+        assertThat(result.summary().offline()).isZero();
+        assertThat(PanelMonitoring.physicalOrder(result.summary())).isEmpty();
+    }
+
+    @Test void missingFirstPositionNeverBorrowsAnAddress() {
+        long id=registerAt(System.currentTimeMillis(),2,1,2);
+        var result=monitoring.cascade(id).orElseThrow();
+        assertThat(result.warning()).contains("位置 [1] 注册缺报","应同时离线");
+        assertThat(result.summary().panels().get(0)).containsEntry("position",1).containsEntry("id",null)
+            .containsEntry("address",null).containsEntry("panel_id",null).containsEntry("device_id",null);
+    }
+
+    @Test void ambiguousHistoricalPositionCannotIdentifyMissingAsset() {
+        long t=System.currentTimeMillis()-5000;
+        long id=registerAt(t,1,3,1);
+        registerAt(t+100,1,5,1);
+        registerAt(t+200,2,7,2);
+        var rows=monitoring.load(id).get(0).panels();
+        assertThat(rows).hasSize(2);
+        assertThat(rows.get(0)).containsEntry("position",1).containsEntry("address",null).containsEntry("id",null);
+        assertThat(rows.get(1)).containsEntry("position",2).containsEntry("address",7);
     }
 }

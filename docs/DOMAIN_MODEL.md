@@ -7,13 +7,15 @@ V26 在 dtu_controllers 增加 monitor_hidden，默认 false。仅影响监控�
 
 ## 运行 Schema
 
+V31 在 dtu_controllers 保存与 register_addresses 同序的 register_positions，历史快照按同一 DTU 的有效资产回填。删除资产后按快照排除对应位置，无法确定已删除位置时等待重新注册。registered_monitor_panels 按 1～panel_count 核对物理位置。有效正数快照只展示本次成员、更新的逐台观测及可信缺报位置，历史资产仍保留。位置重复、越界或未上报时不补离线行。缺报位置仅在历史资产唯一时关联其身份。dtu_monitor_panels 保留 V30 运行证据。
+
 V30 更新 dtu_monitor_panels。panel_count 只用于核对数量，运行缺报允许 1～127 内的唯一地址。存在注册快照时，成员必须出现在最近注册明细中，或有更新的逐台状态。保留 V28 的汇总时效、逐台成功轮询、删除及恢复约束。不修改资产身份和历史报文。
 
-V29 在 dtu_controllers 增加 last_online_at，REGISTER 或在线 STATUS 更新。升级时在线设备取最近心跳与注册时间的较新值，离线设备仅回填有记录的注册时间。registered_monitor_panels 将管理口统一投影为 1，保留历史原值。注册地址超出配置数量时仍提示地址差异，不按 1～N 推测离线行。
+V29 在 dtu_controllers 增加 last_online_at，REGISTER 或在线 STATUS 更新。升级时在线设备取最近心跳与注册时间的较新值，离线设备仅回填有记录的注册时间。registered_monitor_panels 将管理口统一投影为 1，保留历史原值。地址提示已由 DTU-32 取消。
 
 V28 为 dtu_controllers 增加 panel_summary_ms（最近有效在线汇总时间）、panel_deficit_ms（离线数量变化时的观测分界）及 removed_panel_addresses（本次注册中人工删除的地址）。dtu_monitor_panels 在 V27 注册结果上比对逐台通信与 DTU 汇总，panel_asset_ownership 保留 V18 归属约束并使用运行离线结果。人工删除保留 DTU 原始配置数量，下一次 REGISTER 清除删除记录，相应配线架恢复上报也会清除该地址。panel_runtime 和端口实测证据不变。
 
-V27 在 dtu_controllers 保存最近 REGISTER 的 register_expected、register_reported、register_addresses 和 register_sample_ms，分别对应配置数量、原始明细数、接受的地址和报文时间。升级前无快照时沿用原有状态。dtu_monitor_panels 仅供监控使用，缺号按地址补只读行，已有资产继续使用原主键。后续配线架 STATUS 按采样时间接替注册判断。控制器中断或配置数改变后停用原注册判断。V28 扩展了资产删除可用的运行证据。
+V27 在 dtu_controllers 保存最近 REGISTER 的 register_expected、register_reported、register_addresses 和 register_sample_ms，分别对应配置数量、原始明细数、接受的地址和报文时间。升级前无快照时沿用原有状态。dtu_monitor_panels 仅供监控使用，V31 起按位置补只读行，已有资产继续使用原主键。后续配线架 STATUS 按采样时间接替注册判断。控制器中断或配置数改变后停用原注册判断。V28 扩展了资产删除可用的运行证据。
 
 本分支从合并后的 V1 起步，V2/V3 为 CAD 与复核保护、V4 为 RFID 核验、V5 为背面样张、V6 为基础资料、V7 为系统配置审计与原 OPERATOR 约束、V8 为 DTU 参数任务、V9 为 SPP 采集事实、V10 为账号角色与 VIEWER、V11 为内置设备样张路径迁移。V12–V15 引入面板与交换机监控，V16 增加逐包 Trap 明细，V17 校正中断时钟。V18 增加资产归属视图和 MAC 位置快照。V19 增加协同诊断。当前规划版本取 `planned_port_links.updated_at`，只读取活动规划。`link_event_correlations` 按规划 ID、版本和来源键去重，保留位置与来源 ID，源记录过期或规划删除后仍保留历史。`link_health_states` 每个规划最多一条，读时校验版本和计算时间。候选端口使用 `nms_switch_ports.id`，不能作为设备端口或物理连接写回。`alerts.parent_alert_id` 记录关联，子告警保留自己的生命周期。
 

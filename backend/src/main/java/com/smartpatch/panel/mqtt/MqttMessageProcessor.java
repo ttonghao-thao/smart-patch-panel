@@ -196,6 +196,7 @@ public class MqttMessageProcessor {
         // REGISTER is a discovery snapshot, not a complete inventory or an unbind command.
         JsonNode panels = payload.get("panels");
         List<Integer> acceptedAddresses = new ArrayList<>();
+        List<Integer> acceptedPositions = new ArrayList<>();
         if (panels != null && panels.isArray()) {
             for (JsonNode panel : panels) {
                 String panelId = requiredText(panel, "panel_id");
@@ -203,6 +204,7 @@ public class MqttMessageProcessor {
                 Integer position = intValue(panel, "position");
                 if (conflicts(dtuId, panelId, address, null)) continue;
                 acceptedAddresses.add(address);
+                acceptedPositions.add(position);
                 String panelAssetId = panelAssetId(envelope.dtuId(), address);
                 Long panelDeviceId = boundPanelDevice(dtuId,address,topic.customerId(),panelAssetId);
                 upsertPanel(dtuId, panelDeviceId, panelId, address, position, true, null);
@@ -212,9 +214,10 @@ public class MqttMessageProcessor {
             }
         }
         jdbcTemplate.update("""
-            update dtu_controllers set register_addresses=?::integer[], register_sample_ms=?,
+            update dtu_controllers set register_addresses=?::integer[], register_positions=?::integer[], register_sample_ms=?,
                 register_expected=panel_count, register_reported=? where id=?
-            """, acceptedAddresses.toArray(Integer[]::new), envelope.timestamp(), panels.size(), dtuId);
+            """, acceptedAddresses.toArray(Integer[]::new), acceptedPositions.toArray(Integer[]::new),
+                envelope.timestamp(), panels.size(), dtuId);
         if (discoveryRequestId != null) {
             discoveryTracker.recordResponse(discoveryRequestId, topic.customerId(), envelope.dtuId(), envelope.msgId());
         }

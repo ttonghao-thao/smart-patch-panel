@@ -29,7 +29,7 @@ public class CascadeMonitor {
         if (bus.offline()==1) {
             for (var row : rows) {
                 if (Boolean.TRUE.equals(row.get("runtime_missing"))) {
-                    return new Finding("PANEL_OFFLINE",false,row.get("address")+"号配线架离线");
+                    return new Finding("PANEL_OFFLINE",false,row.get("panel_id")+" 离线");
                 }
             }
         }
@@ -115,7 +115,7 @@ public class CascadeMonitor {
             String affected = item.panels().stream().filter(p -> !"ONLINE".equals(p.get("communication")))
                 .map(p -> p.get("panel_id").toString()).collect(Collectors.joining("、"));
             String detail = item.panels().stream().filter(p -> Boolean.TRUE.equals(p.get("runtime_missing")))
-                .map(p -> p.get("address")+"号最后在线 "+Objects.toString(p.get("last_online_at"),"无记录"))
+                .map(p -> p.get("panel_id")+" 最后在线 "+Objects.toString(p.get("last_online_at"),"无记录"))
                 .collect(Collectors.joining("、"));
             alerts.observe(key,finding.type(),finding.critical(),"DTU",id,
                 item.code()+" · "+(item.port()==null ? "未分配管理口" : "PORT-"+item.port())+" · "+finding.reason(),
@@ -134,7 +134,7 @@ public class CascadeMonitor {
             alerts.observe(key,"DTU_PANEL_MISMATCH",false,"DTU",id,
                 summary.code()+" · RS-485 级联异常",cascade.warning(),Map.of("ports",buses));
         } else if (checkRecovery && summary.expected()!=null && summary.unknown()==0) {
-            alerts.observe(key,null,false,"DTU",id,"","配线架数量和级联地址已核实",Map.of());
+            alerts.observe(key,null,false,"DTU",id,"","配线架数量和级联位置已核实",Map.of());
         }
     }
 

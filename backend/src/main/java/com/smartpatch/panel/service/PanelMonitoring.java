@@ -19,7 +19,7 @@ public class PanelMonitoring {
 
     public List<Cascade> cascades() {
         return load(null).stream().filter(bus -> !bus.hidden())
-            .map(bus -> new Cascade(bus, checkAddresses(bus))).toList();
+            .map(bus -> new Cascade(bus, checkPositions(bus))).toList();
     }
 
     public record Cascade(Bus summary, String warning) {}
@@ -33,11 +33,11 @@ public class PanelMonitoring {
     static Cascade combine(List<Bus> buses) {
         var first = buses.get(0);
         var panels = buses.stream().flatMap(bus -> bus.panels().stream())
-            .sorted(Comparator.comparing(p -> (Integer)p.get("address"),Comparator.nullsLast(Integer::compareTo)))
+            .sorted(Comparator.comparing(p -> (Integer)p.get("position"),Comparator.nullsLast(Integer::compareTo)))
             .toList();
         var summary = summarize(first.dtuId(),first.code(),first.name(),first.location(),first.dtuStatus(),
             first.port(),panels,first.expected(),first.hidden(),first.removedAddresses(),first.controller());
-        return new Cascade(summary,checkAddresses(summary));
+        return new Cascade(summary,checkPositions(summary));
     }
 
     // Only complete, unambiguous physical positions establish a chain boundary.
@@ -51,41 +51,37 @@ public class PanelMonitoring {
         return ordered;
     }
 
-    static String checkAddresses(Bus bus) {
+    static String checkPositions(Bus bus) {
         Integer expected = bus.expected();
         if (expected==null || !"ONLINE".equals(bus.dtuStatus())) return null;
         if (expected<0 || expected>127) return "配置数量越界 " + expected;
         Set<Integer> missing = new TreeSet<>();
         for (int i=1;i<=expected;i++) missing.add(i);
-        missing.removeAll(bus.removedAddresses());
-        List<Integer> actual = new ArrayList<>();
-        List<Integer> extra = new ArrayList<>();
-        List<Integer> offline = new ArrayList<>();
+        var first = bus.panels().isEmpty() ? Map.of() : bus.panels().get(0);
+        if (bus.panels().isEmpty() && bus.removedAddresses().size()==expected) return null;
+        for (String value : Objects.toString(first.get("removed_positions"),"").split(",")) {
+            if (!value.isEmpty()) missing.remove(Integer.valueOf(value));
+        }
         List<Integer> gaps = new ArrayList<>();
+        Set<Integer> duplicate = new TreeSet<>();
+        Set<Integer> outside = new TreeSet<>();
         int reports = 0;
+        int unmapped = 0;
         for (var panel : bus.panels()) {
-            Integer address = (Integer)panel.get("address");
-            String state = (String)panel.get("communication");
+            Integer position = (Integer)panel.get("position");
             if (Boolean.TRUE.equals(panel.get("register_missing"))) {
-                gaps.add(address);
-                missing.remove(address);
+                gaps.add(position);
+                missing.remove(position);
                 continue;
             }
-            boolean observed = !"UNKNOWN".equals(state) || Boolean.TRUE.equals(panel.get("address_observed"))
-                || Boolean.TRUE.equals(panel.get("awaiting_status"));
-            if (address!=null && (observed || Boolean.TRUE.equals(panel.get("address_registered")))) actual.add(address);
-            if (!observed) continue;
+            if ("UNKNOWN".equals(panel.get("communication"))
+                && !Boolean.TRUE.equals(panel.get("address_observed"))
+                && !Boolean.TRUE.equals(panel.get("address_registered"))
+                && !Boolean.TRUE.equals(panel.get("awaiting_status"))) continue;
             reports++;
-            if (address==null || !missing.remove(address)) extra.add(address);
-            if ("OFFLINE".equals(state)) offline.add(address);
-        }
-        // Address order cannot establish upstream/downstream on a sparse chain.
-        if (expected>0 && actual.stream().anyMatch(address -> address>expected)) {
-            String recommended = expected<=10
-                ? java.util.stream.IntStream.rangeClosed(1,expected).boxed().toList().toString() : "1 至 " + expected;
-            return "配线架级联地址配置异常：当前 DTU 配置 " + expected + " 台，实际级联地址 " + actual
-                + "。请运维人员在 DTU 侧按实际级联顺序将地址配置为 " + recommended
-                + "。当前配置不影响设备正常通信，但可能影响级联故障位置判断。";
+            if (position==null) unmapped++;
+            else if (position<1 || position>expected) outside.add(position);
+            else if (!missing.remove(position)) duplicate.add(position);
         }
         boolean interrupted = false;
         boolean upstreamOffline = false;
@@ -93,16 +89,17 @@ public class PanelMonitoring {
             if ("OFFLINE".equals(panel.get("communication"))) upstreamOffline = true;
             if (upstreamOffline && "ONLINE".equals(panel.get("communication"))) interrupted = true;
         }
-        var first = bus.panels().isEmpty() ? Map.of() : bus.panels().get(0);
         boolean registerMismatch = !gaps.isEmpty() || Boolean.TRUE.equals(first.get("register_excess"));
-        if (missing.isEmpty() && extra.isEmpty() && !registerMismatch && !interrupted) return null;
+        if (missing.isEmpty() && duplicate.isEmpty() && outside.isEmpty() && unmapped==0
+            && !registerMismatch && !interrupted) return null;
         String counts = !registerMismatch ? "预期 " + expected + "，核对到 " + reports
             : "注册配线架数量为" + first.get("register_expected") + "，实际上报配线架为" + first.get("register_reported");
         return counts
-            + (gaps.isEmpty() ? "" : "，" + String.join("、",gaps.stream().map(String::valueOf).toList()) + "号配线架离线")
-            + (missing.isEmpty() ? "" : "，缺报地址 " + missing)
-            + (extra.isEmpty() ? "" : "，异常地址 " + extra)
-            + (offline.isEmpty() ? "" : "，离线地址 " + offline)
+            + (gaps.isEmpty() ? "" : "，级联位置 " + gaps + " 注册缺报，按离线展示")
+            + (missing.isEmpty() ? "" : "，未核实位置 " + missing)
+            + (duplicate.isEmpty() ? "" : "，重复位置 " + duplicate)
+            + (outside.isEmpty() ? "" : "，位置越界 " + outside)
+            + (unmapped==0 ? "" : "，" + unmapped + " 台待注册位置")
             + (interrupted ? "；请运维人员检查配线架级联关联，正常级联中断后，后续配线架应同时离线" : "");
     }
 
@@ -116,7 +113,8 @@ public class PanelMonitoring {
                 dt.start_u as controller_u,d.last_online_at as controller_last_online,
                 (d.online_status='OFFLINE' and dt.source_type='MQTT' and dt.device_type='DTU') as controller_can_delete,
                 array_to_string(d.removed_panel_addresses,',') as removed_addresses,
-                m.address,p.position,m.management_port,m.register_missing,m.register_online,m.runtime_missing,m.awaiting_status,m.last_online_at,
+                array_to_string(m.removed_positions,',') as removed_positions,
+                m.address,m.position,m.management_port,m.register_missing,m.register_online,m.runtime_missing,m.awaiting_status,m.last_online_at,
                 (m.communication='OFFLINE' and dev.source_type='MQTT' and m.register_missing is not true) as can_delete,
                 m.register_expected,m.register_reported,m.register_excess,
                 (m.address=any(d.register_addresses) and d.panel_count=d.register_expected
@@ -153,7 +151,7 @@ public class PanelMonitoring {
                 order by (merge_key='DTU:'||d.id) desc nulls last, last_seen_at desc limit 1
             ) a on true
             where not d.archived and (?::bigint is null or d.id=?)
-            order by d.id,m.address nulls last,p.id
+            order by d.id,m.position nulls last,m.address nulls last,p.id
             """, id,id,id,id);
         Map<Long,List<Map<String,Object>>> groups = new LinkedHashMap<>();
         for (var row : rows) groups.computeIfAbsent((Long)row.get("controller"),

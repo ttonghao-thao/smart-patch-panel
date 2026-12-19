@@ -7,14 +7,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 class CascadeMonitorTest {
     @ParameterizedTest
-    @CsvSource({"123,OK","124,实际级联地址 [1, 2, 4]","12,缺报地址 [3]","122,异常地址 [2]"})
-    void addressesAcrossOptionalPorts(String sample,String expected) {
+    @CsvSource({"123,OK","124,位置越界 [4]","12,未核实位置 [3]","122,重复位置 [2]"})
+    void positionsAcrossOptionalPorts(String sample,String expected) {
         var buses = sample.chars().mapToObj(ch -> {
             Map<String,Object> row = new HashMap<>();
             row.put("controller",7L);
             row.put("panel_count",3);
             row.put("id",ch);
-            row.put("address",ch-'0');
+            row.put("position",ch-'0');
             if (ch=='1') row.put("port_no",2);
             row.put("online_status","ONLINE");
             row.put("communication","ONLINE");

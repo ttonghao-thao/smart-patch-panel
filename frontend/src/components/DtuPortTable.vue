@@ -10,7 +10,7 @@ type Panel = {
   id: number | null; panel_id?: string; device_id?: number;
   runtime_missing?: boolean; can_delete?: boolean; last_online_at?: string;
   register_missing?: boolean; communication: string;
-  address?: number; position?: number | null;
+  address?: number | null; position?: number | null;
 };
 type Bus = {
   dtuId: number; code: string; panels: Panel[]; dtuStatus: string;
@@ -115,13 +115,13 @@ async function deleteOffline(bus: Bus, panel?: Panel) {
             <td class="details" :colspan="canDelete ? 7 : 6">
               <el-alert v-if="warning" type="warning" :closable="false" :title="warning" />
               <table>
-                <thead><tr><th>配线架编号</th><th>级联地址</th><th title="DTU 注册上报的物理连接顺序">级联位置</th><th>通信状态</th><th>最后在线</th><th v-if="canDelete">操作</th></tr></thead>
+                <thead><tr><th>配线架编号</th><th title="DTU 注册上报的物理连接顺序">级联位置</th><th>通信地址</th><th>通信状态</th><th>最后在线</th><th v-if="canDelete">操作</th></tr></thead>
                 <tbody>
-                  <tr v-for="p in visiblePanels(bus)" :key="p.id ?? 'gap-' + p.address">
+                  <tr v-for="p in visiblePanels(bus)" :key="p.id ?? 'gap-' + p.position">
                     <td><RouterLink v-if="p.device_id" :to="{ path:'/devices', query:{ dtuId:bus.dtuId, panelId:p.device_id } }">{{ p.panel_id }}</RouterLink>
-                      <span v-else>{{ p.panel_id || p.address + '号配线架（注册缺报）' }}</span></td>
-                    <td>{{ p.address ?? '—' }}</td>
+                      <span v-else>{{ p.panel_id || '位置 ' + p.position + '（注册缺报）' }}</span></td>
                     <td>{{ p.position ?? '—' }}</td>
+                    <td>{{ p.address ?? '—' }}</td>
                     <td :class="p.communication">{{ labels[p.communication] || '未知' }}<small v-if="p.runtime_missing"> · 运行缺报</small></td>
                     <td>{{ p.last_online_at ? formatDateTime(p.last_online_at) : '—' }}</td>
                     <td v-if="canDelete"><button v-if="p.can_delete && p.device_id && p.communication === 'OFFLINE'"

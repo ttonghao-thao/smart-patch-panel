@@ -91,7 +91,8 @@ class FinalSchemaBaselineTest {
                     "V21__direct_links_and_cli_transport.sql", "V22__switch_port_purpose_override.sql", "V23__access.sql",
                     "V24__type_icons_access.sql", "V25__retire_legacy_point_types.sql", "V26__dtu_monitor.sql",
                     "V27__register_gaps.sql", "V28__runtime_panel_offline.sql", "V29__dtu_last_online.sql",
-                    "V30__sparse_panel_census.sql");
+                    "V30__sparse_panel_census.sql",
+                    "V31__physical_panel_inventory.sql");
         }
     }
 

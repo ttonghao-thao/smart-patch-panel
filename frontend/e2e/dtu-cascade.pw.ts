@@ -24,22 +24,22 @@ for (const role of ['OPERATOR', 'VIEWER']) {
         deleted.push(path);
       }
       const panels: Record<string, unknown>[] = [1, 2].map(id => ({
-        id, panel_id: 'PANEL_DTU7_' + id, device_id: id, address: id, communication: 'ONLINE', position: 5
+        id, panel_id: 'PANEL_DTU7_' + id, device_id: id, address: id, communication: 'ONLINE', position: id
       }));
       if (!deleted.includes('/api/devices/73/offline')) panels.push(runtime
-        ? { id: 3, device_id: 73, panel_id: 'PANEL_DTU7_3', address: 3, communication: 'OFFLINE', runtime_missing: true,
+        ? { id: 3, device_id: 73, position: 3, panel_id: 'PANEL_DTU7_3', address: 3, communication: 'OFFLINE', runtime_missing: true,
             can_delete: true, last_online_at: '2026-12-19T01:05:06Z' }
-        : { id: null, address: 3, communication: 'OFFLINE', register_missing: true });
+        : { id: null, address: null, position: 3, communication: 'OFFLINE', register_missing: true });
       const rows = [
         { summary: { dtuId: 7, code: 'DTU7', dtuStatus: 'ONLINE', panels, online: 2, offline: panels.length - 2, unknown: 0,
           controller: { customerId: 'C', deviceId: 70, rack: 'A01', startU: 6, lastOnlineAt: '2026-12-19T02:03:04Z', canDelete: false } },
-          warning: runtime ? null : '注册配线架数量为3，实际上报配线架为2，3号配线架离线' },
+          warning: runtime ? null : '注册配线架数量为3，实际上报配线架为2，级联位置 [3] 注册缺报，按离线展示' },
         { summary: { dtuId: 9, code: 'DTU9', dtuStatus: 'ONLINE', online: 1, offline: 1, unknown: 0,
           controller: { customerId: 'C', deviceId: 90, canDelete: false },
           panels: [
-            { id: 93, address: 3, position: 2, confirmed_position: 99, panel_id: 'PANEL_DTU9_3', communication: 'OFFLINE', runtime_missing: true },
-            { id: 95, address: 5, position: 1, panel_id: 'PANEL_DTU9_5', communication: 'ONLINE' }
-          ] }, warning: '配线架级联地址配置异常：当前 DTU 配置 2 台，实际级联地址 [3, 5]。请运维人员在 DTU 侧按实际级联顺序将地址配置为 [1, 2]。当前配置不影响设备正常通信，但可能影响级联故障位置判断。' },
+            { id: 95, address: 5, position: 1, panel_id: 'PANEL_DTU9_5', communication: 'ONLINE' },
+            { id: 93, address: 3, position: 2, confirmed_position: 99, panel_id: 'PANEL_DTU9_3', communication: 'OFFLINE', runtime_missing: true }
+          ] }, warning: null },
         { summary: { dtuId: 8, code: 'DTU8', dtuStatus: 'OFFLINE', panels: [], online: 0, offline: 0, unknown: 0,
           controller: { customerId: 'C', deviceId: 80, canDelete: true } } }
       ].filter(row => !deleted.includes('/api/devices/' + row.summary.controller.deviceId + '/offline'));
@@ -65,19 +65,20 @@ for (const role of ['OPERATOR', 'VIEWER']) {
     await expect(table.locator('.details')).toHaveCount(0);
     const sparse = table.getByRole('button', { name: 'DTU9' });
     await sparse.click();
-    await expect(table.locator('.details .el-alert')).toContainText('在 DTU 侧');
+    await expect(table.locator('.details .el-alert')).toHaveCount(0);
     await expect(table.locator('.details tbody tr')).toHaveCount(2);
-    await expect(table.locator('.details tbody tr').first().locator('td').nth(2)).toHaveText('2');
-    await expect(table.locator('.details tbody tr').last().locator('td').nth(2)).toHaveText('1');
+    await expect(table.locator('.details tbody tr').first().locator('td').nth(2)).toHaveText('5');
+    await expect(table.locator('.details tbody tr').last().locator('td').nth(2)).toHaveText('3');
+    await expect(table.locator('.details tbody tr td:nth-child(2)')).toHaveText(['1', '2']);
     await expect(table.locator('.details tbody button')).toHaveCount(0);
-    await expect(table.locator('.details tbody tr').first()).toContainText('离线 · 运行缺报');
-    await expect(table.locator('.details tbody tr').last()).toContainText('在线');
+    await expect(table.locator('.details tbody tr').first()).toContainText('在线');
+    await expect(table.locator('.details tbody tr').last()).toContainText('离线 · 运行缺报');
     await sparse.click();
     await table.getByRole('button', { name: 'DTU7' }).click();
-    await expect(table).toContainText('3号配线架离线');
+    await expect(table).toContainText('级联位置 [3] 注册缺报，按离线展示');
     await page.getByLabel('配线架状态').selectOption('OFFLINE');
     await expect(table.locator('.details tbody tr')).toHaveCount(1);
-    await expect(table.locator('.details')).toContainText('3号配线架（注册缺报）');
+    await expect(table.locator('.details')).toContainText('位置 3（注册缺报）');
     await expect(table.locator('.details a, .details button')).toHaveCount(0);
     await page.getByLabel('配线架状态').selectOption('');
     await expect(table.getByTitle('调整安装位置')).toHaveCount(0);
