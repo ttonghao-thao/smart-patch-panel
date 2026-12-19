@@ -291,14 +291,13 @@ class MqttMessageProcessorTest {
     }
 
     @Test
-    void extraFieldsDoNotAllowRegisterPanelCountMismatch() throws Exception {
+    void acceptsExtraRegisteredPanelsForAddressDiagnosis() throws Exception {
         ObjectNode root = (ObjectNode) objectMapper.readTree(FIELD_REGISTER);
         ((ObjectNode) root.get("payload")).put("panel_count", 1);
 
-        assertThatThrownBy(() -> processor.process("线架系统/default_customer/dtu/dtu_001/register", root.toString()))
-            .isInstanceOf(MqttProtocolException.class)
-            .hasMessageContaining("panel_count must match panels length");
-        verify(jdbcTemplate, never()).update(anyString(), any(Object[].class));
+        assertThat(processor.process("线架系统/default_customer/dtu/dtu_001/register", root.toString()))
+            .containsEntry("kind","DTU_REGISTER");
+        verify(jdbcTemplate,times(2)).update(contains("insert into dtu_panels"),any(Object[].class));
     }
 
     @Test

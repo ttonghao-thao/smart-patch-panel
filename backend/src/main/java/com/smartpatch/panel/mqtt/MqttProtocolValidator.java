@@ -105,9 +105,7 @@ public final class MqttProtocolValidator {
             throw new MqttProtocolException("MQTT uptime must be a non-negative duration in milliseconds, not a Unix timestamp");
         }
         JsonNode panels = requireArray(payload, "panels");
-        if (payload.get("panel_count").asInt() != panels.size()) {
-            throw new MqttProtocolException("MQTT panel_count must match panels length");
-        }
+        requireRange("panels.length", panels.size(), 0, 128);
         for (JsonNode panel : panels) {
             requireText(panel, "panel_id");
             requireRange("address", requireInt(panel, "address"), 1, 247);

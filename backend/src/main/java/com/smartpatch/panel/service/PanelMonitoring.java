@@ -40,44 +40,63 @@ public class PanelMonitoring {
         for (int i=1;i<=expected;i++) missing.add(i);
         List<Integer> extra = new ArrayList<>();
         List<Integer> offline = new ArrayList<>();
+        List<Integer> gaps = new ArrayList<>();
+        int lastOnline = 0;
         int reports = 0;
         for (var panel : bus.panels()) {
             Integer address = (Integer)panel.get("address");
             String state = (String)panel.get("communication");
+            if (Boolean.TRUE.equals(panel.get("register_missing"))) {
+                gaps.add(address);
+                missing.remove(address);
+                continue;
+            }
+            if ("ONLINE".equals(state) && address!=null) lastOnline = Math.max(lastOnline,address);
             if ("UNKNOWN".equals(state) && !Boolean.TRUE.equals(panel.get("address_observed"))) continue;
             reports++;
             if (address==null || !missing.remove(address)) extra.add(address);
             if ("OFFLINE".equals(state)) offline.add(address);
         }
-        if (missing.isEmpty() && extra.isEmpty()) return null;
-        return "预期 " + expected + "，核对到 " + reports
+        boolean interrupted = (!gaps.isEmpty() && gaps.get(0)<lastOnline)
+            || (!offline.isEmpty() && offline.get(0)!=null && offline.get(0)<lastOnline);
+        var first = bus.panels().isEmpty() ? Map.of() : bus.panels().get(0);
+        boolean registerMismatch = !gaps.isEmpty() || Boolean.TRUE.equals(first.get("register_excess"));
+        if (missing.isEmpty() && extra.isEmpty() && !registerMismatch && !interrupted) return null;
+        String counts = !registerMismatch ? "预期 " + expected + "，核对到 " + reports
+            : "注册配线架数量为" + first.get("register_expected") + "，实际上报配线架为" + first.get("register_reported");
+        return counts
+            + (gaps.isEmpty() ? "" : "，" + String.join("、",gaps.stream().map(String::valueOf).toList()) + "号配线架离线")
             + (missing.isEmpty() ? "" : "，缺报地址 " + missing)
             + (extra.isEmpty() ? "" : "，异常地址 " + extra)
-            + (offline.isEmpty() ? "" : "，离线地址 " + offline);
+            + (offline.isEmpty() ? "" : "，离线地址 " + offline)
+            + (interrupted ? "；请运维人员检查配线架级联关联，正常级联中断后，后续配线架应同时离线" : "");
     }
 
     public List<Bus> load(Long id) {
         var rows = jdbc.queryForList("""
-            with buses as (
+            with monitored as (
+                select * from dtu_monitor_panels where (?::bigint is null or dtu_id=?)
+            ), buses as (
                 select dtu_id,port_no from dtu_management_ports
-                union select dtu_id,null from dtu_panels where active and management_port is null
+                union select dtu_id,null from monitored where management_port is null
             )
             select d.id as controller, d.code,d.name,d.online_status,b.port_no,d.panel_count,d.monitor_hidden,
-                p.address,p.position,p.management_port,
+                m.address,p.position,m.management_port,m.register_missing,m.register_online,
+                m.register_expected,m.register_reported,m.register_excess,
                 (p.status_received_at >= now()-interval '5 minutes'
                     and p.status_sample_ms between extract(epoch from now()-interval '5 minutes')*1000
                         and extract(epoch from now()+interval '30 seconds')*1000
                     and (d.last_outage_at is null or (p.status_received_at>d.last_outage_at
-                        and p.status_sample_ms>extract(epoch from d.last_outage_at)*1000))
-                 or (d.last_register_at >= now()-interval '5 minutes' and p.last_seen_at>=d.last_register_at
-                    and p.status_received_at is null)) as address_observed,
+                        and p.status_sample_ms>extract(epoch from d.last_outage_at::timestamptz)*1000))) as address_observed,
                 concat_ws(' / ',building.name,f.name,room.name,r.name) as location,
-                p.id,p.device_id,p.panel_id,p.confirmed_position,p.topology_updated_at,p.communication,
-                p.last_success_at,p.offline_since,p.status_received_at,p.status_sample_ms,
+                p.id,p.device_id,p.panel_id,p.confirmed_position,p.topology_updated_at,m.communication,
+                p.last_success_at,case when m.register_missing then d.last_register_at else p.offline_since end as offline_since,
+                p.status_received_at,p.status_sample_ms,
                 coalesce(nullif(n.panel_name,''),dev.device_id,p.panel_id) as panel_name,
                 a.id as alert_id,a.title as alert_title
             from dtu_controllers d left join buses b on b.dtu_id=d.id
-            left join panel_runtime p on p.dtu_id=d.id and p.active and p.management_port is not distinct from b.port_no
+            left join monitored m on m.dtu_id=d.id and m.management_port is not distinct from b.port_no
+            left join dtu_panels p on p.id=m.id
             left join devices dev on dev.id=p.device_id
             left join nms_patch_panels n on n.device_id=p.device_id and n.panel_code=p.panel_id and n.dtu_id=d.id
             left join racks r on r.id=coalesce(dev.rack_id,d.rack_id)
@@ -86,15 +105,16 @@ public class PanelMonitoring {
             left join lateral (
                 select id,title from alerts where lifecycle_status in ('ACTIVE','ACKED','PROCESSING')
                   and (merge_key='DTU:'||d.id
-                    or (merge_key='BUS:'||d.id||':'||coalesce(b.port_no,0) and p.communication<>'ONLINE')
+                    or (merge_key='BUS:'||d.id||':'||coalesce(b.port_no,0) and m.communication<>'ONLINE')
+                    or (merge_key='CASCADE:'||d.id and m.register_missing)
                     or merge_key in ('CHANGE:TOPOLOGY:'||p.id,'CHANGE:COMMUNICATION:'||p.id)
                     or (source_type='PATCH_PANEL_PORT' and source_id in
                         (select id from nms_patch_panel_ports where patch_panel_id=n.id)))
                 order by (merge_key='DTU:'||d.id) desc nulls last, last_seen_at desc limit 1
             ) a on true
             where not d.archived and (?::bigint is null or d.id=?)
-            order by d.id,b.port_no nulls last,p.address nulls last,p.id
-            """, id,id);
+            order by d.id,b.port_no nulls last,m.address nulls last,p.id
+            """, id,id,id,id);
         Map<String,List<Map<String,Object>>> groups = new LinkedHashMap<>();
         for (var row : rows) groups.computeIfAbsent(row.get("controller")+":"+row.get("port_no"),
             ignored -> new ArrayList<>()).add(row);
@@ -103,7 +123,7 @@ public class PanelMonitoring {
 
     static Bus summarize(List<Map<String,Object>> rows) {
         var first = rows.get(0);
-        var panels = rows.stream().filter(row -> row.get("id") != null).toList();
+        var panels = rows.stream().filter(row -> row.get("id") != null || Boolean.TRUE.equals(row.get("register_missing"))).toList();
         return summarize(((Number)first.get("controller")).longValue(), (String)first.get("code"),
             (String)first.get("name"), (String)first.get("location"), (String)first.get("online_status"),
             (Integer)first.get("port_no"),panels,(Integer)first.get("panel_count"),Boolean.TRUE.equals(first.get("monitor_hidden")));

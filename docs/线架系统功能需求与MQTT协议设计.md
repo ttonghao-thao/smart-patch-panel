@@ -625,14 +625,18 @@ add 43 00 CRC_L CRC_H
 |------|------|------|------|
 | `firmware_version` | string | 是 | DTU 固件版本 |
 | `hardware_version` | string | 否 | DTU 硬件版本 |
-| `panel_count` | int | 是 | 当前已配置的配线架数量，必须与 `panels` 数组长度一致 |
+| `panel_count` | int | 是 | 当前配置数量 N，0～128。与明细数量不一致时仍接收并告警 |
 | `network_type` | string | 是 | 网络类型：`ethernet`、`wifi`、`4g`、`5g` |
 | `signal_strength` | int/null | 否 | 无线信号强度（dBm）；`ethernet` 时填 `null` |
 | `uptime` | long | 是 | DTU 本次运行时长，单位毫秒 |
-| `panels` | array | 是 | 已配置的配线架列表 |
+| `panels` | array | 是 | 本次实际返回的配线架列表，0～128 项，允许空数组 |
 | `panels[].panel_id` | string | 是 | 业务系统侧为该面板分配的逻辑 ID |
 | `panels[].address` | int | 是 | Modbus 从机地址 |
 | `panels[].position` | int | 是 | 物理级联顺序，从 1 开始 |
+
+平台按 1～N 核对注册明细。有效明细按地址显示在线，预期范围内缺失的地址按注册缺报显示离线。缺失地址后仍有在线配线架时，保留后续设备的真实状态，并提示运维检查级联关联。数量、顺序和连续性异常不导致整包拒收。必填字段、字段类型、取值范围及身份冲突保护仍生效。
+
+例如 N=3 时，返回 1、2 表示 3 号离线。返回 1、3 表示 2 号离线，需检查级联关联。两种情况下监控均显示 2 台在线、1 台离线。缺报不删除历史归属，也不创建未知设备。
 
 > `panel_id` 由 DTU 在地址配置阶段按 `PANEL_{dtu_id}_{address}` 生成（例如 `PANEL_DTU001_1`），并在注册消息中上报。DTU或RS485地址变化即形成新的配线架资产身份；仅机柜/U位变化不改变身份。
 

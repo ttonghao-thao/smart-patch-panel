@@ -7,7 +7,8 @@ import { useAuthStore } from '../stores/auth';
 import { formatDateTime } from '../utils/opsMonitor';
 
 type Panel = {
-  id: number; panel_id: string; panel_name: string; device_id: number; communication: string;
+  id: number | null; panel_id?: string; panel_name?: string; device_id?: number;
+  register_missing?: boolean; register_online?: boolean; communication: string;
   address?: number; management_port?: number; position?: number; confirmed_position?: number; last_success_at?: string; offline_since?: string; topology_updated_at?: string;
   status_sample_ms?: number; alert_id?: number; alert_title?: string;
 };
@@ -72,7 +73,7 @@ function edit(panel: Panel) {
 }
 async function save() {
   const panel = editing.value;
-  if (!panel || saving.value) return;
+  if (!panel?.id || saving.value) return;
   saving.value = true;
   try {
     await http.put(`/dtu-ports/${props.dtuId}/panels/${panel.id}`, {
@@ -110,21 +111,23 @@ async function save() {
         <tbody v-for="bus in rows" :key="bus.dtuId">
           <tr class="summary">
             <td>{{ bus.code }}</td>
-            <td colspan="3">预期 {{ bus.expected ?? '—' }} 台 · 关联 {{ bus.panels.length }} 台</td>
+            <td colspan="3">预期 {{ bus.expected ?? '—' }} 台 · 已关联 {{ bus.panels.filter(p => p.id != null).length }} 台</td>
             <td>在线 {{ bus.online }} · 离线 {{ bus.offline }} · 未知 {{ bus.unknown }}</td>
-            <td :class="bus.state">{{ ['ONLINE','OFFLINE'].includes(bus.state) ? (warning ? '已报设备' : '全部') : '' }}{{ labels[bus.state] }}</td>
+            <td :class="bus.state">{{ ['ONLINE','OFFLINE'].includes(bus.state) ? '全部' : '' }}{{ labels[bus.state] }}</td>
             <td><span title="配线架最近状态上报">{{ lastReport(bus) }}</span></td>
             <td colspan="2">{{ bus.panels.filter(p => p.alert_id).length }} 台涉及告警</td>
             <td v-if="canEdit"></td>
           </tr>
-          <tr v-for="p in bus.panels.filter(item => !filter || item.communication === filter)" :key="p.id">
+          <tr v-for="p in bus.panels.filter(item => !filter || item.communication === filter)" :key="p.id ?? 'gap-' + p.address">
             <td>{{ bus.code }}</td><td>{{ p.management_port ?? '—' }}</td><td>{{ p.address ?? '—' }}</td>
             <td>{{ p.confirmed_position ?? p.position ?? '—' }}{{ p.confirmed_position ? ' · 已确认' : '' }}</td>
-            <td><RouterLink :to="{ path:'/devices', query:{ dtuId:bus.dtuId, panelId:p.device_id } }">{{ p.panel_name && p.panel_name !== p.panel_id ? p.panel_name + ' · ' : '' }}{{ p.panel_id }}</RouterLink></td>
-            <td :class="p.communication">{{ labels[p.communication] }}</td>
+            <td><RouterLink v-if="p.device_id" :to="{ path:'/devices', query:{ dtuId:bus.dtuId, panelId:p.device_id } }">{{ p.panel_name && p.panel_name !== p.panel_id ? p.panel_name + ' · ' : '' }}{{ p.panel_id }}</RouterLink>
+              <span v-else>{{ p.panel_id || p.address + '号配线架（注册缺报）' }}</span>
+            </td>
+            <td :class="p.communication">{{ labels[p.communication] }}<small v-if="p.register_missing || p.register_online"> · {{ p.register_missing ? '注册缺报' : '注册上报' }}</small></td>
             <td>{{ p.last_success_at ? formatDateTime(p.last_success_at) : '暂无心跳记录' }}</td><td>{{ minutes(p) }}</td>
             <td><RouterLink v-if="p.alert_id" :title="p.alert_title" class="alert-title" :to="'/phase2/alerts?alertId=' + p.alert_id">{{ p.alert_title }}</RouterLink><span v-else>—</span></td>
-            <td v-if="canEdit"><button :title="p.topology_updated_at" @click="edit(p)">调整</button></td>
+            <td v-if="canEdit"><button v-if="p.id != null" :title="p.topology_updated_at" @click="edit(p)">调整</button></td>
           </tr>
         </tbody>
       </table>

@@ -178,6 +178,80 @@ class MonitoringPostgresTest {
             "CASCADE:"+id)).isEqualTo("RECOVERED");
     }
 
+    private long registerPanels(long time,int expected,int... addresses) {
+        String panels=java.util.Arrays.stream(addresses).mapToObj(i ->
+            "{\"panel_id\":\"GAP"+i+"\",\"address\":"+i+",\"position\":"+i+"}")
+            .collect(java.util.stream.Collectors.joining(","));
+        processor.process("线架系统/CUST_001/dtu/GAP27/register","""
+            {"msg_id":"regGap%d","timestamp":%d,"dtu_id":"GAP27","type":"REGISTER",
+            "payload":{"network_type":"ethernet","firmware_version":"lab","uptime":2000,
+            "panel_count":%d,"panels":[%s]}}
+            """.formatted(time,time,expected,panels));
+        return jdbc.queryForObject("select id from dtu_controllers where code='GAP27'",Long.class);
+    }
+
+    @Test void tailGapShowsOfflineAndRecoversFromNewerPanelStatus() {
+        long t=System.currentTimeMillis()-5000;
+        long id=registerPanels(t,3,1,2);
+        var result=monitoring.cascade(id).orElseThrow();
+        assertThat(result.warning()).isEqualTo("注册配线架数量为3，实际上报配线架为2，3号配线架离线");
+        assertThat(result.summary().online()).isEqualTo(2);
+        assertThat(result.summary().offline()).isEqualTo(1);
+        assertThat(result.summary().panels().get(2)).containsEntry("id",null).containsEntry("register_missing",true);
+        assertThat(jdbc.queryForObject("select count(*) from dtu_panels where dtu_id=?",Integer.class,id)).isEqualTo(2);
+        assertThat((java.util.Map<?,?>)ops.snapshot(id).get("device")).satisfies(device -> {
+            assertThat(device.get("panelCount")).isEqualTo(3);
+            assertThat(device.get("panelOnline")).isEqualTo(2);
+            assertThat(device.get("panelOffline")).isEqualTo(1);
+        });
+        cascade.check();
+        cascade.check();
+        assertThat(jdbc.queryForList("select content from alerts where source_type='DTU' and source_id=?",
+            String.class,id)).containsExactly(result.warning());
+        processor.process("线架系统/CUST_001/patchpanel/GAP27/GAP3/status","""
+            {"msg_id":"back27","timestamp":%d,"dtu_id":"GAP27","type":"STATUS",
+            "payload":{"panel_id":"GAP3","address":3,"position":3,"online":true,"last_poll_time":%d,"ports":[]}}
+            """.formatted(t+1000,t+1000));
+        cascade.check();
+        assertThat(monitoring.cascade(id).orElseThrow().summary().online()).isEqualTo(3);
+        assertThat(jdbc.queryForObject("select lifecycle_status from alerts where merge_key=?",String.class,
+            "CASCADE:"+id)).isEqualTo("RECOVERED");
+    }
+
+    @Test void middleGapOverridesOldInventoryAndPreservesIdentity() {
+        long t=System.currentTimeMillis()-5000;
+        long id=registerPanels(t,3,1,2,3);
+        Long row=jdbc.queryForObject("select id from dtu_panels where dtu_id=? and address=2",Long.class,id);
+        registerPanels(t+1000,3,1,3);
+        var result=monitoring.cascade(id).orElseThrow();
+        assertThat(result.warning()).contains("2号配线架离线","请运维人员检查配线架级联关联");
+        assertThat(result.summary().panels()).extracting(p -> p.get("communication"))
+            .containsExactly("ONLINE","OFFLINE","ONLINE");
+        assertThat(result.summary().panels().get(1)).containsEntry("id",row);
+        cascade.check();
+        registerPanels(t+2000,3,1,2,3);
+        cascade.check();
+        assertThat(monitoring.cascade(id).orElseThrow().warning()).isNull();
+        assertThat(jdbc.queryForObject("select lifecycle_status from alerts where merge_key=?",String.class,
+            "CASCADE:"+id)).isEqualTo("RECOVERED");
+    }
+
+    @Test void repeatedAddressDoesNotInflateOnlineCountOrHideExcess() {
+        long id=registerPanels(System.currentTimeMillis(),2,1,2,2);
+        var result=monitoring.cascade(id).orElseThrow();
+        assertThat(result.summary().online()).isEqualTo(2);
+        assertThat(result.warning()).contains("注册配线架数量为2，实际上报配线架为3");
+    }
+
+    @Test void emptyRegisterProjectsOnlyReadOnlyOfflineSlots() {
+        long id=registerPanels(System.currentTimeMillis(),3);
+        var result=monitoring.cascade(id).orElseThrow();
+        assertThat(result.summary().offline()).isEqualTo(3);
+        assertThat(result.warning()).contains("实际上报配线架为0","1、2、3号配线架离线");
+        cascade.check();
+        assertThat(jdbc.queryForObject("select count(*) from dtu_panels where dtu_id=?",Integer.class,id)).isZero();
+    }
+
     @Test void missingRegisterEntryAndDelayedStatusCannotRemoveOwnership() {
         long t=System.currentTimeMillis()-5000;
         String topic="线架系统/CUST_001/dtu/MONTST/register";

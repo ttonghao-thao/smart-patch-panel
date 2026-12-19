@@ -144,7 +144,7 @@ GET /api/port-overview/events为认证text/event-stream；只发变化标识，�
 
 | Payload分支 | 当前主字段与校验 |
 |---|---|
-| REGISTER | firmware_version、network_type、panel_count、uptime、panels；可选hardware_version、signal_strength、discovery_request_id；uptime为非负毫秒时长；panel_count等于数组长度；panel含panel_id/address/position |
+| REGISTER | firmware_version、network_type、panel_count、uptime、panels；可选hardware_version、signal_strength、discovery_request_id；uptime为非负毫秒时长；panel_count 与数组长度各为 0～128，数量不符接收并告警；panel含panel_id/address/position |
 | DTU STATUS | network_status、panel_online/offline、mqtt_connected、rs485_status；可选 CPU/内存及 panel_count（0～128，省略保留）；OTA和LWT按独立分支校验 |
 | EVENT | panel_id、port_id、event_id、event_type及jumper_uid/previous_jumper_uid；CONNECT新有旧空、DISCONNECT新空旧有、MOVE新旧均有且不同 |
 | ALARM | panel_id、port_id、alarm_type、severity、expected_jumper_uid、actual_jumper_uid；ILLEGAL_CONNECT实际UID与期望不同，ILLEGAL_DISCONNECT实际为空；WARNING/CRITICAL |
@@ -355,7 +355,7 @@ I29 内部契约已由用户批准。`jobId` 按正十进制 ASCII 字符串传�
 
 | 方法与路径 | 契约 |
 |---|---|
-| GET /api/dtu-ports?dtuId= | 可省略 ID。按 DTU 和管理口分组，port 为空表示未设置。返回 state、online、offline、unknown 和 panels。通信为 ONLINE、OFFLINE、UNKNOWN、UNREACHABLE，口另有 EMPTY、PARTIAL。 |
+| GET /api/dtu-ports?dtuId= | 可省略 ID。按 DTU 和管理口分组，port 为空表示未设置。返回 state、online、offline、unknown 和 panels。两种监控查询及 snapshot 按 V27 统计。register_missing 标识注册缺报离线，register_online 标识注册上报在线。缺报且无资产的行仅有地址和监控信息，id、device_id、panel_id 为空，禁止编辑或跳转资产。通信为 ONLINE、OFFLINE、UNKNOWN、UNREACHABLE，口另有 EMPTY、PARTIAL。 |
 | GET /api/dtu-ports/{id}/cascade | 登录后读取单台 DTU 的 summary 和 warning。summary.expected 为配置数，panels 按 address 排序，management_port 可空，confirmed_position 优先于 position。已移除返回 404。 |
 | PUT /api/dtu-ports/{id}/panels/{rowId} | ADMIN、SUPER_ADMIN、OPERATOR 覆盖管理口 port 和人工安装位置 position，各为 1～128 或 null，省略或 null 清除。rowId 为 dtu_panels.id，同口位置冲突或归属变化返回 409。 |
 | DELETE /api/ops-monitor/dtus/{id} | ADMIN、SUPER_ADMIN、OPERATOR 从监控列表移除非在线控制器，在线或重复移除返回 409。GET /api/ops-monitor/dtus 通过 monitor_hidden 标记，固件页仍可查。成功无响应体。 |

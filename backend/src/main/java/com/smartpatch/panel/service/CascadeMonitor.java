@@ -6,6 +6,9 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.event.TransactionalEventListener;
 
 @Service
 @RequiredArgsConstructor
@@ -37,6 +40,26 @@ public class CascadeMonitor {
         return new Finding("PANEL_MULTIPLE",false,"多设备离线，检查总线通信质量");
     }
 
+    @TransactionalEventListener(condition = "#root.args[0].type() == 'DTU_REGISTER'")
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void onRegister(PortOverviewChanged event) {
+        var buses = monitoring.load(event.dtuId());
+        if (!buses.isEmpty() && "ONLINE".equals(buses.get(0).dtuStatus())) observeInventory(buses,true);
+    }
+
+    private void observeInventory(List<PanelMonitoring.Bus> buses, boolean checkRecovery) {
+        var cascade = PanelMonitoring.combine(buses);
+        var summary = cascade.summary();
+        long id = summary.dtuId();
+        String key = "CASCADE:"+id;
+        if (cascade.warning()!=null) {
+            alerts.observe(key,"DTU_PANEL_MISMATCH",false,"DTU",id,
+                summary.code()+" · RS-485 级联异常",cascade.warning(),Map.of("ports",buses));
+        } else if (checkRecovery && summary.expected()!=null && summary.unknown()==0) {
+            alerts.observe(key,null,false,"DTU",id,"","配线架数量和级联地址已核实",Map.of());
+        }
+    }
+
     @Scheduled(fixedDelayString="${app.monitor.check-ms:30000}")
     public void check() {
         Set<String> active = new HashSet<>(jdbc.queryForList("""
@@ -53,20 +76,17 @@ public class CascadeMonitor {
             }
             if (!"ONLINE".equals(bus.dtuStatus())) return;
             if (active.contains("DTU:"+id)) alerts.observe("DTU:"+id,null,false,"DTU",id,"","DTU 已恢复有效通信",Map.of());
-            String inventoryKey = "CASCADE:"+id;
-            var cascade = PanelMonitoring.combine(buses);
-            if (cascade.warning()!=null) {
-                alerts.observe(inventoryKey,"DTU_PANEL_MISMATCH",false,"DTU",id,
-                    bus.code()+" · RS-485 级联异常",cascade.warning(),Map.of("ports",buses));
-            } else if (bus.expected()!=null && cascade.summary().unknown()==0 && active.contains(inventoryKey)) {
-                alerts.observe(inventoryKey,null,false,"DTU",id,"","数量和地址已核实，全部在线",Map.of());
-            }
-            for (var item : buses) {
-                if (item.panels().isEmpty()) continue;
+            observeInventory(buses,active.contains("CASCADE:"+id));
+            for (var busGroup : buses) {
+                // Missing REGISTER slots are already covered by the controller alert.
+                var actual = busGroup.panels().stream()
+                    .filter(p -> !Boolean.TRUE.equals(p.get("register_missing"))).toList();
+                if (actual.isEmpty()) continue;
+                var item = actual.size()==busGroup.panels().size() ? busGroup : PanelMonitoring.summarize(actual);
                 String key = "BUS:"+id+":"+Objects.requireNonNullElse(item.port(),0);
                 var finding = analyze(item);
                 if (finding==null) {
-                    if (active.contains(key)) alerts.observe(key,null,false,"DTU",id,"","全部配线架已收到有效心跳",Map.of());
+                    if (busGroup.offline()==0 && active.contains(key)) alerts.observe(key,null,false,"DTU",id,"","全部配线架已恢复通信",Map.of());
                     continue;
                 }
                 if (item.unknown()>0 && active.contains(key)) continue;

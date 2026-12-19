@@ -164,7 +164,7 @@ public class OpsMonitorController {
                 select count(*)::integer as registered,
                        count(*) filter(where communication='ONLINE')::integer as connected,
                        count(*) filter(where communication='OFFLINE')::integer as disconnected
-                from panel_runtime where dtu_id=d.id and active
+                from dtu_monitor_panels where dtu_id=d.id
             ) totals
             where id = ? and archived = false
             """,

@@ -4,6 +4,8 @@
 
 ## 索引
 
+- [DTU-27 REGISTER 数量与地址缺口](2026-12-19-register-gaps.md)
+
 - [DTU-26 RS-485 级联监控](2026-12-19-cascade.md)
 
 - [BASIC-25 菜单与历史用途清理](2026-12-18-basic-navigation.md)
