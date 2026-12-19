@@ -60,8 +60,8 @@ public class CascadeMonitor {
         recheck(id,null);
     }
 
-    public void afterPanelDeletion(long id,Integer port) {
-        recheck(id,"BUS:"+id+":"+Objects.requireNonNullElse(port,0));
+    public void afterPanelDeletion(long id) {
+        recheck(id,"BUS:"+id+":1");
     }
 
     private void recheck(long id,String deletedBus) {
@@ -89,6 +89,15 @@ public class CascadeMonitor {
         }
         if (!"ONLINE".equals(bus.dtuStatus())) return;
         if (active.contains("DTU:"+id)) alerts.observe("DTU:"+id,null,false,"DTU",id,"","DTU 已恢复有效通信",Map.of());
+        // Legacy port-specific incidents need positive recovery evidence too.
+        if (bus.offline()==0 && bus.unknown()==0 && bus.online()>0) {
+            String prefix = "BUS:"+id+":";
+            for (String key : active) {
+                if (key!=null && key.startsWith(prefix) && !key.equals(prefix+"1")) {
+                    alerts.observe(key,null,false,"DTU",id,"","单管理口级联已全部恢复通信",Map.of());
+                }
+            }
+        }
         observeInventory(buses,active.contains("CASCADE:"+id));
         for (var busGroup : buses) {
             // Missing REGISTER slots are already covered by the controller alert.

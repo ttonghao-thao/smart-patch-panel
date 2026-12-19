@@ -16,7 +16,7 @@ class MqttProtocolUptimeTest {
              "uptime":1785773574000,"panels":[]}
             """);
 
-        assertThatThrownBy(() -> MqttProtocolValidator.validateRegisterPayload(payload))
+        assertThatThrownBy(() -> MqttProtocolValidator.validateRegisterPayload(payload, "DTU_001"))
             .isInstanceOf(MqttProtocolException.class)
             .hasMessageContaining("not a Unix timestamp");
     }

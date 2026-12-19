@@ -7,6 +7,8 @@ V26 在 dtu_controllers 增加 monitor_hidden，默认 false。仅影响监控�
 
 ## 运行 Schema
 
+V29 在 dtu_controllers 增加 last_online_at，REGISTER 或在线 STATUS 更新。升级时在线设备取最近心跳与注册时间的较新值，离线设备仅回填有记录的注册时间。registered_monitor_panels 将管理口统一投影为 1，保留历史原值。注册地址超出配置数量时仍提示地址差异，不按 1～N 推测离线行。
+
 V28 为 dtu_controllers 增加 panel_summary_ms（最近有效在线汇总时间）、panel_deficit_ms（离线数量变化时的观测分界）及 removed_panel_addresses（本次注册中人工删除的地址）。dtu_monitor_panels 在 V27 注册结果上比对逐台通信与 DTU 汇总，panel_asset_ownership 保留 V18 归属约束并使用运行离线结果。人工删除保留 DTU 原始配置数量，下一次 REGISTER 清除删除记录，相应配线架恢复上报也会清除该地址。panel_runtime 和端口实测证据不变。
 
 V27 在 dtu_controllers 保存最近 REGISTER 的 register_expected、register_reported、register_addresses 和 register_sample_ms，分别对应配置数量、原始明细数、接受的地址和报文时间。升级前无快照时沿用原有状态。dtu_monitor_panels 仅供监控使用，缺号按地址补只读行，已有资产继续使用原主键。后续配线架 STATUS 按采样时间接替注册判断。控制器中断或配置数改变后停用原注册判断。V28 扩展了资产删除可用的运行证据。
@@ -77,7 +79,7 @@ V6 引入 `device_types`、`port_types`、`info_point_types`、`room_types`，�
 |---|---|---|
 | DTU | dtu_controllers.id；customer_id+code，其中code承接dtu_id；关联devices资产 | 平台保存注册/心跳/在线/指标；正常MQTT路径按复合身份及大小写精确匹配 |
 | PatchPanel | dtu_panels.identity_key以DTU数据库主键+RS485 address识别资产并关联devices；nms_patch_panels是NMS投影 | DTU或address变化创建新资产；仅devices.rack_id/start_u变化仍是同一资产。协议panel_id按PANEL_{dtu_id}_{address}生成并用于设备通信 |
-| RS485节点 | nms_dtu_rs485_nodes及dtu_panels.address/position | address为总线地址，position为级联物理顺序，均不是U位；平台只读上报拓扑，不执行串口轮询 |
+| RS485节点 | nms_dtu_rs485_nodes及dtu_panels.address/position | 每台 DTU 一个管理口，address为 1～127 的总线地址，position为级联物理顺序，均不是U位；平台只读上报拓扑，不执行串口轮询 |
 | DTU指标 | dtu_env_readings、dtu_status_metric_readings | 环境温湿度与CPU/内存/硬件温度分表；无采样时间的环境消息不新增读数 |
 
 同一DTU活动配线架使用组级default_panel_model_id策略，后续新同步设备继承。资产IP是资料，配线架IP不参与MQTT通信；控制DTU关系在dtu_panels，不是devices上的dtu_controller_id列。
@@ -174,7 +176,7 @@ commands/command_logs、查询等待集合和映射目标描述控制生命周�
 - V14 增加策略速率基线、重要端口标志、switch_port_samples 性能序列和 switch_port_location 关系视图。switch_delta 遇到运行时间不递增或无法解释的清零返回空。仅高位到低位的边界变化按回绕处理。高速端口缺少可信高容量计数时宁可缺测。
 - V16 的 switch_traps.binding_hash 用于去重，switch_trap_packets 以 trap_id 引用汇总，随汇总过期级联删除。每次接收的 header 与有序 bindings 保存在 detail JSONB。旧汇总无明细，无法还原被覆盖或脱敏的值。
 - V17 的 panel_runtime 使用会话时区把 last_outage_at 转为时间点再比较协议毫秒值，保留原有五分钟与恢复判定条件。
-- V15 允许旧 RS485 投影级联位置为空，增加 DTU 最近中断时钟。panel_runtime 优先判上级不可达，两侧样本超出五分钟、缺报或尚无中断后的新证据均为未知。最后成功时间来自有效 last_poll_time，不能用离线报文时间或当前时间填补。自动发现的身份仍为 DTU 主键与地址，管理员显式迁移是保留资产主键的例外。
+- V15 允许旧 RS485 投影级联位置为空，增加 DTU 最近中断时钟。panel_runtime 优先判上级不可达，两侧样本超出五分钟、缺报或尚无中断后的新证据均为未知。最后成功时间来自有效 last_poll_time，不能用离线报文时间或当前时间填补。自动发现的身份仍为 DTU 主键与地址，V29 起上架只校验既有关系，不支持通过改绑保留原主键。
 
 ## V23 接入设备
 

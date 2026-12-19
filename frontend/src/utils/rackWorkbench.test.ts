@@ -267,7 +267,8 @@ describe('rack workbench model', () => {
     expect(rackPageSource).toContain('/devices/dtu-options-for-rack');
     expect(rackPageSource).toContain('label="控制 DTU" required');
     expect(rackPageSource).toContain('dtuControllerId: isPatchPanelDevice.value ? switchForm.value.dtuControllerId : null');
-    expect(rackPageSource).toContain('dtuOptions.value.find((option) => option.same_rack)?.id');
+    expect(rackPageSource).not.toContain('dtuOptions.value.find((option) => option.same_rack)?.id');
+    expect(rackPageSource).toContain('Number(device.dtu_controller_id || 0)');
     expect(rackPageSource).not.toContain("await http.post<SnapshotRackDevice>('/devices'");
     expect(rackPageSource).not.toContain('label="设备名称"');
     expect(rackPageSource).not.toContain('label="设备编号"');

@@ -4,6 +4,8 @@
 
 ## 索引
 
+- [DTU-29 多 DTU 单管理口级联](2026-12-19-dtu-overview.md)
+
 - [DTU-28 运行缺报、告警和删除](2026-12-19-runtime-offline.md)
 
 - [DTU-27 REGISTER 数量与地址缺口](2026-12-19-register-gaps.md)

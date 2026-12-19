@@ -64,7 +64,7 @@
 
 `GET /api/nms-mac/timeline`、事件详情及仪表盘近期事件共用位置查询。switch_name、port_name、info_point_code 优先用事件快照。历史证据不足时字段可空。名称可还原但实体已删除时，不提供失效的实体跳转。
 
-`PUT /api/devices/{id}` 首次上架 MQTT 配线架时，若请求省略 `dtuControllerId`，服务端按配线架资产主键确认已有活动控制关系。控制 DTU 须为未归档的 MQTT DTU，配线架已登记租户时须与 DTU 租户一致。查无有效关联时返回 400。有有效关联时沿用该配线架的 MQTT 身份，按设备型号校验机柜容量和 U 位占用并保存安装位置。
+`PUT /api/devices/{id}` 首次上架 MQTT 配线架时，若请求省略 `dtuControllerId`，服务端按配线架资产主键确认已有活动控制关系。控制 DTU 须为未归档的 MQTT DTU，配线架已登记租户时须与 DTU 租户一致。查无有效关联时返回 400。有有效关联时沿用该配线架的 MQTT 身份，按设备型号校验机柜容量和 U 位占用并保存安装位置。设备更新及 `PUT /api/devices/{id}/rack-placement` 提交的 dtuControllerId 必须匹配活动注册关系，否则返回 409。
 
 ### 关键REST写入契约
 
@@ -144,8 +144,8 @@ GET /api/port-overview/events为认证text/event-stream；只发变化标识，�
 
 | Payload分支 | 当前主字段与校验 |
 |---|---|
-| REGISTER | firmware_version、network_type、panel_count、uptime、panels；可选hardware_version、signal_strength、discovery_request_id；uptime为非负毫秒时长；panel_count 与数组长度各为 0～128，数量不符接收并告警；panel含panel_id/address/position |
-| DTU STATUS | network_status、panel_online/offline、mqtt_connected、rs485_status；可选 CPU/内存及 panel_count（0～128，省略保留）；OTA和LWT按独立分支校验 |
+| REGISTER | firmware_version、network_type、panel_count、uptime、panels；可选hardware_version、signal_strength、discovery_request_id；uptime为非负毫秒时长；panel_count 与数组长度各为 0～127，数量不符接收并告警；panel含panel_id/address/position |
+| DTU STATUS | network_status、panel_online/offline、mqtt_connected、rs485_status；可选 CPU/内存及 panel_count（0～127，省略保留）；OTA和LWT按独立分支校验 |
 | EVENT | panel_id、port_id、event_id、event_type及jumper_uid/previous_jumper_uid；CONNECT新有旧空、DISCONNECT新空旧有、MOVE新旧均有且不同 |
 | ALARM | panel_id、port_id、alarm_type、severity、expected_jumper_uid、actual_jumper_uid；ILLEGAL_CONNECT实际UID与期望不同，ILLEGAL_DISCONNECT实际为空；WARNING/CRITICAL |
 | Panel STATUS | panel_id/position/address/online/last_poll_time/ports；ports含port_id、status、jumper_uid等快照字段 |
@@ -154,7 +154,7 @@ GET /api/port-overview/events为认证text/event-stream；只发变化标识，�
 | RESPONSE | original_msg_id、command、success、result、error_code、error_message；成功为0+对象result+null错误，失败为非0+null结果+非空错误字符串；错误码白名单见Validator |
 | 配置items | heartbeat_interval 10～3600、poll_interval_ms 100～10000、modbus_timeout_ms 200～5000、mqtt_keepalive 10～300、event_debounce_ms 0～5000、alarm_enabled布尔；其他键拒绝 |
 
-逻辑端口1～24；address 1～247，position 1～128；jumper_uid为16位大写hex。该表提炼主字段，完整字段以[协议源](线架系统功能需求与MQTT协议设计.md)对应消息章节为准，不因实现读取了额外字段而将其升级为协议要求。字段存在、null和必填条件的校验实现见[MqttProtocolValidator.java](../backend/src/main/java/com/smartpatch/panel/mqtt/MqttProtocolValidator.java)，Topic路由见[MqttTopicRouter.java](../backend/src/main/java/com/smartpatch/panel/mqtt/MqttTopicRouter.java)。
+逻辑端口1～24；address 1～127，position 1～128；jumper_uid为16位大写hex。该表提炼主字段，完整字段以[协议源](线架系统功能需求与MQTT协议设计.md)对应消息章节为准，不因实现读取了额外字段而将其升级为协议要求。字段存在、null和必填条件的校验实现见[MqttProtocolValidator.java](../backend/src/main/java/com/smartpatch/panel/mqtt/MqttProtocolValidator.java)，Topic路由见[MqttTopicRouter.java](../backend/src/main/java/com/smartpatch/panel/mqtt/MqttTopicRouter.java)。
 
 跳线状态是配线架端观测，不能构造精确跳线对。
 
@@ -181,7 +181,7 @@ CONTROL.payload={command,target,params}。下表target为报文目标，不是RE
 
 默认QoS=1；panel status/env订阅QoS=0，其余用配置值；下发retained=false。入站独立收件箱、未知DTU重放与错误持久化见[架构](ARCHITECTURE.md)。
 
-原始协议[源文件](线架系统功能需求与MQTT协议设计.md)与[帮助页副本](../frontend/public/docs/mqtt-protocol.md)当前一致。panel_id按DTU与RS485地址生成；二者任一变化视为新资产，机柜/U位变化不改变身份。后续协议变更仍须同步源、副本、校验/处理器和测试，并明确设备兼容影响。
+原始协议[源文件](线架系统功能需求与MQTT协议设计.md)与[帮助页副本](../frontend/public/docs/mqtt-protocol.md)当前一致。REGISTER 和配线架 STATUS 校验 panel_id 精确等于 `PANEL_{dtu_id}_{address}`，不符拒收；二者任一变化视为新资产，机柜/U位变化不改变身份。后续协议变更仍须同步源、副本、校验/处理器和测试，并明确设备兼容影响。
 
 证据：[MqttStatusCommandTracker.java](../backend/src/main/java/com/smartpatch/panel/mqtt/MqttStatusCommandTracker.java)、[MqttCommandTimeoutService.java](../backend/src/main/java/com/smartpatch/panel/mqtt/MqttCommandTimeoutService.java)、[MqttBroadcastService.java](../backend/src/main/java/com/smartpatch/panel/mqtt/MqttBroadcastService.java)、[NmsMappingSyncService.java](../backend/src/main/java/com/smartpatch/panel/service/NmsMappingSyncService.java)、[MqttMessageProcessor.java](../backend/src/main/java/com/smartpatch/panel/mqtt/MqttMessageProcessor.java)。
 
@@ -190,7 +190,7 @@ CONTROL.payload={command,target,params}。下表target为报文目标，不是RE
 
 设备协议为9600/8N1 Modbus-RTU：0x03读保持寄存器，0x06写单寄存器，0x40～0x44发现/分配/确认地址。LED寄存器0x0001值为(port_id << 8) | color_mode，模式0/1/2/3对应灭/红闪/绿闪/蓝闪；端口n卡号起始为0x0002+(n−1)×4，占4寄存器，CRC低字节在前。
 
-具体帧和时序仅引用[设备协议第6章](线架系统功能需求与MQTT协议设计.md#6-dtu-与配线架间协议modbus-rtu)，平台无固件或串口执行实现，不能把文档示例及128节点上限称作现场实测。
+具体帧和时序仅引用[设备协议第6章](线架系统功能需求与MQTT协议设计.md#6-dtu-与配线架间协议modbus-rtu)，平台无固件或串口执行实现，不能把文档示例及127节点上限称作现场实测。
 
 <a id="switch"></a>
 ## SNMP、SSH与VCT
@@ -355,11 +355,12 @@ I29 内部契约已由用户批准。`jobId` 按正十进制 ASCII 字符串传�
 
 | 方法与路径 | 契约 |
 |---|---|
-| GET /api/dtu-ports?dtuId= | 可省略 ID。按 DTU 和管理口分组，port 为空表示未设置。返回 state、online、offline、unknown 和 panels。两种监控查询及 snapshot 按 V28 统计。runtime_missing 表示汇总及逐台观测确认的运行缺报，awaiting_status 表示等待新样本。last_online_at 取有效成功轮询和最近一次包含该地址的注册时间中较新者，无证据为空。can_delete 表示可显示资产删除入口，仍需运维权限及服务端复核。removedAddresses 为本次注册周期内已删除地址。register_missing 标识注册缺报离线，register_online 标识注册上报在线。缺报且无资产的行仅有地址和监控信息，id、device_id、panel_id 为空，禁止编辑或跳转资产。通信为 ONLINE、OFFLINE、UNKNOWN、UNREACHABLE，口另有 EMPTY、PARTIAL。 |
-| GET /api/dtu-ports/{id}/cascade | 登录后读取单台 DTU 的 summary 和 warning。summary.expected 为配置数，panels 按 address 排序，management_port 可空，confirmed_position 优先于 position。已移除返回 404。 |
-| PUT /api/dtu-ports/{id}/panels/{rowId} | ADMIN、SUPER_ADMIN、OPERATOR 覆盖管理口 port 和人工安装位置 position，各为 1～128 或 null，省略或 null 清除。rowId 为 dtu_panels.id，同口位置冲突或归属变化返回 409。 |
-| DELETE /api/ops-monitor/dtus/{id} | ADMIN、SUPER_ADMIN、OPERATOR 从监控列表移除非在线控制器，在线或重复移除返回 409。GET /api/ops-monitor/dtus 通过 monitor_hidden 标记，固件页仍可查。成功无响应体。 |
-| PUT /api/dtu-ports/{id}/{port} | ADMIN 或 SUPER_ADMIN。空对象登记实际管理口。可提交 panelRowId 与 position，前者为 dtu_panels.id，省略后者表示顺序未知。管理口及顺序均为 1 至 128，位置冲突返回 409。 |
+| GET /api/dtu-ports?dtuId= | 可省略 ID。同一控制器一组，管理口固定为 1。返回 state、online、offline、unknown 和 panels。两种监控查询及 snapshot 按 V28 统计。runtime_missing 表示汇总及逐台观测确认的运行缺报，awaiting_status 表示等待新样本。last_online_at 取有效成功轮询和最近一次包含该地址的注册时间中较新者，无证据为空。can_delete 表示可显示资产删除入口，仍需运维权限及服务端复核。removedAddresses 为本次注册周期内已删除地址。register_missing 标识注册缺报离线，register_online 标识注册上报在线。缺报且无资产的行仅有地址和监控信息，id、device_id、panel_id 为空，禁止编辑或跳转资产。通信为 ONLINE、OFFLINE、UNKNOWN、UNREACHABLE，口另有 EMPTY、PARTIAL。 |
+| GET /api/dtu-ports/cascades | 登录后返回所有可见控制器的 {summary, warning} 数组，按控制器主键升序。summary.code 为 dtu_id，dtuStatus 为控制器通信状态。controller 包含 customerId、deviceId（资产主键）、rack、startU、lastOnlineAt、canDelete。大屏以资产主键调用离线资产删除。 |
+| GET /api/dtu-ports/{id}/cascade | 登录后读取单台 DTU 的 summary 和 warning。summary.expected 为配置数，panels 按 address 排序，management_port 为 1，confirmed_position 优先于 position。已移除返回 404。 |
+| PUT /api/dtu-ports/{id}/panels/{rowId} | ADMIN、SUPER_ADMIN、OPERATOR 覆盖管理口 port 和人工安装位置 position，port 仅接受 1 或空，空值清除历史人工登记，逻辑管理口始终为 1。position 为 1～128 或空，省略或 null 清除。rowId 为 dtu_panels.id，同一 DTU 内位置冲突或归属变化返回 409。 |
+| DELETE /api/ops-monitor/dtus/{id} | ADMIN、SUPER_ADMIN、OPERATOR 从监控列表移除 OFFLINE 控制器，在线或重复移除返回 409。GET /api/ops-monitor/dtus 通过 monitor_hidden 标记，固件页仍可查。成功无响应体。 |
+| PUT /api/dtu-ports/{id}/{port} | ADMIN 或 SUPER_ADMIN。空对象登记实际管理口。可提交 panelRowId 与 position，前者为 dtu_panels.id，省略后者表示顺序未知。管理口仅接受 1，顺序为 1 至 128，位置冲突返回 409。 |
 | GET /api/nms/observations | 全局数量与接收状态。可选 switchId 限定健康明细。COMPLETE、PARTIAL、FAILED、UNKNOWN 与查询时计算的 STALE 区分。未支持或无效指标不补零。 |
 | PUT /api/nms/observations/{id}/interval?seconds= | ADMIN 或 SUPER_ADMIN。交换机采集投影 ID，30 到 86400 秒，0 恢复全局。 |
 | GET /api/nms/observations/traps | 最近 2000 条中按时间桶和来源、事件、端口、处理状态汇总最近 100 组。bindings 为最近脱敏摘要，packet_groups 为有明细的去重事件 ID，逗号分隔、最新在前。UNVERIFIED 只用于历史记录，UNKNOWN 未映射（企业树 event_type 为 PRIVATE），PENDING 待查，REVIEWED 已有后续完整查询。receiver.rejected 为本进程身份拒收数。 |

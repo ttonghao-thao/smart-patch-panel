@@ -144,8 +144,8 @@ class MqttMessageProcessorTest {
                 "signal_strength":null,
                 "uptime":3600000,
                 "panels":[
-                  {"panel_id":"PANEL_001","address":1,"position":1},
-                  {"panel_id":"PANEL_002","address":2,"position":2}
+                  {"panel_id":"PANEL_DTU_001_1","address":1,"position":1},
+                  {"panel_id":"PANEL_DTU_001_2","address":2,"position":2}
                 ]
               }
             }
@@ -161,11 +161,11 @@ class MqttMessageProcessorTest {
         verify(jdbcTemplate, never()).update(contains("update dtu_panels set active = false"), any(Object[].class));
         verify(jdbcTemplate, never()).update(contains("update nms_patch_panels set online_status = 'OFFLINE'"), any(Object[].class));
         verify(jdbcTemplate).update(contains("record_source = 'MQTT'"), eq("DTU_001"), eq("CUST_001"), eq("DTU_001"), eq("v1.2.3"), eq("v2.0"), eq(2), eq("ethernet"), eq(null), eq(3600000L), eq("MQTT"), eq("discover_001"), eq("discover_001"), eq(1718092800000L));
-        verify(jdbcTemplate).update(contains("insert into dtu_panels"), eq(7L), eq(null), eq("PANEL_001"), eq("7:1"), eq(1), eq(1), eq(true), eq(null), eq(null));
-        verify(jdbcTemplate).update(contains("insert into dtu_panels"), eq(7L), eq(null), eq("PANEL_002"), eq("7:2"), eq(2), eq(2), eq(true), eq(null), eq(null));
+        verify(jdbcTemplate).update(contains("insert into dtu_panels"), eq(7L), eq(null), eq("PANEL_DTU_001_1"), eq("7:1"), eq(1), eq(1), eq(true), eq(null), eq(null));
+        verify(jdbcTemplate).update(contains("insert into dtu_panels"), eq(7L), eq(null), eq("PANEL_DTU_001_2"), eq("7:2"), eq(2), eq(2), eq(true), eq(null), eq(null));
         verify(jdbcTemplate).queryForObject(contains("insert into devices"), eq(Long.class), eq("PANEL_DTU_001_1"), eq("ELECTRONIC_PATCH_PANEL"), eq("CUST_001"));
-        verify(jdbcTemplate).update(contains("insert into nms_dtu_rs485_nodes"), eq(null), eq(7L), eq(null), eq("PANEL_001"), eq(1), eq(true), eq(null), eq(null), eq("ONLINE"));
-        verify(jdbcTemplate).update(contains("insert into nms_dtu_rs485_nodes"), eq(null), eq(7L), eq(null), eq("PANEL_002"), eq(2), eq(true), eq(null), eq(null), eq("ONLINE"));
+        verify(jdbcTemplate).update(contains("insert into nms_dtu_rs485_nodes"), eq(null), eq(7L), eq(null), eq("PANEL_DTU_001_1"), eq(1), eq(true), eq(null), eq(null), eq("ONLINE"));
+        verify(jdbcTemplate).update(contains("insert into nms_dtu_rs485_nodes"), eq(null), eq(7L), eq(null), eq("PANEL_DTU_001_2"), eq(2), eq(true), eq(null), eq(null), eq("ONLINE"));
     }
 
     @Test
@@ -202,7 +202,7 @@ class MqttMessageProcessorTest {
             ((ObjectNode) panel.get("ports").get(0)).putObject("vendor_port").put("value", 1);
         }
         if (topic.contains("/jumper/")) {
-            when(jdbcTemplate.queryForList(contains("returning device_id, address"), eq(1), eq(7L), eq("PANEL_001")))
+            when(jdbcTemplate.queryForList(contains("returning device_id, address"), eq(1), eq(7L), eq("PANEL_DTU_001_1")))
                 .thenReturn(List.of(Map.of("device_id", 12L, "address", 1)));
         }
 
@@ -258,14 +258,14 @@ class MqttMessageProcessorTest {
         return Stream.of(
             new String[]{"线架系统/CUST_001/dtu/DTU_001/register", "REGISTER", """
                 {"firmware_version":"v1","network_type":"ethernet","panel_count":1,"uptime":1,
-                 "panels":[{"panel_id":"PANEL_001","address":1,"position":1}]}
+                 "panels":[{"panel_id":"PANEL_DTU_001_1","address":1,"position":1}]}
                 """},
-            new String[]{"线架系统/CUST_001/patchpanel/DTU_001/PANEL_001/status", "STATUS", """
-                {"panel_id":"PANEL_001","address":1,"position":1,"online":true,"last_poll_time":1795489080700,
+            new String[]{"线架系统/CUST_001/patchpanel/DTU_001/PANEL_DTU_001_1/status", "STATUS", """
+                {"panel_id":"PANEL_DTU_001_1","address":1,"position":1,"online":true,"last_poll_time":1795489080700,
                  "ports":[{"port_id":1,"status":"CONNECTED","jumper_uid":"32E59506090104E0"}]}
                 """},
             new String[]{"线架系统/CUST_001/jumper/DTU_001/status", "STATUS", """
-                {"panels":[{"panel_id":"PANEL_001","position":1,
+                {"panels":[{"panel_id":"PANEL_DTU_001_1","position":1,
                  "ports":[{"port_id":1,"status":"CONNECTED","jumper_uid":"32E59506090104E0"}]}]}
                 """}
         ).flatMap(message -> Stream.of(
@@ -342,7 +342,7 @@ class MqttMessageProcessorTest {
         Map<String, Object> result = processor.process("线架系统/CUST_001/dtu/DTU_001/status", json);
 
         assertThat(result.get("duplicate")).isEqualTo(false);
-        verify(jdbcTemplate).update(contains("last_status_timestamp = coalesce"), eq("OFFLINE"), eq(false), eq(false), eq(null), eq(false), eq(null), eq(false), eq(null), eq(false), eq(null), eq(false), eq(false), eq("CONNECTION_LOST"),
+        verify(jdbcTemplate).update(contains("last_status_timestamp = coalesce"), eq("OFFLINE"), eq(false), eq("OFFLINE"), eq(false), eq(null), eq(false), eq(null), eq(false), eq(null), eq(false), eq(null), eq(false), eq(false), eq("CONNECTION_LOST"),
             eq(false), eq(null), eq(false), eq(null), eq(null), eq(null), eq(null), eq(null), eq(null), eq(null),
             eq(null), eq("DTU_001"), eq("CUST_001"), eq(null));
     }
@@ -583,9 +583,9 @@ class MqttMessageProcessorTest {
     @Test
     void rejectsInvalidPortAndAlarmFieldCombinationsBeforeBusinessStateMutation() {
         assertThatThrownBy(() -> processor.process(
-            "线架系统/CUST_001/patchpanel/DTU_001/PANEL_001/status",
+            "线架系统/CUST_001/patchpanel/DTU_001/PANEL_DTU_001_1/status",
             """
-                {"msg_id":"status_bad_combo","timestamp":1718092800000,"dtu_id":"DTU_001","type":"STATUS","payload":{"panel_id":"PANEL_001","address":1,"position":1,"online":true,"last_poll_time":1718092800000,"ports":[{"port_id":1,"status":"DISCONNECTED","jumper_uid":"32E59506090104E0"}]}}
+                {"msg_id":"status_bad_combo","timestamp":1718092800000,"dtu_id":"DTU_001","type":"STATUS","payload":{"panel_id":"PANEL_DTU_001_1","address":1,"position":1,"online":true,"last_poll_time":1718092800000,"ports":[{"port_id":1,"status":"DISCONNECTED","jumper_uid":"32E59506090104E0"}]}}
                 """
         )).isInstanceOf(MqttProtocolException.class).hasMessageContaining("DISCONNECTED");
 
@@ -672,7 +672,7 @@ class MqttMessageProcessorTest {
         Map<String, Object> result = processor.process("线架系统/CUST_001/dtu/DTU_001/status", json);
 
         assertThat(result.get("duplicate")).isEqualTo(false);
-        verify(jdbcTemplate).update(contains("last_status_timestamp"), eq("ONLINE"), eq(true), eq(true), eq(null), eq(true), eq(null), eq(true), eq(null), eq(true), eq(null), eq(true), eq(true), eq(null),
+        verify(jdbcTemplate).update(contains("last_status_timestamp"), eq("ONLINE"), eq(true), eq("ONLINE"), eq(true), eq(null), eq(true), eq(null), eq(true), eq(null), eq(true), eq(null), eq(true), eq(true), eq(null),
             eq(true), eq(null), eq(true), eq(null), eq(null), eq(null), eq(null), eq(null), eq(null), eq(null),
             eq(1718092800000L), eq("DTU_001"), eq("CUST_001"), eq(1718092800000L));
     }
@@ -862,7 +862,7 @@ class MqttMessageProcessorTest {
               "dtu_id":"DTU_001",
               "type":"STATUS",
               "payload":{
-                "panel_id":"PANEL_001",
+                "panel_id":"PANEL_DTU_001_1",
                 "position":1,
                 "address":1,
                 "online":true,
@@ -875,7 +875,7 @@ class MqttMessageProcessorTest {
             """;
         when(jdbcTemplate.queryForObject("select id from dtu_controllers where customer_id = ? and code = ?", Long.class, "CUST_001", "DTU_001")).thenReturn(7L);
 
-        assertThatThrownBy(() -> processor.process("线架系统/CUST_001/patchpanel/DTU_001/PANEL_001/status", json))
+        assertThatThrownBy(() -> processor.process("线架系统/CUST_001/patchpanel/DTU_001/PANEL_DTU_001_1/status", json))
             .isInstanceOf(MqttProtocolException.class)
             .hasMessageContaining("jumper_uid");
     }

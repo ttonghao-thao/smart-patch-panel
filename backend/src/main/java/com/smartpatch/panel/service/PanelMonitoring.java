@@ -12,7 +12,15 @@ public class PanelMonitoring {
 
     public record Bus(long dtuId, String code, String name, String location, String dtuStatus, Integer port,
                       List<Map<String,Object>> panels, String state, long online, long offline, long unknown,
-                      Integer expected, boolean hidden, List<Integer> removedAddresses) {}
+                      Integer expected, boolean hidden, List<Integer> removedAddresses, Controller controller) {}
+
+    public record Controller(String customerId, Long deviceId, String rack, Integer startU,
+                             java.sql.Timestamp lastOnlineAt, boolean canDelete) {}
+
+    public List<Cascade> cascades() {
+        return load(null).stream().filter(bus -> !bus.hidden())
+            .map(bus -> new Cascade(bus, checkAddresses(bus))).toList();
+    }
 
     public record Cascade(Bus summary, String warning) {}
 
@@ -28,14 +36,14 @@ public class PanelMonitoring {
             .sorted(Comparator.comparing(p -> (Integer)p.get("address"),Comparator.nullsLast(Integer::compareTo)))
             .toList();
         var summary = summarize(first.dtuId(),first.code(),first.name(),first.location(),first.dtuStatus(),
-            null,panels,first.expected(),first.hidden(),first.removedAddresses());
+            first.port(),panels,first.expected(),first.hidden(),first.removedAddresses(),first.controller());
         return new Cascade(summary,checkAddresses(summary));
     }
 
     static String checkAddresses(Bus bus) {
         Integer expected = bus.expected();
         if (expected==null || !"ONLINE".equals(bus.dtuStatus())) return null;
-        if (expected<0 || expected>128) return "配置数量越界 " + expected;
+        if (expected<0 || expected>127) return "配置数量越界 " + expected;
         Set<Integer> missing = new TreeSet<>();
         for (int i=1;i<=expected;i++) missing.add(i);
         missing.removeAll(bus.removedAddresses());
@@ -78,11 +86,11 @@ public class PanelMonitoring {
         var rows = jdbc.queryForList("""
             with monitored as (
                 select * from dtu_monitor_panels where (?::bigint is null or dtu_id=?)
-            ), buses as (
-                select dtu_id,port_no from dtu_management_ports
-                union select dtu_id,null from monitored where management_port is null
             )
-            select d.id as controller, d.code,d.name,d.online_status,b.port_no,d.panel_count,d.monitor_hidden,
+            select d.id as controller, d.code,d.name,d.online_status,1 as port_no,d.panel_count,d.monitor_hidden,
+                d.customer_id,d.device_id as controller_device,dr.name as controller_rack,
+                dt.start_u as controller_u,d.last_online_at as controller_last_online,
+                (d.online_status='OFFLINE' and dt.source_type='MQTT' and dt.device_type='DTU') as controller_can_delete,
                 array_to_string(d.removed_panel_addresses,',') as removed_addresses,
                 m.address,p.position,m.management_port,m.register_missing,m.register_online,m.runtime_missing,m.awaiting_status,m.last_online_at,
                 (m.communication='OFFLINE' and dev.source_type='MQTT' and m.register_missing is not true) as can_delete,
@@ -98,8 +106,10 @@ public class PanelMonitoring {
                 p.status_received_at,p.status_sample_ms,
                 coalesce(nullif(n.panel_name,''),dev.device_id,p.panel_id) as panel_name,
                 a.id as alert_id,a.title as alert_title
-            from dtu_controllers d left join buses b on b.dtu_id=d.id
-            left join monitored m on m.dtu_id=d.id and m.management_port is not distinct from b.port_no
+            from dtu_controllers d
+            left join devices dt on dt.id=d.device_id
+            left join racks dr on dr.id=dt.rack_id
+            left join monitored m on m.dtu_id=d.id
             left join dtu_panels p on p.id=m.id
             left join devices dev on dev.id=p.device_id
             left join nms_patch_panels n on n.device_id=p.device_id and n.panel_code=p.panel_id and n.dtu_id=d.id
@@ -109,7 +119,7 @@ public class PanelMonitoring {
             left join lateral (
                 select id,title from alerts where lifecycle_status in ('ACTIVE','ACKED','PROCESSING')
                   and (merge_key='DTU:'||d.id
-                    or (merge_key='BUS:'||d.id||':'||coalesce(b.port_no,0) and m.communication<>'ONLINE')
+                    or (merge_key='BUS:'||d.id||':1' and m.communication<>'ONLINE')
                     or (merge_key='CASCADE:'||d.id and m.register_missing)
                     or merge_key in ('CHANGE:TOPOLOGY:'||p.id,'CHANGE:COMMUNICATION:'||p.id)
                     or (source_type='PATCH_PANEL_PORT' and source_id in
@@ -117,10 +127,10 @@ public class PanelMonitoring {
                 order by (merge_key='DTU:'||d.id) desc nulls last, last_seen_at desc limit 1
             ) a on true
             where not d.archived and (?::bigint is null or d.id=?)
-            order by d.id,b.port_no nulls last,m.address nulls last,p.id
+            order by d.id,m.address nulls last,p.id
             """, id,id,id,id);
-        Map<String,List<Map<String,Object>>> groups = new LinkedHashMap<>();
-        for (var row : rows) groups.computeIfAbsent(row.get("controller")+":"+row.get("port_no"),
+        Map<Long,List<Map<String,Object>>> groups = new LinkedHashMap<>();
+        for (var row : rows) groups.computeIfAbsent((Long)row.get("controller"),
             ignored -> new ArrayList<>()).add(row);
         return groups.values().stream().map(PanelMonitoring::summarize).toList();
     }
@@ -132,17 +142,20 @@ public class PanelMonitoring {
             (String)first.get("name"), (String)first.get("location"), (String)first.get("online_status"),
             (Integer)first.get("port_no"),panels,(Integer)first.get("panel_count"),Boolean.TRUE.equals(first.get("monitor_hidden")),
             Arrays.stream(Objects.toString(first.get("removed_addresses"),"").split(","))
-                .filter(value -> !value.isEmpty()).map(Integer::valueOf).toList());
+                .filter(value -> !value.isEmpty()).map(Integer::valueOf).toList(),
+            new Controller((String)first.get("customer_id"),(Long)first.get("controller_device"),
+                (String)first.get("controller_rack"),(Integer)first.get("controller_u"),
+                (java.sql.Timestamp)first.get("controller_last_online"),Boolean.TRUE.equals(first.get("controller_can_delete"))));
     }
 
     private static Bus summarize(long id,String code,String name,String location,String status,Integer port,
-                                 List<Map<String,Object>> panels,Integer expected,boolean hidden,List<Integer> removedAddresses) {
+                                 List<Map<String,Object>> panels,Integer expected,boolean hidden,List<Integer> removedAddresses,Controller controller) {
         long online = panels.stream().filter(r -> "ONLINE".equals(r.get("communication"))).count();
         long offline = panels.stream().filter(r -> "OFFLINE".equals(r.get("communication"))).count();
         long unknown = panels.size()-online-offline;
         String state = panels.isEmpty() ? "EMPTY" :
             "OFFLINE".equals(status) ? "UNREACHABLE" : unknown > 0 ? "UNKNOWN" :
             online == 0 ? "OFFLINE" : offline == 0 ? "ONLINE" : "PARTIAL";
-        return new Bus(id,code,name,location,status,port,panels,state,online,offline,unknown,expected,hidden,removedAddresses);
+        return new Bus(id,code,name,location,status,port,panels,state,online,offline,unknown,expected,hidden,removedAddresses,controller);
     }
 }

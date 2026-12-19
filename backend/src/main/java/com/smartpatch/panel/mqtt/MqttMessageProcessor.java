@@ -112,11 +112,11 @@ public class MqttMessageProcessor {
 
     private void validatePayload(MqttTopic topic, JsonNode root, MqttEnvelope envelope) {
         switch (topic.kind()) {
-            case DTU_REGISTER -> MqttProtocolValidator.validateRegisterPayload(envelope.payload());
+            case DTU_REGISTER -> MqttProtocolValidator.validateRegisterPayload(envelope.payload(), envelope.dtuId());
             case DTU_STATUS -> MqttProtocolValidator.validateDtuStatusPayload(root, envelope.payload());
             case PATCH_PANEL_EVENT -> MqttProtocolValidator.validatePanelEventPayload(envelope.payload());
             case PATCH_PANEL_ALARM -> MqttProtocolValidator.validatePanelAlarmPayload(envelope.payload());
-            case PATCH_PANEL_STATUS -> MqttProtocolValidator.validatePanelStatusPayload(envelope.payload());
+            case PATCH_PANEL_STATUS -> MqttProtocolValidator.validatePanelStatusPayload(envelope.payload(), envelope.dtuId());
             case JUMPER_STATUS -> MqttProtocolValidator.validateJumperStatusPayload(envelope.payload());
             case ENV_SENSOR -> MqttProtocolValidator.validateEnvSensorPayload(envelope.payload());
             case DTU_RESPONSE -> MqttProtocolValidator.validateResponsePayload(envelope.payload());
@@ -146,8 +146,8 @@ public class MqttMessageProcessor {
         String recordSource = "MQTT";
         jdbcTemplate.update(
             """
-            insert into dtu_controllers(code, customer_id, name, firmware_version, hardware_version, panel_count, network_type, signal_strength, uptime_ms, record_source, discovery_request_id, discovered_at, online_status, alarm_status, mqtt_connected, last_register_at, heartbeat_time, last_presence_at, last_status_timestamp, offline_at, offline_reason, archived, updated_at)
-            values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, case when ?::varchar is null then null else now() end, 'ONLINE', 'NORMAL', true, now(), now(), now(), ?, null, null, false, now())
+            insert into dtu_controllers(code, customer_id, name, firmware_version, hardware_version, panel_count, network_type, signal_strength, uptime_ms, record_source, discovery_request_id, discovered_at, online_status, alarm_status, mqtt_connected, last_register_at, heartbeat_time, last_online_at, last_presence_at, last_status_timestamp, offline_at, offline_reason, archived, updated_at)
+            values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, case when ?::varchar is null then null else now() end, 'ONLINE', 'NORMAL', true, now(), now(), now(), now(), ?, null, null, false, now())
             on conflict (customer_id, code) do update set
                 firmware_version = excluded.firmware_version,
                 hardware_version = excluded.hardware_version,
@@ -165,6 +165,7 @@ public class MqttMessageProcessor {
                 alarm_status = 'NORMAL',
                 mqtt_connected = true,
                 last_register_at = now(),
+                last_online_at = now(),
                 heartbeat_time = now(),
                 last_presence_at = now(),
                 last_status_timestamp = excluded.last_status_timestamp,
@@ -240,6 +241,7 @@ public class MqttMessageProcessor {
             update dtu_controllers
             set online_status = coalesce(?::varchar, online_status),
                 heartbeat_time = case when ?::boolean then now() else heartbeat_time end,
+                last_online_at = case when ?::varchar = 'ONLINE' then now() else last_online_at end,
                 monitor_hidden = case when ? then false else monitor_hidden end,
                 panel_count = coalesce(?::integer, panel_count),
                 last_presence_at = now(),
@@ -265,6 +267,7 @@ public class MqttMessageProcessor {
             """,
             onlineStatus,
             realStatusHeartbeat,
+            onlineStatus,
             online,
             realStatusHeartbeat && !payload.hasNonNull("ota_status") ? intValue(payload, "panel_count") : null,
             mqttConnected,
@@ -814,7 +817,7 @@ public class MqttMessageProcessor {
     }
 
     private boolean conflicts(Long dtuId, String panelId, Integer address, Long sample) {
-        if (address==null || address<1 || address>247) return true;
+        if (address==null || address<1 || address>127) return true;
         // Serialize identity decisions with concurrent reports. Retain conflicting observations in the inbox.
         jdbcTemplate.queryForList("select pg_advisory_xact_lock(hashtext(?))", "panel:" + panelId);
         return Boolean.TRUE.equals(jdbcTemplate.queryForObject("""

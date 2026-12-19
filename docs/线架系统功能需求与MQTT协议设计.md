@@ -21,14 +21,14 @@
 | 术语 | 定义 | 数据类型/范围 |
 |------|------|---------------|
 | **DTU** | 数据采集与转发控制器，连接配线架与上层 MQTT 业务系统 | - |
-| **配线架（节点/Panel）** | 带 RFID 读卡器和 LED 的从机设备，通过 RS485 级联 | Modbus 地址 1~247 |
+| **配线架（节点/Panel）** | 带 RFID 读卡器和 LED 的从机设备，通过 RS485 级联 | Modbus 地址 1~127 |
 | **端口（Port）** | 配线架上的一个网口/光纤芯位，对应一个 RFID 天线 | 1~24（网络配线架） |
 | **跳线（Jumper）** | 两端带 RFID 芯片的线缆，插入端口后被识别 | - |
 | **jumper_uid** | 跳线 RFID 芯片的 8 字节 UID | 16 位大写十六进制字符串 |
 | **panel_uid** | 配线架模块出厂唯一标识，用于地址配置阶段 | 24 位大写十六进制字符串（12 字节） |
-| **address** | Modbus 从机地址，DTU 分配并持久化 | 1~247 |
-| **position** | 配线架在 RS485 级联链路中的**物理顺序**，从 1 开始递增 | 1~128（实际部署上限） |
-| **panel_id** | 业务系统侧为配线架分配的逻辑 ID | 字符串，如 `PANEL_001` |
+| **address** | Modbus 从机地址，DTU 分配并持久化 | 1~127 |
+| **position** | 配线架在 RS485 级联链路中的**物理顺序**，从 1 开始递增 | 1~128（位置字段范围） |
+| **panel_id** | DTU 在地址配置时生成的配线架 ID | 字符串，如 `PANEL_DTU_001_1` |
 | **expected_jumper_uid** | 平台期望插在该端口的跳线 UID，通过 `SYNC_*` 指令下发 | 16 位大写十六进制字符串或 `null` |
 | **actual_jumper_uid** | DTU 轮询时实际读到的跳线 UID | 16 位大写十六进制字符串或 `null` |
 
@@ -179,13 +179,13 @@ MQTT Broker 是 DTU 与 smart-patch-panel / NMS 之间的消息通道，负责�
 |--------|----------|------|
 | **端口检测** | 轮询配线架，根据 UID 变化判断接入/断开/移动 | ✅ 已实现 |
 | **串口屏显示** | 通过 DTU 内置串口屏展示端口状态 | ✅ 已实现 |
-| **MODBUS 通讯** | 通过 RS485 管理最多 128 台配线架 | ✅ 已实现 |
+| **MODBUS 通讯** | 通过 RS485 管理最多 127 台配线架 | ✅ 已实现 |
 | **MQTT 对接** | 将配线架数据上报到云端/业务系统 | ✅ 已实现 |
 | **固件升级** | 支持远程 OTA 升级 | ✅ 已实现 |
 | **Web 管理界面** | 本地 HTTP 配置页面 | ✅ 已实现 |
 | **地址自动配置** | 广播发现未配置面板并分配地址 | ✅ 已实现 |
 
-> 管理数量说明：Modbus 地址范围 1~247，受 RS485 总线负载、轮询周期和供电能力限制，**单台 DTU 实际部署上限为 128 台配线架**。
+> 管理数量说明：Modbus 地址范围 1~127，受 RS485 总线负载、轮询周期和供电能力限制，**单台 DTU 实际部署上限为 127 台配线架**。
 
 ### 4.2 其他功能
 
@@ -203,7 +203,7 @@ MQTT Broker 是 DTU 与 smart-patch-panel / NMS 之间的消息通道，负责�
 | RS485 接口 | 1 路（板载 TTL 转 RS485） | 接配线架级联链路 |
 | 内部串口屏 UART | 1 路（内部） | 驱动内置显示模块，不占用 RS485 |
 | 调试/维护接口 | 1 路 TTL/USB | 固件升级与现场维护，独立于 RS485 |
-| 管理数量 | 理论 247 台，实际部署上限 128 台 | 受轮询周期和总线性能限制 |
+| 管理数量 | 一个管理口，最多 127 台 | 受轮询周期和总线性能限制 |
 | 传输距离 | 供电稳定时 300~500 米 | RS485 理论值，实际与线径/负载有关 |
 | 芯片方案 | 国产化芯片 | - |
 
@@ -488,7 +488,7 @@ add 43 00 CRC_L CRC_H
 01 43 00 11 30
 ```
 
-平台按同一客户下的 dtu_id 关联设备，按 address 升序展示级联。已配置 N 台时，预期地址集合为 1 至 N。平台对数量和地址异常告警，保留实际报文及合法范围内的非连续地址。管理口和安装位置的人工登记均可选，独立于设备通信。人工调整只改变平台的安装位置显示，设备仍按下述要求上报 position。
+平台按同一客户下的 dtu_id 关联设备，按 address 升序展示级联。已配置 N 台时，预期地址集合为 1 至 N。平台对数量和地址异常告警，保留实际报文及合法范围内的非连续地址。SPP 可同时连接多台 DTU。每台 DTU 只有一个管理口，所有下挂配线架串接在同一条 RS-485 总线上。安装位置可人工登记，独立于设备通信。人工调整只改变平台的安装位置显示，设备仍按下述要求上报 position。
 
 #### 6.7.4 position 的确定
 
@@ -611,9 +611,9 @@ add 43 00 CRC_L CRC_H
     "signal_strength": null,
     "uptime": 3600000,
     "panels": [
-      {"panel_id": "PANEL_001", "address": 1, "position": 1},
-      {"panel_id": "PANEL_002", "address": 2, "position": 2},
-      {"panel_id": "PANEL_003", "address": 3, "position": 3}
+      {"panel_id": "PANEL_DTU_001_1", "address": 1, "position": 1},
+      {"panel_id": "PANEL_DTU_001_2", "address": 2, "position": 2},
+      {"panel_id": "PANEL_DTU_001_3", "address": 3, "position": 3}
     ]
   }
 }
@@ -625,20 +625,22 @@ add 43 00 CRC_L CRC_H
 |------|------|------|------|
 | `firmware_version` | string | 是 | DTU 固件版本 |
 | `hardware_version` | string | 否 | DTU 硬件版本 |
-| `panel_count` | int | 是 | 当前配置数量 N，0～128。与明细数量不一致时仍接收并告警 |
+| `panel_count` | int | 是 | 当前配置数量 N，0～127。与明细数量不一致时仍接收并告警 |
 | `network_type` | string | 是 | 网络类型：`ethernet`、`wifi`、`4g`、`5g` |
 | `signal_strength` | int/null | 否 | 无线信号强度（dBm）；`ethernet` 时填 `null` |
 | `uptime` | long | 是 | DTU 本次运行时长，单位毫秒 |
-| `panels` | array | 是 | 本次实际返回的配线架列表，0～128 项，允许空数组 |
-| `panels[].panel_id` | string | 是 | 业务系统侧为该面板分配的逻辑 ID |
+| `panels` | array | 是 | 本次实际返回的配线架列表，0～127 项，允许空数组 |
+| `panels[].panel_id` | string | 是 | DTU 生成的 PANEL_{dtu_id}_{address} |
 | `panels[].address` | int | 是 | Modbus 从机地址 |
 | `panels[].position` | int | 是 | 物理级联顺序，从 1 开始 |
 
-平台按 1～N 核对注册明细。有效明细按地址显示在线，预期范围内缺失的地址按注册缺报显示离线。缺失地址后仍有在线配线架时，保留后续设备的真实状态，并提示运维检查级联关联。数量、顺序和连续性异常不导致整包拒收。必填字段、字段类型、取值范围及身份冲突保护仍生效。
+平台按 1～N 核对注册明细。有效明细按地址显示在线，上报地址都在 1～N 内时，缺号按注册缺报显示离线。有合法地址超出 N 时保留地址核对提示，不推测缺失设备。例如 N=2 且上报 3、5，显示两台在线。缺失地址后仍有在线配线架时，保留后续设备的真实状态，并提示运维检查级联关联。数量、顺序和连续性异常不导致整包拒收。必填字段、字段类型、取值范围及身份冲突保护仍生效。
 
 例如 N=3 时，返回 1、2 表示 3 号离线。返回 1、3 表示 2 号离线，需检查级联关联。两种情况下监控均显示 2 台在线、1 台离线。缺报不删除历史归属，也不创建未知设备。
 
 > `panel_id` 由 DTU 在地址配置阶段按 `PANEL_{dtu_id}_{address}` 生成（例如 `PANEL_DTU001_1`），并在注册消息中上报。DTU或RS485地址变化即形成新的配线架资产身份；仅机柜/U位变化不改变身份。
+
+> REGISTER 和配线架 STATUS 必须符合上述编号格式与地址范围。平台拒收身份不符或地址越界的消息。
 
 > `panel_uid` 是设备侧 RS485 地址配置使用的硬件标识，不是本规范定义的 MQTT 注册、面板状态或跳线汇总字段。若消息携带 `panel_uid`，平台按非规范新增字段忽略，不要求其满足第1章中的硬件标识格式。
 
@@ -681,7 +683,7 @@ add 43 00 CRC_L CRC_H
 | `memory_usage` | int | 否 | 内存使用率，0~100 |
 | `temperature` | int/float | 否 | DTU 主板温度，单位摄氏度 |
 | `network_status` | string | 是 | `online` / `offline` / `weak` |
-| `panel_count` | int | 否 | 当前配置数量 0～128。普通 STATUS 提供时更新，省略时沿用最近配置数量。 |
+| `panel_count` | int | 否 | 当前配置数量 0～127。普通 STATUS 提供时更新，省略时沿用最近配置数量。 |
 | `panel_online` | int | 是 | 当前成功轮询的配线架数量 |
 | `panel_offline` | int | 是 | 当前轮询失败/未应答的配线架数量 |
 | `screen_connected` | bool | 否 | 串口屏是否连接 |
@@ -705,7 +707,7 @@ add 43 00 CRC_L CRC_H
   "dtu_id": "DTU_001",
   "type": "EVENT",
   "payload": {
-    "panel_id": "PANEL_001",
+    "panel_id": "PANEL_DTU_001_1",
     "port_id": 5,
     "event_type": "CONNECT",
     "event_id": "evt_a1b2c3d4",
@@ -751,7 +753,7 @@ add 43 00 CRC_L CRC_H
   "dtu_id": "DTU_001",
   "type": "ALARM",
   "payload": {
-    "panel_id": "PANEL_001",
+    "panel_id": "PANEL_DTU_001_1",
     "port_id": 8,
     "alarm_type": "ILLEGAL_DISCONNECT",
     "severity": "WARNING",
@@ -801,7 +803,7 @@ add 43 00 CRC_L CRC_H
   "dtu_id": "DTU_001",
   "type": "STATUS",
   "payload": {
-    "panel_id": "PANEL_001",
+    "panel_id": "PANEL_DTU_001_1",
     "position": 1,
     "address": 1,
     "online": true,
@@ -847,7 +849,7 @@ add 43 00 CRC_L CRC_H
   "payload": {
     "panels": [
       {
-        "panel_id": "PANEL_001",
+        "panel_id": "PANEL_DTU_001_1",
         "position": 1,
         "ports": [
           {"port_id": 1, "status": "CONNECTED", "jumper_uid": "32E59506090104E0"},
@@ -855,7 +857,7 @@ add 43 00 CRC_L CRC_H
         ]
       },
       {
-        "panel_id": "PANEL_002",
+        "panel_id": "PANEL_DTU_001_2",
         "position": 2,
         "ports": [
           {"port_id": 1, "status": "CONNECTED", "jumper_uid": "32E59506090104A1"}
@@ -926,7 +928,7 @@ add 43 00 CRC_L CRC_H
   "type": "CONTROL",
   "payload": {
     "command": "SET_PORT_LED",
-    "target": "PANEL_001",
+    "target": "PANEL_DTU_001_1",
     "params": {
       "port_id": 5,
       "led_mode": "BLINK_RED"
@@ -986,7 +988,7 @@ add 43 00 CRC_L CRC_H
     "command": "SET_PORT_LED",
     "success": true,
     "result": {
-      "panel_id": "PANEL_001",
+      "panel_id": "PANEL_DTU_001_1",
       "port_id": 5,
       "led_mode": "BLINK_RED"
     },
@@ -1120,7 +1122,7 @@ add 43 00 CRC_L CRC_H
     "uptime": 3600000,
     "discovery_request_id": "dsc_001",
     "panels": [
-      {"panel_id": "PANEL_001", "address": 1, "position": 1}
+      {"panel_id": "PANEL_DTU_001_1", "address": 1, "position": 1}
     ]
   }
 }

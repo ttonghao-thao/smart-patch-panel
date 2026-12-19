@@ -90,7 +90,16 @@ public final class MqttProtocolValidator {
         };
     }
 
-    static void validateRegisterPayload(JsonNode payload) {
+    private static void validateIdentity(JsonNode panel, String dtuId) {
+        int address = requireInt(panel, "address");
+        if (!panel.get("address").isIntegralNumber()) throw new MqttProtocolException("address must be an integer");
+        requireRange("address", address, 1, 127);
+        if (!("PANEL_" + dtuId + "_" + address).equals(requireText(panel, "panel_id"))) {
+            throw new MqttProtocolException("panel_id must match PANEL_{dtu_id}_{address}");
+        }
+    }
+
+    static void validateRegisterPayload(JsonNode payload, String dtuId) {
         requireText(payload, "firmware_version");
         if (payload.has("discovery_request_id") && !payload.get("discovery_request_id").isNull()) {
             requireText(payload, "discovery_request_id");
@@ -99,16 +108,15 @@ public final class MqttProtocolValidator {
         if (!NETWORK_TYPES.contains(networkType)) {
             throw new MqttProtocolException("Invalid MQTT network_type: " + networkType);
         }
-        requireRange("panel_count", requireInt(payload, "panel_count"), 0, 128);
+        requireRange("panel_count", requireInt(payload, "panel_count"), 0, 127);
         long uptime = requireLong(payload, "uptime");
         if (uptime < 0 || uptime >= 1_000_000_000_000L) {
             throw new MqttProtocolException("MQTT uptime must be a non-negative duration in milliseconds, not a Unix timestamp");
         }
         JsonNode panels = requireArray(payload, "panels");
-        requireRange("panels.length", panels.size(), 0, 128);
+        requireRange("panels.length", panels.size(), 0, 127);
         for (JsonNode panel : panels) {
-            requireText(panel, "panel_id");
-            requireRange("address", requireInt(panel, "address"), 1, 247);
+            validateIdentity(panel, dtuId);
             requireRange("position", requireInt(panel, "position"), 1, 128);
         }
     }
@@ -127,10 +135,10 @@ public final class MqttProtocolValidator {
             throw new MqttProtocolException("Invalid MQTT network_status: " + networkStatus);
         }
         if (payload.has("panel_count")) {
-            requireRange("panel_count", requireInt(payload, "panel_count"), 0, 128);
+            requireRange("panel_count", requireInt(payload, "panel_count"), 0, 127);
         }
-        requireRange("panel_online", requireInt(payload, "panel_online"), 0, 128);
-        requireRange("panel_offline", requireInt(payload, "panel_offline"), 0, 128);
+        requireRange("panel_online", requireInt(payload, "panel_online"), 0, 127);
+        requireRange("panel_offline", requireInt(payload, "panel_offline"), 0, 127);
         requireBoolean(payload, "mqtt_connected");
         String rs485Status = requireText(payload, "rs485_status");
         if (!RS485_STATUSES.contains(rs485Status)) {
@@ -188,10 +196,9 @@ public final class MqttProtocolValidator {
         }
     }
 
-    static void validatePanelStatusPayload(JsonNode payload) {
-        requireText(payload, "panel_id");
+    static void validatePanelStatusPayload(JsonNode payload, String dtuId) {
         requireRange("position", requireInt(payload, "position"), 1, 128);
-        requireRange("address", requireInt(payload, "address"), 1, 247);
+        validateIdentity(payload, dtuId);
         requireBoolean(payload, "online");
         requireLong(payload, "last_poll_time");
         JsonNode ports = requireArray(payload, "ports");

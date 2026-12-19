@@ -73,13 +73,10 @@ final class TopologySql {
         """;
 
     static final String MANAGEMENT = """
-        select 'dtu:'||d.id root,coalesce(m.port_no,p.management_port) bus,p.id binding_id,
+        select 'dtu:'||d.id root,1 bus,p.id binding_id,
             p.panel_id,'device:'||p.device_id panel,p.address,p.confirmed_position,p.communication status,
             p.last_success_at observed_at
-        from dtu_controllers d left join (
-            dtu_management_ports m full join (select * from panel_runtime where active) p
-            on m.dtu_id=p.dtu_id and m.port_no=p.management_port
-        ) on d.id=coalesce(m.dtu_id,p.dtu_id)
+        from dtu_controllers d left join panel_runtime p on p.dtu_id=d.id and p.active
         where not d.archived order by d.id,bus,p.confirmed_position
         """;
 }

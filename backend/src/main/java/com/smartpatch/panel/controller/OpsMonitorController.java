@@ -35,7 +35,7 @@ public class OpsMonitorController {
     public void removeFromMonitor(@PathVariable long id) {
         int changed = jdbcTemplate.update("""
             update dtu_controllers set monitor_hidden=true
-            where id=? and not archived and not monitor_hidden and online_status <> 'ONLINE'
+            where id=? and not archived and not monitor_hidden and online_status = 'OFFLINE'
             """,id);
         if (changed!=1) throw new ResponseStatusException(HttpStatus.CONFLICT,"DTU 已上线或已移出监控列表，请刷新");
     }

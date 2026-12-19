@@ -2,75 +2,97 @@ import { expect, test } from '@playwright/test';
 
 test.skip(!!process.env.UI_E2E_PRODUCTION, '仅本地接口隔离测试');
 
-test('跨管理口按 DTU 展示、位置独立维护和离线移除', async ({ page, baseURL }) => {
-  expect(new URL(baseURL!).hostname).toBe('127.0.0.1');
-  const user = { role: 'OPERATOR', username: 'lab', active: true };
-  await page.addInitScript(profile => {
-    localStorage.smart_patch_token = 'local-test';
-    localStorage.smart_patch_user = JSON.stringify(profile);
-  }, user);
-  let status = 'ONLINE';
-  let hidden = false;
-  let runtime = false;
-  let panelDeleted = false;
-  let saved;
-  await page.route(url => url.pathname.startsWith('/api/'), async route => {
-    const request = route.request();
-    const path = new URL(request.url()).pathname;
-    if (request.method() === 'DELETE' && path === '/api/devices/73/offline') panelDeleted = true;
-    if (request.method() === 'PUT') saved = request.postDataJSON();
-    if (request.method() === 'DELETE' && path === '/api/ops-monitor/dtus/7') hidden = true;
-    const panels = [1, 2].map(id => ({
-      id, panel_id: 'P' + id, panel_name: 'P' + id, device_id: id, address: id,
-      communication: 'ONLINE', position: 5, management_port: id === 1 ? 2 : null
-    }));
-    const data: Record<string, unknown> = {
-      '/api/ops-monitor/dtus/7/trend': { hardware: [], environment: [] },
-      '/api/link-health': { rows: [], total: 0, history: [], alerts: [] },
-      '/api/auth/me': user,
-      '/api/ops-monitor/dtus': { records: [{ id: 7, code: 'DTU7', online_status: status, monitor_hidden: hidden }] },
-      '/api/ops-monitor/dtus/7/snapshot': { device: { onlineStatus: status } },
-      '/api/dtu-ports/7/cascade': {
-        summary: { dtuId: 7, code: 'DTU7', expected: 3,
-          panels: panelDeleted ? panels : [...panels, runtime
-            ? { id: 3, device_id: 73, panel_id: 'P3', address: 3, communication: 'OFFLINE', runtime_missing: true,
-                can_delete: true, last_online_at: '2026-12-19T01:05:06Z', alert_title: '3号配线架离线', alert_id: 4 }
-            : { id: null, address: 3, communication: 'OFFLINE', register_missing: true }],
-          state: panelDeleted ? 'ONLINE' : 'PARTIAL', online: 2, offline: panelDeleted ? 0 : 1, unknown: 0 },
-        warning: runtime ? null : '注册配线架数量为3，实际上报配线架为2，3号配线架离线'
+for (const role of ['OPERATOR', 'VIEWER']) {
+  test(`多 DTU 级联折叠、位置和离线删除 · ${role}`, async ({ page, baseURL }) => {
+    expect(new URL(baseURL!).hostname).toBe('127.0.0.1');
+    const user = { role, username: 'lab', active: true };
+    await page.addInitScript(profile => {
+      localStorage.smart_patch_token = 'local-test';
+      localStorage.smart_patch_user = JSON.stringify(profile);
+    }, user);
+    let runtime = false;
+    let saved;
+    let conflict = true;
+    const deleted: string[] = [];
+    await page.route(url => url.pathname.startsWith('/api/'), async route => {
+      const request = route.request();
+      const path = new URL(request.url()).pathname;
+      if (request.method() === 'DELETE') {
+        if (conflict) {
+          conflict = false;
+          return route.fulfill({ status: 409, json: { message: '设备已恢复在线' } });
+        }
+        deleted.push(path);
       }
-    };
-    await route.fulfill({ json: data[path] || { records: [] } });
+      if (request.method() === 'PUT') saved = request.postDataJSON();
+      const panels: Record<string, unknown>[] = [1, 2].map(id => ({
+        id, panel_id: 'PANEL_DTU7_' + id, device_id: id, address: id, communication: 'ONLINE', position: 5
+      }));
+      if (!deleted.includes('/api/devices/73/offline')) panels.push(runtime
+        ? { id: 3, device_id: 73, panel_id: 'PANEL_DTU7_3', address: 3, communication: 'OFFLINE', runtime_missing: true,
+            can_delete: true, last_online_at: '2026-12-19T01:05:06Z' }
+        : { id: null, address: 3, communication: 'OFFLINE', register_missing: true });
+      const rows = [
+        { summary: { dtuId: 7, code: 'DTU7', dtuStatus: 'ONLINE', panels, online: 2, offline: panels.length - 2, unknown: 0,
+          controller: { customerId: 'C', deviceId: 70, rack: 'A01', startU: 6, lastOnlineAt: '2026-12-19T02:03:04Z', canDelete: false } },
+          warning: runtime ? null : '注册配线架数量为3，实际上报配线架为2，3号配线架离线' },
+        { summary: { dtuId: 8, code: 'DTU8', dtuStatus: 'OFFLINE', panels: [], online: 0, offline: 0, unknown: 0,
+          controller: { customerId: 'C', deviceId: 80, canDelete: true } } }
+      ].filter(row => !deleted.includes('/api/devices/' + row.summary.controller.deviceId + '/offline'));
+      const data: Record<string, unknown> = {
+        '/api/ops-monitor/dtus/7/trend': { hardware: [], environment: [] },
+        '/api/auth/me': user,
+        '/api/ops-monitor/dtus': { records: rows.map(({ summary }) => ({
+          id: summary.dtuId, code: summary.code, online_status: summary.dtuStatus })) },
+        '/api/ops-monitor/dtus/7/snapshot': { device: { onlineStatus: 'ONLINE' } },
+        '/api/dtu-ports/cascades': rows
+      };
+      await route.fulfill({ json: data[path] || { records: [] } });
+    });
+    await page.goto('/workbench/dtu-monitor');
+    const table = page.locator('.bus-panel');
+    const summaries = table.locator('.summary');
+    await expect(summaries).toHaveCount(2);
+    await expect(summaries.first()).toContainText('A01 · 6U');
+    await expect(summaries.first()).toContainText('2026-12-19 10:03:04');
+    await expect(summaries.first()).toContainText('在线 2 · 离线 1 · 未知 0');
+    await expect(summaries.first().locator('.delete')).toHaveCount(0);
+    await expect(page.getByText('链路诊断', { exact: true }).and(page.locator('main *'))).toHaveCount(0);
+    await expect(table.locator('.details')).toHaveCount(0);
+    await table.getByRole('button', { name: 'DTU7' }).click();
+    await expect(table).toContainText('3号配线架离线');
+    await page.getByLabel('配线架状态').selectOption('OFFLINE');
+    await expect(table.locator('.details tbody tr')).toHaveCount(1);
+    await expect(table.locator('.details')).toContainText('3号配线架（注册缺报）');
+    await expect(table.locator('.details a, .details button')).toHaveCount(0);
+    await page.getByLabel('配线架状态').selectOption('');
+    if (role === 'OPERATOR') {
+      await table.getByTitle('调整安装位置').last().click();
+      await page.getByPlaceholder('沿用上报位置').fill('8');
+      await page.getByRole('button', { name: '保存' }).click();
+      await expect.poll(() => saved).toEqual({ port: 1, position: 8 });
+    }
+    runtime = true;
+    await page.reload();
+    await table.getByRole('button', { name: 'DTU7' }).click();
+    await expect(table).toContainText('2026-12-19 09:05:06');
+    await expect(table).toContainText('运行缺报');
+    if (role === 'VIEWER') {
+      await expect(table.locator('.delete, .details button')).toHaveCount(0);
+      return;
+    }
+    const confirm = page.locator('.el-message-box__btns .el-button--primary');
+    await table.locator('.details .delete').click();
+    await expect(page.locator('.el-message-box')).toContainText('端口和关联链路');
+    await confirm.click();
+    await expect(page.getByText('设备已恢复在线').first()).toBeVisible();
+    await table.locator('.details .delete').click();
+    await confirm.click();
+    await expect(summaries.first()).toContainText('在线 2 · 离线 0');
+    await summaries.last().locator('.delete').click();
+    await expect(page.locator('.el-message-box')).toContainText('全部归属配线架');
+    await confirm.click();
+    await expect(summaries).toHaveCount(1);
+    expect(deleted).toEqual(['/api/devices/73/offline', '/api/devices/80/offline']);
   });
-  await page.goto('/workbench/dtu-monitor');
-  const table = page.locator('.bus-panel');
-  await expect(table.locator('.summary')).toHaveCount(1);
-  await expect(table).toContainText('3号配线架离线');
-  await expect(table.locator('.summary')).toContainText('在线 2 · 离线 1');
-  await page.getByLabel('配线架状态').selectOption('OFFLINE');
-  await expect(table.locator('tbody tr:not(.summary)')).toHaveCount(1);
-  await expect(table.locator('tbody tr:not(.summary)')).toContainText('3号配线架（注册缺报）');
-  await expect(table.locator('tbody a, tbody button')).toHaveCount(0);
-  await page.getByLabel('配线架状态').selectOption('');
-  await expect(table).not.toContainText('DTU7 · DTU7');
-  const remove = page.getByText('从列表删除', { exact: true });
-  await expect(remove).toHaveCount(0);
-  await table.getByText('调整').last().click();
-  await page.getByPlaceholder('沿用上报位置').fill('8');
-  await page.getByRole('button', { name: '保存' }).click();
-  await expect.poll(() => saved).toEqual({ port: null, position: 8 });
-  runtime = true;
-  await page.reload();
-  await expect(table).toContainText('2026-12-19 09:05:06');
-  await expect(table).toContainText('运行缺报');
-  await table.getByRole('button', { name: '删除', exact: true }).click();
-  await expect(page.locator('.el-message-box')).toContainText('端口和关联链路');
-  await page.locator('.el-message-box__btns .el-button--primary').click();
-  await expect(table.locator('.summary')).toContainText('在线 2 · 离线 0');
-  await expect(table).not.toContainText('3号配线架离线');
-  status = 'OFFLINE';
-  await page.reload();
-  await remove.click();
-  await page.locator('.el-message-box__btns .el-button--primary').click();
-  await expect(page.getByText('暂无 DTU 数据')).toBeVisible();
-});
+}

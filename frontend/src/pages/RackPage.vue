@@ -699,8 +699,7 @@ function onAvailableDeviceChange() {
     snmpVersion: device.snmp_version || '',
     snmpCommunity: device.snmp_community || '',
     dtuControllerId: isPatchPanelDevice.value
-      ? dtuOptions.value.find((option) => option.same_rack)?.id
-        || Number(device.dtu_controller_id || 0)
+      ? Number(device.dtu_controller_id || 0)
         || undefined
       : undefined,
     startU: switchForm.value.startU,
@@ -726,9 +725,7 @@ function onModelChange() {
   switchForm.value.ipAddress = '';
   switchForm.value.snmpVersion = '';
   switchForm.value.snmpCommunity = '';
-  switchForm.value.dtuControllerId = isPatchPanelDevice.value
-    ? dtuOptions.value.find((option) => option.same_rack)?.id
-    : undefined;
+  switchForm.value.dtuControllerId = undefined;
   switchForm.value.uHeight = Number(selectedDeviceModel.value?.u_height || switchForm.value.uHeight || 1);
   switchForm.value.startU = Math.min(switchForm.value.startU, maxStartU.value);
 }
@@ -795,7 +792,7 @@ async function saveSwitch() {
     return;
   }
   if (isPatchPanelDevice.value && !switchForm.value.dtuControllerId) {
-    ElMessage.warning('配线架上架时必须选择控制 DTU');
+    ElMessage.warning('未获取配线架注册归属，请核对 DTU 注册信息');
     return;
   }
   if (!validateSwitchPlacement()) {
@@ -1175,8 +1172,8 @@ function readError(error: unknown) {
           v-model="switchForm.dtuControllerId"
           class="full-input"
           filterable
-          placeholder="请选择控制 DTU"
-          :disabled="!dtuOptions.length"
+          placeholder="按配线架注册信息确定"
+          disabled
         >
           <el-option
             v-for="dtu in dtuOptions"

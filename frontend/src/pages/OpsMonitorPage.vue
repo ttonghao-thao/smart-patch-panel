@@ -1,10 +1,9 @@
 <script setup lang="ts">
-import LinkHealth from '../components/operations/LinkHealth.vue';
 import DtuPortTable from '../components/DtuPortTable.vue';
 import { ArrowLeft, ArrowRight, Connection, Cpu, Monitor, Refresh, Share, TrendCharts } from '@element-plus/icons-vue';
 import * as echarts from 'echarts';
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
-import { ElMessage, ElMessageBox } from 'element-plus';
+import { ElMessage } from 'element-plus';
 import { useRoute } from 'vue-router';
 import http from '../api/http';
 import { useAuthStore } from '../stores/auth';
@@ -100,19 +99,6 @@ async function loadDtus() {
   dtus.value = offlineOnly.value ? records.filter((item) => String(item.online_status).toUpperCase() !== 'ONLINE') : records;
   if (!selectedDtuId.value || !dtus.value.some((item) => Number(item.id) === selectedDtuId.value)) {
     selectedDtuId.value = dtus.value[0] ? Number(dtus.value[0].id) : undefined;
-  }
-}
-
-async function removeFromMonitor() {
-  const target = selectedDtu.value;
-  if (!target) return;
-  try {
-    await ElMessageBox.confirm(`将 ${target.code} 从监控列表删除？资产和关联保留，重新上线后自动恢复。`, '删除监控记录', { type: 'warning' });
-    await http.delete(`/ops-monitor/dtus/${target.id}`);
-    ElMessage.success('已从监控列表删除');
-    await loadPage();
-  } catch (error) {
-    if (error !== 'cancel' && error !== 'close') ElMessage.error(readApiErrorMessage(error, '删除监控记录失败'));
   }
 }
 
@@ -421,8 +407,6 @@ onUnmounted(() => {
       </div>
       <div v-if="canOperate" class="ops-monitor-actions ui-action-row">
         <el-button type="primary" :icon="Refresh" :loading="refreshing" @click="refreshDtu">刷新</el-button>
-        <el-button v-if="selectedDtu && (deviceOnlineStatus || selectedDtu.online_status?.toLowerCase()) !== 'online'"
-          type="danger" plain @click="removeFromMonitor">从列表删除</el-button>
         <el-button :icon="Share" :loading="discovering" @click="discoverDtus">DTU发现</el-button>
       </div>
     </div>
@@ -505,8 +489,7 @@ onUnmounted(() => {
           </div>
         </div>
       </div>
-      <LinkHealth v-if="selectedDtuId" :filter="{dtuId:selectedDtuId}" />
-      <DtuPortTable v-if="selectedDtuId" :dtu-id="selectedDtuId" @deleted="loadSnapshot" />
+      <DtuPortTable :offline-only="offlineOnly" @deleted="loadPage" />
     </template>
 
   </section>

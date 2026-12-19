@@ -151,14 +151,14 @@ class DeviceControllerTest {
         entity.setStartU(16);
         when(mapper.selectById(10L)).thenReturn(existing, entity);
         when(mapper.updateById(entity)).thenReturn(1);
-        when(jdbc.queryForObject(contains("from dtu_panels"), eq(Boolean.class), eq(10L), eq("test-customer")))
+        when(jdbc.queryForObject(contains("from dtu_panels"), eq(Boolean.class), eq(10L), eq(null), eq("test-customer")))
             .thenReturn(true);
 
         assertThat(controller.update(10L, entity)).isSameAs(entity);
 
         verify(placement).validate(entity, 10L);
         verify(ports).provisionMissingPorts(entity);
-        verify(jdbc).queryForObject(contains("from dtu_panels"), eq(Boolean.class), eq(10L), eq("test-customer"));
+        verify(jdbc).queryForObject(contains("from dtu_panels"), eq(Boolean.class), eq(10L), eq(null), eq("test-customer"));
         verify(jdbc).update(contains("update nms_patch_panels"), eq(2L), eq(2L), eq(3L), eq(16), eq(10L));
         verifyNoMoreInteractions(jdbc);
     }
@@ -175,7 +175,7 @@ class DeviceControllerTest {
         existing.setCustomerId("test-customer");
         existing.setModelId(2L);
         when(deviceMapper.selectById(10L)).thenReturn(existing);
-        when(jdbc.queryForObject(contains("from dtu_panels"), eq(Boolean.class), eq(10L), eq("test-customer")))
+        when(jdbc.queryForObject(contains("from dtu_panels"), eq(Boolean.class), eq(10L), eq(null), eq("test-customer")))
             .thenReturn(false);
         Device entity = new Device();
         entity.setModelId(2L);

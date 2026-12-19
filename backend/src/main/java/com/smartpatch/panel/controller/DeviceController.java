@@ -93,7 +93,7 @@ public class DeviceController extends BaseCrudController<Device> {
                 && existing.getRackId() == null
                 && entity.getRackId() != null
                 && entity.getDtuControllerId() == null
-                && !hasActivePatchPanelController(existing)) {
+                && !hasActivePatchPanelController(existing, id)) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "配线架上架时必须选择控制 DTU");
             }
         } else {
@@ -101,6 +101,7 @@ public class DeviceController extends BaseCrudController<Device> {
             entity.setSourceType("MANUAL");
             entity.setCustomerId(null);
         }
+        verifyPanelOwner(entity, id);
         devicePlacementService.validate(entity, id);
         if (!requiredDeviceType.equals(entity.getDeviceType())) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "设备型号必须属于" + requiredDeviceType + "设备类型");
@@ -151,6 +152,7 @@ public class DeviceController extends BaseCrudController<Device> {
                 id
             );
         }
+        verifyPanelOwner(existing, id);
         devicePlacementService.validate(existing, id);
         jdbcTemplate.update(
             "update devices set rack_id = ?, start_u = ?, updated_at = now() where id = ?",
@@ -208,9 +210,8 @@ public class DeviceController extends BaseCrudController<Device> {
         Long owner = owners.get(0);
         jdbcTemplate.queryForList("select id from dtu_panels where dtu_id = ? order by id for update", owner);
         var panels = jdbcTemplate.queryForList("""
-            select a.id, p.panel_id, p.communication, p.address, p.active, raw.management_port, a.source_type
+            select a.id, p.panel_id, p.communication, p.address, p.active, a.source_type
             from panel_asset_ownership p join devices a on a.id=p.device_id
-            join dtu_panels raw on raw.id=p.id
             where p.dtu_id=? and (? or a.id=?) order by a.id for update of a
             """, owner, cascade, id);
         if (!cascade && (panels.size() != 1 || !"OFFLINE".equals(panels.get(0).get("communication")))) {
@@ -239,7 +240,7 @@ public class DeviceController extends BaseCrudController<Device> {
                     update dtu_controllers set removed_panel_addresses=array_append(removed_panel_addresses,?::integer)
                     where id=? and not (?::integer=any(removed_panel_addresses))
                     """,panel.get("address"),owner,panel.get("address"));
-                cascadeMonitor.afterPanelDeletion(owner,(Integer)panel.get("management_port"));
+                cascadeMonitor.afterPanelDeletion(owner);
             }
         }
         if (cascade) {
@@ -355,7 +356,15 @@ public class DeviceController extends BaseCrudController<Device> {
         jdbcTemplate.update("delete from ports where device_id = ?", deviceId);
     }
 
-    private boolean hasActivePatchPanelController(Device panel) {
+    private void verifyPanelOwner(Device panel, Long id) {
+        if ("ELECTRONIC_PATCH_PANEL".equals(panel.getDeviceType()) && panel.getDtuControllerId() != null
+            && !hasActivePatchPanelController(panel, id)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                "控制 DTU 与注册归属不一致，请由目标 DTU 重新注册并选择新资产");
+        }
+    }
+
+    private boolean hasActivePatchPanelController(Device panel, Long id) {
         return Boolean.TRUE.equals(jdbcTemplate.queryForObject(
             """
                 select exists (
@@ -365,6 +374,7 @@ public class DeviceController extends BaseCrudController<Device> {
                     join devices dtu_device on dtu_device.id = controller.device_id
                     where panel.device_id = ?
                       and panel.active = true
+                      and controller.id = coalesce(?::bigint, controller.id)
                       and controller.archived = false
                       and controller.customer_id = coalesce(?, controller.customer_id)
                       and dtu_device.device_type = 'DTU'
@@ -372,7 +382,8 @@ public class DeviceController extends BaseCrudController<Device> {
                 )
                 """,
             Boolean.class,
-            panel.getId(),
+            id,
+            panel.getDtuControllerId(),
             panel.getCustomerId()
         ));
     }
@@ -393,75 +404,6 @@ public class DeviceController extends BaseCrudController<Device> {
                 """,
                 device.getModelId(), device.getModelId(), device.getRackId(), device.getStartU(), device.getId()
             );
-            if (device.getDtuControllerId() != null) {
-                bindPatchPanelToDtu(device.getId(), device.getDtuControllerId());
-            }
         }
-    }
-
-    private void bindPatchPanelToDtu(Long panelDeviceId, Long dtuControllerId) {
-        Map<String, Object> dtu = jdbcTemplate.queryForList(
-            """
-                select controller.id, controller.code, controller.customer_id as "customerId",
-                       dtu_device.customer_id as "deviceCustomerId"
-                from dtu_controllers controller
-                join devices dtu_device on dtu_device.id = controller.device_id
-                where controller.id = ?
-                  and controller.archived = false
-                  and dtu_device.device_type = 'DTU'
-                  and dtu_device.source_type = 'MQTT'
-                """,
-            dtuControllerId
-        ).stream().findFirst().orElseThrow(() ->
-            new ResponseStatusException(HttpStatus.BAD_REQUEST, "所选 DTU 不存在或已归档"));
-        Map<String, Object> panel = jdbcTemplate.queryForList(
-            """
-                select dtu_id, active, panel_id, address, position, online, last_seen_at
-                from dtu_panels
-                where device_id = ?
-                order by active desc, last_seen_at desc nulls last, id
-                limit 1
-                """,
-            panelDeviceId
-        ).stream().findFirst().orElseThrow(() ->
-            new ResponseStatusException(HttpStatus.BAD_REQUEST, "配线架尚未被 MQTT 发现，无法绑定控制 DTU"));
-        String panelCustomerId = jdbcTemplate.queryForObject(
-            "select customer_id from devices where id = ?",
-            String.class,
-            panelDeviceId
-        );
-        String dtuCustomerId = String.valueOf(dtu.get("customerId"));
-        if (panelCustomerId != null && !panelCustomerId.equals(dtuCustomerId)) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "配线架与 DTU 不属于同一租户");
-        }
-        String panelId = String.valueOf(panel.get("panel_id"));
-        if (dtuControllerId.equals(panel.get("dtu_id")) && Boolean.TRUE.equals(panel.get("active"))) return;
-        if (panel.get("address") == null) throw new ResponseStatusException(HttpStatus.CONFLICT, "需确认配线架地址");
-        String identity = dtuControllerId + ":" + panel.get("address");
-        jdbcTemplate.queryForList("select pg_advisory_xact_lock(hashtext(?))", "panel:" + panelId);
-        jdbcTemplate.update("""
-            update dtu_panels set active=false, online=false, updated_at=now()
-            where device_id=? and active
-            """, panelDeviceId);
-        int bound = jdbcTemplate.update("""
-            insert into dtu_panels(dtu_id,device_id,panel_id,address,identity_key)
-            values (?,?,?,?,?)
-            on conflict (identity_key) do update set active=true, online=false,
-                status_received_at=null, status_sample_ms=null, offline_since=null,
-                confirmed_position=null, management_port=null, updated_at=now()
-            where dtu_panels.device_id=excluded.device_id and dtu_panels.panel_id=excluded.panel_id
-            """, dtuControllerId,panelDeviceId,panelId,panel.get("address"),identity);
-        if (bound != 1) throw new ResponseStatusException(HttpStatus.CONFLICT, "目标地址已绑定其他设备");
-        jdbcTemplate.update("update nms_patch_panels set dtu_id = ?, updated_at = now() where device_id = ?", dtuControllerId, panelDeviceId);
-        jdbcTemplate.update(
-            "delete from nms_dtu_rs485_nodes where panel_id = ? and dtu_id <> ?",
-            panelId,
-            dtuControllerId
-        );
-        jdbcTemplate.update(
-            "update nms_dtu_rs485_nodes set dtu_id = ?, updated_at = now() where panel_id = ?",
-            dtuControllerId,
-            panelId
-        );
     }
 }
