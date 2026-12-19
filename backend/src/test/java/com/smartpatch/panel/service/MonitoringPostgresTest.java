@@ -149,7 +149,9 @@ class MonitoringPostgresTest {
             insert into dtu_panels(dtu_id,panel_id,address,position,identity_key,active)
             values (?,'LABP26',1,2,?,true) returning id
             """,Long.class,id,id+":1");
-        ports.place(id,row,new com.smartpatch.panel.controller.PanelMonitoringController.Placement(null,4));
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> ports.place(id,row,
+            new com.smartpatch.panel.controller.PanelMonitoringController.Placement(null,4)))
+            .isInstanceOf(org.springframework.web.server.ResponseStatusException.class).hasMessageContaining("不允许修改");
         ops.removeFromMonitor(id);
         assertThat(monitoring.cascade(id)).isEmpty();
         processor.process("线架系统/CUST_001/dtu/LAB26/status","""
@@ -160,7 +162,7 @@ class MonitoringPostgresTest {
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> ops.removeFromMonitor(id))
             .isInstanceOf(org.springframework.web.server.ResponseStatusException.class);
         var result=ports.cascade(id);
-        assertThat(result.summary().panels().get(0)).containsEntry("confirmed_position",4)
+        assertThat(result.summary().panels().get(0)).doesNotContainKey("confirmed_position")
             .containsEntry("position",2).containsEntry("address",1).containsEntry("management_port",1);
         assertThat(result.warning()).contains("缺报地址 [1, 2, 3]");
         cascade.check();
@@ -375,7 +377,7 @@ class MonitoringPostgresTest {
         assertThat(bus.state()).isEqualTo("OFFLINE");
         assertThat(bus.port()).isEqualTo(1);
         assertThat(bus.panels()).hasSize(1);
-        assertThat(bus.panels().get(0)).containsEntry("confirmed_position",1);
+        assertThat(bus.panels().get(0)).containsEntry("position",1);
         assertThat(jdbc.queryForObject("select round(extract(epoch from last_success_at::timestamptz)*1000) from dtu_panels where dtu_id=?",
             Long.class,id)).isEqualTo(t);
     }
@@ -403,7 +405,7 @@ class MonitoringPostgresTest {
             """,id);
         var bus=monitoring.load(id).get(0);
         assertThat(bus.state()).isEqualTo("ONLINE");
-        assertThat(bus.panels().get(0)).containsEntry("confirmed_position",1).containsEntry("panel_id","P-LAB");
+        assertThat(bus.panels().get(0)).containsEntry("position",null).containsEntry("panel_id","P-LAB");
     }
 
     @Autowired CascadeMonitor cascade;
@@ -415,7 +417,7 @@ class MonitoringPostgresTest {
             """,Long.class);
         jdbc.update("insert into dtu_management_ports values (?,1)",id);
         jdbc.update("""
-            insert into dtu_panels(dtu_id,panel_id,address,identity_key,management_port,confirmed_position,
+            insert into dtu_panels(dtu_id,panel_id,address,identity_key,management_port,position,
                 status_received_at,status_sample_ms,last_success_at,active,offline_since)
             select ?,'P-'||g,g,'lab:'||g,1,g,now(),extract(epoch from now())*1000,now()-interval '1 minute',true,
                    case when g>1 then now()-interval '10 seconds' end from generate_series(1,3) g
@@ -547,7 +549,7 @@ class MonitoringPostgresTest {
         assertThat(bus.controller().canDelete()).isTrue();
         assertThat(bus.panels()).extracting(p -> p.get("address")).containsExactly(1,2);
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> ports.place(id,1,
-            new com.smartpatch.panel.controller.PanelMonitoringController.Placement(2,1)))
+            new com.smartpatch.panel.controller.PanelMonitoringController.Placement(2,null)))
             .isInstanceOf(org.springframework.web.server.ResponseStatusException.class);
     }
 
@@ -661,5 +663,88 @@ class MonitoringPostgresTest {
         heartbeat(t+2000,5);
         summary(t+3000,0,2);
         assertThat(ports.cascade(id).summary().offline()).isEqualTo(2);
+    }
+
+    @Autowired DeviceManagementService management;
+    @Autowired PortOverviewService portOverview;
+    @Autowired NmsTopologyService topology;
+
+    private long registerOrder(long time,int first,int second) {
+        processor.process("线架系统/CUST_001/dtu/GAP27/register","""
+            {"msg_id":"order%d","timestamp":%d,"dtu_id":"GAP27","type":"REGISTER",
+             "payload":{"network_type":"ethernet","firmware_version":"lab","uptime":2000,
+             "panel_count":2,"panels":[{"panel_id":"PANEL_GAP27_3","address":3,"position":%d},
+                                      {"panel_id":"PANEL_GAP27_5","address":5,"position":%d}]}}
+            """.formatted(time,time,first,second));
+        return jdbc.queryForObject("select id from dtu_controllers where code='GAP27'",Long.class);
+    }
+
+    @Test @WithMockUser(roles="VIEWER")
+    @SuppressWarnings("unchecked")
+    void registeredPhysicalOrderReachesAssetsPortsMonitorAndTopology() {
+        long id=registerOrder(System.currentTimeMillis()-5000,2,1);
+        jdbc.update("update dtu_panels set confirmed_position=77 where dtu_id=? and address=3",id);
+        var result=management.overview("GAP27","CUST_001",null,null,null);
+        var groups=(java.util.List<java.util.Map<String,Object>>)result.get("dtuGroups");
+        var children=(java.util.List<java.util.Map<String,Object>>)groups.get(0).get("panels");
+        assertThat(children).extracting(p -> p.get("modbusAddress")).containsExactly(5,3);
+        assertThat(children).extracting(p -> p.get("chainPosition")).containsExactly(1,2);
+        var panel=ports.cascade(id).summary().panels().get(0);
+        assertThat(panel).containsEntry("address",3).containsEntry("position",2).doesNotContainKey("confirmed_position");
+        assertThat(topology.rs485Topology(id)).extracting(p -> p.get("chain_position")).containsExactly(1,2);
+        jdbc.update("insert into ports(device_id,port_id,port_name) values(?,1,'P1') on conflict do nothing",panel.get("device_id"));
+        var navigation=(java.util.List<java.util.Map<String,Object>>)portOverview.navigation(null).get("devices");
+        assertThat(navigation).anyMatch(row -> panel.get("device_id").equals(row.get("deviceDbId"))
+            && Integer.valueOf(2).equals(row.get("panelPosition")) && Integer.valueOf(3).equals(row.get("panelAddress")));
+    }
+
+    @Test @WithMockUser(roles="ADMIN")
+    void neitherPlacementApiCanOverrideOrClearRegisteredPosition() {
+        long id=registerOrder(System.currentTimeMillis()-5000,2,1);
+        Long row=(Long)ports.cascade(id).summary().panels().get(0).get("id");
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> ports.confirm(id,1,
+            new com.smartpatch.panel.controller.PanelMonitoringController.Confirmation(row,8)))
+            .isInstanceOf(org.springframework.web.server.ResponseStatusException.class).hasMessageContaining("不允许修改");
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> ports.place(id,row,
+            new com.smartpatch.panel.controller.PanelMonitoringController.Placement(1,8)))
+            .isInstanceOf(org.springframework.web.server.ResponseStatusException.class).hasMessageContaining("不允许修改");
+        ports.place(id,row,new com.smartpatch.panel.controller.PanelMonitoringController.Placement(1,null));
+        assertThat(ports.cascade(id).summary().panels().get(0)).containsEntry("position",2);
+        assertThat(jdbc.queryForObject("select confirmed_position from dtu_panels where id=?",Integer.class,row)).isNull();
+    }
+
+    @Test @WithMockUser(roles="VIEWER")
+    void onlyRegistrationUpdatesPositionWithoutChangingIdentity() {
+        long t=System.currentTimeMillis()-5000;
+        long id=registerOrder(t,2,1);
+        var before=ports.cascade(id).summary().panels().get(0);
+        heartbeat(t+500,3);
+        processor.process("线架系统/CUST_001/jumper/GAP27/status","""
+            {"msg_id":"jumper31","timestamp":%d,"dtu_id":"GAP27","type":"STATUS",
+             "payload":{"panels":[{"panel_id":"PANEL_GAP27_3","position":9,"ports":[]}]}}
+            """.formatted(t+1000));
+        assertThat(ports.cascade(id).summary().panels().get(0)).containsEntry("position",2);
+        assertThat(jdbc.queryForObject("select chain_position from nms_patch_panels where device_id=?",
+            Integer.class,before.get("device_id"))).isEqualTo(2);
+        registerOrder(t+2000,1,2);
+        assertThat(ports.cascade(id).summary().panels().get(0)).containsEntry("position",1)
+            .containsEntry("id",before.get("id")).containsEntry("device_id",before.get("device_id"));
+    }
+
+    @Test @WithMockUser(roles="VIEWER")
+    void statusOnlyAssetWaitsForAnIntegralRegisteredPosition() {
+        long t=System.currentTimeMillis()-5000;
+        long id=registerPanels(t,0);
+        heartbeat(t+500,3);
+        assertThat(ports.cascade(id).summary().panels().get(0)).containsEntry("position",null);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> processor.process(
+            "线架系统/CUST_001/dtu/GAP27/register","""
+            {"msg_id":"fraction31","timestamp":%d,"dtu_id":"GAP27","type":"REGISTER",
+             "payload":{"network_type":"ethernet","firmware_version":"lab","uptime":2000,
+             "panel_count":1,"panels":[{"panel_id":"PANEL_GAP27_3","address":3,"position":1.5}]}}
+            """.formatted(t+1000))).hasMessageContaining("position");
+        assertThat(ports.cascade(id).summary().panels().get(0)).containsEntry("position",null);
+        registerOrder(t+1500,2,1);
+        assertThat(ports.cascade(id).summary().panels().get(0)).containsEntry("position",2);
     }
 }

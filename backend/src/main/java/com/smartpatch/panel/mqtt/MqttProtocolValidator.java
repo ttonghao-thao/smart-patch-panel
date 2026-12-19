@@ -90,6 +90,12 @@ public final class MqttProtocolValidator {
         };
     }
 
+    private static void validatePosition(JsonNode panel) {
+        int position = requireInt(panel, "position");
+        if (!panel.get("position").isIntegralNumber()) throw new MqttProtocolException("position must be an integer");
+        requireRange("position", position, 1, 128);
+    }
+
     private static void validateIdentity(JsonNode panel, String dtuId) {
         int address = requireInt(panel, "address");
         if (!panel.get("address").isIntegralNumber()) throw new MqttProtocolException("address must be an integer");
@@ -117,7 +123,7 @@ public final class MqttProtocolValidator {
         requireRange("panels.length", panels.size(), 0, 127);
         for (JsonNode panel : panels) {
             validateIdentity(panel, dtuId);
-            requireRange("position", requireInt(panel, "position"), 1, 128);
+            validatePosition(panel);
         }
     }
 
@@ -197,7 +203,7 @@ public final class MqttProtocolValidator {
     }
 
     static void validatePanelStatusPayload(JsonNode payload, String dtuId) {
-        requireRange("position", requireInt(payload, "position"), 1, 128);
+        validatePosition(payload);
         validateIdentity(payload, dtuId);
         requireBoolean(payload, "online");
         requireLong(payload, "last_poll_time");
@@ -211,7 +217,7 @@ public final class MqttProtocolValidator {
         JsonNode panels = requireArray(payload, "panels");
         for (JsonNode panel : panels) {
             requireText(panel, "panel_id");
-            requireRange("position", requireInt(panel, "position"), 1, 128);
+            validatePosition(panel);
             JsonNode ports = requireArray(panel, "ports");
             for (JsonNode port : ports) {
                 validatePortSnapshot(port);

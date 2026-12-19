@@ -15,7 +15,7 @@ public class NmsTopologyService {
     public List<Map<String, Object>> rs485Topology(Long dtuId) {
         return jdbcTemplate.queryForList("""
             select n.id,n.customer_id,b.dtu_id,1 as bus_no,n.patch_panel_id,b.panel_id,n.panel_uid,
-                   b.address as modbus_address,b.confirmed_position as chain_position,n.cabinet_id,n.u_position,
+                   b.address as modbus_address,b.position as chain_position,n.cabinet_id,n.u_position,
                    b.communication='ONLINE' as online,b.last_success_at as last_poll_time,b.communication as status,
                    n.remark,n.created_at,n.updated_at,d.code as dtu_code,d.name as dtu_name,
                    r.code as rack_code,r.name as rack_name,p.panel_code,p.panel_name
@@ -26,7 +26,7 @@ public class NmsTopologyService {
             left join racks r on r.id=n.cabinet_id
             left join nms_patch_panels p on p.id=n.patch_panel_id
             where b.active and (?::bigint is null or b.dtu_id=?)
-            order by d.code,b.address
+            order by d.code,b.position nulls last,b.address
             """,dtuId,dtuId);
     }
 }

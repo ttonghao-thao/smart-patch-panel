@@ -226,6 +226,7 @@ onUnmounted(() => {
           <el-table :data="bus.panels" max-height="260">
             <el-table-column prop="panel_id" label="关联设备" />
             <el-table-column prop="address" label="级联地址" width="90" />
+            <el-table-column label="级联位置" width="90"><template #default="{row}">{{ row.position ?? '—' }}</template></el-table-column>
             <el-table-column label="通信状态"><template #default="{row}">{{ ({ONLINE:'在线',OFFLINE:'离线',UNKNOWN:'未知',UNREACHABLE:'上级不可达'} as Record<string,string>)[row.communication] }}</template></el-table-column>
             <el-table-column label="最后成功心跳" min-width="150"><template #default="{row}">{{row.last_success_at ? formatDateTime(row.last_success_at) : '暂无心跳记录'}}</template></el-table-column>
           </el-table>

@@ -173,7 +173,7 @@ commands/command_logs、查询等待集合和映射目标描述控制生命周�
 
 ## 设备监控增量迁移
 
-- V12 在 dtu_panels 保存 management_port、confirmed_position、topology_updated_at 和独立的状态样本时间、接收时间、有效心跳及离线起点。dtu_management_ports 只登记实际存在的口。active 关联的确认位置在同一口内唯一。panel_state_changes 保留拓扑和通信变化。上报 position 和旧投影默认的 bus_no=1 不具备人工确认效力。
+- V12 在 dtu_panels 保存 management_port、confirmed_position、topology_updated_at 和独立的状态样本时间、接收时间、有效心跳及离线起点。dtu_management_ports 只登记实际存在的口。active 关联的确认位置在同一口内唯一。panel_state_changes 保留拓扑和通信变化。DTU-31 起 confirmed_position 仅为历史字段，不再写入或作为位置依据。dtu_panels.position 由 REGISTER 更新，设备和端口沿 panel_asset_ownership.id 读取对应关系行。
 - V13 在 nms_switches 分开保存采集周期、连续可达性失败次数、采集状态、下次复查与清单时钟。switch_metrics 保存按交换机及采样时间索引的 JSONB，switch_traps 保存来源、版本、OID、脱敏变量、次数及处理状态。
 - V14 增加策略速率基线、重要端口标志、switch_port_samples 性能序列和 switch_port_location 关系视图。switch_delta 遇到运行时间不递增或无法解释的清零返回空。仅高位到低位的边界变化按回绕处理。高速端口缺少可信高容量计数时宁可缺测。
 - V16 的 switch_traps.binding_hash 用于去重，switch_trap_packets 以 trap_id 引用汇总，随汇总过期级联删除。每次接收的 header 与有序 bindings 保存在 detail JSONB。旧汇总无明细，无法还原被覆盖或脱敏的值。

@@ -36,10 +36,8 @@ public class CascadeMonitor {
         if (bus.port()!=null && bus.offline()==rows.size())
             return new Finding("DTU_PORT_OFFLINE",true,"配线架全部离线，疑似管理口或总线异常");
         if (bus.offline()==1) return new Finding("PANEL_OFFLINE",false,"疑似单配线架异常");
-        for (int i=0; i<rows.size(); i++) {
-            if (!Objects.equals(rows.get(i).get("address"),i+1))
-                return new Finding("PANEL_MULTIPLE",false,"多设备通信异常，级联地址不连续");
-        }
+        rows = PanelMonitoring.physicalOrder(bus);
+        if (rows.isEmpty()) return new Finding("PANEL_MULTIPLE",false,"多设备通信异常，级联位置不完整或重复");
         int first = (int)bus.online();
         if (first>0 && rows.subList(first,rows.size()).stream().allMatch(r -> "OFFLINE".equals(r.get("communication"))))
             return new Finding("CASCADE_INTERRUPTED",true,"疑似级联通信中断，最后正常 " + rows.get(first-1).get("panel_id")

@@ -52,20 +52,20 @@ public class PanelMonitoringController {
     }
 
     private void save(long id,Integer port,Confirmation input) {
-        if ((port!=null && port != 1) || (input.position()!=null &&
-            (input.position()<1 || input.position()>128 || input.panelRowId()==null))) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"管理口仅支持 1，安装位置需在 1 至 128 内");
+        if (input.position()!=null) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,"级联位置由 DTU 注册上报，平台不允许修改");
+        }
+        if (port!=null && port!=1) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"管理口仅支持 1");
         }
         if (jdbc.queryForList("select id from dtu_controllers where id=? and not archived for update",id).isEmpty())
             throw new ResponseStatusException(HttpStatus.NOT_FOUND);
         if (port!=null) jdbc.update("insert into dtu_management_ports values (?,?) on conflict do nothing",id,port);
         if (input.panelRowId()==null) return;
         int changed = jdbc.update("""
-            update dtu_panels set management_port=?,confirmed_position=?,topology_updated_at=now()
-            where id=? and dtu_id=? and active and not exists (
-                select 1 from dtu_panels where dtu_id=? and confirmed_position=?
-                and active and id<>?)
-            """,port,input.position(),input.panelRowId(),id,id,input.position(),input.panelRowId());
-        if (changed!=1) throw new ResponseStatusException(HttpStatus.CONFLICT,"归属已变更或安装位置已占用");
+            update dtu_panels set management_port=?,topology_updated_at=now()
+            where id=? and dtu_id=? and active
+            """,port,input.panelRowId(),id);
+        if (changed!=1) throw new ResponseStatusException(HttpStatus.CONFLICT,"配线架归属已变更");
     }
 }

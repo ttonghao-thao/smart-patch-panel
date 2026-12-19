@@ -40,6 +40,17 @@ public class PanelMonitoring {
         return new Cascade(summary,checkAddresses(summary));
     }
 
+    // Only complete, unambiguous physical positions establish a chain boundary.
+    static List<Map<String,Object>> physicalOrder(Bus bus) {
+        if (bus.expected()!=null && bus.expected()!=bus.panels().size()) return List.of();
+        var ordered = bus.panels().stream().sorted(Comparator.comparing(
+            p -> (Integer)p.get("position"), Comparator.nullsLast(Integer::compareTo))).toList();
+        for (int i=0; i<ordered.size(); i++) {
+            if (!Objects.equals(ordered.get(i).get("position"),i+1)) return List.of();
+        }
+        return ordered;
+    }
+
     static String checkAddresses(Bus bus) {
         Integer expected = bus.expected();
         if (expected==null || !"ONLINE".equals(bus.dtuStatus())) return null;
@@ -51,7 +62,6 @@ public class PanelMonitoring {
         List<Integer> extra = new ArrayList<>();
         List<Integer> offline = new ArrayList<>();
         List<Integer> gaps = new ArrayList<>();
-        int lastOnline = 0;
         int reports = 0;
         for (var panel : bus.panels()) {
             Integer address = (Integer)panel.get("address");
@@ -65,7 +75,6 @@ public class PanelMonitoring {
                 || Boolean.TRUE.equals(panel.get("awaiting_status"));
             if (address!=null && (observed || Boolean.TRUE.equals(panel.get("address_registered")))) actual.add(address);
             if (!observed) continue;
-            if ("ONLINE".equals(state) && address!=null) lastOnline = Math.max(lastOnline,address);
             reports++;
             if (address==null || !missing.remove(address)) extra.add(address);
             if ("OFFLINE".equals(state)) offline.add(address);
@@ -78,8 +87,12 @@ public class PanelMonitoring {
                 + "。请运维人员在 DTU 侧按实际级联顺序将地址配置为 " + recommended
                 + "。当前配置不影响设备正常通信，但可能影响级联故障位置判断。";
         }
-        boolean interrupted = (!gaps.isEmpty() && gaps.get(0)<lastOnline)
-            || (!offline.isEmpty() && offline.get(0)!=null && offline.get(0)<lastOnline);
+        boolean interrupted = false;
+        boolean upstreamOffline = false;
+        for (var panel : physicalOrder(bus)) {
+            if ("OFFLINE".equals(panel.get("communication"))) upstreamOffline = true;
+            if (upstreamOffline && "ONLINE".equals(panel.get("communication"))) interrupted = true;
+        }
         var first = bus.panels().isEmpty() ? Map.of() : bus.panels().get(0);
         boolean registerMismatch = !gaps.isEmpty() || Boolean.TRUE.equals(first.get("register_excess"));
         if (missing.isEmpty() && extra.isEmpty() && !registerMismatch && !interrupted) return null;
@@ -114,7 +127,7 @@ public class PanelMonitoring {
                     and (d.last_outage_at is null or (p.status_received_at>d.last_outage_at
                         and p.status_sample_ms>extract(epoch from d.last_outage_at::timestamptz)*1000))) as address_observed,
                 concat_ws(' / ',building.name,f.name,room.name,r.name) as location,
-                p.id,p.device_id,p.panel_id,p.confirmed_position,p.topology_updated_at,m.communication,
+                p.id,p.device_id,p.panel_id,p.topology_updated_at,m.communication,
                 p.last_success_at,case when m.register_missing then d.last_register_at else coalesce(m.inferred_since,p.offline_since) end as offline_since,
                 p.status_received_at,p.status_sample_ms,
                 coalesce(nullif(n.panel_name,''),dev.device_id,p.panel_id) as panel_name,

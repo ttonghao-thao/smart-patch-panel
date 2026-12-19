@@ -193,7 +193,7 @@ function collapse() {
             <p v-if="detail.reciprocal">双方 LLDP 端口已交叉核对</p>
             <p v-if="detail.chassis">邻居 · {{ detail.chassis }} / {{ detail.remote_port || '—' }}</p>
             <p v-if="detail.station_ip || detail.station_type">{{ detail.station_type }} {{ detail.station_ip }}</p>
-            <p v-if="path.evidence==='RS485'">地址 {{ detail.address ?? '—' }} · 确认顺序 {{ detail.confirmed_position ?? '—' }} · {{ linkLabel(detail.status) }}</p>
+            <p v-if="path.evidence==='RS485'">地址 {{ detail.address ?? '—' }} · 级联位置 {{ detail.position ?? '—' }} · {{ linkLabel(detail.status) }}</p>
             <template v-if="detail.source_port">
               <p>交换机口 {{ detail.source_port }} · {{ detail.oper_status || '未知' }}<br>{{ detail.role }}</p>
               <p v-if="detail.planned_link_id">规划 #{{ detail.planned_link_id }} · {{ linkLabel(detail.status) }}<br>

@@ -4,6 +4,7 @@ test('offline assets, catalog names and MAC event location across the three port
   const user = { id: 7, role: 'OPERATOR', name: '运维', username: 'ops', active: true };
   const dtu = { id: 1, deviceId: 'LAB-DTU', deviceType: 'DTU', runtimeStatus: 'ONLINE' };
   const panel = { id: 2, deviceDbId: 2, deviceId: 'LAB-PANEL', deviceType: 'ELECTRONIC_PATCH_PANEL',
+    chainPosition: 2, modbusAddress: 3, panelPosition: 2, panelAddress: 3,
     runtimeStatus: 'OFFLINE', panelCommunication: 'OFFLINE', dtuCode: 'LAB-DTU', dtuId: 1, ports: [], portCount: 0 };
   const other = { id: 3, deviceDbId: 3, deviceId: 'LAB-CABLE', deviceType: 'CABLE_MANAGER', ports: [], portCount: 0 };
   const event = { id: 9, switch_name: 'LAB-SW', port_name: 'Gi1', info_point_code: 'LAB-IP', event_type: 'MAC_NEW' };
@@ -47,6 +48,7 @@ test('offline assets, catalog names and MAC event location across the three port
   await expect(page.getByRole('row').filter({ hasText: 'LAB-DTU' }).getByText('删除')).toHaveCount(0);
   const child = page.getByRole('row').filter({ hasText: 'LAB-PANEL' });
   await expect(child).toContainText('离线');
+  await expect(child).toContainText('位置 2 · 地址 3');
   await child.getByText('删除').click();
   await page.getByRole('button', { name: '确认删除' }).click();
   await expect(page.getByText('配线架归属已变化')).toBeVisible();

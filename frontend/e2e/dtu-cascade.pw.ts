@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test';
 test.skip(!!process.env.UI_E2E_PRODUCTION, '仅本地接口隔离测试');
 
 for (const role of ['OPERATOR', 'VIEWER']) {
-  test(`多 DTU 级联折叠、位置和离线删除 · ${role}`, async ({ page, baseURL }) => {
+  test(`多 DTU 级联折叠、只读位置和离线删除 · ${role}`, async ({ page, baseURL }) => {
     expect(new URL(baseURL!).hostname).toBe('127.0.0.1');
     const user = { role, username: 'lab', active: true };
     await page.addInitScript(profile => {
@@ -11,7 +11,6 @@ for (const role of ['OPERATOR', 'VIEWER']) {
       localStorage.smart_patch_user = JSON.stringify(profile);
     }, user);
     let runtime = false;
-    let saved;
     let conflict = true;
     const deleted: string[] = [];
     await page.route(url => url.pathname.startsWith('/api/'), async route => {
@@ -24,7 +23,6 @@ for (const role of ['OPERATOR', 'VIEWER']) {
         }
         deleted.push(path);
       }
-      if (request.method() === 'PUT') saved = request.postDataJSON();
       const panels: Record<string, unknown>[] = [1, 2].map(id => ({
         id, panel_id: 'PANEL_DTU7_' + id, device_id: id, address: id, communication: 'ONLINE', position: 5
       }));
@@ -39,8 +37,8 @@ for (const role of ['OPERATOR', 'VIEWER']) {
         { summary: { dtuId: 9, code: 'DTU9', dtuStatus: 'ONLINE', online: 1, offline: 1, unknown: 0,
           controller: { customerId: 'C', deviceId: 90, canDelete: false },
           panels: [
-            { id: 93, address: 3, panel_id: 'PANEL_DTU9_3', communication: 'OFFLINE', runtime_missing: true },
-            { id: 95, address: 5, panel_id: 'PANEL_DTU9_5', communication: 'ONLINE' }
+            { id: 93, address: 3, position: 2, confirmed_position: 99, panel_id: 'PANEL_DTU9_3', communication: 'OFFLINE', runtime_missing: true },
+            { id: 95, address: 5, position: 1, panel_id: 'PANEL_DTU9_5', communication: 'ONLINE' }
           ] }, warning: '配线架级联地址配置异常：当前 DTU 配置 2 台，实际级联地址 [3, 5]。请运维人员在 DTU 侧按实际级联顺序将地址配置为 [1, 2]。当前配置不影响设备正常通信，但可能影响级联故障位置判断。' },
         { summary: { dtuId: 8, code: 'DTU8', dtuStatus: 'OFFLINE', panels: [], online: 0, offline: 0, unknown: 0,
           controller: { customerId: 'C', deviceId: 80, canDelete: true } } }
@@ -69,6 +67,9 @@ for (const role of ['OPERATOR', 'VIEWER']) {
     await sparse.click();
     await expect(table.locator('.details .el-alert')).toContainText('在 DTU 侧');
     await expect(table.locator('.details tbody tr')).toHaveCount(2);
+    await expect(table.locator('.details tbody tr').first().locator('td').nth(2)).toHaveText('2');
+    await expect(table.locator('.details tbody tr').last().locator('td').nth(2)).toHaveText('1');
+    await expect(table.locator('.details tbody button')).toHaveCount(0);
     await expect(table.locator('.details tbody tr').first()).toContainText('离线 · 运行缺报');
     await expect(table.locator('.details tbody tr').last()).toContainText('在线');
     await sparse.click();
@@ -79,12 +80,8 @@ for (const role of ['OPERATOR', 'VIEWER']) {
     await expect(table.locator('.details')).toContainText('3号配线架（注册缺报）');
     await expect(table.locator('.details a, .details button')).toHaveCount(0);
     await page.getByLabel('配线架状态').selectOption('');
-    if (role === 'OPERATOR') {
-      await table.getByTitle('调整安装位置').last().click();
-      await page.getByPlaceholder('沿用上报位置').fill('8');
-      await page.getByRole('button', { name: '保存' }).click();
-      await expect.poll(() => saved).toEqual({ port: 1, position: 8 });
-    }
+    await expect(table.getByTitle('调整安装位置')).toHaveCount(0);
+    await expect(table.locator('.details input')).toHaveCount(0);
     runtime = true;
     await page.reload();
     await table.getByRole('button', { name: 'DTU7' }).click();

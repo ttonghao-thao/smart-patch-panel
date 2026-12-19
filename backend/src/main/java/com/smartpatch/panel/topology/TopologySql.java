@@ -74,9 +74,9 @@ final class TopologySql {
 
     static final String MANAGEMENT = """
         select 'dtu:'||d.id root,1 bus,p.id binding_id,
-            p.panel_id,'device:'||p.device_id panel,p.address,p.confirmed_position,p.communication status,
+            p.panel_id,'device:'||p.device_id panel,p.address,p.position,p.communication status,
             p.last_success_at observed_at
         from dtu_controllers d left join panel_runtime p on p.dtu_id=d.id and p.active
-        where not d.archived order by d.id,bus,p.confirmed_position
+        where not d.archived order by d.id,bus,p.position
         """;
 }

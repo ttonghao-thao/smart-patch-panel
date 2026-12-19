@@ -10,7 +10,7 @@ type Panel = {
   id: number | null; panel_id?: string; device_id?: number;
   runtime_missing?: boolean; can_delete?: boolean; last_online_at?: string;
   register_missing?: boolean; communication: string;
-  address?: number; position?: number; confirmed_position?: number;
+  address?: number; position?: number | null;
 };
 type Bus = {
   dtuId: number; code: string; panels: Panel[]; dtuStatus: string;
@@ -24,7 +24,7 @@ type Cascade = { summary: Bus; warning?: string };
 const props = defineProps<{ offlineOnly: boolean }>();
 const emit = defineEmits<{ deleted: [] }>();
 const auth = useAuthStore();
-const canEdit = computed(() => ['ADMIN', 'SUPER_ADMIN', 'OPERATOR'].includes(auth.user?.role || ''));
+const canDelete = computed(() => ['ADMIN', 'SUPER_ADMIN', 'OPERATOR'].includes(auth.user?.role || ''));
 const labels: Record<string, string> = { ONLINE: '在线', OFFLINE: '离线', UNKNOWN: '未知', UNREACHABLE: '上级不可达' };
 const filter = ref('');
 const cascades = ref<Cascade[]>([]);
@@ -32,9 +32,6 @@ const rows = computed(() => cascades.value.filter(({ summary }) => !props.offlin
 const expanded = ref(new Set<number>());
 const stale = ref(false);
 const deleting = ref(false);
-const editing = ref<{ bus: Bus; panel: Panel }>();
-const position = ref<number>();
-const saving = ref(false);
 let request: AbortController | undefined;
 async function refresh(force = false) {
   if (request && !force) return;
@@ -64,7 +61,7 @@ function visiblePanels(bus: Bus) {
 }
 async function deleteOffline(bus: Bus, panel?: Panel) {
   const id = panel ? panel.device_id : bus.controller.deviceId;
-  if (!id || deleting.value || stale.value || !canEdit.value) return;
+  if (!id || deleting.value || stale.value || !canDelete.value) return;
   const target = panel ? '配线架 ' + panel.panel_id : 'DTU ' + bus.code;
   const scope = panel ? '该配线架' : '该 DTU 和全部归属配线架';
   deleting.value = true;
@@ -86,27 +83,6 @@ async function deleteOffline(bus: Bus, panel?: Panel) {
     deleting.value = false;
   }
 }
-function edit(bus: Bus, panel: Panel) {
-  editing.value = { bus, panel };
-  position.value = panel.confirmed_position ?? undefined;
-}
-async function save() {
-  const item = editing.value;
-  if (!item?.panel.id || saving.value) return;
-  saving.value = true;
-  try {
-    await http.put(`/dtu-ports/${item.bus.dtuId}/panels/${item.panel.id}`, {
-      port: 1, position: position.value ?? null
-    });
-    if (editing.value === item) editing.value = undefined;
-    ElMessage.success('已保存安装位置');
-    await refresh(true);
-  } catch (error) {
-    ElMessage.error(readApiErrorMessage(error, '保存失败，请核对设备归属和位置'));
-  } finally {
-    saving.value = false;
-  }
-}
 </script>
 
 <template>
@@ -121,7 +97,7 @@ async function save() {
     </header>
     <div class="bus-scroll">
       <table>
-        <thead><tr><th>序号</th><th>DTU_ID</th><th>安装位置</th><th>配线架信息</th><th>通信状态</th><th>最后在线</th><th v-if="canEdit">操作</th></tr></thead>
+        <thead><tr><th>序号</th><th>DTU_ID</th><th>安装位置</th><th>配线架信息</th><th>通信状态</th><th>最后在线</th><th v-if="canDelete">操作</th></tr></thead>
         <tbody v-for="({ summary: bus, warning }, index) in rows" :key="bus.dtuId">
           <tr class="summary">
             <td>{{ index + 1 }}</td>
@@ -132,28 +108,26 @@ async function save() {
             <td>在线 {{ bus.online }} · 离线 {{ bus.offline }} · 未知 {{ bus.unknown }}</td>
             <td :class="bus.dtuStatus">{{ labels[bus.dtuStatus] || '未知' }}</td>
             <td>{{ bus.controller.lastOnlineAt ? formatDateTime(bus.controller.lastOnlineAt) : '—' }}</td>
-            <td v-if="canEdit"><button v-if="bus.dtuStatus === 'OFFLINE' && bus.controller.canDelete && bus.controller.deviceId"
+            <td v-if="canDelete"><button v-if="bus.dtuStatus === 'OFFLINE' && bus.controller.canDelete && bus.controller.deviceId"
               class="delete" :disabled="deleting || stale" @click="deleteOffline(bus)">删除</button></td>
           </tr>
           <tr v-if="expanded.has(bus.dtuId)">
-            <td class="details" :colspan="canEdit ? 7 : 6">
+            <td class="details" :colspan="canDelete ? 7 : 6">
               <el-alert v-if="warning" type="warning" :closable="false" :title="warning" />
               <table>
-                <thead><tr><th>配线架编号</th><th>级联地址</th><th>安装位置</th><th>通信状态</th><th>最后在线</th><th v-if="canEdit">操作</th></tr></thead>
+                <thead><tr><th>配线架编号</th><th>级联地址</th><th title="DTU 注册上报的物理连接顺序">级联位置</th><th>通信状态</th><th>最后在线</th><th v-if="canDelete">操作</th></tr></thead>
                 <tbody>
                   <tr v-for="p in visiblePanels(bus)" :key="p.id ?? 'gap-' + p.address">
                     <td><RouterLink v-if="p.device_id" :to="{ path:'/devices', query:{ dtuId:bus.dtuId, panelId:p.device_id } }">{{ p.panel_id }}</RouterLink>
                       <span v-else>{{ p.panel_id || p.address + '号配线架（注册缺报）' }}</span></td>
                     <td>{{ p.address ?? '—' }}</td>
-                    <td><button v-if="canEdit && p.id" title="调整安装位置" :disabled="stale" @click="edit(bus, p)">
-                      {{ p.confirmed_position ?? p.position ?? '—' }}{{ p.confirmed_position ? ' · 已确认' : '' }}
-                    </button><span v-else>{{ p.confirmed_position ?? p.position ?? '—' }}</span></td>
+                    <td>{{ p.position ?? '—' }}</td>
                     <td :class="p.communication">{{ labels[p.communication] || '未知' }}<small v-if="p.runtime_missing"> · 运行缺报</small></td>
                     <td>{{ p.last_online_at ? formatDateTime(p.last_online_at) : '—' }}</td>
-                    <td v-if="canEdit"><button v-if="p.can_delete && p.device_id && p.communication === 'OFFLINE'"
+                    <td v-if="canDelete"><button v-if="p.can_delete && p.device_id && p.communication === 'OFFLINE'"
                       class="delete" :disabled="deleting || stale" @click="deleteOffline(bus, p)">删除</button></td>
                   </tr>
-                  <tr v-if="!visiblePanels(bus).length"><td :colspan="canEdit ? 6 : 5">{{ filter ? '无匹配配线架' : '暂无配线架' }}</td></tr>
+                  <tr v-if="!visiblePanels(bus).length"><td :colspan="canDelete ? 6 : 5">{{ filter ? '无匹配配线架' : '暂无配线架' }}</td></tr>
                 </tbody>
               </table>
             </td>
@@ -161,15 +135,6 @@ async function save() {
         </tbody>
       </table>
     </div>
-    <el-dialog :model-value="!!editing" title="调整配线架安装位置" width="390px" @close="editing = undefined">
-      <p>{{ editing?.panel.panel_id }} · 级联地址 {{ editing?.panel.address }} · 上报位置 {{ editing?.panel.position ?? '—' }}</p>
-      <el-input-number v-model="position" :min="1" :max="128" :precision="0" placeholder="沿用上报位置" />
-      <p>清空后恢复显示设备上报位置。</p>
-      <template #footer>
-        <el-button @click="editing = undefined">取消</el-button>
-        <el-button type="primary" :loading="saving" @click="save">保存</el-button>
-      </template>
-    </el-dialog>
   </section>
 </template>
 

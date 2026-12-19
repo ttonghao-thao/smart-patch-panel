@@ -396,7 +396,7 @@ public class PortOverviewService {
                    building.id as "buildingId", building.code as "buildingCode", building.name as "buildingName",
                    panel.dtu_id as "dtuId", controller.code as "dtuCode", controller.customer_id as "customerId",
                    controller.online_status as "dtuOnlineStatus", panel.panel_id as "panelId",
-                   panel.address as "panelAddress", panel.confirmed_position as "panelPosition", (panel.communication='ONLINE') as "panelOnline", panel.communication as "panelCommunication",
+                   panel.address as "panelAddress", registered.position as "panelPosition", (panel.communication='ONLINE') as "panelOnline", panel.communication as "panelCommunication",
                    panel.last_seen_at as "panelLastSeenAt", nms_panel.id as "nmsPanelId",
                    nms_port.id as "nmsPanelPortId", coalesce(observed.raw_dtu_status, nms_port.raw_dtu_status, 'UNKNOWN') as "mqttStatus",
                    coalesce(observed.jumper_uid, nms_port.actual_jumper_uid) as "jumperUid",
@@ -439,6 +439,7 @@ public class PortOverviewService {
             left join floors floor on floor.id = room.floor_id
             left join buildings building on building.id = floor.building_id
             left join panel_asset_ownership panel on panel.device_id = device.id
+            left join dtu_panels registered on registered.id = panel.id
             left join dtu_controllers controller on controller.id = panel.dtu_id and controller.archived = false
             left join dtu_port_states observed
               on observed.dtu_id = panel.dtu_id and observed.panel_id = panel.panel_id and observed.port_id = port.port_id

@@ -50,7 +50,7 @@ public class DeviceManagementService {
                    default_model.model_code as \"defaultPanelModelCode\",
                    panel.dtu_id as \"parentDtuControllerId\", parent_device.device_id as \"parentDtuDeviceId\",
                    panel.panel_id as \"panelId\", panel.address as \"modbusAddress\",
-                   panel.confirmed_position as \"chainPosition\", panel.communication as \"communication\", (panel.communication='ONLINE') as \"panelOnline\",
+                   registered.position as \"chainPosition\", panel.communication as \"communication\", (panel.communication='ONLINE') as \"panelOnline\",
                    panel.active as \"panelActive\", panel.last_seen_at as \"lastSeenAt\"
             from devices d
             left join device_models dm on dm.id = d.model_id
@@ -62,6 +62,7 @@ public class DeviceManagementService {
             left join dtu_controllers dtu on dtu.device_id = d.id and dtu.archived = false
             left join device_models default_model on default_model.id = dtu.default_panel_model_id
             left join panel_asset_ownership panel on panel.device_id = d.id
+            left join dtu_panels registered on registered.id = panel.id
             left join dtu_controllers parent_dtu on parent_dtu.id = panel.dtu_id
             left join devices parent_device on parent_device.id = parent_dtu.device_id
             where true
@@ -103,7 +104,7 @@ public class DeviceManagementService {
                 ))) or (d.device_type = 'ELECTRONIC_PATCH_PANEL' and panel.communication='OFFLINE'))
                 """);
         }
-        sql.append(" order by d.customer_id nulls first, d.device_type, d.device_id, panel.confirmed_position nulls last");
+        sql.append(" order by d.customer_id nulls first, d.device_type, d.device_id, registered.position nulls last");
 
         List<Map<String, Object>> records = jdbcTemplate.queryForList(sql.toString(), args.toArray());
         Map<Long, Map<String, Object>> groupsByController = new LinkedHashMap<>();

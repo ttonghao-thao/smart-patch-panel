@@ -440,7 +440,7 @@ public class MqttMessageProcessor {
         JsonNode payload = envelope.payload();
         String panelId = requiredText(payload, "panel_id");
         Integer address = intValue(payload, "address");
-        Integer position = intValue(payload, "position");
+        // STATUS refreshes communication only. A new REGISTER owns physical order.
         boolean online = boolValue(payload, "online", true);
         Long lastPollTime = longValue(payload, "last_poll_time");
         if (conflicts(dtuId, panelId, address, envelope.timestamp())) return;
@@ -448,7 +448,7 @@ public class MqttMessageProcessor {
         if (lastPollTime != null && (lastPollTime < 946684800000L || lastPollTime > envelope.timestamp())) lastPollTime = null;
         String panelAssetId = panelAssetId(envelope.dtuId(), address);
         Long panelDeviceId = boundPanelDevice(dtuId,address,topic.customerId(),panelAssetId);
-        upsertPanel(dtuId, panelDeviceId, panelId, address, position, online, lastPollTime);
+        upsertPanel(dtuId, panelDeviceId, panelId, address, null, online, lastPollTime);
         jdbcTemplate.update("""
             update dtu_controllers set removed_panel_addresses=array_remove(removed_panel_addresses,?::integer)
             where id=? and ?::integer=any(removed_panel_addresses)
@@ -460,7 +460,7 @@ public class MqttMessageProcessor {
                 last_success_at = greatest(last_success_at,to_timestamp(?::bigint / 1000.0))
             where dtu_id = ? and panel_id = ? and active
             """, envelope.timestamp(), online, lastPollTime, lastPollTime, dtuId, panelId);
-        Long nmsPanelId = upsertNmsPanel(topic.customerId(), dtuId, panelDeviceId, panelId, address, position, online, lastPollTime);
+        Long nmsPanelId = upsertNmsPanel(topic.customerId(), dtuId, panelDeviceId, panelId, address, null, online, lastPollTime);
         deviceManagementService.inheritPanelModel(dtuId, panelDeviceId);
         upsertRs485Node(topic.customerId(), dtuId, nmsPanelId, panelId, address, online, lastPollTime);
         List<Integer> changedPortIds = new ArrayList<>();
@@ -505,10 +505,9 @@ public class MqttMessageProcessor {
         }
         for (JsonNode panel : panels) {
             String panelId = requiredText(panel, "panel_id");
-            Integer position = intValue(panel, "position");
-            PanelBinding binding = refreshJumperStatusPanel(dtuId, panelId, position);
+            PanelBinding binding = refreshJumperStatusPanel(dtuId, panelId);
             if (binding != null) {
-                Long nmsPanelId = upsertNmsPanel(topic.customerId(), dtuId, binding.deviceId(), panelId, binding.address(), position, true, null);
+                Long nmsPanelId = upsertNmsPanel(topic.customerId(), dtuId, binding.deviceId(), panelId, binding.address(), null, true, null);
                 deviceManagementService.inheritPanelModel(dtuId, binding.deviceId());
                 upsertRs485Node(topic.customerId(), dtuId, nmsPanelId, panelId, binding.address(), true, null);
             }
@@ -1176,11 +1175,11 @@ public class MqttMessageProcessor {
         }
     }
 
-    private PanelBinding refreshJumperStatusPanel(Long dtuId, String panelId, Integer position) {
+    private PanelBinding refreshJumperStatusPanel(Long dtuId, String panelId) {
         List<Map<String, Object>> rows = jdbcTemplate.queryForList(
             """
             update dtu_panels
-            set position = ?, online = true, last_seen_at = now(), updated_at = now()
+            set online = true, last_seen_at = now(), updated_at = now()
             where active = true and id = (
                 select id from dtu_panels
                 where dtu_id = ? and panel_id = ? and active = true
@@ -1190,7 +1189,6 @@ public class MqttMessageProcessor {
             )
             returning device_id, address
             """,
-            position,
             dtuId,
             panelId
         );

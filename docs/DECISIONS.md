@@ -18,6 +18,7 @@
 | 型号/实例边界 | 型号与现场资产分离，确认端口原子保存并稳定绑定；具体身份与型号限制只见DOMAIN_MODEL | [ADR-008](decisions/ADR-008-device-model-rack-instance-boundary.md)、[ADR-017](decisions/ADR-017-device-model-port-atomic-configuration.md)、[ADR-026](decisions/ADR-026-device-panel-sample-height-and-operator-boundary.md) |
 | 型号样张尺寸 | 新上传的正背面样张等比缩放到对应 U 高度的画布，1U、2U、4U 等宽，显示及识别共用型号图 | 2026-12-12 用户确认 · [ADR-026](decisions/ADR-026-device-panel-sample-height-and-operator-boundary.md) |
 | 型号背面与机柜显示 | 背面样张按型号管理，机柜背面只读；规划操作使用正面端口和链路台账 | [机柜正背面与端口实时刷新](changes/2026-12-08-rack-rear-and-port-refresh.md) |
+| DTU-31 物理顺序 | 替代 DTU-26、DTU-29 的人工位置调整。position 由 DTU 分配并持久化，平台只读 REGISTER 中的值。address 用于通信，机柜及 U 位独立维护。失去可靠顺序时不推断上下游。 | [实现与验证](changes/2026-12-19-panel-position.md) |
 | DTU-30 非连续地址 | 1～127 是合法地址范围，1～N 是安装配置建议。配置提醒不参与运行离线判断。实际顺序不明时不推断上下游，提醒在 DTU 侧核对。 | [实施与验证](changes/2026-12-19-sparse-addresses.md) |
 | DTU-29 多 DTU 级联 | 同客户同 dtu_id 一行，单管理口、地址 1～127，DTU 或地址变化新建资产。上架不迁移身份。大屏改用离线资产删除，替代 DTU-26 列表移除入口。非连续地址保留核对提示，超出 N 时不补推测离线行。 | [实施与验证](changes/2026-12-19-dtu-overview.md) |
 | DTU-28 运行缺报 | 对照新鲜 DTU 汇总和变化后逐台成功轮询。唯一可定位的静默配线架判离线，显示最后在线，恢复或删除后复核告警。仅汇总数量不能指定地址。 | [实施与验证](changes/2026-12-19-runtime-offline.md) |

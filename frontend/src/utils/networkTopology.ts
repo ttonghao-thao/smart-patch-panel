@@ -16,7 +16,7 @@ export interface Path {
     interface_name?:string; registered_device?:string; manual_uplink?:boolean; candidates?:string[]; status: string; source_port?: string; panel_port?: string; device_port_id?: number;
     planned_link_id?: number; observed_at?: string; role?: string; speed_mbps?: number;
     in_mbps?: number; out_mbps?: number; diagnosis?: string; rfid?: string; oper_status?: string;
-    address?: number; confirmed_position?: number; chassis?: string; remote_port?: string;
+    address?: number; position?: number | null; chassis?: string; remote_port?: string;
     reciprocal?: boolean; ap_identity?: string; station_ip?: string; station_type?: string; association_time?: string; alert_id?: number;
   };
 }

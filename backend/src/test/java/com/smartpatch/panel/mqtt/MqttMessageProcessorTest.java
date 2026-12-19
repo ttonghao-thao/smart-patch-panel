@@ -202,7 +202,7 @@ class MqttMessageProcessorTest {
             ((ObjectNode) panel.get("ports").get(0)).putObject("vendor_port").put("value", 1);
         }
         if (topic.contains("/jumper/")) {
-            when(jdbcTemplate.queryForList(contains("returning device_id, address"), eq(1), eq(7L), eq("PANEL_DTU_001_1")))
+            when(jdbcTemplate.queryForList(contains("returning device_id, address"), eq(7L), eq("PANEL_DTU_001_1")))
                 .thenReturn(List.of(Map.of("device_id", 12L, "address", 1)));
         }
 
@@ -217,7 +217,7 @@ class MqttMessageProcessorTest {
 
     @Test
     void jumperStatusRefreshesOnlyConfirmedPanelBindingsAndRetainsAllPortObservations() {
-        when(jdbcTemplate.queryForList(contains("returning device_id, address"), eq(3), eq(7L), eq("PANEL_001")))
+        when(jdbcTemplate.queryForList(contains("returning device_id, address"), eq(7L), eq("PANEL_001")))
             .thenReturn(List.of(Map.of("device_id", 12L, "address", 1)));
 
         processor.process("线架系统/CUST_001/jumper/DTU_001/status", """
@@ -236,13 +236,13 @@ class MqttMessageProcessorTest {
             """);
 
         ArgumentCaptor<String> bindingSql = ArgumentCaptor.forClass(String.class);
-        verify(jdbcTemplate).queryForList(bindingSql.capture(), eq(3), eq(7L), eq("PANEL_001"));
+        verify(jdbcTemplate).queryForList(bindingSql.capture(), eq(7L), eq("PANEL_001"));
         assertThat(bindingSql.getValue()).contains("update dtu_panels", "where active = true and id = (",
             "where dtu_id = ? and panel_id = ? and active = true", "address is not null and device_id is not null");
         verify(jdbcTemplate, never()).update(contains("insert into dtu_panels"), any(Object[].class));
         verify(jdbcTemplate, never()).update(contains("identity_key <>"), any(Object[].class));
         verify(jdbcTemplate).queryForObject(contains("insert into nms_patch_panels"), eq(Long.class),
-            eq(null), eq("PANEL_001"), eq("PANEL_001"), eq(7L), eq(12L), eq(1), eq(3), eq("ONLINE"), eq(null), eq(null));
+            eq(null), eq("PANEL_001"), eq("PANEL_001"), eq(7L), eq(12L), eq(1), eq(null), eq("ONLINE"), eq(null), eq(null));
         verify(jdbcTemplate).queryForObject(contains("insert into nms_patch_panels"), eq(Long.class), any(Object[].class));
         verify(jdbcTemplate).update(contains("insert into nms_dtu_rs485_nodes"), any(Object[].class));
         verify(jdbcTemplate, times(2)).update(contains("insert into nms_patch_panel_event_facts"), any(Object[].class));

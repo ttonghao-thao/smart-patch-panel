@@ -4,6 +4,8 @@
 
 ## 索引
 
+- [DTU-31 配线架物理顺序只读](2026-12-19-panel-position.md)
+
 - [DTU-30 非连续地址与运行缺报](2026-12-19-sparse-addresses.md)
 
 - [DTU-29 多 DTU 单管理口级联](2026-12-19-dtu-overview.md)
