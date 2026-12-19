@@ -126,7 +126,8 @@ function markPasswordEdited(field: CrudField) {
 
 function buildSubmitPayload() {
   const payload = { ...form };
-  if (props.config.apiPath === '/system/info-point-types' && payload.color === '') payload.color = null
+  if (props.config.apiPath === '/system/device-types') delete payload.category_name;
+  if (props.config.apiPath === '/system/info-point-types') delete payload.color;
   props.config.fields.filter((field) => field.multipleCsv).forEach((field) => {
     payload[field.prop] = (form[field.prop] || []).join(',');
   });

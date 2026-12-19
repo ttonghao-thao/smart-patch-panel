@@ -9,8 +9,6 @@ function catalog(key: string, title: string, fields: CrudField[] = [], defaults:
     writeRoles: ['SUPER_ADMIN', 'ADMIN'],
     columns: [
       ...(icons ? [{ prop:'iconKey', label:'图标', width:80 }] : []),
-      ...(key === 'device-types' ? [{prop:'category_name',label:'设备分类',width:120}] : []),
-      ...(key === 'info-point-types' ? [{ prop:'color', label:'显示颜色', width:115 }] : []),
       { prop: 'code', label: '编码', width: 230 },
       { prop: 'name', label: '名称' },
       { prop: 'builtin', label: '内置', type: 'boolean' },
@@ -33,7 +31,6 @@ function catalog(key: string, title: string, fields: CrudField[] = [], defaults:
 
 export const basicDataResourceConfigs: ResourceConfigMap = {
   deviceTypes: catalog('device-types', '设备类型', [
-    { prop: 'category_name', label: '设备分类', placeholder: '如网络设备、办公终端、安防设备' },
     { prop: 'supports_access', label: '允许接入登记', type: 'switch' },
     { prop: 'supports_downstream', label: '允许下挂设备', type: 'switch' },
     { prop: 'supports_management', label: '可管理设备', type: 'switch' },
@@ -55,9 +52,7 @@ export const basicDataResourceConfigs: ResourceConfigMap = {
       { value: 'POWER', label: '电源线' }, { value: 'OTHER', label: '其他' }, { value: 'UNKNOWN', label: '未知' }
     ] }
   ], { interface_category: 'LEGACY', media: 'UNKNOWN' }),
-  infoPointTypes: catalog('info-point-types', '信息点用途', [
-    { prop: 'color', label: '显示颜色', placeholder: '#2563eb' }
-  ]),
+  infoPointTypes: catalog('info-point-types', '信息点用途'),
   roomTypes: catalog('room-types', '房间类型', [
     { prop: 'base_category', label: '基础类别', type: 'select', required: true, options: [
       { value: 'NORMAL', label: '普通房间' },

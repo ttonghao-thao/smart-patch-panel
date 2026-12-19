@@ -188,6 +188,6 @@ commands/command_logs、查询等待集合和映射目标描述控制生命周�
 
 ## V24 信息点用途与设备
 
-[V24](../backend/src/main/resources/db/final-schema/V24__type_icons_access.sql) 为 info_point_types 和 device_types 增加可空 icon_key。信息点按 service_type 查用途，保留 point_type，颜色沿用 info_point_types.color。实例不存图标。设备分类 category_name 是可选展示分组，supports_access、supports_downstream、supports_management 控制新增登记、下挂、管理关系。既有类型默认保留原能力，内置配线架、理线架默认关闭三项。既有引用仍可展示和解除。
+[V24](../backend/src/main/resources/db/final-schema/V24__type_icons_access.sql) 为 info_point_types 和 device_types 增加可空 icon_key。信息点按 service_type 查用途，保留 point_type，颜色沿用 info_point_types.color。实例不存图标。设备分类 category_name 仅保留历史数据与接口兼容，不参与业务判断。supports_access、supports_downstream、supports_management 控制新增登记、下挂、管理关系。既有类型默认保留原能力，内置配线架、理线架默认关闭三项。既有引用仍可展示和解除。
 
 access_assets 只投影资产编码、类型、品牌、型号、IP 和状态等非凭据字段。access_inventory 以 asset_id 引用的资产为准，未绑定时使用轻量资料。登记编码、名称为接入记录标识。mode 保留 V23 角色或旧模式，forwarding_mode 单独表示转发。登记事件在 context.point_id 保存当时目标根点，context.before 记录变更前路径。旧事件仅按已有记录查找，无法确认的级联旧归属不回填。

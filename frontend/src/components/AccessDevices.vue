@@ -211,7 +211,7 @@ async function poll(r:Row) {
       <el-form-item label="设备类型">
         <el-select v-model="form.typeCode" :disabled="linked" filterable clearable placeholder="选择设备类型">
           <template #prefix><TypeIcon :code="form.typeCode" /></template>
-          <el-option v-for="t in catalog.options(form.typeCode).filter(t=>t.supports_access!==false || t.code===form.typeCode)" :key="t.code" :value="t.code" :label="[t.category_name,t.name].filter(Boolean).join(' / ')" :disabled="!t.enabled || t.supports_access===false" />
+          <el-option v-for="t in catalog.options(form.typeCode).filter(t=>t.supports_access!==false || t.code===form.typeCode)" :key="t.code" :value="t.code" :label="t.name" :disabled="!t.enabled || t.supports_access===false" />
         </el-select>
       </el-form-item>
       <el-form-item label="接入角色">

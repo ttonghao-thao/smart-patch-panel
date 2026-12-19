@@ -10,7 +10,6 @@ interface CatalogEntry {
   name: string;
   builtin: boolean;
   enabled: boolean;
-  category_name?: string;
   iconKey?: string | null;
   supports_access?: boolean;
   supports_downstream?: boolean;
