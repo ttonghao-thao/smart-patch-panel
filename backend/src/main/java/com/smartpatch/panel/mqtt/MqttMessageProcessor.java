@@ -171,6 +171,7 @@ public class MqttMessageProcessor {
                 offline_at = null,
                 offline_reason = null,
                 archived = false, monitor_hidden = false,
+                panel_summary_ms = null, panel_deficit_ms = null, removed_panel_addresses = '{}',
                 updated_at = now()
             """,
             envelope.dtuId(),
@@ -232,6 +233,8 @@ public class MqttMessageProcessor {
         // 7.4 dtu/{dtu_id}/status 即心跳通道：凡由 DTU 真实上报（信封携带 timestamp）均刷新“最后心跳”，
         // 与在线/离线状态无关；LWT 代理消息（无 timestamp）不视为 DTU 心跳。
         boolean realStatusHeartbeat = statusTimestamp != null;
+        Long summary = online && realStatusHeartbeat && !payload.hasNonNull("ota_status")
+            && payload.hasNonNull("panel_online") && payload.hasNonNull("panel_offline") ? statusTimestamp : null;
         int updated = jdbcTemplate.update(
             """
             update dtu_controllers
@@ -247,6 +250,13 @@ public class MqttMessageProcessor {
                     else coalesce(panel_count, (select count(*) from dtu_panels p where p.dtu_id = dtu_controllers.id and p.active)) end,
                 offline_at = case when ?::boolean then null else now() end,
                 offline_reason = case when ?::boolean then null else coalesce(?::varchar, 'STATUS_OFFLINE') end,
+                panel_summary_ms = case when ? then coalesce(?::bigint,panel_summary_ms) end,
+                panel_deficit_ms = case when not ? then null
+                    when ?::bigint is null then panel_deficit_ms
+                    when ?::integer = 0 then panel_deficit_ms
+                    when panel_online=? and panel_offline=? and online_status='ONLINE'
+                      and panel_summary_ms>=?::bigint-180000 then coalesce(panel_deficit_ms,?::bigint)
+                    else ?::bigint end,
                 last_status_timestamp = coalesce(?::bigint, last_status_timestamp),
                 updated_at = now()
             where code = ?
@@ -266,6 +276,8 @@ public class MqttMessageProcessor {
             online,
             online,
             nullableText(payload, "reason"),
+            online, summary, online, summary, intValue(payload,"panel_offline"),
+            intValue(payload,"panel_online"), intValue(payload,"panel_offline"), summary, summary, summary,
             statusTimestamp,
             envelope.dtuId(),
             topic.customerId(),
@@ -434,6 +446,10 @@ public class MqttMessageProcessor {
         String panelAssetId = panelAssetId(envelope.dtuId(), address);
         Long panelDeviceId = boundPanelDevice(dtuId,address,topic.customerId(),panelAssetId);
         upsertPanel(dtuId, panelDeviceId, panelId, address, position, online, lastPollTime);
+        jdbcTemplate.update("""
+            update dtu_controllers set removed_panel_addresses=array_remove(removed_panel_addresses,?::integer)
+            where id=? and ?::integer=any(removed_panel_addresses)
+            """,address,dtuId,address);
         jdbcTemplate.update("""
             update dtu_panels set status_sample_ms = ?, status_received_at = now(),
                 offline_since = case when not ? then coalesce(offline_since,now())

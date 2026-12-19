@@ -6,6 +6,7 @@ import com.smartpatch.panel.mapper.DeviceMapper;
 import com.smartpatch.panel.model.entity.Device;
 import com.smartpatch.panel.rack.DevicePlacementService;
 import com.smartpatch.panel.rack.DevicePortProvisioningService;
+import com.smartpatch.panel.service.CascadeMonitor;
 import com.smartpatch.panel.service.DeviceManagementService;
 import com.smartpatch.panel.service.SwitchSnmpBindingService;
 import jakarta.validation.Valid;
@@ -38,6 +39,7 @@ public class DeviceController extends BaseCrudController<Device> {
     private final DeviceManagementService deviceManagementService;
     private final SwitchSnmpBindingService switchSnmpBindingService;
     private final JdbcTemplate jdbcTemplate;
+    private final CascadeMonitor cascadeMonitor;
 
     @Override
     protected BaseMapper<Device> getMapper() {
@@ -206,8 +208,9 @@ public class DeviceController extends BaseCrudController<Device> {
         Long owner = owners.get(0);
         jdbcTemplate.queryForList("select id from dtu_panels where dtu_id = ? order by id for update", owner);
         var panels = jdbcTemplate.queryForList("""
-            select a.id, p.panel_id, p.communication, a.source_type
+            select a.id, p.panel_id, p.communication, p.address, p.active, raw.management_port, a.source_type
             from panel_asset_ownership p join devices a on a.id=p.device_id
+            join dtu_panels raw on raw.id=p.id
             where p.dtu_id=? and (? or a.id=?) order by a.id for update of a
             """, owner, cascade, id);
         if (!cascade && (panels.size() != 1 || !"OFFLINE".equals(panels.get(0).get("communication")))) {
@@ -230,6 +233,14 @@ public class DeviceController extends BaseCrudController<Device> {
             jdbcTemplate.update("delete from nms_patch_panels where device_id=?", panelDevice);
             jdbcTemplate.update("delete from dtu_panels where device_id=?", panelDevice);
             deleteAsset(panelDevice);
+            if (!cascade && Boolean.TRUE.equals(panel.get("active"))) {
+                // Keep the device-reported count intact. A new registration or panel STATUS supersedes removal.
+                if (panel.get("address")!=null) jdbcTemplate.update("""
+                    update dtu_controllers set removed_panel_addresses=array_append(removed_panel_addresses,?::integer)
+                    where id=? and not (?::integer=any(removed_panel_addresses))
+                    """,panel.get("address"),owner,panel.get("address"));
+                cascadeMonitor.afterPanelDeletion(owner,(Integer)panel.get("management_port"));
+            }
         }
         if (cascade) {
             cleanDeviceResources(id);

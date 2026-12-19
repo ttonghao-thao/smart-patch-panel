@@ -688,6 +688,8 @@ add 43 00 CRC_L CRC_H
 | `mqtt_connected` | bool | 是 | MQTT 客户端是否连接（冗余自检） |
 | `rs485_status` | string | 是 | `normal` / `error` / `busy` |
 
+平台使用普通 STATUS 的在线、离线汇总与配线架 STATUS 交叉核对。仅凭汇总无法指定离线地址。例如 3 台注册后 DTU 报 2 台在线、1 台离线，随后 1、2 号均有此次变化后的成功轮询记录，3 号持续无报文，平台显示 3 号离线并保留最后在线时间。重新收到 3 号有效在线观测后，平台自动复核告警。无需补造 3 号离线报文。
+
 ### 7.5 端口事件（上行）
 
 **主题：** `线架系统/{customer_id}/patchpanel/{dtu_id}/{panel_id}/event`

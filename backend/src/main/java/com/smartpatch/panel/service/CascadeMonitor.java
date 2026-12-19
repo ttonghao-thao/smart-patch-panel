@@ -26,6 +26,13 @@ public class CascadeMonitor {
         if (rows.isEmpty() || !"ONLINE".equals(bus.dtuStatus())) return null;
         if (bus.unknown()>0) return new Finding("MONITOR_STALE",false,"监控数据不足或已过期，暂不判断故障");
         if (bus.offline()==0) return null;
+        if (bus.offline()==1) {
+            for (var row : rows) {
+                if (Boolean.TRUE.equals(row.get("runtime_missing"))) {
+                    return new Finding("PANEL_OFFLINE",false,row.get("address")+"号配线架离线");
+                }
+            }
+        }
         if (bus.port()!=null && bus.offline()==rows.size())
             return new Finding("DTU_PORT_OFFLINE",true,"配线架全部离线，疑似管理口或总线异常");
         if (bus.offline()==1) return new Finding("PANEL_OFFLINE",false,"疑似单配线架异常");
@@ -40,11 +47,75 @@ public class CascadeMonitor {
         return new Finding("PANEL_MULTIPLE",false,"多设备离线，检查总线通信质量");
     }
 
-    @TransactionalEventListener(condition = "#root.args[0].type() == 'DTU_REGISTER'")
+    @TransactionalEventListener(condition = "#root.args[0].type() == 'DTU_REGISTER' || "
+        + "#root.args[0].type() == 'DTU_STATUS' || #root.args[0].type() == 'PANEL_STATUS'")
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public void onRegister(PortOverviewChanged event) {
-        var buses = monitoring.load(event.dtuId());
-        if (!buses.isEmpty() && "ONLINE".equals(buses.get(0).dtuStatus())) observeInventory(buses,true);
+    public void onObservation(PortOverviewChanged event) {
+        long id = event.dtuId();
+        if (!"DTU_REGISTER".equals(event.type()) && !Boolean.TRUE.equals(jdbc.queryForObject("""
+            select exists(select 1 from dtu_controllers where id=? and panel_offline>0)
+                or exists(select 1 from alerts where source_type='DTU' and source_id=?
+                    and lifecycle_status in ('ACTIVE','ACKED','PROCESSING'))
+            """,Boolean.class,id,id))) return;
+        recheck(id,null);
+    }
+
+    public void afterPanelDeletion(long id,Integer port) {
+        recheck(id,"BUS:"+id+":"+Objects.requireNonNullElse(port,0));
+    }
+
+    private void recheck(long id,String deletedBus) {
+        var buses = monitoring.load(id);
+        if (buses.isEmpty()) return;
+        var active = new HashSet<>(jdbc.queryForList("""
+            select merge_key from alerts where source_type='DTU' and source_id=?
+              and lifecycle_status in ('ACTIVE','ACKED','PROCESSING')
+            """,String.class,id));
+        if (deletedBus!=null && active.contains(deletedBus) && buses.stream()
+            .filter(b -> deletedBus.equals("BUS:"+id+":"+Objects.requireNonNullElse(b.port(),0)))
+            .allMatch(b -> b.offline()==0 && b.unknown()==0)) {
+            alerts.observe(deletedBus,null,false,"DTU",id,"","离线配线架已删除，该组无其他异常",Map.of());
+            active.remove(deletedBus);
+        }
+        evaluate(id,buses,active);
+    }
+
+    private void evaluate(long id,List<PanelMonitoring.Bus> buses,Set<String> active) {
+        var bus = buses.get(0);
+        if ("OFFLINE".equals(bus.dtuStatus())) {
+            alerts.observe("DTU:"+id,"DTU_OFFLINE",true,"DTU",id,bus.code()+" 离线",
+                bus.location()+" · 上级通信不可达，请检查 DTU 供电、网络与 MQTT",Map.of("ports",buses));
+            return;
+        }
+        if (!"ONLINE".equals(bus.dtuStatus())) return;
+        if (active.contains("DTU:"+id)) alerts.observe("DTU:"+id,null,false,"DTU",id,"","DTU 已恢复有效通信",Map.of());
+        observeInventory(buses,active.contains("CASCADE:"+id));
+        for (var busGroup : buses) {
+            // Missing REGISTER slots are already covered by the controller alert.
+            var actual = busGroup.panels().stream()
+                .filter(p -> !Boolean.TRUE.equals(p.get("register_missing"))).toList();
+            if (actual.isEmpty()) continue;
+            var item = actual.size()==busGroup.panels().size() ? busGroup : PanelMonitoring.summarize(actual);
+            String key = "BUS:"+id+":"+Objects.requireNonNullElse(item.port(),0);
+            // Wait for individual samples before attributing the aggregate deficit.
+            if (item.panels().stream().anyMatch(p -> Boolean.TRUE.equals(p.get("awaiting_status")))) continue;
+            var finding = analyze(item);
+            if (finding==null) {
+                if (busGroup.offline()==0 && active.contains(key)) alerts.observe(key,null,false,"DTU",id,"","全部配线架已恢复通信",Map.of());
+                continue;
+            }
+            if (item.unknown()>0 && active.contains(key)) continue;
+            String affected = item.panels().stream().filter(p -> !"ONLINE".equals(p.get("communication")))
+                .map(p -> p.get("panel_id").toString()).collect(Collectors.joining("、"));
+            String detail = item.panels().stream().filter(p -> Boolean.TRUE.equals(p.get("runtime_missing")))
+                .map(p -> p.get("address")+"号最后在线 "+Objects.toString(p.get("last_online_at"),"无记录"))
+                .collect(Collectors.joining("、"));
+            alerts.observe(key,finding.type(),finding.critical(),"DTU",id,
+                item.code()+" · "+(item.port()==null ? "未分配管理口" : "PORT-"+item.port())+" · "+finding.reason(),
+                item.location()+" · 核查供电、接头与总线 · 影响 "+affected.substring(0,Math.min(700,affected.length()))
+                    + (detail.isEmpty() ? "" : " · DTU 汇总与配线架上报核对 · "+detail),
+                Map.of("ports",List.of(item)));
+        }
     }
 
     private void observeInventory(List<PanelMonitoring.Bus> buses, boolean checkRecovery) {
@@ -67,37 +138,7 @@ public class CascadeMonitor {
               and lifecycle_status in ('ACTIVE','ACKED','PROCESSING')
             """,String.class));
         var groups = monitoring.load(null).stream().collect(Collectors.groupingBy(PanelMonitoring.Bus::dtuId));
-        groups.forEach((id,buses) -> {
-            var bus = buses.get(0);
-            if ("OFFLINE".equals(bus.dtuStatus())) {
-                alerts.observe("DTU:"+id,"DTU_OFFLINE",true,"DTU",id,bus.code()+" 离线",
-                    bus.location()+" · 上级通信不可达，请检查 DTU 供电、网络与 MQTT",Map.of("ports",buses));
-                return;
-            }
-            if (!"ONLINE".equals(bus.dtuStatus())) return;
-            if (active.contains("DTU:"+id)) alerts.observe("DTU:"+id,null,false,"DTU",id,"","DTU 已恢复有效通信",Map.of());
-            observeInventory(buses,active.contains("CASCADE:"+id));
-            for (var busGroup : buses) {
-                // Missing REGISTER slots are already covered by the controller alert.
-                var actual = busGroup.panels().stream()
-                    .filter(p -> !Boolean.TRUE.equals(p.get("register_missing"))).toList();
-                if (actual.isEmpty()) continue;
-                var item = actual.size()==busGroup.panels().size() ? busGroup : PanelMonitoring.summarize(actual);
-                String key = "BUS:"+id+":"+Objects.requireNonNullElse(item.port(),0);
-                var finding = analyze(item);
-                if (finding==null) {
-                    if (busGroup.offline()==0 && active.contains(key)) alerts.observe(key,null,false,"DTU",id,"","全部配线架已恢复通信",Map.of());
-                    continue;
-                }
-                if (item.unknown()>0 && active.contains(key)) continue;
-                String affected = item.panels().stream().filter(p -> !"ONLINE".equals(p.get("communication")))
-                    .map(p -> p.get("panel_id").toString()).collect(Collectors.joining("、"));
-                alerts.observe(key,finding.type(),finding.critical(),"DTU",id,
-                    item.code()+" · "+(item.port()==null ? "未分配管理口" : "PORT-"+item.port())+" · "+finding.reason(),
-                    item.location()+" · 核查供电、接头与总线 · 影响 "+affected.substring(0,Math.min(700,affected.length())),
-                    Map.of("ports",List.of(item)));
-            }
-        });
+        groups.forEach((id,buses) -> evaluate(id,buses,active));
         for (var change : jdbc.queryForList("""
             select p.id,p.panel_id,p.dtu_id,c.kind,count(*) as changes,max(c.observed_at) as latest
             from panel_state_changes c join panel_runtime p on p.id=c.panel_row_id

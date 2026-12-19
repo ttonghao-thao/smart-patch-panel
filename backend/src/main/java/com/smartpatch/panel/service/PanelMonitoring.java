@@ -12,7 +12,7 @@ public class PanelMonitoring {
 
     public record Bus(long dtuId, String code, String name, String location, String dtuStatus, Integer port,
                       List<Map<String,Object>> panels, String state, long online, long offline, long unknown,
-                      Integer expected, boolean hidden) {}
+                      Integer expected, boolean hidden, List<Integer> removedAddresses) {}
 
     public record Cascade(Bus summary, String warning) {}
 
@@ -28,7 +28,7 @@ public class PanelMonitoring {
             .sorted(Comparator.comparing(p -> (Integer)p.get("address"),Comparator.nullsLast(Integer::compareTo)))
             .toList();
         var summary = summarize(first.dtuId(),first.code(),first.name(),first.location(),first.dtuStatus(),
-            null,panels,first.expected(),first.hidden());
+            null,panels,first.expected(),first.hidden(),first.removedAddresses());
         return new Cascade(summary,checkAddresses(summary));
     }
 
@@ -38,6 +38,7 @@ public class PanelMonitoring {
         if (expected<0 || expected>128) return "配置数量越界 " + expected;
         Set<Integer> missing = new TreeSet<>();
         for (int i=1;i<=expected;i++) missing.add(i);
+        missing.removeAll(bus.removedAddresses());
         List<Integer> extra = new ArrayList<>();
         List<Integer> offline = new ArrayList<>();
         List<Integer> gaps = new ArrayList<>();
@@ -52,7 +53,8 @@ public class PanelMonitoring {
                 continue;
             }
             if ("ONLINE".equals(state) && address!=null) lastOnline = Math.max(lastOnline,address);
-            if ("UNKNOWN".equals(state) && !Boolean.TRUE.equals(panel.get("address_observed"))) continue;
+            if ("UNKNOWN".equals(state) && !Boolean.TRUE.equals(panel.get("address_observed"))
+                && !Boolean.TRUE.equals(panel.get("awaiting_status"))) continue;
             reports++;
             if (address==null || !missing.remove(address)) extra.add(address);
             if ("OFFLINE".equals(state)) offline.add(address);
@@ -81,7 +83,9 @@ public class PanelMonitoring {
                 union select dtu_id,null from monitored where management_port is null
             )
             select d.id as controller, d.code,d.name,d.online_status,b.port_no,d.panel_count,d.monitor_hidden,
-                m.address,p.position,m.management_port,m.register_missing,m.register_online,
+                array_to_string(d.removed_panel_addresses,',') as removed_addresses,
+                m.address,p.position,m.management_port,m.register_missing,m.register_online,m.runtime_missing,m.awaiting_status,m.last_online_at,
+                (m.communication='OFFLINE' and dev.source_type='MQTT' and m.register_missing is not true) as can_delete,
                 m.register_expected,m.register_reported,m.register_excess,
                 (p.status_received_at >= now()-interval '5 minutes'
                     and p.status_sample_ms between extract(epoch from now()-interval '5 minutes')*1000
@@ -90,7 +94,7 @@ public class PanelMonitoring {
                         and p.status_sample_ms>extract(epoch from d.last_outage_at::timestamptz)*1000))) as address_observed,
                 concat_ws(' / ',building.name,f.name,room.name,r.name) as location,
                 p.id,p.device_id,p.panel_id,p.confirmed_position,p.topology_updated_at,m.communication,
-                p.last_success_at,case when m.register_missing then d.last_register_at else p.offline_since end as offline_since,
+                p.last_success_at,case when m.register_missing then d.last_register_at else coalesce(m.inferred_since,p.offline_since) end as offline_since,
                 p.status_received_at,p.status_sample_ms,
                 coalesce(nullif(n.panel_name,''),dev.device_id,p.panel_id) as panel_name,
                 a.id as alert_id,a.title as alert_title
@@ -126,17 +130,19 @@ public class PanelMonitoring {
         var panels = rows.stream().filter(row -> row.get("id") != null || Boolean.TRUE.equals(row.get("register_missing"))).toList();
         return summarize(((Number)first.get("controller")).longValue(), (String)first.get("code"),
             (String)first.get("name"), (String)first.get("location"), (String)first.get("online_status"),
-            (Integer)first.get("port_no"),panels,(Integer)first.get("panel_count"),Boolean.TRUE.equals(first.get("monitor_hidden")));
+            (Integer)first.get("port_no"),panels,(Integer)first.get("panel_count"),Boolean.TRUE.equals(first.get("monitor_hidden")),
+            Arrays.stream(Objects.toString(first.get("removed_addresses"),"").split(","))
+                .filter(value -> !value.isEmpty()).map(Integer::valueOf).toList());
     }
 
     private static Bus summarize(long id,String code,String name,String location,String status,Integer port,
-                                 List<Map<String,Object>> panels,Integer expected,boolean hidden) {
+                                 List<Map<String,Object>> panels,Integer expected,boolean hidden,List<Integer> removedAddresses) {
         long online = panels.stream().filter(r -> "ONLINE".equals(r.get("communication"))).count();
         long offline = panels.stream().filter(r -> "OFFLINE".equals(r.get("communication"))).count();
         long unknown = panels.size()-online-offline;
         String state = panels.isEmpty() ? "EMPTY" :
             "OFFLINE".equals(status) ? "UNREACHABLE" : unknown > 0 ? "UNKNOWN" :
             online == 0 ? "OFFLINE" : offline == 0 ? "ONLINE" : "PARTIAL";
-        return new Bus(id,code,name,location,status,port,panels,state,online,offline,unknown,expected,hidden);
+        return new Bus(id,code,name,location,status,port,panels,state,online,offline,unknown,expected,hidden,removedAddresses);
     }
 }

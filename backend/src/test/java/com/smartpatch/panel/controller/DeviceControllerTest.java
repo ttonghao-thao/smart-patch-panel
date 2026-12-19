@@ -15,6 +15,7 @@ import com.smartpatch.panel.mapper.DeviceMapper;
 import com.smartpatch.panel.model.entity.Device;
 import com.smartpatch.panel.rack.DevicePlacementService;
 import com.smartpatch.panel.rack.DevicePortProvisioningService;
+import com.smartpatch.panel.service.CascadeMonitor;
 import com.smartpatch.panel.service.DeviceManagementService;
 import com.smartpatch.panel.service.SwitchSnmpBindingService;
 import org.junit.jupiter.api.Test;
@@ -29,7 +30,7 @@ class DeviceControllerTest {
         DevicePlacementService placement = mock(DevicePlacementService.class);
         SwitchSnmpBindingService snmp = mock(SwitchSnmpBindingService.class);
         DeviceController controller = new DeviceController(mapper, placement, mock(DevicePortProvisioningService.class),
-            mock(DeviceManagementService.class), snmp, mock(JdbcTemplate.class));
+            mock(DeviceManagementService.class), snmp, mock(JdbcTemplate.class), mock(CascadeMonitor.class));
         Device cable = new Device();
         cable.setId(7L);
         cable.setDeviceId("CABLE-01");
@@ -61,7 +62,7 @@ class DeviceControllerTest {
         DevicePlacementService placementService = mock(DevicePlacementService.class);
         DevicePortProvisioningService provisioningService = mock(DevicePortProvisioningService.class);
         JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
-        DeviceController controller = new DeviceController(deviceMapper, placementService, provisioningService, mock(DeviceManagementService.class), mock(SwitchSnmpBindingService.class), jdbcTemplate);
+        DeviceController controller = new DeviceController(deviceMapper, placementService, provisioningService, mock(DeviceManagementService.class), mock(SwitchSnmpBindingService.class), jdbcTemplate, mock(CascadeMonitor.class));
         Device existing = new Device();
         existing.setId(7L);
         existing.setSourceType("MANUAL");
@@ -90,7 +91,7 @@ class DeviceControllerTest {
             mock(DevicePortProvisioningService.class),
             mock(DeviceManagementService.class),
             mock(SwitchSnmpBindingService.class),
-            mock(JdbcTemplate.class)
+            mock(JdbcTemplate.class), mock(CascadeMonitor.class)
         );
 
         assertThatThrownBy(() -> controller.delete(8L))
@@ -116,7 +117,7 @@ class DeviceControllerTest {
             mock(DevicePortProvisioningService.class),
             mock(DeviceManagementService.class),
             mock(SwitchSnmpBindingService.class),
-            jdbcTemplate
+            jdbcTemplate, mock(CascadeMonitor.class)
         );
 
         controller.updateRackPlacement(9L, new DeviceController.RackPlacementRequest(null, null, null));
@@ -135,7 +136,7 @@ class DeviceControllerTest {
         DevicePortProvisioningService ports = mock(DevicePortProvisioningService.class);
         JdbcTemplate jdbc = mock(JdbcTemplate.class);
         DeviceController controller = new DeviceController(
-            mapper, placement, ports, mock(DeviceManagementService.class), mock(SwitchSnmpBindingService.class), jdbc
+            mapper, placement, ports, mock(DeviceManagementService.class), mock(SwitchSnmpBindingService.class), jdbc, mock(CascadeMonitor.class)
         );
         Device existing = new Device();
         existing.setId(10L);
@@ -186,7 +187,7 @@ class DeviceControllerTest {
             mock(DevicePortProvisioningService.class),
             mock(DeviceManagementService.class),
             mock(SwitchSnmpBindingService.class),
-            jdbc
+            jdbc, mock(CascadeMonitor.class)
         );
 
         assertThatThrownBy(() -> controller.update(10L, entity))

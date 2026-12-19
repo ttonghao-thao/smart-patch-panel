@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from 'vue';
-import { ElMessage } from 'element-plus';
+import { ElMessage, ElMessageBox } from 'element-plus';
 import { readApiErrorMessage } from '../utils/apiError';
 import http from '../api/http';
 import { useAuthStore } from '../stores/auth';
@@ -8,6 +8,7 @@ import { formatDateTime } from '../utils/opsMonitor';
 
 type Panel = {
   id: number | null; panel_id?: string; panel_name?: string; device_id?: number;
+  runtime_missing?: boolean; can_delete?: boolean; last_online_at?: string;
   register_missing?: boolean; register_online?: boolean; communication: string;
   address?: number; management_port?: number; position?: number; confirmed_position?: number; last_success_at?: string; offline_since?: string; topology_updated_at?: string;
   status_sample_ms?: number; alert_id?: number; alert_title?: string;
@@ -17,6 +18,8 @@ type Bus = {
   state: string; online: number; offline: number; unknown: number;
 };
 const props = defineProps<{ dtuId: number }>();
+const emit = defineEmits<{ deleted: [] }>();
+const deleting = ref(false);
 const auth = useAuthStore();
 const canEdit = computed(() => ['ADMIN','SUPER_ADMIN','OPERATOR'].includes(auth.user?.role || ''));
 const labels: Record<string,string> = { ONLINE: '在线', OFFLINE: '离线', UNKNOWN: '状态未知',
@@ -66,6 +69,30 @@ function minutes(panel: Panel) {
   return panel.communication === 'OFFLINE' && panel.offline_since
     ? Math.max(0, Math.floor((clock.value - Date.parse(panel.offline_since)) / 60000)) + ' 分钟' : '—';
 }
+async function deleteOffline(bus: Bus, panel: Panel) {
+  if (deleting.value || !panel.device_id || !panel.can_delete || stale.value) return;
+  deleting.value = true;
+  try {
+    await ElMessageBox.confirm(
+      `确认删除 ${bus.code} 的 ${panel.address} 号配线架（${panel.panel_id}）？将清理该资产、端口和关联链路，并复核离线告警。设备再次上报后可能重新登记。`,
+      '删除离线配线架', { type: 'warning', confirmButtonText: '确认删除', cancelButtonText: '取消' }
+    );
+    if (bus.dtuId !== props.dtuId) return;
+    await http.delete(`/devices/${panel.device_id}/offline`);
+    ElMessage.success('已删除离线配线架');
+    emit('deleted');
+    request?.abort();
+    request = undefined;
+    await refresh();
+  } catch (error) {
+    if (error !== 'cancel' && error !== 'close') {
+      ElMessage.error(readApiErrorMessage(error, '删除失败，请核对配线架通信状态和归属'));
+      await refresh();
+    }
+  } finally {
+    deleting.value = false;
+  }
+}
 function edit(panel: Panel) {
   editing.value = panel;
   port.value = panel.management_port ?? undefined;
@@ -107,7 +134,7 @@ async function save() {
     <el-alert v-if="warning" type="warning" :closable="false" :title="warning" />
     <div class="bus-scroll">
       <table>
-        <thead><tr><th>所属 DTU</th><th>管理口</th><th>级联地址</th><th>安装位置</th><th>配线架 / 编号</th><th>通信状态</th><th>最近上报 / 最后心跳</th><th>离线时长</th><th>活跃告警</th><th v-if="canEdit">拓扑</th></tr></thead>
+        <thead><tr><th>所属 DTU</th><th>管理口</th><th>级联地址</th><th>安装位置</th><th>配线架 / 编号</th><th>通信状态</th><th>最近上报 / 最后在线</th><th>离线时长</th><th>活跃告警</th><th v-if="canEdit">操作</th></tr></thead>
         <tbody v-for="bus in rows" :key="bus.dtuId">
           <tr class="summary">
             <td>{{ bus.code }}</td>
@@ -124,10 +151,14 @@ async function save() {
             <td><RouterLink v-if="p.device_id" :to="{ path:'/devices', query:{ dtuId:bus.dtuId, panelId:p.device_id } }">{{ p.panel_name && p.panel_name !== p.panel_id ? p.panel_name + ' · ' : '' }}{{ p.panel_id }}</RouterLink>
               <span v-else>{{ p.panel_id || p.address + '号配线架（注册缺报）' }}</span>
             </td>
-            <td :class="p.communication">{{ labels[p.communication] }}<small v-if="p.register_missing || p.register_online"> · {{ p.register_missing ? '注册缺报' : '注册上报' }}</small></td>
-            <td>{{ p.last_success_at ? formatDateTime(p.last_success_at) : '暂无心跳记录' }}</td><td>{{ minutes(p) }}</td>
+            <td :class="p.communication">{{ labels[p.communication] }}<small v-if="p.runtime_missing"> · 运行缺报</small><small v-else-if="p.register_missing || p.register_online"> · {{ p.register_missing ? '注册缺报' : '注册上报' }}</small></td>
+            <td>{{ p.last_online_at ? formatDateTime(p.last_online_at) : '暂无心跳记录' }}</td><td>{{ minutes(p) }}</td>
             <td><RouterLink v-if="p.alert_id" :title="p.alert_title" class="alert-title" :to="'/phase2/alerts?alertId=' + p.alert_id">{{ p.alert_title }}</RouterLink><span v-else>—</span></td>
-            <td v-if="canEdit"><button v-if="p.id != null" :title="p.topology_updated_at" @click="edit(p)">调整</button></td>
+            <td v-if="canEdit">
+              <button v-if="p.id != null" :title="p.topology_updated_at" @click="edit(p)">调整</button>
+              <button v-if="p.can_delete && p.device_id && p.communication === 'OFFLINE'" class="delete-panel"
+                :disabled="deleting || stale" @click="deleteOffline(bus, p)">删除</button>
+            </td>
           </tr>
         </tbody>
       </table>
@@ -160,6 +191,7 @@ th { position: sticky; top: 0; background: var(--spp-surface-muted); z-index: 1;
 .alert-title { display:inline-block; max-width: 180px; overflow: hidden; white-space: nowrap; text-overflow:ellipsis; vertical-align:middle; }
 button, a { cursor: pointer; color: var(--spp-accent); border: none; background: none; padding: 0; }
 .ONLINE { color: #00724c; }
+.delete-panel { margin-left: 12px; color: var(--spp-negative); }
 .OFFLINE { color: #be263c; }
 .PARTIAL { color: #ad5103; }
 .EMPTY { color: #69737c; }

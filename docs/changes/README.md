@@ -4,6 +4,8 @@
 
 ## 索引
 
+- [DTU-28 运行缺报、告警和删除](2026-12-19-runtime-offline.md)
+
 - [DTU-27 REGISTER 数量与地址缺口](2026-12-19-register-gaps.md)
 
 - [DTU-26 RS-485 级联监控](2026-12-19-cascade.md)

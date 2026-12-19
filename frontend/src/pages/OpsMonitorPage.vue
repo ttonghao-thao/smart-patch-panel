@@ -506,7 +506,7 @@ onUnmounted(() => {
         </div>
       </div>
       <LinkHealth v-if="selectedDtuId" :filter="{dtuId:selectedDtuId}" />
-      <DtuPortTable v-if="selectedDtuId" :dtu-id="selectedDtuId" />
+      <DtuPortTable v-if="selectedDtuId" :dtu-id="selectedDtuId" @deleted="loadSnapshot" />
     </template>
 
   </section>

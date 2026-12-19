@@ -56,7 +56,7 @@
 
 `GET /api/devices/management-overview` 对同一 DTU、同一资产主键、同一 `panel_id` 的有地址与无地址关系使用有地址行，台账、筛选及汇总采用同一口径。离线归属按 [V18 规则](DOMAIN_MODEL.md#schema) 展示，原始关系可通过只读资源 `dtu-panels` 查询。筛选仅匹配子项时保留上级标识。
 
-`DELETE /api/devices/{id}/offline` 允许 O 角色删除离线 MQTT 资产，id 为 devices 主键，无请求体。服务端在同一事务锁定控制器和关系，复核归属及状态。单删配线架须为 OFFLINE，未知和上级不可达均不允许单删。删除 OFFLINE 的 DTU 时包含其全部归属配线架，保留已迁走的资产。同步清理相关端口、静态及规划链路、运行投影与控制器级联记录。成功返回 deleted、id、deletedPanels（实际删除配线架数）。无权限返回 403，资产不存在返回 404，状态或归属冲突返回 409。原通用删除权限不变。
+`DELETE /api/devices/{id}/offline` 允许 O 角色删除离线 MQTT 资产，id 为 devices 主键，无请求体。服务端在同一事务锁定控制器和关系，复核归属及状态。单删配线架须为 OFFLINE，包括 V28 可唯一定位的运行缺报。仅凭注册缺号不授权删除。删除后同事务复核该组和级联告警，保留其他故障。未知和上级不可达均不允许单删。删除 OFFLINE 的 DTU 时包含其全部归属配线架，保留已迁走的资产。同步清理相关端口、静态及规划链路、运行投影与控制器级联记录。成功返回 deleted、id、deletedPanels（实际删除配线架数）。无权限返回 403，资产不存在返回 404，状态或归属冲突返回 409。原通用删除权限不变。
 
 `PUT /api/port-overview/ports/{portId}/purpose` 仅 SUPER_ADMIN、ADMIN。使用 ports.id，请求 purpose 为 BUSINESS、MANAGEMENT、CONSOLE、CONTROL、POWER、OTHER、UNKNOWN，或 MODEL 恢复型号默认。expectedVersion 原样提交详情的 purposeVersion。成功返回端口详情，含 portPurpose、purposeOverridden、modelPortPurpose、purposeVersion。非启用交换机、无效用途或缺少恢复来源返回 400。过期版本、活动规划改为非业务用途返回 409。业务错误读取 message。操作记入 SWITCH_PORT_PURPOSE 审计，不发设备指令。
 
@@ -355,7 +355,7 @@ I29 内部契约已由用户批准。`jobId` 按正十进制 ASCII 字符串传�
 
 | 方法与路径 | 契约 |
 |---|---|
-| GET /api/dtu-ports?dtuId= | 可省略 ID。按 DTU 和管理口分组，port 为空表示未设置。返回 state、online、offline、unknown 和 panels。两种监控查询及 snapshot 按 V27 统计。register_missing 标识注册缺报离线，register_online 标识注册上报在线。缺报且无资产的行仅有地址和监控信息，id、device_id、panel_id 为空，禁止编辑或跳转资产。通信为 ONLINE、OFFLINE、UNKNOWN、UNREACHABLE，口另有 EMPTY、PARTIAL。 |
+| GET /api/dtu-ports?dtuId= | 可省略 ID。按 DTU 和管理口分组，port 为空表示未设置。返回 state、online、offline、unknown 和 panels。两种监控查询及 snapshot 按 V28 统计。runtime_missing 表示汇总及逐台观测确认的运行缺报，awaiting_status 表示等待新样本。last_online_at 取有效成功轮询和最近一次包含该地址的注册时间中较新者，无证据为空。can_delete 表示可显示资产删除入口，仍需运维权限及服务端复核。removedAddresses 为本次注册周期内已删除地址。register_missing 标识注册缺报离线，register_online 标识注册上报在线。缺报且无资产的行仅有地址和监控信息，id、device_id、panel_id 为空，禁止编辑或跳转资产。通信为 ONLINE、OFFLINE、UNKNOWN、UNREACHABLE，口另有 EMPTY、PARTIAL。 |
 | GET /api/dtu-ports/{id}/cascade | 登录后读取单台 DTU 的 summary 和 warning。summary.expected 为配置数，panels 按 address 排序，management_port 可空，confirmed_position 优先于 position。已移除返回 404。 |
 | PUT /api/dtu-ports/{id}/panels/{rowId} | ADMIN、SUPER_ADMIN、OPERATOR 覆盖管理口 port 和人工安装位置 position，各为 1～128 或 null，省略或 null 清除。rowId 为 dtu_panels.id，同口位置冲突或归属变化返回 409。 |
 | DELETE /api/ops-monitor/dtus/{id} | ADMIN、SUPER_ADMIN、OPERATOR 从监控列表移除非在线控制器，在线或重复移除返回 409。GET /api/ops-monitor/dtus 通过 monitor_hidden 标记，固件页仍可查。成功无响应体。 |

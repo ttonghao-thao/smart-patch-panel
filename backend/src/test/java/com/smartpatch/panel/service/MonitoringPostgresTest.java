@@ -190,6 +190,101 @@ class MonitoringPostgresTest {
         return jdbc.queryForObject("select id from dtu_controllers where code='GAP27'",Long.class);
     }
 
+    @Autowired com.smartpatch.panel.controller.DeviceController devices;
+
+    private void summary(long time,int online,int offline) {
+        processor.process("线架系统/CUST_001/dtu/GAP27/status","""
+            {"msg_id":"summary%d","timestamp":%d,"dtu_id":"GAP27","type":"STATUS",
+             "payload":{"network_status":"online","mqtt_connected":true,"rs485_status":"normal",
+                        "panel_online":%d,"panel_offline":%d}}
+            """.formatted(time,time,online,offline));
+    }
+
+    private void heartbeat(long time,int address) {
+        processor.process("线架系统/CUST_001/patchpanel/GAP27/GAP"+address+"/status","""
+            {"msg_id":"beat%d_%d","timestamp":%d,"dtu_id":"GAP27","type":"STATUS",
+            "payload":{"panel_id":"GAP%d","address":%d,"position":%d,"online":true,"last_poll_time":%d,"ports":[]}}
+            """.formatted(time,address,time,address,address,address,time));
+    }
+
+    private long silentThird(long time) {
+        long id=registerPanels(time,3,1,2,3);
+        summary(time+1000,2,1);
+        heartbeat(time+1500,1);
+        assertThat(monitoring.cascade(id).orElseThrow().summary().offline()).isZero();
+        heartbeat(time+1600,2);
+        summary(time+2000,2,1);
+        var bus=monitoring.cascade(id).orElseThrow().summary();
+        assertThat(bus.online()).isEqualTo(2);
+        assertThat(bus.offline()).isEqualTo(1);
+        assertThat(bus.panels().get(2)).containsEntry("runtime_missing",true).containsEntry("communication","OFFLINE");
+        assertThat(((java.sql.Timestamp)bus.panels().get(2).get("last_online_at")).getTime()).isEqualTo(time);
+        var device=(java.util.Map<?,?>)ops.snapshot(id).get("device");
+        assertThat(device.get("panelOffline")).isEqualTo(1);
+        assertThat(device.get("panelOnline")).isEqualTo(2);
+        cascade.check();
+        cascade.check();
+        assertThat(jdbc.queryForList("select alert_type from alerts where source_type='DTU' and source_id=?",
+            String.class,id)).containsExactly("PANEL_OFFLINE");
+        assertThat(jdbc.queryForObject("select title from alerts where merge_key=?",String.class,"BUS:"+id+":0"))
+            .contains("3号配线架离线");
+        return id;
+    }
+
+    @Test @WithMockUser(roles="OPERATOR")
+    void freshThirdHeartbeatRecoversAndPreventsDeletion() {
+        long t=System.currentTimeMillis()-10000;
+        long id=silentThird(t);
+        Long asset=(Long)monitoring.cascade(id).orElseThrow().summary().panels().get(2).get("device_id");
+        summary(t+2500,3,0);
+        cascade.check();
+        assertThat(monitoring.cascade(id).orElseThrow().summary().unknown()).isEqualTo(1);
+        assertThat(jdbc.queryForObject("select lifecycle_status from alerts where merge_key=?",String.class,
+            "BUS:"+id+":0")).isEqualTo("ACTIVE");
+        heartbeat(t+3000,3);
+        cascade.check();
+        assertThat(monitoring.cascade(id).orElseThrow().summary().online()).isEqualTo(3);
+        assertThat(jdbc.queryForObject("select lifecycle_status from alerts where merge_key=?",String.class,
+            "BUS:"+id+":0")).isEqualTo("RECOVERED");
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> devices.deleteOffline(asset))
+            .isInstanceOf(org.springframework.web.server.ResponseStatusException.class);
+    }
+
+    @Test @WithMockUser(roles="OPERATOR")
+    void removalRecoversWithoutReopeningInventoryAndAllowsRediscovery() {
+        long t=System.currentTimeMillis()-10000;
+        long id=silentThird(t);
+        Long asset=(Long)monitoring.cascade(id).orElseThrow().summary().panels().get(2).get("device_id");
+        assertThat(devices.deleteOffline(asset)).containsEntry("deletedPanels",1);
+        assertThat(jdbc.queryForObject("select lifecycle_status from alerts where merge_key=?",String.class,
+            "BUS:"+id+":0")).isEqualTo("RECOVERED");
+        summary(t+3000,2,1);
+        cascade.check();
+        var after=monitoring.cascade(id).orElseThrow();
+        assertThat(after.warning()).isNull();
+        assertThat(after.summary().panels()).hasSize(2);
+        assertThat(jdbc.queryForObject("select count(*) from alerts where source_type='DTU' and source_id=? and lifecycle_status='ACTIVE'",
+            Integer.class,id)).isZero();
+        heartbeat(t+4000,3);
+        assertThat(monitoring.cascade(id).orElseThrow().summary().online()).isEqualTo(3);
+    }
+
+    @Test void staleSummaryOrWrongTotalsCannotIdentifyAnOfflinePanel() {
+        long t=System.currentTimeMillis()-10000;
+        long id=registerPanels(t,3,1,2,3);
+        summary(t+1000,2,2);
+        heartbeat(t+1500,1);
+        heartbeat(t+1600,2);
+        assertThat(monitoring.cascade(id).orElseThrow().summary().offline()).isZero();
+        summary(t+2000,2,1);
+        heartbeat(t+3000,1);
+        heartbeat(t+3000,2);
+        jdbc.update("update dtu_controllers set panel_summary_ms=panel_summary_ms-300000 where id=?",id);
+        assertThat(monitoring.cascade(id).orElseThrow().summary().offline()).isZero();
+        jdbc.update("update dtu_controllers set online_status='OFFLINE' where id=?",id);
+        assertThat(monitoring.cascade(id).orElseThrow().summary().state()).isEqualTo("UNREACHABLE");
+    }
+
     @Test void tailGapShowsOfflineAndRecoversFromNewerPanelStatus() {
         long t=System.currentTimeMillis()-5000;
         long id=registerPanels(t,3,1,2);
