@@ -593,7 +593,73 @@ class MonitoringPostgresTest {
         assertThat(result.summary().panels()).extracting(p -> p.get("address")).containsExactly(3,5);
         assertThat(result.summary().online()).isEqualTo(2);
         assertThat(result.summary().offline()).isZero();
-        assertThat(result.warning()).contains("异常地址 [3, 5]");
+        assertThat(result.warning()).contains("配线架级联地址配置异常","实际级联地址 [3, 5]","DTU 侧","[1, 2]","不影响设备正常通信")
+            .doesNotContain("缺报地址","应同时离线");
         assertThat(((java.util.Map<?,?>)ops.snapshot(id).get("device")).get("panelOffline")).isEqualTo(0);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({"3,5","5,3"})
+    @WithMockUser(roles="OPERATOR")
+    void sparseCensusLocatesOneSilentMemberAndRecovers(int online,int offline) {
+        long t=System.currentTimeMillis()-10000;
+        long id=registerPanels(t,2,5,3);
+        summary(t+1000,1,1);
+        var pending=ports.cascade(id).summary();
+        assertThat(pending.unknown()).isEqualTo(2);
+        assertThat(pending.panels()).noneMatch(p -> Boolean.TRUE.equals(p.get("can_delete")));
+        heartbeat(t+1500,online);
+        var result=ports.cascade(id);
+        assertThat(result.warning()).contains("实际级联地址 [3, 5]").doesNotContain("缺报地址","应同时离线");
+        assertThat(result.summary().online()).isEqualTo(1);
+        assertThat(result.summary().offline()).isEqualTo(1);
+        var silent=result.summary().panels().stream().filter(p -> p.get("address").equals(offline)).findFirst().orElseThrow();
+        assertThat(silent).containsEntry("runtime_missing",true).containsEntry("can_delete",true);
+        assertThat(((java.util.Map<?,?>)ops.snapshot(id).get("device")).get("panelOffline")).isEqualTo(1);
+        cascade.check();
+        assertThat(jdbc.queryForList("select alert_type from alerts where source_type='DTU' and source_id=?",
+            String.class,id)).containsExactlyInAnyOrder("PANEL_OFFLINE","DTU_PANEL_MISMATCH");
+        summary(t+2000,2,0);
+        heartbeat(t+2500,offline);
+        cascade.check();
+        assertThat(ports.cascade(id).summary().online()).isEqualTo(2);
+        assertThat(jdbc.queryForList("select alert_type from alerts where source_type='DTU' and source_id=? and lifecycle_status='ACTIVE'",
+            String.class,id)).containsExactly("DTU_PANEL_MISMATCH");
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> devices.deleteOffline((Long)silent.get("device_id")))
+            .isInstanceOf(org.springframework.web.server.ResponseStatusException.class);
+    }
+
+    @Test @WithMockUser(roles="OPERATOR")
+    void sparseAllOfflineRequiresFreshTotalsAndSupportsDeletion() {
+        long t=System.currentTimeMillis()-10000;
+        long id=registerPanels(t,2,3,5);
+        summary(t+1000,0,2);
+        assertThat(ports.cascade(id).summary().offline()).isEqualTo(2);
+        jdbc.update("update dtu_controllers set panel_summary_ms=panel_summary_ms-300000 where id=?",id);
+        assertThat(ports.cascade(id).summary().offline()).isZero();
+        summary(t+2000,0,2);
+        var panels=ports.cascade(id).summary().panels();
+        assertThat(panels).allMatch(p -> Boolean.TRUE.equals(p.get("runtime_missing")));
+        assertThat(devices.deleteOffline((Long)panels.get(1).get("device_id"))).containsEntry("deletedPanels",1);
+        var remaining=ports.cascade(id);
+        assertThat(remaining.summary().panels()).extracting(p -> p.get("address")).containsExactly(3);
+        assertThat(remaining.summary().offline()).isEqualTo(1);
+        assertThat(remaining.warning()).doesNotContain("缺报地址");
+    }
+
+    @Test @WithMockUser(roles="VIEWER")
+    void sparseIncompleteRegistrationCannotAuthorizeHistoricalDeletion() {
+        long t=System.currentTimeMillis()-10000;
+        long id=registerPanels(t,2,3,5);
+        registerPanels(t+100,2,3);
+        summary(t+1000,1,1);
+        heartbeat(t+1500,3);
+        var result=ports.cascade(id);
+        assertThat(result.summary().offline()).isZero();
+        assertThat(result.summary().panels()).noneMatch(p -> Boolean.TRUE.equals(p.get("can_delete")));
+        assertThat(result.warning()).contains("DTU 侧").doesNotContain("缺报地址");
+        heartbeat(t+2000,5);
+        summary(t+3000,0,2);
+        assertThat(ports.cascade(id).summary().offline()).isEqualTo(2);
     }
 }

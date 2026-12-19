@@ -7,6 +7,8 @@ V26 在 dtu_controllers 增加 monitor_hidden，默认 false。仅影响监控�
 
 ## 运行 Schema
 
+V30 更新 dtu_monitor_panels。panel_count 只用于核对数量，运行缺报允许 1～127 内的唯一地址。存在注册快照时，成员必须出现在最近注册明细中，或有更新的逐台状态。保留 V28 的汇总时效、逐台成功轮询、删除及恢复约束。不修改资产身份和历史报文。
+
 V29 在 dtu_controllers 增加 last_online_at，REGISTER 或在线 STATUS 更新。升级时在线设备取最近心跳与注册时间的较新值，离线设备仅回填有记录的注册时间。registered_monitor_panels 将管理口统一投影为 1，保留历史原值。注册地址超出配置数量时仍提示地址差异，不按 1～N 推测离线行。
 
 V28 为 dtu_controllers 增加 panel_summary_ms（最近有效在线汇总时间）、panel_deficit_ms（离线数量变化时的观测分界）及 removed_panel_addresses（本次注册中人工删除的地址）。dtu_monitor_panels 在 V27 注册结果上比对逐台通信与 DTU 汇总，panel_asset_ownership 保留 V18 归属约束并使用运行离线结果。人工删除保留 DTU 原始配置数量，下一次 REGISTER 清除删除记录，相应配线架恢复上报也会清除该地址。panel_runtime 和端口实测证据不变。

@@ -7,7 +7,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 class CascadeMonitorTest {
     @ParameterizedTest
-    @CsvSource({"123,OK","124,异常地址 [4]","12,缺报地址 [3]","122,异常地址 [2]"})
+    @CsvSource({"123,OK","124,实际级联地址 [1, 2, 4]","12,缺报地址 [3]","122,异常地址 [2]"})
     void addressesAcrossOptionalPorts(String sample,String expected) {
         var buses = sample.chars().mapToObj(ch -> {
             Map<String,Object> row = new HashMap<>();

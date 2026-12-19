@@ -47,6 +47,7 @@ public class PanelMonitoring {
         Set<Integer> missing = new TreeSet<>();
         for (int i=1;i<=expected;i++) missing.add(i);
         missing.removeAll(bus.removedAddresses());
+        List<Integer> actual = new ArrayList<>();
         List<Integer> extra = new ArrayList<>();
         List<Integer> offline = new ArrayList<>();
         List<Integer> gaps = new ArrayList<>();
@@ -60,12 +61,22 @@ public class PanelMonitoring {
                 missing.remove(address);
                 continue;
             }
+            boolean observed = !"UNKNOWN".equals(state) || Boolean.TRUE.equals(panel.get("address_observed"))
+                || Boolean.TRUE.equals(panel.get("awaiting_status"));
+            if (address!=null && (observed || Boolean.TRUE.equals(panel.get("address_registered")))) actual.add(address);
+            if (!observed) continue;
             if ("ONLINE".equals(state) && address!=null) lastOnline = Math.max(lastOnline,address);
-            if ("UNKNOWN".equals(state) && !Boolean.TRUE.equals(panel.get("address_observed"))
-                && !Boolean.TRUE.equals(panel.get("awaiting_status"))) continue;
             reports++;
             if (address==null || !missing.remove(address)) extra.add(address);
             if ("OFFLINE".equals(state)) offline.add(address);
+        }
+        // Address order cannot establish upstream/downstream on a sparse chain.
+        if (expected>0 && actual.stream().anyMatch(address -> address>expected)) {
+            String recommended = expected<=10
+                ? java.util.stream.IntStream.rangeClosed(1,expected).boxed().toList().toString() : "1 至 " + expected;
+            return "配线架级联地址配置异常：当前 DTU 配置 " + expected + " 台，实际级联地址 " + actual
+                + "。请运维人员在 DTU 侧按实际级联顺序将地址配置为 " + recommended
+                + "。当前配置不影响设备正常通信，但可能影响级联故障位置判断。";
         }
         boolean interrupted = (!gaps.isEmpty() && gaps.get(0)<lastOnline)
             || (!offline.isEmpty() && offline.get(0)!=null && offline.get(0)<lastOnline);
@@ -95,6 +106,8 @@ public class PanelMonitoring {
                 m.address,p.position,m.management_port,m.register_missing,m.register_online,m.runtime_missing,m.awaiting_status,m.last_online_at,
                 (m.communication='OFFLINE' and dev.source_type='MQTT' and m.register_missing is not true) as can_delete,
                 m.register_expected,m.register_reported,m.register_excess,
+                (m.address=any(d.register_addresses) and d.panel_count=d.register_expected
+                    and (d.last_outage_at is null or d.last_register_at>d.last_outage_at)) as address_registered,
                 (p.status_received_at >= now()-interval '5 minutes'
                     and p.status_sample_ms between extract(epoch from now()-interval '5 minutes')*1000
                         and extract(epoch from now()+interval '30 seconds')*1000

@@ -355,7 +355,7 @@ I29 内部契约已由用户批准。`jobId` 按正十进制 ASCII 字符串传�
 
 | 方法与路径 | 契约 |
 |---|---|
-| GET /api/dtu-ports?dtuId= | 可省略 ID。同一控制器一组，管理口固定为 1。返回 state、online、offline、unknown 和 panels。两种监控查询及 snapshot 按 V28 统计。runtime_missing 表示汇总及逐台观测确认的运行缺报，awaiting_status 表示等待新样本。last_online_at 取有效成功轮询和最近一次包含该地址的注册时间中较新者，无证据为空。can_delete 表示可显示资产删除入口，仍需运维权限及服务端复核。removedAddresses 为本次注册周期内已删除地址。register_missing 标识注册缺报离线，register_online 标识注册上报在线。缺报且无资产的行仅有地址和监控信息，id、device_id、panel_id 为空，禁止编辑或跳转资产。通信为 ONLINE、OFFLINE、UNKNOWN、UNREACHABLE，口另有 EMPTY、PARTIAL。 |
+| GET /api/dtu-ports?dtuId= | 可省略 ID。同一控制器一组，管理口固定为 1。返回 state、online、offline、unknown 和 panels。监控查询及 snapshot 按 V30 统计。address_registered 表示当前有效注册快照包含该地址，不代表当前在线。存在超出配置数量的合法地址时，warning 给出实际地址、建议顺序及 DTU 侧修正提示，不将 1～N 中未使用的地址列为缺报。runtime_missing 表示汇总及逐台观测确认的运行缺报，awaiting_status 表示等待新样本。last_online_at 取有效成功轮询和最近一次包含该地址的注册时间中较新者，无证据为空。can_delete 表示可显示资产删除入口，仍需运维权限及服务端复核。removedAddresses 为本次注册周期内已删除地址。register_missing 标识注册缺报离线，register_online 标识注册上报在线。缺报且无资产的行仅有地址和监控信息，id、device_id、panel_id 为空，禁止编辑或跳转资产。通信为 ONLINE、OFFLINE、UNKNOWN、UNREACHABLE，口另有 EMPTY、PARTIAL。 |
 | GET /api/dtu-ports/cascades | 登录后返回所有可见控制器的 {summary, warning} 数组，按控制器主键升序。summary.code 为 dtu_id，dtuStatus 为控制器通信状态。controller 包含 customerId、deviceId（资产主键）、rack、startU、lastOnlineAt、canDelete。大屏以资产主键调用离线资产删除。 |
 | GET /api/dtu-ports/{id}/cascade | 登录后读取单台 DTU 的 summary 和 warning。summary.expected 为配置数，panels 按 address 排序，management_port 为 1，confirmed_position 优先于 position。已移除返回 404。 |
 | PUT /api/dtu-ports/{id}/panels/{rowId} | ADMIN、SUPER_ADMIN、OPERATOR 覆盖管理口 port 和人工安装位置 position，port 仅接受 1 或空，空值清除历史人工登记，逻辑管理口始终为 1。position 为 1～128 或空，省略或 null 清除。rowId 为 dtu_panels.id，同一 DTU 内位置冲突或归属变化返回 409。 |

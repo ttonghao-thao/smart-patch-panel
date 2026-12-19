@@ -36,6 +36,12 @@ for (const role of ['OPERATOR', 'VIEWER']) {
         { summary: { dtuId: 7, code: 'DTU7', dtuStatus: 'ONLINE', panels, online: 2, offline: panels.length - 2, unknown: 0,
           controller: { customerId: 'C', deviceId: 70, rack: 'A01', startU: 6, lastOnlineAt: '2026-12-19T02:03:04Z', canDelete: false } },
           warning: runtime ? null : '注册配线架数量为3，实际上报配线架为2，3号配线架离线' },
+        { summary: { dtuId: 9, code: 'DTU9', dtuStatus: 'ONLINE', online: 1, offline: 1, unknown: 0,
+          controller: { customerId: 'C', deviceId: 90, canDelete: false },
+          panels: [
+            { id: 93, address: 3, panel_id: 'PANEL_DTU9_3', communication: 'OFFLINE', runtime_missing: true },
+            { id: 95, address: 5, panel_id: 'PANEL_DTU9_5', communication: 'ONLINE' }
+          ] }, warning: '配线架级联地址配置异常：当前 DTU 配置 2 台，实际级联地址 [3, 5]。请运维人员在 DTU 侧按实际级联顺序将地址配置为 [1, 2]。当前配置不影响设备正常通信，但可能影响级联故障位置判断。' },
         { summary: { dtuId: 8, code: 'DTU8', dtuStatus: 'OFFLINE', panels: [], online: 0, offline: 0, unknown: 0,
           controller: { customerId: 'C', deviceId: 80, canDelete: true } } }
       ].filter(row => !deleted.includes('/api/devices/' + row.summary.controller.deviceId + '/offline'));
@@ -52,13 +58,20 @@ for (const role of ['OPERATOR', 'VIEWER']) {
     await page.goto('/workbench/dtu-monitor');
     const table = page.locator('.bus-panel');
     const summaries = table.locator('.summary');
-    await expect(summaries).toHaveCount(2);
+    await expect(summaries).toHaveCount(3);
     await expect(summaries.first()).toContainText('A01 · 6U');
     await expect(summaries.first()).toContainText('2026-12-19 10:03:04');
     await expect(summaries.first()).toContainText('在线 2 · 离线 1 · 未知 0');
     await expect(summaries.first().locator('.delete')).toHaveCount(0);
     await expect(page.getByText('链路诊断', { exact: true }).and(page.locator('main *'))).toHaveCount(0);
     await expect(table.locator('.details')).toHaveCount(0);
+    const sparse = table.getByRole('button', { name: 'DTU9' });
+    await sparse.click();
+    await expect(table.locator('.details .el-alert')).toContainText('在 DTU 侧');
+    await expect(table.locator('.details tbody tr')).toHaveCount(2);
+    await expect(table.locator('.details tbody tr').first()).toContainText('离线 · 运行缺报');
+    await expect(table.locator('.details tbody tr').last()).toContainText('在线');
+    await sparse.click();
     await table.getByRole('button', { name: 'DTU7' }).click();
     await expect(table).toContainText('3号配线架离线');
     await page.getByLabel('配线架状态').selectOption('OFFLINE');
@@ -92,7 +105,7 @@ for (const role of ['OPERATOR', 'VIEWER']) {
     await summaries.last().locator('.delete').click();
     await expect(page.locator('.el-message-box')).toContainText('全部归属配线架');
     await confirm.click();
-    await expect(summaries).toHaveCount(1);
+    await expect(summaries).toHaveCount(2);
     expect(deleted).toEqual(['/api/devices/73/offline', '/api/devices/80/offline']);
   });
 }

@@ -4,6 +4,8 @@
 
 ## 索引
 
+- [DTU-30 非连续地址与运行缺报](2026-12-19-sparse-addresses.md)
+
 - [DTU-29 多 DTU 单管理口级联](2026-12-19-dtu-overview.md)
 
 - [DTU-28 运行缺报、告警和删除](2026-12-19-runtime-offline.md)
