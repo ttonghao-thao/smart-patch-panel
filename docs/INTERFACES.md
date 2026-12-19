@@ -353,12 +353,14 @@ I29 内部契约已由用户批准。`jobId` 按正十进制 ASCII 字符串传�
 
 `GET /api/alerts/{id}/detail` 的 last_payload 保留 ports 明细。CASCADE_INTERRUPTED 新增可选 cascadeBoundary，lastOnline、firstAffected、end 依次为最后正常、首个异常、受影响末端的物理位置。registrationGaps 和 runtimeGaps 是注册缺报和运行缺报的位置数组。位置从 1 开始。旧告警及普通单台离线不要求提供该对象。
 
+DTU_PORT_OFFLINE 在 last_payload 中提供 firstHop，含 status（normal、error、busy 或 unknown）、summary、scope 和 steps。物理位置完整时附带 cascadeBoundary，lastOnline 为空，firstAffected 为 1。未知或重复位置不生成边界。RS485_STATUS_ERROR 表示配线架在线但 DTU 报告总线异常。
+
 新增查询均需认证。原有接口、MQTT 主题和报文格式保持兼容。DTU 快照中的 panelCount、panelOnline、panelOffline 改用持久化关联和有效观测，并新增 panelUnknown。不可达计入未知，明细标明原因。
 
 | 方法与路径 | 契约 |
 |---|---|
 | GET /api/dtu-ports?dtuId= | 可省略 ID。同一控制器一组，管理口固定为 1。返回 state、online、offline、unknown 和 panels。监控查询及 snapshot 按 V31 统计。address_registered 表示当前有效注册快照包含该地址，不代表当前在线。warning 提示数量、物理位置缺失、重复、越界或上游离线而下游在线。合法通信地址无需连续。removed_positions 为本轮已删除的已知位置，逗号分隔。runtime_missing 表示汇总及逐台观测确认的运行缺报，awaiting_status 表示等待新样本。last_online_at 取有效成功轮询和最近一次包含该地址的注册时间中较新者，无证据为空。can_delete 表示可显示资产删除入口，仍需运维权限及服务端复核。removedAddresses 为本次注册周期内已删除地址。register_missing 标识注册缺报离线，register_online 标识注册上报在线。缺报且无法唯一定位资产的行仅有位置和监控信息，address、id、device_id、panel_id 为空，禁止编辑或跳转资产。通信为 ONLINE、OFFLINE、UNKNOWN、UNREACHABLE，口另有 EMPTY、PARTIAL。 |
-| GET /api/dtu-ports/cascades | 登录后返回所有可见控制器的 {summary, warning} 数组，按控制器主键升序。summary.code 为 dtu_id，dtuStatus 为控制器通信状态。controller 包含 customerId、deviceId（资产主键）、rack、startU、lastOnlineAt、canDelete。大屏以资产主键调用离线资产删除。 |
+| GET /api/dtu-ports/cascades | 登录后返回所有可见控制器的 {summary, warning} 数组，按控制器主键升序。summary.code 为 dtu_id，dtuStatus 为控制器通信状态。controller 包含 customerId、deviceId（资产主键）、rack、startU、lastOnlineAt、canDelete、rs485Status。rs485Status 为有效在线汇总对应的 RS-485 状态，证据失效时为空。大屏以资产主键调用离线资产删除。 |
 | GET /api/dtu-ports/{id}/cascade | 登录后读取单台 DTU 的 summary 和 warning。summary.expected 为配置数，panels 按 position 升序排列，空值排最后，management_port 为 1，position 为只读物理顺序。单台及批量级联均不再返回历史人工字段 confirmed_position。已移除返回 404。 |
 | PUT /api/dtu-ports/{id}/panels/{rowId} | ADMIN、SUPER_ADMIN、OPERATOR 仅维护管理口 port，接受 1 或空，逻辑管理口始终为 1。rowId 为 dtu_panels.id。提交非空 position 或归属变化返回 409，省略或 null 不改变位置。 |
 | DELETE /api/ops-monitor/dtus/{id} | ADMIN、SUPER_ADMIN、OPERATOR 从监控列表移除 OFFLINE 控制器，在线或重复移除返回 409。GET /api/ops-monitor/dtus 通过 monitor_hidden 标记，固件页仍可查。成功无响应体。 |

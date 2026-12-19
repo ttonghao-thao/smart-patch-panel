@@ -138,3 +138,45 @@ test('级联告警详情区分首个异常、下游影响及缺报来源', async
   await expect(drawer.getByRole('row').filter({ hasText: '首个异常' })).toContainText('PANEL_DTU7_3');
   await expect(drawer.getByRole('row').filter({ hasText: '下游受影响' })).toContainText('注册缺报');
 });
+
+test('首段中断展示告警时总线状态及排查步骤，未确认位置时无定位标签', async ({ page, baseURL }) => {
+  expect(new URL(baseURL!).hostname).toBe('127.0.0.1');
+  const user = { role: 'VIEWER', username: 'lab', active: true };
+  await page.addInitScript(profile => {
+    localStorage.smart_patch_token = 'local-test';
+    localStorage.smart_patch_user = JSON.stringify(profile);
+  }, user);
+  await page.route(url => url.pathname.startsWith('/api/'), async route => {
+    const path = new URL(route.request().url()).pathname;
+    if (!path.endsWith('/detail')) return route.fulfill({ json: path === '/api/auth/me' ? user : { records: [] } });
+    const mapped = path === '/api/alerts/9/detail';
+    const incident = {
+      id: mapped ? 9 : 10, alert_type: 'DTU_PORT_OFFLINE', title: 'DTU7 · 配线架全部离线，疑似全链路中断',
+      severity: 'critical', first_seen_at: '2026-12-19T01:00:00Z',
+      last_payload: { value: JSON.stringify({
+        firstHop: {
+          status: mapped ? 'error' : 'unknown', summary: 'DTU7 在线，下联 4 台均显示离线',
+          scope: mapped ? 'DTU 管理口至位置 1 PANEL_DTU7_7，下游受影响 3 台' : '级联位置不完整或重复，无法指定首台设备',
+          steps: ['检查管理口', '验证首段线缆', '复核下游设备']
+        },
+        cascadeBoundary: mapped ? { lastOnline: null, firstAffected: 1, end: 4 } : undefined,
+        ports: [{ code: 'DTU7', port: 1, panels: [7, 3, 4, 2].map((address, i) => ({
+          position: mapped ? i + 1 : null, address, panel_id: 'PANEL_DTU7_' + address, communication: 'OFFLINE'
+        })) }]
+      }) }
+    };
+    await route.fulfill({ json: incident });
+  });
+  const drawer = page.locator('.el-drawer');
+  await page.goto('/phase2/alerts?alertId=9');
+  await expect(drawer).toContainText('下游受影响 3 台');
+  await expect(drawer).toContainText('错误');
+  await expect(drawer.getByLabel('首段排查建议').locator('li')).toHaveText(['检查管理口', '验证首段线缆', '复核下游设备']);
+  await expect(drawer.getByRole('row').filter({ hasText: '首个异常' })).toContainText('PANEL_DTU7_7');
+  await expect(drawer.getByText('下游受影响', { exact: true })).toHaveCount(3);
+  await expect(drawer.getByText('最后正常')).toHaveCount(0);
+  await page.goto('/phase2/alerts?alertId=10');
+  await expect(drawer).toContainText('无法指定首台设备');
+  await expect(drawer).toContainText('未知或已过期');
+  await expect(drawer.getByText('首个异常')).toHaveCount(0);
+});

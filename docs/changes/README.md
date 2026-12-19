@@ -4,6 +4,8 @@
 
 ## 索引
 
+- [DTU-34 全链路离线与首段排查](2026-12-19-first-hop-diagnosis.md)
+
 - [DTU-33 级联中断告警定位](2026-12-19-cascade-interruption.md)
 
 - [DTU-32 按物理位置核对级联](2026-12-19-position-inventory.md)

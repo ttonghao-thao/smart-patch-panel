@@ -195,11 +195,15 @@ class MonitoringPostgresTest {
     @Autowired com.smartpatch.panel.controller.DeviceController devices;
 
     private void summary(long time,int online,int offline) {
+        summary(time,online,offline,"normal");
+    }
+
+    private void summary(long time,int online,int offline,String status) {
         processor.process("线架系统/CUST_001/dtu/GAP27/status","""
             {"msg_id":"summary%d","timestamp":%d,"dtu_id":"GAP27","type":"STATUS",
-             "payload":{"network_status":"online","mqtt_connected":true,"rs485_status":"normal",
+             "payload":{"network_status":"online","mqtt_connected":true,"rs485_status":"%s",
                         "panel_online":%d,"panel_offline":%d}}
-            """.formatted(time,time,online,offline));
+            """.formatted(time,time,status,online,offline));
     }
 
     private void heartbeat(long time,int address) {
@@ -808,7 +812,8 @@ class MonitoringPostgresTest {
         return jdbc.queryForMap("""
             select id,merge_key,alert_type,severity,title,content,occurrence_count,
                 last_payload->'cascadeBoundary'->>'firstAffected' as first_position,
-                last_payload->'cascadeBoundary'->>'end' as end_position
+                last_payload->'cascadeBoundary'->>'end' as end_position,
+                last_payload->'firstHop'->>'status' as rs485_status
             from alerts where source_type='DTU' and source_id=? and lifecycle_status in ('ACTIVE','ACKED','PROCESSING')
             """,id);
     }
@@ -895,5 +900,137 @@ class MonitoringPostgresTest {
         var mismatch=activeIncident(id);
         assertThat(mismatch).containsEntry("alert_type","DTU_PANEL_MISMATCH");
         assertThat(mismatch.get("content").toString()).contains("级联位置 [2] 注册缺报","应同时离线");
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({"normal,优先检查首台配线架","error,优先检查 DTU 管理口","busy,优先检查 DTU 轮询"})
+    void wholeChainUsesFreshStatusForPriorities(String status,String priority) {
+        long t=System.currentTimeMillis()-10000;
+        long id=registerPanels(t,4,1,2,3,4);
+        summary(t+1000,0,4,status);
+        cascade.check();
+        cascade.check();
+        var alert=activeIncident(id);
+        assertThat(alert).containsEntry("alert_type","DTU_PORT_OFFLINE").containsEntry("severity","critical")
+            .containsEntry("first_position","1").containsEntry("end_position","4").containsEntry("rs485_status",status);
+        assertThat(alert.get("content").toString()).contains(priority,"位置 1 PANEL_GAP27_1","下游受影响 3 台",
+            "首段线缆","验证管理口","运行缺报 4 台").doesNotContain("硬件损坏");
+        assertThat(((Number)alert.get("occurrence_count")).intValue()).isEqualTo(1);
+    }
+
+    @Test void emptyRegistrationDoesNotReuseOldBusStateOrInventIdentity() {
+        long t=System.currentTimeMillis()-10000;
+        long id=registerPanels(t,0);
+        summary(t+1000,0,0,"error");
+        registerPanels(t+2000,4);
+        cascade.check();
+        var alert=activeIncident(id);
+        assertThat(alert).containsEntry("alert_type","DTU_PORT_OFFLINE").containsEntry("severity","critical")
+            .containsEntry("rs485_status","unknown").containsEntry("first_position","1");
+        assertThat(alert.get("title").toString()).contains("全部注册缺报");
+        assertThat(alert.get("content").toString()).contains("注册缺报 4 台","状态未知或已过期")
+            .doesNotContain("null","PANEL_GAP27_");
+        assertThat(monitoring.load(id).get(0).panels()).allMatch(p -> p.get("id")==null
+            && !Boolean.TRUE.equals(p.get("can_delete")) && alert.get("id").equals(p.get("alert_id")));
+    }
+
+    @Test void singleSilentPanelIncludesPortAndCableInScope() {
+        long t=System.currentTimeMillis()-10000;
+        long id=registerAt(t,1,7,1);
+        summary(t+1000,0,1);
+        cascade.check();
+        var incident=activeIncident(id);
+        assertThat(incident).containsEntry("alert_type","DTU_PORT_OFFLINE").containsEntry("severity","critical");
+        assertThat(incident.get("content").toString()).contains("管理口至位置 1 PANEL_GAP27_7","首段线缆","仅下联 1 台")
+            .doesNotContain("下游受影响");
+    }
+
+    @Test void staleAndPreOutageStatusCannotPrioritizePortFailure() {
+        long t=System.currentTimeMillis()-10000;
+        long id=registerPanels(t,2);
+        summary(t+1000,0,2,"error");
+        cascade.check();
+        assertThat(activeIncident(id)).containsEntry("rs485_status","error");
+        jdbc.update("update dtu_controllers set panel_summary_ms=panel_summary_ms-300000 where id=?",id);
+        cascade.check();
+        assertThat(activeIncident(id)).containsEntry("rs485_status","unknown");
+        jdbc.update("update dtu_controllers set last_outage_at=now()-interval '2 seconds',panel_summary_ms=? where id=?",t,id);
+        assertThat(monitoring.load(id).get(0).controller().rs485Status()).isNull();
+    }
+
+    @Test void onlinePanelsWithBusErrorWaitForConfirmedNormalStatus() {
+        long t=System.currentTimeMillis()-10000;
+        long id=registerOrder(t,2,1);
+        summary(t+1000,2,0,"error");
+        cascade.check();
+        var incident=activeIncident(id);
+        assertThat(incident).containsEntry("alert_type","RS485_STATUS_ERROR").containsEntry("severity","warning");
+        assertThat(incident.get("content").toString()).contains("2 台配线架均在线").doesNotContain("离线");
+        jdbc.update("update dtu_controllers set panel_summary_ms=panel_summary_ms-300000 where id=?",id);
+        cascade.check();
+        assertThat(activeIncident(id)).containsEntry("id",incident.get("id"));
+        summary(t+2000,2,0);
+        cascade.check();
+        assertThat(jdbc.queryForObject("select lifecycle_status from alerts where id=?",String.class,incident.get("id")))
+            .isEqualTo("RECOVERED");
+    }
+
+    @Test void fullOutageAndChangingBoundaryUseOneBusIncident() {
+        long t=System.currentTimeMillis()-10000;
+        long id=registerPanels(t,4,1,2,3,4);
+        registerPanels(t+1000,4,1,2,3);
+        cascade.check();
+        registerPanels(t+2000,4);
+        cascade.check();
+        var incident=activeIncident(id);
+        assertThat(incident).containsEntry("alert_type","DTU_PORT_OFFLINE");
+        registerPanels(t+3000,4,1);
+        cascade.check();
+        assertThat(activeIncident(id)).containsEntry("id",incident.get("id")).containsEntry("alert_type","CASCADE_INTERRUPTED")
+            .containsEntry("first_position","2").containsEntry("rs485_status",null);
+        registerPanels(t+4000,4,1,2,3);
+        cascade.check();
+        assertThat(activeIncident(id)).containsEntry("id",incident.get("id")).containsEntry("severity","warning");
+        registerPanels(t+5000,4,1,2,3,4);
+        cascade.check();
+        assertThat(jdbc.queryForList("select lifecycle_status from alerts where merge_key=?",String.class,"BUS:"+id+":1"))
+            .containsExactly("RECOVERED");
+    }
+
+    @Test void invalidPhysicalMappingDoesNotNameAFirstDevice() {
+        long t=System.currentTimeMillis()-10000;
+        long id=registerOrder(t,1,1);
+        summary(t+1000,0,2);
+        cascade.check();
+        var alert=jdbc.queryForMap("select content,last_payload->>'cascadeBoundary' as boundary from alerts where merge_key=?",
+            "BUS:"+id+":1");
+        assertThat(alert.get("boundary")).isNull();
+        assertThat(alert.get("content").toString()).contains("无法指定首台设备").doesNotContain("PANEL_GAP27_");
+    }
+
+    @Test void liveBusEscalatesAndRecoversInPhysicalOrderWithoutSplittingTheIncident() {
+        long t=System.currentTimeMillis()-10000;
+        long id=registerOrder(t,2,1);
+        summary(t+1000,1,1);
+        heartbeat(t+1200,5);
+        cascade.check();
+        var incident=activeIncident(id);
+        assertThat(incident).containsEntry("alert_type","PANEL_OFFLINE").containsEntry("severity","warning");
+        summary(t+2000,0,2,"error");
+        cascade.check();
+        var outage=activeIncident(id);
+        assertThat(outage).containsEntry("id",incident.get("id")).containsEntry("severity","critical")
+            .containsEntry("alert_type","DTU_PORT_OFFLINE");
+        assertThat(outage.get("content").toString()).contains("位置 1 PANEL_GAP27_5");
+        summary(t+3000,1,1);
+        heartbeat(t+3200,5);
+        cascade.check();
+        assertThat(activeIncident(id)).containsEntry("id",incident.get("id")).containsEntry("severity","warning")
+            .containsEntry("alert_type","PANEL_OFFLINE");
+        summary(t+4000,2,0);
+        heartbeat(t+4200,3);
+        cascade.check();
+        assertThat(jdbc.queryForList("select lifecycle_status from alerts where source_type='DTU' and source_id=?",
+            String.class,id)).containsExactly("RECOVERED");
     }
 }

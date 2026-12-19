@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import LinkHealth from '../components/operations/LinkHealth.vue';
-import { formatDateTime } from '../utils/opsMonitor';
+import { formatDateTime, rs485Label } from '../utils/opsMonitor';
 import { Bell, Download } from '@element-plus/icons-vue';
 import { ElMessage } from 'element-plus';
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
@@ -15,6 +15,7 @@ const evidence = computed(() => {
   const value = payload?.value ?? payload;
   try { return typeof value === 'string' ? JSON.parse(value) : value; } catch { return null; }
 });
+const firstHop = computed(() => evidence.value?.firstHop);
 const boundary = computed(() => evidence.value?.cascadeBoundary);
 const alertActions = ref<Record<string, any>[]>([]);
 const alertTimeline = ref<Record<string, any>[]>([]);
@@ -200,7 +201,7 @@ onUnmounted(() => {
     <el-pagination v-if="activeOnly && activeTotal > pageSize" v-model:current-page="currentPage"
       :page-size="pageSize" :total="activeTotal" layout="total, prev, pager, next" @current-change="loadAlerts" />
 
-    <el-drawer v-model="detailVisible" title="告警详情" :size="boundary ? 'min(880px, 96vw)' : '520px'">
+    <el-drawer v-model="detailVisible" title="告警详情" :size="boundary || firstHop ? 'min(880px, 96vw)' : '520px'">
       <template v-if="selectedAlert">
         <LinkHealth v-if="detailVisible" :filter="{alertId:Number(selectedAlert.id)}" />
         <el-descriptions :column="1" border>
@@ -211,8 +212,16 @@ onUnmounted(() => {
           <el-descriptions-item label="定位">{{ selectedAlert.location_summary || '-' }}</el-descriptions-item>
           <el-descriptions-item label="标题">{{ selectedAlert.title }}</el-descriptions-item>
           <el-descriptions-item label="首次异常">{{ selectedAlert.first_seen_at }} · 持续 {{ Math.max(0, Math.floor(((Date.parse(selectedAlert.recovered_at) || Date.now()) - Date.parse(selectedAlert.first_seen_at)) / 60000)) }} 分钟</el-descriptions-item>
-          <el-descriptions-item label="内容">{{ selectedAlert.content }}</el-descriptions-item>
+          <el-descriptions-item v-if="firstHop" label="告警时 RS-485">
+            {{ firstHop.status === 'unknown' ? '未知或已过期' : rs485Label(firstHop.status) }}
+          </el-descriptions-item>
+          <el-descriptions-item v-if="firstHop" label="排查范围">{{ firstHop.scope }}</el-descriptions-item>
+          <el-descriptions-item v-else label="内容">{{ selectedAlert.content }}</el-descriptions-item>
         </el-descriptions>
+        <section v-if="firstHop" class="first-hop" aria-label="首段排查建议">
+          <strong>{{ firstHop.summary }}。具体故障原因需现场确认。</strong>
+          <ol><li v-for="step in firstHop.steps" :key="step">{{ step }}</li></ol>
+        </section>
         <p v-if="evidence?.switch_id && evidence.device_port_id">
           {{evidence.location || "物理链路未确认"}} ·
           <router-link :to="{path:'/nms/switch-ops',query:{switchId:evidence.switch_id,devicePortId:evidence.device_port_id}}">查看端口</router-link> ·
@@ -268,6 +277,14 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+.first-hop {
+  margin-top: 16px;
+  padding: 12px 16px;
+  border-left: 3px solid var(--el-color-danger);
+  background: var(--el-color-danger-light-9);
+  line-height: 1.7;
+}
+.first-hop ol { margin: 6px 0 0; padding-left: 1.4em; }
 .drawer-subtitle {
   margin: 18px 0 12px;
   font-size: 15px;

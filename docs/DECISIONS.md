@@ -18,6 +18,7 @@
 | 型号/实例边界 | 型号与现场资产分离，确认端口原子保存并稳定绑定；具体身份与型号限制只见DOMAIN_MODEL | [ADR-008](decisions/ADR-008-device-model-rack-instance-boundary.md)、[ADR-017](decisions/ADR-017-device-model-port-atomic-configuration.md)、[ADR-026](decisions/ADR-026-device-panel-sample-height-and-operator-boundary.md) |
 | 型号样张尺寸 | 新上传的正背面样张等比缩放到对应 U 高度的画布，1U、2U、4U 等宽，显示及识别共用型号图 | 2026-12-12 用户确认 · [ADR-026](decisions/ADR-026-device-panel-sample-height-and-operator-boundary.md) |
 | 型号背面与机柜显示 | 背面样张按型号管理，机柜背面只读；规划操作使用正面端口和链路台账 | [机柜正背面与端口实时刷新](changes/2026-12-08-rack-rear-and-port-refresh.md) |
+| DTU-34 首段故障 | DTU 在线且整链离线时按总线发严重告警。有效 rs485_status 仅决定排查顺序。位置 1 为首个受影响位置，管理口、首段线缆及首台设备均待现场验证。 | [实现与验证](changes/2026-12-19-first-hop-diagnosis.md) |
 | DTU-33 级联中断 | 位置完整且在线前段之后连续至少两台离线至末端时，按总线产生一条严重告警。含注册缺报时标明证据来源。首个异常及其上联是优先排查范围，硬件损坏需要现场确认。 | [实现与验证](changes/2026-12-19-cascade-interruption.md) |
 | DTU-32 级联核对 | 替代 DTU-26、27、29、30 中按地址排序、推算缺报或提示连续配置的规则。按 REGISTER 的 position 核对 1～N，通信地址仅作协议校验、身份关联及通信定位。 | [实现与验证](changes/2026-12-19-position-inventory.md) |
 | DTU-31 物理顺序 | 替代 DTU-26、DTU-29 的人工位置调整。position 由 DTU 分配并持久化，平台只读 REGISTER 中的值。address 用于通信，机柜及 U 位独立维护。失去可靠顺序时不推断上下游。 | [实现与验证](changes/2026-12-19-panel-position.md) |

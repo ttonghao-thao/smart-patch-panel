@@ -19,7 +19,7 @@ public class CascadeMonitor {
     private int flapCount = 6;
     private final JdbcTemplate jdbc;
 
-    record Boundary(int lastOnline, int firstAffected, int end, List<Integer> registrationGaps,
+    record Boundary(Integer lastOnline, int firstAffected, int end, List<Integer> registrationGaps,
                     List<Integer> runtimeGaps) {}
 
     record Finding(String type, boolean critical, String reason, Boundary boundary) {
@@ -55,11 +55,65 @@ public class CascadeMonitor {
             + (bus.location()==null || bus.location().isBlank() ? "" : "安装区域：" + bus.location());
     }
 
+    record FirstHop(String status, String summary, String scope, List<String> steps) {}
+
+    private static FirstHop firstHop(PanelMonitoring.Bus bus, Boundary boundary) {
+        String status = Objects.toString(bus.controller().rs485Status(),"unknown");
+        String scope = boundary==null ? "级联位置不完整或重复，请先核对 DTU 注册映射，无法指定首台设备"
+            : "DTU 管理口至" + panelLabel(PanelMonitoring.physicalOrder(bus).get(0)) +
+              (boundary.end()>1 ? "，下游受影响 " + (boundary.end()-1) + " 台" : "，仅下联 1 台");
+        String priority = switch (status) {
+            case "error" -> "RS-485 上报异常，优先检查 DTU 管理口、总线接线及下联设备是否引起短路";
+            case "busy" -> "RS-485 上报忙碌，优先检查 DTU 轮询、通信冲突及下联设备是否持续占用总线";
+            case "normal" -> "RS-485 上报正常，优先检查首台配线架的供电、指示灯及首段线缆";
+            default -> "RS-485 状态未知或已过期，先查询 DTU 最新状态并核对现场供电";
+        };
+        long gaps = bus.panels().stream().filter(p -> Boolean.TRUE.equals(p.get("register_missing"))).count();
+        long silent = bus.panels().stream().filter(p -> Boolean.TRUE.equals(p.get("runtime_missing"))).count();
+        String summary = bus.code()+" 在线，下联 "+bus.offline()+" 台均显示离线"
+            + (gaps==0 ? "" : "，其中注册缺报 "+gaps+" 台")
+            + (silent==0 ? "" : "，其中运行缺报 "+silent+" 台");
+        String next = "normal".equals(status)
+            ? "检查 DTU 管理口和首段线缆两端的接头，确认连接可靠"
+            : "检查首段线缆两端接头及首台配线架的供电和运行状态";
+        return new FirstHop(status,summary,scope,List.of(priority,next,
+            "按现场维护规范隔离下联，先换用已确认正常的线缆，再单接已确认正常的配线架验证管理口",
+            "首段通信恢复后逐段接回并复核设备状态"));
+    }
+
+    private static Finding wholeChain(PanelMonitoring.Bus bus) {
+        var rows = PanelMonitoring.physicalOrder(bus);
+        Boundary boundary = rows.isEmpty() ? null : new Boundary(null,1,rows.size(),
+            positions(rows,"register_missing"),positions(rows,"runtime_missing"));
+        boolean missing = bus.panels().stream().allMatch(p -> Boolean.TRUE.equals(p.get("register_missing")));
+        String reason = missing ? "配线架全部注册缺报，疑似全链路中断" : "配线架全部离线，疑似全链路中断";
+        return new Finding("DTU_PORT_OFFLINE",true,reason,boundary);
+    }
+
+    private void reportFirstHop(PanelMonitoring.Bus bus,String key,Finding finding) {
+        var boundary = finding.boundary();
+        var diagnosis = firstHop(bus,boundary);
+        String content = diagnosis.summary()
+            + "。排查范围为"+diagnosis.scope()+"。"+String.join("。",diagnosis.steps())+"。具体故障原因需现场确认。";
+        Map<String,Object> evidence = new LinkedHashMap<>();
+        evidence.put("ports",List.of(bus));
+        evidence.put("firstHop",diagnosis);
+        if (boundary!=null) evidence.put("cascadeBoundary",boundary);
+        alerts.observe(key,finding.type(),finding.critical(),"DTU",bus.dtuId(),
+            bus.code()+" · "+finding.reason(),content,evidence);
+    }
+
     static Finding analyze(PanelMonitoring.Bus bus) {
         var rows = bus.panels();
         if (rows.isEmpty() || !"ONLINE".equals(bus.dtuStatus())) return null;
         if (bus.unknown()>0) return new Finding("MONITOR_STALE",false,"监控数据不足或已过期，暂不判断故障");
-        if (bus.offline()==0) return null;
+        if (bus.offline()==0) {
+            if ("error".equals(bus.controller().rs485Status()))
+                return new Finding("RS485_STATUS_ERROR",false,"RS-485 上报异常，配线架仍在线");
+            return null;
+        }
+        if (bus.port()!=null && bus.offline()==rows.size()
+            && (bus.expected()==null || bus.expected()==rows.size())) return wholeChain(bus);
         if (bus.offline()==1) {
             for (var row : rows) {
                 if (Boolean.TRUE.equals(row.get("runtime_missing"))) {
@@ -67,8 +121,6 @@ public class CascadeMonitor {
                 }
             }
         }
-        if (bus.port()!=null && bus.offline()==rows.size())
-            return new Finding("DTU_PORT_OFFLINE",true,"配线架全部离线，疑似管理口或总线异常");
         if (bus.offline()==1) {
             var offline = rows.stream().filter(p -> "OFFLINE".equals(p.get("communication"))).findFirst().orElseThrow();
             return new Finding("PANEL_OFFLINE",false,panelLabel(offline)+" 离线，疑似单配线架异常");
@@ -91,7 +143,7 @@ public class CascadeMonitor {
     public void onObservation(PortOverviewChanged event) {
         long id = event.dtuId();
         if (!"DTU_REGISTER".equals(event.type()) && !Boolean.TRUE.equals(jdbc.queryForObject("""
-            select exists(select 1 from dtu_controllers where id=? and panel_offline>0)
+            select exists(select 1 from dtu_controllers where id=? and (panel_offline>0 or rs485_status='error'))
                 or exists(select 1 from alerts where source_type='DTU' and source_id=?
                     and lifecycle_status in ('ACTIVE','ACKED','PROCESSING'))
             """,Boolean.class,id,id))) return;
@@ -145,20 +197,25 @@ public class CascadeMonitor {
         var diagnosis = analyze(bus);
         var actual = bus.panels().stream().filter(p -> !Boolean.TRUE.equals(p.get("register_missing"))).toList();
         boolean hasGaps = actual.size()!=bus.panels().size();
-        boolean tail = diagnosis!=null && diagnosis.boundary()!=null;
+        boolean whole = diagnosis!=null && "DTU_PORT_OFFLINE".equals(diagnosis.type());
+        boolean tail = diagnosis!=null && "CASCADE_INTERRUPTED".equals(diagnosis.type());
         boolean tracked = active.contains(key);
         // A stale upstream sample cannot resolve a known interruption or prove a second fault.
         if (tracked && hasGaps && bus.unknown()>0) return;
         boolean remainingGap = tracked && hasGaps && bus.offline()==1 && bus.online()>0
             && Boolean.TRUE.equals(bus.panels().get(bus.panels().size()-1).get("register_missing"))
             && !PanelMonitoring.physicalOrder(bus).isEmpty();
-        boolean covered = hasGaps && (tail || remainingGap)
+        boolean covered = hasGaps && (whole || tail || remainingGap)
             && bus.panels().stream().noneMatch(p -> Boolean.TRUE.equals(p.get("register_excess")));
         if (covered) {
             if (active.contains("CASCADE:"+id)) alerts.observe("CASCADE:"+id,null,false,"DTU",id,"",
-                "尾段注册缺报已纳入总线故障跟踪",Map.of());
+                "注册缺报已纳入总线故障跟踪",Map.of());
         } else {
             observeInventory(List.of(bus),active.contains("CASCADE:"+id));
+        }
+        if (whole) {
+            reportFirstHop(bus,key,diagnosis);
+            return;
         }
         if (tail) {
             alerts.observe(key,diagnosis.type(),diagnosis.critical(),"DTU",id,
@@ -177,9 +234,22 @@ public class CascadeMonitor {
         // Wait for individual samples before attributing the aggregate deficit.
         if (item.panels().stream().anyMatch(p -> Boolean.TRUE.equals(p.get("awaiting_status")))) return;
         var finding = item==bus ? diagnosis : analyze(item);
-        if (finding==null) {
-            if (tracked) alerts.observe(key,null,false,"DTU",id,"",
-                hasGaps ? "下游通信已恢复，剩余注册缺报由级联核对告警跟踪" : "全部配线架已恢复通信",Map.of());
+        if (!hasGaps && finding!=null && "RS485_STATUS_ERROR".equals(finding.type())) {
+            alerts.observe(key,finding.type(),false,"DTU",id,bus.code()+" · "+finding.reason(),
+                "DTU 上报 RS-485 异常，当前 "+bus.online()+" 台配线架均在线。请检查管理口、总线接线和轮询记录。",
+                Map.of("ports",List.of(bus)));
+            return;
+        }
+        if (finding==null || (hasGaps && item.offline()==0 && item.unknown()==0)) {
+            if (!tracked) return;
+            boolean statusAlert = Boolean.TRUE.equals(jdbc.queryForObject("""
+                select exists(select 1 from alerts where merge_key=? and alert_type='RS485_STATUS_ERROR'
+                  and lifecycle_status in ('ACTIVE','ACKED','PROCESSING'))
+                """,Boolean.class,key));
+            if (statusAlert && !"normal".equals(bus.controller().rs485Status())) return;
+            String recovery = statusAlert ? "DTU 已重新上报 RS-485 正常" : "全部配线架已恢复通信";
+            if (hasGaps) recovery = "下游通信已恢复，剩余注册缺报由级联核对告警跟踪";
+            alerts.observe(key,null,false,"DTU",id,"",recovery,Map.of());
             return;
         }
         if (item.unknown()>0 && tracked) return;

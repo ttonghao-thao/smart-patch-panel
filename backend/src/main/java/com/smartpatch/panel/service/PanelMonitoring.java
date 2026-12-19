@@ -15,7 +15,7 @@ public class PanelMonitoring {
                       Integer expected, boolean hidden, List<Integer> removedAddresses, Controller controller) {}
 
     public record Controller(String customerId, Long deviceId, String rack, Integer startU,
-                             java.sql.Timestamp lastOnlineAt, boolean canDelete) {}
+                             java.sql.Timestamp lastOnlineAt, boolean canDelete, String rs485Status) {}
 
     public List<Cascade> cascades() {
         return load(null).stream().filter(bus -> !bus.hidden())
@@ -112,6 +112,11 @@ public class PanelMonitoring {
                 d.customer_id,d.device_id as controller_device,dr.name as controller_rack,
                 dt.start_u as controller_u,d.last_online_at as controller_last_online,
                 (d.online_status='OFFLINE' and dt.source_type='MQTT' and dt.device_type='DTU') as controller_can_delete,
+                case when d.online_status='ONLINE'
+                    and d.panel_summary_ms between extract(epoch from now()-interval '180 seconds')*1000
+                                               and extract(epoch from now()+interval '30 seconds')*1000
+                    and (d.last_outage_at is null or d.panel_summary_ms>extract(epoch from d.last_outage_at::timestamptz)*1000)
+                    then d.rs485_status end as fresh_rs485_status,
                 array_to_string(d.removed_panel_addresses,',') as removed_addresses,
                 array_to_string(m.removed_positions,',') as removed_positions,
                 m.address,m.position,m.management_port,m.register_missing,m.register_online,m.runtime_missing,m.awaiting_status,m.last_online_at,
@@ -143,7 +148,7 @@ public class PanelMonitoring {
             left join lateral (
                 select id,title from alerts where lifecycle_status in ('ACTIVE','ACKED','PROCESSING')
                   and (merge_key='DTU:'||d.id
-                    or (merge_key='BUS:'||d.id||':1' and m.communication<>'ONLINE')
+                    or (merge_key='BUS:'||d.id||':1' and (m.communication<>'ONLINE' or alert_type='RS485_STATUS_ERROR'))
                     or (merge_key='CASCADE:'||d.id and m.register_missing)
                     or merge_key in ('CHANGE:TOPOLOGY:'||p.id,'CHANGE:COMMUNICATION:'||p.id)
                     or (source_type='PATCH_PANEL_PORT' and source_id in
@@ -169,7 +174,8 @@ public class PanelMonitoring {
                 .filter(value -> !value.isEmpty()).map(Integer::valueOf).toList(),
             new Controller((String)first.get("customer_id"),(Long)first.get("controller_device"),
                 (String)first.get("controller_rack"),(Integer)first.get("controller_u"),
-                (java.sql.Timestamp)first.get("controller_last_online"),Boolean.TRUE.equals(first.get("controller_can_delete"))));
+                (java.sql.Timestamp)first.get("controller_last_online"),Boolean.TRUE.equals(first.get("controller_can_delete")),
+                (String)first.get("fresh_rs485_status")));
     }
 
     private static Bus summarize(long id,String code,String name,String location,String status,Integer port,

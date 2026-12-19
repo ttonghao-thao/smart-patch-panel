@@ -274,7 +274,7 @@ public class MqttMessageProcessor {
             online,
             realStatusHeartbeat && !payload.hasNonNull("ota_status") ? intValue(payload, "panel_count") : null,
             mqttConnected,
-            nullableText(payload, "rs485_status"),
+            summary==null ? null : nullableText(payload, "rs485_status"),
             online,
             intValue(payload, "panel_online"),
             online,
