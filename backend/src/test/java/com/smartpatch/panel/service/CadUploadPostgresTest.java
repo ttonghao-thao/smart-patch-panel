@@ -19,6 +19,8 @@ import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.api.io.TempDir;
@@ -33,76 +35,156 @@ import org.springframework.web.server.ResponseStatusException;
 class CadUploadPostgresTest {
     @TempDir Path root;
 
-    @Test void concurrentQueueRejectionAndRollbackLeaveNoUntrackedUpload() throws Exception {
+    private DriverManagerDataSource connection;
+    private JdbcTemplate jdbc;
+    private String schema;
+    private long building;
+    private ObjectMapper mapper;
+    private CadImportProperties settings;
+    private CadImportService imports;
+    private CadParseQueue queue;
+    private TransactionTemplate transactions;
+
+    @BeforeEach
+    void setup() {
         String url = System.getenv("CAD_TEST_POSTGRES_URL");
         String user = System.getenv("CAD_TEST_POSTGRES_USER");
         String password = System.getenv("CAD_TEST_POSTGRES_PASSWORD");
-        var connection = new DriverManagerDataSource(url, user, password);
-        var server = new JdbcTemplate(connection);
-        String schema = "cad_test_" + UUID.randomUUID().toString().replace("-", "");
-        server.execute("create schema " + schema);
-        try {
-            connection.setSchema(schema);
-            var jdbc = new JdbcTemplate(connection);
-            org.flywaydb.core.Flyway.configure().dataSource(connection).schemas(schema)
-                .locations("classpath:db/final-schema").load().migrate();
-            long building = jdbc.queryForObject("insert into buildings (code,name) values ('QA','CAD QA') returning id", Long.class);
-            var mapper = new ObjectMapper();
-            var storage = new StorageProperties();
-            storage.setLocalPath(root.toString());
-            var settings = new CadImportProperties();
-            settings.setQueueCapacity(1);
-            var data = new CadRecognitionData(jdbc, mapper, storage);
-            var audit = new NmsOperationAuditService(jdbc, mapper);
-            var imports = new CadImportService(jdbc, mapper, new LocalStorageService(storage), storage, settings,
-                audit, data, null);
-            var queue = new CadParseQueue(jdbc, mapper, settings, imports, data, audit);
-            var transactions = new TransactionTemplate(new DataSourceTransactionManager(connection));
+        connection = new DriverManagerDataSource(url, user, password);
+        schema = "cad_test_" + UUID.randomUUID().toString().replace("-", "");
+        new JdbcTemplate(connection).execute("create schema " + schema);
+        connection.setSchema(schema);
+        jdbc = new JdbcTemplate(connection);
+        org.flywaydb.core.Flyway.configure().dataSource(connection).schemas(schema)
+            .locations("classpath:db/final-schema").load().migrate();
+        building = jdbc.queryForObject("insert into buildings (code,name) values ('QA','CAD QA') returning id", Long.class);
+        mapper = new ObjectMapper();
+        var storage = new StorageProperties();
+        storage.setLocalPath(root.toString());
+        settings = new CadImportProperties();
+        settings.setQueueCapacity(1);
+        var data = new CadRecognitionData(jdbc, mapper, storage);
+        var audit = new NmsOperationAuditService(jdbc, mapper);
+        imports = new CadImportService(jdbc, mapper, new LocalStorageService(storage), storage, settings,
+            audit, data, new CadPlanPublication(jdbc, data, null, null, null, null, null));
+        queue = new CadParseQueue(jdbc, mapper, settings, imports, data, audit);
+        transactions = new TransactionTemplate(new DataSourceTransactionManager(connection));
+    }
 
-            var start = new CountDownLatch(1);
-            var workers = Executors.newFixedThreadPool(4);
-            try {
-                var responses = new ArrayList<java.util.concurrent.Future<Integer>>();
-                for (int i = 0; i < 4; i++) {
-                    responses.add(workers.submit(() -> {
-                        start.await();
-                        try {
-                            transactions.execute(status -> upload(queue, building));
-                            return 200;
-                        } catch (ResponseStatusException error) {
-                            return error.getStatusCode().value();
-                        }
-                    }));
-                }
-                start.countDown();
-                var codes = new ArrayList<Integer>();
-                for (var response : responses) codes.add(response.get(20, TimeUnit.SECONDS));
-                assertEquals(List.of(200, 503, 503, 503), codes.stream().sorted().toList());
-            } finally {
-                workers.shutdownNow();
-            }
-            assertEquals(1, jdbc.queryForObject("select count(*) from cad_import_jobs", Integer.class));
-            assertEquals(1, jdbc.queryForObject("select count(*) from cad_parse_runs where status = 'QUEUED'", Integer.class));
-            assertEquals(1, uploadFiles());
-
-            settings.setQueueCapacity(2);
-            jdbc.execute("alter table cad_parse_runs add constraint cad_test_force_rollback check (job_id = "
-                + jdbc.queryForObject("select id from cad_import_jobs", Long.class) + ")");
-            assertThrows(org.springframework.dao.DataIntegrityViolationException.class,
-                () -> transactions.execute(status -> upload(queue, building)));
-            assertEquals(1, jdbc.queryForObject("select count(*) from cad_import_jobs", Integer.class));
-            assertEquals(1, jdbc.queryForObject("select count(*) from cad_parse_runs", Integer.class));
-            assertEquals(1, uploadFiles());
-            try (var paths = Files.list(root)) {
-                assertEquals(1, paths.count());
-            }
-            verifyWorkingCoordinates(jdbc, imports);
-            verifyRecognitionAdoption(jdbc, imports, transactions, mapper);
-            verifyAnchoredGeometry(jdbc, imports);
-        } finally {
+    @AfterEach
+    void cleanup() {
+        if (connection != null && schema != null) {
             connection.setSchema(null);
-            server.execute("drop schema " + schema + " cascade");
+            new JdbcTemplate(connection).execute("drop schema if exists " + schema + " cascade");
         }
+    }
+
+    @Test void concurrentQueueRejectionAndRollbackLeaveNoUntrackedUpload() throws Exception {
+        var start = new CountDownLatch(1);
+        var workers = Executors.newFixedThreadPool(4);
+        try {
+            var responses = new ArrayList<java.util.concurrent.Future<Integer>>();
+            for (int i = 0; i < 4; i++) {
+                responses.add(workers.submit(() -> {
+                    start.await();
+                    try {
+                        transactions.execute(status -> upload(queue, building));
+                        return 200;
+                    } catch (ResponseStatusException error) {
+                        return error.getStatusCode().value();
+                    }
+                }));
+            }
+            start.countDown();
+            var codes = new ArrayList<Integer>();
+            for (var response : responses) codes.add(response.get(20, TimeUnit.SECONDS));
+            assertEquals(List.of(200, 503, 503, 503), codes.stream().sorted().toList());
+        } finally {
+            workers.shutdownNow();
+        }
+        assertEquals(1, jdbc.queryForObject("select count(*) from cad_import_jobs", Integer.class));
+        assertEquals(1, jdbc.queryForObject("select count(*) from cad_parse_runs where status = 'QUEUED'", Integer.class));
+        assertEquals(1, uploadFiles());
+
+        settings.setQueueCapacity(2);
+        jdbc.execute("alter table cad_parse_runs add constraint cad_test_force_rollback check (job_id = "
+            + jdbc.queryForObject("select id from cad_import_jobs", Long.class) + ")");
+        assertThrows(org.springframework.dao.DataIntegrityViolationException.class,
+            () -> transactions.execute(status -> upload(queue, building)));
+        assertEquals(1, jdbc.queryForObject("select count(*) from cad_import_jobs", Integer.class));
+        assertEquals(1, jdbc.queryForObject("select count(*) from cad_parse_runs", Integer.class));
+        assertEquals(1, uploadFiles());
+        try (var paths = Files.list(root)) {
+            assertEquals(1, paths.count());
+        }
+        verifyWorkingCoordinates(jdbc, imports);
+        verifyRecognitionAdoption(jdbc, imports, transactions, mapper);
+        verifyAnchoredGeometry(jdbc, imports);
+    }
+
+    @Test void deleteCandidatesKeepsDependentsAndProtectsReviewVersion() {
+        transactions.execute(status -> upload(queue, building));
+        verifyWorkingCoordinates(jdbc, imports);
+        long job = jdbc.queryForObject("select id from cad_import_jobs", Long.class);
+        long point = jdbc.queryForObject("select id from cad_info_point_candidates", Long.class);
+        long room = jdbc.queryForObject("""
+            insert into cad_room_candidates(job_id, floor_candidate_id, proposed_code, proposed_name, source_text)
+            select job_id, id, 'R1', 'Room', 'Room' from cad_floor_candidates returning id
+            """, Long.class);
+        jdbc.update("""
+            insert into cad_room_geometries(room_candidate_id, space_type, coordinate_sheet_id)
+            select ?, 'UNKNOWN', id from cad_import_sheets
+            """, room);
+        jdbc.update("update cad_info_point_candidates set room_candidate_id = ?, confirmed = true", room);
+        jdbc.update("""
+            insert into cad_candidate_evidence values (?, 'ROOM', ?, 'LOW', '{}'), (?, 'POINT', ?, 'LOW', '{}')
+            """, job, room, job, point);
+        jdbc.update("update cad_import_jobs set status='READY_TO_PUBLISH', review_version=5");
+        assertEquals(400, rejected(job, "SHEET", room, 5));
+        assertEquals(409, rejected(job, "ROOM", room + 1, 5));
+        assertEquals(409, rejected(job, "ROOM", room, 4));
+        jdbc.update("""
+            insert into cad_cabinet_candidates(sheet_id, engine_key, payload, decision)
+            select id, 'rack', '{}', jsonb_build_object('action','CREATE','roomCandidateId',?) from cad_import_sheets
+            """, room);
+        assertEquals(409, rejected(job, "ROOM", room, 5));
+        jdbc.update("update cad_cabinet_candidates set decision = decision || jsonb_build_object('action','SKIP')");
+        jdbc.execute("alter table nms_operation_logs add constraint reject_delete check (action <> 'CAD_CANDIDATE_DELETE')");
+        assertThrows(org.springframework.dao.DataIntegrityViolationException.class,
+            () -> transactions.execute(status -> imports.deleteCandidate(job, "ROOM", room, 5L, "admin")));
+        assertEquals(1, jdbc.queryForObject("select count(*) from cad_room_geometries", Integer.class));
+        assertEquals(2, jdbc.queryForObject("select count(*) from cad_candidate_evidence", Integer.class));
+        assertEquals(true, jdbc.queryForObject("select room_candidate_id = ? and confirmed from cad_info_point_candidates", Boolean.class, room));
+        jdbc.execute("alter table nms_operation_logs drop constraint reject_delete");
+        var updated = transactions.execute(status -> imports.deleteCandidate(job, "ROOM", room, 5L, "admin"));
+        assertEquals(6L, updated.get("reviewVersion"));
+        assertEquals("NEEDS_REVIEW", updated.get("status"));
+        assertEquals(0, ((Map<?, ?>) updated.get("summary")).get("roomCandidates"));
+        assertEquals(0, jdbc.queryForObject("select count(*) from cad_room_geometries", Integer.class));
+        assertEquals("POINT", jdbc.queryForObject("select candidate_type from cad_candidate_evidence", String.class));
+        assertEquals(true, jdbc.queryForObject("select decision->>'roomCandidateId' is null from cad_cabinet_candidates", Boolean.class));
+        assertEquals(true, jdbc.queryForObject("""
+            select room_candidate_id is null and not confirmed and review_protected from cad_info_point_candidates
+            """, Boolean.class));
+        assertEquals(409, rejected(job, "POINT", point, 5));
+        jdbc.update("""
+            insert into cad_info_point_candidates(job_id, floor_candidate_id, proposed_code, action, merged_into_id)
+            select job_id, id, 'D2', 'SKIP', ? from cad_floor_candidates
+            """, point);
+        transactions.execute(status -> imports.deleteCandidate(job, "POINT", point, 6L, "admin"));
+        assertEquals(true, jdbc.queryForObject("""
+            select proposed_code='D2' and merged_into_id is null and action='CREATE' and not confirmed and review_protected
+            from cad_info_point_candidates
+            """, Boolean.class));
+        assertEquals(0, jdbc.queryForObject("select count(*) from cad_candidate_evidence", Integer.class));
+        assertEquals(2, jdbc.queryForObject("select count(*) from nms_operation_logs where action='CAD_CANDIDATE_DELETE'", Integer.class));
+        jdbc.update("update cad_import_jobs set status='PUBLISHED'");
+        assertEquals(409, rejected(job, "POINT", point, 7));
+    }
+
+    private int rejected(long job, String kind, long candidate, long revision) {
+        return assertThrows(ResponseStatusException.class, () -> transactions.execute(
+            status -> imports.deleteCandidate(job, kind, candidate, revision, "admin"))).getStatusCode().value();
     }
 
     private void verifyRecognitionAdoption(JdbcTemplate jdbc, CadImportService imports, TransactionTemplate tx,

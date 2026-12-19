@@ -4,6 +4,11 @@
 
 ## 索引
 
+- [CAD-09 房间与信息点候选删除](2026-12-20-cad-candidate-deletion.md)
+- [CAD-08 图纸识别与楼层空间优化方案（暂缓实施）](2026-12-19-cad-spatial-plan.md)
+
+- [CAD-03 参考 DXF 复测与开源组件选型](2026-12-19-cad-open-source-evaluation.md)
+
 - [DTU-35 级联位置按设备上报展示](2026-12-19-status-position.md)
 
 - [DTU-34 全链路离线与首段排查](2026-12-19-first-hop-diagnosis.md)

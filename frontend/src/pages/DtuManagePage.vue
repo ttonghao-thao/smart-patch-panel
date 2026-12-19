@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Connection, Delete, Edit, Monitor, Plus, Refresh, Search, Share, Upload, View } from '@element-plus/icons-vue';
+import { Delete, Edit, Monitor, Plus, Refresh, Search, Share, Upload, View } from '@element-plus/icons-vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import type { UploadRequestOptions } from 'element-plus';
 import { computed, onMounted, reactive, ref } from 'vue';

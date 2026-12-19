@@ -18,6 +18,16 @@ import org.springframework.security.access.prepost.PreAuthorize;
 class CadImportControllerTest {
 
     @Test
+    void candidateDeletionRequiresAdministratorAndForwardsVersionAndOperator() throws Exception {
+        var method = CadImportController.class.getMethod("deleteCandidate", Long.class, String.class, Long.class, Long.class, Principal.class);
+        assertEquals("hasAnyRole('SUPER_ADMIN','ADMIN')", method.getAnnotation(PreAuthorize.class).value());
+        var service = mock(CadImportService.class);
+        var controller = new CadImportController(service, mock(CadParseQueue.class), mock(CadRecognitionData.class));
+        controller.deleteCandidate(1L, "POINT", 2L, 4L, () -> "admin");
+        verify(service).deleteCandidate(1L, "POINT", 2L, 4L, "admin");
+    }
+
+    @Test
     void rejectedRetryKeepsPublishedState() {
         CadImportService service = mock(CadImportService.class);
         CadParseQueue queue = mock(CadParseQueue.class);

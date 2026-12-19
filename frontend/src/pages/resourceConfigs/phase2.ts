@@ -1,5 +1,4 @@
 import type { ResourceConfigMap } from './shared';
-import { statusOptions } from './shared';
 
 export const phase2ResourceConfigs: ResourceConfigMap = {
   dtus: {

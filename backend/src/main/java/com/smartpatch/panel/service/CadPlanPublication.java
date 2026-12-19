@@ -71,6 +71,21 @@ class CadPlanPublication {
         }
     }
 
+    void detachRoom(long jobId, long candidateId) {
+        if (Boolean.TRUE.equals(jdbc.queryForObject("""
+            select exists(select 1 from cad_cabinet_candidates c join cad_import_sheets s on s.id = c.sheet_id
+                where s.job_id = ? and c.decision->>'action' = 'CREATE' and c.decision->>'roomCandidateId' = ?)
+            """, Boolean.class, jobId, Long.toString(candidateId)))) {
+            throw conflict("该房间已用于新建机柜，请先调整机柜归属或处理方式并保存复核");
+        }
+        for (String table : CANDIDATE_TABLES.values()) {
+            jdbc.update("update " + table + """
+                 c set decision = c.decision - 'roomCandidateId' from cad_import_sheets s
+                 where s.id = c.sheet_id and s.job_id = ? and c.decision->>'roomCandidateId' = ?
+                """, jobId, Long.toString(candidateId));
+        }
+    }
+
     Map<String, Object> preview(long jobId) {
         Map<String, Object> result = new LinkedHashMap<>();
         for (String table : List.of("cad_floor_candidates", "cad_room_candidates", "cad_info_point_candidates")) {

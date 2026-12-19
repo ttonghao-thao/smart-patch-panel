@@ -138,11 +138,55 @@ function pickPosition(x: number, y: number) {
 function locate(kind: string, row: RoomCandidate | PointCandidate) { selectedSheetId.value = row.coordinateSheetId; selectedCandidateKey.value = `${kind}${row.id}`; }
 const supplement = ref(false);
 const addition = ref({ kind: 'ROOM', code: '', name: '' });
+const deleting = ref(false);
+const deleteBusy = computed(() => deleting.value || saving.value || retrying.value || publishing.value || toolLoading.value || assisting.value);
+async function deleteCandidate(kind: 'ROOM' | 'POINT', row: RoomCandidate | PointCandidate) {
+  const job = detail.value;
+  if (!job || !editable.value || deleteBusy.value) return;
+  if (dirty.value) {
+    ElMessage.warning('请先保存复核修改，再删除候选');
+    return;
+  }
+  const room = kind === 'ROOM';
+  const label = 'proposedName' in row ? row.proposedName : row.proposedCode || row.cadLocalId || '待编号';
+  const type = room ? '房间' : '信息点';
+  const affected = (job.floors || []).flatMap(floor => floor.points)
+    .filter(point => (room ? point.roomCandidateId : point.mergedIntoId) === row.id).length;
+  const impact = !affected ? '' : room
+    ? `关联的 ${affected} 个信息点将保留，清除房间归属和确认状态。`
+    : `合并到此点的 ${affected} 个来源点将解除合并，恢复为待复核的新建候选。`;
+  try {
+    await ElMessageBox.confirm(`确定删除${type}候选“${label}”（#${row.id}）？${impact}删除立即生效，不影响正式资产和原图。`,
+      `删除${type}候选`, { type: 'warning', confirmButtonText: '确认删除', cancelButtonText: '取消', confirmButtonClass: 'el-button--danger' });
+  } catch { return; }
+  if (detail.value !== job || dirty.value || deleteBusy.value || !editable.value) return;
+  deleting.value = true;
+  try {
+    const { data } = await http.delete<CadJob>(`/cad/imports/${job.id}/candidates/${kind}/${row.id}`, {
+      params: { reviewVersion: job.reviewVersion }
+    });
+    if (detail.value !== job) return;
+    useJob(data);
+    clearPointSelection();
+    batchRoomId.value = undefined;
+    selectedCandidateKey.value = '';
+    focusPoint.value = undefined;
+    interaction.value = undefined;
+    moving.value = false;
+    ElMessage.success(`已删除${type}候选。${impact}`);
+    await loadJobs().catch(() => ElMessage.warning('删除已生效，任务列表刷新失败，请重新加载'));
+  } catch (error) {
+    ElMessage.error(readApiErrorMessage(error, `${type}候选删除失败`));
+  } finally {
+    deleting.value = false;
+  }
+}
+
 async function addCandidate() {
   if (!detail.value || !currentFloor.value || dirty.value) return;
   try {
     const { data } = await http.post<CadJob>(`/cad/imports/${detail.value.id}/candidates`, { ...addition.value, floorCandidateId: currentFloor.value.id, reviewVersion: detail.value.reviewVersion, xPercent: picked.value.x, yPercent: picked.value.y });
-    detail.value = data; savedPayload.value = JSON.stringify(buildReviewPayload()); supplement.value = false;
+    useJob(data); supplement.value = false;
   } catch (e) { ElMessage.error(readApiErrorMessage(e, '补录失败')); }
 }
 const registering = ref(false);
@@ -157,7 +201,7 @@ async function replaceRegions() {
   try {
     await ElMessageBox.confirm('将按完整区域清单重新识别。现有候选和复核保留，识别报告会显示本次图纸与候选差异。', '重新划分图纸', { type: 'warning' });
     const { data } = await http.post<CadJob>(`/cad/imports/${detail.value.id}/regions`, { reviewVersion: detail.value.reviewVersion, regions: regions.value });
-    detail.value = data; savedPayload.value = JSON.stringify(buildReviewPayload()); regionDialog.value = false; schedulePolling(data);
+    useJob(data); regionDialog.value = false; schedulePolling(data);
   } catch (e) { if (e !== 'cancel' && e !== 'close') ElMessage.error(readApiErrorMessage(e, '图纸划分失败')); }
 }
 const sourceSheetId = ref<number>();
@@ -172,7 +216,7 @@ async function registerSheet() {
   if (!detail.value || dirty.value) return;
   try {
     const { data } = await http.post<CadJob>(`/cad/imports/${detail.value.id}/registration`, { reviewVersion: detail.value.reviewVersion, floorCandidateId: currentFloor.value?.id, sourceSheetId: sourceSheetId.value, anchors: anchors.value });
-    detail.value = data; savedPayload.value = JSON.stringify(buildReviewPayload()); registering.value = false;
+    useJob(data); registering.value = false;
     selectedSheetId.value = currentFloor.value?.primarySheetId;
     ElMessage.success('已配准到主图，请检查标记并确认');
   } catch (e) { ElMessage.error(readApiErrorMessage(e, '配准失败')); }
@@ -337,7 +381,7 @@ async function adjustCapacity() {
     const { data } = await http.post<CadJob>(`/cad/imports/${detail.value.id}/floor-capacity`, {
       reviewVersion: detail.value.reviewVersion, expectedFloorCount: capacity.value.configured, floorCount: requestedFloorCount.value
     });
-    detail.value = data; savedPayload.value = JSON.stringify(buildReviewPayload()); capacityOpen.value = false;
+    useJob(data); capacityOpen.value = false;
     await loadJobs(); ElMessage.success('楼栋层数已调整');
   } catch (e) { ElMessage.error(readApiErrorMessage(e, '调整楼栋层数失败')); }
   finally { capacitySaving.value = false; }
@@ -444,14 +488,14 @@ async function updateReports(id: number) {
 }
 
 async function updateGeometry() {
-  const job = detail.value?.id, sheet = selectedSheet.value;
+  const job = detail.value?.id, sheet = selectedSheet.value, version = detail.value?.reviewVersion;
   geometry.value = undefined;
   if (!job || !sheet?.hasGeometry) return;
   try {
     const { data } = await http.get<CadGeometryResult>(`/cad/imports/${job}/geometry`, { params: { sheetId: sheet.id } });
-    if (detail.value?.id === job && selectedSheetId.value === sheet.id) geometry.value = data;
+    if (detail.value?.id === job && detail.value?.reviewVersion === version && selectedSheetId.value === sheet.id) geometry.value = data;
   } catch (error) {
-    if (detail.value?.id === job && selectedSheetId.value === sheet.id) navError.value = readApiErrorMessage(error, '几何图层读取失败');
+    if (detail.value?.id === job && detail.value?.reviewVersion === version && selectedSheetId.value === sheet.id) navError.value = readApiErrorMessage(error, '几何图层读取失败');
   }
 }
 
@@ -714,7 +758,6 @@ async function openJob(id: number, quiet = false) {
     }
     clearPointSelection(); batchRoomId.value = undefined;
     assistanceOpen.value = false; roomEditorOpen.value = false; pointEditorOpen.value = false; floorReviewOpen.value = false;
-    savedPayload.value = JSON.stringify(buildReviewPayload());
     const firstFloor = data.floors?.[0];
     if (!activeFloorId.value || !data.floors?.some((floor) => floor.id === activeFloorId.value)) {
       activeFloorId.value = firstFloor?.id;
@@ -958,7 +1001,7 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
 </script>
 
 <template>
-  <div v-loading="loading" class="cad-import-page">
+  <div v-loading="loading || deleting" class="cad-import-page" :inert="deleting">
     <el-tabs v-model="tab" class="cad-nav">
       <el-tab-pane label="识别任务" name="tasks" />
       <el-tab-pane label="图纸工作台" name="workbench" />
@@ -1178,7 +1221,15 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
                   <el-table-column label="类型" width="96"><template #default="{ row }">{{ roomCatalog.label(row.proposedClassification || row.proposedRoomType) }}</template></el-table-column>
                   <el-table-column label="处理" width="80"><template #default="{ row }">{{ { CREATE: '新建', MATCH: '关联', SKIP: '跳过' }[row.action as string] }}</template></el-table-column>
                   <el-table-column label="位置状态" min-width="120"><template #default="{ row }">{{ row.coordinateSheetId === currentFloor.primarySheetId ? '主图位置' : '待配准主图' }}</template></el-table-column>
-                  <el-table-column label="操作" width="124"><template #default="{ row }"><div class="row-actions"><el-button link @click="locate('R', row)">定位</el-button><el-button link type="primary" :disabled="!editable" @click="editRoom(row)">编辑</el-button></div></template></el-table-column>
+                  <el-table-column label="操作" :width="editable ? 162 : 124" fixed="right">
+                    <template #default="{ row }">
+                      <div class="row-actions">
+                        <el-button link @click="locate('R', row)">定位</el-button>
+                        <el-button link type="primary" :disabled="!editable" @click="editRoom(row)">编辑</el-button>
+                        <el-button v-if="editable" link type="danger" :disabled="deleteBusy" @click="deleteCandidate('ROOM', row)">删除</el-button>
+                      </div>
+                    </template>
+                  </el-table-column>
                 </el-table>
               </el-tab-pane>
               <el-tab-pane :label="`信息点候选（${currentFloor.points.length}）`">
@@ -1198,7 +1249,15 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
                   <el-table-column label="信息点" min-width="180"><template #default="{ row }"><div>{{ row.cadLocalId || '待编号' }} · <TypeIcon v-if="row.serviceType" point :code="row.serviceType" /> {{ pointCatalog.label(row.serviceType) }}</div><div class="candidate-code">{{ row.proposedCode }}</div></template></el-table-column>
                   <el-table-column label="所属房间" min-width="140"><template #default="{ row }">{{ currentFloor.rooms.find(r => r.id === row.roomCandidateId)?.proposedName || '未分配' }}<div v-if="row.coordinateSheetId !== currentFloor.primarySheetId" class="muted">待配准主图</div></template></el-table-column>
                   <el-table-column label="处理" width="80"><template #default="{ row }">{{ row.mergedIntoId ? '合并' : row.action === 'SKIP' ? '跳过' : '新建' }}</template></el-table-column>
-                  <el-table-column label="操作" width="124"><template #default="{ row }"><div class="row-actions"><el-button link @click="locate('P', row)">定位</el-button><el-button link type="primary" :disabled="!editable" @click="editPoint(row)">编辑</el-button></div></template></el-table-column>
+                  <el-table-column label="操作" :width="editable ? 162 : 124" fixed="right">
+                    <template #default="{ row }">
+                      <div class="row-actions">
+                        <el-button link @click="locate('P', row)">定位</el-button>
+                        <el-button link type="primary" :disabled="!editable" @click="editPoint(row)">编辑</el-button>
+                        <el-button v-if="editable" link type="danger" :disabled="deleteBusy" @click="deleteCandidate('POINT', row)">删除</el-button>
+                      </div>
+                    </template>
+                  </el-table-column>
                 </el-table>
               </el-tab-pane>
             </el-tabs>

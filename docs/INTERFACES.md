@@ -256,6 +256,7 @@ CAD 任务上传使用 `POST /api/cad/imports`，multipart 参数为已有 `buil
 
 | 路径 | 方法和参数 |
 |---|---|
+| `/api/cad/imports/{id}/candidates/{kind}/{candidateId}` | DELETE。kind 为 ROOM 或 POINT，必填 query `reviewVersion`。仅 ADMIN、SUPER_ADMIN 在 NEEDS_REVIEW、READY_TO_PUBLISH 可操作。返回更新后的完整详情。无效种类或缺版本 400，权限不足 403，任务不存在 404，状态、版本、候选归属或依赖冲突 409 |
 | `/api/cad/imports/{id}/progress` | GET。队列位置、阶段、心跳、取消状态、业务错误 |
 | `/api/cad/imports/{id}/cancel` | POST。取消排队或执行 |
 | `/api/cad/imports/{id}/report`、`/issues`、`/unknown-symbols` | GET。批次质量报告、当前成果异常和未知符号组 |
@@ -270,6 +271,8 @@ CAD 任务上传使用 `POST /api/cad/imports`，multipart 参数为已有 `buil
 | `/api/cad/layer-profiles` | GET、POST。保存 `buildingId`、`name`、`layers`。更新时提供 `id` 和 `version` |
 | `/api/cad/queue`、`/api/cad/engine/capabilities` | GET。队列与在线转换器已启用的格式能力 |
 | `/api/cad/floors/{id}/geometry` | GET。已发布空间及规划图层，按原图版本提供 |
+
+删除单项立即生效，递增复核版本并重算候选数量、发布阻断项和状态。删房间保留信息点并清空其归属、撤销确认。新建机柜仍引用时拒绝删除。删合并目标后，来源点解除合并并恢复 CREATE，保留原纳入选择，须重新确认。删除不修改原始报告或正式资源。与差异采纳 REMOVE 的保留并跳过行为分开。
 
 既有 `review`、`candidates`、`registration`、`regions`、`assistance`、`floor-capacity`、`publish` 保留。已保存的 `reviewVersion` 控制写入，`publish` 使用 query 传版本。复核可以附带 `roomGeometries` 和 `decisions`，分别保存房间边界和资产/规划对象的动作。新建交换机时，发布请求可在 JSON 中按设备候选 ID 提供 `version/community/ipAddress`，这些值随现有设备管理流程使用。DTU 和电子配线架继续按已登记资产关联。显式两端端口证据可经现有规划校验建立规划连接。发布和业务绑定在同一个数据库事务。失败由该事务回滚。已发布数据的版本回退按 [部署恢复](DEPLOYMENT.md#cad-v2-升级) 核验。所有读操作需登录，写操作限 ADMIN 或 SUPER_ADMIN。 [Controller 和权限](../backend/src/main/java/com/smartpatch/panel/controller/CadImportController.java)
 

@@ -44,7 +44,7 @@
 | 归档材料 | 原路径与归档原因 | 现行入口 |
 |---|---|---|
 | [机柜原设计、阶段尺寸和截图](designs/2026-12-06-rack-visualization-redesign.md) | 原 `docs/rack-visualization-redesign.md` 混合提案、首版尺寸和当期测试。保留设计、视觉验收标准与证据，清除日常阅读中的历史尺寸冲突。 | [二维机柜](../rack-visualization-redesign.md) |
-| [CAD V2 首轮独立报告及 280 项矩阵](reference/2026-12-01-cad-v2-independent-acceptance.md) | 原 `docs/changes/2026-12-01-cad-v2-independent-acceptance.md` 属早期基线实测，保留未通过的原始判定，旧路径留索引。 | [整改追溯](../changes/2026-12-01-cad-v2-remediation.md) |
+| [CAD V2 首轮独立报告及 280 项矩阵](reference/2026-12-01-cad-v2-independent-acceptance.md) | 原 `docs/changes/2026-12-01-cad-v2-independent-acceptance.md` 属早期基线实测，保留未通过的原始判定，现直接引用归档。 | [整改追溯](../changes/2026-12-01-cad-v2-remediation.md) |
 | [旧 SPP 回归清单](features/spp-operations-snmp-scan-regression.md) | 原 `docs/regression/spp-operations-snmp-scan.md` 的双表布局和 VCT 中断重派已替代；其余有效场景归入四页回归。 | [现行回归](../regression/spp-network-operations.md) |
 | [SPP 原 T01–T09 方案](plans/2026-12-09-spp-network-operations-original.md) | 原用户附件，保留验收矩阵和需求出处。 | [交付与验证](../changes/2026-12-09-spp-network-operations.md) |
 

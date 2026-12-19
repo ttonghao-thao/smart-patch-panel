@@ -64,11 +64,6 @@ async function loadAlerts() {
   }
 }
 
-async function transition(id: number, action: 'ack' | 'ignore' | 'resolve') {
-  await http.post(`/alerts/${id}/${action}`);
-  await loadAlerts();
-}
-
 async function lifecycle(id: number, action: 'ack' | 'process' | 'recover' | 'ignore' | 'close') {
   await http.post(`/alerts/${id}/${action}`);
   await loadAlerts();

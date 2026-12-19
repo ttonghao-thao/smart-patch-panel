@@ -87,22 +87,6 @@ const visibleLines = computed<CableLine[]>(() => {
     .filter((line): line is CableLine => Boolean(line));
 });
 
-const highlightedPorts = computed(() => {
-  const ids = new Set<number | string>();
-  if (props.selectedPortId) {
-    ids.add(props.selectedPortId);
-  }
-  if (hoveredLine.value) {
-    ids.add(String(hoveredLine.value.id).split(':')[1] || '');
-  }
-  visibleLines.value.forEach((line) => {
-    if (hoveredLine.value?.id === line.id) {
-      ids.add(line.id);
-    }
-  });
-  return Array.from(ids);
-});
-
 function linksForDevice(deviceId: number) {
   return props.snapshot.plannedLinks.filter((link) => {
     const portA = portById.value.get(Number(link.port_a_id));

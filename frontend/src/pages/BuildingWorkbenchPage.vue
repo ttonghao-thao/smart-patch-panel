@@ -300,9 +300,6 @@ const activeDialogInfoPoint = computed(() => infoPointOperationDetail.value?.poi
 const activeInfoPointTopology = computed(() => infoPointOperationDetail.value?.topology || {});
 const hasTopologySwitch = computed(() => Boolean(activeInfoPointTopology.value.hasSwitch ?? (activeInfoPointTopology.value.switchName || activeInfoPointTopology.value.switchPort)));
 const hasTopologyPatchPanel = computed(() => Boolean(activeInfoPointTopology.value.hasPatchPanel ?? (activeInfoPointTopology.value.patchPanelName || activeInfoPointTopology.value.patchPanelPort)));
-const hasTopologyInfoPoint = computed(() => Boolean(activeInfoPointTopology.value.hasInfoPoint ?? (activeInfoPointTopology.value.infoPointName || activeDialogInfoPoint.value?.name || activeDialogInfoPoint.value?.code)));
-const switchToPatchOk = computed(() => Boolean(activeInfoPointTopology.value.switchToPatchOk ?? (hasTopologySwitch.value && hasTopologyPatchPanel.value)));
-const patchToInfoPointOk = computed(() => Boolean(activeInfoPointTopology.value.patchToInfoPointOk ?? (hasTopologyPatchPanel.value && hasTopologyInfoPoint.value)));
 const topologyComparisonStatus = computed(() => String(activeInfoPointTopology.value.comparisonStatus || activeInfoPointTopology.value.relationStatus || 'NO_STATIC').toUpperCase());
 const topologyLineClass = computed(() => `topology-line--${topologyComparisonStatus.value.toLowerCase().replace('_', '-')}`);
 const showTopologyCross = computed(() => ['MISMATCH', 'STATIC_INVALID'].includes(topologyComparisonStatus.value));
@@ -1552,10 +1549,6 @@ function importanceText(value?: string) {
 
 function serviceTypeText(value?: string) {
   return pointCatalog.label(value);
-}
-
-function topologyText(value?: string) {
-  return value && value.trim() ? value : '未绑定';
 }
 
 function relationStatusText(value?: string) {

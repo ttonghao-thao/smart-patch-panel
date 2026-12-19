@@ -4,7 +4,6 @@ import routerSource from '../router/index.ts?raw';
 import opsMonitorPageSource from '../pages/OpsMonitorPage.vue?raw';
 import {
   alignEnd,
-  clampEndForBackward,
   formatDateTime,
   formatMonitorUptime,
   formatWindowLabel,

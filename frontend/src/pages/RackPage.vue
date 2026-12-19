@@ -340,22 +340,6 @@ function roomLabel(room?: RoomOption) {
   return [room.code, room.name].filter(Boolean).join(' / ');
 }
 
-function roomTypeLabel(room?: RoomOption) {
-  if (!room) {
-    return '-';
-  }
-  if (room.normalRoom && room.wiringRoom) {
-    return '普通房间 · 配线间';
-  }
-  if (room.wiringRoom) {
-    return '配线间';
-  }
-  if (room.normalRoom) {
-    return '普通房间';
-  }
-  return room.roomType || '-';
-}
-
 function openCreateRackDialog() {
   if (!canOperate.value) {
     return;

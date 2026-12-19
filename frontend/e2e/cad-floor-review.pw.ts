@@ -108,3 +108,78 @@ test('shows CAD floor assignments to read-only users without an adjustment actio
   await expect(page.getByRole('button', { name: '保存复核' })).toHaveCount(0);
   expect(writes).toHaveLength(0);
 });
+
+async function installCandidateApi(page: Page, role = 'ADMIN', status = 'NEEDS_REVIEW') {
+  await installCadApi(page, role);
+  const job = cadJob(21, '二层');
+  const shared = { selected: true, confirmed: true, action: 'CREATE', coordinateSheetId: 210 };
+  const floor = { ...job.floors[0],
+    rooms: [{ ...shared, id: 7, proposedName: '会议室', proposedCode: 'R7', proposedRoomType: 'NORMAL' }],
+    points: [{ ...shared, id: 7, proposedCode: 'D7', cadLocalId: 'D7', serviceType: 'DATA', roomCandidateId: 7 as number | null }]
+  };
+  const calls: string[] = [];
+  await page.route(/\/api\/cad\/imports\/21(?:$|\/candidates\/)/, route => {
+    const request = route.request();
+    if (request.method() === 'DELETE') {
+      const url = new URL(request.url());
+      calls.push(url.pathname.split('/candidates/')[1] + url.search);
+      if (calls.length === 1) return route.fulfill({ status: 409, json: { message: '复核版本已变化，请刷新' } });
+      if (url.pathname.endsWith('/ROOM/7')) {
+        floor.rooms = [];
+        floor.points[0].roomCandidateId = null;
+        floor.points[0].confirmed = false;
+      } else {
+        floor.points = [];
+      }
+      job.reviewVersion++;
+    }
+    return route.fulfill({ json: { ...job, status, floors: [floor] } });
+  });
+  await page.goto('/cad-imports');
+  await openTask(page, '二层.dxf');
+  return calls;
+}
+
+test('candidate deletion confirms effects, preserves rows on conflict and refreshes both tabs', async ({ page }) => {
+  const calls = await installCandidateApi(page);
+  const remove = page.getByRole('button', { name: '删除', exact: true });
+  const confirm = page.getByRole('button', { name: '确认删除' });
+  await remove.click();
+  await expect(page.getByText(/关联的 1 个信息点将保留/)).toBeVisible();
+  await page.locator('.el-message-box').getByRole('button', { name: '取消' }).click();
+  expect(calls).toEqual([]);
+  await remove.click();
+  await confirm.click();
+  await expect(page.getByText('复核版本已变化，请刷新')).toBeVisible();
+  await remove.click();
+  await confirm.click();
+  await expect(page.getByRole('tab', { name: '房间候选（0）' })).toBeVisible();
+  await page.getByRole('tab', { name: '信息点候选（1）' }).click();
+  await expect(page.getByRole('row').filter({ hasText: 'D7' })).toContainText('未分配');
+  await remove.click();
+  await confirm.click();
+  await expect(page.getByRole('tab', { name: '信息点候选（0）' })).toBeVisible();
+  expect(calls).toEqual(['ROOM/7?reviewVersion=1', 'ROOM/7?reviewVersion=1', 'POINT/7?reviewVersion=2']);
+  await page.reload();
+  await openTask(page, '二层.dxf');
+  await expect(page.getByRole('tab', { name: '房间候选（0）' })).toBeVisible();
+  await expect(page.getByRole('tab', { name: '信息点候选（0）' })).toBeVisible();
+});
+
+test('unsaved candidate edits block deletion', async ({ page }) => {
+  const calls = await installCandidateApi(page);
+  await page.getByRole('row').filter({ hasText: '会议室' }).locator('.el-checkbox').first().click();
+  await page.getByRole('button', { name: '删除', exact: true }).click();
+  await expect(page.getByText('请先保存复核修改，再删除候选')).toBeVisible();
+  expect(calls).toEqual([]);
+});
+
+for (const [role, status] of [['VIEWER', 'NEEDS_REVIEW'], ['ADMIN', 'PUBLISHED']]) {
+  test(`candidate deletion unavailable for ${role} in ${status}`, async ({ page }) => {
+    await installCandidateApi(page, role, status);
+    const remove = page.getByRole('button', { name: '删除', exact: true });
+    await expect(remove).toHaveCount(0);
+    await page.getByRole('tab', { name: '信息点候选（1）' }).click();
+    await expect(remove).toHaveCount(0);
+  });
+}

@@ -12,6 +12,7 @@ import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.MediaType;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -86,6 +87,13 @@ public class CadImportController {
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     public Map<String, Object> addCandidate(@PathVariable Long id, @RequestBody Map<String, Object> payload, Principal principal) {
         return service.addCandidate(id, payload, operator(principal));
+    }
+
+    @DeleteMapping("/{id}/candidates/{kind}/{candidateId}")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
+    public Map<String, Object> deleteCandidate(@PathVariable Long id, @PathVariable String kind,
+            @PathVariable Long candidateId, @RequestParam Long reviewVersion, Principal principal) {
+        return service.deleteCandidate(id, kind, candidateId, reviewVersion, operator(principal));
     }
 
     @PostMapping("/{id}/registration")

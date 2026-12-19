@@ -1223,7 +1223,7 @@ public class CadImportService {
     public Map<String, Object> registerSheet(Long id, Map<String, Object> payload, String operator) {
         var job = lockJob(id);
         requireStatus(job, JOB_REVIEWABLE, "当前任务不能配准");
-        if (!java.util.Objects.equals(number(job.get("reviewVersion")), number(payload.get("reviewVersion")))) throw new ResponseStatusException(HttpStatus.CONFLICT, "复核版本已变化，请刷新");
+        checkReviewVersion(job, payload);
         Long source = number(payload.get("sourceSheetId"));
         Long floorId = number(payload.get("floorCandidateId"));
         var floor = one("select * from cad_floor_candidates where id = ? and job_id = ?", floorId, id);
@@ -1253,9 +1253,7 @@ public class CadImportService {
     public Map<String, Object> addCandidate(Long id, Map<String, Object> payload, String operator) {
         var job = lockJob(id);
         requireStatus(job, JOB_REVIEWABLE, "当前任务不能补录");
-        if (!java.util.Objects.equals(number(job.get("reviewVersion")), number(payload.get("reviewVersion")))) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "复核版本已变化，请刷新");
-        }
+        checkReviewVersion(job, payload);
         Long floorId = number(payload.get("floorCandidateId"));
         var floor = one("select * from cad_floor_candidates where id = ? and job_id = ?", floorId, id);
         String code = required(payload.get("code"), "编号不能为空");
@@ -1273,6 +1271,52 @@ public class CadImportService {
         synchronizeWorkingCoordinates(id, number(job.get("reviewVersion")) + 1);
         jdbcTemplate.update("update cad_import_jobs set status = 'NEEDS_REVIEW', review_version = review_version + 1, updated_at = now() where id = ?", id);
         auditService.log(operator, "CAD_CANDIDATE_ADD", "CAD_IMPORT_JOB", id, payload, "SUCCESS", "人工补录候选");
+        return detail(id);
+    }
+
+    @Transactional
+    public Map<String, Object> deleteCandidate(Long id, String kind, Long candidateId, Long reviewVersion, String operator) {
+        var job = lockJob(id);
+        requireStatus(job, JOB_REVIEWABLE, "当前任务状态不能删除候选");
+        checkReviewVersion(job, Map.of("reviewVersion", reviewVersion));
+        boolean room = "ROOM".equals(kind);
+        if (!room && !"POINT".equals(kind)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "只能删除房间或信息点候选");
+        }
+        String table = room ? "cad_room_candidates" : "cad_info_point_candidates";
+        var candidate = one("select proposed_code from " + table + " where id = ? and job_id = ? for update", candidateId, id);
+        // Both foreign keys use ON DELETE SET NULL. Never let it modify another import.
+        String reference = room ? "room_candidate_id" : "merged_into_id";
+        if (count("select count(*) from cad_info_point_candidates where " + reference + " = ? and job_id <> ?", candidateId, id) > 0) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "存在跨任务的候选引用，请先核对关联");
+        }
+        int affected;
+        if (room) {
+            planPublication.detachRoom(id, candidateId);
+            affected = jdbcTemplate.update("""
+                update cad_info_point_candidates set room_candidate_id = null, confirmed = false,
+                    review_protected = true, updated_at = now() where job_id = ? and room_candidate_id = ?
+                """, id, candidateId);
+        } else {
+            affected = jdbcTemplate.update("""
+                update cad_info_point_candidates set merged_into_id = null, action = 'CREATE', confirmed = false,
+                    review_protected = true, updated_at = now() where job_id = ? and merged_into_id = ?
+                """, id, candidateId);
+        }
+        jdbcTemplate.update("delete from cad_candidate_evidence where job_id = ? and candidate_type = ? and candidate_id = ?",
+            id, kind, candidateId);
+        jdbcTemplate.update("delete from " + table + " where job_id = ? and id = ?", id, candidateId);
+        setReviewStatusAfterPreview(id, number(job.get("buildingId")));
+        jdbcTemplate.update("""
+            update cad_import_jobs set review_version = review_version + 1,
+                summary_json = summary_json || jsonb_build_object(
+                    'roomCandidates', (select count(*) from cad_room_candidates where job_id = ?),
+                    'infoPointCandidates', (select count(*) from cad_info_point_candidates where job_id = ?))
+            where id = ?
+            """, id, id, id);
+        auditService.log(operator, "CAD_CANDIDATE_DELETE", "CAD_IMPORT_JOB", id,
+            Map.of("kind", kind, "candidateId", candidateId, "code", safe(candidate.get("proposed_code")),
+                "reviewVersion", reviewVersion, "affectedPoints", affected), "SUCCESS", room ? "删除房间候选" : "删除信息点候选");
         return detail(id);
     }
 
