@@ -27,8 +27,8 @@ public class CascadeMonitor {
             return new Finding("DTU_PORT_OFFLINE",true,"配线架全部离线，疑似管理口或总线异常");
         if (bus.offline()==1) return new Finding("PANEL_OFFLINE",false,"疑似单配线架异常");
         for (int i=0; i<rows.size(); i++) {
-            if (bus.port()==null || !Objects.equals(rows.get(i).get("confirmed_position"),i+1))
-                return new Finding("PANEL_MULTIPLE",false,"多设备通信异常，级联顺序未确认");
+            if (!Objects.equals(rows.get(i).get("address"),i+1))
+                return new Finding("PANEL_MULTIPLE",false,"多设备通信异常，级联地址不连续");
         }
         int first = (int)bus.online();
         if (first>0 && rows.subList(first,rows.size()).stream().allMatch(r -> "OFFLINE".equals(r.get("communication"))))
@@ -53,6 +53,14 @@ public class CascadeMonitor {
             }
             if (!"ONLINE".equals(bus.dtuStatus())) return;
             if (active.contains("DTU:"+id)) alerts.observe("DTU:"+id,null,false,"DTU",id,"","DTU 已恢复有效通信",Map.of());
+            String inventoryKey = "CASCADE:"+id;
+            var cascade = PanelMonitoring.combine(buses);
+            if (cascade.warning()!=null) {
+                alerts.observe(inventoryKey,"DTU_PANEL_MISMATCH",false,"DTU",id,
+                    bus.code()+" · RS-485 级联异常",cascade.warning(),Map.of("ports",buses));
+            } else if (bus.expected()!=null && cascade.summary().unknown()==0 && active.contains(inventoryKey)) {
+                alerts.observe(inventoryKey,null,false,"DTU",id,"","数量和地址已核实，全部在线",Map.of());
+            }
             for (var item : buses) {
                 if (item.panels().isEmpty()) continue;
                 String key = "BUS:"+id+":"+Objects.requireNonNullElse(item.port(),0);
@@ -65,7 +73,7 @@ public class CascadeMonitor {
                 String affected = item.panels().stream().filter(p -> !"ONLINE".equals(p.get("communication")))
                     .map(p -> p.get("panel_id").toString()).collect(Collectors.joining("、"));
                 alerts.observe(key,finding.type(),finding.critical(),"DTU",id,
-                    item.code()+" · "+(item.port()==null ? "管理口待确认" : "PORT-"+item.port())+" · "+finding.reason(),
+                    item.code()+" · "+(item.port()==null ? "未分配管理口" : "PORT-"+item.port())+" · "+finding.reason(),
                     item.location()+" · 核查供电、接头与总线 · 影响 "+affected.substring(0,Math.min(700,affected.length())),
                     Map.of("ports",List.of(item)));
             }

@@ -127,6 +127,57 @@ class MonitoringPostgresTest {
 
     @Autowired com.smartpatch.panel.mqtt.MqttMessageProcessor processor;
 
+    @Autowired com.smartpatch.panel.controller.OpsMonitorController ops;
+    @Autowired com.smartpatch.panel.controller.PanelMonitoringController ports;
+
+    @Test @WithMockUser(roles="VIEWER")
+    void monitorViewerCannotRemoveOrPlace() {
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> ops.removeFromMonitor(1L))
+            .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> ports.place(1,2,
+            new com.smartpatch.panel.controller.PanelMonitoringController.Placement(null,3)))
+            .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+    }
+
+    @Test @WithMockUser(roles="OPERATOR")
+    void monitorRemovalAndHeartbeatReuseIdentityAndPlacement() {
+        Long id=jdbc.queryForObject("""
+            insert into dtu_controllers(code,name,customer_id,online_status)
+            values('LAB26','Lab','CUST_001','OFFLINE') returning id
+            """,Long.class);
+        Long row=jdbc.queryForObject("""
+            insert into dtu_panels(dtu_id,panel_id,address,position,identity_key,active)
+            values (?,'LABP26',1,2,?,true) returning id
+            """,Long.class,id,id+":1");
+        ports.place(id,row,new com.smartpatch.panel.controller.PanelMonitoringController.Placement(null,4));
+        ops.removeFromMonitor(id);
+        assertThat(monitoring.cascade(id)).isEmpty();
+        processor.process("线架系统/CUST_001/dtu/LAB26/status","""
+            {"msg_id":"lab26","timestamp":%d,"dtu_id":"LAB26","type":"STATUS",
+             "payload":{"network_status":"online","mqtt_connected":true,"rs485_status":"normal",
+                        "panel_count":3,"panel_online":1,"panel_offline":2}}
+            """.formatted(System.currentTimeMillis()));
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> ops.removeFromMonitor(id))
+            .isInstanceOf(org.springframework.web.server.ResponseStatusException.class);
+        var result=ports.cascade(id);
+        assertThat(result.summary().panels().get(0)).containsEntry("confirmed_position",4)
+            .containsEntry("position",2).containsEntry("address",1).containsEntry("management_port",null);
+        assertThat(result.warning()).contains("缺报地址 [1, 2, 3]");
+        cascade.check();
+        cascade.check();
+        assertThat(jdbc.queryForList("select alert_type from alerts where merge_key=?",String.class,"CASCADE:"+id))
+            .containsExactly("DTU_PANEL_MISMATCH");
+        jdbc.update("update dtu_controllers set panel_count=1 where id=?",id);
+        jdbc.update("""
+            update dtu_panels set status_received_at=now(),status_sample_ms=extract(epoch from now())*1000,
+                last_success_at=now() where id=?
+            """,row);
+        assertThat(ports.cascade(id).summary().state()).isEqualTo("ONLINE");
+        cascade.check();
+        assertThat(jdbc.queryForObject("select lifecycle_status from alerts where merge_key=?",String.class,
+            "CASCADE:"+id)).isEqualTo("RECOVERED");
+    }
+
     @Test void missingRegisterEntryAndDelayedStatusCannotRemoveOwnership() {
         long t=System.currentTimeMillis()-5000;
         String topic="线架系统/CUST_001/dtu/MONTST/register";

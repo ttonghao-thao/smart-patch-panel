@@ -488,6 +488,8 @@ add 43 00 CRC_L CRC_H
 01 43 00 11 30
 ```
 
+平台按同一客户下的 dtu_id 关联设备，按 address 升序展示级联。已配置 N 台时，预期地址集合为 1 至 N。平台对数量和地址异常告警，保留实际报文及合法范围内的非连续地址。管理口和安装位置的人工登记均可选，独立于设备通信。人工调整只改变平台的安装位置显示，设备仍按下述要求上报 position。
+
 #### 6.7.4 position 的确定
 
 `position` 不是 Modbus 地址，而是配线架在 RS485 级联链路中的**物理顺序**。确定方式：
@@ -675,6 +677,7 @@ add 43 00 CRC_L CRC_H
 | `memory_usage` | int | 否 | 内存使用率，0~100 |
 | `temperature` | int/float | 否 | DTU 主板温度，单位摄氏度 |
 | `network_status` | string | 是 | `online` / `offline` / `weak` |
+| `panel_count` | int | 否 | 当前配置数量 0～128。普通 STATUS 提供时更新，省略时沿用最近配置数量。 |
 | `panel_online` | int | 是 | 当前成功轮询的配线架数量 |
 | `panel_offline` | int | 是 | 当前轮询失败/未应答的配线架数量 |
 | `screen_connected` | bool | 否 | 串口屏是否连接 |

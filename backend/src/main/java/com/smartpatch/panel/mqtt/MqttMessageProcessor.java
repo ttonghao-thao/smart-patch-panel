@@ -170,7 +170,7 @@ public class MqttMessageProcessor {
                 last_status_timestamp = excluded.last_status_timestamp,
                 offline_at = null,
                 offline_reason = null,
-                archived = false,
+                archived = false, monitor_hidden = false,
                 updated_at = now()
             """,
             envelope.dtuId(),
@@ -231,6 +231,8 @@ public class MqttMessageProcessor {
             update dtu_controllers
             set online_status = coalesce(?::varchar, online_status),
                 heartbeat_time = case when ?::boolean then now() else heartbeat_time end,
+                monitor_hidden = case when ? then false else monitor_hidden end,
+                panel_count = coalesce(?::integer, panel_count),
                 last_presence_at = now(),
                 mqtt_connected = coalesce(?::boolean, mqtt_connected),
                 rs485_status = coalesce(?::varchar, rs485_status),
@@ -247,6 +249,8 @@ public class MqttMessageProcessor {
             """,
             onlineStatus,
             realStatusHeartbeat,
+            online,
+            realStatusHeartbeat && !payload.hasNonNull("ota_status") ? intValue(payload, "panel_count") : null,
             mqttConnected,
             nullableText(payload, "rs485_status"),
             online,

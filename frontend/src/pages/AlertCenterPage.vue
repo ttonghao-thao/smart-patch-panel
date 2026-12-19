@@ -221,10 +221,11 @@ onUnmounted(() => {
         <p v-if="evidence?.panel_observed_at">配线架观测 {{ evidence.panel_status }} · {{ formatDateTime(evidence.panel_observed_at) }}</p>
         <p v-if="evidence?.neighbor">LLDP 桥接邻居 {{evidence.neighbor}} · {{ evidence.unregistered ? '未匹配登记名称' : '已匹配登记名称' }}</p>
         <section v-for="bus in evidence?.ports || []" :key="bus.port">
-          <h3>{{ bus.name }} · {{ bus.port ? 'PORT-' + bus.port : '管理口待确认' }}</h3>
+          <h3>{{ bus.code || bus.name }} · {{ bus.port ? 'PORT-' + bus.port : '未分配管理口' }}</h3>
           <p>{{ bus.location }}</p>
           <el-table :data="bus.panels" max-height="260">
             <el-table-column prop="panel_id" label="关联设备" />
+            <el-table-column prop="address" label="级联地址" width="90" />
             <el-table-column label="通信状态"><template #default="{row}">{{ ({ONLINE:'在线',OFFLINE:'离线',UNKNOWN:'未知',UNREACHABLE:'上级不可达'} as Record<string,string>)[row.communication] }}</template></el-table-column>
             <el-table-column label="最后成功心跳" min-width="150"><template #default="{row}">{{row.last_success_at ? formatDateTime(row.last_success_at) : '暂无心跳记录'}}</template></el-table-column>
           </el-table>

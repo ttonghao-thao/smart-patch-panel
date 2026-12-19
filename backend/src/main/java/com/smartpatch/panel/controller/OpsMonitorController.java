@@ -11,6 +11,9 @@ import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -26,6 +29,16 @@ public class OpsMonitorController {
     private final JdbcTemplate jdbcTemplate;
     private final NmsCommandDispatchService commandDispatchService;
     private final ObjectMapper objectMapper;
+
+    @DeleteMapping("/dtus/{id}")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')")
+    public void removeFromMonitor(@PathVariable long id) {
+        int changed = jdbcTemplate.update("""
+            update dtu_controllers set monitor_hidden=true
+            where id=? and not archived and not monitor_hidden and online_status <> 'ONLINE'
+            """,id);
+        if (changed!=1) throw new ResponseStatusException(HttpStatus.CONFLICT,"DTU 已上线或已移出监控列表，请刷新");
+    }
 
     @GetMapping("/dtus")
     public Map<String, Object> dtus() {
@@ -44,7 +57,7 @@ public class OpsMonitorController {
                    hardware_version,
                    network_type,
                    signal_strength,
-                   online_status,
+                   online_status, monitor_hidden,
                    heartbeat_time,
                    panel_count,
                    panel_online,

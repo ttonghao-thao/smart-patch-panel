@@ -4,7 +4,7 @@ import DtuPortTable from '../components/DtuPortTable.vue';
 import { ArrowLeft, ArrowRight, Connection, Cpu, Monitor, Refresh, Share, TrendCharts } from '@element-plus/icons-vue';
 import * as echarts from 'echarts';
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
-import { ElMessage } from 'element-plus';
+import { ElMessage, ElMessageBox } from 'element-plus';
 import { useRoute } from 'vue-router';
 import http from '../api/http';
 import { useAuthStore } from '../stores/auth';
@@ -96,10 +96,23 @@ const metricCards = computed(() => [
 
 async function loadDtus() {
   const { data } = await http.get('/ops-monitor/dtus');
-  const records: DtuOption[] = data.records || [];
+  const records = ((data.records || []) as DtuOption[]).filter(item => !item.monitor_hidden);
   dtus.value = offlineOnly.value ? records.filter((item) => String(item.online_status).toUpperCase() !== 'ONLINE') : records;
   if (!selectedDtuId.value || !dtus.value.some((item) => Number(item.id) === selectedDtuId.value)) {
     selectedDtuId.value = dtus.value[0] ? Number(dtus.value[0].id) : undefined;
+  }
+}
+
+async function removeFromMonitor() {
+  const target = selectedDtu.value;
+  if (!target) return;
+  try {
+    await ElMessageBox.confirm(`将 ${target.code} 从监控列表删除？资产和关联保留，重新上线后自动恢复。`, '删除监控记录', { type: 'warning' });
+    await http.delete(`/ops-monitor/dtus/${target.id}`);
+    ElMessage.success('已从监控列表删除');
+    await loadPage();
+  } catch (error) {
+    if (error !== 'cancel' && error !== 'close') ElMessage.error(readApiErrorMessage(error, '删除监控记录失败'));
   }
 }
 
@@ -365,7 +378,17 @@ onMounted(() => {
   snapshotTimer = window.setInterval(() => {
     void loadSnapshot();
   }, SNAPSHOT_REFRESH_INTERVAL_MS);
-  trendTimer = window.setInterval(() => {
+  trendTimer = window.setInterval(async () => {
+    const previous = selectedDtuId.value;
+    try {
+      await loadDtus();
+      if (previous !== selectedDtuId.value) {
+        await changeDtu();
+        return;
+      }
+    } catch (error) {
+      ElMessage.warning(readApiErrorMessage(error, '监控列表更新失败'));
+    }
     // 回看历史窗口时暂停自动轮询，避免把窗口拉回最新；回到最新后恢复。
     if (trendEnd.value !== null) return;
     void loadTrend();
@@ -398,6 +421,8 @@ onUnmounted(() => {
       </div>
       <div v-if="canOperate" class="ops-monitor-actions ui-action-row">
         <el-button type="primary" :icon="Refresh" :loading="refreshing" @click="refreshDtu">刷新</el-button>
+        <el-button v-if="selectedDtu && (deviceOnlineStatus || selectedDtu.online_status?.toLowerCase()) !== 'online'"
+          type="danger" plain @click="removeFromMonitor">从列表删除</el-button>
         <el-button :icon="Share" :loading="discovering" @click="discoverDtus">DTU发现</el-button>
       </div>
     </div>
@@ -481,7 +506,7 @@ onUnmounted(() => {
         </div>
       </div>
       <LinkHealth v-if="selectedDtuId" :filter="{dtuId:selectedDtuId}" />
-      <DtuPortTable :dtu-id="selectedDtuId" />
+      <DtuPortTable v-if="selectedDtuId" :dtu-id="selectedDtuId" />
     </template>
 
   </section>

@@ -99,7 +99,7 @@ public final class MqttProtocolValidator {
         if (!NETWORK_TYPES.contains(networkType)) {
             throw new MqttProtocolException("Invalid MQTT network_type: " + networkType);
         }
-        requireInt(payload, "panel_count");
+        requireRange("panel_count", requireInt(payload, "panel_count"), 0, 128);
         long uptime = requireLong(payload, "uptime");
         if (uptime < 0 || uptime >= 1_000_000_000_000L) {
             throw new MqttProtocolException("MQTT uptime must be a non-negative duration in milliseconds, not a Unix timestamp");
@@ -127,6 +127,9 @@ public final class MqttProtocolValidator {
         String networkStatus = requireText(payload, "network_status");
         if (!NETWORK_STATUSES.contains(networkStatus)) {
             throw new MqttProtocolException("Invalid MQTT network_status: " + networkStatus);
+        }
+        if (payload.has("panel_count")) {
+            requireRange("panel_count", requireInt(payload, "panel_count"), 0, 128);
         }
         requireRange("panel_online", requireInt(payload, "panel_online"), 0, 128);
         requireRange("panel_offline", requireInt(payload, "panel_offline"), 0, 128);

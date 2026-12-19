@@ -343,7 +343,7 @@ class MqttMessageProcessorTest {
         Map<String, Object> result = processor.process("线架系统/CUST_001/dtu/DTU_001/status", json);
 
         assertThat(result.get("duplicate")).isEqualTo(false);
-        verify(jdbcTemplate).update(contains("last_status_timestamp = coalesce"), eq("OFFLINE"), eq(false), eq(false), eq(null), eq(false), eq(null), eq(false), eq(null), eq(false), eq(false), eq("CONNECTION_LOST"), eq(null), eq("DTU_001"), eq("CUST_001"), eq(null));
+        verify(jdbcTemplate).update(contains("last_status_timestamp = coalesce"), eq("OFFLINE"), eq(false), eq(false), eq(null), eq(false), eq(null), eq(false), eq(null), eq(false), eq(null), eq(false), eq(false), eq("CONNECTION_LOST"), eq(null), eq("DTU_001"), eq("CUST_001"), eq(null));
     }
 
     @Test
@@ -671,7 +671,7 @@ class MqttMessageProcessorTest {
         Map<String, Object> result = processor.process("线架系统/CUST_001/dtu/DTU_001/status", json);
 
         assertThat(result.get("duplicate")).isEqualTo(false);
-        verify(jdbcTemplate).update(contains("last_status_timestamp"), eq("ONLINE"), eq(true), eq(true), eq(null), eq(true), eq(null), eq(true), eq(null), eq(true), eq(true), eq(null), eq(1718092800000L), eq("DTU_001"), eq("CUST_001"), eq(1718092800000L));
+        verify(jdbcTemplate).update(contains("last_status_timestamp"), eq("ONLINE"), eq(true), eq(true), eq(null), eq(true), eq(null), eq(true), eq(null), eq(true), eq(null), eq(true), eq(true), eq(null), eq(1718092800000L), eq("DTU_001"), eq("CUST_001"), eq(1718092800000L));
     }
 
     @Test

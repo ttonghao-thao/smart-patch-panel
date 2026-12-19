@@ -1,40 +1,44 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from 'vue';
-import { ElMessage, ElMessageBox } from 'element-plus';
+import { ElMessage } from 'element-plus';
+import { readApiErrorMessage } from '../utils/apiError';
 import http from '../api/http';
 import { useAuthStore } from '../stores/auth';
 import { formatDateTime } from '../utils/opsMonitor';
 
 type Panel = {
   id: number; panel_id: string; panel_name: string; device_id: number; communication: string;
-  confirmed_position?: number; last_success_at?: string; offline_since?: string; topology_updated_at?: string;
+  address?: number; management_port?: number; position?: number; confirmed_position?: number; last_success_at?: string; offline_since?: string; topology_updated_at?: string;
   status_sample_ms?: number; alert_id?: number; alert_title?: string;
 };
 type Bus = {
-  dtuId: number; code: string; name: string; port?: number; panels: Panel[];
+  dtuId: number; code: string; expected?: number; panels: Panel[];
   state: string; online: number; offline: number; unknown: number;
 };
-const props = defineProps<{ dtuId?: number; keyword?: string }>();
+const props = defineProps<{ dtuId: number }>();
 const auth = useAuthStore();
-const admin = computed(() => ['ADMIN','SUPER_ADMIN'].includes(auth.user?.role || ''));
+const canEdit = computed(() => ['ADMIN','SUPER_ADMIN','OPERATOR'].includes(auth.user?.role || ''));
 const labels: Record<string,string> = { ONLINE: '在线', OFFLINE: '离线', UNKNOWN: '状态未知',
   UNREACHABLE: '上级不可达', PARTIAL: '部分在线', EMPTY: '未连接配线架' };
 const filter = ref('');
 const rows = ref<Bus[]>([]);
 const stale = ref(false);
 const clock = ref(Date.now());
-const expanded = ref('');
-const key = (b: Bus) => b.dtuId + '-' + b.port;
-const groups = computed(() => rows.value.filter(b => (b.name + b.code).toLowerCase().includes(props.keyword?.trim().toLowerCase() || '')));
+const warning = ref('');
+const editing = ref<Panel>();
+const port = ref<number>();
+const position = ref<number>();
+const saving = ref(false);
 let request: AbortController | undefined;
 async function refresh() {
   if (request) return;
   const current = new AbortController();
   request = current;
   try {
-    const { data } = await http.get<Bus[]>('/dtu-ports', { params: { dtuId: props.dtuId }, signal: current.signal });
+    const { data } = await http.get<{ summary: Bus; warning?: string }>(`/dtu-ports/${props.dtuId}/cascade`, { signal: current.signal });
     if (current.signal.aborted) return;
-    rows.value = data;
+    rows.value = [data.summary];
+    warning.value = data.warning || '';
     clock.value = Date.now();
     stale.value = false;
   } catch {
@@ -47,6 +51,8 @@ watch(() => props.dtuId, () => {
   request?.abort();
   request = undefined;
   rows.value = [];
+  warning.value = '';
+  editing.value = undefined;
   void refresh();
 }, { immediate: true });
 const timer = window.setInterval(refresh, 15000);
@@ -59,20 +65,29 @@ function minutes(panel: Panel) {
   return panel.communication === 'OFFLINE' && panel.offline_since
     ? Math.max(0, Math.floor((clock.value - Date.parse(panel.offline_since)) / 60000)) + ' 分钟' : '—';
 }
-async function confirm(bus: Bus, panel?: Panel) {
+function edit(panel: Panel) {
+  editing.value = panel;
+  port.value = panel.management_port ?? undefined;
+  position.value = panel.confirmed_position ?? undefined;
+}
+async function save() {
+  const panel = editing.value;
+  if (!panel || saving.value) return;
+  saving.value = true;
   try {
-    const { value } = await ElMessageBox.prompt(panel ? '输入已核实的管理口和顺序，如 2/3。只输入管理口表示顺序未知。' : '输入实际存在的管理端口编号',
-      bus.code + (panel ? ' · ' + panel.panel_id : ' · 登记管理口'), {
-        inputPattern: panel ? /^\d{1,3}(\/\d{1,3})?$/ : /^\d{1,3}$/, inputErrorMessage: '请核对输入',
-        confirmButtonText: '确认拓扑'
-      });
-    const [port, position] = value.split('/').map(Number);
-    await http.put('/dtu-ports/' + bus.dtuId + '/' + port, { panelRowId: panel?.id, position });
+    await http.put(`/dtu-ports/${props.dtuId}/panels/${panel.id}`, {
+      port: port.value ?? null, position: position.value ?? null
+    });
+    if (editing.value !== panel) return;
+    editing.value = undefined;
+    ElMessage.success('已保存，通信状态仍按设备上报判断');
     request?.abort();
     request = undefined;
     await refresh();
   } catch (error) {
-    if (error !== 'cancel' && error !== 'close') ElMessage.error('拓扑保存失败，请检查编号、设备归属与位置是否冲突');
+    ElMessage.error(readApiErrorMessage(error, '保存失败，请核对设备归属和位置'));
+  } finally {
+    saving.value = false;
   }
 }
 </script>
@@ -86,34 +101,46 @@ async function confirm(bus: Bus, panel?: Panel) {
         <option v-for="state in ['ONLINE','OFFLINE','UNKNOWN','UNREACHABLE']" :key="state" :value="state">{{ labels[state] }}</option>
       </select>
       <span v-if="stale" role="alert">读取失败，数据可能已过期</span>
-      <span v-else>管理口按已确认拓扑统计 · 非电气状态</span>
+      <span v-else>按地址排序 · 管理口和安装位置选填</span>
     </header>
+    <el-alert v-if="warning" type="warning" :closable="false" :title="warning" />
     <div class="bus-scroll">
       <table>
-        <thead><tr><th>所属 DTU</th><th>管理口</th><th>级联顺序</th><th>配线架 / 编号</th><th>通信状态</th><th>最近上报 / 最后心跳</th><th>离线时长</th><th>活跃告警</th><th v-if="admin">拓扑</th></tr></thead>
-        <tbody v-for="bus in groups" :key="key(bus)">
+        <thead><tr><th>所属 DTU</th><th>管理口</th><th>级联地址</th><th>安装位置</th><th>配线架 / 编号</th><th>通信状态</th><th>最近上报 / 最后心跳</th><th>离线时长</th><th>活跃告警</th><th v-if="canEdit">拓扑</th></tr></thead>
+        <tbody v-for="bus in rows" :key="bus.dtuId">
           <tr class="summary">
-            <td>{{ bus.name }} · {{ bus.code }}</td>
-            <td colspan="2"><button @click="expanded = expanded === key(bus) ? '' : key(bus)">{{ bus.port ? 'PORT-' + bus.port : '管理口待确认' }} ▾</button></td>
-            <td>关联 {{ bus.panels.length }} · 在线 {{ bus.online }} · 离线 {{ bus.offline }} · 未知 {{ bus.unknown }}</td>
-            <td :class="bus.state">{{ ['ONLINE','OFFLINE'].includes(bus.state) ? '全部' : '' }}{{ labels[bus.state] }}</td>
-            <td><span title="端口下设备最近状态上报">{{ lastReport(bus) }}</span></td>
+            <td>{{ bus.code }}</td>
+            <td colspan="3">预期 {{ bus.expected ?? '—' }} 台 · 关联 {{ bus.panels.length }} 台</td>
+            <td>在线 {{ bus.online }} · 离线 {{ bus.offline }} · 未知 {{ bus.unknown }}</td>
+            <td :class="bus.state">{{ ['ONLINE','OFFLINE'].includes(bus.state) ? (warning ? '已报设备' : '全部') : '' }}{{ labels[bus.state] }}</td>
+            <td><span title="配线架最近状态上报">{{ lastReport(bus) }}</span></td>
             <td colspan="2">{{ bus.panels.filter(p => p.alert_id).length }} 台涉及告警</td>
-            <td v-if="admin"><button @click="confirm(bus)">登记管理口</button></td>
+            <td v-if="canEdit"></td>
           </tr>
-          <template v-if="dtuId || expanded === key(bus)">
-            <tr v-for="p in bus.panels.filter(item => !filter || item.communication === filter)" :key="p.id">
-              <td>{{ bus.code }}</td><td>{{ bus.port ?? '待确认' }}</td><td>{{ p.confirmed_position ?? '未知' }}</td>
-              <td><RouterLink :to="{ path:'/devices', query:{ dtuId:bus.dtuId, panelId:p.device_id } }">{{ p.panel_name }} · {{ p.panel_id }}</RouterLink></td>
-              <td :class="p.communication">{{ labels[p.communication] }}</td>
-              <td>{{ p.last_success_at ? formatDateTime(p.last_success_at) : '暂无心跳记录' }}</td><td>{{ minutes(p) }}</td>
-              <td><RouterLink v-if="p.alert_id" :title="p.alert_title" class="alert-title" :to="'/phase2/alerts?alertId=' + p.alert_id">{{ p.alert_title }}</RouterLink><span v-else>—</span></td>
-              <td v-if="admin"><button :title="p.topology_updated_at" @click="confirm(bus,p)">确认位置</button></td>
-            </tr>
-          </template>
+          <tr v-for="p in bus.panels.filter(item => !filter || item.communication === filter)" :key="p.id">
+            <td>{{ bus.code }}</td><td>{{ p.management_port ?? '—' }}</td><td>{{ p.address ?? '—' }}</td>
+            <td>{{ p.confirmed_position ?? p.position ?? '—' }}{{ p.confirmed_position ? ' · 已确认' : '' }}</td>
+            <td><RouterLink :to="{ path:'/devices', query:{ dtuId:bus.dtuId, panelId:p.device_id } }">{{ p.panel_name && p.panel_name !== p.panel_id ? p.panel_name + ' · ' : '' }}{{ p.panel_id }}</RouterLink></td>
+            <td :class="p.communication">{{ labels[p.communication] }}</td>
+            <td>{{ p.last_success_at ? formatDateTime(p.last_success_at) : '暂无心跳记录' }}</td><td>{{ minutes(p) }}</td>
+            <td><RouterLink v-if="p.alert_id" :title="p.alert_title" class="alert-title" :to="'/phase2/alerts?alertId=' + p.alert_id">{{ p.alert_title }}</RouterLink><span v-else>—</span></td>
+            <td v-if="canEdit"><button :title="p.topology_updated_at" @click="edit(p)">调整</button></td>
+          </tr>
         </tbody>
       </table>
     </div>
+    <el-dialog :model-value="!!editing" title="调整配线架安装信息" width="390px" @close="editing = undefined">
+      <p>{{ editing?.panel_id }} · 级联地址 {{ editing?.address }} · 上报位置 {{ editing?.position ?? '—' }}</p>
+      <el-form label-width="100px">
+        <el-form-item label="管理口"><el-input-number v-model="port" :min="1" :max="128" :precision="0" placeholder="未配置" /></el-form-item>
+        <el-form-item label="安装位置"><el-input-number v-model="position" :min="1" :max="128" :precision="0" placeholder="沿用上报位置" /></el-form-item>
+      </el-form>
+      <p>均可留空。清空安装位置后恢复显示设备上报值。</p>
+      <template #footer>
+        <el-button @click="editing = undefined">取消</el-button>
+        <el-button type="primary" :loading="saving" @click="save">保存</el-button>
+      </template>
+    </el-dialog>
   </section>
 </template>
 
