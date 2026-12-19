@@ -20,14 +20,17 @@ test('offline assets, catalog names and MAC event location across the three port
       if (++attempts === 1) return route.fulfill({ status: 409, json: { message: '配线架归属已变化' } });
       deleted = true;
     }
-    const panels = deleted ? [] : [panel];
+    const panels = deleted ? [] : [
+      { ...panel, id: 4, deviceDbId: 4, deviceId: 'LAB-A', chainPosition: 3, modbusAddress: 5 },
+      { ...panel, chainPosition: 5 }
+    ];
     const responses: Record<string, unknown> = {
       '/api/auth/me': user,
       '/api/system/device-types/options': [
         { code: 'CABLE_MANAGER', name: '水平理线器' }, { code: 'DTU', name: '控制单元' },
         { code: 'ELECTRONIC_PATCH_PANEL', name: '配线架' }, { code: 'SWITCH', name: '交换机' }
       ],
-      '/api/devices/management-overview': { dtuGroups: [{ dtuControllerId: 1, dtu, panels }], assets: [dtu, ...panels, other] },
+      '/api/devices/management-overview': { dtuGroups: [{ dtuControllerId: 1, dtu, panels, positionAbnormal: !deleted }], assets: [dtu, ...panels, other] },
       '/api/devices/2/offline': { deleted },
       '/api/port-overview/devices': { devices: [panel, other] },
       '/api/port-overview/devices/2': { device: panel },
@@ -48,7 +51,9 @@ test('offline assets, catalog names and MAC event location across the three port
   await expect(page.getByRole('row').filter({ hasText: 'LAB-DTU' }).getByText('删除')).toHaveCount(0);
   const child = page.getByRole('row').filter({ hasText: 'LAB-PANEL' });
   await expect(child).toContainText('离线');
-  await expect(child).toContainText('位置 2 · 地址 3');
+  await expect(page.getByText('位置数据异常')).toBeVisible();
+  await expect(page.getByRole('row').filter({ hasText: 'LAB-A' })).toContainText('级联位置 3 · 地址 5');
+  await expect(child).toContainText('级联位置 5 · 地址 3');
   await child.getByText('删除').click();
   await page.getByRole('button', { name: '确认删除' }).click();
   await expect(page.getByText('配线架归属已变化')).toBeVisible();

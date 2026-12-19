@@ -51,6 +51,14 @@ public class PanelMonitoring {
         return ordered;
     }
 
+    static boolean numberingOnly(Bus bus) {
+        return Objects.equals(bus.expected(), bus.panels().size())
+            && bus.panels().stream().allMatch(p -> p.get("position") != null
+                && !Boolean.TRUE.equals(p.get("register_missing"))
+                && !Boolean.TRUE.equals(p.get("register_excess")))
+            && physicalOrder(bus).isEmpty();
+    }
+
     static String checkPositions(Bus bus) {
         Integer expected = bus.expected();
         if (expected==null || !"ONLINE".equals(bus.dtuStatus())) return null;
@@ -94,12 +102,12 @@ public class PanelMonitoring {
             && !registerMismatch && !interrupted) return null;
         String counts = !registerMismatch ? "预期 " + expected + "，核对到 " + reports
             : "注册配线架数量为" + first.get("register_expected") + "，实际上报配线架为" + first.get("register_reported");
-        return counts
+        return (numberingOnly(bus) ? "位置数据异常，请核对从 1 开始的连续编号，不影响操作。" : "") + counts
             + (gaps.isEmpty() ? "" : "，级联位置 " + gaps + " 注册缺报，按离线展示")
             + (missing.isEmpty() ? "" : "，未核实位置 " + missing)
             + (duplicate.isEmpty() ? "" : "，重复位置 " + duplicate)
             + (outside.isEmpty() ? "" : "，位置越界 " + outside)
-            + (unmapped==0 ? "" : "，" + unmapped + " 台待注册位置")
+            + (unmapped==0 ? "" : "，" + unmapped + " 台未上报位置")
             + (interrupted ? "；请运维人员检查配线架级联关联，正常级联中断后，后续配线架应同时离线" : "");
     }
 

@@ -15,6 +15,7 @@ type DtuGroup = {
   dtuControllerId: number;
   dtu?: DeviceAsset;
   panels: DeviceAsset[];
+  positionAbnormal?: boolean;
   defaultPanelModelId?: number;
   defaultPanelModelCode?: string;
   effectivePanelModelCode?: string;
@@ -363,7 +364,17 @@ onUnmounted(() => {
                 </template>
               </el-table-column>
               <el-table-column label="型号" min-width="115" show-overflow-tooltip><template #default="{ row }">{{ row.modelCode || (row.rowKind === 'DTU' ? '待完善' : '继承待设置') }}</template></el-table-column>
-              <el-table-column label="配线架" min-width="168" show-overflow-tooltip><template #default="{ row }"><template v-if="row.rowKind === 'DTU'">{{ row.group.panels.length }} 台配线架</template><template v-else>位置 {{ row.chainPosition ?? '未上报' }} · 地址 {{ row.modbusAddress ?? '-' }}</template></template></el-table-column>
+              <el-table-column label="配线架" min-width="205" show-overflow-tooltip>
+                <template #default="{ row }">
+                  <template v-if="row.rowKind === 'DTU'">
+                    {{ row.group.panels.length }} 台配线架
+                    <el-tooltip v-if="row.group.positionAbnormal" content="请核对级联位置是否从 1 开始连续编号，未处理也可正常操作。">
+                      <el-tag type="warning" size="small">位置数据异常</el-tag>
+                    </el-tooltip>
+                  </template>
+                  <template v-else>级联位置 {{ row.chainPosition ?? '未上报' }} · 地址 {{ row.modbusAddress ?? '-' }}</template>
+                </template>
+              </el-table-column>
               <el-table-column label="安装位置" min-width="194" show-overflow-tooltip><template #default="{ row }">{{ row.locationLabel }}</template></el-table-column>
               <el-table-column label="配置" width="82"><template #default="{ row }"><el-tag :type="profileType(row.profileStatus)" size="small">{{ row.profileStatus === 'READY' ? '已完善' : '待完善' }}</el-tag></template></el-table-column>
               <el-table-column label="运行" width="68"><template #default="{ row }"><el-tag :type="runtimeType(row.runtimeStatus)" size="small">{{ row.runtimeStatus === 'ONLINE' ? '在线' : row.runtimeStatus === 'OFFLINE' ? '离线' : row.runtimeStatus === 'UNREACHABLE' ? '不可达' : '未知' }}</el-tag></template></el-table-column>

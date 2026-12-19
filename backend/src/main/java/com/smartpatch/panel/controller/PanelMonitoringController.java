@@ -53,7 +53,7 @@ public class PanelMonitoringController {
 
     private void save(long id,Integer port,Confirmation input) {
         if (input.position()!=null) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT,"级联位置由 DTU 注册上报，平台不允许修改");
+            throw new ResponseStatusException(HttpStatus.CONFLICT,"级联位置由 DTU 上报，平台不允许修改");
         }
         if (port!=null && port!=1) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"管理口仅支持 1");

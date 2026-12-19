@@ -51,6 +51,7 @@ public class DeviceManagementService {
                    panel.dtu_id as \"parentDtuControllerId\", parent_device.device_id as \"parentDtuDeviceId\",
                    panel.panel_id as \"panelId\", panel.address as \"modbusAddress\",
                    registered.position as \"chainPosition\", panel.communication as \"communication\", (panel.communication='ONLINE') as \"panelOnline\",
+                   coalesce(seq.abnormal,false) as \"positionAbnormal\",
                    panel.active as \"panelActive\", panel.last_seen_at as \"lastSeenAt\"
             from devices d
             left join device_models dm on dm.id = d.model_id
@@ -65,6 +66,12 @@ public class DeviceManagementService {
             left join dtu_panels registered on registered.id = panel.id
             left join dtu_controllers parent_dtu on parent_dtu.id = panel.dtu_id
             left join devices parent_device on parent_device.id = parent_dtu.device_id
+            left join (
+                select a.dtu_id, count(distinct p.position) <> count(*) or min(p.position) <> 1
+                    or max(p.position) <> count(*) as abnormal
+                from panel_ownership_candidates a join dtu_panels p on p.id=a.id
+                where a.active group by a.dtu_id
+            ) seq on seq.dtu_id = coalesce(dtu.id, panel.dtu_id)
             where true
             """);
         List<Object> args = new ArrayList<>();
@@ -306,6 +313,7 @@ public class DeviceManagementService {
         Map<String, Object> group = new LinkedHashMap<>();
         group.put("dtuControllerId", record.get("dtuControllerId") == null ? record.get("parentDtuControllerId") : record.get("dtuControllerId"));
         group.put("dtu", dtu);
+        group.put("positionAbnormal", Boolean.TRUE.equals(record.get("positionAbnormal")));
         group.put("panels", new ArrayList<Map<String, Object>>());
         group.put("defaultPanelModelId", record.get("defaultPanelModelId"));
         group.put("defaultPanelModelCode", record.get("defaultPanelModelCode"));
@@ -350,6 +358,7 @@ public class DeviceManagementService {
 
     private Map<String, Object> asset(Map<String, Object> row) {
         Map<String, Object> asset = new LinkedHashMap<>(row);
+        asset.remove("positionAbnormal");
         String type = string(asset.get("deviceType"));
         String runtime = "DTU".equals(type) ? string(asset.get("dtuOnlineStatus"))
             : "ELECTRONIC_PATCH_PANEL".equals(type) ? string(asset.get("communication")) : null;

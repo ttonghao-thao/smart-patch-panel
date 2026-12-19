@@ -115,7 +115,7 @@ async function deleteOffline(bus: Bus, panel?: Panel) {
             <td class="details" :colspan="canDelete ? 7 : 6">
               <el-alert v-if="warning" type="warning" :closable="false" :title="warning" />
               <table>
-                <thead><tr><th>配线架编号</th><th title="DTU 注册上报的物理连接顺序">级联位置</th><th>通信地址</th><th>通信状态</th><th>最后在线</th><th v-if="canDelete">操作</th></tr></thead>
+                <thead><tr><th>配线架编号</th><th title="DTU 上报的 position">级联位置</th><th>通信地址</th><th>通信状态</th><th>最后在线</th><th v-if="canDelete">操作</th></tr></thead>
                 <tbody>
                   <tr v-for="p in visiblePanels(bus)" :key="p.id ?? 'gap-' + p.position">
                     <td><RouterLink v-if="p.device_id" :to="{ path:'/devices', query:{ dtuId:bus.dtuId, panelId:p.device_id } }">{{ p.panel_id }}</RouterLink>

@@ -497,11 +497,11 @@ add 43 00 CRC_L CRC_H
 1. DTU 第一次成功为某 panel_uid 分配 Modbus 地址时，按**分配成功的先后顺序**赋予 position。
 2. 第一台分配成功的面板 `position = 1`，第二台 `position = 2`，依次递增。
 3. DTU 将 `panel_uid → address → position` 持久化到本地配置。
-4. 业务系统通过 DTU 注册消息中的 `panels` 数组获取 `position`，用于 UI 展示和物理定位。
+4. 业务系统通过 DTU 注册消息中的 `panels` 数组和配线架 STATUS 中的 `payload.position` 获取级联位置，用于 UI 展示和物理定位。
 
 > 若后期在链路中间插入新面板，后续面板的物理顺序顺延。已保存的 `position` 不自动重排。运维人员须在 DTU 侧核对并重新配置物理顺序，再通过重连或平台“DTU发现”（`DISCOVER`）触发注册。平台收到有效 `REGISTER` 后，按每项 `panel_id` 与 `address` 更新对应的 `position`。单独改变顺序保留原资产身份。
 >
-> `SYNC_ALL_MAPPING` 按 7.10 的端口映射契约传递 `panel_id`、`port_id`、`jumper_uid`，需要重同步端口期望映射时使用。它没有 `position` 字段，命令成功不能证明物理顺序已更新。配线架和跳线 STATUS 仍须上报合法 position，但平台不会用它们覆盖注册位置。
+> `SYNC_ALL_MAPPING` 按 7.10 的端口映射契约传递 `panel_id`、`port_id`、`jumper_uid`，需要重同步端口期望映射时使用。它没有 `position` 字段，命令成功不能证明物理顺序已更新。配线架 STATUS 按 panel_id 和 address 更新对应级联位置。与注册报文交叉到达时保留较新样本的位置。跳线 STATUS 校验 position，不改写级联位置。位置 3、5 等非连续编号照实入库展示，不用行号或地址补写。仅编号异常时提示运维核对，未处理也不影响操作。
 
 ---
 

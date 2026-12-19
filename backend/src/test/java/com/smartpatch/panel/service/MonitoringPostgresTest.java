@@ -207,10 +207,14 @@ class MonitoringPostgresTest {
     }
 
     private void heartbeat(long time,int address) {
+        heartbeat(time,address,address);
+    }
+
+    private void heartbeat(long time,int address,int position) {
         processor.process("线架系统/CUST_001/patchpanel/GAP27/PANEL_GAP27_"+address+"/status","""
             {"msg_id":"beat%d_%d","timestamp":%d,"dtu_id":"GAP27","type":"STATUS",
             "payload":{"panel_id":"PANEL_GAP27_%d","address":%d,"position":%d,"online":true,"last_poll_time":%d,"ports":[]}}
-            """.formatted(time,address,time,address,address,address,time));
+            """.formatted(time,address,time,address,address,position,time));
     }
 
     private long silentThird(long time) {
@@ -313,7 +317,7 @@ class MonitoringPostgresTest {
             {"msg_id":"back27","timestamp":%d,"dtu_id":"GAP27","type":"STATUS",
             "payload":{"panel_id":"PANEL_GAP27_3","address":3,"position":3,"online":true,"last_poll_time":%d,"ports":[]}}
             """.formatted(t+1000,t+1000));
-        assertThat(monitoring.cascade(id).orElseThrow().warning()).contains("待注册位置");
+        assertThat(monitoring.cascade(id).orElseThrow().warning()).isNull();
         registerPanels(t+2000,3,1,2,3);
         cascade.check();
         assertThat(monitoring.cascade(id).orElseThrow().summary().online()).isEqualTo(3);
@@ -617,7 +621,7 @@ class MonitoringPostgresTest {
         var pending=ports.cascade(id).summary();
         assertThat(pending.unknown()).isEqualTo(2);
         assertThat(pending.panels()).noneMatch(p -> Boolean.TRUE.equals(p.get("can_delete")));
-        heartbeat(t+1500,online);
+        heartbeat(t+1500,online,online==3 ? 1 : 2);
         var result=ports.cascade(id);
         if (offline==3) assertThat(result.warning()).contains("应同时离线").doesNotContain("地址");
         else assertThat(result.warning()).isNull();
@@ -631,7 +635,7 @@ class MonitoringPostgresTest {
         if (offline==3) assertThat(types).containsExactlyInAnyOrder("PANEL_OFFLINE","DTU_PANEL_MISMATCH");
         else assertThat(types).containsExactly("PANEL_OFFLINE");
         summary(t+2000,2,0);
-        heartbeat(t+2500,offline);
+        heartbeat(t+2500,offline,offline==3 ? 1 : 2);
         cascade.check();
         assertThat(ports.cascade(id).summary().online()).isEqualTo(2);
         assertThat(jdbc.queryForList("select alert_type from alerts where source_type='DTU' and source_id=? and lifecycle_status='ACTIVE'",
@@ -664,13 +668,13 @@ class MonitoringPostgresTest {
         long id=registerOrder(t,1,2);
         registerAt(t+100,2,3,1);
         summary(t+1000,1,1);
-        heartbeat(t+1500,3);
+        heartbeat(t+1500,3,1);
         var result=ports.cascade(id);
         assertThat(result.summary().offline()).isEqualTo(1);
         assertThat(result.summary().panels()).noneMatch(p -> Boolean.TRUE.equals(p.get("can_delete")));
         assertThat(result.warning()).contains("级联位置 [2] 注册缺报");
         assertThat(result.summary().panels().get(1)).containsEntry("panel_id","PANEL_GAP27_5");
-        heartbeat(t+2000,5);
+        heartbeat(t+2000,5,2);
         assertThat(ports.cascade(id).warning()).isNull();
         summary(t+3000,0,2);
         assertThat(ports.cascade(id).summary().offline()).isEqualTo(2);
@@ -725,7 +729,7 @@ class MonitoringPostgresTest {
     }
 
     @Test @WithMockUser(roles="VIEWER")
-    void onlyRegistrationUpdatesPositionWithoutChangingIdentity() {
+    void panelStatusUpdatesPositionWithoutChangingIdentity() {
         long t=System.currentTimeMillis()-5000;
         long id=registerOrder(t,2,1);
         var before=ports.cascade(id).summary().panels().get(1);
@@ -734,29 +738,57 @@ class MonitoringPostgresTest {
             {"msg_id":"jumper31","timestamp":%d,"dtu_id":"GAP27","type":"STATUS",
              "payload":{"panels":[{"panel_id":"PANEL_GAP27_3","position":9,"ports":[]}]}}
             """.formatted(t+1000));
-        assertThat(ports.cascade(id).summary().panels().get(1)).containsEntry("position",2);
+        assertThat(ports.cascade(id).summary().panels().get(1)).containsEntry("position",3);
         assertThat(jdbc.queryForObject("select chain_position from nms_patch_panels where device_id=?",
-            Integer.class,before.get("device_id"))).isEqualTo(2);
+            Integer.class,before.get("device_id"))).isEqualTo(3);
         registerOrder(t+2000,1,2);
         assertThat(ports.cascade(id).summary().panels().get(0)).containsEntry("position",1)
             .containsEntry("id",before.get("id")).containsEntry("device_id",before.get("device_id"));
     }
 
     @Test @WithMockUser(roles="VIEWER")
-    void statusOnlyAssetWaitsForAnIntegralRegisteredPosition() {
+    void statusOnlyAssetKeepsPositionAfterInvalidRegistration() {
         long t=System.currentTimeMillis()-5000;
         long id=registerPanels(t,0);
         heartbeat(t+500,3);
-        assertThat(ports.cascade(id).summary().panels().get(0)).containsEntry("position",null);
+        assertThat(ports.cascade(id).summary().panels().get(0)).containsEntry("position",3);
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> processor.process(
             "线架系统/CUST_001/dtu/GAP27/register","""
             {"msg_id":"fraction31","timestamp":%d,"dtu_id":"GAP27","type":"REGISTER",
              "payload":{"network_type":"ethernet","firmware_version":"lab","uptime":2000,
              "panel_count":1,"panels":[{"panel_id":"PANEL_GAP27_3","address":3,"position":1.5}]}}
             """.formatted(t+1000))).hasMessageContaining("position");
-        assertThat(ports.cascade(id).summary().panels().get(0)).containsEntry("position",null);
+        assertThat(ports.cascade(id).summary().panels().get(0)).containsEntry("position",3);
         registerOrder(t+1500,2,1);
         assertThat(ports.cascade(id).summary().panels().get(1)).containsEntry("position",2);
+    }
+
+    @Test @WithMockUser(roles="VIEWER")
+    @SuppressWarnings("unchecked")
+    void sparseReportedPositionsAreAdvisoryAndDoNotInventPanels() {
+        long t=System.currentTimeMillis()-8000;
+        long id=registerOrder(t,1,2);
+        heartbeat(t+1000,3,3);
+        heartbeat(t+1100,5,5);
+        assertThat(topology.rs485Topology(id)).extracting(p -> p.get("chain_position")).containsExactly(3,5);
+        assertThat(jdbc.queryForObject("select register_positions::text from dtu_controllers where id=?",String.class,id))
+            .isEqualTo("{1,2}");
+        registerOrder(t+500,1,2);
+        var result=ports.cascade(id);
+        assertThat(result.summary().panels()).extracting(p -> p.get("position")).containsExactly(3,5);
+        assertThat(result.summary().online()).isEqualTo(2);
+        assertThat(result.warning()).contains("位置数据异常");
+        var groups=(java.util.List<java.util.Map<String,Object>>)management.overview("GAP27","CUST_001",null,null,null).get("dtuGroups");
+        assertThat(groups.get(0)).containsEntry("positionAbnormal",true);
+        var children=(java.util.List<java.util.Map<String,Object>>)groups.get(0).get("panels");
+        assertThat(children).extracting(p -> p.get("chainPosition")).containsExactly(3,5);
+        cascade.check();
+        assertThat(jdbc.queryForList("select id from alerts where merge_key=?","CASCADE:"+id)).isEmpty();
+        registerOrder(t+3000,2,1);
+        heartbeat(t+2000,3,3);
+        assertThat(ports.cascade(id).warning()).isNull();
+        var filtered=(java.util.List<java.util.Map<String,Object>>)management.overview("PANEL_GAP27_3","CUST_001",null,null,null).get("dtuGroups");
+        assertThat(filtered.get(0)).containsEntry("positionAbnormal",false);
     }
 
     private long registerAt(long time,int count,int address,int position) {
@@ -1012,7 +1044,7 @@ class MonitoringPostgresTest {
         long t=System.currentTimeMillis()-10000;
         long id=registerOrder(t,2,1);
         summary(t+1000,1,1);
-        heartbeat(t+1200,5);
+        heartbeat(t+1200,5,1);
         cascade.check();
         var incident=activeIncident(id);
         assertThat(incident).containsEntry("alert_type","PANEL_OFFLINE").containsEntry("severity","warning");
@@ -1023,12 +1055,12 @@ class MonitoringPostgresTest {
             .containsEntry("alert_type","DTU_PORT_OFFLINE");
         assertThat(outage.get("content").toString()).contains("位置 1 PANEL_GAP27_5");
         summary(t+3000,1,1);
-        heartbeat(t+3200,5);
+        heartbeat(t+3200,5,1);
         cascade.check();
         assertThat(activeIncident(id)).containsEntry("id",incident.get("id")).containsEntry("severity","warning")
             .containsEntry("alert_type","PANEL_OFFLINE");
         summary(t+4000,2,0);
-        heartbeat(t+4200,3);
+        heartbeat(t+4200,3,2);
         cascade.check();
         assertThat(jdbc.queryForList("select lifecycle_status from alerts where source_type='DTU' and source_id=?",
             String.class,id)).containsExactly("RECOVERED");

@@ -205,6 +205,10 @@ public class MqttMessageProcessor {
                 if (conflicts(dtuId, panelId, address, null)) continue;
                 acceptedAddresses.add(address);
                 acceptedPositions.add(position);
+                // Keep the original registration snapshot, but preserve newer per-panel evidence.
+                if (!jdbcTemplate.queryForList("""
+                    select 1 from dtu_panels where dtu_id=? and address=? and active and status_sample_ms>?
+                    """, dtuId, address, envelope.timestamp()).isEmpty()) position = null;
                 String panelAssetId = panelAssetId(envelope.dtuId(), address);
                 Long panelDeviceId = boundPanelDevice(dtuId,address,topic.customerId(),panelAssetId);
                 upsertPanel(dtuId, panelDeviceId, panelId, address, position, true, null);
@@ -443,7 +447,7 @@ public class MqttMessageProcessor {
         JsonNode payload = envelope.payload();
         String panelId = requiredText(payload, "panel_id");
         Integer address = intValue(payload, "address");
-        // STATUS refreshes communication only. A new REGISTER owns physical order.
+        Integer position = intValue(payload, "position");
         boolean online = boolValue(payload, "online", true);
         Long lastPollTime = longValue(payload, "last_poll_time");
         if (conflicts(dtuId, panelId, address, envelope.timestamp())) return;
@@ -451,7 +455,11 @@ public class MqttMessageProcessor {
         if (lastPollTime != null && (lastPollTime < 946684800000L || lastPollTime > envelope.timestamp())) lastPollTime = null;
         String panelAssetId = panelAssetId(envelope.dtuId(), address);
         Long panelDeviceId = boundPanelDevice(dtuId,address,topic.customerId(),panelAssetId);
-        upsertPanel(dtuId, panelDeviceId, panelId, address, null, online, lastPollTime);
+        if (!jdbcTemplate.queryForList("""
+            select 1 from dtu_controllers where id=? and register_sample_ms>?
+              and ?=any(register_addresses)
+            """, dtuId, envelope.timestamp(), address).isEmpty()) position = null;
+        upsertPanel(dtuId, panelDeviceId, panelId, address, position, online, lastPollTime);
         jdbcTemplate.update("""
             update dtu_controllers set removed_panel_addresses=array_remove(removed_panel_addresses,?::integer)
             where id=? and ?::integer=any(removed_panel_addresses)
@@ -463,7 +471,7 @@ public class MqttMessageProcessor {
                 last_success_at = greatest(last_success_at,to_timestamp(?::bigint / 1000.0))
             where dtu_id = ? and panel_id = ? and active
             """, envelope.timestamp(), online, lastPollTime, lastPollTime, dtuId, panelId);
-        Long nmsPanelId = upsertNmsPanel(topic.customerId(), dtuId, panelDeviceId, panelId, address, null, online, lastPollTime);
+        Long nmsPanelId = upsertNmsPanel(topic.customerId(), dtuId, panelDeviceId, panelId, address, position, online, lastPollTime);
         deviceManagementService.inheritPanelModel(dtuId, panelDeviceId);
         upsertRs485Node(topic.customerId(), dtuId, nmsPanelId, panelId, address, online, lastPollTime);
         List<Integer> changedPortIds = new ArrayList<>();

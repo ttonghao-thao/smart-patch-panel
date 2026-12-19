@@ -4,6 +4,8 @@
 
 ## 索引
 
+- [DTU-35 级联位置按设备上报展示](2026-12-19-status-position.md)
+
 - [DTU-34 全链路离线与首段排查](2026-12-19-first-hop-diagnosis.md)
 
 - [DTU-33 级联中断告警定位](2026-12-19-cascade-interruption.md)

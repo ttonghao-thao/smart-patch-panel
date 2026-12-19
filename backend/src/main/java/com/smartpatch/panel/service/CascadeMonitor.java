@@ -270,11 +270,11 @@ public class CascadeMonitor {
         var summary = cascade.summary();
         long id = summary.dtuId();
         String key = "CASCADE:"+id;
-        if (cascade.warning()!=null) {
+        if (cascade.warning()!=null && !PanelMonitoring.numberingOnly(summary)) {
             alerts.observe(key,"DTU_PANEL_MISMATCH",false,"DTU",id,
                 summary.code()+" · RS-485 级联异常",cascade.warning(),Map.of("ports",buses));
         } else if (checkRecovery && summary.expected()!=null && summary.unknown()==0) {
-            alerts.observe(key,null,false,"DTU",id,"","配线架数量和级联位置已核实",Map.of());
+            alerts.observe(key,null,false,"DTU",id,"","配线架数量与级联通信异常已解除",Map.of());
         }
     }
 
