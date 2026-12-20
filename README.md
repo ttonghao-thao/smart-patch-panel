@@ -2,6 +2,6 @@
 
 面向楼宇弱电资源和智能电子配线架运维的平台。它管理空间、机柜、设备、端口和规划链路，通过 MQTT 接入 DTU 和配线架，通过 SNMP 和 SSH/Telnet 接入交换机，并提供 CAD 定位、告警、工单和报表。
 
-- Linux x86-64 和 ARM64 的[容器部署与更新](docs/DEPLOYMENT.md)、[预装基础镜像与按需构建](docs/DEPLOYMENT.md#local-images)及[完整离线安装](docs/DEPLOYMENT.md#offline)。
+- Linux x86-64 和 ARM64 的[容器部署与更新](docs/DEPLOYMENT.md)、[预装基础镜像](docs/DEPLOYMENT.md#local-images)、[完全分步操作](docs/DEPLOYMENT.md#step-by-step)及[完整离线安装](docs/DEPLOYMENT.md#offline)。
 - 开发和协作从 [AGENTS.md](AGENTS.md) 进入。系统边界见 [PROJECT_CORE](docs/PROJECT_CORE.md)，恢复检查点、任务状态和现场验收见 [TASK_BOARD](docs/TASK_BOARD.md#恢复检查点)。
 - 设备契约见 [MQTT 协议源](docs/线架系统功能需求与MQTT协议设计.md)，浏览器发布副本随源文件同步。

@@ -1,8 +1,10 @@
 # 云端容器部署
 
+[预装基础镜像](#local-images) · [完全分步操作](#step-by-step) · [独立 Mosquitto](#broker) · [完整离线安装](#offline) · [云端验收](#云端验收)
+
 ## 首次部署
 
-支持 Linux x86-64（amd64）和 64 位 ARM（arm64/aarch64）。两者共用 Compose、环境配置和命令。需要 Git、Bash、Python 3、Docker Engine、BuildKit 和 Compose 2.20 或更新版本。离线现场见[离线部署](#offline)。
+支持 Linux x86-64（amd64）和 64 位 ARM（arm64/aarch64）。两者共用 Compose、环境配置和命令。需要 Git、Bash、Python 3、Docker Engine、BuildKit 和 Compose 2.20 或更新版本。如需自行控制构建和启停，编辑完 .env 后跳过下方最后一条命令，转到[完全分步操作](#step-by-step)。离线现场见[离线部署](#offline)。
 
 ```bash
 git clone --branch fix/cad-recognition-audit https://github.com/ttonghao-thao/smart-patch-panel.git
@@ -44,7 +46,7 @@ docker compose logs --tail=50
 <a id="local-images"></a>
 ## 预装基础镜像，服务器只构建业务镜像
 
-在联网的同架构 Linux 主机，从项目根目录运行以下命令。它按 Compose 的标签拉取 PostgreSQL、Redis、Mosquitto 并校验架构，只导出这三个镜像。无需配置生产 .env。输出文件位于项目上级目录，已有同名文件时先另行保存。脚本使用 Bash 4+、Python 3、Docker Compose 和 sha256sum。
+在联网的同架构 Linux 主机，从项目根目录运行以下命令。它按 Compose 的标签拉取 PostgreSQL、Redis，优先复用本地 Mosquitto 镜像，缺失时拉取。校验架构后只导出这三个镜像。无需配置生产 .env。输出文件位于项目上级目录，已有同名文件时先另行保存。脚本使用 Bash 4+、Python 3、Docker Compose 和 sha256sum。
 
 ```bash
 ./scripts/package-offline.sh --infra-only
@@ -56,6 +58,10 @@ docker compose logs --tail=50
 sha256sum smart-patch-panel-infra-linux-arm64.tar
 docker load -i smart-patch-panel-infra-linux-arm64.tar
 ```
+
+### 一条命令构建并启动
+
+以下两条命令按需二选一。脚本先构建，再启动并检查版本。需要自行控制停机和启动时，直接看[完全分步操作](#step-by-step)。
 
 首次构建或 CAD 有更新时，在项目根目录使用已配置好的 .env 执行以下命令。
 
@@ -69,20 +75,64 @@ docker load -i smart-patch-panel-infra-linux-arm64.tar
 ./scripts/build-and-redeploy.sh --local --no-cache --skip-cad
 ```
 
-默认保留已运行的服务直到构建完成。需要分开停机、构建和启动时，按以下顺序执行。仅启停时跳过中间构建命令。
+脚本的 `--local` 在构建前检查要复用的本地运行镜像和架构，启动时禁止拉取和构建。它不检查独立 Mosquitto。去掉 `--no-cache` 可使用构建缓存。不加参数时仍构建三个业务镜像并启动。
+
+<a id="step-by-step"></a>
+## 完全分步操作
+
+以下命令均在**项目根目录**执行。先配置根目录 `.env`，按需[导入基础镜像](#local-images)。使用独立 Mosquitto 时先按[Broker 说明](#broker)完成首次配置或旧版迁移，再回到根目录。以下操作只管理 SPP，Broker 保持独立运行。
+
+| 操作场景 | 执行步骤 |
+|---|---|
+| 首次安装，尚无业务镜像 | 2 → 3 → 4 → 5 |
+| 日常只更新前后端，复用 CAD | 1 → 3 → 4 → 5 |
+| 只更新 CAD，复用前后端 | 1 → 2 → 4 → 5 |
+| 三个业务镜像全部更新 | 1 → 2 → 3 → 4 → 5 |
+| 仅停机或从停机状态恢复 | 停机执行 1，恢复执行 4 → 5 |
+
+源码构建仍需可用的 Dockerfile 基础镜像、Maven、npm 和系统依赖源。完全断网请使用[完整离线包](#offline)。升级前备份数据库、上传目录和配置。任一步失败先查看报错，构建失败时不要继续启动混合版本。
+
+### 1. 停止 SPP
 
 ```bash
 docker compose --env-file .env down
-./scripts/build-and-redeploy.sh --build-only --no-cache --skip-cad
-docker compose --env-file .env up -d --no-build --pull never --wait --wait-timeout 300
-docker compose --env-file .env ps
 ```
 
-- `down` 保留镜像和卷。手工使用 `down -v` 还会删除 Compose 管理的具名卷和容器匿名卷。当前数据库、上传等使用宿主机目录绑定，删除卷不会清理这些目录。脚本不自动停机或删除卷。
-- `--local` 在构建前检查要复用的运行镜像和架构，启动时禁止拉取和构建。SPP 不检查 Mosquitto。基础镜像本地导入只解决运行依赖，源码构建仍需 Dockerfile 的 FROM 镜像及 Maven、npm、系统包等来源。完全断网请用[完整离线包](#offline)。
-- `--skip-cad` 明确排除 CAD 构建。CAD 服务仍会启动。跳过前确认现有镜像兼容当前后端，尤其是转换接口、依赖、Dockerfile 或识别逻辑变化时。缺失或错架构会中止部署，可导入正确版本或去掉此参数构建。
-- `--no-cache` 仅禁用所选业务镜像的构建缓存。`--build-only` 不检查运行镜像、不启动服务，后续由操作者执行启动和[版本验收](#云端验收)。可选环境文件与参数可同时使用。不加参数时仍按原流程构建三个业务镜像并启动。
-- 单独构建 CAD 用 `docker compose --env-file .env build --no-cache cad-converter`，然后执行上述启动命令。使用 Compose 会读取配置的构建目录、镜像名和 CAD 构建源。
+日常停机保留镜像和卷。只有确认要删除 Compose 管理的具名卷和容器匿名卷时才使用 `docker compose --env-file .env down -v`。当前 PostgreSQL、Redis 和上传目录使用宿主机绑定挂载，`-v` 不会清空这些目录。
+
+### 2. 单独构建 CAD（按需）
+
+```bash
+docker compose --env-file .env build --no-cache cad-converter
+```
+
+首次缺少 CAD 镜像，或转换接口、识别逻辑、依赖及 Dockerfile 有变更时执行。已有兼容镜像可跳过。Compose 从 `cad-converter/` 构建，读取 `CAD_CONVERTER_IMAGE` 和 `CAD_PIP_INDEX_URL`。
+
+### 3. 仅构建前后端
+
+```bash
+./scripts/build-and-redeploy.sh .env --build-only --no-cache --skip-cad
+```
+
+脚本为前后端写入相同的构建版本。记下输出的 `Build version`。`--build-only` 不启动服务，也不预检本地运行镜像。`--skip-cad` 只跳过 CAD 构建，第 4 步仍会启动 CAD 服务。
+
+### 4. 只用本地镜像启动
+
+```bash
+docker compose --env-file .env up -d --no-build --pull never --wait --wait-timeout 300
+```
+
+启动最多等待 300 秒。缺少镜像时，用 `docker compose --env-file .env config --images` 核对所需标签，导入缺少的基础镜像或补做对应构建步骤，再执行启动命令。
+
+### 5. 检查状态和版本
+
+```bash
+docker compose --env-file .env ps -a
+docker compose --env-file .env exec -T frontend wget -qO- http://127.0.0.1/api/health
+docker compose --env-file .env exec -T frontend wget -qO- http://127.0.0.1/build-info.json
+```
+
+确认 postgres、redis、backend、frontend、cad-converter 五个服务均为 healthy，API 返回 `UP`，两个 `buildVersion` 一致。执行过第 3 步时，还应与脚本打印的版本一致。异常时用 `docker compose --env-file .env logs --tail=100` 查看日志。最后按[云端验收](#云端验收)核对实际访问和设备通信。
 
 ### 架构和升级前检查
 

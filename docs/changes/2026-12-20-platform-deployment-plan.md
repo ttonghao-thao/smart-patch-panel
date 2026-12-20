@@ -71,3 +71,5 @@ ARM 按 `uname -m=aarch64`、64 位 Linux 和 Docker Engine + Compose ≥ 2.20 �
 - 新增 `package-offline.sh --infra-only`，按 Compose 配置打包三个基础服务镜像。源码构建入口新增 `--local`、`--no-cache`、`--skip-cad` 与 `--build-only`，默认命令与原有位置参数保持兼容。手动双架构工作流补充基础包与 CAD 复用检查。
 - 隔离 ARM64 Linux、Compose 2.40.3 实测基础包仅含三个预期标签，移除再加载后 ID 一致。缺失基础镜像、缺失 CAD 和错架构分别在构建前拦截。单独无缓存构建前后端未启动容器。首次 CAD 使用独立镜像构建，随后以 `--local --no-cache --skip-cad` 完成部署，构建日志仅有前后端，三个基础服务及 CAD 实际容器的镜像 ID 与部署前完全一致。
 - 普通 down 再用 `up -d --no-build --pull never --wait` 恢复，六个容器健康，API 与前端版本一致，Flyway 成功记录 31 条。没有执行删卷。ShellCheck、脚本语法、工作流 YAML 和文档检查通过。源码构建使用联网依赖源。未在原生 x86、生产现场或远端 CI 运行本轮增量测试。
+
+DEP-05 拆分 Broker 后，[分步手册](../DEPLOYMENT.md#step-by-step)按当前五个 SPP 服务列出停机、单独构建 CAD、只构建前后端、本地启动和验收。前述六容器结果为拆分前记录。此次仅核对脚本参数、Compose 服务、命令语法和链接，未重跑部署。
