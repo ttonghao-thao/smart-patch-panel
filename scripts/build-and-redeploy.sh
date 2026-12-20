@@ -35,7 +35,7 @@ done
 init_compose "$env_path"
 
 # Check reused images before replacing any business tags. Compose resolves
-# custom image names, overrides and the active Broker profile.
+# custom image names and overrides.
 if ! "$build_only" && { "$local_runtime" || "$skip_cad"; }; then
   platform="$(linux_platform)"
   reused="$(read_compose_json '

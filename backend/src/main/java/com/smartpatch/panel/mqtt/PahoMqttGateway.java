@@ -1,27 +1,30 @@
 package com.smartpatch.panel.mqtt;
 
 import com.smartpatch.panel.common.FailureDetails;
+import jakarta.annotation.PreDestroy;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.UUID;
-import lombok.RequiredArgsConstructor;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
 import lombok.extern.slf4j.Slf4j;
 import org.eclipse.paho.client.mqttv3.IMqttDeliveryToken;
-import org.eclipse.paho.client.mqttv3.MqttCallbackExtended;
+import org.eclipse.paho.client.mqttv3.MqttCallback;
 import org.eclipse.paho.client.mqttv3.MqttClient;
 import org.eclipse.paho.client.mqttv3.MqttConnectOptions;
 import org.eclipse.paho.client.mqttv3.MqttException;
 import org.eclipse.paho.client.mqttv3.MqttMessage;
 import org.eclipse.paho.client.mqttv3.persist.MemoryPersistence;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.SmartLifecycle;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
 
 @Slf4j
 @Component
-@RequiredArgsConstructor
 public class PahoMqttGateway implements MqttGateway, SmartLifecycle {
 
     private final MqttClientConfigService configService;
@@ -29,55 +32,84 @@ public class PahoMqttGateway implements MqttGateway, SmartLifecycle {
     private volatile MqttClient client;
     private volatile boolean running;
 
+    private static final int MAX_RETRIES = 10;
+    private final ScheduledExecutorService worker;
+    private ScheduledFuture<?> pending;
+    private long generation;
+    private MqttRuntimeConfig connectedConfig;
+
+    @Autowired
+    public PahoMqttGateway(MqttClientConfigService configService, MqttInboundMessageService inboundMessageService) {
+        this(configService, inboundMessageService, Executors.newSingleThreadScheduledExecutor(r ->
+            new Thread(r, "mqtt-connection")));
+    }
+
+    PahoMqttGateway(MqttClientConfigService configService, MqttInboundMessageService inboundMessageService,
+                    ScheduledExecutorService worker) {
+        this.configService = configService;
+        this.inboundMessageService = inboundMessageService;
+        this.worker = worker;
+    }
+
     @Override
     public synchronized void start() {
-        if (running) {
-            return;
-        }
-        running = true;
-        connectIfConfigured();
-    }
-
-    @Scheduled(fixedDelayString = "${app.mqtt.connect-retry-ms:30000}",
-        initialDelayString = "${app.mqtt.connect-retry-ms:30000}")
-    public synchronized void retryInitialConnection() {
-        // An existing client owns Paho's automatic reconnect after a successful connection.
-        if (running && client == null) {
-            connectIfConfigured();
+        if (!running) {
+            running = true;
+            schedule(0);
         }
     }
 
-    private void connectIfConfigured() {
-        MqttRuntimeConfig config = configService.current();
+    private void schedule(int retry) {
+        long expected = ++generation;
+        pending = worker.schedule(() -> {
+            synchronized (this) {
+                if (running && expected == generation) {
+                    pending = null;
+                    try {
+                        connect(configService.current(), retry);
+                    } catch (RuntimeException ex) {
+                        log.error("MQTT connection task failed: {}", FailureDetails.describe(ex));
+                    }
+                }
+            }
+        }, retry == 0 ? 0 : 30, TimeUnit.SECONDS);
+    }
+
+    private void cancelPending() {
+        generation++;
+        if (pending != null) {
+            pending.cancel(false);
+            pending = null;
+        }
+    }
+
+    synchronized MqttConnectivityTester.Result testActive(MqttRuntimeConfig config) {
+        if (!running || !config.enabled() || !config.equals(configService.current())) {
+            return new MqttConnectivityTester.Result(false, "MQTT 活动配置已变化或服务已停止，请刷新");
+        }
+        if (config.equals(connectedConfig) && client != null && client.isConnected()) {
+            return status(config, true, "MQTT 已连接并订阅");
+        }
+        cancelPending();
+        closeClient();
+        return connect(config, 0);
+    }
+
+    private MqttConnectivityTester.Result connect(MqttRuntimeConfig config, int retry) {
         if (!config.enabled()) {
-            log.info("MQTT client configuration is disabled");
-            return;
+            return new MqttConnectivityTester.Result(false, "MQTT 配置未启用");
         }
         try {
             String clientId = config.clientId() + "-" + UUID.randomUUID().toString().substring(0, 8);
             client = new MqttClient(config.brokerUri(), clientId, new MemoryPersistence());
             MqttClient connectingClient = client;
-            client.setCallback(new MqttCallbackExtended() {
-                @Override
-                public void connectComplete(boolean reconnect, String serverURI) {
-                    if (!running || client != connectingClient) {
-                        return;
-                    }
-                    configService.recordConnectionStatus(config.clientId(), true, "MQTT 连接正常");
-                    subscribeAll(connectingClient, config);
-                }
-
+            client.setCallback(new MqttCallback() {
                 @Override
                 public void connectionLost(Throwable cause) {
-                    if (!running || client != connectingClient) {
-                        return;
+                    // Paho must finish its callback before disconnect/close can complete.
+                    if (running && client == connectingClient) {
+                        worker.execute(() -> onConnectionLost(connectingClient, config, cause));
                     }
-                    configService.recordConnectionStatus(
-                        config.clientId(),
-                        false,
-                        cause == null || cause.getMessage() == null ? "MQTT 连接已断开" : "MQTT 连接已断开：" + cause.getMessage()
-                    );
-                    log.warn("MQTT connection lost: {}", FailureDetails.describe(cause));
                 }
 
                 @Override
@@ -91,7 +123,7 @@ public class PahoMqttGateway implements MqttGateway, SmartLifecycle {
                 }
             });
             MqttConnectOptions options = new MqttConnectOptions();
-            options.setAutomaticReconnect(true);
+            options.setAutomaticReconnect(false);
             options.setCleanSession(config.cleanSession());
             options.setConnectionTimeout(8);
             options.setKeepAliveInterval(config.keepAliveSeconds());
@@ -100,25 +132,57 @@ public class PahoMqttGateway implements MqttGateway, SmartLifecycle {
                 options.setPassword(config.password().toCharArray());
             }
             client.connect(options);
-            running = true;
-            configService.recordConnectionStatus(config.clientId(), true, "MQTT 连接正常");
-            log.info("Connected to MQTT broker {}", config.brokerUri());
-        } catch (MqttException | IllegalArgumentException e) {
-            configService.recordConnectionStatus(config.clientId(), false, "MQTT 连接异常：" + safeMessage(e));
+            connectingClient.setTimeToWait(8000);
+            subscribeAll(connectingClient, config);
+            connectingClient.setTimeToWait(-1);
+            connectedConfig = config;
+        } catch (MqttException | IllegalArgumentException | MqttProtocolException e) {
             closeClient();
-            log.error("Failed to connect MQTT broker exception={}", FailureDetails.describe(e));
+            log.warn("MQTT connection or subscription failed retry={}/{} exception={}",
+                retry, MAX_RETRIES, FailureDetails.describe(e));
+            String reason = e instanceof MqttProtocolException ? "MQTT 订阅失败，请检查 Topic 权限" :
+                "MQTT 连接失败，请检查 Broker 地址、网络及凭据";
+            if (retry < MAX_RETRIES) {
+                schedule(retry + 1);
+                return status(config, false, reason + "，30 秒后重试（" + (retry + 1) + "/10）");
+            }
+            return status(config, false, reason + "，已重试 10 次，请使用测试连接");
         }
+        log.info("Connected to MQTT broker {}", config.brokerUri());
+        return status(config, true, "MQTT 已连接并订阅");
+    }
+
+    private synchronized void onConnectionLost(MqttClient source, MqttRuntimeConfig config, Throwable cause) {
+        if (running && client == source) {
+            closeClient();
+            schedule(1);
+            log.warn("MQTT connection lost: {}", FailureDetails.describe(cause));
+            status(config, false, "MQTT 连接已断开，30 秒后重试（1/10）");
+        }
+    }
+
+    private MqttConnectivityTester.Result status(MqttRuntimeConfig config, boolean normal, String message) {
+        configService.recordConnectionStatus(config.clientId(), config.brokerUri(), normal, message);
+        return new MqttConnectivityTester.Result(normal, message);
+    }
+
+    @PreDestroy
+    void destroy() {
+        stop();
+        worker.shutdownNow();
     }
 
     @Override
     public synchronized void stop() {
         running = false;
+        cancelPending();
         closeClient();
     }
 
     private void closeClient() {
         MqttClient currentClient = client;
         client = null;
+        connectedConfig = null;
         if (currentClient == null) {
             return;
         }
@@ -259,9 +323,5 @@ public class PahoMqttGateway implements MqttGateway, SmartLifecycle {
     }
 
     record SubscriptionSpec(String topic, int qos) {
-    }
-
-    private String safeMessage(Exception ex) {
-        return ex.getMessage() == null || ex.getMessage().isBlank() ? ex.getClass().getSimpleName() : ex.getMessage();
     }
 }

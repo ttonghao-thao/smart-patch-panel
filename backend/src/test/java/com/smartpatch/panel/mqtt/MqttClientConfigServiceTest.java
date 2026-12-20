@@ -35,6 +35,13 @@ class MqttClientConfigServiceTest {
     }
 
     @Test
+    void runtimeStatusTargetsOnlyTheActiveBrokerSharingTheClientId() {
+        service.recordConnectionStatus("client", "tcp://selected:1883", true, "ok");
+        verify(jdbcTemplate).update(contains("and broker_uri = ? and enabled and status = 'ACTIVE'"),
+            eq("NORMAL"), eq("ok"), eq("client"), eq("tcp://selected:1883"));
+    }
+
+    @Test
     void currentUsesOnlySelectedConfigurationCustomer() {
         when(jdbcTemplate.queryForMap(anyString())).thenReturn(Map.of(
             "enabled", true,

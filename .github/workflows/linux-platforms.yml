@@ -34,7 +34,6 @@ jobs:
           for name in POSTGRES_PASSWORD JWT_SECRET APP_BOOTSTRAP_ADMIN_PASSWORD; do
             echo "$name=$(openssl rand -hex 32)" >> .env
           done
-          echo MQTT_BIND_ADDRESS=127.0.0.1 >> .env
           mkdir -p data/uploads/old logs/backend
           touch data/uploads/old/sample logs/backend/old.log
           sudo chown -R 100:101 data/uploads logs/backend

@@ -4,6 +4,8 @@
 
 ## 索引
 
+- [DEP-05 独立 MQTT Broker 与有限重试](2026-12-20-mqtt-independent.md)
+
 - [DEP-03 / DEP-04 Linux ARM64、预装基础镜像和按需构建](2026-12-20-platform-deployment-plan.md)
 
 - [CAD-09 房间与信息点候选删除](2026-12-20-cad-candidate-deletion.md)

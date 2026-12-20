@@ -16,7 +16,30 @@ ${EDITOR:-vi} .env
 
 将随机值填入 `JWT_SECRET`，设置单独的 `POSTGRES_PASSWORD` 和至少 8 字符的 `APP_BOOTSTRAP_ADMIN_PASSWORD`。新库创建 `admin`，默认首次登录必须改密。将浏览器访问的完整 Origin（协议、域名及非默认端口）加入 `APP_CORS_ALLOWED_ORIGINS`。逐项作用、示例和建议见[配置手册](CONFIGURATION.md)。配置键见 [.env.example](../.env.example) 和[运行配置契约](INTERFACES.md#config)。
 
-从云端实际域名或宿主 `NGINX_HTTP_PORT`（默认 `8088`）访问。只在受控网络中暴露匿名的内置 Mosquitto。使用外部 Broker 时清空 `COMPOSE_PROFILES`，填写对应的 `APP_MQTT_BROKER_URI` 与凭据。Broker 已经随旧部署启动时，是否停止它取决于现有 DTU 接入与迁移安排。
+从云端实际域名或宿主 `NGINX_HTTP_PORT`（默认 `8088`）访问。SPP 与 DTU 分别作为客户端连接同一个 Broker。SPP 启停、重建和离线部署都不启动或停止 Broker。
+
+<a id="broker"></a>
+## 独立 Mosquitto
+
+已有外部 Broker 时只需在根目录 .env 配置 APP_MQTT_BROKER_URI 和凭据。使用本仓库服务时，在隔离网络中从根目录进入子目录操作。默认允许匿名访问，应限制设备网及 Backend 的访问来源，避免向公网开放。
+
+```bash
+cd mosquitto
+test -e .env || cp .env.example .env
+chmod 600 .env
+${EDITOR:-vi} .env
+docker compose up -d
+docker compose ps
+docker compose logs --tail=50
+```
+
+独立项目 spp-mosquitto 优先使用本地 eclipse-mosquitto:2，缺失时拉取。断网部署先导入镜像，使用 `docker compose up -d --pull never`。在该子目录用 `docker compose stop` 和 `docker compose start` 单独启停。修改环境文件后重跑 up，修改 mosquitto.conf 后重启 Broker。
+
+默认 Backend 通过 host-gateway 将 mosquitto 解析到 Docker 宿主机，沿用 tcp://mosquitto:1883。DTU 使用可达的宿主机地址。若只绑定指定网卡，Backend 改用能访问该网卡的地址；修改映射端口需同步更新两个客户端。Backend 每次启动将根目录 APP_MQTT_* 同步为唯一启用配置，长期变更应同步该文件。
+
+**旧版迁移** 先核对旧容器的挂载和 DTU 接入，在维护窗口用旧版 Compose 执行 `docker compose stop mosquitto`，备份已落盘的数据、配置和环境文件，再执行 `docker compose rm -f mosquitto` 释放同名容器和端口。保留数据目录。新目录的 .env 迁入原绑定、端口、时区和路径，原自定义相对路径改为绝对路径。移除根目录的 mqtt-broker profile 及 Broker 专用项。启动独立 Broker 后重建 Backend 使主机映射生效。回退时先停止并移除独立容器，恢复旧版文件和备份再按旧流程启动。
+
+未启动 Broker 时可先使用门户。首次连接失败或运行中断线后，每隔 30 秒重试一次，最多 10 次，连接耗时另计。达到上限后，管理员在“MQTT 配置”保存并启用目标配置或点击启用行的测试按钮恢复连接。核对订阅日志和真实 DTU 上报。停用行仅测试可达性。
 
 <a id="local-images"></a>
 ## 预装基础镜像，服务器只构建业务镜像
@@ -56,7 +79,7 @@ docker compose --env-file .env ps
 ```
 
 - `down` 保留镜像和卷。手工使用 `down -v` 还会删除 Compose 管理的具名卷和容器匿名卷。当前数据库、上传等使用宿主机目录绑定，删除卷不会清理这些目录。脚本不自动停机或删除卷。
-- `--local` 在构建前检查要复用的运行镜像和架构，启动时禁止拉取和构建。外部 Broker 配置下不检查 Mosquitto。基础镜像本地导入只解决运行依赖，源码构建仍需 Dockerfile 的 FROM 镜像及 Maven、npm、系统包等来源。完全断网请用[完整离线包](#offline)。
+- `--local` 在构建前检查要复用的运行镜像和架构，启动时禁止拉取和构建。SPP 不检查 Mosquitto。基础镜像本地导入只解决运行依赖，源码构建仍需 Dockerfile 的 FROM 镜像及 Maven、npm、系统包等来源。完全断网请用[完整离线包](#offline)。
 - `--skip-cad` 明确排除 CAD 构建。CAD 服务仍会启动。跳过前确认现有镜像兼容当前后端，尤其是转换接口、依赖、Dockerfile 或识别逻辑变化时。缺失或错架构会中止部署，可导入正确版本或去掉此参数构建。
 - `--no-cache` 仅禁用所选业务镜像的构建缓存。`--build-only` 不检查运行镜像、不启动服务，后续由操作者执行启动和[版本验收](#云端验收)。可选环境文件与参数可同时使用。不加参数时仍按原流程构建三个业务镜像并启动。
 - 单独构建 CAD 用 `docker compose --env-file .env build --no-cache cad-converter`，然后执行上述启动命令。使用 Compose 会读取配置的构建目录、镜像名和 CAD 构建源。
@@ -107,7 +130,7 @@ ${EDITOR:-vi} .env
 ./scripts/deploy-offline.sh
 ```
 
-按首次部署设置密钥、Origin、Broker 和持久化目录。脚本校验文件、平台及镜像层，使用包内业务镜像版本，覆盖环境文件中的三个业务镜像名和 APP_BUILD_VERSION。按原 profile 决定是否启动 Mosquitto。镜像导入会更新本机同名 PostgreSQL、Redis 和 Mosquitto 标签，建议使用专用主机。启动禁止联网拉取和源码构建。失败时先查校验清单、架构、Docker 空间和容器日志。
+按首次部署设置密钥、Origin、Broker 和持久化目录。脚本校验文件、平台及镜像层，使用包内业务镜像版本，覆盖环境文件中的三个业务镜像名和 APP_BUILD_VERSION。Mosquitto 由[独立项目](#broker)按需启动。镜像导入会更新本机同名 PostgreSQL、Redis 和 Mosquitto 标签，建议使用专用主机。启动禁止联网拉取和源码构建。失败时先查校验清单、架构、Docker 空间和容器日志。
 
 升级时解压到新目录，沿用原 Compose 项目名，恢复原环境文件，确保所有 HOST_* 挂载仍指向原数据和日志目录（优先使用绝对路径）。备份数据库和文件后执行新包的部署脚本。回退使用旧包与同一时间点的备份。离线包不含源码，不执行 build-and-redeploy.sh。
 

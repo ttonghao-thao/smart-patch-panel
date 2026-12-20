@@ -56,19 +56,26 @@
 |---|---|---|
 | `HOST_POSTGRES_DATA_DIR` | `./data/postgres` | PostgreSQL 数据，使用可靠磁盘，按数据库备份流程备份 |
 | `HOST_REDIS_DATA_DIR` | `./data/redis` | Redis 数据，预留持久化空间 |
-| `HOST_MQTT_DATA_DIR` | `./data/mosquitto` | 内置 Mosquitto 数据，使用外部 Broker 时不挂载该服务 |
 | `HOST_UPLOAD_DIR` | `./data/uploads` | 上传文件，和数据库配套备份，保证后端及转换器可读写 |
 | `HOST_BACKEND_LOG_DIR` | `./logs/backend` | 后端日志，设置磁盘告警和轮转 |
 | `HOST_FRONTEND_LOG_DIR` | `./logs/frontend` | Nginx 日志，按访问量规划轮转 |
-| `HOST_MQTT_LOG_DIR` | `./logs/mosquitto` | 内置 Broker 日志，排查连接时核对磁盘用量 |
 
 ## MQTT
 
+[独立服务模板](../mosquitto/.env.example) 复制到 mosquitto/.env。仅该子目录使用下表，路径相对 mosquitto 解析。
+
 | 变量 | 示例值 | 作用与配置建议 |
 |---|---|---|
-| `COMPOSE_PROFILES` | `mqtt-broker` | mqtt-broker 启动内置 Mosquitto，留空时使用外部服务，后端 Gateway 仍运行 |
-| `MQTT_BIND_ADDRESS` | `0.0.0.0` | 内置 Broker 宿主监听地址，0.0.0.0 监听全部网卡，生产限制到设备网地址并设 ACL |
-| `MQTT_PORT` | `1883` | 内置 Broker 宿主端口，DTU 按此接入，容器间仍用 1883 |
+| `APP_TIME_ZONE` | Asia/Shanghai | Broker 容器时区 |
+| `MQTT_BIND_ADDRESS` | 0.0.0.0 | 匿名监听仅限隔离网，限定网卡时检查客户端可达性 |
+| `MQTT_PORT` | 1883 | 宿主端口，内部固定 1883 |
+| `HOST_MQTT_DATA_DIR` | ../data/mosquitto | 持久化目录 |
+| `HOST_MQTT_LOG_DIR` | ../logs/mosquitto | 日志挂载目录，默认配置输出到 stdout |
+
+根目录 .env 维护 SPP 客户端。默认 mosquitto 指向 Docker 宿主机，端口与 Broker 对齐，详见[迁移步骤](DEPLOYMENT.md#broker)。
+
+| 变量 | 示例值 | 作用与配置建议 |
+|---|---|---|
 | `APP_MQTT_BROKER_URI` | `tcp://mosquitto:1883` | 后端连接 URI，支持 tcp/mqtt、ssl/mqtts、ws、wss，外部服务建议使用 TLS |
 | `APP_MQTT_CLIENT_ID` | `smart-patch-panel-nms` | 客户端标识，同一 Broker 上必须唯一，避免互相踢线 |
 | `APP_MQTT_USERNAME` | 留空 | 外部 Broker 用户名，按授权配置 |

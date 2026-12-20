@@ -171,7 +171,9 @@ describe('current system management requirements', () => {
     expect(crudPageSource).toContain("const editPasswordMask = '********'");
     expect(crudPageSource).toContain("payload[prop] = ''");
     expect(crudPageSource).toContain('@focus="beginPasswordEdit(field)"');
-    expect(phase2ConfigSource).toContain("{ prop: 'mqtt_status', label: '最近连接测试'");
+    expect(phase2ConfigSource).toContain("{ prop: 'mqtt_status', label: '连接状态'");
+    expect(phase2ConfigSource).toContain("{ prop: 'last_test_message', label: '连接说明'");
+    expect(systemConfigSource).toContain('停用配置仅测试连通性');
     expect(phase2ConfigSource).not.toContain("label: '租户类型'");
     expect(phase2ConfigSource).toContain("prop: 'customer_id', label: '租户ID', placeholder: '选填；留空表示不绑定租户");
     expect(phase2ConfigSource).not.toContain("prop: 'customer_id', label: '租户ID', required: true");

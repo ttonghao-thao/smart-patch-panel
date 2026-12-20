@@ -3,7 +3,7 @@
 ## Broker 启动故障恢复
 
 - [ ] Broker 不可达时启动 Backend，门户仍可使用，MQTT 显示异常；恢复 Broker 后等待下一次重试（默认 30 秒调度，另计连接时间），应自动连接并恢复全部 Topic 订阅，无需重启或保存配置。
-- [ ] 已连接后停止并恢复 Broker，应由 Paho 自动重连，不产生第二个客户端；验证真实 DTU 上报入库及命令响应。
+- [ ] 已连接后停止并恢复 Broker，应由 Gateway 按 30 秒间隔重连，不产生并行活动客户端；验证真实 DTU 上报入库及命令响应。
 - [ ] 首次连接持续失败期间切换 Broker，后续只连接新配置；停用全部配置或关闭 Backend 后不得继续连接。
 
 ## 全新数据库初始化
@@ -39,9 +39,9 @@
 ## MQTT 配置与用户
 
 - [ ] 使用 `docker compose --env-file .env up -d --force-recreate backend` 后，Broker URI、客户端 ID、用户、密码配置状态、根 Topic和租户 ID 与 `APP_MQTT_*` 一致，默认记录成为唯一启用配置。
-- [ ] `COMPOSE_PROFILES=mqtt-broker` 时普通 `docker compose up -d` 创建 `smart-patch-mosquitto`；`COMPOSE_PROFILES=` 时不创建该容器，Backend 仍可启动并连接 `APP_MQTT_BROKER_URI` 指向的外部 Broker。
-- [ ] `COMPOSE_PROFILES` 只控制内置 Broker 容器；MQTT Gateway 始终装配，不存在 `APP_MQTT_ENABLED` 全局关闭开关。
-- [ ] `MQTT_PORT` 只改变内置 Mosquitto 的宿主机映射，不覆盖外部 `APP_MQTT_BROKER_URI` 端口。
+- [ ] Broker 缺失时 SPP 可正常启动。独立启动 Broker 后核对长期订阅，SPP down 不改变 Broker 容器及 DTU 连接。
+- [ ] 启动失败和运行中断线均最多重试 10 次。耗尽后点击启用行测试恢复订阅，停用行测试不改变活动连接，状态互不覆盖。
+- [ ] 修改 mosquitto/.env 的 MQTT_PORT 后同步配置 Backend 和 DTU 的宿主端口。
 - [ ] `mqtt://host:port` 在页面显示并运行时使用等效 `tcp://host:port`；`mqtts://` 等效为 `ssl://`。
 - [ ] 客户端 ID 唯一且创建/编辑不可修改；租户类型不在列表和编辑窗口出现。
 - [ ] 租户 ID 为选填；页面留空可保存，接口返回 `customer_id = null`，数据库 `mqtt_client_configs.customer_id` 不再有 `NOT NULL` 约束。

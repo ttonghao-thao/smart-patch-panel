@@ -195,16 +195,18 @@ public class SystemMqttConfigController {
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "MQTT 客户端配置不存在"));
         MqttConnectivityTester.Result result = connectivityTester.test(config);
         String mqttStatus = result.normal() ? "NORMAL" : "ABNORMAL";
-        jdbcTemplate.update(
-            """
-                update mqtt_client_configs
-                set connection_status = ?, last_tested_at = now(), last_test_message = ?, updated_at = now()
-                where id = ?
-                """,
-            mqttStatus,
-            result.message(),
-            id
-        );
+        if (!config.enabled()) {
+            jdbcTemplate.update(
+                """
+                    update mqtt_client_configs
+                    set connection_status = ?, last_tested_at = now(), last_test_message = ?, updated_at = now()
+                    where id = ? and not enabled
+                    """,
+                mqttStatus,
+                result.message(),
+                id
+            );
+        }
         return Map.of(
             "id", id,
             "mqtt_status", mqttStatus,

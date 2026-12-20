@@ -41,12 +41,13 @@ export const phase2ResourceConfigs: ResourceConfigMap = {
         { prop: 'root_topic', label: '根 Topic', width: 120 },
         { prop: 'customer_id', label: '租户ID', width: 150 },
         { prop: 'enabled', label: '是否启用', width: 100, type: 'boolean' },
-        { prop: 'mqtt_status', label: '最近连接测试', width: 110, options: [
+        { prop: 'mqtt_status', label: '连接状态', width: 110, options: [
           { label: '正常', value: 'NORMAL' },
           { label: '异常', value: 'ABNORMAL' },
           { label: '未测试', value: 'UNKNOWN' }
         ] },
-        { prop: 'last_tested_at', label: '测试时间', width: 175, type: 'datetime' }
+        { prop: 'last_tested_at', label: '状态时间', width: 175, type: 'datetime' },
+        { prop: 'last_test_message', label: '连接说明', width: 280 }
       ],
       fields: [
         { prop: 'client_id', label: '客户端 ID', required: true, readonly: true, placeholder: '本系统全局唯一，取自环境变量 APP_MQTT_CLIENT_ID，新增与编辑均只读' },

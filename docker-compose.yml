@@ -41,32 +41,9 @@ services:
       timeout: 5s
       retries: 5
 
-  mosquitto:
-    image: eclipse-mosquitto:2
-    container_name: smart-patch-mosquitto
-    restart: unless-stopped
-    profiles: ["mqtt-broker"]
-    environment:
-      TZ: ${APP_TIME_ZONE:-Asia/Shanghai}
-    ports:
-      - "${MQTT_BIND_ADDRESS:-0.0.0.0}:${MQTT_PORT:-1883}:1883"
-    volumes:
-      - type: bind
-        source: ./mosquitto/mosquitto.conf
-        target: /mosquitto/config/mosquitto.conf
-        read_only: true
-        bind:
-          create_host_path: false
-      - ${HOST_MQTT_DATA_DIR:-./data/mosquitto}:/mosquitto/data
-      - ${HOST_MQTT_LOG_DIR:-./logs/mosquitto}:/mosquitto/log
-    healthcheck:
-      test: ["CMD-SHELL", "pidof mosquitto >/dev/null || exit 1"]
-      interval: 30s
-      timeout: 5s
-      retries: 6
-      start_period: 5s
-
   backend:
+    extra_hosts:
+      - "mosquitto:host-gateway"
     image: ${BACKEND_IMAGE:-smart-patch-panel-backend:latest}
     pull_policy: never
     build:
@@ -143,9 +120,6 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
-      mosquitto:
-        condition: service_healthy
-        required: false
     ports:
       - "${BACKEND_BIND_ADDRESS:-127.0.0.1}:${BACKEND_HTTP_PORT:-8080}:8080"
     volumes:

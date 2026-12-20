@@ -36,7 +36,7 @@ async function testConnection(row: Record<string, unknown>, reload: () => Promis
       if (data.status === 'success') ElMessage.success('SMTP 服务已接受测试邮件');
       else ElMessage.error(data.error_message || '测试邮件发送失败');
     } else {
-      const { data } = await http.post(`/system/mqtt-configs/${id}/test`);
+      const { data } = await http.post(`/system/mqtt-configs/${id}/test`, undefined, { timeout: 30000 });
       if (data.mqtt_status === 'NORMAL') ElMessage.success(data.message || 'MQTT 连接测试正常');
       else ElMessage.error(data.message || 'MQTT 连接测试失败');
     }
@@ -51,11 +51,11 @@ async function testConnection(row: Record<string, unknown>, reload: () => Promis
 
 <template>
   <section>
-    <el-alert v-if="mode === 'mqtt'" title="启用表示运行配置的选择。最近连接测试与运行连接状态分别显示，运行状态尚未提供独立读取接口。" :closable="false" type="info" />
+    <el-alert v-if="mode === 'mqtt'" title="启用的配置连接失败或断线后，每 30 秒重试，最多 10 次。点击“测试连接”可恢复启用配置的连接和订阅。停用配置仅测试连通性。" :closable="false" type="info" />
     <CrudPage :key="config.apiPath" :config="config" hide-page-heading>
       <template #row-actions="{ row, reload }">
         <el-button size="small" :loading="testingId === Number(row.id)" :disabled="Boolean(testingId)" @click="testConnection(row, reload)">
-          {{ mode === 'mail' ? '测试邮件' : '连接测试' }}
+          {{ mode === 'mail' ? '测试邮件' : '测试连接' }}
         </el-button>
       </template>
     </CrudPage>

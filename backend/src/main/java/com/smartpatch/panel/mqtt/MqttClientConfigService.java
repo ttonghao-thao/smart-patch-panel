@@ -138,7 +138,7 @@ public class MqttClientConfigService {
         }
     }
 
-    public void recordConnectionStatus(String clientId, boolean normal, String message) {
+    public void recordConnectionStatus(String clientId, String brokerUri, boolean normal, String message) {
         if (!StringUtils.hasText(clientId)) {
             return;
         }
@@ -149,11 +149,11 @@ public class MqttClientConfigService {
                     last_tested_at = now(),
                     last_test_message = ?,
                     updated_at = now()
-                where lower(client_id) = lower(?)
+                where lower(client_id) = lower(?) and broker_uri = ? and enabled and status = 'ACTIVE'
                 """,
             normal ? "NORMAL" : "ABNORMAL",
             message,
-            clientId.trim()
+            clientId.trim(), brokerUri
         );
     }
 
