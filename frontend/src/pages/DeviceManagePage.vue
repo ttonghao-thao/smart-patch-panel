@@ -404,6 +404,7 @@ onUnmounted(() => {
                   <el-button link type="primary" class="asset-link" @click="detailAssetId = row.id">{{ row.deviceId }}</el-button>
                 </template>
               </el-table-column>
+              <el-table-column v-if="tab.name==='SWITCH'" label="默认管理域" min-width="120"><template #default="{row}">{{ row.rackId ? row.defaultDomain : '未上架' }}</template></el-table-column>
               <el-table-column v-if="tab.name !== 'SWITCH'" label="设备类型" min-width="115"><template #default="{ row }">{{ typeLabel(row.deviceType) }}</template></el-table-column>
               <el-table-column label="厂商 / 型号" min-width="190" show-overflow-tooltip><template #default="{ row }">{{ brandName(row) }} / {{ row.modelCode || '待完善' }}</template></el-table-column>
               <el-table-column v-if="tab.name === 'SWITCH'" label="端口数" width="90" show-overflow-tooltip><template #default="{ row }">{{ row.portCount ?? '-' }}</template></el-table-column>
@@ -460,6 +461,9 @@ onUnmounted(() => {
           <el-descriptions-item label="安装位置">{{ detailAsset.locationLabel || '未上架' }}</el-descriptions-item>
           <el-descriptions-item label="U 位">{{ uRange(detailAsset) }}</el-descriptions-item>
         </el-descriptions>
+        <p>物理安装 {{ detailAsset.rackName || '未上架' }} {{ detailAsset.startU ? 'U'+detailAsset.startU : '' }} · 机柜管理域 {{ detailAsset.managementDomains || '未关联' }} · 默认 {{ detailAsset.defaultDomain || '未关联' }}</p>
+        <p v-if="detailAsset.deviceType==='ELECTRONIC_PATCH_PANEL'">实际控制 DTU {{ detailAsset.controllingDtuCode || '归属未确认' }}</p>
+        <RouterLink v-if="detailAsset.dtuControllerId" :to="{path:'/racks',query:{view:'cascade',scope:'1',dtuId:detailAsset.dtuControllerId}}">查看管理范围</RouterLink>
         <el-button v-if="detailAsset.rackId" class="asset-detail-link" type="primary" plain @click="goRack(detailAsset)">查看机柜</el-button>
       </template>
     </el-drawer>

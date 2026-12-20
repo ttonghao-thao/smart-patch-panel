@@ -87,7 +87,7 @@ public class RackTopologyController {
             linkId,
             number(payload, "infoPointId", "info_point_id"),
             principal == null ? "system" : principal.getName(),
-            traceId(payload)
+            traceId(payload), number(payload, "expectedVersion", "expected_version")
         );
     }
 
@@ -130,8 +130,9 @@ public class RackTopologyController {
 
     @DeleteMapping("/planned-links/{linkId}")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
-    public Map<String, Object> deletePlannedLink(@PathVariable Long rackId, @PathVariable Long linkId) {
-        topologyService.deletePlannedLink(rackId, linkId);
+    public Map<String, Object> deletePlannedLink(@PathVariable Long rackId, @PathVariable Long linkId,
+        @RequestParam(required = false) Long expectedVersion) {
+        topologyService.deletePlannedLink(rackId, linkId, expectedVersion);
         return Map.of("deleted", true, "id", linkId);
     }
 

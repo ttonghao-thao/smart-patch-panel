@@ -16,6 +16,7 @@ INTEGRATION_MINIMUM = {
     "service.DtuConfigTaskPostgresTest": 1,
     "service.LinkHealthPostgresTest": 13,
     "rack.RfidLedgerPostgresTest": 1,
+    "rack.MultiRackPostgresTest": 8,
 }
 
 

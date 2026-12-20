@@ -31,6 +31,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
+import com.smartpatch.panel.rack.RackConflictException;
 import org.springframework.web.server.ResponseStatusException;
 
 @RestController
@@ -42,6 +43,22 @@ public class RackController extends BaseCrudController<Rack> {
     private final RackMapper rackMapper;
     private final RackVisualizationService rackVisualizationService;
     private final JdbcTemplate jdbcTemplate;
+
+    @GetMapping("/snapshots")
+    @Transactional(readOnly=true, isolation=org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
+    public List<Map<String,Object>> snapshots(@RequestParam List<Long> rackIds) {
+        if (rackIds.isEmpty() || rackIds.size()>8 || rackIds.stream().anyMatch(java.util.Objects::isNull)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"请选择 1–8 个机柜");
+        }
+        var ids=rackIds.stream().distinct().toList();
+        var valid=jdbcTemplate.queryForObject("""
+            select count(*) from rack_location where rack_id=any(?) and status='ACTIVE'
+            and building_id=(select building_id from rack_location where rack_id=?)
+            """,Integer.class,ids.toArray(Long[]::new),ids.get(0));
+        if (valid==null || valid!=ids.size()) throw new RackConflictException("仅可选择同楼栋有效机柜");
+        var emittedLinks = new java.util.HashSet<Object>();
+        return ids.stream().map(id -> rackVisualizationService.visualization(id, emittedLinks)).toList();
+    }
 
     @Override
     protected BaseMapper<Rack> getMapper() {
@@ -102,19 +119,23 @@ public class RackController extends BaseCrudController<Rack> {
                        building.name as "buildingName",
                        (select count(*) from devices device where device.rack_id = rack.id) as "deviceCount",
                        (select coalesce(sum(device.u_height), 0) from devices device where device.rack_id = rack.id) as "occupiedU",
-                       (select count(*) from planned_port_links link
-                         where link.rack_id = rack.id and link.status = 'ACTIVE') as "plannedLinkCount",
-                       (select count(*) from planned_port_links link
-                         join planned_link_verifications verification on verification.planned_link_id = link.id
-                         where link.rack_id = rack.id and link.status = 'ACTIVE' and verification.state = 'ERROR') as "errorLinkCount",
-                       (select count(*) from planned_port_links link
-                         join planned_link_verifications verification on verification.planned_link_id = link.id
-                         where link.rack_id = rack.id and link.status = 'ACTIVE' and verification.state = 'UNKNOWN') as "unknownLinkCount",
-                       (select count(*) from planned_port_links link
-                         left join planned_link_verifications verification on verification.planned_link_id = link.id
-                         where link.rack_id = rack.id and link.status = 'ACTIVE'
-                           and link.port_b_id is not null and coalesce(verification.state, 'PENDING') = 'PENDING') as "pendingLinkCount"
+                       coalesce(stats.total,0) as "plannedLinkCount",
+                       coalesce(stats.errors,0) as "errorLinkCount",
+                       coalesce(stats.unknown_count,0) as "unknownLinkCount",
+                       coalesce(stats.pending,0) as "pendingLinkCount"
                 from racks rack
+                left join (
+                    select endpoint.rack_id, count(*) total,
+                           count(*) filter (where v.state='ERROR') errors,
+                           count(*) filter (where v.state='UNKNOWN') unknown_count,
+                           count(*) filter (where l.port_b_id is not null and coalesce(v.state,'PENDING')='PENDING') pending
+                    from planned_port_links l
+                    left join ports p on p.id=l.port_b_id
+                    left join devices d on d.id=p.device_id
+                    left join planned_link_verifications v on v.planned_link_id=l.id
+                    cross join lateral (values (l.rack_id),(nullif(d.rack_id,l.rack_id))) endpoint(rack_id)
+                    where l.status='ACTIVE' and endpoint.rack_id is not null group by endpoint.rack_id
+                ) stats on stats.rack_id=rack.id
                 join rooms room on room.id = rack.room_id and room.wiring_room = true
                 join floors floor on floor.id = room.floor_id
                 join buildings building on building.id = floor.building_id
@@ -171,8 +192,8 @@ public class RackController extends BaseCrudController<Rack> {
                 select
                   (select count(*) from devices device where device.rack_id = ?) as "deviceCount",
                   (select count(*) from ports port join devices device on device.id = port.device_id where device.rack_id = ?) as "portCount",
-                  (select count(*) from planned_port_links link where link.rack_id = ? and link.status = 'ACTIVE') as "plannedLinkCount",
-                  (select count(*) from planned_port_links link where link.rack_id = ? and link.status = 'ACTIVE' and link.source = 'STATIC') as "staticLinkCount",
+                  (select count(*) from planned_port_links link where ? in (link.rack_id,port_rack(link.port_b_id)) and link.status = 'ACTIVE') as "plannedLinkCount",
+                  (select count(*) from planned_port_links link where ? in (link.rack_id,port_rack(link.port_b_id)) and link.status = 'ACTIVE' and link.source = 'STATIC') as "staticLinkCount",
                   (select count(distinct link.id)
                      from planned_port_links link
                      join ports panel_port on panel_port.id = link.port_b_id
@@ -181,7 +202,7 @@ public class RackController extends BaseCrudController<Rack> {
                        on nms_port.dtu_id = panel_binding.dtu_id
                       and nms_port.panel_id = panel_binding.panel_id
                       and nms_port.port_no = panel_port.port_id
-                    where link.rack_id = ? and link.status = 'ACTIVE'
+                    where ? in (link.rack_id,port_rack(link.port_b_id)) and link.status = 'ACTIVE'
                       and (nullif(nms_port.expected_jumper_uid, '') is not null
                         or nullif(nms_port.pending_expected_jumper_uid, '') is not null
                         or nullif(nms_port.applied_expected_jumper_uid, '') is not null)) as "managedMappingCount"
@@ -212,9 +233,24 @@ public class RackController extends BaseCrudController<Rack> {
     @PutMapping("/{id}")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     @CacheEvict(value = "dashboard", allEntries = true)
+    @Transactional
     public Rack update(@PathVariable Long id, @Valid @RequestBody Rack rack) {
         validateWiringRoom(rack.getRoomId());
         validateCapacity(rack, id);
+        var affected = jdbcTemplate.queryForList("""
+            select r.id from racks r join rack_location old on old.rack_id=r.id
+            join rooms m on m.id=? join floors f on f.id=m.floor_id
+            where r.id=? and (old.building_id is distinct from f.building_id
+                or (r.status='ACTIVE' and coalesce(?,'ACTIVE')<>'ACTIVE'))
+            for update of r
+            """, Long.class, rack.getRoomId(), id, rack.getStatus());
+        if (!affected.isEmpty()) {
+            var links = jdbcTemplate.queryForList("""
+                select id from planned_port_links where status='ACTIVE' and ? in (rack_id,port_rack(port_b_id))
+                """, Long.class, id);
+            if (!links.isEmpty()) throw new RackConflictException("请先处理受影响规划链路 ID " + links);
+            com.smartpatch.panel.rack.RackDeletionGuard.check(jdbcTemplate, "Rack", id);
+        }
         return super.update(id, rack);
     }
 
@@ -236,6 +272,7 @@ public class RackController extends BaseCrudController<Rack> {
     }
 
     private void cleanRackResources(Long rackId) {
+        com.smartpatch.panel.rack.RackDeletionGuard.check(jdbcTemplate, "Rack", rackId);
         jdbcTemplate.update(
             """
                 delete from static_links

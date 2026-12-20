@@ -37,6 +37,8 @@ public class DeviceManagementService {
                    d.profile_status as \"profileStatus\", d.model_id as \"modelId\", d.model as \"model\",
                    d.ip_address as \"ipAddress\", d.snmp_version as \"snmpVersion\",
                    d.snmp_community as \"snmpCommunity\",
+                   scope.domain_label as "defaultDomain",scope.default_dtu_id as "defaultManagementDomainId",
+                   scope.domains as "managementDomains",parent_dtu.code as "controllingDtuCode",
                    d.start_u as \"startU\", coalesce(dm.u_height, d.u_height) as \"uHeight\",
                    d.rack_id as \"rackId\", d.status as \"assetStatus\",
                    dm.model_code as \"modelCode\", dm.port_count as \"portCount\", dm.u_height as \"modelUHeight\",
@@ -57,6 +59,7 @@ public class DeviceManagementService {
             left join device_models dm on dm.id = d.model_id
             left join device_brands brand on brand.id = dm.brand_id
             left join racks rack on rack.id = d.rack_id
+            left join rack_domains scope on scope.rack_id=d.rack_id
             left join rooms room on room.id = rack.room_id
             left join floors floor on floor.id = room.floor_id
             left join buildings building on building.id = floor.building_id

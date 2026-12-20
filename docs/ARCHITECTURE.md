@@ -105,3 +105,11 @@ LinkEventCorrelationService 在事务提交后合并变更，2 秒调度受影�
 ## 接入采集与展示
 
 AccessController 在写事务内检查关系、版本和循环，历史由数据库触发器记录。AccessPolling 通过独立 accessScheduler 调度，只读网络请求在事务外执行。持久化阶段按来源版本复核，同事务更新样本和变化事件。重点标识经 MonitorAlerts 接入原告警及工单流程。TopologyQueryService 按需融合登记、交换机、AC 和 FDB 快照。读取拓扑不触发现场采集。
+
+## 多机柜读写路径
+
+[归属模型](DOMAIN_MODEL.md#多机柜归属与规划)由 PostgreSQL 视图统一派生。RackDomainController 在机柜行锁内批量校验、变更、审计并安排提交后通知。现有账号按全局角色授权，机柜表无独立客户列。rack_customers 汇总 MQTT 资产、NMS 客户编码和人工关联作为冲突证据。空柜可配置，客户冲突拒绝。人工配置要求 DTU 已上架，与目标柜同楼栋。
+
+RackController 按一次可重复读事务组装多个 RackVisualizationService 快照。PortTopologyService 锁定活动规划、按端口主键顺序校验双方设备、物理位置和占用，并锁定所选信息点。端点变更取新旧两端机柜并集，由 RackEventPublisher 在提交后通知。DeviceController 统一处理两个位置更新入口。RackDeletionGuard 覆盖机柜及上级空间删除。
+
+实控核验沿用 PlannedLinkVerificationService 和 Worker，映射沿用 NmsMappingSyncService。全量按真实 DTU 活动面板映射统计，包括未上架目标。管理域无下发语义。交换机采集、Trap、MAC、VCT 独立运行。link_endpoints 生成新事件定位，按原有事件键去重。页面按链路 ID 联动核验与健康详情。

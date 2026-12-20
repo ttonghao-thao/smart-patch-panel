@@ -229,6 +229,7 @@ onUnmounted(() => {
           <h3>{{ bus.code || bus.name }} · {{ bus.port ? 'PORT-' + bus.port : '未分配管理口' }}</h3>
           <p>{{ bus.location }}</p>
           <el-table :data="bus.panels" max-height="260">
+            <el-table-column label="事发机柜" min-width="120"><template #default="{row}">{{ row.panel_rack || '无位置记录' }} {{ row.start_u ? 'U'+row.start_u : '' }}</template></el-table-column>
             <el-table-column v-if="boundary" label="故障定位" width="128">
               <template #default="{row}">
                 <el-tag v-if="row.position === boundary.firstAffected" type="danger">首个异常</el-tag>

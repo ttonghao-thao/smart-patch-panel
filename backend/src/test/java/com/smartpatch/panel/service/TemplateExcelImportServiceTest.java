@@ -144,12 +144,14 @@ class TemplateExcelImportServiceTest {
     }
 
     @Test
-    void staticLinkTemplateAndImportUseExactlyTheSameEighteenHeaders() throws Exception {
+    void staticLinkTemplatePreservesOriginalHeadersAndAppendsRackCodes() throws Exception {
         TemplateExcelImportService service = new TemplateExcelImportService(mock(JdbcTemplate.class));
 
         try (Workbook workbook = new XSSFWorkbook(new ByteArrayInputStream(service.staticLinkTemplate()))) {
             var header = workbook.getSheet("静态链路信息").getRow(0);
-            assertEquals(18, header.getLastCellNum());
+            assertEquals(20, header.getLastCellNum());
+            assertEquals("交换机机柜编号",header.getCell(18).getStringCellValue());
+            assertEquals("配线架机柜编号",header.getCell(19).getStringCellValue());
             assertEquals(TemplateExcelImportService.STATIC_LINK_HEADERS, rowValues(header, 18));
         }
 
@@ -206,6 +208,8 @@ class TemplateExcelImportServiceTest {
         when(jdbcTemplate.queryForList(contains("from info_points"), any(Object[].class))).thenReturn(
             List.of(Map.of("id", 33L, "status", "ACTIVE"))
         );
+        when(jdbcTemplate.queryForList(contains("select p.id,d.rack_id,r.code"), any(Object[].class)))
+            .thenReturn(List.of(Map.of("id",11L,"rack_id",7L),Map.of("id",22L,"rack_id",7L)));
         when(jdbcTemplate.queryForObject(contains("insert into static_links"), eq(Long.class), any(Object[].class))).thenReturn(44L);
         when(jdbcTemplate.queryForObject(contains("insert into static_link_nodes"), eq(Long.class), any(Object[].class))).thenReturn(51L, 52L, 53L);
         when(topologyService.createStaticPlannedLink(7L, 11L, 22L, 33L, 44L, "IP-001 配线链路"))
@@ -231,6 +235,52 @@ class TemplateExcelImportServiceTest {
     }
 
     @Test
+    void importsCrossRackWithExplicitRackCodes() throws Exception {
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+        PortTopologyService topologyService = mock(PortTopologyService.class);
+        when(jdbcTemplate.queryForList(contains("where b.name = ?"), any(Object[].class))).thenReturn(
+            List.of(location(1L, 10L, true)),
+            List.of(location(1L, 10L, true)),
+            List.of(location(1L, 20L, false))
+        );
+        when(jdbcTemplate.queryForList(contains("from devices d"), any(Object[].class))).thenReturn(
+            List.of(device(101L, 7L, "SWITCH")),
+            List.of(device(202L, 8L, "ELECTRONIC_PATCH_PANEL"))
+        );
+        when(jdbcTemplate.queryForList(contains("from ports"), any(Object[].class))).thenReturn(
+            List.of(port(11L, 1, "GE1")),
+            List.of(port(22L, 1, "P1"))
+        );
+        when(jdbcTemplate.queryForList(contains("from info_points"), any(Object[].class))).thenReturn(
+            List.of(Map.of("id", 33L, "status", "ACTIVE"))
+        );
+        when(jdbcTemplate.queryForObject(contains("insert into static_links"), eq(Long.class), any(Object[].class))).thenReturn(44L);
+        when(jdbcTemplate.queryForObject(contains("insert into static_link_nodes"), eq(Long.class), any(Object[].class))).thenReturn(51L, 52L, 53L);
+        when(topologyService.createStaticPlannedLink(7L, 11L, 22L, 33L, 44L, "IP-001 配线链路"))
+            .thenReturn(Map.of("id", 55L));
+        when(jdbcTemplate.queryForList(contains("select p.id,d.rack_id,r.code"), any(Object[].class)))
+            .thenReturn(List.of(Map.of("id",11L,"code","A","rack_id",7L),Map.of("id",22L,"code","B","rack_id",8L)));
+        TemplateExcelImportService service = new TemplateExcelImportService(jdbcTemplate, topologyService);
+
+        Map<String, Object> preview = service.validateStaticLinks(workbook(
+            "静态链路信息",
+            java.util.stream.Stream.concat(TemplateExcelImportService.STATIC_LINK_HEADERS.stream(), java.util.stream.Stream.of("交换机机柜编号","配线架机柜编号")).toList(),
+            List.of(List.of(
+                "一号楼", "一层", "弱电间", "配线间", "SW-01", "1", "GE1",
+                "一号楼", "一层", "弱电间", "配线间", "PP-01", "1",
+                "一号楼", "一层", "办公室", "普通房间", "IP-001","A","B"
+            ))
+        ));
+        Map<String, Object> committed = service.commitStaticLinks(Map.of("importId", preview.get("importId"), "onlyValid", true));
+
+        assertEquals(1, preview.get("validCount"));
+        assertEquals(1, committed.get("imported"));
+        assertEquals(0, committed.get("failed"));
+        verify(topologyService).validatePlannedLink(7L, 11L, 22L, 33L);
+        verify(topologyService).createStaticPlannedLink(7L, 11L, 22L, 33L, 44L, "IP-001 配线链路");
+    }
+
+    @Test
     void directRowImportsWithoutPanelNode() throws Exception {
         var jdbc = mock(JdbcTemplate.class);
         var topology = mock(PortTopologyService.class);
@@ -240,6 +290,8 @@ class TemplateExcelImportServiceTest {
         when(jdbc.queryForList(contains("from ports"), any(Object[].class))).thenReturn(List.of(port(11L, 1, "GE1")));
         when(jdbc.queryForList(contains("from info_points"), any(Object[].class)))
             .thenReturn(List.of(Map.of("id", 33L, "status", "ACTIVE")));
+        when(jdbc.queryForList(contains("select p.id,d.rack_id,r.code"), any(Object[].class)))
+            .thenReturn(List.of(Map.of("id",11L,"rack_id",7L)));
         when(jdbc.queryForObject(contains("insert into static_links"), eq(Long.class), any(Object[].class))).thenReturn(44L);
         when(jdbc.queryForObject(contains("insert into static_link_nodes"), eq(Long.class), any(Object[].class))).thenReturn(51L, 52L);
         var service = new TemplateExcelImportService(jdbc, topology);

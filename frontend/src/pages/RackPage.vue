@@ -4,6 +4,10 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import http, { downloadBlob, listResource } from '../api/http';
+import RackCollaboration from '../components/rack/RackCollaboration.vue';
+import RackScopeDrawer from '../components/rack/RackScopeDrawer.vue';
+import { sourceLabel, type Domains } from '../types/rackDomains';
+import { readUiPreference, writeUiPreference } from '../utils/uiPreferences';
 import RackWorkbench from '../components/rack/RackWorkbench.vue';
 import RackLinkPlanningPanel from '../components/rack/RackLinkPlanningPanel.vue';
 import { useAuthStore } from '../stores/auth';
@@ -36,6 +40,76 @@ const filterFloorId = ref<number>();
 const filterRoomId = ref<number>();
 const filterKeyword = ref('');
 const selectedRackId = ref<number>();
+const preference = 'racks.scope.' + auth.user?.id;
+const saved = readUiPreference(preference) as {view?:string; ids?:number[]; dtu?:number} | null;
+const initial = String(route.query.view || (route.query.rackId ? 'single' : saved?.view || 'single'));
+const view = ref(['multi','cascade'].includes(initial) ? initial : 'single');
+const dtu = ref(Number(route.query.dtuId || (!route.query.rackId && saved?.dtu)) || undefined);
+const ids = ref<number[]>(route.query.racks ? String(route.query.racks).split(',').map(Number).filter(Boolean).slice(0,8) : saved?.ids || []);
+const drawer = ref<InstanceType<typeof RackScopeDrawer>>();
+const collaboration = ref<InstanceType<typeof RackCollaboration>>();
+const domains = ref<Domains>({controllers:[],members:[],racks:[]});
+const domainError = ref(false);
+const membership = computed(()=>domains.value.members.filter(m=>m.rack_id===selectedRackId.value));
+const localScope = computed(()=>domains.value.racks.find(r=>r.rack_id===selectedRackId.value));
+const remoteLinks = computed(()=>rackStore.snapshot?.plannedLinks.filter(l=>l.crossRack) || []);
+let scopeRequest=0;
+async function loadDomains() {
+  const version=++scopeRequest;
+  try {
+    const {data}=await http.get<Domains>('/dtu-management-domains');
+    if(version!==scopeRequest || !Array.isArray(data?.racks)) return;
+    domains.value=data;
+    domainError.value=false;
+    if(view.value==='multi' && !ids.value.length) chooseGroup();
+  } catch { if(version===scopeRequest) domainError.value=true; }
+}
+function chooseGroup() {
+  const selected=selectedRackId.value;
+  const current=localScope.value;
+  const controller=domains.value.controllers.find(c=>c.id===dtu.value);
+  const related=domains.value.members.filter(m=>controller ? m.dtu_id===controller.id :
+    membership.value.some(x=>x.dtu_id===m.dtu_id)).map(m=>m.rack_id);
+  const building=controller?.building_id || current?.building_id;
+  const candidates=controller ? related : [selected,...related,...remoteLinks.value.flatMap(l=>[l.switchRackId,l.panelRackId])];
+  ids.value=[...new Set(candidates.filter((id):id is number=>!!id && domains.value.racks.some(r=>r.rack_id===id && r.building_id===building)))].slice(0,3);
+}
+function setDomain() {
+  chooseGroup();
+  if (view.value==='single' && dtu.value && !membership.value.some(m=>m.dtu_id===dtu.value)) selectedRackId.value=ids.value[0];
+}
+async function locate(id:number,port?:number,device?:number) {
+  selectedRackId.value=id;
+  view.value='single';
+  dtu.value=undefined;
+  filterBuildingId.value=filterFloorId.value=filterRoomId.value=undefined;
+  filterKeyword.value='';
+  await router.replace({query:{view:'single',rackId:String(id),deviceId:device?String(device):undefined,portId:port?String(port):undefined}});
+  await loadRacks();
+  await loadVisualization();
+  if(port) rackStore.selectPort(port);
+  else if(device) rackStore.selectDevice(device);
+}
+function locateController(id:number) {
+  const c=domains.value.controllers.find(c=>c.id===id);
+  if(c?.rack_id) void locate(c.rack_id,undefined,c.device_id);
+  else void router.push({path:'/devices',query:{dtuId:id}});
+}
+function openPair(link:PortLink) {
+  ids.value=[link.switchRackId!,link.panelRackId!];
+  dtu.value=undefined;
+  view.value='multi';
+}
+watch(view, v=>{
+  quickFirstPortId.value=undefined;
+  if(v==='multi' && (!ids.value.length || !ids.value.includes(selectedRackId.value!) && !dtu.value)) chooseGroup();
+});
+watch([view,ids,dtu],()=>{
+  writeUiPreference(preference,{view:view.value,ids:ids.value,dtu:dtu.value});
+
+});
+const scopeTimer=window.setInterval(loadDomains,30000);
+onUnmounted(()=>window.clearInterval(scopeTimer));
 const deviceModels = ref<any[]>([]);
 const availableDevices = ref<any[]>([]);
 interface DtuOption {
@@ -154,10 +228,12 @@ const staticLinkColumns = [
   'O 楼层名称',
   'P 房间名称',
   'Q 房间类型',
-  'R 信息点ID'
+  'R 信息点ID', 'S 交换机机柜编号', 'T 配线架机柜编号'
 ];
 
 const snapshot = computed(() => rackStore.snapshot);
+const visibleRacks = computed(() => racks.value.filter(r => !dtu.value ||
+  domains.value.members.some(m => m.rack_id === r.id && m.dtu_id === dtu.value)));
 const selectedRack = computed(() => racks.value.find((rack) => rack.id === selectedRackId.value));
 const selectedRoom = computed(() => rooms.value.find((room) => room.id === selectedRack.value?.roomId));
 const selectedDeviceModel = computed(() => deviceModels.value.find((model) => Number(model.id) === Number(switchForm.value.modelId)));
@@ -227,11 +303,11 @@ async function loadRacks() {
   if (route.query.rackId) {
     selectedRackId.value = Number(route.query.rackId);
   }
-  if (selectedRackId.value && !racks.value.some((rack) => rack.id === selectedRackId.value)) {
+  if (selectedRackId.value && !visibleRacks.value.some((rack) => rack.id === selectedRackId.value)) {
     selectedRackId.value = undefined;
   }
-  if (!selectedRackId.value && racks.value.length) {
-    selectedRackId.value = racks.value[0].id;
+  if (!selectedRackId.value && visibleRacks.value.length) {
+    selectedRackId.value = visibleRacks.value[0].id;
   }
 }
 
@@ -246,8 +322,11 @@ async function loadVisualization() {
     rackStore.snapshot = null;
     return;
   }
-  await rackStore.load(selectedRackId.value);
+  const requested=selectedRackId.value;
+  await rackStore.load(requested);
+  if(requested!==selectedRackId.value) return;
   await loadDtuOptions();
+  if(requested!==selectedRackId.value) return;
   const routePortId = numericQuery(route.query.portId);
   const routeDeviceId = numericQuery(route.query.deviceId);
   const routePortExists = Boolean(routePortId && rackStore.snapshot?.deviceDetails.some((detail) =>
@@ -284,10 +363,11 @@ async function loadDtuOptions() {
     dtuOptions.value = [];
     return;
   }
+  const requested = selectedRackId.value;
   const { data } = await http.get<{ records: DtuOption[] }>('/devices/dtu-options-for-rack', {
     params: { rackId: selectedRackId.value }
   });
-  dtuOptions.value = data.records || [];
+  if (requested === selectedRackId.value) dtuOptions.value = data.records || [];
 }
 
 async function loadLocationOptions() {
@@ -310,8 +390,11 @@ async function loadLocationOptions() {
 }
 
 async function refreshAll() {
-  await Promise.all([loadLocationOptions(), loadDeviceModels(), loadAvailableDevices()]);
+  void collaboration.value?.load();
+  await Promise.all([loadDomains(), loadLocationOptions(), loadDeviceModels(), loadAvailableDevices()]);
   await loadRacks();
+  if (view.value==='multi' && !ids.value.length) chooseGroup();
+  if (route.query.scope) drawer.value?.open(dtu.value);
   await loadVisualization();
 }
 
@@ -459,7 +542,12 @@ async function deleteRack() {
 
 watch(selectedRackId, async (rackId, previous) => {
   quickFirstPortId.value = undefined;
-  if (rackId && rackId !== previous) {
+  if (!rackId) {
+    rackStore.disconnect();
+    rackStore.loadVersion++;
+    rackStore.snapshot = null;
+    rackStore.loading = false;
+  } else if (rackId !== previous) {
     rackStore.selectPort();
     rackStore.selectDevice();
     selectedLinkId.value = undefined;
@@ -468,9 +556,12 @@ watch(selectedRackId, async (rackId, previous) => {
 });
 
 watch(
-  () => [selectedRackId.value, rackStore.selectedDeviceId, rackStore.selectedPortId],
+  () => [selectedRackId.value, rackStore.selectedDeviceId, rackStore.selectedPortId, view.value, ids.value.join(','), dtu.value] as const,
   ([rackId, deviceId, portId]) => {
     const query = { ...route.query } as Record<string, string | undefined>;
+    query.view = view.value;
+    query.racks = view.value === 'multi' ? ids.value.join(',') : undefined;
+    query.dtuId = dtu.value ? String(dtu.value) : undefined;
     query.rackId = rackId ? String(rackId) : undefined;
     query.deviceId = deviceId ? String(deviceId) : undefined;
     query.portId = portId ? String(portId) : undefined;
@@ -532,7 +623,9 @@ async function onPortClick(port: RackPort | WorkbenchPort) {
   }
   rackStore.selectPort(portId);
   const rackId = selectedRackId.value;
-  if (!canOperate.value || !snapshot.value || !rackId || checkingQuickLink.value) return;
+  const plan = snapshot.value?.plannedLinks.find(link => link.port_a_id === portId || link.port_b_id === portId);
+  if (plan?.crossRack) selectedLinkId.value = plan.id;
+  if (!canOperate.value || rackStore.stale || !snapshot.value || !rackId || checkingQuickLink.value) return;
   const context = portContext(portId);
   if (!context || !['SWITCH', 'PANEL'].includes(context.kind)) {
     if (quickFirstPortId.value) ElMessage.warning('链路规划只支持交换机端口和配线架端口');
@@ -918,6 +1011,28 @@ async function importStaticLinks(options: any) {
   }
 }
 
+const relocation = ref<{id:number; code:string; rackId?:number; startU:number; owner?:number|null}>();
+function openMove() {
+  const device = rackStore.selectedDevice;
+  if (device) relocation.value = {id:device.id, code:device.deviceId, startU:device.startU || 1, owner:device.controllingDtuId};
+}
+async function moveDevice() {
+  const move = relocation.value;
+  if (!move?.rackId || savingSwitch.value) return;
+  savingSwitch.value = true;
+  try {
+    await http.put(`/devices/${move.id}/rack-placement`, {
+      rackId:move.rackId, startU:move.startU, dtuControllerId:move.owner
+    });
+    relocation.value=undefined;
+    ElMessage.success('设备位置已更新，请核验实际接线');
+    await loadDomains();
+    await locate(move.rackId, undefined, move.id);
+  } catch (error) {
+    ElMessage.error(readApiErrorMessage(error, '设备移柜失败'));
+  } finally { savingSwitch.value=false; }
+}
+
 async function downloadStaticLinkTemplate() {
   await downloadBlob('/rack/static-links/import/template', 'static-links-template.xlsx');
 }
@@ -1008,23 +1123,57 @@ function readError(error: unknown) {
   <section class="rack-workbench" data-workbench-page>
     <div class="rack-context-toolbar ui-surface">
       <div class="rack-context-title">
-        <strong>{{ selectedRack ? `${selectedRack.code} · ${selectedRack.name}` : '机柜工作台' }}</strong>
-        <span v-if="selectedRack">{{ selectedRack.buildingName }} / {{ selectedRack.floorName }} / {{ selectedRack.roomCode || '' }} {{ selectedRack.roomName }}</span>
-        <span v-else>请从左侧选择机柜</span>
+        <strong v-if="view!=='single'">{{ view==='multi' ? '多机柜协同' : 'RS-485 级联' }}</strong>
+        <strong v-else>{{ selectedRack ? `${selectedRack.code} · ${selectedRack.name}` : '机柜工作台' }}</strong>
+        <span v-if="view==='single' && selectedRack">{{ selectedRack.buildingName }} / {{ selectedRack.floorName }} / {{ selectedRack.roomCode || '' }} {{ selectedRack.roomName }}</span>
+        <span v-else-if="view==='single'">请从左侧选择机柜</span>
       </div>
       <div class="rack-toolbar-actions ui-action-row">
         <el-button :icon="Download" @click="downloadStaticLinkTemplate">静态链路模板</el-button>
         <el-upload v-if="canOperate" :show-file-list="false" accept=".xlsx" :http-request="importStaticLinks">
           <el-button :icon="Upload" :loading="importingStaticLinks">静态链路导入</el-button>
         </el-upload>
-        <el-button v-if="canOperate" :icon="Edit" :disabled="!selectedRack" @click="openRackDialog">编辑机柜</el-button>
-        <el-button v-if="canOperate" type="danger" plain :icon="Delete" :loading="savingRack" :disabled="!selectedRack" @click="deleteRack">删除机柜</el-button>
+        <el-button v-if="canOperate && view==='single'" :icon="Edit" :disabled="!selectedRack" @click="openRackDialog">编辑机柜</el-button>
+        <el-button v-if="canOperate && view==='single'" type="danger" plain :icon="Delete" :loading="savingRack" :disabled="!selectedRack" @click="deleteRack">删除机柜</el-button>
         <el-button :icon="Refresh" @click="refreshAll">刷新</el-button>
         <el-button v-if="canOperate" type="primary" :icon="Plus" @click="openCreateRackDialog">新增机柜</el-button>
       </div>
     </div>
 
-    <RackWorkbench
+    <div class="ui-surface scope-bar ui-action-row">
+      <el-radio-group v-model="view" size="small">
+        <el-radio-button value="single">单机柜</el-radio-button><el-radio-button value="multi">多机柜协同</el-radio-button>
+        <el-radio-button value="cascade">RS-485 级联</el-radio-button>
+      </el-radio-group>
+      <el-select v-model="dtu" filterable clearable placeholder="全部 DTU 管理域" style="width:185px" @change="setDomain">
+        <el-option v-for="c in domains.controllers" :key="c.id" :value="c.id" :label="c.code+' · '+c.customer_id" />
+      </el-select>
+      <el-button size="small" @click="downloadBlob('/rack/planned-links/export','rack-plans.xlsx')">导出规划</el-button>
+      <el-button size="small" @click="drawer?.open(dtu || localScope?.default_dtu_id)">管理范围{{ canOperate?'配置':'' }}</el-button>
+      <span v-if="domainError || rackStore.stale" role="alert">读取失败，数据可能已过期</span>
+      <template v-if="view==='single' && localScope">
+        <span>默认域 {{ localScope.domain_label }} · 跨柜规划 {{ remoteLinks.length }}</span>
+        <el-button v-for="m in membership" :key="m.dtu_id" link type="primary" @click="locateController(m.dtu_id)">{{ m.code }} · {{ sourceLabel(m) }}</el-button>
+        <span v-if="snapshot && !snapshot.devices.some(d=>d.deviceType==='ELECTRONIC_PATCH_PANEL')">无电子配线架 / 直连管理</span>
+      </template>
+    </div>
+    <el-dialog v-if="relocation" :model-value="true" title="移动已上架设备" width="480px" append-to-body @close="relocation=undefined">
+      <p>{{ relocation.code }} · 保留设备、端口及规划，移动后须重新核验实际接线。</p>
+      <el-select v-model="relocation.rackId" filterable placeholder="目标机柜">
+        <el-option v-for="r in domains.racks.filter(r=>r.rack_id!==selectedRackId && r.building_id===localScope?.building_id)"
+          :key="r.rack_id" :value="r.rack_id" :label="r.path" />
+      </el-select>
+      <p>起始 U　<el-input-number v-model="relocation.startU" :min="1" :max="60" /></p>
+      <template #footer>
+        <el-button @click="relocation=undefined">取消</el-button>
+        <el-button type="primary" :loading="savingSwitch" :disabled="!relocation.rackId" @click="moveDevice">确认移柜</el-button>
+      </template>
+    </el-dialog>
+    <RackScopeDrawer ref="drawer" :domains="domains" :can-operate="canOperate && !domainError" @refresh="refreshAll" @locate="locate" />
+    <RackCollaboration v-if="view!=='single'" ref="collaboration" :view="view" :domains="domains" :ids="ids"
+      :dtu="dtu" :floors="floors" :rooms="rooms" :can-operate="canOperate && !domainError"
+      @change="ids=$event" @scope="drawer?.open($event)" @locate="locate" />
+    <RackWorkbench v-else
       :loading="rackStore.loading"
       :snapshot="snapshot || undefined"
       :room-name="roomLabel(selectedRoom)"
@@ -1033,7 +1182,7 @@ function readError(error: unknown) {
       :selected-link-id="selectedLinkId"
       :workspace-mode="workspaceMode"
       :planning-first-port-id="quickFirstPortId"
-      :can-operate="canOperate"
+      :can-operate="canOperate && !rackStore.stale"
       @workspace-mode-change="changeWorkspaceMode"
       @rack-click="onRackClick"
       @device-click="onDeviceClick"
@@ -1046,7 +1195,7 @@ function readError(error: unknown) {
       <template #navigation>
         <div class="rack-navigator">
           <div class="rack-navigator-heading">
-            <div><strong>机柜导航</strong><span>{{ racks.length }} 个结果</span></div>
+            <div><strong>机柜导航</strong><span>{{ visibleRacks.length }} 个结果</span></div>
             <el-button text type="primary" @click="loadRacks">查询</el-button>
           </div>
           <div class="rack-navigator-filters">
@@ -1063,7 +1212,7 @@ function readError(error: unknown) {
           </div>
           <div class="rack-navigator-list">
             <button
-              v-for="rack in racks"
+              v-for="rack in visibleRacks"
               :key="rack.id"
               class="rack-navigator-item"
               :class="{ 'is-active': rack.id === selectedRackId }"
@@ -1086,11 +1235,17 @@ function readError(error: unknown) {
               </div>
               <el-progress :percentage="Math.min(100, Math.round(Number(rack.occupiedU || 0) / Math.max(1, Number(rack.capacityU || 1)) * 100))" :show-text="false" />
             </button>
-            <el-empty v-if="!racks.length" description="当前条件下没有机柜" :image-size="56" />
+            <el-empty v-if="!visibleRacks.length" description="当前条件下没有机柜" :image-size="56" />
           </div>
         </div>
       </template>
       <template #status>
+        <div v-if="remoteLinks.length" class="remote-strip">
+          <span v-for="l in remoteLinks" :key="l.id">
+            <el-button link type="primary" @click="openPair(l)">跨柜 #{{ l.id }} · {{ l.switchRackName }}/{{ l.switch_device_id }}/{{ l.switch_port_name }} → {{ l.panelRackName }}/{{ l.panel_device_id }}/{{ l.panel_port_name }}</el-button>
+            <el-button link @click="l.switchRackId===selectedRackId ? locate(l.panelRackId!,l.port_b_id!) : locate(l.switchRackId!,l.port_a_id)">定位远端</el-button>
+          </span>
+        </div>
         <div v-if="snapshot" class="rack-state-strip">
           <span><i class="port-dot idle"></i>空闲端口 {{ statusCounts.IDLE }}</span>
           <span><i class="port-dot correct"></i>配线架 UID 匹配 {{ statusCounts.CORRECT }}</span>
@@ -1110,6 +1265,7 @@ function readError(error: unknown) {
       </template>
       <template v-if="canOperate" #device-actions>
         <div v-if="rackStore.selectedDevice" class="section-actions">
+          <el-button size="small" :disabled="rackStore.stale || domainError" @click="openMove">移柜</el-button>
           <el-button size="small" :icon="Edit" @click="openEditDeviceDialog()">编辑</el-button>
           <el-button size="small" type="danger" plain :icon="Delete" :loading="savingSwitch" @click="deleteSelectedDevice">从机柜移除</el-button>
         </div>
@@ -1122,13 +1278,13 @@ function readError(error: unknown) {
 
       <template #planned-links>
         <RackLinkPlanningPanel
-          ref="planningPanelRef"
+          ref="planningPanelRef" :domains="domains"
           v-if="selectedRackId && snapshot"
           :rack-id="selectedRackId"
           :snapshot="snapshot"
           :floors="floors"
           :rooms="rooms"
-          :can-operate="canOperate"
+          :can-operate="canOperate && !rackStore.stale"
           :selected-link-id="selectedLinkId"
           @link-select="selectLink"
           @refresh="loadVisualization"
@@ -1468,4 +1624,10 @@ function readError(error: unknown) {
 .import-preview-table :deep(.import-invalid-row td) {
   color: #991b1b;
 }
+</style>
+
+<style scoped>
+.scope-bar,.remote-strip{padding:6px 10px;gap:10px;font-size:12px;max-height:76px;overflow:auto;flex-shrink:0}
+.remote-strip{white-space:nowrap;border-bottom:1px solid var(--el-border-color-light)}
+.remote-strip span{margin-right:18px}
 </style>

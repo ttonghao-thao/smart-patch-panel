@@ -2,6 +2,8 @@
 
 ## 恢复检查点
 
+- MR-01 · [多机柜协同](changes/2026-12-20-multi-rack.md) M5 · 2026-12-21 本地实现及隔离验收完成。V32–V33，后端 649 项、前端 172 项、Playwright 42 项通过。交付分支为 fix/cad-recognition-audit，CI 由用户离线确认。下一步按明细完成生产等效副本、目标环境及真实设备验收，MR-02 独立待办。
+
 - DEP-05 · 2026-12-20 · [独立 MQTT Broker](changes/2026-12-20-mqtt-independent.md) 已拆分。旧部署按[迁移步骤](DEPLOYMENT.md#broker)保留数据和设备入口，待现场验证 DTU 上报与响应。
 
 - DEP-04 · 2026-12-20 · [基础镜像预装和按需构建](DEPLOYMENT.md#local-images)在隔离 ARM64 Linux 验证通过。已补齐[完全分步操作](DEPLOYMENT.md#step-by-step)，按 DEP-05 区分 SPP 五服务与独立 Broker。日常使用 `./scripts/build-and-redeploy.sh --local --no-cache --skip-cad`，CAD 变化时去掉 --skip-cad。
@@ -13,6 +15,8 @@
 - 当前工作区以 Git 为准。生产提交、镜像、Flyway 和配置待 [DEP-01](#platform) 现场确认。远端 CI 由用户离线复核。[专题入口](#topics) · [近期任务记录](#近期任务记录)
 
 ## 近期任务记录
+
+- MR-02 · P1 交换机互联规划独立待办。独立建模、全局端口互斥、无虚构配线架或 RFID 副作用。
 
 - DTU-35 · 2026-12-19 · [级联位置按设备上报展示](changes/2026-12-19-status-position.md)。沿用 V31。部署后等待新 Panel STATUS，复核 dtu_001 级联位置 3、5、非阻断提示与真实通信状态。
 

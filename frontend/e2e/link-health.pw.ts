@@ -17,6 +17,8 @@ test('只读诊断保留端口歧义、证据与失败重试', async ({ page }) 
       }
       const rows = url.searchParams.get('q') ? [] : [{
         planned_link_id: 7, status: 'FAULT', rack_id: 8, port_a_id: 9, location: 'LAB / A08',
+        cross_rack: true, switch_path: 'LAB / A08', panel_path: 'LAB / B11',
+        panel_rack_id: 11, port_b_id: 15, link_domain: 'QA01',
         evidence: { rfid: 'CORRECT', management: 'ONLINE', business: 'DOWN', diagnosis: 'AMBIGUOUS', candidates: [3,4] },
         timeline: [{ id: 1, trap_id: 5, port_check: 'DOWN', fact_id: 2, diagnosis: 'TRAP_ONLY' }]
       }];
@@ -27,8 +29,12 @@ test('只读诊断保留端口歧义、证据与失败重试', async ({ page }) 
   await page.goto('/nms/link-health');
   const panel = page.locator('.link-health');
   await expect(panel).toContainText('链路诊断读取失败');
-  await panel.getByText('重试').click();
+  await expect(panel).toContainText('请检查服务状态');
+  await panel.getByRole('button', {name:'重试',exact:true}).click();
   await panel.locator('summary').click();
+  await expect(panel).toContainText('跨柜规划 · LAB / A08 → LAB / B11');
+  await expect(panel).toContainText('实控 DTU QA01');
+  await expect(panel.getByText('定位配线架')).toHaveAttribute('href', /racks.*rackId=11.*portId=15/);
   await expect(panel).toContainText('多个候选');
   await expect(panel).toContainText('3、4');
   await expect(panel).toContainText('管理 在线 · 业务 DOWN');

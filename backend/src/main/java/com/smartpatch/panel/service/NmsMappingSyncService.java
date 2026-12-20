@@ -18,6 +18,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 import org.springframework.web.server.ResponseStatusException;
+import com.smartpatch.panel.rack.RackConflictException;
 
 /**
  * Production business entry for the DTU expected-jumper mapping lifecycle.
@@ -174,6 +175,8 @@ public class NmsMappingSyncService {
         result.put("clearMappingCount", rows.size() - expectedMappingCount);
         result.put("outsideCurrentRackPortCount", outsideCurrentRackPortCount);
         result.put("hasOutsideCurrentRackPorts", outsideCurrentRackPortCount > 0);
+        result.put("rackPortCounts", rows.stream().collect(java.util.stream.Collectors.groupingBy(
+            row -> row.get("rack_id")==null ? "未上架" : String.valueOf(row.get("rack_id")), java.util.stream.Collectors.counting())));
         result.put("panels", List.copyOf(panelSummaries.values()));
         return result;
     }
@@ -205,7 +208,7 @@ public class NmsMappingSyncService {
                      and panel_port.port_id = nms.port_no
                     join planned_port_links link
                       on link.status = 'ACTIVE'
-                     and link.rack_id = ?
+                     and ? in (link.rack_id,port_rack(link.port_b_id))
                      and (link.port_a_id = panel_port.id or link.port_b_id = panel_port.id)
                     where target.command_id = command.id
                   )
@@ -254,11 +257,14 @@ public class NmsMappingSyncService {
                 join devices panel_device on panel_device.id = panel_port.device_id
                 join dtu_panels on dtu_panels.device_id = panel_device.id and dtu_panels.active = true
                 join dtu_controllers dtu on dtu.id = dtu_panels.dtu_id and dtu.archived = false
+                  and (panel_device.customer_id is null or panel_device.customer_id=dtu.customer_id)
+                  and not exists(select from dtu_panels other where other.device_id=panel_device.id
+                      and other.active and other.id<>dtu_panels.id)
                 left join dtu_port_states panel_state
                   on panel_state.dtu_id = dtu_panels.dtu_id
                  and panel_state.panel_id = dtu_panels.panel_id
                  and panel_state.port_id = panel_port.port_id
-                where link.id = ? and link.rack_id = ? and link.status = 'ACTIVE'
+                where link.id = ? and ? in (link.rack_id,port_rack(link.port_b_id)) and link.status = 'ACTIVE'
                 """,
                 linkId,
                 rackId
@@ -275,7 +281,7 @@ public class NmsMappingSyncService {
             from planned_port_links link
             join ports panel_port on panel_port.id = link.port_b_id
             join dtu_panels panel on panel.device_id = panel_port.device_id and panel.active = true
-            where link.rack_id = ? and link.status = 'ACTIVE' and panel.dtu_id = ?
+            where ? in (link.rack_id,port_rack(link.port_b_id)) and link.status = 'ACTIVE' and panel.dtu_id = ?
             """,
             Integer.class,
             rackId,
@@ -287,20 +293,29 @@ public class NmsMappingSyncService {
     }
 
     private List<Map<String, Object>> allMappingRows(Long dtuId) {
-        return jdbcTemplate.queryForList(
+        var rows = jdbcTemplate.queryForList(
             """
-            select nms.panel_id, nms.port_no, nms.expected_jumper_uid, panel_device.rack_id
+            select nms.panel_id, nms.port_no, nms.expected_jumper_uid, panel_device.rack_id,
+                   (panel_device.id is null or dtu.archived or
+                       (panel_device.customer_id is not null and panel_device.customer_id<>dtu.customer_id)
+                       or exists(select from dtu_panels other where other.device_id=panel.device_id
+                           and other.active and other.id<>panel.id)) as unsafe_target
             from nms_patch_panel_ports nms
             join dtu_panels panel
               on panel.dtu_id = nms.dtu_id
              and panel.panel_id = nms.panel_id
              and panel.active = true
+            join dtu_controllers dtu on dtu.id=panel.dtu_id
             left join devices panel_device on panel_device.id = panel.device_id
             where nms.dtu_id = ?
             order by nms.panel_id, nms.port_no
             """,
             dtuId
         );
+        if (rows.stream().anyMatch(row -> Boolean.TRUE.equals(row.get("unsafe_target")))) {
+            throw conflict("全量映射包含归属不明确或客户不匹配的配线架，请先核对 DTU 注册关系");
+        }
+        return rows;
     }
 
     private void requireMappingTarget(Long dtuId, String panelId, Integer portNo) {
@@ -364,7 +379,7 @@ public class NmsMappingSyncService {
     }
 
     private ResponseStatusException conflict(String message) {
-        return new ResponseStatusException(HttpStatus.CONFLICT, message);
+        return new RackConflictException(message);
     }
 
     private Map<String, Object> auditPayload(String mode, String expectedUid, Object commandId) {

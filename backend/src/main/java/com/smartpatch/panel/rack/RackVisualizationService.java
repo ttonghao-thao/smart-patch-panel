@@ -25,15 +25,20 @@ public class RackVisualizationService {
     private final PortTopologyService topologyService;
 
     public Map<String, Object> visualization(Long rackId) {
+        return visualization(rackId, null);
+    }
+
+    public Map<String, Object> visualization(Long rackId, java.util.Set<Object> emittedLinks) {
         Map<String, Object> rack = jdbcTemplate.queryForMap(
             """
                 select rack.id, rack.room_id as "roomId", room.name as "roomName",
                        floor.id as "floorId", floor.name as "floorName",
                        building.id as "buildingId", building.name as "buildingName",
+                       scope.default_dtu_id as "defaultManagementDomainId", scope.domain_label as "domainLabel",
                        rack.code, rack.name, rack.capacity_u as "capacityU",
                        rack.status, rack.rack_side as "rackSide", rack.display_order as "displayOrder",
                        rack.width_mm as "widthMm", rack.depth_mm as "depthMm", rack.height_mm as "heightMm", rack.remark
-                from racks rack
+                from racks rack join rack_domains scope on scope.rack_id=rack.id
                 left join rooms room on room.id = rack.room_id
                 left join floors floor on floor.id = room.floor_id
                 left join buildings building on building.id = floor.building_id
@@ -41,22 +46,23 @@ public class RackVisualizationService {
                 """,
             rackId
         );
+        var sources = jdbcTemplate.queryForList(
+            "select dtu_id,sources from dtu_rack_scope where rack_id=? order by dtu_id", rackId);
+        rack.put("managementRelationSources", sources);
+        rack.put("managementDomainIds", sources.stream().map(item -> item.get("dtu_id")).toList());
         List<Map<String, Object>> devices = jdbcTemplate.queryForList(
             """
                 select d.id, d.rack_id as "rackId", d.device_id as "deviceId",
                        d.device_type as "deviceType", (dtype.builtin = false) as "genericDevice", d.source_type as "sourceType", d.customer_id as "customerId",
+                       owner.dtu_id as "controllingDtuId",
                        d.vendor, d.model, d.model_id as "modelId",
                        d.ip_address as "ipAddress",
                        d.snmp_version as "snmpVersion", d.snmp_community as "snmpCommunity",
                        d.start_u as "startU", coalesce(dm.u_height, d.u_height) as "uHeight", d.depth_mm as "depthMm", d.status,
-                       (select panel.dtu_id from dtu_panels panel
-                        where panel.device_id = d.id and panel.active = true
-                        order by panel.last_seen_at desc nulls last, panel.id limit 1) as "dtuControllerId",
-                       (select controller.code from dtu_panels panel
-                        join dtu_controllers controller on controller.id = panel.dtu_id
-                        where panel.device_id = d.id and panel.active = true
-                        order by panel.last_seen_at desc nulls last, panel.id limit 1) as "dtuCode"
+                       owner.dtu_id as "dtuControllerId", controller.code as "dtuCode"
                 from devices d
+                left join panel_asset_ownership owner on owner.device_id=d.id
+                left join dtu_controllers controller on controller.id=owner.dtu_id
                 left join device_models dm on dm.id = d.model_id
                 left join device_types dtype on dtype.code = d.device_type
                 where d.rack_id = ?
@@ -64,6 +70,11 @@ public class RackVisualizationService {
                 """,
             rackId
         );
+        var auth = org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
+        if (emittedLinks != null || auth == null || auth.getAuthorities().stream().noneMatch(a ->
+            "ROLE_ADMIN".equals(a.getAuthority()) || "ROLE_SUPER_ADMIN".equals(a.getAuthority()))) {
+            devices.forEach(d -> d.remove("snmpCommunity"));
+        }
         List<PortStatusView> statuses = statusService.statusesForRack(rackId);
         List<Map<String, Object>> deviceDetails = new ArrayList<>();
         for (Map<String, Object> device : devices) {
@@ -128,7 +139,8 @@ public class RackVisualizationService {
             "rack", rack,
             "devices", devices,
             "deviceDetails", deviceDetails,
-            "plannedLinks", topologyService.plannedLinks(rackId),
+            "plannedLinks", topologyService.plannedLinks(rackId).stream()
+                .filter(link -> emittedLinks == null || emittedLinks.add(link.get("id"))).toList(),
             "portStatuses", statuses,
             "alerts", jdbcTemplate.queryForList(
                 """

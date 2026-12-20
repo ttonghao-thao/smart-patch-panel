@@ -30,7 +30,7 @@ public class NmsSwitchPortalController {
     private final NmsOperationAuditService operationAuditService;
 
     private static final String SWITCH_FIELDS = """
-        sw.id, sw.customer_id, coalesce(sw.switch_code, device.device_id) as switch_code,
+        scope.domain_label,scope.default_dtu_id,sw.id, sw.customer_id, coalesce(sw.switch_code, device.device_id) as switch_code,
         coalesce(sw.switch_name, device.device_id) as switch_name,
         coalesce(device.ip_address, sw.mgmt_ip) as mgmt_ip, coalesce(device.vendor, sw.vendor) as vendor,
         coalesce(device.model, sw.model) as model, sw.sys_name, sw.sys_descr, sw.sys_object_id,
@@ -51,12 +51,14 @@ public class NmsSwitchPortalController {
         from nms_switches sw left join devices device on device.id = sw.device_id
         left join device_models model on model.id = device.model_id
         left join racks rack on rack.id = coalesce(device.rack_id, sw.rack_id)
+        left join rack_domains scope on scope.rack_id=device.rack_id
         """;
 
     private static final String ASSET_SOURCE = """
         from devices device left join nms_switches sw on sw.device_id = device.id
         left join device_models model on model.id = device.model_id
         left join racks rack on rack.id = coalesce(device.rack_id, sw.rack_id)
+        left join rack_domains scope on scope.rack_id=device.rack_id
         """;
 
     @GetMapping("/api/switches")
@@ -70,9 +72,12 @@ public class NmsSwitchPortalController {
     @GetMapping("/api/switches/assets")
     public Map<String, Object> switchAssets(
         @RequestParam(defaultValue = "1") int current, @RequestParam(defaultValue = "20") int size,
-        @RequestParam(required = false) String keyword, @RequestParam(defaultValue = "false") boolean snmpOnly
+        @RequestParam(required = false) String keyword, @RequestParam(defaultValue = "false") boolean snmpOnly,
+        @RequestParam(required=false) Long rackId,@RequestParam(required=false) Long domainId
     ) {
         var query = switchSearch(keyword).and("upper(device.device_type) = 'SWITCH' and device.status = 'ACTIVE'");
+        if (rackId!=null) query.and("device.rack_id=?",rackId);
+        if (domainId!=null) query.and("scope.default_dtu_id=?",domainId);
         if (snmpOnly) {
             query.and("""
                 nullif(btrim(device.ip_address), '') is not null

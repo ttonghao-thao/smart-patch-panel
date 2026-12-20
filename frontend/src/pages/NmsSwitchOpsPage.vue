@@ -26,6 +26,9 @@ const portRequest = useOpsRequest();
 const observed = useOpsRequest();
 const macRequest = useOpsRequest();
 const detailHistory = useOpsRequest();
+const rackId=ref<number>(),domainId=ref<number>();
+const domains=ref<import('../types/rackDomains').Domains>();
+http.get('/dtu-management-domains').then(({data})=>domains.value=data).catch(()=>ElMessage.warning('机柜与管理域筛选加载失败'));
 const assetId = ref<number>();
 const switchRow = computed(() => selection.data.value);
 const switchId = computed<number | undefined>(() => switchRow.value?.id || undefined);
@@ -233,7 +236,13 @@ watch(macPage, () => void loadMac());
 <template>
   <OpsWorkspace title="交换机运维" description="查看配置端口、SNMP 观测和最近一次成功采集的 MAC 快照。">
     <template #actions>
-      <OpsSwitchSelector asset :model-value="assetId" @update:model-value="choose" />
+      <el-select v-model="rackId" clearable filterable placeholder="全部物理机柜" style="width:155px">
+        <el-option v-for="r in domains?.racks" :key="r.rack_id" :label="r.path" :value="r.rack_id" />
+      </el-select>
+      <el-select v-model="domainId" clearable filterable placeholder="全部默认域" style="width:150px">
+        <el-option v-for="c in domains?.controllers" :key="c.id" :label="c.code+' · '+c.customer_id" :value="c.id" />
+      </el-select>
+      <OpsSwitchSelector :rack-id="rackId" :domain-id="domainId" asset :model-value="assetId" @update:model-value="choose" />
       <el-button :icon="Refresh" :loading="selection.loading.value" @click="loadSwitch()">刷新视图</el-button>
       <el-button v-if="canOperate" type="primary" :icon="Cpu" :disabled="!switchRow?.snmp_ready || !switchId"
         :loading="polling === switchId && !!switchId" @click="collect">立即采集</el-button>
@@ -246,6 +255,7 @@ watch(macPage, () => void loadMac());
         <strong>{{ switchRow.switch_name }}</strong><OpsStatus :value="switchRow.online_status" />
         <span>{{ switchRow.switch_code }} · {{ displayValue(switchRow.mgmt_ip) }} · {{ [switchRow.vendor, switchRow.model].filter(Boolean).join(' ') }}</span>
         <span class="ops-muted">SNMP {{ switchRow.snmp_ready ? displayValue(switchRow.snmp_version) : '未配置' }}</span>
+        <span>默认域 {{ switchRow.domain_label || '未关联' }}</span>
         <router-link v-if="switchRow.rack_id" :to="{ path:'/racks', query:{ rackId:switchRow.rack_id, deviceId:switchRow.device_id } }">{{ switchRow.rack_name }}</router-link>
       </div>
       <dl class="ops-detail">

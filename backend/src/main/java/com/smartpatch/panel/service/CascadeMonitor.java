@@ -30,6 +30,7 @@ public class CascadeMonitor {
 
     private static String panelLabel(Map<String,Object> row) {
         String panel = Objects.toString(row.get("panel_id"),"");
+        if (row.get("panel_rack")!=null) panel += "（"+row.get("panel_rack")+"）";
         return row.get("position")==null ? panel : "位置 " + row.get("position") + (panel.isEmpty() ? "" : " " + panel);
     }
 

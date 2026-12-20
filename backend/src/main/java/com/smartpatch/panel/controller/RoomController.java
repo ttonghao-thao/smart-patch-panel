@@ -170,6 +170,7 @@ public class RoomController extends BaseCrudController<Room> {
     }
 
     private void cleanRoomResources(Long roomId) {
+        com.smartpatch.panel.rack.RackDeletionGuard.check(jdbcTemplate, "Room", roomId);
         jdbcTemplate.update(
             """
                 delete from ports

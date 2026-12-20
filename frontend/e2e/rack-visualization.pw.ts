@@ -571,3 +571,63 @@ test('fits both rack faces and preserves the wheel anchor, panning and read-only
   await expect.poll(unitLabelSizes).toEqual(fitLabelSizes);
   expect(writes).toEqual([]);
 });
+
+test('multi-rack real hotspots, rear, remote planning, domain drawer and cascade', async ({ page }, info) => {
+  const writes = await installRackApi(page);
+  const racks = [43,44,45].map(id=>({id,code:'R'+id,name:'机柜'+id,capacityU:42,buildingId:1}));
+  const members = racks.map((r,i)=>({rack_id:r.id,dtu_id:7,code:'DTU-7',sources:['HOST','PANEL_CONTROL','MANUAL'][i],panel_count:i===1?1:0}));
+  await page.route('**/api/dtu-management-domains',route=>route.fulfill({json:{
+    racks:racks.map(r=>({rack_id:r.id,rack_name:r.name,building_id:1,path:'一楼 / '+r.name,default_dtu_id:7,domain_label:'DTU-7'})),
+    controllers:[{id:7,code:'DTU-7',building_id:1,customer_id:'QA',rack_id:43}],members
+  }}));
+  await page.route('**/api/dtu-ports/cascades',route=>route.fulfill({json:[{
+    orderConfirmed:false,warning:'级联位置未确认',summary:{dtuId:7,code:'DTU-7',controller:{rack:'机柜43'},panels:[
+      {panel_id:'PP-1',rack_id:44,panel_rack:'机柜44',start_u:28,address:5,communication:'UNKNOWN'}
+    ]}
+  }]}));
+  const link = { id:27, rack_id:43, switchRackId:43, panelRackId:44,switchRackName:'机柜43',panelRackName:'机柜44',
+    crossRack:true,source:'MANUAL',port_a_id:1101,port_b_id:1401,switch_port_name:'GE1',panel_port_name:'P1',verification_state:'UNKNOWN' };
+  await page.route('**/api/racks/snapshots?*',route=>route.fulfill({json:racks.map((rack,i)=>{
+    const deviceDetails=[device([11,14,16][i],rack.id,28,i===1?1:0)];
+    return {rack,deviceDetails,devices:deviceDetails.map(d=>d.device),plannedLinks:i===0?[link]:[],alerts:[],portStatuses:[]};
+  })}));
+  await page.route('**/planned-links/precheck',route=>route.fulfill({json:{switchPortId:1102,panelPortId:1402}}));
+  await openRack(page,43);
+  await useMode(page,'多机柜协同');
+  await expect(page.locator('.stage article')).toHaveCount(3);
+  await expect(page.getByText(/跨柜规划 1$/)).toBeVisible();
+  const check = async () => expect.poll(()=>page.evaluate(()=>{
+    const line=document.querySelector<SVGPathElement>('.business path');
+    if(!line) return 999;
+    return Math.max(...[1101,1401].map((id,i)=>{
+      const p=line.getPointAtLength(i*line.getTotalLength()).matrixTransform(line.getScreenCTM()!);
+      const box=document.querySelector('[data-rack-port-id="'+id+'"]')!.getBoundingClientRect();
+      return Math.hypot(p.x-box.x-box.width/2,p.y-box.y-box.height/2);
+    }));
+  })).toBeLessThan(2);
+  await check();
+  await page.getByText('＋',{exact:true}).click();
+  await check();
+  await page.getByText('看背面').first().click();
+  await expect(port(page,1101)).toHaveCount(0);
+  await expect(page.locator('.business path')).toHaveCount(0);
+  await page.getByText('看正面').first().click();
+  await check();
+  await page.screenshot({path:info.outputPath('multi.png')});
+  await port(page,1102).click();
+  await port(page,1402).click();
+  await expect(page.locator('.planning-dialog')).toBeVisible();
+  await page.locator('.planning-dialog').getByRole('button',{name:/创建|确认|保存/}).last().click();
+  await expect.poll(()=>writes.some(w=>w.path==='/api/racks/43/planned-links' && w.data.portBId===1402)).toBeTruthy();
+  await page.route('**/api/racks/snapshots?*', route=>route.fulfill({status:503,json:{message:'读取快照失败'}}));
+  await page.getByRole('button',{name:'刷新',exact:true}).first().click();
+  await expect(page.getByText(/数据可能已过期/).first()).toBeVisible();
+  await expect(page.locator('.stage article')).toHaveCount(3);
+  await expect(page.locator('.endpoint-planning-section')).toHaveCount(0);
+  await useMode(page,'管理范围配置');
+  await expect(page.getByText('解除人工关联',{exact:true})).toBeVisible();
+  await page.keyboard.press('Escape');
+  await useMode(page,'RS-485 级联');
+  await expect(page.getByText('级联位置未确认')).toBeVisible();
+  await expect(page.locator('.node')).toHaveCount(1);
+});

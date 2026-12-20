@@ -30,6 +30,11 @@ public class TemplateImportController {
         return templateExcelImportService.validateStaticLinks(file);
     }
 
+    @GetMapping("/rack/planned-links/export")
+    public ResponseEntity<byte[]> exportPlans() throws IOException {
+        return xlsx("rack-plans.xlsx",templateExcelImportService.exportRackPlans());
+    }
+
     @GetMapping("/rack/static-links/import/template")
     public ResponseEntity<byte[]> staticLinkTemplate() throws IOException {
         return xlsx("static-links-template.xlsx", templateExcelImportService.staticLinkTemplate());

@@ -44,11 +44,14 @@ export interface RackDevice {
   uHeight: number;
   depthMm?: number | null;
   status?: string;
+  controllingDtuId?: number | null;
   dtuControllerId?: number | null;
   dtuCode?: string | null;
 }
 
 export interface RackPort {
+  port_purpose?: string;
+  planned_link_id?: number | null;
   id: number;
   device_id?: number | null;
   port_id: number;
@@ -108,6 +111,14 @@ export interface DeviceDetail {
 }
 
 export interface PortLink {
+  switchRackId?: number;
+  panelRackId?: number | null;
+  switchRackName?: string;
+  panelRackName?: string | null;
+  crossRack?: boolean;
+  controllingDtuId?: number | null;
+  switchDomain?: string;
+  defaultManagementDomainId?: number | null;
   id: number;
   rack_id: number;
   port_a_id: number;

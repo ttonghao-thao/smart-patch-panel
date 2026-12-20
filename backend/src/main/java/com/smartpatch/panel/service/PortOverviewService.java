@@ -426,6 +426,9 @@ public class PortOverviewService {
                    planned.link_label as "plannedLinkLabel", planned.peer_port_id as "plannedPeerPortId",
                    planned.info_point_id as "infoPointDbId", info.code as "infoPointCode", info.name as "infoPointName",
                    planned_peer.port_id as "plannedPeerBusinessPortId", planned_peer.port_name as "plannedPeerPortName",
+                   planned_device.rack_id as "peerRackId",peer_rack.name as "peerRackName",
+                   coalesce(device.rack_id<>planned_device.rack_id,false) as "crossRack",
+                   loc.link_domain as "linkDomain",loc.controlling_dtu_id as "controllingDtuId",
                    planned_device.device_id as "plannedPeerDeviceId", planned_device.device_type as "plannedPeerDeviceType",
                    verification.state as "verificationState", verification.reason_code as "verificationReasonCode",
                    verification.verification_level as "verificationLevel", verification.verified_at as "verifiedAt"
@@ -460,6 +463,8 @@ public class PortOverviewService {
             left join info_points info on info.id = planned.info_point_id
             left join ports planned_peer on planned_peer.id = planned.peer_port_id
             left join devices planned_device on planned_device.id = planned_peer.device_id
+            left join racks peer_rack on peer_rack.id=planned_device.rack_id
+            left join rack_link_locations loc on loc.id=planned.id
             left join planned_link_verifications verification on verification.planned_link_id = planned.id
             where device.status = 'ACTIVE' and device.device_type <> 'DTU'
             """);

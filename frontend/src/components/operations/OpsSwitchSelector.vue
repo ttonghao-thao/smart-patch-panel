@@ -5,7 +5,7 @@ import { useOpsRequest, type OpsRow } from '../../utils/operations';
 import OpsStatus from './OpsStatus.vue';
 
 const model = defineModel<number | number[]>();
-const props = defineProps<{ asset?: boolean; snmpOnly?: boolean; multiple?: boolean; placeholder?: string; disabled?: boolean }>();
+const props = defineProps<{ rackId?: number; domainId?:number; asset?: boolean; snmpOnly?: boolean; multiple?: boolean; placeholder?: string; disabled?: boolean }>();
 const request = useOpsRequest();
 const selected = useOpsRequest<OpsRow[]>();
 const keyword = ref('');
@@ -25,7 +25,7 @@ const rows = computed(() => {
 
 async function load() {
   const result = await request.run(signal => http.get(source.value, {
-    signal, params: { keyword: keyword.value, current: current.value, size, snmpOnly: props.snmpOnly }
+    signal, params: { rackId:props.rackId,domainId:props.domainId,keyword: keyword.value, current: current.value, size, snmpOnly: props.snmpOnly }
   }).then(response => response.data));
   if (result) {
     for (const row of result.records) if (ids().includes(idOf(row))) selectedCache.set(idOf(row), row);
@@ -51,6 +51,11 @@ watch(model, () => {
   })), true);
 }, { immediate: true });
 
+watch(()=>[props.rackId,props.domainId],()=>{
+  selectedCache.clear();
+  model.value=undefined;
+  search('');
+});
 function search(value: string) {
   keyword.value = value;
   current.value = 1;

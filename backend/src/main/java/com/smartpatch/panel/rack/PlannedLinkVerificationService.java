@@ -140,6 +140,9 @@ public class PlannedLinkVerificationService {
         result.put("reasonCode", decision.reasonCode());
         result.put("verificationLevel", decision.level());
         rackEventPublisher.publishAfterCommit(rackId, "LINK_VERIFICATION_CHANGED", result);
+        if (row.get("panel_rack_id") instanceof Number remote && remote.longValue()!=rackId) {
+            rackEventPublisher.publishAfterCommit(remote.longValue(), "LINK_VERIFICATION_CHANGED", result);
+        }
         applicationEventPublisher.publishEvent(PortOverviewChanged.link("LINK_VERIFICATION_CHANGED", linkId));
     }
 
@@ -197,7 +200,7 @@ public class PlannedLinkVerificationService {
     private List<Map<String, Object>> evidenceRows(Long linkId) {
         return jdbcTemplate.queryForList(
             """
-                select link.id, link.rack_id,
+                select link.id, link.rack_id,port_rack(link.port_b_id) as panel_rack_id,
                        panel_state.physical_status as panel_status,
                        panel_state.jumper_uid as panel_jumper_uid,
                        (panel.online and dtu.online_status = 'ONLINE' and not dtu.archived) as panel_online,

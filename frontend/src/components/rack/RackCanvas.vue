@@ -10,6 +10,7 @@ import RackDeviceItem from './RackDeviceItem.vue';
 import RackFrame from './RackFrame.vue';
 
 const props = withDefaults(defineProps<{
+  face?: 'front' | 'rear';
   rack: Rack;
   snapshot: RackVisualizationSnapshot;
   selectedDeviceId?: string;
@@ -149,7 +150,7 @@ onUnmounted(() => {
       当前机柜暂无已上架设备
     </div>
     <template v-else>
-      <div class="rack-face">
+      <div v-if="face !== 'rear'" class="rack-face">
         <h3 v-if="!compactLayout" class="rack-face-label">正面</h3>
         <div class="rack-stage" :style="stageStyle">
           <RackFrame :geometry="geometry" />
@@ -180,7 +181,7 @@ onUnmounted(() => {
               :width="rect.width"
               :height="rect.height"
               fill-mounting-width
-              :device="device"
+              :device="device" :data-rack-device-id="device.id"
               :selected-device-id="selectedDeviceId"
               :selected-port-id="selectedPortId"
               :planning-mode="Boolean(planningFirstPortId)"
@@ -194,7 +195,7 @@ onUnmounted(() => {
           </div>
         </div>
       </div>
-      <div v-if="!compactLayout" class="rack-face rack-rear-face" @click.stop>
+      <div v-if="!compactLayout && face !== 'front'" class="rack-face rack-rear-face" @click.stop>
         <h3 class="rack-face-label">背面</h3>
         <div class="rack-rear-stage" :style="stageStyle">
           <RackFrame :geometry="geometry" />

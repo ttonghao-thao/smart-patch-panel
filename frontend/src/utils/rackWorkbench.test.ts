@@ -328,7 +328,7 @@ describe('rack workbench model', () => {
     expect(rackWorkbenchSource).not.toContain('只显示有设备 U 位');
     expect(rackWorkbenchSource).not.toContain('空 U 位已折叠，U 位编号保持真实位置');
     expect(rackWorkbenchSource).not.toContain('value="planning"');
-    expect(rackPageSource).toContain('!canOperate.value || !snapshot.value');
+    expect(rackPageSource).toContain('!canOperate.value || rackStore.stale || !snapshot.value');
     expect(rackCanvasSource).toContain(':planning-mode="Boolean(planningFirstPortId)"');
     expect(rackPageSource).toContain('/planned-links/precheck');
     expect(rackLinkPlanningPanelSource).toContain('@click="checkAndOpenPlanning"');

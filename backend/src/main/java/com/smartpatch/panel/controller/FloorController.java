@@ -418,6 +418,7 @@ public class FloorController extends BaseCrudController<Floor> {
     }
 
     private void cleanFloorResources(Long floorId) {
+        com.smartpatch.panel.rack.RackDeletionGuard.check(jdbcTemplate, "Floor", floorId);
         jdbcTemplate.update(
             """
                 delete from ports

@@ -193,3 +193,11 @@ commands/command_logs、查询等待集合和映射目标描述控制生命周�
 [V24](../backend/src/main/resources/db/final-schema/V24__type_icons_access.sql) 为 info_point_types 和 device_types 增加可空 icon_key。信息点按 service_type 查用途，保留 point_type，颜色沿用 info_point_types.color。实例不存图标。设备分类 category_name 仅保留历史数据与接口兼容，不参与业务判断。supports_access、supports_downstream、supports_management 控制新增登记、下挂、管理关系。既有类型默认保留原能力，内置配线架、理线架默认关闭三项。既有引用仍可展示和解除。
 
 access_assets 只投影资产编码、类型、品牌、型号、IP 和状态等非凭据字段。access_inventory 以 asset_id 引用的资产为准，未绑定时使用轻量资料。登记编码、名称为接入记录标识。mode 保留 V23 角色或旧模式，forwarding_mode 单独表示转发。登记事件在 context.point_id 保存当时目标根点，context.before 记录变更前路径。旧事件仅按已有记录查找，无法确认的级联旧归属不回填。
+
+## 多机柜归属与规划
+
+V32 的管理域主键为 dtu_controllers.id。设备物理位置由 devices.rack_id、start_u 定义，真实控制沿用注册关系及 V18 panel_asset_ownership。控制器与面板可分柜安装。自动关系来自控制器安装 HOST 和实控面板所在柜 PANEL_CONTROL。人工关联 MANUAL 仅供运维组织。dtu_rack_scope 合并同一 DTU、同柜的多种来源，离线不解除，归档退出有效域。未上架不补位置。
+
+dtu_rack_relations 仅保存人工或显式默认配置。每对主键唯一，每柜最多一个显式默认。rack_domains 在无显式默认时取唯一候选，零候选为未关联，多候选待指定。失效默认须清理，不能转为人工关联。移除人工来源时保留自动事实。交换机和直连信息点采用安装柜默认域，经配线架的链路采用面板实际控制者。
+
+V33 的 ACTIVE planned_port_links 一行代表一条规划。port_a_id 为交换机端，rack_id 为交换机安装柜兼容锚点。port_b_id 为空表示直连，否则通过端口和设备定位配线架柜。rack_link_locations 提供双端位置。按柜分别计入，合并按 link ID 去重。活动端口、信息点独占，静态来源保留原有编辑限制。有效移柜保留资产、端口与规划 ID，更新版本和锚点。跨柜规划须显式解除后才能卸载或删除关联资产、机柜及上级空间。单柜卸载沿用原清理规则。历史告警保留事发位置。

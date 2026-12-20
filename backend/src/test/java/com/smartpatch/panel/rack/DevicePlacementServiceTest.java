@@ -40,7 +40,7 @@ class DevicePlacementServiceTest {
         device.setUHeight(1);
         device.setIpAddress("192.0.2.1");
         when(jdbc.queryForObject(contains("join rooms"), eq(Long.class), eq(9L))).thenReturn(1L);
-        when(jdbc.queryForObject("select capacity_u from racks where id = ?", Integer.class, 9L)).thenReturn(42);
+        when(jdbc.queryForObject("select capacity_u from racks where id = ? for update", Integer.class, 9L)).thenReturn(42);
         when(jdbc.queryForMap(contains("from device_models"), eq(3L)))
             .thenReturn(Map.of("modelCode", "CABLE-2U", "deviceCategory", "CABLE_MANAGER", "uHeight", 2));
         when(jdbc.query(anyString(), ArgumentMatchers.<RowMapper<DevicePlacementService.OccupiedRange>>any(),
@@ -115,7 +115,7 @@ class DevicePlacementServiceTest {
         device.setSnmpVersion("v2c");
         device.setSnmpCommunity("public");
         when(jdbcTemplate.queryForObject(contains("join rooms"), eq(Long.class), eq(9L))).thenReturn(1L);
-        when(jdbcTemplate.queryForObject("select capacity_u from racks where id = ?", Integer.class, 9L)).thenReturn(42);
+        when(jdbcTemplate.queryForObject("select capacity_u from racks where id = ? for update", Integer.class, 9L)).thenReturn(42);
         when(jdbcTemplate.queryForMap(contains("from device_models"), eq(3L)))
             .thenReturn(Map.of("modelCode", "SW-24", "deviceCategory", "SWITCH", "uHeight", 1));
         when(jdbcTemplate.query(
@@ -146,7 +146,7 @@ class DevicePlacementServiceTest {
         device.setStartU(41);
         device.setUHeight(1);
         when(jdbcTemplate.queryForObject(contains("join rooms"), eq(Long.class), eq(9L))).thenReturn(1L);
-        when(jdbcTemplate.queryForObject("select capacity_u from racks where id = ?", Integer.class, 9L)).thenReturn(42);
+        when(jdbcTemplate.queryForObject("select capacity_u from racks where id = ? for update", Integer.class, 9L)).thenReturn(42);
         when(jdbcTemplate.queryForMap(contains("from device_models"), eq(3L)))
             .thenReturn(Map.of("modelCode", "PP-24", "deviceCategory", "ELECTRONIC_PATCH_PANEL", "uHeight", 2));
         when(jdbcTemplate.query(
@@ -171,7 +171,7 @@ class DevicePlacementServiceTest {
         device.setStartU(10);
         device.setUHeight(1);
         when(jdbcTemplate.queryForObject(contains("join rooms"), eq(Long.class), eq(9L))).thenReturn(1L);
-        when(jdbcTemplate.queryForObject("select capacity_u from racks where id = ?", Integer.class, 9L)).thenReturn(42);
+        when(jdbcTemplate.queryForObject("select capacity_u from racks where id = ? for update", Integer.class, 9L)).thenReturn(42);
         when(jdbcTemplate.queryForMap(contains("from device_models"), eq(3L)))
             .thenReturn(Map.of("modelCode", "DTU-4", "deviceCategory", "DTU", "uHeight", 1));
         when(jdbcTemplate.query(
@@ -242,7 +242,7 @@ class DevicePlacementServiceTest {
         device.setSnmpCommunity("public");
         device.setStartU(1);
         when(jdbcTemplate.queryForObject(contains("join rooms"), eq(Long.class), eq(9L))).thenReturn(1L);
-        when(jdbcTemplate.queryForObject("select capacity_u from racks where id = ?", Integer.class, 9L)).thenReturn(42);
+        when(jdbcTemplate.queryForObject("select capacity_u from racks where id = ? for update", Integer.class, 9L)).thenReturn(42);
         when(jdbcTemplate.queryForMap(contains("from device_models"), eq(3L)))
             .thenReturn(Map.of("modelCode", "PP-24", "deviceCategory", "ELECTRONIC_PATCH_PANEL", "uHeight", 1));
         when(jdbcTemplate.query(

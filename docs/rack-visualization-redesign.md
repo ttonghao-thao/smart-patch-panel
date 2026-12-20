@@ -31,3 +31,9 @@
 - [原始设计、首版截图及验收证据](archive/designs/2026-12-06-rack-visualization-redesign.md#实施与验收记录)
 - [安装尺寸校准与 SNMP 选填](changes/2026-12-07-rack-dimensions-optional-snmp.md) · [全柜适配](changes/2026-12-07-rack-fit-cad-floor-review.md) · [正背面、双面与刷新](changes/2026-12-08-rack-rear-and-port-refresh.md)
 - [当前待验与样张风险](TASK_BOARD.md#assets)
+
+## 多柜坐标与图层
+
+MultiRackCanvas 在 WorkbenchLayout 内按柜复用 RackCanvas、正式设备样张和相同 U 位几何。柜内由原画布绘制，跨柜按两端可见 DOM 热区中心相对滚动内容原点计算 SVG。缩放、排序、样张加载、容器变化重新测量。背面及未显示端仅保留摘要。小尺寸热区不加占位边框，初次加载优先可点选，使用适配查看全局。
+
+蓝色跨柜规划、柜内规划、直连标识与青色 RS-485 分层。人工关联为默认关闭的虚线。异常附状态文字。机柜排序不改变物理总线顺序，位置未知、缺报和离线沿用监控证据。选端后可在弹窗核对实际控制者、两端位置和信息点，规划成功仍需现场核验。

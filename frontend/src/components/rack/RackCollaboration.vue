@@ -1,0 +1,203 @@
+<script setup lang="ts">
+import { computed, onUnmounted, ref, watch, nextTick } from 'vue';
+import { ElMessage } from 'element-plus';
+import WorkbenchLayout from '../WorkbenchLayout.vue';
+import MultiRackCanvas from './MultiRackCanvas.vue';
+import RackLinkPlanningPanel from './RackLinkPlanningPanel.vue';
+import http from '../../api/http';
+import { readApiErrorMessage } from '../../utils/apiError';
+import { formatDateTime } from '../../utils/opsMonitor';
+import { sourceLabel, type Cascade, type Domains } from '../../types/rackDomains';
+import type { PortLink, RackVisualizationSnapshot } from '../../types/rackVisualization';
+
+const props = defineProps<{
+  view:string; domains:Domains; ids:number[]; dtu?:number; canOperate:boolean;
+  floors:{id:number;buildingId:number;name:string}[];
+  rooms:{id:number;floorId:number;name:string;code?:string}[];
+}>();
+const emit = defineEmits<{ change:[ids:number[]]; locate:[rack:number,port?:number,device?:number]; scope:[id?:number] }>();
+const snapshots = ref<RackVisualizationSnapshot[]>([]);
+const cascades = ref<Cascade[]>([]);
+const stale = ref('');
+const loading = ref(false);
+const first = ref<number>();
+const selected = ref<number>();
+const selectedPort = ref<number>();
+const selectedDevice = ref<number>();
+const search = ref('');
+const planner = ref<InstanceType<typeof RackLinkPlanningPanel>>();
+const candidates = computed(()=>{
+  const building=props.domains.racks.find(r=>r.rack_id===props.ids[0])?.building_id;
+  return props.domains.racks.filter(r=>(!building || r.building_id===building) && r.path.includes(search.value))
+    .sort((a,b)=>Number(props.ids.includes(b.rack_id))-Number(props.ids.includes(a.rack_id)));
+});
+const buses=computed(()=>cascades.value.filter(c=>!props.dtu || c.summary.dtuId===props.dtu));
+const devices=computed(()=>snapshots.value.flatMap(s=>s.deviceDetails));
+const detail=computed(()=>devices.value.find(d=>d.device.id===selectedDevice.value));
+const links=computed(()=>[...new Map(snapshots.value.flatMap(s=>s.plannedLinks).map(l=>[l.id,l])).values()]);
+const link=computed(()=>links.value.find(l=>l.id===selected.value));
+const active=computed(()=>snapshots.value.find(s=>s.plannedLinks.some(l=>l.id===selected.value))
+  || snapshots.value.find(s=>s.devices.some(d=>d.id===selectedDevice.value)) || snapshots.value[0]);
+const focus=computed(()=>active.value && ({...active.value,deviceDetails:devices.value,plannedLinks:links.value}));
+const labels: Record<string,string>={ONLINE:'在线',OFFLINE:'离线',UNKNOWN:'未知',UNREACHABLE:'上级不可达'};
+let request: AbortController | undefined;
+async function load(background=false) {
+  if (background && request) return;
+  request?.abort();
+  const current = new AbortController();
+  request=current;
+  loading.value=!background;
+  try {
+    const [data,bus]=await Promise.all([
+      props.view==='multi' && props.ids.length ? http.get<RackVisualizationSnapshot[]>('/racks/snapshots',
+        {params:{rackIds:props.ids.join(',')}, signal:current.signal}) : Promise.resolve({data:[]}),
+      http.get<Cascade[]>('/dtu-ports/cascades',{signal:current.signal})
+    ]);
+    if(current.signal.aborted) return;
+    snapshots.value=data.data;
+    cascades.value=bus.data;
+    stale.value='';
+    if(first.value && !devices.value.some(d=>d.ports.some(p=>p.id===first.value && !p.planned_link_id))) first.value=undefined;
+  } catch(error) {
+    if(current.signal.aborted) return;
+    first.value=undefined;
+    stale.value=readApiErrorMessage(error,'读取失败')+'，数据可能已过期';
+  } finally {
+    if(request===current) {request=undefined;loading.value=false;}
+  }
+}
+watch(()=>[props.ids.join(','),props.view,props.dtu],()=>{
+  snapshots.value=snapshots.value.filter(s=>props.ids.includes(s.rack.id));
+  if(!snapshots.value.some(s=>s.deviceDetails.some(d=>d.ports.some(p=>p.id===first.value)))) first.value=undefined;
+  selected.value=selectedDevice.value=selectedPort.value=undefined;
+  void load();
+},{immediate:true});
+watch(()=>props.canOperate,()=>first.value=undefined);
+const timer=window.setInterval(()=>load(true),15000);
+onUnmounted(()=>{request?.abort();window.clearInterval(timer);});
+defineExpose({ load });
+function reorder(i:number, destination = i-1) {
+  const ids=[...props.ids];
+  if (i<0 || destination<0 || i===destination) return;
+  ids.splice(destination,0,...ids.splice(i,1));
+  emit('change',ids);
+}
+function select(l:PortLink) {
+  selectedDevice.value=selectedPort.value=undefined;
+  selected.value=l.id;
+  first.value=undefined;
+}
+function device(id:number) {
+  selectedDevice.value=id;
+  selectedPort.value=selected.value=undefined;
+}
+function context(id:number) { return devices.value.find(d=>d.ports.some(p=>p.id===id)); }
+async function port(id:number) {
+  const target=context(id);
+  if(!target) return;
+  device(target.device.id);
+  selectedPort.value=id;
+  const occupied=links.value.find(l=>l.port_a_id===id || l.port_b_id===id);
+  if (occupied) return select(occupied);
+  if(!props.canOperate || stale.value) return;
+  if(!first.value || first.value===id) {
+    first.value=first.value===id ? undefined : id;
+    return;
+  }
+  const anchor=first.value;
+  await nextTick();
+  try {
+    const {data}=await http.post('/racks/'+active.value?.rack.id+'/planned-links/precheck',{portAId:anchor,portBId:id});
+    if(first.value===anchor && selectedPort.value===id && props.canOperate) await planner.value?.openForPorts(data.switchPortId,data.panelPortId);
+  } catch(error) { ElMessage.error(readApiErrorMessage(error,'端口预检失败')); }
+  finally { if(first.value===anchor) first.value=undefined; }
+}
+</script>
+<template>
+  <WorkbenchLayout view="rack-collaboration" :navigation-width="210" :inspector-width="294">
+    <template #navigation>
+      <div class="nav">
+        <strong>{{ view==='multi'?'协同机柜 · 最多 8 柜':'控制器' }}</strong>
+        <el-input v-model="search" clearable placeholder="搜索位置或控制器" />
+        <template v-if="view==='multi'">
+          <div v-for="(id,i) in ids" :key="id" class="order" draggable="true"
+            @dragstart="$event.dataTransfer?.setData('application/x-rack',String(id))"
+            @dragover.prevent @drop.prevent="reorder(ids.indexOf(Number($event.dataTransfer?.getData('application/x-rack'))),i)">
+            {{ i+1 }} · {{ domains.racks.find(r=>r.rack_id===id)?.rack_name }}
+            <el-button v-if="i" link @click="reorder(i)">上移</el-button>
+          </div>
+          <el-checkbox-group :model-value="ids" :max="8" @change="emit('change',$event.map(Number))">
+            <div v-for="r in candidates" :key="r.rack_id" class="choice">
+              <el-checkbox :value="r.rack_id">{{ r.rack_name }}</el-checkbox>
+              <small>{{ r.path }}</small>
+              <small v-for="m in domains.members.filter(m=>m.rack_id===r.rack_id)" :key="m.dtu_id">{{ m.code }} · {{ sourceLabel(m) }}</small>
+            </div>
+          </el-checkbox-group>
+        </template>
+        <template v-else>
+          <a v-for="b in buses.filter(b=>b.summary.code.includes(search))" :key="b.summary.dtuId" :href="'#bus-'+b.summary.dtuId" @click.prevent="($event.currentTarget as HTMLElement).ownerDocument.getElementById('bus-'+b.summary.dtuId)?.scrollIntoView()">{{ b.summary.code }}</a>
+        </template>
+      </div>
+    </template>
+    <template #tools>
+      <span v-if="stale" class="warning" role="alert">{{ stale }}</span>
+      <span v-else-if="view==='multi'">当前 {{ snapshots.length }} 柜 · DTU {{ devices.filter(d=>d.device.deviceType==='DTU').length }} · 面板 {{ devices.filter(d=>d.device.deviceType==='ELECTRONIC_PATCH_PANEL').length }} · 交换机 {{ devices.filter(d=>d.device.deviceType==='SWITCH').length }} · 跨柜规划 {{ links.filter(l=>l.crossRack).length }}</span>
+      <span v-else>RS-485 单总线 · {{ buses.length }} 台控制器 · 按上报位置排序</span>
+      <el-button v-if="first" link type="primary" @click="first=undefined">已选 {{ context(first)?.device.deviceId }} · 取消选端</el-button>
+    </template>
+    <div class="body" v-loading="loading">
+      <MultiRackCanvas v-if="view==='multi' && snapshots.length" :snapshots="snapshots" :domains="domains" :cascades="cascades" :links="links"
+        :first="first" :selected="selected" :device="selectedDevice" :port="selectedPort"
+        @port="port" @device="device" @select="select" @locate="id=>emit('locate',id)" />
+      <el-empty v-else-if="view==='multi'" description="请选择协同机柜" />
+      <template v-else>
+        <el-empty v-if="!buses.length" description="暂无可见级联数据" />
+        <section v-for="{summary:b,warning,orderConfirmed,cascadeBoundary:boundary} in buses" :id="'bus-'+b.dtuId" :key="b.dtuId">
+          <h3>{{ b.code }} · {{ labels[b.dtuStatus] }}　{{ b.controller.rack || '未上架' }} {{ b.controller.startU ? 'U'+b.controller.startU : '' }}
+            <el-button link type="primary" @click="emit('scope',b.dtuId)">管理范围</el-button></h3>
+          <p v-if="!orderConfirmed || warning" class="warning">{{ warning || '物理相邻关系未确认' }}</p>
+          <p v-if="boundary" class="warning">疑似故障边界 · {{ boundary.lastOnline || 'DTU' }} → {{ boundary.firstAffected }}
+            <span v-if="b.panels.find(p=>p.position===boundary.firstAffected)?.panel_rack">（{{ (boundary.lastOnline ? b.panels.find(p=>p.position===boundary.lastOnline)?.panel_rack : b.controller.rack) || '位置未知' }} → {{ b.panels.find(p=>p.position===boundary.firstAffected)?.panel_rack }}）</span>，影响至位置 {{ boundary.end }}</p>
+          <div v-for="p in b.panels" :key="p.id || 'gap-'+p.position" class="node" :class="{confirmed:orderConfirmed}">
+            <b>位置 {{ p.position ?? '未确认' }}　地址 {{ p.address ?? '未知' }}　{{ p.panel_id || '注册缺报' }}</b>
+            <el-button v-if="p.rack_id" link type="primary" @click="emit('locate',p.rack_id,undefined,p.device_id)">{{ p.panel_rack }} / U{{ p.start_u }}</el-button>
+            <span v-else>{{ p.device_id?'未上架':'位置未知' }}</span>
+            <p>{{ labels[p.communication] || '未知' }} · {{ p.register_missing?'注册缺报':p.runtime_missing?'运行缺报':'DTU 监控' }} · 最后在线 {{ p.last_online_at?formatDateTime(p.last_online_at):'—' }}
+              <span v-if="p.offline_since"> · 异常起点 {{ formatDateTime(p.offline_since) }}</span></p>
+          </div>
+        </section>
+      </template>
+    </div>
+    <template #inspector>
+      <div v-if="view==='multi' && focus" class="inspect">
+        <b>{{ detail?.device.deviceId || focus.rack.name }}</b>
+        <p v-if="detail">{{ active?.rack.name }} / U{{ detail.device.startU }} · {{ detail.device.dtuCode ? '实控 '+detail.device.dtuCode : '默认域 '+domains.racks.find(r=>r.rack_id===detail?.device.rackId)?.domain_label }}</p>
+        <p v-if="link">规划 #{{ link.id }} · {{ link.switchRackName }} → {{ link.panelRackName || link.info_point_code }}
+          <el-button v-if="link.switchRackId" link type="primary" @click="emit('locate',link.switchRackId,link.port_a_id)">定位交换机</el-button>
+          <el-button v-if="link.crossRack" link type="primary" @click="emit('locate',link.panelRackId!,link.port_b_id!)">定位配线架</el-button></p>
+        <RackLinkPlanningPanel ref="planner" :rack-id="focus.rack.id" :snapshot="focus" :domains="domains" :floors="floors" :rooms="rooms"
+          :can-operate="canOperate && !stale" :selected-link-id="selected" @link-select="select" @refresh="load()" />
+      </div>
+      <div v-else class="nav">
+        <strong>控制器安装与管辖范围</strong>
+        <template v-for="c in domains.controllers.filter(c=>!dtu || dtu===c.id)" :key="c.id">
+          <b>{{ c.code }} · {{ c.customer_id }}</b>
+          <el-button v-if="c.rack_id" link @click="emit('locate',c.rack_id,undefined,c.device_id)">{{ c.path }}</el-button>
+          <RouterLink v-else :to="{path:'/devices',query:{dtuId:c.id}}">未上架 · 查看设备</RouterLink>
+          <span v-for="m in domains.members.filter(m=>m.dtu_id===c.id)" :key="m.rack_id">{{ domains.racks.find(r=>r.rack_id===m.rack_id)?.rack_name }} · {{ sourceLabel(m) }}</span>
+        </template>
+      </div>
+    </template>
+  </WorkbenchLayout>
+</template>
+<style scoped>
+.body{height:100%;min-height:0;overflow:auto}
+.nav,.inspect,section{padding:12px;font-size:13px}
+.nav,.choice{display:flex;flex-direction:column;gap:8px}
+.choice,.order{padding:6px;border-bottom:1px solid var(--el-border-color-lighter)}
+small,.node p{color:var(--spp-text-muted)}
+.warning{color:var(--el-color-warning-dark-2)}
+.node{margin:8px 0 0 12px;border:1px solid var(--el-border-color);border-radius:6px;padding:12px}
+.node.confirmed{border-left:3px solid #16877f}
+.node p{margin:6px 0 0}
+</style>

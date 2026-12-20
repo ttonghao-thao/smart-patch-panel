@@ -225,7 +225,7 @@ OTA ZIP要求单manifest.yml/.yaml和单bin，校验大小及MD5/SHA256实际值
 GET `/api/information-points/import/template`和`/api/rack/static-links/import/template`返回现行空XLSX。对应POST validate接受multipart字段file（xlsx/xls），返回importId、createdAt、expiresAt、total、validCount、invalidCount、rows[{rowIndex,valid,data,errors}]；POST commit JSON引用importId，onlyValid默认true，信息点duplicateStrategy为overwrite/skip/error（默认overwrite，未知值也回落overwrite）。成功/失败行数以返回结果为准，不能按HTTP200宣称整批成功。
 
 - 信息点Sheet匹配“信息点”，15列顺序：楼栋名称、楼层名称、楼层号、房间名称、房间号、房间类型、信息点ID、信息点IP、信息点MAC、信息点主机名称、部门、联系人、电话、类型、重要程度。
-- 静态链路Sheet匹配“静态链路信息”，18列顺序分三组：交换机7列（楼栋名称、楼层名称、房间名称、房间类型、交换机ID、交换机端口ID、交换机端口名）；配线架6列（楼栋名称、楼层名称、房间名称、房间类型、配线架ID、配线架端口）；信息点5列（楼栋名称、楼层名称、房间名称、房间类型、信息点ID）。直连时 H–M 六列全空，其他列必填。经配线架时所有列必填。预览有效行返回 direct 布尔值。直连静态记录仅包含信息点、交换机端口两个节点与一个线段。不创建缺失位置。
+- 静态链路Sheet匹配“静态链路信息”，原 A–R 共 18 列，顺序分三组：交换机7列（楼栋名称、楼层名称、房间名称、房间类型、交换机ID、交换机端口ID、交换机端口名）；配线架6列（楼栋名称、楼层名称、房间名称、房间类型、配线架ID、配线架端口）；信息点5列（楼栋名称、楼层名称、房间名称、房间类型、信息点ID）。直连时 H–M 六列全空，其他列必填。经配线架时 A–R 必填。下载模板另含 S“交换机机柜编号”、T“配线架机柜编号”。跨柜须填写两列，同柜兼容旧 18 列，直连 T 留空。提交逐行锁定端口并复核预检时所在柜。已解除的静态记录保留，重新导入生成独立编号。预览有效行返回 direct 布尔值。直连静态记录仅包含信息点、交换机端口两个节点与一个线段。不创建缺失位置。
 - 表头数量/顺序严格；静态附件旧4列及IODemo/demo不是当前模板。信息点导出同15列，可重新导入。端口ID含义见[领域标识](DOMAIN_MODEL.md#ports)，不能传数据库主键代替模板中的业务端口编号。
 - 预览为Backend进程内有界缓存，默认有效30分钟、最多100份且合计50000行，默认每60秒清理过期项；容量满返回429。提交开始即原子占用并移除importId，同一预览的并发或重复提交只有一个请求可执行；每行独立事务，整批可能部分成功。Backend重启、预览过期、正在/已经提交或请求切换实例后，提交返回400并要求重新上传校验；已提交数据不会撤销。多实例部署需粘性会话或接受重新校验。
 
@@ -404,3 +404,19 @@ Trap 汇总行增加最近一条 trap_id 和 port_check（UP、DOWN、UNKNOWN、
 - 两类字典原分页记录、options、POST、PUT 均使用 iconKey。省略保持原值，新建默认空，显式 null 恢复默认。仅允许 [内置资源键](../backend/src/main/resources/mdi-keys.txt)，非法输入返回 400。设备类型另支持 category_name（最多 64 字符）、supports_access、supports_downstream、supports_management。沿用 ADMIN / SUPER_ADMIN 写权限和登录读取权限。
 - 管理员 GET /api/nms/access/assets?keyword= 可按编码搜索活动、未关联资产，最多 100 条，current 可包含正在编辑的资产 ID。POST /api/nms/access 可另传 forwardingMode（UNKNOWN、BRIDGE、TUNNEL、NAT），省略保留；mode 继续兼容旧值。绑定资产时服务端读取类型、品牌、型号和 IP。GET 对应列表新增 asset_code、forwarding_mode；points 摘要新增 direct_ip、direct_macs。events 可按 pointId 查询当时有证据的接入变化。
 - 拓扑资产、登记设备和信息点节点新增 type_code，分别取资产类型、接入类型和 service_type。保留 point_type 原返回语义。移动端点位详情直接返回 iconKey、color，无需授权访问字典。
+
+## 多机柜 REST
+
+以下路径含 /api 前缀。登录角色可读，配置、导入、规划和设备位置写入限 ADMIN、SUPER_ADMIN。沿用现有全局角色。无单柜授权表。MQTT 主题、身份、REGISTER、STATUS、RS-485 和映射完成协议保持不变。
+
+| 接口 | 契约 |
+|---|---|
+| GET /api/dtu-management-domains | controllers 为 DTU 目录，controlled 含未上架实控面板。racks 给出 path、domain_label、default_dtu_id、explicit_default、switch_count、direct_count。members 按所选柜返回全部来源和 panel_count。可传 buildingId、dtuId 筛柜，page 从 1 开始，size 1–500，省略 size 返回全部。每个机柜行含 total_count。 |
+| PUT /api/dtu-management-domains/{dtuId}/racks | JSON 示例 `{"action":"ADD","rackIds":[2,3]}`。ADD、REMOVE 仅操作人工来源。DEFAULT 设为指定域，CLEAR 清除指定显式默认。1–100 个 ID，原子提交，成功 200 空响应。 |
+| GET /api/racks/snapshots?rackIds=2,1,3 | 1–8 个同楼栋启用柜，按请求顺序去重，返回单柜快照数组。重复规划仅在首个关联柜的 plannedLinks 返回，双方仍有本柜端口状态。协同快照移除 snmpCommunity。 |
+| GET /api/racks/{rackId}/visualization | rack 增加 managementDomainIds、managementRelationSources、defaultManagementDomainId、domainLabel。设备 controllingDtuId 表示实控。 |
+| /api/racks/{rackId}/planned-links | 任一端柜可读写。返回 switchRackId、panelRackId、crossRack、controllingDtuId、switchDomain、version，保留 id 和 rack_id。POST 及 /precheck 沿用 portAId、portBId。PATCH /{linkId}/endpoint 传 movingEnd、targetPortId、expectedVersion。PUT /{linkId}/info-point 可携带 expectedVersion，DELETE /{linkId} 可用同名查询参数。旧调用省略版本仍可用。 |
+| GET /api/racks/{rackId}/mapping-sync/dtus/{dtuId}/all/preview | 沿用管理员授权及活动规划校验。rackPortCounts 按物理柜 ID 或“未上架”汇总。确认清除数量、外柜影响及设备 7.11 回包。 |
+| GET /api/rack/planned-links/export | 导出活动规划 XLSX，含双端位置、设备、端口、信息点、域及实际控制者。该报表与静态导入模板分开。 |
+
+400 表示参数或端点条件不满足，403 表示无权操作，404 表示目标不在可操作范围或不存在。版本冲突、关联冲突和卸载保护返回 409 和可展示的 message。失败时重新读取，禁止把旧快照显示为新状态。

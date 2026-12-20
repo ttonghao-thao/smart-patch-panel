@@ -25,6 +25,7 @@ import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import com.smartpatch.panel.rack.RackConflictException;
 import org.springframework.web.server.ResponseStatusException;
 
 @RestController
@@ -40,6 +41,7 @@ public class DeviceController extends BaseCrudController<Device> {
     private final SwitchSnmpBindingService switchSnmpBindingService;
     private final JdbcTemplate jdbcTemplate;
     private final CascadeMonitor cascadeMonitor;
+    private final com.smartpatch.panel.rack.RackEventPublisher rackEvents;
 
     @Override
     protected BaseMapper<Device> getMapper() {
@@ -78,6 +80,11 @@ public class DeviceController extends BaseCrudController<Device> {
         if (existing == null) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Resource not found");
         }
+        // Generic PUT preserves omitted placement. Explicit unmount uses /rack-placement.
+        if (entity.getRackId() == null && entity.getStartU() == null) {
+            entity.setRackId(existing.getRackId());
+            entity.setStartU(existing.getStartU());
+        }
         String requiredDeviceType = existing.getDeviceType();
         if ("MQTT".equals(existing.getSourceType())) {
             entity.setDeviceId(existing.getDeviceId());
@@ -87,7 +94,7 @@ public class DeviceController extends BaseCrudController<Device> {
             entity.setStatus(existing.getStatus());
             if ("ELECTRONIC_PATCH_PANEL".equals(existing.getDeviceType())
                 && !java.util.Objects.equals(existing.getModelId(), entity.getModelId())) {
-                throw new ResponseStatusException(HttpStatus.CONFLICT, "配线架型号必须通过所属 DTU 的批量型号操作统一修改");
+                throw new RackConflictException("配线架型号必须通过所属 DTU 的批量型号操作统一修改");
             }
             if ("ELECTRONIC_PATCH_PANEL".equals(existing.getDeviceType())
                 && existing.getRackId() == null
@@ -106,7 +113,9 @@ public class DeviceController extends BaseCrudController<Device> {
         if (!requiredDeviceType.equals(entity.getDeviceType())) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "设备型号必须属于" + requiredDeviceType + "设备类型");
         }
+        var affected = checkPlacement(id, existing.getRackId(), entity.getRackId());
         Device updated = super.update(id, entity);
+        refreshPlacement(id, existing.getRackId(), updated.getRackId(), affected);
         devicePortProvisioningService.provisionMissingPorts(updated);
         syncOperationalTables(updated);
         if ("SWITCH".equals(updated.getDeviceType())) {
@@ -139,6 +148,7 @@ public class DeviceController extends BaseCrudController<Device> {
             && existing.getDtuControllerId() == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "配线架上架时必须选择控制 DTU");
         }
+        var affected = checkPlacement(id, previousRackId, request.rackId());
         if (previousRackId != null && request.rackId() == null) {
             jdbcTemplate.update(
                 """
@@ -160,6 +170,7 @@ public class DeviceController extends BaseCrudController<Device> {
             existing.getStartU(),
             id
         );
+        refreshPlacement(id, previousRackId, request.rackId(), affected);
         syncOperationalTables(existing);
         return deviceMapper.selectById(id);
     }
@@ -178,7 +189,7 @@ public class DeviceController extends BaseCrudController<Device> {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Resource not found");
         }
         if (!"MANUAL".equals(existing.getSourceType()) || java.util.Set.of("DTU", "ELECTRONIC_PATCH_PANEL").contains(existing.getDeviceType())) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "MQTT 同步的 DTU 和配线架不允许删除");
+            throw new RackConflictException("MQTT 同步的 DTU 和配线架不允许删除");
         }
         cleanDeviceResources(id);
         int deleted = deviceMapper.deleteById(id);
@@ -197,7 +208,7 @@ public class DeviceController extends BaseCrudController<Device> {
         if (asset == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "设备已不存在");
         boolean cascade = "DTU".equals(asset.getDeviceType());
         if (!"MQTT".equals(asset.getSourceType()) || !(cascade || "ELECTRONIC_PATCH_PANEL".equals(asset.getDeviceType()))) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "仅支持删除离线 MQTT 设备");
+            throw new RackConflictException("仅支持删除离线 MQTT 设备");
         }
 
         // Serialize with REGISTER and presence updates before checking the latest panel samples.
@@ -206,7 +217,7 @@ public class DeviceController extends BaseCrudController<Device> {
             """ + (cascade ? "device_id = ? and online_status = 'OFFLINE'"
                 : "id in (select dtu_id from panel_asset_ownership where device_id = ?)") + " for update",
             Long.class, id);
-        if (owners.size() != 1) throw new ResponseStatusException(HttpStatus.CONFLICT, "DTU 未离线或归属已变化");
+        if (owners.size() != 1) throw new RackConflictException("DTU 未离线或归属已变化");
         Long owner = owners.get(0);
         jdbcTemplate.queryForList("select id from dtu_panels where dtu_id = ? order by id for update", owner);
         var panels = jdbcTemplate.queryForList("""
@@ -215,17 +226,25 @@ public class DeviceController extends BaseCrudController<Device> {
             where p.dtu_id=? and (? or a.id=?) order by a.id for update of a
             """, owner, cascade, id);
         if (!cascade && (panels.size() != 1 || !"OFFLINE".equals(panels.get(0).get("communication")))) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "配线架未确认离线或归属已变化");
+            throw new RackConflictException("配线架未确认离线或归属已变化");
         }
         if (cascade && Boolean.TRUE.equals(jdbcTemplate.queryForObject("""
             select exists(select 1 from dtu_panels p where p.dtu_id=? and p.device_id is not null
                 and not exists (select 1 from panel_asset_ownership o where o.device_id=p.device_id))
             """, Boolean.class, owner))) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "存在归属不明确的配线架，请先核对关系");
+            throw new RackConflictException("存在归属不明确的配线架，请先核对关系");
+        }
+        if (cascade) {
+            var configured = jdbcTemplate.queryForList("""
+                select r.path,m.manual_enabled,m.is_default from dtu_rack_relations m
+                join rack_location r using(rack_id) where m.dtu_id=?
+                """, owner);
+            if (!configured.isEmpty()) throw new RackConflictException(
+                "请先解除人工关联及默认管理域：" + configured);
         }
         for (var panel : panels) {
             if (!"MQTT".equals(panel.get("source_type"))) {
-                throw new ResponseStatusException(HttpStatus.CONFLICT, "配线架资产来源异常");
+                throw new RackConflictException("配线架资产来源异常");
             }
             Long panelDevice = (Long) panel.get("id");
             cleanDeviceResources(panelDevice);
@@ -253,7 +272,7 @@ public class DeviceController extends BaseCrudController<Device> {
 
     private void deleteAsset(Long id) {
         if (deviceMapper.deleteById(id) != 1) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "资产已变化，请刷新后重试");
+            throw new RackConflictException("资产已变化，请刷新后重试");
         }
     }
 
@@ -331,7 +350,65 @@ public class DeviceController extends BaseCrudController<Device> {
         return deviceManagementService.setPanelModel(dtuDeviceId, number.longValue());
     }
 
+    private java.util.Set<Long> checkPlacement(Long id, Long previous, Long target) {
+        var affected = new java.util.HashSet<Long>();
+        if (previous != null) affected.add(previous);
+        if (target != null) affected.add(target);
+        if (java.util.Objects.equals(previous,target)) return affected;
+        jdbcTemplate.queryForList("select id from devices where id=? for update",id);
+        var blocked = jdbcTemplate.queryForList("""
+            select l.id from planned_port_links l
+            join rack_location origin on origin.rack_id=l.rack_id
+            left join rack_location dest on dest.rack_id=?
+            where l.status='ACTIVE' and exists(select from ports where device_id=? and id in (l.port_a_id,l.port_b_id))
+              and (case when ?::bigint is null then port_rack(l.port_b_id)<>l.rack_id
+                else dest.status is distinct from 'ACTIVE' or dest.building_id is distinct from origin.building_id
+                  or (select count(distinct customer_id) from rack_customers
+                      where rack_id in (l.rack_id,port_rack(l.port_b_id),dest.rack_id))>1 end)
+            """,Long.class,target,id,target);
+        if (!blocked.isEmpty()) throw new RackConflictException("请先处理受影响规划链路 ID " + blocked);
+        var relations = jdbcTemplate.queryForList("""
+            select m.rack_id from dtu_controllers c join dtu_rack_relations m on m.dtu_id=c.id
+            join rack_location r on r.rack_id=m.rack_id left join rack_location dest on dest.rack_id=?
+            where c.device_id=? and (dest.rack_id is null or dest.building_id is distinct from r.building_id)
+            """, Long.class,target,id);
+        if (!relations.isEmpty()) throw new RackConflictException("请先处理 DTU 管理范围，机柜 ID " + relations);
+        affected.addAll(jdbcTemplate.queryForList("""
+            select distinct d.rack_id from planned_port_links l join ports p on p.id in (l.port_a_id,l.port_b_id)
+            join devices d on d.id=p.device_id where l.status='ACTIVE' and d.rack_id is not null
+            and exists(select from ports where device_id=? and id in (l.port_a_id,l.port_b_id))
+            """,Long.class,id));
+        return affected;
+    }
+
+    private void refreshPlacement(Long id, Long previous, Long target, java.util.Set<Long> affected) {
+        if (!java.util.Objects.equals(previous,target)) {
+            if (target!=null) {
+                jdbcTemplate.update("""
+                    with moved as (
+                        update planned_port_links l set rack_id=port_rack(l.port_a_id),version=version+1,updated_at=now()
+                        where exists(select from ports where device_id=? and id in (l.port_a_id,l.port_b_id))
+                          and status='ACTIVE' returning id,rack_id
+                    ) update planned_link_verifications v set rack_id=m.rack_id from moved m where v.planned_link_id=m.id
+                    """,id);
+            }
+            jdbcTemplate.update("update nms_switches set rack_id=? where device_id=?",target,id);
+            if (previous!=null) jdbcTemplate.update("""
+                delete from dtu_rack_relations m where rack_id=? and not manual_enabled
+                and not exists(select from dtu_rack_scope s where s.rack_id=m.rack_id and s.dtu_id=m.dtu_id)
+                """,previous);
+        }
+        for (var rack : affected) rackEvents.publishAfterCommit(rack,"RACK_STATUS_SNAPSHOT",Map.of("rackId",rack));
+    }
+
     private void cleanDeviceResources(Long deviceId) {
+        var current = jdbcTemplate.queryForList("select rack_id from devices where id=? for update",Long.class,deviceId);
+        if (!current.isEmpty()) {
+            var affected = checkPlacement(deviceId, current.get(0), null);
+            for (var rack : affected) {
+                rackEvents.publishAfterCommit(rack, "RACK_STATUS_SNAPSHOT", Map.of("rackId",rack));
+            }
+        }
         jdbcTemplate.update(
             """
                 delete from static_links
@@ -359,7 +436,7 @@ public class DeviceController extends BaseCrudController<Device> {
     private void verifyPanelOwner(Device panel, Long id) {
         if ("ELECTRONIC_PATCH_PANEL".equals(panel.getDeviceType()) && panel.getDtuControllerId() != null
             && !hasActivePatchPanelController(panel, id)) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT,
+            throw new RackConflictException(
                 "控制 DTU 与注册归属不一致，请由目标 DTU 重新注册并选择新资产");
         }
     }

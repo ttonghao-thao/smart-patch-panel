@@ -35,7 +35,7 @@ watch([() => JSON.stringify(props.filter), status, current, size, query, retry],
     params: { ...props.filter, status: status.value, q: query.value, current: current.value, size: size.value },
     signal: controller.signal
   }).then(({ data }) => { if (!controller.signal.aborted) result.value = data; })
-    .catch(error => { if (!controller.signal.aborted) failure.value = errorText(error); });
+    .catch(error => { if (!controller.signal.aborted) failure.value = '链路诊断读取失败，' + errorText(error); });
 }, { immediate: true });
 </script>
 
@@ -71,11 +71,14 @@ watch([() => JSON.stringify(props.filter), status, current, size, query, retry],
           <el-tag :type="({FAULT:'danger', WARNING:'warning', NORMAL:'success', UNKNOWN:'info'} as const)[row.status]">{{ linkLabel(row.status) }}</el-tag>
           <span v-if="row.registered_count">登记接入 {{ row.registered_count }} 台</span>
           #{{ row.planned_link_id }} · {{ row.location }}
+          <span v-if="row.cross_rack">跨柜规划 · {{ row.switch_path }} → {{ row.panel_path }}</span>
+          <span v-if="row.link_domain">{{ row.port_b_id ? '实控 DTU' : '直连默认域' }} {{ row.link_domain }}</span>
           <span>管理 {{ linkLabel(row.evidence.management) }} · 业务 {{ linkLabel(row.evidence.business) }}</span>
           <strong>{{ linkLabel(row.evidence.diagnosis) }}</strong>
         </summary>
         <div class="line">
           <router-link :to="{path:'/racks',query:{rackId:row.rack_id,portId:row.port_a_id}}">定位机柜</router-link>
+          <router-link v-if="row.cross_rack" :to="{path:'/racks',query:{rackId:row.panel_rack_id,portId:row.port_b_id}}">定位配线架</router-link>
           计算于 <OpsTime :value="row.computed_at" />
         </div>
         <div class="metrics">

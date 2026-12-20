@@ -32,23 +32,28 @@ public class DevicePlacementService {
             throw badRequest("所属机柜和起始 U 必须同时填写或同时留空");
         }
         Long wiringRoomCount = jdbcTemplate.queryForObject(
-            "select count(*) from racks rack join rooms room on room.id = rack.room_id where rack.id = ? and room.wiring_room = true",
+            "select count(*) from racks rack join rooms room on room.id = rack.room_id where rack.id = ? and room.wiring_room = true and rack.status = 'ACTIVE'",
             Long.class,
             device.getRackId()
         );
         if (wiringRoomCount == null || wiringRoomCount == 0) {
-            throw badRequest("设备只能安装在配线间的机柜中");
+            throw badRequest("设备只能安装在配线间的启用机柜中");
         }
         resolveDeviceModel(device, excludedDeviceId);
         Integer capacity;
         try {
             capacity = jdbcTemplate.queryForObject(
-                "select capacity_u from racks where id = ?",
+                "select capacity_u from racks where id = ? for update",
                 Integer.class,
                 device.getRackId()
             );
         } catch (EmptyResultDataAccessException exception) {
             throw badRequest("所选机柜不存在，请刷新后重新选择");
+        }
+        if (device.getCustomerId() != null && Boolean.TRUE.equals(jdbcTemplate.queryForObject(
+            "select exists(select from rack_customers where rack_id=? and customer_id<>?)",
+            Boolean.class, device.getRackId(), device.getCustomerId()))) {
+            throw new RackConflictException("目标机柜与设备所属客户不一致，请核对安装位置");
         }
         List<Object> args = new ArrayList<>();
         args.add(device.getRackId());

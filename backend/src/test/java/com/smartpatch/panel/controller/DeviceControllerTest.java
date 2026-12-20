@@ -30,7 +30,7 @@ class DeviceControllerTest {
         DevicePlacementService placement = mock(DevicePlacementService.class);
         SwitchSnmpBindingService snmp = mock(SwitchSnmpBindingService.class);
         DeviceController controller = new DeviceController(mapper, placement, mock(DevicePortProvisioningService.class),
-            mock(DeviceManagementService.class), snmp, mock(JdbcTemplate.class), mock(CascadeMonitor.class));
+            mock(DeviceManagementService.class), snmp, mock(JdbcTemplate.class), mock(CascadeMonitor.class), mock(com.smartpatch.panel.rack.RackEventPublisher.class));
         Device cable = new Device();
         cable.setId(7L);
         cable.setDeviceId("CABLE-01");
@@ -62,7 +62,7 @@ class DeviceControllerTest {
         DevicePlacementService placementService = mock(DevicePlacementService.class);
         DevicePortProvisioningService provisioningService = mock(DevicePortProvisioningService.class);
         JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
-        DeviceController controller = new DeviceController(deviceMapper, placementService, provisioningService, mock(DeviceManagementService.class), mock(SwitchSnmpBindingService.class), jdbcTemplate, mock(CascadeMonitor.class));
+        DeviceController controller = new DeviceController(deviceMapper, placementService, provisioningService, mock(DeviceManagementService.class), mock(SwitchSnmpBindingService.class), jdbcTemplate, mock(CascadeMonitor.class), mock(com.smartpatch.panel.rack.RackEventPublisher.class));
         Device existing = new Device();
         existing.setId(7L);
         existing.setSourceType("MANUAL");
@@ -91,7 +91,7 @@ class DeviceControllerTest {
             mock(DevicePortProvisioningService.class),
             mock(DeviceManagementService.class),
             mock(SwitchSnmpBindingService.class),
-            mock(JdbcTemplate.class), mock(CascadeMonitor.class)
+            mock(JdbcTemplate.class), mock(CascadeMonitor.class), mock(com.smartpatch.panel.rack.RackEventPublisher.class)
         );
 
         assertThatThrownBy(() -> controller.delete(8L))
@@ -117,7 +117,7 @@ class DeviceControllerTest {
             mock(DevicePortProvisioningService.class),
             mock(DeviceManagementService.class),
             mock(SwitchSnmpBindingService.class),
-            jdbcTemplate, mock(CascadeMonitor.class)
+            jdbcTemplate, mock(CascadeMonitor.class), mock(com.smartpatch.panel.rack.RackEventPublisher.class)
         );
 
         controller.updateRackPlacement(9L, new DeviceController.RackPlacementRequest(null, null, null));
@@ -136,7 +136,7 @@ class DeviceControllerTest {
         DevicePortProvisioningService ports = mock(DevicePortProvisioningService.class);
         JdbcTemplate jdbc = mock(JdbcTemplate.class);
         DeviceController controller = new DeviceController(
-            mapper, placement, ports, mock(DeviceManagementService.class), mock(SwitchSnmpBindingService.class), jdbc, mock(CascadeMonitor.class)
+            mapper, placement, ports, mock(DeviceManagementService.class), mock(SwitchSnmpBindingService.class), jdbc, mock(CascadeMonitor.class), mock(com.smartpatch.panel.rack.RackEventPublisher.class)
         );
         Device existing = new Device();
         existing.setId(10L);
@@ -160,6 +160,12 @@ class DeviceControllerTest {
         verify(ports).provisionMissingPorts(entity);
         verify(jdbc).queryForObject(contains("from dtu_panels"), eq(Boolean.class), eq(10L), eq(null), eq("test-customer"));
         verify(jdbc).update(contains("update nms_patch_panels"), eq(2L), eq(2L), eq(3L), eq(16), eq(10L));
+        verify(jdbc).update(contains("update planned_port_links l set rack_id=port_rack(l.port_a_id)"),eq(10L));
+        verify(jdbc).update(contains("update nms_switches set rack_id"),eq(3L),eq(10L));
+        verify(jdbc).queryForList(contains("select id from devices"),eq(10L));
+        verify(jdbc).queryForList(contains("select distinct d.rack_id"),eq(Long.class),eq(10L));
+        verify(jdbc).queryForList(contains("from dtu_controllers c join dtu_rack_relations"),eq(Long.class),eq(3L),eq(10L));
+        verify(jdbc).queryForList(contains("select l.id"),eq(Long.class),eq(3L),eq(10L),eq(3L));
         verifyNoMoreInteractions(jdbc);
     }
 
@@ -187,7 +193,7 @@ class DeviceControllerTest {
             mock(DevicePortProvisioningService.class),
             mock(DeviceManagementService.class),
             mock(SwitchSnmpBindingService.class),
-            jdbc, mock(CascadeMonitor.class)
+            jdbc, mock(CascadeMonitor.class), mock(com.smartpatch.panel.rack.RackEventPublisher.class)
         );
 
         assertThatThrownBy(() -> controller.update(10L, entity))

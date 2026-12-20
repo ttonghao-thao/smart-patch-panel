@@ -209,6 +209,7 @@ public class BuildingController extends BaseCrudController<Building> {
     }
 
     private void cleanBuildingResources(Long buildingId) {
+        com.smartpatch.panel.rack.RackDeletionGuard.check(jdbcTemplate, "Building", buildingId);
         jdbcTemplate.update(
             """
                 delete from ports

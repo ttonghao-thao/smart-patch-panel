@@ -32,7 +32,11 @@ public class PortTopologyService {
     public List<Map<String, Object>> plannedLinks(Long rackId) {
         return jdbcTemplate.queryForList(
             """
-                select link.*,
+                select link.*, switch_device.rack_id as "switchRackId",panel_device.rack_id as "panelRackId",
+                       coalesce(switch_device.rack_id<>panel_device.rack_id,false) as "crossRack",
+                       sr.rack_name as "switchRackName",pr.rack_name as "panelRackName",
+                       sr.default_dtu_id as "defaultManagementDomainId",sr.domain_label as "switchDomain",
+                       owner.dtu_id as "controllingDtuId",
                        switch_device.device_id as switch_device_id,
                        switch_device.start_u as switch_start_u,
                        switch_device.u_height as switch_u_height,
@@ -84,10 +88,16 @@ public class PortTopologyService {
                 left join ports panel_port on panel_port.id = link.port_b_id
                 join devices switch_device on switch_device.id = switch_port.device_id
                 left join devices panel_device on panel_device.id = panel_port.device_id
+                left join rack_domains sr on sr.rack_id=switch_device.rack_id
+                left join rack_location pr on pr.rack_id=panel_device.rack_id
                 left join nms_switches sw on sw.device_id = switch_device.id
                 left join nms_switch_ports sw_port on sw_port.switch_id = sw.id and sw_port.device_port_id = switch_port.id
                 left join switch_port_state_changes changes on changes.device_port_id = sw_port.device_port_id
-                left join dtu_panels on dtu_panels.device_id = panel_port.device_id and dtu_panels.active = true
+                left join panel_asset_ownership owner on owner.device_id=panel_port.device_id
+                left join lateral (
+                    select p.* from dtu_panels p where p.device_id=panel_port.device_id and p.active
+                      and not exists(select from dtu_panels other where other.device_id=p.device_id and other.active and other.id<>p.id)
+                ) dtu_panels on true
                 left join dtu_controllers dtu on dtu.id = dtu_panels.dtu_id and dtu.archived = false
                 left join dtu_port_states panel_state
                   on panel_state.dtu_id = dtu_panels.dtu_id
@@ -102,7 +112,7 @@ public class PortTopologyService {
                 left join buildings building on building.id = floor.building_id
                 left join rooms room on room.id = info_point.room_id
                 left join planned_link_verifications verification on verification.planned_link_id = link.id
-                where link.rack_id = ? and link.status = 'ACTIVE'
+                where ? in (link.rack_id,port_rack(link.port_b_id)) and link.status = 'ACTIVE'
                 order by link.id
                 """,
             snmpStaleAfter.toMillis(), rackId
@@ -196,9 +206,9 @@ public class PortTopologyService {
                     rack_id, port_a_id, port_b_id, info_point_id, source, static_link_id, link_label
                 )
                 values (?, ?, ?, ?, ?, ?, ?)
-                returning *
+                returning *,port_rack(port_b_id) as panel_rack_id
                 """,
-            rackId,
+            endpoints.switchRackId(),
             endpoints.switchPortId(),
             endpoints.panelPortId(),
             infoPointId,
@@ -207,7 +217,7 @@ public class PortTopologyService {
             label
         );
         if (portBId != null) verificationService.request(((Number) link.get("id")).longValue(), "PLAN_CREATED");
-        publishSnapshot(rackId, "LINK_CHANGED", link);
+        publishChange(Map.of(),link);
         return link;
     }
 
@@ -302,7 +312,14 @@ public class PortTopologyService {
         String operator,
         String traceId
     ) {
+        return updateManualInfoPoint(rackId, linkId, infoPointId, operator, traceId, null);
+    }
+
+    @Transactional
+    public Map<String, Object> updateManualInfoPoint(Long rackId, Long linkId, Long infoPointId,
+        String operator, String traceId, Long expectedVersion) {
         Map<String, Object> existing = activeLinkForUpdate(rackId, linkId);
+        checkVersion(existing, expectedVersion);
         requireManual(existing);
         Long panelPortId = number(existing.get("port_b_id"));
         if (infoPointId != null) {
@@ -314,8 +331,8 @@ public class PortTopologyService {
             """
                 update planned_port_links
                 set info_point_id = ?, version = version + 1, updated_at = now()
-                where id = ? and rack_id = ? and status = 'ACTIVE' and source = 'MANUAL'
-                returning *
+                where id = ? and ? in (rack_id,port_rack(port_b_id)) and status = 'ACTIVE' and source = 'MANUAL'
+                returning *,port_rack(port_b_id) as panel_rack_id
                 """,
             infoPointId,
             linkId,
@@ -326,7 +343,7 @@ public class PortTopologyService {
             "oldInfoPointId", nullable(existing.get("info_point_id")),
             "newInfoPointId", nullable(infoPointId)
         ), "手动规划信息点已更新");
-        publishSnapshot(rackId, "LINK_CHANGED", updated);
+        publishChange(existing,updated);
         return plannedLink(rackId, linkId);
     }
 
@@ -364,8 +381,17 @@ public class PortTopologyService {
         } else {
             throw badRequest("请选择要移动的交换机端或配线架端");
         }
+        Long retainedRack = "SWITCH".equals(normalizedEnd) ? number(existing.get("panel_rack_id")) : number(existing.get("rack_id"));
+        if (retainedRack == null) {
+            retainedRack = jdbcTemplate.queryForObject("select port_rack(?)",Long.class,candidateA);
+            if (Boolean.TRUE.equals(jdbcTemplate.queryForObject("""
+                select count(distinct customer_id)>1 from rack_customers where rack_id in (?,?)
+                """, Boolean.class, existing.get("rack_id"), retainedRack))) {
+                throw conflict("直连端点不能移至其他客户的机柜");
+            }
+        }
         EndpointPair endpoints = validatePlannedLink(
-            rackId,
+            retainedRack,
             candidateA,
             candidateB,
             number(existing.get("info_point_id")),
@@ -374,10 +400,11 @@ public class PortTopologyService {
         Map<String, Object> updated = jdbcTemplate.queryForMap(
             """
                 update planned_port_links
-                set port_a_id = ?, port_b_id = ?, version = version + 1, updated_at = now()
-                where id = ? and rack_id = ? and status = 'ACTIVE' and source = 'MANUAL' and version = ?
-                returning *
+                set rack_id = ?, port_a_id = ?, port_b_id = ?, version = version + 1, updated_at = now()
+                where id = ? and ? in (rack_id,port_rack(port_b_id)) and status = 'ACTIVE' and source = 'MANUAL' and version = ?
+                returning *,port_rack(port_b_id) as panel_rack_id
                 """,
+            endpoints.switchRackId(),
             endpoints.switchPortId(),
             endpoints.panelPortId(),
             linkId,
@@ -394,36 +421,41 @@ public class PortTopologyService {
         payload.put("infoPointId", nullable(existing.get("info_point_id")));
         audit(operator, "RACK_PLANNED_LINK_ENDPOINT_MOVE", linkId, payload, "手动规划端点已移动");
         if (candidateB != null) verificationService.request(linkId, "PLAN_ENDPOINT_MOVED");
-        publishSnapshot(rackId, "LINK_CHANGED", updated);
-        return plannedLink(rackId, linkId);
+        publishChange(existing,updated);
+        return plannedLink(endpoints.switchRackId(), linkId);
     }
 
     @Transactional
     public void deletePlannedLink(Long rackId, Long linkId) {
-        List<Map<String, Object>> existing = jdbcTemplate.queryForList(
-            "select source, static_link_id from planned_port_links where id = ? and rack_id = ? and status = 'ACTIVE'",
-            linkId,
-            rackId
-        );
-        if (existing.isEmpty()) {
-            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "规划链路不存在");
+        deletePlannedLink(rackId, linkId, null);
+    }
+
+    private void checkVersion(Map<String, Object> existing, Long expectedVersion) {
+        if (expectedVersion != null && !expectedVersion.equals(number(existing.get("version")))) {
+            throw conflict("规划链路已被其他操作修改，请刷新后重试");
         }
+    }
+
+    @Transactional
+    public void deletePlannedLink(Long rackId, Long linkId, Long expectedVersion) {
+        var existing = activeLinkForUpdate(rackId,linkId);
+        checkVersion(existing, expectedVersion);
         int updated = jdbcTemplate.update(
-            "update planned_port_links set status = 'INACTIVE', updated_at = now() where id = ? and rack_id = ? and status = 'ACTIVE'",
+            "update planned_port_links set status = 'INACTIVE', updated_at = now() where id = ? and ? in (rack_id,port_rack(port_b_id)) and status = 'ACTIVE'",
             linkId,
             rackId
         );
         if (updated == 0) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "规划链路不存在");
         }
-        Object staticLinkId = existing.get(0).get("static_link_id");
-        if ("STATIC".equals(String.valueOf(existing.get(0).get("source"))) && staticLinkId instanceof Number number) {
+        Object staticLinkId = existing.get("static_link_id");
+        if ("STATIC".equals(String.valueOf(existing.get("source"))) && staticLinkId instanceof Number number) {
             jdbcTemplate.update(
                 "update static_links set status = 'INACTIVE', updated_at = now() where id = ? and status = 'ACTIVE'",
                 number.longValue()
             );
         }
-        publishSnapshot(rackId, "LINK_CHANGED", Map.of("id", linkId, "status", "INACTIVE"));
+        publishChange(existing, Map.of("id",linkId,"status","INACTIVE"));
     }
 
     public void validateEndpointPair(Long portAId, Long portBId, Set<Long> occupiedEndpoints) {
@@ -457,34 +489,39 @@ public class PortTopologyService {
     private void validateRackPorts(Long rackId, Long portAId, Long portBId) {
         Integer count = jdbcTemplate.queryForObject(
             """
-                select count(*)
+                with endpoints as (
+                select rack.id as rack_id,building.id as building_id
                 from ports p
                 join devices d on d.id = p.device_id
                 join racks rack on rack.id = d.rack_id
                 join rooms room on room.id = rack.room_id
                 join floors floor on floor.id = room.floor_id
                 join buildings building on building.id = floor.building_id
-                where rack.id = ?
-                  and p.id in (?, ?)
+                where p.id in (?, ?) and d.start_u is not null
                   and rack.status = 'ACTIVE'
                   and d.status = 'ACTIVE'
                   and d.profile_status = 'READY'
                   and upper(coalesce(p.status, 'FREE')) not in ('INACTIVE', 'DISABLED')
+                order by p.id for update of p,d
+                )
+                select case when bool_or(rack_id=?) and count(distinct building_id)=1
+                  and (select count(distinct customer_id) from rack_customers
+                       where rack_id in (select rack_id from endpoints))<=1 then count(*) else 0 end from endpoints
                 """,
             Integer.class,
-            rackId,
             portAId,
-            portBId
+            portBId,
+            rackId
         );
         if (count == null || count != (portBId == null ? 1 : 2)) {
-            throw badRequest("端口、设备、机柜或所属位置不存在、未启用或不属于当前机柜");
+            throw badRequest("请核对端口和设备已启用、已上架且资料完整，两端应在同一楼栋、客户一致并包含当前机柜");
         }
     }
 
     private EndpointPair normalizeSwitchPatchEndpoints(Long portAId, Long portBId) {
         List<Map<String, Object>> rows = jdbcTemplate.queryForList(
             """
-                select p.id, d.device_id, p.port_name,
+                select p.id, d.device_id, d.rack_id, p.port_name,
                        coalesce(p.port_type, '') as port_type, p.port_purpose, pt.media,
                        coalesce(d.device_type, '') as device_type
                 from ports p
@@ -520,7 +557,7 @@ public class PortTopologyService {
             .orElseThrow(() -> badRequest("端口不存在，请刷新后重新选择"));
         if (portBId == null) {
             if (!isSwitch(normalize(String.valueOf(first.get("device_type"))))) throw badRequest("直连必须选择交换机端口");
-            return new EndpointPair(portAId, null);
+            return new EndpointPair(portAId, null, number(first.get("rack_id")));
         }
         Map<String, Object> second = rows.stream()
             .filter(row -> ((Number) row.get("id")).longValue() == portBId)
@@ -530,12 +567,13 @@ public class PortTopologyService {
         String secondType = String.valueOf(second.get("device_type"));
         validateLinkTypePair("SWITCH_PATCH", firstType, secondType);
         return isSwitch(normalize(firstType))
-            ? new EndpointPair(portAId, portBId)
-            : new EndpointPair(portBId, portAId);
+            ? new EndpointPair(portAId, portBId, number(first.get("rack_id")))
+            : new EndpointPair(portBId, portAId, number(second.get("rack_id")));
     }
 
     private void validateInfoPoint(Long rackId, Long panelPortId, Long infoPointId, Long excludedLinkId) {
         Long buildingId = endpointBuildingId(rackId, panelPortId);
+        jdbcTemplate.queryForList("select id from info_points where id=? for update", infoPointId);
         Integer count = jdbcTemplate.queryForObject(
             """
                 select count(*)
@@ -566,8 +604,8 @@ public class PortTopologyService {
     private Map<String, Object> activeLinkForUpdate(Long rackId, Long linkId) {
         List<Map<String, Object>> rows = jdbcTemplate.queryForList(
             """
-                select * from planned_port_links
-                where id = ? and rack_id = ? and status = 'ACTIVE'
+                select *,port_rack(port_b_id) as panel_rack_id from planned_port_links
+                where id = ? and ? in (rack_id,port_rack(port_b_id)) and status = 'ACTIVE'
                 for update
                 """,
             linkId,
@@ -612,7 +650,7 @@ public class PortTopologyService {
                 join racks rack on rack.id = device.rack_id
                 join rooms room on room.id = rack.room_id
                 join floors floor on floor.id = room.floor_id
-                where rack.id = ?
+                where floor.building_id=(select building_id from rack_location where rack_id=?)
                   and port.id = ?
                   and rack.status = 'ACTIVE'
                   and device.status = 'ACTIVE'
@@ -659,9 +697,17 @@ public class PortTopologyService {
         return value == null ? "" : value.trim().toUpperCase();
     }
 
-    private void publishSnapshot(Long rackId, String eventType, Object eventData) {
-        eventPublisher.publish(rackId, eventType, eventData);
-        eventPublisher.publish(rackId, "RACK_STATUS_SNAPSHOT", Map.of("rackId", rackId));
+    private void publishChange(Map<String,Object> before, Map<String,Object> after) {
+        var racks = new HashSet<Long>();
+        for (var row : List.of(before,after)) {
+            for (var key : List.of("rack_id","panel_rack_id")) {
+                if (row.get(key) instanceof Number value) racks.add(value.longValue());
+            }
+        }
+        for (Long rack : racks) {
+            eventPublisher.publishAfterCommit(rack, "LINK_CHANGED", after);
+            eventPublisher.publishAfterCommit(rack, "RACK_STATUS_SNAPSHOT", Map.of("rackId", rack));
+        }
     }
 
     public static final class PlanningValidationException extends ResponseStatusException {
@@ -675,9 +721,9 @@ public class PortTopologyService {
     }
 
     private ResponseStatusException conflict(String message) {
-        return new ResponseStatusException(HttpStatus.CONFLICT, message);
+        return new RackConflictException(message);
     }
 
-    public record EndpointPair(Long switchPortId, Long panelPortId) {
+    public record EndpointPair(Long switchPortId, Long panelPortId, Long switchRackId) {
     }
 }

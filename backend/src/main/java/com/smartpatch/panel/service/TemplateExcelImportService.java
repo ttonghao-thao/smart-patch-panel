@@ -30,6 +30,7 @@ import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.StringUtils;
 import org.springframework.web.multipart.MultipartFile;
+import com.smartpatch.panel.rack.RackConflictException;
 import org.springframework.web.server.ResponseStatusException;
 
 @Service
@@ -40,6 +41,9 @@ public class TemplateExcelImportService {
         "楼栋名称", "楼层名称", "房间名称", "房间类型", "配线架ID", "配线架端口",
         "楼栋名称", "楼层名称", "房间名称", "房间类型", "信息点ID"
     );
+
+    private static final List<String> RACK_HEADERS = java.util.stream.Stream.concat(
+        STATIC_LINK_HEADERS.stream(),java.util.stream.Stream.of("交换机机柜编号","配线架机柜编号")).toList();
 
     public static final List<String> INFO_POINT_HEADERS = List.of(
         "楼栋名称", "楼层名称", "楼层号", "房间名称", "房间号", "房间类型", "信息点ID", "信息点IP", "信息点MAC",
@@ -141,8 +145,8 @@ public class TemplateExcelImportService {
                 LocationRef switchLocation = resolveLocation(data.get("A 楼栋名称"), data.get("B 楼层名称"), data.get("C 房间名称"), "配线间", "交换机", errors);
                 LocationRef panelLocation = direct ? null : resolveLocation(data.get("H 楼栋名称"), data.get("I 楼层名称"), data.get("J 房间名称"), "配线间", "配线架", errors);
                 LocationRef pointLocation = resolveLocation(data.get("N 楼栋名称"), data.get("O 楼层名称"), data.get("P 房间名称"), pointRoomType, "信息点", errors);
-                DeviceRef switchDevice = switchLocation == null ? null : resolveDevice(switchLocation.roomId(), data.get("E 交换机ID"), "SWITCH", "交换机", errors);
-                DeviceRef panelDevice = panelLocation == null ? null : resolveDevice(panelLocation.roomId(), data.get("L 配线架ID"), "PATCH_PANEL", "配线架", errors);
+                DeviceRef switchDevice = switchLocation == null ? null : resolveDevice(switchLocation.roomId(), data.get("E 交换机ID"), data.get("S 交换机机柜编号"), "SWITCH", "交换机", errors);
+                DeviceRef panelDevice = panelLocation == null ? null : resolveDevice(panelLocation.roomId(), data.get("L 配线架ID"), data.get("T 配线架机柜编号"), "PATCH_PANEL", "配线架", errors);
                 Integer switchBusinessPortId = parsePortId(data.get("F 交换机端口ID"), "交换机端口ID", errors);
                 Integer panelBusinessPortId = direct ? null : parsePortId(data.get("M 配线架端口"), "配线架端口ID", errors);
                 PortRef switchPort = switchDevice == null || switchBusinessPortId == null
@@ -152,8 +156,12 @@ public class TemplateExcelImportService {
                     ? null
                     : resolvePort(panelDevice.deviceId(), panelBusinessPortId, null, false, "配线架端口", errors);
                 InfoPointRef infoPoint = pointLocation == null ? null : resolveInfoPoint(pointLocation, data.get("R 信息点ID"), errors);
-                if (switchDevice != null && panelDevice != null && !switchDevice.rackId().equals(panelDevice.rackId())) {
-                    errors.add("交换机端口和配线架端口必须位于同一机柜");
+                if (switchDevice != null && panelDevice != null && !switchDevice.rackId().equals(panelDevice.rackId())
+                    && (!StringUtils.hasText(data.get("S 交换机机柜编号")) || !StringUtils.hasText(data.get("T 配线架机柜编号")))) {
+                    errors.add("跨柜链路必须明确填写交换机机柜编号和配线架机柜编号");
+                }
+                if (direct && StringUtils.hasText(data.get("T 配线架机柜编号"))) {
+                    errors.add("直连不能填写配线架机柜编号");
                 }
                 refs.put("direct", direct);
                 LocationRef origin = direct ? switchLocation : panelLocation;
@@ -186,7 +194,16 @@ public class TemplateExcelImportService {
     }
 
     public byte[] staticLinkTemplate() throws IOException {
-        return templateWorkbook("静态链路信息", STATIC_LINK_HEADERS);
+        return templateWorkbook("静态链路信息", RACK_HEADERS);
+    }
+
+    public byte[] exportRackPlans() throws IOException {
+        var fields = List.of("id","switch_path","switch_code","switch_port","panel_path","panel_code","panel_port",
+            "point_code","switch_domain","link_domain","controlling_dtu_id","port_a_id","port_b_id","info_point_id");
+        var rows = jdbcTemplate.queryForList("select * from rack_link_locations order by id").stream()
+            .map(row -> fields.stream().map(key -> exportText(row.get(key))).toList()).toList();
+        return workbook("规划链路",List.of("链路ID","交换机机柜","交换机","交换机端口","配线架机柜","配线架","配线架端口",
+            "信息点","交换机默认域","链路管理域","实际控制DTU主键","交换机端口主键","配线架端口主键","信息点主键"),rows);
     }
 
     public byte[] infoPointTemplate() throws IOException {
@@ -320,7 +337,7 @@ public class TemplateExcelImportService {
                 imported++;
             } catch (RuntimeException ex) {
                 failed++;
-                failures.add(row.withError(ex.getMessage()).toMap());
+                failures.add(row.withError(ex instanceof ResponseStatusException status ? status.getReason() : "提交失败，请核对端口占用及模板数据").toMap());
             }
         }
         return commitResponse(preview.rows().size(), imported, failed, failures);
@@ -451,10 +468,30 @@ public class TemplateExcelImportService {
         Long switchPortId = number(row.refs().get("switchPortId"));
         Long panelPortId = number(row.refs().get("panelPortId"));
         Long infoPointId = number(row.refs().get("infoPointId"));
+        var locked=jdbcTemplate.queryForList("""
+            select p.id,d.rack_id,r.code from ports p join devices d on d.id=p.device_id join racks r on r.id=d.rack_id
+            where p.id in (?,?) order by p.id for update of p,d
+            """,switchPortId,panelPortId);
+        if (locked.size() != (panelPortId == null ? 1 : 2)) {
+            throw new RackConflictException("预检后端口已移除或设备已卸载，请重新导入");
+        }
+        for (var endpoint : locked) {
+            boolean sw=switchPortId.equals(endpoint.get("id"));
+            String expected=data.get(sw ? "S 交换机机柜编号" : "T 配线架机柜编号");
+            Long expectedRack = sw ? rackId : number(row.refs().get("panelRackId"));
+            if (!java.util.Objects.equals(expectedRack, endpoint.get("rack_id"))
+                || (StringUtils.hasText(expected) && !expected.equals(endpoint.get("code"))))
+                throw new RackConflictException("预检后机柜或设备位置已变化，请重新导入");
+        }
         String middle = panelPortId == null ? "DIRECT"
             : sanitize(data.get("L 配线架ID")) + "-" + sanitize(data.get("M 配线架端口"));
         String linkCode = "SL-" + sanitize(data.get("E 交换机ID")) + "-" + sanitize(data.get("F 交换机端口ID"))
             + "-" + middle + "-" + infoPointId;
+        // Retain retired baselines. Segment codes also need space for the "-PANEL-SWITCH" suffix.
+        if (linkCode.length() > 115 || Boolean.TRUE.equals(jdbcTemplate.queryForObject(
+            "select exists(select from static_links where link_code=? and status='INACTIVE')", Boolean.class, linkCode))) {
+            linkCode = linkCode.substring(0, Math.min(78, linkCode.length())) + "-" + UUID.randomUUID();
+        }
         String pointLabel = String.join("｜", data.get("N 楼栋名称"), data.get("O 楼层名称"), data.get("P 房间名称"), data.get("R 信息点ID"));
         String panelLabel = String.join("｜", data.get("H 楼栋名称"), data.get("I 楼层名称"), data.get("J 房间名称"), data.get("L 配线架ID"), "端口ID " + data.get("M 配线架端口"));
         String switchLabel = String.join("｜", data.get("A 楼栋名称"), data.get("B 楼层名称"), data.get("C 房间名称"), data.get("E 交换机ID"), "端口ID " + data.get("F 交换机端口ID"), data.get("G 交换机端口名"));
@@ -514,6 +551,8 @@ public class TemplateExcelImportService {
             if (sheet == null) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Excel 缺少 Sheet：" + sheetName);
             }
+            if (headers.equals(STATIC_LINK_HEADERS) && sheet.getRow(0)!=null
+                && "交换机机柜编号".equals(text(sheet.getRow(0).getCell(18),formatter))) headers=RACK_HEADERS;
             validateHeaders(sheet.getRow(0), formatter, headers);
             List<ExcelRow> rows = new ArrayList<>();
             for (int rowIndex = 1; rowIndex <= sheet.getLastRowNum(); rowIndex++) {
@@ -739,21 +778,21 @@ public class TemplateExcelImportService {
         }
     }
 
-    private DeviceRef resolveDevice(Long roomId, String deviceIdentifier, String expectedType, String role, List<String> errors) {
+    private DeviceRef resolveDevice(Long roomId, String deviceIdentifier, String rackCode, String expectedType, String role, List<String> errors) {
         List<Map<String, Object>> rows = jdbcTemplate.queryForList(
             """
                 select d.id as device_id, d.rack_id, d.device_type, d.status, d.profile_status, r.status as rack_status
                 from devices d
                 join racks r on r.id = d.rack_id
                 where r.room_id = ?
-                  and d.device_id = ?
+                  and d.device_id = ? and (?::text is null or r.code=?)
                 order by d.id
                 """,
             roomId,
-            deviceIdentifier
+            deviceIdentifier, StringUtils.hasText(rackCode) ? rackCode : null, rackCode
         );
         if (rows.size() != 1) {
-            errors.add(role + "ID不存在或不唯一：" + deviceIdentifier);
+            errors.add(role + "ID不存在、机柜编号不匹配或不唯一：" + deviceIdentifier);
             return null;
         }
         Map<String, Object> row = rows.get(0);
@@ -792,7 +831,7 @@ public class TemplateExcelImportService {
             businessPortId
         );
         if (rows.size() != 1) {
-            errors.add(role + "ID不存在或不唯一：" + businessPortId);
+            errors.add(role + "ID不存在、机柜编号不匹配或不唯一：" + businessPortId);
             return null;
         }
         String actualPortName = String.valueOf(rows.get(0).get("port_name"));

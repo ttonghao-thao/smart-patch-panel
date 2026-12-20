@@ -24,12 +24,16 @@ final class TopologySql {
                 null,pr.ip_address,null,null,null,null,null,coalesce(i.service_type,i.point_type),pr.mac_address,i.service_type
             from info_points i left join info_point_profiles pr on pr.info_point_id=i.id where i.status='ACTIVE'
             union all
-            select 'dtu:'||d.id,'DTU',d.code||' · '||d.name,coalesce(d.rack_id,a.rack_id),null,null,
+            select 'dtu:'||d.id,'DTU',d.code||' · '||d.name,a.rack_id,null,null,
                 a.start_u,d.ip_address,null,null,null,d.online_status,d.heartbeat_time,null,null,coalesce(a.device_type,'DTU')
             from dtu_controllers d left join devices a on a.id=d.device_id where not d.archived
         )
-        select a.*,r.name rack,m.id room_id,m.name room,f.id floor_id,f.name floor,b.id building_id,b.name building
-        from assets a left join racks r on r.id=a.rack_id left join rooms m on m.id=coalesce(r.room_id,a.room_id)
+        select a.*,rd.domain_label,rd.default_dtu_id,
+            case when a.kind='DTU' then split_part(a.id,':',2)::bigint
+                 when a.kind='PANEL' then (select dtu_id from panel_asset_ownership where 'device:'||device_id=a.id)
+                 when a.kind='POINT' then (select management_domain_id from rack_link_locations where 'point:'||info_point_id=a.id)
+                 when a.kind='SWITCH' then rd.default_dtu_id end as management_domain_id,r.name rack,m.id room_id,m.name room,f.id floor_id,f.name floor,b.id building_id,b.name building
+        from assets a left join rack_domains rd on rd.rack_id=a.rack_id left join racks r on r.id=a.rack_id left join rooms m on m.id=coalesce(r.room_id,a.room_id)
         left join floors f on f.id=coalesce(m.floor_id,a.floor_id) left join buildings b on b.id=f.building_id
         order by a.id
         """;
@@ -46,6 +50,7 @@ final class TopologySql {
             where o.last_poll_time>now()-2*coalesce(o.poll_seconds*1000,?)*interval '1 millisecond'
         )
         select 'device:'||a.device_id root,a.id device_port_id,a.port_name source_port,l.planned_link_id,
+            loc.cross_rack,loc.switch_path,loc.panel_path,loc.link_domain,
             'device:'||p.device_id panel,p.port_name panel_port,'point:'||l.info_point_id point,
             coalesce(h.status,'UNKNOWN') status,h.evidence->>'rfid' rfid,h.evidence->>'diagnosis' diagnosis,
             h.evidence->>'business' business,h.computed_at,l.plan_version,
@@ -59,6 +64,7 @@ final class TopologySql {
                 from nms_mac_snapshots where switch_port_id=f.id and device_port_id=a.id and switch_id=f.switch_id
                 and snapshot_time=f.last_poll_time and source='SNMP') macs
         from ports a left join link_endpoints l on l.port_a_id=a.id
+        left join rack_link_locations loc on loc.id=l.planned_link_id
         left join ports p on p.id=l.port_b_id
         left join link_health_states h on h.planned_link_id=l.planned_link_id and h.plan_version=l.plan_version
             and h.computed_at between now()-interval '1 minute' and now()

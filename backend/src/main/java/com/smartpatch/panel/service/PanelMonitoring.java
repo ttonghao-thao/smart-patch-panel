@@ -22,7 +22,20 @@ public class PanelMonitoring {
             .map(bus -> new Cascade(bus, checkPositions(bus))).toList();
     }
 
-    public record Cascade(Bus summary, String warning) {}
+    public record Cascade(Bus summary, String warning) {
+        @com.fasterxml.jackson.annotation.JsonProperty
+        public boolean orderConfirmed() {
+            return summary.expected()!=null && !physicalOrder(summary).isEmpty()
+                && summary.panels().stream().noneMatch(p -> Boolean.TRUE.equals(p.get("register_missing"))
+                    || Boolean.TRUE.equals(p.get("register_excess")) || p.get("device_id")==null);
+        }
+
+        @com.fasterxml.jackson.annotation.JsonProperty
+        public Object cascadeBoundary() {
+            var finding = CascadeMonitor.analyze(summary);
+            return finding == null ? null : finding.boundary();
+        }
+    }
 
     public Optional<Cascade> cascade(long id) {
         var buses = load(id);
@@ -139,6 +152,7 @@ public class PanelMonitoring {
                         and p.status_sample_ms>extract(epoch from d.last_outage_at::timestamptz)*1000))) as address_observed,
                 concat_ws(' / ',building.name,f.name,room.name,r.name) as location,
                 p.id,p.device_id,p.panel_id,p.topology_updated_at,m.communication,
+                dev.rack_id,dev.start_u,case when dev.rack_id is not null then r.name end as panel_rack,
                 p.last_success_at,case when m.register_missing then d.last_register_at else coalesce(m.inferred_since,p.offline_since) end as offline_since,
                 p.status_received_at,p.status_sample_ms,
                 coalesce(nullif(n.panel_name,''),dev.device_id,p.panel_id) as panel_name,

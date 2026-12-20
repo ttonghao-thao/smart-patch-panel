@@ -11,6 +11,7 @@ import { kinds, layout, levels, location, project, roaming, views, type Graph, t
 const graph = shallowRef<Graph>({nodes:[],paths:[],wirelessStatus:'PENDING'});
 const moves = ref<ReturnType<typeof roaming>>([]);
 const view = ref<View>('combined');
+const domain = ref<number>();
 const query = ref(''), scope = ref(''), issues = ref(false);
 const expanded = ref(new Set<string>()), all = ref(false);
 const selected = ref(''), pathId = ref(''), edge = ref<string[]>([]);
@@ -64,7 +65,7 @@ const tree = computed(()=>{
   }
   return [root];
 });
-const data = computed(()=>project(graph.value,view.value,scope.value,query.value.trim(),issues.value));
+const data = computed(()=>project(graph.value,view.value,scope.value,query.value.trim(),issues.value,domain.value));
 const asset = computed(()=>data.value.byId.get(selected.value));
 const paths = computed(()=>data.value.paths.filter(p=>edge.value.length ? edge.value.includes(p.id) : p.nodes.includes(selected.value)));
 const impact = computed(()=>{
@@ -93,7 +94,7 @@ const stats = computed(()=>{
 function clearSelection() {
   selected.value=''; edge.value=[]; pathId.value='';
 }
-watch([view,scope,query,issues],clearSelection);
+watch([view,scope,query,issues,domain],clearSelection);
 function pick(id:string) {
   clearSelection();
   selected.value=id;
@@ -131,6 +132,10 @@ function collapse() {
       </template>
       <template #navigation>
         <aside>
+          <h3>逻辑管理域</h3>
+          <el-select v-model="domain" clearable filterable placeholder="全部 DTU">
+            <el-option v-for="d in graph.nodes.filter(n=>n.kind==='DTU')" :key="d.id" :label="d.name" :value="Number(d.id.split(':')[1])" />
+          </el-select>
           <h3>位置范围</h3>
           <el-tree :data="tree" node-key="id" :default-expanded-keys="['']" highlight-current :expand-on-click-node="false"
             @node-click="(n:Branch)=>scope=n.id" />
@@ -175,7 +180,7 @@ function collapse() {
             <p v-if="view!=='management'">涉及 {{ impact.points }} 个信息点、{{ impact.terminals }} 个终端标识，{{ impact.alerts }} 条规划有关联告警。</p>
             <el-select v-if="paths.length>1" v-model="pathId" filterable placeholder="选择端口或终端">
               <el-option v-for="p in paths" :key="p.id" :value="p.id"
-                :label="[p.detail.source_port,p.detail.panel_port,p.evidence,data.byId.get(p.nodes[p.nodes.length-1])?.name].filter(Boolean).join(' / ')" />
+                :label="[p.detail.cross_rack?'跨柜':null,p.detail.source_port,p.detail.panel_port,p.evidence,data.byId.get(p.nodes[p.nodes.length-1])?.name].filter(Boolean).join(' / ')" />
             </el-select>
           </template>
           <template v-if="path && detail">
@@ -194,6 +199,7 @@ function collapse() {
             <p v-if="detail.chassis">邻居 · {{ detail.chassis }} / {{ detail.remote_port || '—' }}</p>
             <p v-if="detail.station_ip || detail.station_type">{{ detail.station_type }} {{ detail.station_ip }}</p>
             <p v-if="path.evidence==='RS485'">地址 {{ detail.address ?? '—' }} · 级联位置 {{ detail.position ?? '—' }} · {{ linkLabel(detail.status) }}</p>
+            <p v-if="detail.cross_rack">跨柜规划 · {{ detail.switch_path }} → {{ detail.panel_path }} · 实控 {{ detail.link_domain }}</p>
             <template v-if="detail.source_port">
               <p>交换机口 {{ detail.source_port }} · {{ detail.oper_status || '未知' }}<br>{{ detail.role }}</p>
               <p v-if="detail.planned_link_id">规划 #{{ detail.planned_link_id }} · {{ linkLabel(detail.status) }}<br>

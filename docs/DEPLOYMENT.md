@@ -330,3 +330,20 @@ docker compose --env-file .env port --protocol udp backend 1162
 ## V24 类型图标与接入登记
 
 按现有部署更新流程先核对目标 SHA，备份数据库、配置、密钥和原镜像。后端首次启动由 Flyway 从 V23 追加 V24，前后端使用同一提交。无新环境变量、图标服务或外网运行依赖。检查 flyway_schema_history 的成功版本、健康与构建版本、两类字典、旧点位颜色、登记归属与已配置机柜样张。不同会话刷新页面。升级失败停止写入，保留日志，恢复升级前备份与同版镜像，禁止直接删除迁移记录。本次未执行生产更新。
+
+## MR-01 升级与回退
+
+授权后先在只读会话核对生产 Flyway 版本、校验和、FK 名称、客户编码、未上架及跨楼栋异常。V31 可执行以下只读核对。结果须逐项排查，禁止自动补柜。
+
+```sql
+select l.id,l.rack_id,d.rack_id as physical_rack
+from planned_port_links l left join ports p on p.id=l.port_a_id
+left join devices d on d.id=p.device_id
+where l.status='ACTIVE' and l.rack_id is distinct from d.rack_id;
+select port_b_id,array_agg(id) from planned_port_links
+where status='ACTIVE' and port_b_id is not null group by port_b_id having count(*)>1;
+select conname,pg_get_constraintdef(oid) from pg_constraint
+where conrelid='planned_port_links'::regclass and contype='f';
+```
+
+在生产等效副本演练 V32、V33。记录资产、端口、链路 ID、核验、UID 映射、告警历史及 FK 前后差异。停写并备份数据库、配置、上传目录与旧镜像，确认可恢复后才允许同版本前后端升级。异常锚点阻断 V33，V32 可能已独立提交。迁移失败保留证据并停止放量。未产生新写入可恢复升级前完整备份和对应镜像。已写入跨柜数据时先冻结写入、保存增量并验证兼容修复或恢复及增量重放，禁止直接回退旧应用或删除新表。无新增环境变量。

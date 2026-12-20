@@ -7,7 +7,7 @@ import { useAuthStore } from '../stores/auth';
 import { formatDateTime } from '../utils/opsMonitor';
 
 type Panel = {
-  id: number | null; panel_id?: string; device_id?: number;
+  panel_rack?:string; rack_id?:number; start_u?:number; id: number | null; panel_id?: string; device_id?: number;
   runtime_missing?: boolean; can_delete?: boolean; last_online_at?: string;
   register_missing?: boolean; communication: string;
   address?: number | null; position?: number | null;
@@ -27,6 +27,16 @@ const auth = useAuthStore();
 const canDelete = computed(() => ['ADMIN', 'SUPER_ADMIN', 'OPERATOR'].includes(auth.user?.role || ''));
 const labels: Record<string, string> = { ONLINE: '在线', OFFLINE: '离线', UNKNOWN: '未知', UNREACHABLE: '上级不可达' };
 const filter = ref('');
+const domains=ref<import('../types/rackDomains').Domains>();
+function scope(bus:Bus) {
+  const members=domains.value?.members?.filter(m=>m.dtu_id===bus.dtuId);
+  if(!members) return '';
+  const controller=domains.value?.controllers.find(c=>c.id===bus.dtuId);
+  const host=controller?.rack_id;
+  const controlled=members.reduce((n,m)=>n+m.panel_count,0);
+  const remote=members.reduce((n,m)=>n+(host && m.rack_id!==host ? m.panel_count : 0),0);
+  return `关联柜 ${members.length} · 纯人工 ${members.filter(m=>m.sources==='MANUAL').length} · 实控 ${controller?.controlled ?? "未知"} · 已上架 ${controlled} · 跨柜 ${host ? remote : '未知'}`;
+}
 const cascades = ref<Cascade[]>([]);
 const rows = computed(() => cascades.value.filter(({ summary }) => !props.offlineOnly || summary.dtuStatus === 'OFFLINE'));
 const expanded = ref(new Set<number>());
@@ -42,6 +52,11 @@ async function refresh(force = false) {
     const { data } = await http.get<Cascade[]>('/dtu-ports/cascades', { signal: current.signal });
     if (current.signal.aborted) return;
     cascades.value = data;
+    try {
+      const inventory=await http.get('/dtu-management-domains',{signal:current.signal});
+      if(!current.signal.aborted) domains.value=inventory.data;
+    } catch { domains.value=undefined; }
+    if(current.signal.aborted) return;
     stale.value = false;
   } catch {
     if (!current.signal.aborted) stale.value = true;
@@ -105,7 +120,7 @@ async function deleteOffline(bus: Bus, panel?: Panel) {
               <span aria-hidden="true">{{ expanded.has(bus.dtuId) ? '▾' : '▸' }}</span> {{ bus.code }}
             </button></td>
             <td>{{ bus.controller.rack || '—' }}{{ bus.controller.startU ? ' · ' + bus.controller.startU + 'U' : '' }}</td>
-            <td>在线 {{ bus.online }} · 离线 {{ bus.offline }} · 未知 {{ bus.unknown }}</td>
+            <td>在线 {{ bus.online }} · 离线 {{ bus.offline }} · 未知 {{ bus.unknown }}<br><small>{{ scope(bus) }}</small></td>
             <td :class="bus.dtuStatus">{{ labels[bus.dtuStatus] || '未知' }}</td>
             <td>{{ bus.controller.lastOnlineAt ? formatDateTime(bus.controller.lastOnlineAt) : '—' }}</td>
             <td v-if="canDelete"><button v-if="bus.dtuStatus === 'OFFLINE' && bus.controller.canDelete && bus.controller.deviceId"
@@ -115,11 +130,12 @@ async function deleteOffline(bus: Bus, panel?: Panel) {
             <td class="details" :colspan="canDelete ? 7 : 6">
               <el-alert v-if="warning" type="warning" :closable="false" :title="warning" />
               <table>
-                <thead><tr><th>配线架编号</th><th title="DTU 上报的 position">级联位置</th><th>通信地址</th><th>通信状态</th><th>最后在线</th><th v-if="canDelete">操作</th></tr></thead>
+                <thead><tr><th>配线架编号 / 安装位置</th><th title="DTU 上报的 position">级联位置</th><th>通信地址</th><th>通信状态</th><th>最后在线</th><th v-if="canDelete">操作</th></tr></thead>
                 <tbody>
                   <tr v-for="p in visiblePanels(bus)" :key="p.id ?? 'gap-' + p.position">
                     <td><RouterLink v-if="p.device_id" :to="{ path:'/devices', query:{ dtuId:bus.dtuId, panelId:p.device_id } }">{{ p.panel_id }}</RouterLink>
-                      <span v-else>{{ p.panel_id || '位置 ' + p.position + '（注册缺报）' }}</span></td>
+                      <span v-else>{{ p.panel_id || '位置 ' + p.position + '（注册缺报）' }}</span>
+                      <br><RouterLink v-if="p.rack_id" :to="{path:'/racks',query:{rackId:p.rack_id,deviceId:p.device_id}}">{{ p.panel_rack }} / U{{ p.start_u }}</RouterLink><span v-else>{{ p.device_id?'未上架':'—' }}</span></td>
                     <td>{{ p.position ?? '—' }}</td>
                     <td>{{ p.address ?? '—' }}</td>
                     <td :class="p.communication">{{ labels[p.communication] || '未知' }}<small v-if="p.runtime_missing"> · 运行缺报</small></td>

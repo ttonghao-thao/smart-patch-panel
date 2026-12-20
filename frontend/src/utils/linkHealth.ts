@@ -13,7 +13,7 @@ export interface LinkResult {
   planned_link_id: number;
   info_point_id?: number; registered_count?: number;
   location: string;
-  rack_id: number;
+  rack_id: number; panel_rack_id?:number; port_b_id?:number; cross_rack?:boolean; switch_path?:string; panel_path?:string; link_domain?:string; controlling_dtu_id?:number;
   port_a_id: number;
   status: Health;
   computed_at?: string;

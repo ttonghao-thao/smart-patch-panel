@@ -37,7 +37,7 @@ public class PlannedLinkVerificationWorker {
             left join ports p on p.id = link.port_b_id
             left join dtu_panels panel on panel.device_id = p.device_id and panel.active
             left join dtu_controllers dtu on dtu.id = panel.dtu_id and not dtu.archived
-            where link.id = ? and link.rack_id = ? and link.status = 'ACTIVE'
+            where link.id = ? and ? in (link.rack_id,port_rack(link.port_b_id)) and link.status = 'ACTIVE'
             for no key update of link
             """, linkId, rackId);
         if (targets.isEmpty()) {
@@ -45,13 +45,13 @@ public class PlannedLinkVerificationWorker {
         }
         Map<String, Object> target = targets.get(0);
         if (target.containsKey("port_b_id") && target.get("port_b_id") == null) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "直连信息点不支持配线架核验");
+            throw new RackConflictException("直连信息点不支持配线架核验");
         }
         if (targets.size() != 1 || target.get("dtu_id") == null) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "配线架未唯一绑定活动 DTU");
+            throw new RackConflictException("配线架未唯一绑定活动 DTU");
         }
         if (!Boolean.TRUE.equals(target.get("online")) || !"ONLINE".equals(target.get("online_status"))) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "DTU 或配线架离线，无法读取端口");
+            throw new RackConflictException("DTU 或配线架离线，无法读取端口");
         }
         Long dtuId = ((Number) target.get("dtu_id")).longValue();
         Map<String, Object> command = commands.dispatchDtuCommand(dtuId, "READ_PANEL_STATUS",

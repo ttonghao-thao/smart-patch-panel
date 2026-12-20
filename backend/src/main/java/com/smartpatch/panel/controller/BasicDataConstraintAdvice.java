@@ -1,5 +1,6 @@
 package com.smartpatch.panel.controller;
 
+import com.smartpatch.panel.rack.RackConflictException;
 import java.sql.SQLException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
@@ -10,6 +11,11 @@ import org.springframework.http.ResponseEntity;
 
 @RestControllerAdvice
 public class BasicDataConstraintAdvice {
+
+    @ExceptionHandler(RackConflictException.class)
+    public ResponseEntity<Map<String, String>> conflict(RackConflictException error) {
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("message", error.getReason()));
+    }
 
     @ExceptionHandler(DataIntegrityViolationException.class)
     public ResponseEntity<Map<String, String>> handle(DataIntegrityViolationException error) {

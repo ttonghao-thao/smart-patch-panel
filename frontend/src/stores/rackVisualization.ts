@@ -24,6 +24,7 @@ export const useRackVisualizationStore = defineStore('rack-visualization', {
     loading: false,
     socket: undefined as WebSocket | undefined,
     reconnectTimer: undefined as number | undefined,
+    loadVersion: 0, stale: false,
     connectionVersion: 0
   }),
   getters: {
@@ -38,12 +39,18 @@ export const useRackVisualizationStore = defineStore('rack-visualization', {
   },
   actions: {
     async load(rackId: number) {
+      const version = ++this.loadVersion;
+      if (this.snapshot?.rack.id !== rackId) this.snapshot = null;
       this.loading = true;
       try {
         const { data } = await http.get<RackVisualizationSnapshot>(`/racks/${rackId}/visualization`);
+        if (version !== this.loadVersion) return;
         this.snapshot = data;
+        this.stale = false;
+      } catch {
+        if (version === this.loadVersion) this.stale = true;
       } finally {
-        this.loading = false;
+        if (version === this.loadVersion) this.loading = false;
       }
     },
     selectDevice(deviceId?: number) {
@@ -56,7 +63,7 @@ export const useRackVisualizationStore = defineStore('rack-visualization', {
         this.selectedDeviceId = detail?.device.id;
       }
     },
-    async connect(rackId: number) {
+    async connect(rackId: number, reconnect = false) {
       this.disconnect();
       const version = this.connectionVersion;
       let socket: WebSocket;
@@ -64,7 +71,7 @@ export const useRackVisualizationStore = defineStore('rack-visualization', {
         socket = await openAuthenticatedWebSocket(`/ws/racks?rackId=${rackId}`);
       } catch {
         if (version === this.connectionVersion) {
-          this.reconnectTimer = window.setTimeout(() => void this.connect(rackId), 2000);
+          this.reconnectTimer = window.setTimeout(() => void this.connect(rackId, true), 2000);
         }
         return;
       }
@@ -73,6 +80,9 @@ export const useRackVisualizationStore = defineStore('rack-visualization', {
         return;
       }
       this.socket = socket;
+      if (reconnect) socket.onopen = () => {
+        if (version === this.connectionVersion) void this.load(rackId);
+      };
       socket.onmessage = (message) => {
         const event = JSON.parse(message.data) as RackEvent;
         this.applyEvent(event);
@@ -81,7 +91,7 @@ export const useRackVisualizationStore = defineStore('rack-visualization', {
         if (this.socket !== socket) {
           return;
         }
-        this.reconnectTimer = window.setTimeout(() => void this.connect(rackId), 2000);
+        this.reconnectTimer = window.setTimeout(() => void this.connect(rackId, true), 2000);
       };
     },
     disconnect() {
