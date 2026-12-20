@@ -7,7 +7,7 @@ UPLOAD_DIR="${APP_UPLOAD_DIR:-/app/uploads}"
 LOG_DIR="${LOGGING_FILE_PATH:-/app/logs}"
 
 has_access() {
-    su-exec "$APP_USER:$APP_GROUP" sh -c 'test -r "$1" && test -w "$1" && test -x "$1"' sh "$1"
+    setpriv --reuid="$APP_USER" --regid="$APP_GROUP" --clear-groups sh -c 'test -r "$1" && test -w "$1" && test -x "$1"' sh "$1"
 }
 
 for directory in "$UPLOAD_DIR" "$LOG_DIR"; do
@@ -22,4 +22,4 @@ for directory in "$UPLOAD_DIR" "$LOG_DIR"; do
     fi
 done
 
-exec su-exec "$APP_USER:$APP_GROUP" java -jar /app/app.jar
+exec setpriv --reuid="$APP_USER" --regid="$APP_GROUP" --clear-groups java -jar /app/app.jar

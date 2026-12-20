@@ -2,7 +2,66 @@
 set -euo pipefail
 
 source "$(dirname -- "${BASH_SOURCE[0]}")/compose-env.sh"
-init_compose "${1:-}"
+usage() {
+  cat <<'EOF'
+Usage: ./scripts/build-and-redeploy.sh [env-file] [options]
+  --skip-cad    Build backend and frontend only. Reuse the configured CAD image.
+  --no-cache    Disable the Docker build cache for selected services.
+  --local       Require local runtime images and never pull during startup.
+                Building still requires base images and build dependencies.
+  --build-only  Build selected images without starting or stopping containers.
+EOF
+}
+
+env_path=
+skip_cad=false
+local_runtime=false
+build_only=false
+build=(build)
+for arg in "$@"; do
+  case "$arg" in
+    --skip-cad) skip_cad=true ;;
+    --no-cache) build+=(--no-cache) ;;
+    --local) local_runtime=true ;;
+    --build-only) build_only=true ;;
+    -h|--help) usage; exit 0 ;;
+    -*) usage >&2; exit 2 ;;
+    *)
+      if [[ -n "$env_path" ]]; then usage >&2; exit 2; fi
+      env_path="$arg"
+      ;;
+  esac
+done
+init_compose "$env_path"
+
+# Check reused images before replacing any business tags. Compose resolves
+# custom image names, overrides and the active Broker profile.
+if ! "$build_only" && { "$local_runtime" || "$skip_cad"; }; then
+  platform="$(linux_platform)"
+  reused="$(read_compose_json '
+import json, sys
+local_runtime, skip_cad = sys.argv[1:]
+for name, service in json.load(sys.stdin)["services"].items():
+    if name == "cad-converter":
+        required = skip_cad == "true"
+    else:
+        required = local_runtime == "true" and name not in ("frontend", "backend")
+    if required:
+        print(name, service["image"])
+' "$local_runtime" "$skip_cad")"
+  while read -r service image; do
+    [[ -n "$service" ]] || continue
+    if ! actual="$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$image" 2>/dev/null)"; then
+      printf 'Cannot read local image for %s: %s. Load it first or rebuild it.\n' "$service" "$image" >&2
+      exit 1
+    fi
+    if [[ "$actual" != "$platform" ]]; then
+      printf 'Wrong platform for %s (%s): expected %s, got %s.\n' "$service" "$image" "$platform" "$actual" >&2
+      exit 1
+    fi
+    printf 'Reusing %s: %s (%s)\n' "$service" "$image" "$platform"
+  done <<< "$reused"
+fi
 
 version="$(read_compose_json '
 import json, sys
@@ -25,31 +84,13 @@ esac
 export APP_BUILD_VERSION="$version"
 
 printf 'Build version: %s\n' "$APP_BUILD_VERSION"
-"${compose[@]}" build backend frontend cad-converter
+build+=(backend frontend)
+if ! "$skip_cad"; then build+=(cad-converter); fi
+"${compose[@]}" "${build[@]}"
 
-if ! "${compose[@]}" up --no-build --wait --wait-timeout 300; then
-  "${compose[@]}" ps -a || true
-  printf 'Compose did not reach the expected startup state. See container logs.\n' >&2
-  exit 1
+if "$build_only"; then exit 0; fi
+if "$local_runtime"; then
+  start_and_verify --pull never
+else
+  start_and_verify
 fi
-"${compose[@]}" ps
-
-verify_endpoint() {
-  local path="$1"
-  if ! "${compose[@]}" exec -T frontend wget -T 10 -q -O - "http://127.0.0.1$path" |
-    python3 -c '
-import json, os, sys
-payload = json.load(sys.stdin)
-if payload.get("buildVersion") != os.environ["APP_BUILD_VERSION"]:
-    sys.exit("Unexpected buildVersion.")
-if sys.argv[1] == "/api/health" and payload.get("status") != "UP":
-    sys.exit("Backend is not UP.")
-' "$path"; then
-    printf 'Nginx probe failed: %s\n' "$path" >&2
-    return 1
-  fi
-  printf 'Nginx probe passed: %s (%s)\n' "$path" "$APP_BUILD_VERSION"
-}
-
-verify_endpoint /api/health
-verify_endpoint /build-info.json

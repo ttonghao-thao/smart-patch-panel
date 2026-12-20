@@ -4,6 +4,8 @@
 
 ## 索引
 
+- [DEP-03 / DEP-04 Linux ARM64、预装基础镜像和按需构建](2026-12-20-platform-deployment-plan.md)
+
 - [CAD-09 房间与信息点候选删除](2026-12-20-cad-candidate-deletion.md)
 - [CAD-08 图纸识别与楼层空间优化方案（暂缓实施）](2026-12-19-cad-spatial-plan.md)
 

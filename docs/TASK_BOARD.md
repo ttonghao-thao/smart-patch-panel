@@ -2,6 +2,10 @@
 
 ## 恢复检查点
 
+- DEP-04 · 2026-12-20 · [基础镜像预装和按需构建](DEPLOYMENT.md#local-images)在隔离 ARM64 Linux 验证通过。日常使用 `./scripts/build-and-redeploy.sh --local --no-cache --skip-cad`，CAD 变化时去掉 --skip-cad。
+
+- DEP-03 · 2026-12-20 · [Windows 10 与 ARM 服务器方案](changes/2026-12-20-platform-deployment-plan.md)中 Linux 双架构共用 Temurin 17 Noble。ARM64 隔离源码及离线部署通过，amd64 运行层模拟验证通过。原生 x86 及目标机待验，P01 仍暂缓。
+
 - CAD-09 · 2026-12-20 · [候选删除](changes/2026-12-20-cad-candidate-deletion.md)本地通过，沿用 V31。部署后验证正式资产不变、关联重审和重识别差异。
 - CAD-08 · [空间优化方案](changes/2026-12-19-cad-spatial-plan.md)仅设计，明确暂缓。CAD-03 仍需二层真值、房间边界及符号编号标注。[CAD 任务](#cad)
 - 当前工作区以 Git 为准。生产提交、镜像、Flyway 和配置待 [DEP-01](#platform) 现场确认。远端 CI 由用户离线复核。[专题入口](#topics) · [近期任务记录](#近期任务记录)
@@ -138,6 +142,8 @@
 
 | 编号及任务 | 状态 · 优先级 · 依赖 | 需求来源与目标 | 已完成与证据 | 剩余风险 · 下一步和验收 |
 |---|---|---|---|---|
+| DEP-04 基础镜像与按需构建 | 验证通过 · 隔离 ARM64 | 基础镜像单独导入、跳过 CAD、无缓存更新和分步启停 | [脚本与验证](changes/2026-12-20-platform-deployment-plan.md#dep04) | 待原生 x86 及目标机复验 |
+| DEP-03 Linux ARM64 支持 | 验证通过 · 本地隔离 | x86 与 ARM64 统一 JRE，保留 Compose 入口 | [实施和回归](changes/2026-12-20-platform-deployment-plan.md) | 待原生 x86 整栈、目标 ARM、设备和恢复验收。Windows 仍按 P01 延期。 |
 | DEP-01 云端版本和整栈验收 | 阻塞 · P0 · 目标 Linux、访问及备份 | Linux Compose 正式交付、整栈重启、备份和恢复 | 已统一构建发布入口，V1–V10 空库、V8→V10 升级在隔离 PostgreSQL 有证据。 [部署](DEPLOYMENT.md) · [SPP 验收](changes/2026-12-09-spp-network-operations.md#验收证据) | 先只读确认提交、镜像、Flyway、容器和配置版本。再对获准目标核对 Nginx、角色、实时通道、CAD、导入/报表、Broker、重启和同点备份恢复。[取证](DEPLOYMENT.md#生产基线只读取证) |
 | DEP-02 主线与发布候选选择 | 待确认 · P0 · DEP-01 生产版本、CI-01、候选发布授权 | 本次发现主线回退、分支未合并和历史 PR 的迁移冲突，保持现有分支 | 主线和开发分支对象已核对。主线回退后自动合并模拟无文本冲突，旧告警 PR 存在内容和 V8 冲突。 [分支证据](changes/2026-12-12-document-governance.md#基线与分支) | 发布前由责任方明确目标分支/提交和机柜回退适用范围，核对证据与迁移版本。对 PR #14 单独判定保留需求，禁止复用其 V8；经对应 CI、隔离升级和验收后确认候选。 |
 | CI-01 工作流解析与远端诊断 | 编码完成 · P0 | 分支推送后执行完整 CI | [工作流修复和验证](changes/2026-12-13-ci.md) | 用户离线按交付 SHA 核实五项作业结论及后端全量执行数、失败、错误和跳过数 |

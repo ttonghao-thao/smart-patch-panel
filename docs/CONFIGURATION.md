@@ -45,6 +45,7 @@
 | `BACKEND_IMAGE` | `smart-patch-panel-backend:latest` | 后端镜像标签，发布时使用可追溯的版本标签 |
 | `FRONTEND_IMAGE` | `smart-patch-panel-frontend:latest` | 前端镜像标签，与后端同版本构建 |
 | `CAD_CONVERTER_IMAGE` | `smart-patch-panel-cad-converter:latest` | 转换器镜像标签，与当前 CAD 契约配套构建 |
+| `CAD_PIP_INDEX_URL` | `https://pypi.org/simple` | 仅用于 CAD 镜像构建。可填写可信的 HTTPS Python simple 索引，不能包含凭据。保留二进制包及哈希校验。 |
 | `BACKEND_LOG_LEVEL` | `INFO` | 业务包日志级别，生产 INFO，临时 DEBUG 可能暴露 MQTT 载荷 |
 | `BACKEND_LOGGING_FILE_PATH` | `/app/logs` | 后端容器内日志路径，与宿主挂载对应，建议保留 |
 | `APP_UPLOAD_DIR` | `/app/uploads` | 后端和 CAD 容器共享上传路径，必须一致且可写 |

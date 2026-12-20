@@ -21,6 +21,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends fontconfig font
     && rm -rf /var/lib/apt/lists/*
 COPY --from=libredwg /stage/ /usr/local/
 COPY requirements.lock .
+ARG PIP_INDEX_URL=https://pypi.org/simple
 RUN pip install --no-cache-dir --require-hashes --only-binary=:all: -r requirements.lock
 COPY app.py .
 COPY cad_engine cad_engine

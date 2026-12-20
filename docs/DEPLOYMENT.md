@@ -2,7 +2,7 @@
 
 ## 首次部署
 
-在云端 Linux 主机执行。需要 Git、Bash、Python 3 和 Docker Compose 2.20 或更新版本。
+支持 Linux x86-64（amd64）和 64 位 ARM（arm64/aarch64）。两者共用 Compose、环境配置和命令。需要 Git、Bash、Python 3、Docker Engine、BuildKit 和 Compose 2.20 或更新版本。离线现场见[离线部署](#offline)。
 
 ```bash
 git clone --branch fix/cad-recognition-audit https://github.com/ttonghao-thao/smart-patch-panel.git
@@ -17,6 +17,99 @@ ${EDITOR:-vi} .env
 将随机值填入 `JWT_SECRET`，设置单独的 `POSTGRES_PASSWORD` 和至少 8 字符的 `APP_BOOTSTRAP_ADMIN_PASSWORD`。新库创建 `admin`，默认首次登录必须改密。将浏览器访问的完整 Origin（协议、域名及非默认端口）加入 `APP_CORS_ALLOWED_ORIGINS`。逐项作用、示例和建议见[配置手册](CONFIGURATION.md)。配置键见 [.env.example](../.env.example) 和[运行配置契约](INTERFACES.md#config)。
 
 从云端实际域名或宿主 `NGINX_HTTP_PORT`（默认 `8088`）访问。只在受控网络中暴露匿名的内置 Mosquitto。使用外部 Broker 时清空 `COMPOSE_PROFILES`，填写对应的 `APP_MQTT_BROKER_URI` 与凭据。Broker 已经随旧部署启动时，是否停止它取决于现有 DTU 接入与迁移安排。
+
+<a id="local-images"></a>
+## 预装基础镜像，服务器只构建业务镜像
+
+在联网的同架构 Linux 主机，从项目根目录运行以下命令。它按 Compose 的标签拉取 PostgreSQL、Redis、Mosquitto 并校验架构，只导出这三个镜像。无需配置生产 .env。输出文件位于项目上级目录，已有同名文件时先另行保存。脚本使用 Bash 4+、Python 3、Docker Compose 和 sha256sum。
+
+```bash
+./scripts/package-offline.sh --infra-only
+```
+
+将生成的 tar 传到目标服务器。下例针对 ARM64，x86-64 将文件名中的 arm64 改为 amd64。核对 SHA256 与构建端一致后导入。每台目标机通常只需导入一次，镜像被清理、标签变化或计划升级时重新准备。已经通过其他方式导入同架构同标签的镜像可直接跳到构建。
+
+```bash
+sha256sum smart-patch-panel-infra-linux-arm64.tar
+docker load -i smart-patch-panel-infra-linux-arm64.tar
+```
+
+首次构建或 CAD 有更新时，在项目根目录使用已配置好的 .env 执行以下命令。
+
+```bash
+./scripts/build-and-redeploy.sh --local --no-cache
+```
+
+日常更新前后端，直接复用 .env 中 CAD_CONVERTER_IMAGE 对应的本机镜像。
+
+```bash
+./scripts/build-and-redeploy.sh --local --no-cache --skip-cad
+```
+
+默认保留已运行的服务直到构建完成。需要分开停机、构建和启动时，按以下顺序执行。仅启停时跳过中间构建命令。
+
+```bash
+docker compose --env-file .env down
+./scripts/build-and-redeploy.sh --build-only --no-cache --skip-cad
+docker compose --env-file .env up -d --no-build --pull never --wait --wait-timeout 300
+docker compose --env-file .env ps
+```
+
+- `down` 保留镜像和卷。手工使用 `down -v` 还会删除 Compose 管理的具名卷和容器匿名卷。当前数据库、上传等使用宿主机目录绑定，删除卷不会清理这些目录。脚本不自动停机或删除卷。
+- `--local` 在构建前检查要复用的运行镜像和架构，启动时禁止拉取和构建。外部 Broker 配置下不检查 Mosquitto。基础镜像本地导入只解决运行依赖，源码构建仍需 Dockerfile 的 FROM 镜像及 Maven、npm、系统包等来源。完全断网请用[完整离线包](#offline)。
+- `--skip-cad` 明确排除 CAD 构建。CAD 服务仍会启动。跳过前确认现有镜像兼容当前后端，尤其是转换接口、依赖、Dockerfile 或识别逻辑变化时。缺失或错架构会中止部署，可导入正确版本或去掉此参数构建。
+- `--no-cache` 仅禁用所选业务镜像的构建缓存。`--build-only` 不检查运行镜像、不启动服务，后续由操作者执行启动和[版本验收](#云端验收)。可选环境文件与参数可同时使用。不加参数时仍按原流程构建三个业务镜像并启动。
+- 单独构建 CAD 用 `docker compose --env-file .env build --no-cache cad-converter`，然后执行上述启动命令。使用 Compose 会读取配置的构建目录、镜像名和 CAD 构建源。
+
+### 架构和升级前检查
+
+```bash
+uname -m
+docker version --format '{{.Server.Os}}/{{.Server.Arch}}'
+docker compose version
+docker info --format 'driver={{.CgroupDriver}} cgroup={{.CgroupVersion}}'
+```
+
+目标 Docker 服务端应返回 `linux/amd64` 或 `linux/arm64`。原生构建先排除 shell 强制指定其他平台的 DOCKER_DEFAULT_PLATFORM。两端 Backend 统一用 `eclipse-temurin:17-jre-noble`，运行用户 app 为 UID 100、GID 101。现有 x86 站点升级前核对旧容器 `docker compose exec -T backend id app`，确认上传目录、历史子文件和日志可读写，有自定义属主时先在备份副本验证。保留项目名、环境文件、挂载路径及旧版镜像。切换架构按[迁移方案](changes/2026-12-20-platform-deployment-plan.md#migration)做逻辑恢复。
+
+CAD 构建默认使用 PyPI。受限网络可以在构建前设置 `export CAD_PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple` 或指向可信内部源。仅用于构建，地址不得包含凭据，继续按 requirements.lock 校验二进制包。
+
+### 双架构发布预检
+
+仅构建机使用。普通服务器部署跳过本节。两架构原生节点可通过 [Buildx](https://docs.docker.com/build/building/multi-platform/) 组成同一个 builder。干净工作区中预览三个业务镜像的目标平台，以下命令不发布镜像。
+
+```bash
+export APP_BUILD_VERSION="$(git rev-parse --short=12 HEAD)"
+POSTGRES_PASSWORD=unused-for-build JWT_SECRET=unused-for-build docker buildx bake -f docker-compose.yml --set '*.platform=linux/amd64' --set '*.platform=linux/arm64' --print backend frontend cad-converter
+```
+
+核对三个目标各列出两个独立平台。经发布授权后再按镜像仓库设置 BACKEND_IMAGE、FRONTEND_IMAGE、CAD_CONVERTER_IMAGE 的完整版本标签，用同一命令将 `--print` 替换成 `--push`，逐个检查索引中的平台摘要。源码构建和下述离线包都不依赖发布到仓库。
+
+<a id="offline"></a>
+## 离线部署
+
+在联网的同架构 Linux 构建机，从已提交的干净工作区执行。使用 Bash 4+、GNU tar、sha256sum 和 diff。两个架构从同一提交各构建一次。打包会拉取基础服务镜像，无需生产环境文件。
+
+```bash
+./scripts/package-offline.sh
+```
+
+将上级目录的 `smart-patch-panel-<12位提交>-linux-<架构>.tar.gz` 及构建端输出的 SHA256 通过受信渠道交付。目标机预装 Docker、Compose、Python 3 及上述工具。首次安装在空目录执行，替换包名，先对照构建端校验值。
+
+```bash
+package='smart-patch-panel-<版本>-linux-arm64.tar.gz'
+sha256sum "$package"
+tar -xzf "$package"
+cd smart-patch-panel
+umask 077
+test -e .env || cp .env.example .env
+${EDITOR:-vi} .env
+./scripts/deploy-offline.sh
+```
+
+按首次部署设置密钥、Origin、Broker 和持久化目录。脚本校验文件、平台及镜像层，使用包内业务镜像版本，覆盖环境文件中的三个业务镜像名和 APP_BUILD_VERSION。按原 profile 决定是否启动 Mosquitto。镜像导入会更新本机同名 PostgreSQL、Redis 和 Mosquitto 标签，建议使用专用主机。启动禁止联网拉取和源码构建。失败时先查校验清单、架构、Docker 空间和容器日志。
+
+升级时解压到新目录，沿用原 Compose 项目名，恢复原环境文件，确保所有 HOST_* 挂载仍指向原数据和日志目录（优先使用绝对路径）。备份数据库和文件后执行新包的部署脚本。回退使用旧包与同一时间点的备份。离线包不含源码，不执行 build-and-redeploy.sh。
 
 ## 现有部署更新
 

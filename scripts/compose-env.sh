@@ -21,5 +21,49 @@ init_compose() {
 }
 
 read_compose_json() {
-  "${compose[@]}" config --format json | python3 -c "$1"
+  "${compose[@]}" config --format json | python3 -c "$@"
+}
+
+verify_endpoint() {
+  local path="$1"
+  if ! "${compose[@]}" exec -T frontend wget -T 10 -q -O - "http://127.0.0.1$path" |
+    python3 -c '
+import json, os, sys
+payload = json.load(sys.stdin)
+if payload.get("buildVersion") != os.environ["APP_BUILD_VERSION"]:
+    sys.exit("Unexpected buildVersion.")
+if sys.argv[1] == "/api/health" and payload.get("status") != "UP":
+    sys.exit("Backend is not UP.")
+' "$path"; then
+    printf 'Nginx probe failed: %s\n' "$path" >&2
+    return 1
+  fi
+  printf 'Nginx probe passed: %s (%s)\n' "$path" "$APP_BUILD_VERSION"
+}
+
+start_and_verify() {
+  if ! "${compose[@]}" up "$@" --no-build --wait --wait-timeout 300; then
+    "${compose[@]}" ps -a || true
+    printf 'Compose did not reach the expected startup state. See container logs.\n' >&2
+    exit 1
+  fi
+  "${compose[@]}" ps
+
+  verify_endpoint /api/health
+  verify_endpoint /build-info.json
+}
+
+linux_platform() {
+  case "$(docker version --format '{{.Server.Os}}/{{.Server.Arch}}')" in
+    linux/amd64) echo linux/amd64 ;;
+    linux/arm64) echo linux/arm64 ;;
+    *) echo "Expected a Linux amd64 or arm64 Docker server." >&2; return 1 ;;
+  esac
+}
+
+release_images() {
+  export APP_BUILD_VERSION="$1"
+  export BACKEND_IMAGE="smart-patch-panel-backend:$1-$2"
+  export FRONTEND_IMAGE="smart-patch-panel-frontend:$1-$2"
+  export CAD_CONVERTER_IMAGE="smart-patch-panel-cad-converter:$1-$2"
 }

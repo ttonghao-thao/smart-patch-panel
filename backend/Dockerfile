@@ -6,13 +6,16 @@ RUN mvn -q -Dmaven.test.skip=true dependency:go-offline
 COPY src/main ./src/main
 RUN mvn -q -Dmaven.test.skip=true package
 
-FROM eclipse-temurin:17-jre-alpine
+FROM eclipse-temurin:17-jre-noble
 WORKDIR /app
 ARG APP_BUILD_VERSION=local
 ENV APP_BUILD_VERSION=${APP_BUILD_VERSION}
-RUN apk add --no-cache su-exec tzdata \
-    && addgroup -S app \
-    && adduser -S app -G app
+# Match the existing Alpine app identity on persisted uploads and logs.
+RUN command -v wget && command -v setpriv \
+    && test -s /etc/ssl/certs/ca-certificates.crt \
+    && test -f /usr/share/zoneinfo/Asia/Shanghai \
+    && groupadd --system --gid 101 app \
+    && useradd --system --uid 100 --gid app --home-dir /app --shell /usr/sbin/nologin app
 COPY --from=build /app/target/*.jar app.jar
 COPY docker-entrypoint.sh /app/docker-entrypoint.sh
 RUN sed -i 's/\r$//' /app/docker-entrypoint.sh \

@@ -163,6 +163,8 @@ services:
     pull_policy: never
     build:
       context: ./cad-converter
+      args:
+        PIP_INDEX_URL: ${CAD_PIP_INDEX_URL:-https://pypi.org/simple}
     container_name: smart-patch-cad-converter
     restart: unless-stopped
     init: true

@@ -1,0 +1,76 @@
+name: Linux deployment verification
+on: workflow_dispatch
+permissions:
+  contents: read
+
+jobs:
+  offline:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build native offline bundle
+        run: |
+          set -euo pipefail
+          for script in scripts/*.sh; do bash -n "$script"; done
+          ./scripts/package-offline.sh --infra-only
+          ./scripts/package-offline.sh
+          mkdir "$RUNNER_TEMP/verify"
+          tar xzf "../smart-patch-panel-${GITHUB_SHA:0:12}-linux-${{ matrix.arch }}.tar.gz" -C "$RUNNER_TEMP/verify"
+      - name: Check architecture, persistent mounts and CAD on an isolated runner
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/verify/smart-patch-panel"
+          umask 077
+          cp .env.example .env
+          for name in POSTGRES_PASSWORD JWT_SECRET APP_BOOTSTRAP_ADMIN_PASSWORD; do
+            echo "$name=$(openssl rand -hex 32)" >> .env
+          done
+          echo MQTT_BIND_ADDRESS=127.0.0.1 >> .env
+          mkdir -p data/uploads/old logs/backend
+          touch data/uploads/old/sample logs/backend/old.log
+          sudo chown -R 100:101 data/uploads logs/backend
+          sudo chmod 600 data/uploads/old/sample logs/backend/old.log
+          test ! -d backend
+          mapfile -t images < images.list
+          docker image rm "${images[@]}"
+          ./scripts/deploy-offline.sh
+          docker exec -u app smart-patch-backend sh -ec '
+            test -r /app/uploads/old/sample
+            test -w /app/logs/old.log
+            test "$(id -u)" != 0
+            grep -q "^VERSION_CODENAME=noble" /etc/os-release'
+          docker exec smart-patch-cad-converter dwg2dxf --version
+          docker exec -i smart-patch-cad-converter python - <<'PY'
+          from pathlib import Path
+          import tarfile
+          with tarfile.open("/usr/local/share/libredwg/source.tar.xz") as archive:
+              for name in ("example_2007.dwg", "sample_2018.dwg"):
+                  sample = archive.extractfile(f"libredwg-0.13.4/test/test-data/{name}")
+                  Path("/tmp", name).write_bytes(sample.read())
+          PY
+          docker exec smart-patch-cad-converter python -m cad_engine.runtime_check \
+            --require-resource-limits --dwg /tmp/example_2007.dwg --dwg /tmp/sample_2018.dwg
+      - name: Rebuild frontend and backend with the local CAD image
+        run: |
+          set -euo pipefail
+          bundle="$RUNNER_TEMP/verify/smart-patch-panel"
+          env_file="$bundle/.env"
+          export CAD_CONVERTER_IMAGE="$(docker inspect --format '{{.Config.Image}}' smart-patch-cad-converter)"
+          before="$(docker image inspect --format '{{.Id}}' "$CAD_CONVERTER_IMAGE")"
+          (cd "$bundle" && docker compose --env-file "$env_file" down)
+          docker load -i "../smart-patch-panel-infra-linux-${{ matrix.arch }}.tar"
+          if CAD_CONVERTER_IMAGE=spp-test:absent ./scripts/build-and-redeploy.sh "$env_file" --local --skip-cad > "$RUNNER_TEMP/missing.log" 2>&1; then
+            exit 1
+          fi
+          grep -F 'spp-test:absent' "$RUNNER_TEMP/missing.log"
+          ./scripts/build-and-redeploy.sh "$env_file" --local --no-cache --skip-cad
+          test "$before" = "$(docker inspect --format '{{.Image}}' smart-patch-cad-converter)"

@@ -316,7 +316,7 @@ I29 内部契约已由用户批准。`jobId` 按正十进制 ASCII 字符串传�
 | Excel预览 | Compose 将 `APP_IMPORT_PREVIEW_*` 传给 Backend，默认 TTL 30m、MAX_ENTRIES 100、MAX_ROWS 50000、CLEANUP_DELAY_MS 60000，作用域为当前进程 |
 | CAD运行 | 本地及 Compose 都使用同一 CAD V2 HTTP 入口。Compose 默认运行上限 4 CPU / 8 GiB，无启动资源预留。内存加交换空间总上限等于内存上限，CPU 竞争时采用较低权重。进程组默认内存保护值 3,584 MiB，较低的 cgroup 上限会下调该值。单任务工作目录上限 2 GiB，同一执行令牌最多启动三次 |
 | 日志与时间 | Compose 业务包默认 INFO，可用 `BACKEND_LOG_LEVEL` 调整。非 Compose 默认 DEBUG，可能记录完整 MQTT Payload。业务动作审计取认证 Principal，协议原文与应用日志分别留存。Compose 时区默认 Asia/Shanghai，协议时间戳为 Unix 毫秒 |
-| 镜像版本 | `APP_BUILD_VERSION` 在构建时写进 Backend 和 Frontend 镜像。部署脚本经 Nginx 核对 `/api/health` 和 `/build-info.json` |
+| 镜像版本 | `CAD_PIP_INDEX_URL` 仅用于 CAD 镜像构建，默认 https://pypi.org/simple 。`APP_BUILD_VERSION` 在构建时写进 Backend 和 Frontend 镜像。部署脚本经 Nginx 核对 `/api/health` 和 `/build-info.json` |
 
 目标环境验收状态见 [TASK_BOARD](TASK_BOARD.md)。
 
