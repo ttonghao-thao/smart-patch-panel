@@ -113,3 +113,9 @@ AccessController 在写事务内检查关系、版本和循环，历史由数据
 RackController 按一次可重复读事务组装多个 RackVisualizationService 快照。PortTopologyService 锁定活动规划、按端口主键顺序校验双方设备、物理位置和占用，并锁定所选信息点。端点变更取新旧两端机柜并集，由 RackEventPublisher 在提交后通知。DeviceController 统一处理两个位置更新入口。RackDeletionGuard 覆盖机柜及上级空间删除。
 
 实控核验沿用 PlannedLinkVerificationService 和 Worker，映射沿用 NmsMappingSyncService。全量按真实 DTU 活动面板映射统计，包括未上架目标。管理域无下发语义。交换机采集、Trap、MAC、VCT 独立运行。link_endpoints 生成新事件定位，按原有事件键去重。页面按链路 ID 联动核验与健康详情。
+
+## MIB-01 采集边界
+
+Snmp4jNmsSwitchCollector 继续拥有 transport、凭据和 WALK 游标。MibTables 按整段索引组合列。IF、FDB、VLAN、LLDP、ENTITY、IP 各自保留可用性。v1/v2c 沿用 GETNEXT、每列 32768 行上限、总时限和重复游标保护。附加域按列检查时间预算，单列仍受总时限限制。SwitchPollScheduler 及 AccessPolling 各自复用原有队列。MibEvidence 在来源校验通过的采样事务内批量写邻居，旧记录按 app.nms.mac-days 清理。
+
+设备每轮用当前接口重建绑定，默认逻辑实例的 ENTITY 端口引用只接受指向 ifIndex 的 RowPointer。名称候选冲突或多个接口争用同一配置端口时不绑定。监控复用原有角色、事件和宽限期，补相邻完整轮次、覆盖范围、agent 时钟及邻居角色校验。[模型](DOMAIN_MODEL.md#标准-mib-证据) · [实施证据](changes/2026-12-21-mib.md)

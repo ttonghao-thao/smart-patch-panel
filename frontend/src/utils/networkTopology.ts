@@ -2,10 +2,10 @@ export const kinds = {
   ACCESS:'接入设备', SWITCH: '交换机', PANEL: '配线架', POINT: '信息点', GROUP: '待确认组', MAC: '终端 MAC',
   AP: '无线 AP', BRIDGE: '邻居网桥', NEIGHBOR: '邻居', DTU: 'DTU', BUS: '管理口'
 };
-export const views = { combined: '综合', physical: '物理', access: '接入', management: '管理' };
+export const views = { combined: '综合', physical: '物理', adjacency:'邻接', access: '接入', management: '管理' };
 export type View = keyof typeof views;
 export interface Asset {
-  type_code?:string; mode?:string; code?:string; depth?: number; id: string; name: string; kind: keyof typeof kinds; status?: string; ip_address?: string;
+  identity?:string; type_code?:string; mode?:string; code?:string; depth?: number; id: string; name: string; kind: keyof typeof kinds; status?: string; ip_address?: string;
   management_domain_id?: number; domain_label?:string; rack_id?: number; room_id?: number; building_id?: number; floor_id?: number;
   rack?: string; room?: string; floor?: string; building?: string; start_u?: number;
   switch_id?: number; observed_at?: string; point_type?: string; registered_mac?: string;
@@ -13,6 +13,7 @@ export interface Asset {
 export interface Path {
   id: string; nodes: string[]; evidence: 'PLANNED_LINK'|'FDB'|'LLDP'|'RS485'|'AC'|'WIRELESS'|'MANUAL'|'CONFLICT';
   detail: {
+    conflict?:string; endpoint_ips?:string; vlan?:string; scope?:string; vlan_candidates?:string; attachment?:string; management?:string; relation?:string; evidence_id?:string;
     interface_name?:string; registered_device?:string; manual_uplink?:boolean; candidates?:string[]; status: string; source_port?: string; panel_port?: string; device_port_id?: number;
     cross_rack?:boolean; switch_path?:string; panel_path?:string; link_domain?:string; planned_link_id?: number; observed_at?: string; role?: string; speed_mbps?: number;
     in_mbps?: number; out_mbps?: number; diagnosis?: string; rfid?: string; oper_status?: string;
@@ -36,7 +37,7 @@ export function project(graph: Graph, view: View, scope: string, query: string, 
   const byId = new Map(graph.nodes.map(n => [n.id,n]));
   const available = graph.paths.filter(p => view === 'management' ? ['RS485','AC'].includes(p.evidence)
     : !['RS485','AC'].includes(p.evidence) && (view === 'physical' ? p.evidence === 'PLANNED_LINK'
-      : view !== 'access' || p.evidence !== 'PLANNED_LINK'));
+      : view==='adjacency' ? p.evidence==='LLDP' : view !== 'access' || !['LLDP','PLANNED_LINK'].includes(p.evidence)));
   const used = new Set(available.flatMap(p => p.nodes));
   const sources = graph.nodes.filter(n => used.has(n.id) || (view === 'management' ? n.kind === 'DTU'
     : n.kind === 'SWITCH' || (view !== 'access' && ['PANEL','POINT'].includes(n.kind))));
@@ -44,8 +45,8 @@ export function project(graph: Graph, view: View, scope: string, query: string, 
   const hits = new Set(sources.filter(n => matches([n.name,n.code,n.ip_address,n.registered_mac,location(n)].join(' '),query)).map(n => n.id));
   const abnormal = new Set(sources.filter(n => ['OFFLINE','UNREACHABLE'].includes(n.status || '')).map(n => n.id));
   const paths = available.filter(p => p.nodes.some(id => inScope.has(id))
-    && (!issues || ['FAULT','WARNING','OFFLINE','UNREACHABLE'].includes(p.detail.status) || p.nodes.some(id => abnormal.has(id)))
-    && (!query || p.nodes.some(id => hits.has(id)) || matches([p.detail.source_port,p.detail.panel_port,p.detail.station_ip,p.detail.chassis].join(' '),query)));
+    && (!issues || !!p.detail.conflict || ['FAULT','WARNING','OFFLINE','UNREACHABLE'].includes(p.detail.status) || p.nodes.some(id => abnormal.has(id)))
+    && (!query || p.nodes.some(id => hits.has(id)) || matches([p.detail.source_port,p.detail.panel_port,p.detail.station_ip,p.detail.chassis,p.detail.management,p.detail.endpoint_ips,p.detail.scope,p.detail.vlan].join(' '),query)));
   const visible = new Set(paths.flatMap(p => p.nodes));
   const nodes = sources.filter(n => visible.has(n.id) || (!used.has(n.id) && inScope.has(n.id) && hits.has(n.id)
     && (!issues || abnormal.has(n.id))));

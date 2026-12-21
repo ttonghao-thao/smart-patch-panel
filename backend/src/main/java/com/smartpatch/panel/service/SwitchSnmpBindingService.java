@@ -53,6 +53,12 @@ public class SwitchSnmpBindingService {
                 on conflict (switch_code) do update set
                     device_id = excluded.device_id,
                     switch_name = excluded.switch_name,
+                    inventory_at = case when (nms_switches.mgmt_ip, nms_switches.snmp_version, nms_switches.snmp_community)
+                        is distinct from (excluded.mgmt_ip, excluded.snmp_version, excluded.snmp_community)
+                        then null else nms_switches.inventory_at end,
+                    discovery_at = case when (nms_switches.mgmt_ip, nms_switches.snmp_version, nms_switches.snmp_community)
+                        is distinct from (excluded.mgmt_ip, excluded.snmp_version, excluded.snmp_community)
+                        then null else nms_switches.discovery_at end,
                     online_status = case when (nms_switches.mgmt_ip, nms_switches.snmp_version, nms_switches.snmp_community)
                         is distinct from (excluded.mgmt_ip, excluded.snmp_version, excluded.snmp_community)
                         then 'UNKNOWN' else nms_switches.online_status end,

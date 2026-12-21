@@ -521,4 +521,102 @@ class LinkHealthPostgresTest {
             assertEquals(reason, jdbc.queryForObject("select port_check_diagnostic from switch_traps where if_index=99", String.class));
         });
     }
+
+    @Test void scopedGatewayEvidenceIsTimeBoundAndNeverRewritesLedger() throws Exception {
+        accessLedger(jdbc->{
+            freshTopology(jdbc);
+            var before=jdbc.queryForList("select * from planned_port_links");
+            jdbc.execute("""
+                insert into nms_customers(id,customer_code,customer_name) values(911,'lab','Lab'),(912,'other','Other');
+                update nms_switches set customer_id=911;
+                update nms_mac_snapshots set customer_id=911,network_scope='lab/blue',vlan_id=10,fdb_status=3,mib_context='Q';
+                """);
+            var policy=new com.smartpatch.panel.service.snmp.MibPolicy("lab/blue",java.util.Map.of(8,10),java.util.Set.of());
+            MibEvidence.save(jdbc,911L,1L,null,policy,java.util.List.of(
+                new com.smartpatch.panel.service.snmp.MibTables.Neighbor(8,"192.0.2.55","AA1122334455",3,1,88L,"IP-MIB"),
+                new com.smartpatch.panel.service.snmp.MibTables.Neighbor(8,"fe80::1","AA1122334455",3,2,89L,"IP-MIB")));
+            String sql="select endpoint_ips from mib_endpoint_evidence where mac_address='AA1122334455'";
+            assertEquals("192.0.2.55, fe80::1",jdbc.queryForObject(sql,String.class));
+            var api=new MibController(jdbc,new ObjectMapper(),new NmsOperationAuditService(jdbc,new ObjectMapper()));
+            assertEquals(1,api.port(null,1L).size());
+            assertEquals(1L,api.observations(null,"fe80::1",false,1,10).get("total"));
+            assertEquals(2L,api.observations(1L,"",true,1,10).get("total"));
+            assertEquals(911L,api.capabilities(1L).get("customer_id"));
+            assertEquals(1L,new NmsMacMonitoringService(jdbc,null,null).terminal("AA1122334455",1,20).get("total"));
+            var graph=new com.smartpatch.panel.topology.TopologyQueryService(jdbc,new ObjectMapper(),java.util.List.of()).graph();
+            assertEquals(1L,graph.paths().stream().filter(p->"192.0.2.55, fe80::1".equals(p.detail().get("endpoint_ips"))).count());
+            for(String change:java.util.List.of("customer_id=912","network_scope='lab/red'","vlan_id=20","vlan_id=null",
+                "fdb_status=4","snapshot_time=now()-interval '20 minutes'")) {
+                jdbc.execute("savepoint check_scope");
+                jdbc.execute("update nms_mac_snapshots set "+change);
+                assertEquals(null,jdbc.queryForObject(sql,String.class));
+                jdbc.execute("rollback to check_scope");
+            }
+            assertEquals(false,jdbc.queryForObject("select ip_conflict from mib_endpoint_evidence where mac_address='AA1122334455'",Boolean.class));
+            jdbc.execute("insert into mib_neighbors(switch_id,customer_id,network_scope,vlan_id,if_index,ip,mac,kind,state,origin) values(1,911,'lab/blue',10,8,'192.0.2.55','001122334466',3,1,'IP-MIB')");
+            assertEquals(true,jdbc.queryForObject("select ip_conflict from mib_endpoint_evidence where mac_address='AA1122334455'",Boolean.class));
+            api.configure(1L,new MibController.Settings(911L,policy),()->"ops");
+            assertEquals(policy,api.capabilities(1L).get("policy"));
+            assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                ()->api.configure(1L,new MibController.Settings(912L,policy),()->"ops"));
+            assertEquals(before,jdbc.queryForList("select * from planned_port_links"));
+        });
+    }
+
+    @Test void accessGatewayReusesEncryptedSourceAndRevokesFailedEvidence() throws Exception {
+        accessLedger(jdbc->{
+            freshTopology(jdbc);
+            jdbc.execute("""
+                insert into nms_customers(id,customer_code,customer_name) values(911,'lab','Lab');
+                update nms_switches set customer_id=911;
+                update nms_mac_snapshots set customer_id=911,network_scope='lab/blue',vlan_id=10,fdb_status=3,mib_context='Q';
+                """);
+            var reader=mock(NmsSnmpSwitchCollector.class);
+            var poller=new AccessPolling(jdbc,reader,new ObjectMapper(),
+                new TransactionTemplate(new DataSourceTransactionManager(jdbc.getDataSource())),mock(MonitorAlerts.class),
+                java.util.Base64.getEncoder().encodeToString(new byte[32]));
+            var api=new AccessController(jdbc,poller);
+            long id=api.save(access("gateway",null,null,null),()->"ops").get("id");
+            var policy=new com.smartpatch.panel.service.snmp.MibPolicy("lab/blue",Map.of(8,10),java.util.Set.of());
+            api.configure(id,new AccessPolling.Config("192.0.2.88","IP",60,true,"test-read-only",null,911L,policy),()->"ops");
+            when(reader.neighbors(any())).thenReturn(new com.smartpatch.panel.service.snmp.MibTables.Neighbors(
+                java.util.List.of(new com.smartpatch.panel.service.snmp.MibTables.Neighbor(8,"192.0.2.55","AA1122334455",3,1,88L,"IP-MIB")),
+                new com.smartpatch.panel.service.snmp.MibTables.Coverage("SUCCESS_DATA",true,java.util.Set.of(),"")))
+                .thenThrow(new java.io.IOException());
+            assertEquals("READY",poller.poll(id,"ops"));
+            String sql="select endpoint_ips from mib_endpoint_evidence where mac_address='AA1122334455'";
+            assertEquals("192.0.2.55",jdbc.queryForObject(sql,String.class));
+            assertEquals(false,api.devices(null).toString().contains("test-read-only"));
+            assertEquals("TRANSPORT_ERROR",poller.poll(id,"ops"));
+            assertEquals(null,jdbc.queryForObject(sql,String.class));
+            assertEquals(1,jdbc.queryForObject("select count(*) from mib_neighbors",Integer.class));
+        });
+    }
+
+    @Test void incompleteRangeOrRestartNeverProducesLossAndIfStaysVisible() throws Exception {
+        accessLedger(jdbc->{
+            freshTopology(jdbc);
+            jdbc.execute("""
+                insert into info_points(id,code,name,room_id,floor_id) values(1,'P1','',1,1);
+                update planned_port_links set info_point_id=1,updated_at=now()-interval '20 minutes';
+                insert into info_point_profiles(info_point_id,mac_address) values(1,'001122334455');
+                insert into nms_mac_policies(device_port_id,policy_name,port_role,lost_grace_seconds)
+                    values(1,'QA','NORMAL_TERMINAL',60);
+                update switch_metrics set metrics='{"ticks":100,"fdbRange":[1],"fdbComplete":true}';
+                update switch_metrics set metrics='{"ticks":120,"fdbRange":[1],"coverage":{"IF":{"status":"SUCCESS_DATA"}},"fdbComplete":false}'
+                    where sampled_at=now();
+                update nms_switches set collection_status='PARTIAL';
+                """);
+            var service=new NmsMacMonitoringService(jdbc,mock(NmsServiceHealthService.class),mock(NmsOperationAuditService.class));
+            assertEquals("UP",jdbc.queryForObject("select oper_status from link_port_observations",String.class));
+            assertEquals(0,service.analyzeRecentSnapshots().get("lost"));
+            jdbc.execute("update nms_switches set collection_status='COMPLETE'");
+            for(String flags:java.util.List.of("{\"ticks\":120,\"fdbRange\":[2]}","{\"ticks\":1,\"fdbRange\":[1]}")) {
+                jdbc.update("update switch_metrics set metrics=?::jsonb where sampled_at=now()",flags);
+                assertEquals(0,service.analyzeRecentSnapshots().get("lost"));
+            }
+            jdbc.execute("update switch_metrics set metrics='{\"ticks\":120,\"fdbRange\":[1],\"fdbComplete\":true}' where sampled_at=now()");
+            assertEquals(1,service.analyzeRecentSnapshots().get("lost"));
+        });
+    }
 }

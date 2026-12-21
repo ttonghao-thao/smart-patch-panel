@@ -37,7 +37,7 @@ public class AccessController {
             select d.id,d.code,d.name,d.asset_id,d.asset_code,d.type_code,d.mode,d.forwarding_mode,d.brand,d.model,d.ip,
                 array_to_string(d.macs,',') macs,d.parent_id,d.point_id,d.manager_id,d.interface_name,d.version,
                 t.point_id root_point,t.point_code,t.switch_code,t.port_name,array_to_string(t.names,' → ') path,
-                t.link_id,t.port_a_id,t.port_b_id,host(s.host) host,s.protocol,s.period_seconds,s.enabled,s.watch_mac,
+                t.link_id,t.port_a_id,t.port_b_id,host(s.host) host,s.protocol,s.period_seconds,s.enabled,s.watch_mac,s.customer_id,s.mib_policy::text mib_policy,s.coverage::text coverage,
                 (select id from access_jobs where device_id=d.id order by id desc limit 1) job_id,
                 (select state from access_jobs where device_id=d.id order by id desc limit 1) job_state,
                 s.last_attempt,s.last_success,case when not s.enabled then 'DISABLED'

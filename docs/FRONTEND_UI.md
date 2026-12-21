@@ -105,3 +105,9 @@ Vue 用 TypeIcon 或 SppIcon，OpenLayers 用 markerImage，SVG 拓扑用 resolv
 /racks 默认单柜。view=single、multi、cascade 可配合 rackId、dtuId、racks（逗号分隔）、deviceId、portId 定位。工作台保存用户视图、机柜选择、图层及缩放。初始协同组最多 3 柜，可选至 8 柜。同楼栋可跨域选端。单柜保留原有操作，远端标签可定位或打开双柜。协同和级联隐藏单柜编辑、删除。管理范围抽屉显示来源、候选、默认及移除影响。只读用户仅浏览定位。
 
 协同快照每 15 秒刷新，域目录每 30 秒刷新。切换取消旧请求，失败标记过期并关闭规划写入口。单柜 WebSocket 重连后取新快照。级联顺序和疑似中断使用后端 PanelMonitoring 与 CascadeMonitor；未确认顺序不连线，未上架无虚构 U 位。详见[机柜画布](rack-visualization-redesign.md#多柜坐标与图层)。
+
+## MIB-01 证据入口
+
+信息点展开后选「查看接入」，机柜端口打开「网络观测与终端位置」，交换机端口详情共用 MibEvidence。上下文中展示登记位置、RFID、IF、邻居、候选接入、来源时间和复核入口。MAC 监控的「终端查询」支持完整 MAC 或 IP，扫描详情导出当前页 CSV。全局拓扑支持综合、物理、邻接、接入和管理视图，筛选 VLAN、节点类型和时效。规划实线、FDB 点线、LLDP 点划线及无线虚线按图例理解。
+
+交换机运维选定设备后打开「MIB 能力」，接入设备配置可选择「网关 ARP / NDP」。手动重新探测和刷新仅表示执行读取，确认结果须查看相应域、时间和来源。

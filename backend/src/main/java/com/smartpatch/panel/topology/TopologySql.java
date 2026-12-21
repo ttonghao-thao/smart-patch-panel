@@ -60,8 +60,10 @@ final class TopologySql {
             case when prior.id is not null then round(switch_delta(s.previous,s.metrics,'hcIn',f.idx)*8/s.seconds/1000000,4) end in_mbps,
             case when prior.id is not null then round(switch_delta(s.previous,s.metrics,'hcOut',f.idx)*8/s.seconds/1000000,4) end out_mbps,
             (s.metrics->'neighbors'->f.idx)::text neighbors,s.metrics->'bridges'->>f.idx bridge,
-            (select string_agg(distinct upper(regexp_replace(mac_address,'[:. -]','','g')),',')
-                from nms_mac_snapshots where switch_port_id=f.id and device_port_id=a.id and switch_id=f.switch_id
+            (select jsonb_agg(jsonb_build_object('mac',mac_address,'vlan',vlan_id,'scope',network_scope,
+                    'endpoint_ips',endpoint_ips,'ip_conflict',ip_conflict,'vlan_candidates',vlan_candidates,'evidence_id',id,
+                    'relation',relation,'fdb_id',fdb_id,'customer',customer_id,'fdb_status',fdb_status) order by id)::text
+                from mib_endpoint_evidence where switch_port_id=f.id and device_port_id=a.id and switch_id=f.switch_id
                 and snapshot_time=f.last_poll_time and source='SNMP') macs
         from ports a left join link_endpoints l on l.port_a_id=a.id
         left join rack_link_locations loc on loc.id=l.planned_link_id

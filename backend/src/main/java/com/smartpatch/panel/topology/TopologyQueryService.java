@@ -106,6 +106,10 @@ public class TopologyQueryService {
                         detail.put("remote_port",n.path("remotePort").asText());
                         detail.put("chassis",chassis);
                         detail.put("neighbor_name",name);
+                        detail.put("management",n.path("management").asText());
+                        detail.put("remote_subtype",n.path("remotePortSubtype").asText());
+                        detail.put("relation","NETWORK_ADJACENCY");
+                        detail.put("evidence_id",n.path("index").asText());
                         String key = id+":lldp:"+n.path("index").asText();
                         String identity = chassis.replaceAll("[:. -]","").toUpperCase(Locale.ROOT);
                         boolean ap = "4".equals(n.path("chassisSubtype").asText()) && "AP".equals(kind) && identity.matches("[0-9A-F]{12}|[0-9A-F]{16}");
@@ -121,9 +125,30 @@ public class TopologyQueryService {
                 }
             }
             if (macs==null || transit || !"UP".equals(row.get("oper_status"))) return;
-            if (macs.contains(",") || role.startsWith("AP_") || neighbors!=null)
-                chain.add(node("group:"+id,"GROUP","待确认接入组"));
-            for (String mac : macs.split(",")) terminal(chain,id,mac,"FDB",row);
+            try {
+                var sightings=mapper.readTree(macs);
+                if (sightings.size()>1 || role.startsWith("AP_") || neighbors!=null)
+                    chain.add(node("group:"+id,"GROUP","待确认接入组"));
+                for (var sighting:sightings) {
+                    var detail=new LinkedHashMap<>(row);
+                    sighting.fields().forEachRemaining(e->detail.put(e.getKey(),e.getValue().asText("")));
+                    String type=chain.get(chain.size()-1).startsWith("group:")?"可能间接接入":"候选位置";
+                    if ("UNKNOWN".equals(detail.get("relation"))) type="FDB 状态未知";
+                    Object point=row.get("point");
+                    if (point!=null && nodes.containsKey(point)) {
+                        String expected=Objects.toString(nodes.get(point).get("registered_mac"),"").replaceAll("[:. -]","");
+                        if (!expected.isBlank() && !expected.equalsIgnoreCase(sighting.path("mac").asText().replace(":",""))) {
+                            detail.put("conflict","登记 MAC 与转发观测不同，需复核");
+                        }
+                    }
+                    if (sighting.path("ip_conflict").asBoolean(false))
+                        detail.merge("conflict","同域 IP 近期对应多个 MAC，需复核",(a,b)->a+" · "+b);
+                    detail.put("attachment",type);
+                    terminal(chain,id,sighting.path("mac").asText(),"FDB",detail);
+                }
+            } catch (JsonProcessingException invalid) {
+                throw new IllegalStateException("无法读取 FDB 证据",invalid);
+            }
         }
 
         // Only merge two managed switches when both fresh LLDP rows identify each other.
@@ -208,7 +233,7 @@ public class TopologyQueryService {
                     case when state='READY' and last_success<now()-make_interval(secs=>period_seconds*2)
                     then 'STALE' else state end status, samples::text data,
                     last_success+make_interval(secs=>period_seconds*2) expires
-                from access_sources where enabled
+                from access_sources where enabled and protocol<>'IP'
                 """)) {
                 String source=(String)row.get("source");
                 boolean ac="CAPWAP".equals(row.get("protocol"));
@@ -283,6 +308,8 @@ public class TopologyQueryService {
             if ("FDB".equals(source) && (!mac.matches("[0-9A-F][02468ACE][0-9A-F]{10}") || mac.equals("000000000000"))) return;
             var branch = new ArrayList<>(chain);
             String key = id+":"+source+":"+mac;
+            if ("FDB".equals(source) && detail.containsKey("scope"))
+                key+=":"+detail.get("scope")+":"+detail.get("vlan")+":"+detail.get("fdb_id");
             var candidates=identities.getOrDefault(mac,Set.of());
             if (candidates.size()==1 && !"CONFLICT".equals(source)) {
                 String candidate=candidates.iterator().next();
@@ -295,6 +322,16 @@ public class TopologyQueryService {
                 }
             }
             branch.add(node(key,"MAC",mac.replaceAll("..(?!$)","$0:")));
+            if ("FDB".equals(source) && detail.containsKey("scope")) {
+                String scope=detail.get("scope").toString();
+                String vlan=detail.get("vlan").toString();
+                String customer=detail.get("customer").toString();
+                String identity=!scope.isBlank() && !vlan.isBlank() && !customer.isBlank()
+                    ? customer+":"+scope+":"+vlan+":"+mac : key;
+                var terminal=new LinkedHashMap<>(nodes.get(key));
+                terminal.put("identity",identity);
+                nodes.put(key,terminal);
+            }
             paths.add(new Path(key,branch,source,detail));
         }
     }

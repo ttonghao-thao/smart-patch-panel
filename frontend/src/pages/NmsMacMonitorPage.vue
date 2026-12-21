@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import MibEvidence from '../components/MibEvidence.vue'
 import AccessDevices from '../components/AccessDevices.vue';
 import LinkHealth from '../components/operations/LinkHealth.vue';
 import { Plus, Refresh, Search } from '@element-plus/icons-vue';
@@ -40,6 +41,7 @@ const policyPage = reactive({ current:1, size:20 });
 const policyFilters = reactive<{ deviceId?:number; role:string; status:string }>({ role:'', status:'' });
 const appliedEvents = shallowRef({ ...filters });
 const appliedPolicies = shallowRef({ ...policyFilters });
+const ipQuery=ref('')
 const terminalInput = ref('');
 const terminalMac = ref('');
 const editing = ref(false);
@@ -77,6 +79,10 @@ const eventColumns: OpsColumn[] = [
   {key:'status',label:'状态',display:'status',width:89},{key:'actions',label:'操作',width:90}
 ];
 const terminalColumns: OpsColumn[] = [
+  {key:'switch_mgmt_ip',label:'管理 IP',width:135},{key:'endpoint_ips',label:'终端 IP（观测）',width:190},
+  {key:'network_scope',label:'网络域',width:116},{key:'vlan_candidates',label:'候选 VLAN',width:110},
+  {key:'fdb_status',label:'FDB 状态码',width:108},
+
   {key:'switch_name',label:'交换机',width:154},{key:'port_name',label:'配置端口',width:118},
   {key:'if_name',label:'SNMP 接口',width:126},{key:'vlan_id',label:'VLAN',width:75},
   {key:'snapshot_time',label:'最近观测',display:'time',width:169},{key:'current_observation',label:'观测时效',width:114},
@@ -152,6 +158,11 @@ function openEvent(id?:number) {
   void router.replace({query:{...route.query,eventId:id}});
 }
 function openTerminal(mac:string) {
+  if(mac.includes('::') || mac.split(':').length>6 || /^([0-9]{1,3}\.){3}[0-9]{1,3}$/.test(mac.trim())) {
+    ipQuery.value=mac.trim()
+    return
+  }
+  ipQuery.value=''
   const normalized = mac.trim().replace(/[:.\-]/g, '').toUpperCase();
   if (!/^[0-9A-F]{12}$/.test(normalized)) { ElMessage.warning('请输入完整的 MAC 地址'); return; }
   tab.value = 'terminal';
@@ -226,6 +237,7 @@ watch(() => route.query.eventId, value => { if (value != null) void loadEvent();
 watch(() => route.query.mac, value => {
   if (typeof value !== 'string' || !value) return;
   tab.value = 'terminal';
+  ipQuery.value=''
   terminalMac.value = value;
   terminalInput.value = value;
   terminalPage.current = 1;
@@ -300,14 +312,16 @@ if (tab.value === 'events') void loadEvents();
       </template>
       <template v-else-if="tab === 'terminal'">
         <div class="ops-filters">
-          <el-input v-model="terminalInput" clearable placeholder="输入完整 MAC 地址" @keyup.enter="openTerminal(terminalInput)" />
+          <el-input v-model="terminalInput" clearable placeholder="完整 MAC / IPv4 / IPv6" @keyup.enter="openTerminal(terminalInput)" />
           <el-button type="primary" plain @click="openTerminal(terminalInput)">查询轨迹</el-button>
         </div>
-        <template v-if="terminalMac">
+        <MibEvidence v-if="ipQuery" :ip="ipQuery" />
+        <template v-else-if="terminalMac">
           <h3>观测位置 · {{ terminalMac }}</h3>
           <p class="ops-muted">按交换机、接口和 VLAN 保留各位置最近观测。多位置和未绑定记录保留各自证据。</p>
           <OpsError :error="terminal.error.value" @retry="loadTerminal" />
           <OpsTable name="mac-terminal" :rows="terminal.data.value?.records || []" :columns="terminalColumns" :loading="terminal.loading.value">
+            <template #endpoint_ips="{row}">{{ row.endpoint_ips || '未获取' }}{{ row.ip_conflict?' · 存在冲突':'' }}</template>
             <template #current_observation="{row}"><OpsStatus :value="row.current_observation ? 'ACTIVE' : 'STALE'" /></template>
             <template #actions="{row}"><el-button link type="primary" @click="showLocation(row)">位置详情</el-button></template>
             <OpsPagination v-model:current="terminalPage.current" v-model:size="terminalPage.size" :total="terminal.data.value?.total || 0" />
@@ -376,6 +390,9 @@ if (tab.value === 'events') void loadEvents();
     </el-drawer>
     <el-drawer v-model="locationVisible" class="ops-drawer" title="MAC 观测位置" size="min(620px, 100vw)">
       <template v-if="locationDetail">
+        <p>终端 IP {{ locationDetail.endpoint_ips || '未获取' }} · 管理 IP {{ locationDetail.switch_mgmt_ip }}</p>
+        <router-link :to="{path:'/nms/topology',query:{q:locationDetail.mac_address}}">查看网络拓扑</router-link>
+        <p v-for="n in JSON.parse(locationDetail.evidence||'[]')" :key="n.id">{{ n.ip }} · {{ n.source }} #{{ n.id }} / ifIndex {{ n.ifIndex }} · <OpsTime :value="n.observedAt" /></p>
         <p>{{ locationDetail.switch_name }} · {{ displayValue(locationDetail.port_name || locationDetail.if_name) }} · <OpsTime :value="locationDetail.snapshot_time" /></p>
         <div class="ops-evidence">
           <router-link :to="{path:'/nms/switch-ops',query:{switchId:locationDetail.switch_id,devicePortId:locationDetail.device_port_id || undefined}}">查看交换机</router-link>

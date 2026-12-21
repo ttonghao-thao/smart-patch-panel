@@ -243,4 +243,33 @@ class Snmp4jNmsSwitchCollectorTest {
         response.add(binding);
         return new ResponseEvent<>(snmp, null, request, response, null, 0L);
     }
+
+    @Test void vlanIndexedReplayRetainsSuccessfulContextAndExcludesSelf() {
+        var replies=new HashMap<OID,VariableBinding>();
+        mapWalk(replies,IF_DESCR,row(IF_DESCR+".2",new OctetString("Gi1/0/2")));
+        mapWalk(replies,BRIDGE_PORT_MAP,row(BRIDGE_PORT_MAP+".9",new Integer32(2)));
+        mapWalk(replies,FDB_PORT,row(FDB_PORT+FIRST_MAC_INDEX,new Integer32(9)),
+            row(FDB_PORT+SECOND_MAC_INDEX,new Integer32(9)));
+        String status="1.3.6.1.2.1.17.4.3.1.3";
+        mapWalk(replies,status,row(status+FIRST_MAC_INDEX,new Integer32(3)),row(status+SECOND_MAC_INDEX,new Integer32(4)));
+        var policy=new MibPolicy("lab/blue",Map.of(),java.util.Set.of(100,200));
+        var device=new NmsSnmpTarget(5L,"127.0.0.1","v2c","fixture",false,false,Map.of(),policy);
+        try (var transport=mockConstruction(DefaultUdpTransportMapping.class);
+             var session=mockConstruction(Snmp.class,(snmp,context)->{
+                 when(snmp.get(any(),any())).thenAnswer(call->reply(snmp,call.getArgument(0),new OctetString("switch")));
+                 when(snmp.getNext(any(),any())).thenAnswer(call->{
+                     PDU request=call.getArgument(0);
+                     org.snmp4j.CommunityTarget<?> agent=call.getArgument(1);
+                     String secret=agent.getCommunity().toString();
+                     if (secret.equals("fixture@200")) return new ResponseEvent<>(snmp,null,request,null,null,0L);
+                     var next=replies.get(request.get(0).getOid());
+                     return next==null?reply(snmp,request,Null.endOfMibView):reply(snmp,request,next);
+                 });
+             })) {
+            var result=collector.collect(device);
+            assertThat(result.macEntries()).containsExactly(new SnmpMacEntry(2,"52:11:22:33:44:55",100));
+            assertThat(result.metrics()).containsEntry("fdbComplete",false);
+            assertThat(result.metrics().toString()).contains("FDB@200","TIMEOUT").doesNotContain("fixture");
+        }
+    }
 }

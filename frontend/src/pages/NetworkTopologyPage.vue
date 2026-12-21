@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useRoute } from 'vue-router'
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue';
 import http from '../api/http';
 import WorkbenchLayout from '../components/WorkbenchLayout.vue';
@@ -12,7 +13,8 @@ const graph = shallowRef<Graph>({nodes:[],paths:[],wirelessStatus:'PENDING'});
 const moves = ref<ReturnType<typeof roaming>>([]);
 const view = ref<View>('combined');
 const domain = ref<number>();
-const query = ref(''), scope = ref(''), issues = ref(false);
+const vlan=ref(''), age=ref<number>(), kind=ref('')
+const query = ref(String(useRoute().query.q||'')), scope = ref(''), issues = ref(false);
 const expanded = ref(new Set<string>()), all = ref(false);
 const selected = ref(''), pathId = ref(''), edge = ref<string[]>([]);
 const failure = ref(''), loading = ref(false), updated = ref(''), interval = ref(30);
@@ -65,7 +67,17 @@ const tree = computed(()=>{
   }
   return [root];
 });
-const data = computed(()=>project(graph.value,view.value,scope.value,query.value.trim(),issues.value,domain.value));
+const filtered=computed(()=>{
+  const g=graph.value
+  if(!vlan.value && !age.value && !kind.value) return g
+  const types=new Map(g.nodes.map(n=>[n.id,n.kind]))
+  const paths=g.paths.filter(p=>(!vlan.value || p.detail.vlan===vlan.value)
+    && (!kind.value || p.nodes.some(id=>types.get(id)===kind.value))
+    && (!age.value || p.detail.observed_at && Date.parse(p.detail.observed_at)>=Date.now()-age.value*60000))
+  const used=new Set(paths.flatMap(p=>p.nodes))
+  return {...g,paths,nodes:g.nodes.filter(n=>used.has(n.id))}
+})
+const data = computed(()=>project(filtered.value,view.value,scope.value,query.value.trim(),issues.value,domain.value));
 const asset = computed(()=>data.value.byId.get(selected.value));
 const paths = computed(()=>data.value.paths.filter(p=>edge.value.length ? edge.value.includes(p.id) : p.nodes.includes(selected.value)));
 const impact = computed(()=>{
@@ -75,7 +87,7 @@ const impact = computed(()=>{
   for (const id of related) {
     const n = data.value.byId.get(id);
     if (n?.kind==='POINT') points++;
-    if (n?.kind==='MAC') terminals.add(n.name);
+    if (n?.kind==='MAC') terminals.add(n.identity || n.name);
   }
   return { points,terminals:terminals.size,alerts:new Set(paths.value.map(p=>p.detail.alert_id).filter(Boolean)).size };
 });
@@ -87,14 +99,14 @@ const stats = computed(()=>{
   const counts = new Map<string,Set<string>>();
   for (const n of data.value.nodes) {
     if (!counts.has(n.kind)) counts.set(n.kind,new Set());
-    counts.get(n.kind)!.add(n.kind==='MAC'?n.name:n.id);
+    counts.get(n.kind)!.add(n.kind==='MAC'?(n.identity||n.name):n.id);
   }
   return [...counts].map(([k,v])=>({name:kinds[k as keyof typeof kinds],count:v.size}));
 });
 function clearSelection() {
   selected.value=''; edge.value=[]; pathId.value='';
 }
-watch([view,scope,query,issues,domain],clearSelection);
+watch([view,scope,query,issues,domain,vlan,kind,age],clearSelection);
 function pick(id:string) {
   clearSelection();
   selected.value=id;
@@ -107,7 +119,7 @@ function pickEdge(ids:string[]) {
   pathId.value=ids[0];
 }
 function collapse() {
-  clearSelection(); all.value=false; expanded.value.clear(); query.value=''; issues.value=false;
+  clearSelection(); all.value=false; expanded.value.clear(); query.value=''; issues.value=false; vlan.value=''; kind.value=''; age.value=undefined;
 }
 </script>
 
@@ -136,6 +148,14 @@ function collapse() {
           <el-select v-model="domain" clearable filterable placeholder="全部 DTU">
             <el-option v-for="d in graph.nodes.filter(n=>n.kind==='DTU')" :key="d.id" :label="d.name" :value="Number(d.id.split(':')[1])" />
           </el-select>
+          <h3>证据筛选</h3>
+          <el-input v-model.trim="vlan" clearable placeholder="确定 VLAN" />
+          <el-select v-model="kind" clearable placeholder="设备类型">
+            <el-option v-for="(name,key) in kinds" :key="key" :value="key" :label="name" />
+          </el-select>
+          <el-select v-model="age" clearable placeholder="观测时效">
+            <el-option v-for="n in [1,5,10,30]" :key="n" :value="n" :label="'最近 '+n+' 分钟'" />
+          </el-select>
           <h3>位置范围</h3>
           <el-tree :data="tree" node-key="id" :default-expanded-keys="['']" highlight-current :expand-on-click-node="false"
             @node-click="(n:Branch)=>scope=n.id" />
@@ -153,7 +173,7 @@ function collapse() {
       <div class="center">
         <div class="legend"><span>● 正常</span><span>● 预警</span><span>● 异常</span><span>● 未知</span>
           <span v-if="view==='management'">RS-485 与 AC 管理关系</span>
-          <template v-else><span>··· FDB</span><span>– – 无线</span><span>— · 邻居</span></template>
+          <template v-else><span>— 规划</span><span>··· FDB</span><span>– – 无线</span><span>— · 邻居</span></template>
         </div>
         <TopologyCanvas v-if="scene.nodes.length" :scene="scene" :selected="selected" :path="path" :reset-key="[view,scope,query,issues,all,pathId,...expanded].join('|')" @select="pick" @edge="pickEdge" />
         <el-empty v-else :description="loading?'正在读取拓扑':'当前范围无匹配拓扑'" />
@@ -189,12 +209,15 @@ function collapse() {
               <small>{{ location(data.byId.get(id)!) }}</small>
             </div>
             <p v-if="path.evidence==='MANUAL'">人工登记路径，尚需核对实测证据</p>
+            <el-alert v-if="detail.conflict" type="warning" :closable="false" :title="detail.conflict" />
             <p v-if="detail.registered_device">同路径唯一登记匹配 · {{ data.byId.get(detail.registered_device)?.name }}</p>
             <p v-if="detail.interface_name">接口 · {{ detail.interface_name }}</p>
             <p v-if="detail.candidates">冲突来源 · {{ detail.candidates.join(' / ') }}</p>
             <p>来源 · {{ path.evidence }} <OpsTime :value="detail.association_time || detail.observed_at" /></p>
             <p v-if="path.evidence==='WIRELESS'">CAPWAP 关联 · {{ detail.ap_identity }}{{ detail.manual_uplink ? ' · 人工登记上联' : detail.source_port ? '' : ' · 有线上联待确认' }}</p>
             <p v-if="path.evidence==='FDB'">仅确认端口学习到 MAC，无法据此确认终端类型、实际跳线或无线归属。</p>
+            <p v-if="path.evidence==='FDB'">{{ detail.attachment }} · FDB #{{ detail.evidence_id }}<br>终端 IP {{ detail.endpoint_ips || '未获取' }}<br>网络域 {{ detail.scope || '未知' }} · VLAN {{ detail.vlan || detail.vlan_candidates && '候选 '+detail.vlan_candidates || '未知' }}</p>
+            <p v-if="path.evidence==='LLDP'">网络邻接 · {{ detail.reciprocal?'双向':'单向' }} · 管理地址 {{ detail.management || '未获取' }}</p>
             <p v-if="detail.reciprocal">双方 LLDP 端口已交叉核对</p>
             <p v-if="detail.chassis">邻居 · {{ detail.chassis }} / {{ detail.remote_port || '—' }}</p>
             <p v-if="detail.station_ip || detail.station_type">{{ detail.station_type }} {{ detail.station_ip }}</p>

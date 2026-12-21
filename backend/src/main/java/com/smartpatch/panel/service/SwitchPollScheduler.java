@@ -96,6 +96,7 @@ public class SwitchPollScheduler {
 
     @Scheduled(scheduler="switchScheduler",fixedDelay=600000,initialDelay=60000)
     public void retain() {
+        prune("mib_neighbors","observed_at",macDays);
         prune("switch_metrics","sampled_at",metricsDays);
         prune("switch_port_samples","sampled_at",metricsDays);
         prune("switch_traps","last_seen_at",trapDays);

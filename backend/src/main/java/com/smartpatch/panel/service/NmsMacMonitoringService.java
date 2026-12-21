@@ -82,7 +82,7 @@ public class NmsMacMonitoringService {
 
     public Map<String, Object> dashboard() {
         Long activeMacs = jdbcTemplate.queryForObject(
-            "select count(distinct regexp_replace(upper(trim(mac_address)), '[:.-]', '', 'g')) from nms_mac_snapshots where snapshot_time > now() - interval '30 minutes'",
+            "select count(distinct (customer_id,network_scope,vlan_id,case when mib_context is not null and (customer_id is null or network_scope='' or vlan_id is null) then switch_id end,regexp_replace(upper(trim(mac_address)), '[:.-]', '', 'g'))) from nms_mac_snapshots where snapshot_time > now() - interval '30 minutes'",
             Long.class
         );
         Long openEvents = jdbcTemplate.queryForObject(
@@ -229,17 +229,18 @@ public class NmsMacMonitoringService {
         return new OperationsQuery().equal("observed.normalized_mac", mac).page(jdbcTemplate, "observed.*", """
             from (
                 select distinct on (regexp_replace(upper(btrim(s.mac_address)), '[:.-]', '', 'g'),
-                                    s.switch_id, s.switch_port_id, s.device_port_id, s.vlan_id)
+                                    s.switch_id, s.switch_port_id, s.device_port_id, s.network_scope, s.vlan_id)
                        regexp_replace(upper(btrim(s.mac_address)), '[:.-]', '', 'g') as normalized_mac,
                        s.id, s.mac_address, s.snapshot_time, s.source, s.switch_id, s.switch_port_id, s.vlan_id, s.scan_job_id,
+                       sw.mgmt_ip switch_mgmt_ip,s.endpoint_ips,s.ip_conflict,s.network_scope,s.vlan_candidates,s.fdb_status,s.evidence,
                        sw.switch_name, port.id as device_port_id, port.port_name, sp.if_name,
                        (sw.online_status = 'ONLINE' and sw.collection_status='COMPLETE' and sw.last_successful_poll_at = s.snapshot_time
                           and s.snapshot_time > now() - interval '30 minutes') as current_observation
-                from nms_mac_snapshots s
+                from mib_endpoint_evidence s
                 join nms_switches sw on sw.id = s.switch_id
                 left join nms_switch_ports sp on sp.id = s.switch_port_id and sp.switch_id = s.switch_id
                 left join ports port on port.id = s.device_port_id and port.device_id = sw.device_id
-                order by normalized_mac, s.switch_id, s.switch_port_id, s.device_port_id, s.vlan_id, s.snapshot_time desc, s.id desc
+                order by normalized_mac, s.switch_id, s.switch_port_id, s.device_port_id, s.network_scope, s.vlan_id, s.snapshot_time desc, s.id desc
             ) observed
             """, "observed.snapshot_time desc, observed.id desc", current, size, 100);
     }
@@ -521,7 +522,8 @@ public class NmsMacMonitoringService {
                                       'observed_at', o.snapshot_time, 'snapshot_id', o.id)
             from observations o
             join planned p on p.switch_port_id = o.switch_port_id
-            where p.port_role in ('NORMAL_TERMINAL','PRINTER','CAMERA','ACCESS_CONTROL') and p.expected_mac is null
+            where (o.mib_context is null or substring(o.normalized_mac,2,1) in ('0','4','8','C'))
+              and p.port_role in ('NORMAL_TERMINAL','PRINTER','CAMERA','ACCESS_CONTROL') and p.expected_mac is null
               and not exists (
                   select 1 from nms_mac_events e
                 where regexp_replace(upper(trim(e.mac_address)), '[:.-]', '', 'g') = o.normalized_mac
@@ -547,9 +549,11 @@ public class NmsMacMonitoringService {
                                       'expected_mac', p.expected_mac, 'observed_at', o.snapshot_time, 'snapshot_id', o.id)
             from observations o
             join planned p on p.switch_port_id = o.switch_port_id
-            where p.port_role in ('NORMAL_TERMINAL','PRINTER','CAMERA','ACCESS_CONTROL') and p.expected_mac is not null and p.expected_mac <> o.normalized_mac
+            where (o.mib_context is null or substring(o.normalized_mac,2,1) in ('0','4','8','C'))
+              and p.port_role in ('NORMAL_TERMINAL','PRINTER','CAMERA','ACCESS_CONTROL') and p.expected_mac is not null and p.expected_mac <> o.normalized_mac
               and exists (select 1 from nms_mac_snapshots prev where prev.device_port_id=p.device_port_id
                   and prev.switch_port_id=p.switch_port_id and prev.snapshot_time=p.previous_poll and prev.snapshot_time>p.planned_at
+                  and prev.network_scope is not distinct from o.network_scope and prev.vlan_id is not distinct from o.vlan_id
                   and regexp_replace(upper(trim(prev.mac_address)), '[:.-]', '', 'g')=o.normalized_mac)
               and not exists (
                   select 1 from nms_mac_events e
@@ -579,6 +583,12 @@ public class NmsMacMonitoringService {
             join planned p on p.expected_mac = o.normalized_mac
             where p.port_role in ('NORMAL_TERMINAL','PRINTER','CAMERA','ACCESS_CONTROL') and o.switch_port_id <> p.switch_port_id
               and p.customer_id is not distinct from o.customer_id
+              and (o.mib_context is null or (o.customer_id is not null and o.network_scope<>''
+                and substring(o.normalized_mac,2,1) in ('0','4','8','C')
+                and exists(select 1 from nms_mac_snapshots base where base.device_port_id=p.device_port_id
+                   and base.switch_id=p.switch_id and base.snapshot_time=p.previous_poll and base.vlan_id=o.vlan_id
+                   and base.network_scope=o.network_scope and base.customer_id=o.customer_id and base.fdb_status=3
+                   and regexp_replace(upper(base.mac_address),'[:.-]','','g')=o.normalized_mac)))
               and not exists(select 1 from planned authorized where authorized.switch_port_id=o.switch_port_id
                              and authorized.expected_mac=o.normalized_mac)
               and not exists (
@@ -597,28 +607,33 @@ public class NmsMacMonitoringService {
             """
             with observations as (
                 select distinct on (regexp_replace(upper(trim(s.mac_address)), '[:.-]', '', 'g'), s.switch_port_id, s.vlan_id)
-                       s.vlan_id,s.id, s.customer_id, s.switch_port_id, s.switch_id, observed.device_port_id, s.mac_address,
+                       s.network_scope,s.vlan_id,s.id, s.customer_id, s.switch_port_id, s.switch_id, observed.device_port_id, s.mac_address,
                        regexp_replace(upper(trim(s.mac_address)), '[:.-]', '', 'g') as normalized_mac, s.snapshot_time
                 from nms_mac_snapshots s
-                join nms_switches live on live.id = s.switch_id and live.online_status = 'ONLINE' and live.collection_status='COMPLETE'
+                join nms_switches live on live.id = s.switch_id and live.online_status = 'ONLINE' and live.collection_status in ('COMPLETE','PARTIAL') and live.last_poll_time=live.last_successful_poll_at
                    and live.last_successful_poll_at = s.snapshot_time
+                   and (live.collection_status='COMPLETE' or exists(select 1 from switch_metrics cur
+                       where cur.switch_id=live.id and cur.sampled_at=s.snapshot_time and cur.metrics->>'fdbComplete'='true'))
                 join nms_switch_ports observed on observed.id = s.switch_port_id and observed.switch_id = s.switch_id
                    and observed.status <> 'STALE' and observed.device_port_id is not null
+                   and mib_edge_sample(s.switch_id,s.snapshot_time,observed.if_index)
                    and (s.device_port_id = observed.device_port_id or s.device_port_id is null)
-                where s.snapshot_time > now() - interval '30 minutes'
+                where (s.mib_context is null or (s.customer_id is not null and s.network_scope<>'' and s.vlan_id is not null
+                        and s.fdb_status=3 and substring(s.mac_address,2,1) in ('0','4','8','C')))
+                  and s.snapshot_time > now() - interval '30 minutes'
                   and exists (
                       select 1 from nms_mac_policies policy where policy.device_port_id = observed.device_port_id
                         and policy.status = 'ACTIVE' and policy.port_role in ('NORMAL_TERMINAL','PRINTER','CAMERA','ACCESS_CONTROL')
                   )
                 order by regexp_replace(upper(trim(s.mac_address)), '[:.-]', '', 'g'), s.switch_port_id, s.vlan_id, s.snapshot_time desc, s.id desc
             ), drift as (
-                select normalized_mac,vlan_id, min(mac_address) as mac_address,
+                select normalized_mac,network_scope,vlan_id, min(mac_address) as mac_address,
                        max(customer_id) as customer_id,
                        min(switch_port_id) as previous_switch_port_id,
                        max(switch_port_id) as switch_port_id,
                        jsonb_agg(distinct switch_port_id) as switch_port_ids
                 from observations
-                group by customer_id,normalized_mac,vlan_id
+                group by customer_id,network_scope,normalized_mac,vlan_id
                 having count(distinct switch_port_id) > 1
             )
             insert into nms_mac_events(
@@ -627,13 +642,14 @@ public class NmsMacMonitoringService {
             )
             select d.customer_id, d.switch_port_id, port.device_port_id, port.switch_id, d.previous_switch_port_id, 'MAC_DRIFT', d.mac_address,
                    '同一 MAC 在多个交换机端口出现', 'OPEN', 'danger',
-                   jsonb_build_object('switch_port_ids', d.switch_port_ids,'vlan_id',d.vlan_id)
+                   jsonb_build_object('network_scope',d.network_scope,'switch_port_ids', d.switch_port_ids,'vlan_id',d.vlan_id)
             from drift d join nms_switch_ports port on port.id = d.switch_port_id
             where not exists (
                 select 1 from nms_mac_events e
                 where regexp_replace(upper(trim(e.mac_address)), '[:.-]', '', 'g') = d.normalized_mac
                   and e.customer_id is not distinct from d.customer_id
                   and e.detail_json->>'vlan_id' is not distinct from d.vlan_id::text
+                  and e.detail_json->>'network_scope' is not distinct from d.network_scope
                   and e.event_type = 'MAC_DRIFT'
                   and e.status not in ('CLOSED', 'RECOVERED')
             )
@@ -646,7 +662,7 @@ public class NmsMacMonitoringService {
             """
             with samples as (
                 select regexp_replace(upper(btrim(s.mac_address)), '[:.-]', '', 'g') as normalized_mac,
-                       s.customer_id, s.vlan_id, s.switch_port_id, s.mac_address, s.snapshot_time,
+                       s.network_scope, s.customer_id, s.vlan_id, s.switch_port_id, s.mac_address, s.snapshot_time,
                        coalesce(policy.flapping_window_seconds, 300) as window_seconds,
                        coalesce(policy.flapping_threshold, 5) as threshold
                 from nms_mac_snapshots s
@@ -655,33 +671,37 @@ public class NmsMacMonitoringService {
                 join nms_switches sw on sw.id = s.switch_id and sw.id = sp.switch_id and sw.online_status = 'ONLINE' and sw.collection_status='COMPLETE'
                     and sw.last_successful_poll_at > now() - interval '30 minutes'
                 join switch_metrics history on history.switch_id=s.switch_id and history.sampled_at=s.snapshot_time
-                   and not jsonb_exists(history.metrics,'partial')
+                   and (not jsonb_exists(history.metrics,'partial') or history.metrics->>'fdbComplete'='true')
+                   and mib_edge_sample(s.switch_id,s.snapshot_time,sp.if_index)
+                   and coalesce((history.metrics->>'fdbComplete')::boolean,true)
                 left join lateral (
                     select p.port_role, p.flapping_window_seconds, p.flapping_threshold
                     from nms_mac_policies p where p.device_port_id = sp.device_port_id and p.status = 'ACTIVE'
                     order by p.updated_at desc, p.id desc limit 1
                 ) policy on true
-                where s.snapshot_time > now() - interval '1 day'
+                where (s.mib_context is null or (s.customer_id is not null and s.network_scope<>'' and s.vlan_id is not null
+                        and s.fdb_status=3 and substring(s.mac_address,2,1) in ('0','4','8','C')))
+                  and s.snapshot_time > now() - interval '1 day'
                   and s.snapshot_time > now() - make_interval(secs => coalesce(policy.flapping_window_seconds, 300))
                   and coalesce(policy.port_role, 'UNKNOWN') in ('NORMAL_TERMINAL','PRINTER','CAMERA','ACCESS_CONTROL')
             ), located as (
                 -- Simultaneous sightings are drift evidence, not a sequence of moves.
-                select customer_id,vlan_id,normalized_mac,snapshot_time,min(mac_address) as mac_address,
+                select customer_id,network_scope,vlan_id,normalized_mac,snapshot_time,min(mac_address) as mac_address,
                     max(threshold) as threshold,max(window_seconds) as window_seconds,
                     case when count(distinct switch_port_id)=1 then min(switch_port_id) end as switch_port_id
-                from samples group by customer_id,vlan_id,normalized_mac,snapshot_time
+                from samples group by customer_id,network_scope,vlan_id,normalized_mac,snapshot_time
             ), transitions as (
-                select *,lag(switch_port_id) over (partition by customer_id,vlan_id,normalized_mac order by snapshot_time) as previous
+                select *,lag(switch_port_id) over (partition by customer_id,network_scope,vlan_id,normalized_mac order by snapshot_time) as previous
                 from located
             ), flapping as (
-                select normalized_mac,customer_id,vlan_id,max(window_seconds) as window_seconds,
+                select normalized_mac,customer_id,network_scope,vlan_id,max(window_seconds) as window_seconds,
                        (array_agg(switch_port_id order by snapshot_time desc))[1] as switch_port_id,
                        (array_agg(previous order by snapshot_time desc))[1] as previous_switch_port_id,
                        min(mac_address) as mac_address,count(*) as observation_count,
                        count(*) filter(where previous<>switch_port_id) as moves,
                        count(distinct switch_port_id) as port_count,
                        jsonb_agg(distinct switch_port_id) filter(where switch_port_id is not null) as switch_port_ids
-                from transitions group by customer_id,vlan_id,normalized_mac
+                from transitions group by customer_id,network_scope,vlan_id,normalized_mac
                 having count(*) filter(where previous<>switch_port_id) >= max(threshold)
             )
             insert into nms_mac_events(
@@ -690,13 +710,14 @@ public class NmsMacMonitoringService {
             )
             select f.customer_id, f.switch_port_id, port.device_port_id, port.switch_id, f.previous_switch_port_id, 'MAC_FLAPPING',
                    f.mac_address, 'MAC 在策略窗口内重复出现在多个交换机端口', 'OPEN', 'danger',
-                   jsonb_build_object('moves',f.moves,'window_seconds',f.window_seconds,'vlan_id',f.vlan_id,'observation_count',f.observation_count, 'port_count', f.port_count, 'switch_port_ids', f.switch_port_ids)
+                   jsonb_build_object('network_scope',f.network_scope,'moves',f.moves,'window_seconds',f.window_seconds,'vlan_id',f.vlan_id,'observation_count',f.observation_count, 'port_count', f.port_count, 'switch_port_ids', f.switch_port_ids)
             from flapping f join nms_switch_ports port on port.id = f.switch_port_id
             where not exists (
                    select 1 from nms_mac_events e
                    where regexp_replace(upper(trim(e.mac_address)), '[:.-]', '', 'g') = f.normalized_mac
                      and e.customer_id is not distinct from f.customer_id
                      and e.detail_json->>'vlan_id' is not distinct from f.vlan_id::text
+                     and e.detail_json->>'network_scope' is not distinct from f.network_scope
                      and e.event_type = 'MAC_FLAPPING'
                      and e.status not in ('CLOSED', 'RECOVERED')
                )
@@ -729,7 +750,7 @@ public class NmsMacMonitoringService {
               )
               and not exists (
                   select 1 from observations o
-                  where o.normalized_mac = p.expected_mac
+                  where o.normalized_mac = p.expected_mac and o.customer_id is not distinct from p.customer_id and o.switch_id=p.switch_id
               )
               and not exists (
                   select 1 from nms_mac_events e
@@ -755,7 +776,7 @@ public class NmsMacMonitoringService {
                   select 1 from nms_switch_ports observed join nms_switches sw on sw.id = observed.switch_id
                   where observed.id = e.switch_port_id and observed.status <> 'STALE'
                     and observed.device_port_id is not null and (e.device_port_id is null or observed.device_port_id = e.device_port_id)
-                    and sw.online_status = 'ONLINE' and sw.collection_status='COMPLETE' and observed.last_poll_time = sw.last_successful_poll_at
+                    and sw.online_status = 'ONLINE' and sw.collection_status='COMPLETE' and mib_edge_sample(sw.id,observed.last_poll_time,observed.if_index) and observed.last_poll_time = sw.last_successful_poll_at
                     and sw.last_successful_poll_at > greatest(e.event_time, now() - interval '30 minutes')
               )
               and (
@@ -792,7 +813,7 @@ public class NmsMacMonitoringService {
                         where not exists (
                             select 1 from nms_switch_ports p join nms_switches sw on sw.id = p.switch_id
                             where p.id::text = evidence.id and p.status <> 'STALE' and p.device_port_id is not null
-                              and sw.online_status = 'ONLINE' and sw.collection_status='COMPLETE' and p.last_poll_time = sw.last_successful_poll_at
+                              and sw.online_status = 'ONLINE' and sw.collection_status='COMPLETE' and mib_edge_sample(sw.id,p.last_poll_time,p.if_index) and p.last_poll_time = sw.last_successful_poll_at
                               and sw.last_successful_poll_at > greatest(e.event_time, now() - interval '30 minutes')
                         )
                     ) and not exists (
@@ -801,6 +822,8 @@ public class NmsMacMonitoringService {
                       on regexp_replace(upper(trim(s2.mac_address)), '[:.-]', '', 'g') = regexp_replace(upper(trim(s1.mac_address)), '[:.-]', '', 'g')
                      and s2.switch_port_id <> s1.switch_port_id
                      and s2.customer_id is not distinct from s1.customer_id and s1.customer_id is not distinct from e.customer_id
+                     and s2.network_scope is not distinct from s1.network_scope
+                     and s1.network_scope is not distinct from e.detail_json->>'network_scope'
                      and s2.vlan_id is not distinct from s1.vlan_id
                      and s1.vlan_id::text is not distinct from e.detail_json->>'vlan_id'
                      and s2.snapshot_time = (select last_poll_time from nms_switch_ports where id = s2.switch_port_id)
@@ -834,13 +857,16 @@ public class NmsMacMonitoringService {
         return """
             with observations as (
                 select distinct on (regexp_replace(upper(trim(s.mac_address)), '[:.-]', '', 'g'), s.switch_port_id)
-                       s.id, s.customer_id, s.switch_port_id, s.switch_id, observed.device_port_id, s.mac_address,
+                       s.network_scope,s.vlan_id,s.mib_context,s.id, s.customer_id, s.switch_port_id, s.switch_id, observed.device_port_id, s.mac_address,
                        regexp_replace(upper(trim(s.mac_address)), '[:.-]', '', 'g') as normalized_mac, s.snapshot_time
                 from nms_mac_snapshots s
-                join nms_switches live on live.id = s.switch_id and live.online_status = 'ONLINE' and live.collection_status='COMPLETE'
+                join nms_switches live on live.id = s.switch_id and live.online_status = 'ONLINE' and live.collection_status in ('COMPLETE','PARTIAL') and live.last_poll_time=live.last_successful_poll_at
                    and live.last_successful_poll_at = s.snapshot_time
+                   and (live.collection_status='COMPLETE' or exists(select 1 from switch_metrics cur
+                       where cur.switch_id=live.id and cur.sampled_at=s.snapshot_time and cur.metrics->>'fdbComplete'='true'))
                 join nms_switch_ports observed on observed.id = s.switch_port_id and observed.switch_id = s.switch_id
                    and observed.status <> 'STALE' and observed.device_port_id is not null
+                   and mib_edge_sample(s.switch_id,s.snapshot_time,observed.if_index)
                    and (s.device_port_id = observed.device_port_id or s.device_port_id is null)
                 where s.snapshot_time > now() - interval '30 minutes'
                   and exists (
@@ -860,7 +886,15 @@ public class NmsMacMonitoringService {
                        sw.last_successful_poll_at as switch_last_poll_time,
                        (select max(m.sampled_at) from switch_metrics m where m.switch_id=nsp.switch_id
                         and m.sampled_at<sw.last_successful_poll_at and m.sampled_at>now()-interval '30 minutes'
-                        and not jsonb_exists(m.metrics,'partial')) as previous_poll
+                        and (not jsonb_exists(m.metrics,'partial') or m.metrics->>'fdbComplete'='true')
+                        and mib_edge_sample(m.switch_id,m.sampled_at,nsp.if_index)
+                        and not exists(select 1 from switch_metrics cur where cur.switch_id=m.switch_id
+                            and cur.sampled_at=sw.last_successful_poll_at and (cur.metrics->>'ticks')::bigint<(m.metrics->>'ticks')::bigint)
+                        and coalesce((m.metrics->>'fdbComplete')::boolean,true)
+                        and m.metrics->'fdbRange' is not distinct from (select cur.metrics->'fdbRange'
+                            from switch_metrics cur where cur.switch_id=nsp.switch_id and cur.sampled_at=sw.last_successful_poll_at limit 1)
+                        and not exists(select 1 from switch_metrics gap where gap.switch_id=m.switch_id
+                            and gap.sampled_at>m.sampled_at and gap.sampled_at<sw.last_successful_poll_at)) as previous_poll
                 from planned_port_links link
                 join ports switch_port on switch_port.id = link.port_a_id
                 join devices switch_device on switch_device.id = switch_port.device_id
@@ -874,7 +908,8 @@ public class NmsMacMonitoringService {
                     order by policy_row.updated_at desc, policy_row.id desc
                     limit 1
                 ) policy on true
-                where sw.collection_status='COMPLETE' and sw.online_status='ONLINE' and link.status = 'ACTIVE' and nsp.status <> 'STALE' and nsp.last_poll_time = sw.last_successful_poll_at
+                where sw.collection_status='COMPLETE' and sw.online_status='ONLINE'
+                    and mib_edge_sample(sw.id,nsp.last_poll_time,nsp.if_index) and link.status = 'ACTIVE' and nsp.status <> 'STALE' and nsp.last_poll_time = sw.last_successful_poll_at
                 group by link.id, link.info_point_id, nsp.id, nsp.device_port_id, nsp.switch_id,
                          regexp_replace(upper(trim(profile.mac_address)), '[:.-]', '', 'g'),
                          coalesce(policy.mac_limit, 1), coalesce(policy.port_role, 'UNKNOWN'), policy.lost_grace_seconds,

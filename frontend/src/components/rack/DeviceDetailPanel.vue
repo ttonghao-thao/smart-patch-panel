@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import MibEvidence from '../MibEvidence.vue'
 import { computed } from 'vue';
 import type { DevicePort, Rack, RackDevice } from '../../types/rackWorkbench';
 import type { PortLink, RackVisualizationSnapshot } from '../../types/rackVisualization';
@@ -96,6 +97,10 @@ function linkText(link: PortLink) {
       </section>
 
       <section v-if="selectedPort" class="detail-section">
+        <details v-if="selectedDevice?.type==='switch'||plannedLinks.length">
+          <summary>网络观测与终端位置</summary>
+          <MibEvidence :device-port-id="Number(selectedPort.id)" />
+        </details>
         <h4>端口链路</h4>
         <div class="link-list">
           <div v-for="link in plannedLinks" :key="`planned-${link.id}`" class="link-row">

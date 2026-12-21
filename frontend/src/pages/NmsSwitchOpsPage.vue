@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import MibEvidence from '../components/MibEvidence.vue'
+import MibCapabilities from '../components/MibCapabilities.vue'
 import LinkHealth from '../components/operations/LinkHealth.vue';
 import SwitchObservations from '../components/operations/SwitchObservations.vue';
 import { Cpu, Refresh } from '@element-plus/icons-vue';
@@ -244,6 +246,7 @@ watch(macPage, () => void loadMac());
       </el-select>
       <OpsSwitchSelector :rack-id="rackId" :domain-id="domainId" asset :model-value="assetId" @update:model-value="choose" />
       <el-button :icon="Refresh" :loading="selection.loading.value" @click="loadSwitch()">刷新视图</el-button>
+      <MibCapabilities v-if="switchId" :key="switchId" :switch-id="switchId" />
       <el-button v-if="canOperate" type="primary" :icon="Cpu" :disabled="!switchRow?.snmp_ready || !switchId"
         :loading="polling === switchId && !!switchId" @click="collect">立即采集</el-button>
     </template>
@@ -353,6 +356,7 @@ watch(macPage, () => void loadMac());
         </dl>
         <el-button v-if="detail.nms_switch_port_id" type="primary" plain @click="showMac(detail)">查看此端口的 MAC</el-button>
         <router-link v-if="detail.vct_ready && canOperate" class="ops-port-vct" :to="{path:'/nms/vct',query:{switchId,devicePortId:detail.id}}">发起 VCT</router-link>
+        <MibEvidence v-if="detail.device_port_id" :device-port-id="detail.device_port_id" />
         <SwitchObservations v-if="detail.device_port_id" :device-port-id="detail.device_port_id" />
         <LinkHealth v-if="detail.device_port_id" :filter="{devicePortId:Number(detail.device_port_id)}" />
         <h3>台账关联</h3><OpsPortLinks :switch-id="switchId" :device-port-id="detail.device_port_id" />

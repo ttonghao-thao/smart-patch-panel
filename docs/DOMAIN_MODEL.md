@@ -201,3 +201,11 @@ V32 的管理域主键为 dtu_controllers.id。设备物理位置由 devices.rac
 dtu_rack_relations 仅保存人工或显式默认配置。每对主键唯一，每柜最多一个显式默认。rack_domains 在无显式默认时取唯一候选，零候选为未关联，多候选待指定。失效默认须清理，不能转为人工关联。移除人工来源时保留自动事实。交换机和直连信息点采用安装柜默认域，经配线架的链路采用面板实际控制者。
 
 V33 的 ACTIVE planned_port_links 一行代表一条规划。port_a_id 为交换机端，rack_id 为交换机安装柜兼容锚点。port_b_id 为空表示直连，否则通过端口和设备定位配线架柜。rack_link_locations 提供双端位置。按柜分别计入，合并按 link ID 去重。活动端口、信息点独占，静态来源保留原有编辑限制。有效移柜保留资产、端口与规划 ID，更新版本和锚点。跨柜规划须显式解除后才能卸载或删除关联资产、机柜及上级空间。单柜卸载沿用原清理规则。历史告警保留事发位置。
+
+## 标准 MIB 证据
+
+[V34](../backend/src/main/resources/db/final-schema/V34__mib_evidence.sql) 保留原来所有观测 ID 和扫描字段。switch_metrics.id、switch_id 和 sampled_at 标识设备采样，metrics.coverage 分域保存读到的列及缺失原因。nms_mac_snapshots 追加 network_scope、bridge_port、fdb_id、fdb_status、vlan_candidates 和 mib_context。共享 FDB 保留候选，vlan_id 为空。状态 3 为 learned，状态缺失只作待复核记录，其他状态从终端投影排除，采样诊断最多展示 256 条。历史记录无状态时不补猜。
+
+mib_neighbors 每行引用一个交换机或接入设备，保留三层 ifIndex、IP、MAC、类型、状态、agent 时间和采集时间。mib_endpoint_evidence 按客户、明确网络域、确定 VLAN、MAC 和前后 5 分钟窗口投影最多 64 条来源证据。同一设备未分配客户时只允许同源匹配。IPv6 链路本地地址还须核对来源和接口。当前来源失效后不再提供当前 IP，超过 10 分钟的历史样本按采样窗口追溯。静态或 stale 不能证明在线。不同 MAC 在同域近期使用相同 IP 标为冲突线索。网关接口号不参与物理绑定。
+
+物理链路继续来自 link_endpoints、rack_link_locations、link_health_states。切换规划后旧观测不归属新规划。link_port_observations 允许同轮成功 IF 独立展示，部分 FDB 禁止用作缺失或迁移依据。

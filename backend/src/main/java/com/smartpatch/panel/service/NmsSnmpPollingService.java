@@ -56,12 +56,14 @@ public class NmsSnmpPollingService {
     @Transactional(noRollbackFor = CollectionFailure.class)
     public void pollScanTarget(Long switchId, Long scanJobId, Long targetId, String expectedIp) {
         Map<String, Object> result = collectSwitch(switchId, scanJobId, expectedIp);
+        boolean incomplete=Boolean.FALSE.equals(result.get("fdbComplete"));
         if (jdbcTemplate.update("""
-            update scan_job_targets set status = 'SUCCESS', switch_id = ?, mac_count = (
+            update scan_job_targets set status = ?,error_code=?,error_message=?,switch_id = ?, mac_count = (
                 select count(*) from scan_results where job_id = ? and switch_id = ?
             ), finished_at = now()
             where id = ? and job_id = ? and status = 'RUNNING'
-            """, result.get("switchId"), scanJobId, switchId, targetId, scanJobId) != 1) {
+            """, incomplete?"UNKNOWN":"SUCCESS",incomplete?"FDB_PARTIAL":null,incomplete?result.get("diagnostic"):null,
+                result.get("switchId"), scanJobId, switchId, targetId, scanJobId) != 1) {
             throw new IllegalStateException("SNMP scan target has lost its execution claim");
         }
     }
@@ -120,7 +122,9 @@ public class NmsSnmpPollingService {
     private Map<String, Object> collectLocked(Long switchId, Long scanJobId, String expectedIp) {
         Map<String, Object> switchRow = jdbcTemplate.queryForList("""
             select sw.id, sw.mgmt_ip, sw.snmp_version, sw.snmp_community, sw.switch_name, sw.customer_id,
-                   sw.rack_id, sw.polling_enabled,
+                   sw.rack_id, sw.polling_enabled,sw.mib_profile_id,sw.sys_object_id,
+                   (select metrics->>'ticks' from switch_metrics where switch_id=sw.id and sampled_at=sw.last_successful_poll_at limit 1) prior_ticks,
+                   coalesce(sw.mib_policy,profile.capability_json->'standardMib')::text mib_policy,
                    profile.capability_json->'healthColumns'->>'cpu' as cpu_oid,
                    profile.capability_json->'healthColumns'->>'memory' as memory_oid,
                    profile.capability_json->'healthColumns'->>'temperature' as temperature_oid,
@@ -131,7 +135,9 @@ public class NmsSnmpPollingService {
             where sw.id = ? and (device.id is null or device.status = 'ACTIVE')
             """, switchId).stream().findFirst().orElseThrow(() ->
                 new ResponseStatusException(HttpStatus.NOT_FOUND, "交换机不存在或设备已停用"));
-        NmsSnmpTarget snmpTarget = target(switchRow);
+        NmsSnmpTarget snmpTarget;
+        try { snmpTarget=target(switchRow); }
+        catch (CollectionException invalid) { throw new CollectionFailure(invalid.getMessage()); }
         if (expectedIp != null && (!expectedIp.equals(snmpTarget.host()) || Boolean.FALSE.equals(switchRow.get("polling_enabled")))) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "目标管理 IP 已变更或设备已停用，请重新预览");
         }
@@ -181,8 +187,11 @@ public class NmsSnmpPollingService {
         if (updated == 0) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "交换机 SNMP 配置已变更，请刷新后重新采集");
         }
-        boolean partial = snapshot.metrics().containsKey("partial");
-        String partialReason = string(snapshot.metrics().get("partialReason"));
+        boolean incompleteFdb=Boolean.FALSE.equals(snapshot.metrics().get("fdbComplete"));
+        boolean partial = incompleteFdb || snapshot.metrics().containsKey("partial");
+        String partialReason = incompleteFdb
+            ? snapshot.metrics().getOrDefault("fdbDiagnostic","FDB 状态或采集范围不完整") + "，请检查 Bridge Port、VLAN 上下文和访问视图"
+            : string(snapshot.metrics().get("partialReason"));
         String diagnostic = partial ? (partialReason == null ? "接口及 MAC 已采集，附加指标不完整" : partialReason) : null;
         if (partial) {
             log.warn("SNMP collection partial switchId={} ip={} scanJobId={} reason={}",
@@ -196,8 +205,17 @@ public class NmsSnmpPollingService {
             snmpTarget.inventory() && snapshot.sysDescr()!=null,
             snmpTarget.discovery() && !partial,switchId);
         try {
+            var metrics=new java.util.LinkedHashMap<>(snapshot.metrics());
+            metrics.put("profileId",switchRow.get("mib_profile_id"));
+            if (metrics.get("ticks") instanceof Number ticks && switchRow.get("prior_ticks") instanceof String prior
+                && prior.matches("[0-9]{1,10}") && ticks.longValue()<Long.parseLong(prior)) {
+                metrics.put("agentTimeReset",true);
+                jdbcTemplate.update("update nms_switches set inventory_at=null,discovery_at=null where id=?",switchId);
+            }
+            if (snapshot.sysObjectId()!=null && switchRow.get("sys_object_id")!=null
+                && !snapshot.sysObjectId().equals(switchRow.get("sys_object_id"))) metrics.put("agentChanged",true);
             jdbcTemplate.update("insert into switch_metrics(switch_id,metrics) values (?,?::jsonb)", switchId,
-                new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(snapshot.metrics()));
+                new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(metrics));
         } catch (com.fasterxml.jackson.core.JsonProcessingException failure) {
             throw new IllegalStateException("指标序列化失败",failure);
         }
@@ -208,7 +226,7 @@ public class NmsSnmpPollingService {
                then greatest(recheck_at,clock_timestamp()) else null end
             where id=? and recheck_at<=now()
             """,switchId,switchId);
-        if (!snapshot.metrics().containsKey("partial"))
+        if (!partial)
             jdbcTemplate.update("update switch_traps set state='REVIEWED' where switch_id=? and state='PENDING' and last_seen_at<=now()",switchId);
         if (events!=null) events.publishEvent(new SwitchPollScheduler.Sample(switchId));
         Long customerId = number(switchRow.get("customer_id"));
@@ -224,9 +242,11 @@ public class NmsSnmpPollingService {
         int boundPorts = portBindingService.rebuildBindings(switchId);
         recordPortChanges(switchId);
         recordSamples(switchId);
+        MibEvidence.save(jdbcTemplate,customerId,switchId,null,snmpTarget.policy(),snapshot.neighbors());
         int macs = 0;
         for (SnmpMacEntry mac : snapshot.macEntries()) {
-            insertMacSnapshot(customerId, switchId, mac, scanJobId, switchRow);
+            insertMacSnapshot(customerId, switchId, mac, scanJobId, switchRow, snmpTarget.policy().scope(),
+                snapshot.forwarding().isEmpty()?null:snapshot.forwarding().get(macs));
             macs++;
         }
         jdbcTemplate.update("""
@@ -248,6 +268,7 @@ public class NmsSnmpPollingService {
             "ports", ports,
             "boundPorts", boundPorts,
             "macs", macs,
+            "fdbComplete", !incompleteFdb,
             "collectionStatus", partial ? "PARTIAL" : "COMPLETE",
             "diagnostic", diagnostic == null ? "" : diagnostic,
             "status", "ONLINE"
@@ -345,7 +366,8 @@ public class NmsSnmpPollingService {
             number(switchRow.get("id")),
             host,
             version.toLowerCase(),
-            community, Boolean.TRUE.equals(switchRow.get("inventory")), Boolean.TRUE.equals(switchRow.get("discovery")),health
+            community, Boolean.TRUE.equals(switchRow.get("inventory")), Boolean.TRUE.equals(switchRow.get("discovery")),health,
+            com.smartpatch.panel.service.snmp.MibPolicy.parse(switchRow.get("mib_policy"))
         );
     }
 
@@ -395,16 +417,20 @@ public class NmsSnmpPollingService {
         Long switchId,
         SnmpMacEntry mac,
         Long scanJobId,
-        Map<String, Object> switchRow
+        Map<String, Object> switchRow, String scope, com.smartpatch.panel.service.snmp.MibTables.Forwarding evidence
     ) {
         jdbcTemplate.update(
             """
-            insert into nms_mac_snapshots(customer_id, switch_id, switch_port_id, mac_address, vlan_id, source, scan_job_id, device_port_id)
-            select ?, ?, observed.id, ?, ?, 'SNMP', ?, observed.device_port_id
+            insert into nms_mac_snapshots(customer_id, switch_id, switch_port_id, mac_address, vlan_id, source, scan_job_id, device_port_id,
+                network_scope,bridge_port,fdb_id,fdb_status,vlan_candidates,mib_context)
+            select ?, ?, observed.id, ?, ?, 'SNMP', ?, observed.device_port_id, ?,?,?,?,?::integer[],?
             from (select 1) entry left join nms_switch_ports observed
                  on observed.switch_id = ? and observed.if_index = ? and observed.status <> 'STALE'
             """,
-            customerId, switchId, mac.macAddress(), mac.vlanId(), scanJobId, switchId, mac.ifIndex()
+            customerId, switchId, mac.macAddress(), mac.vlanId(), scanJobId, scope,
+            evidence==null?null:evidence.bridgePort(),evidence==null?null:evidence.fdbId(),evidence==null?null:evidence.status(),
+            evidence==null?null:evidence.candidates().toString().replace('[','{').replace(']','}'),
+            evidence==null?null:evidence.context(),switchId, mac.ifIndex()
         );
         if (scanJobId != null) {
             jdbcTemplate.update(

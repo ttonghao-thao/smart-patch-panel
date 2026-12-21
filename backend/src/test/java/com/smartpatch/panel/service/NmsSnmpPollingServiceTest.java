@@ -64,7 +64,7 @@ class NmsSnmpPollingServiceTest {
 
         verify(jdbcTemplate).update(startsWith("insert into nms_switch_ports"), eq(1L), eq(3L), eq(8), eq("GE0/0/8"), eq("GigabitEthernet0/0/8"), eq("UP"), eq("UP"), eq(1000L), eq("ACTIVE"), eq(6), eq(true));
         verify(portBindingService).rebuildBindings(3L);
-        verify(jdbcTemplate).update(startsWith("insert into nms_mac_snapshots"), eq(1L), eq(3L), eq("AA:BB:CC:DD:EE:FF"), eq(10), eq(null), eq(3L), eq(8));
+        verify(jdbcTemplate).update(startsWith("insert into nms_mac_snapshots"), eq(1L), eq(3L), eq("AA:BB:CC:DD:EE:FF"), eq(10), eq(null), eq(""), eq(null), eq(null), eq(null), eq(null), eq(null), eq(3L), eq(8));
     }
 
     @Test

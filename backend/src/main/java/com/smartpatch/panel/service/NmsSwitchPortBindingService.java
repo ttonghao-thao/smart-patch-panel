@@ -33,8 +33,12 @@ public class NmsSwitchPortBindingService {
         );
         List<Map<String, Object>> observed = jdbcTemplate.queryForList(
             """
-            select id, if_index, if_name, if_descr, if_type, physical_interface
-            from nms_switch_ports
+            select id, if_index, if_name, if_descr, if_type, physical_interface,
+                (select metrics->'interfaces'->sp.if_index::text->>'entityName' from switch_metrics
+                    where switch_id=sp.switch_id and sampled_at=sp.last_poll_time limit 1) entity_name,
+                (select metrics->'interfaces'->sp.if_index::text->>'ambiguous' from switch_metrics
+                    where switch_id=sp.switch_id and sampled_at=sp.last_poll_time limit 1) ambiguous
+            from nms_switch_ports sp
             where switch_id = ? and status <> 'STALE'
             order by id
             """,
@@ -65,12 +69,26 @@ public class NmsSwitchPortBindingService {
             }
         }
 
+        Map<Long,List<Match>> claims=new HashMap<>();
+        Map<Long,Match> proposed=new HashMap<>();
         int bound = 0;
         for (Map<String, Object> observedPort : observed) {
             if (!Boolean.TRUE.equals(observedPort.get("physical_interface"))) {
                 continue;
             }
-            Match match = exactNameMatch(observedPort, configuredByName);
+            if ("true".equals(observedPort.get("ambiguous"))) continue;
+            Map<Long,Match> matches=new HashMap<>();
+            boolean ambiguous=false;
+            for (String field:List.of("if_name","if_descr","entity_name")) {
+                String key=normalizeName(observedPort.get(field));
+                if (key.isBlank()) continue;
+                var candidates=configuredByName.getOrDefault(key,List.of());
+                if (candidates.size()>1) ambiguous=true;
+                for (var candidate:candidates) matches.put(number(candidate.get("id")),
+                    new Match(candidate,field.equals("entity_name")?"ENTITY_ALIAS":"IF_NAME_EXACT"));
+            }
+            if (ambiguous || matches.size()>1) continue;
+            Match match = matches.values().stream().findFirst().orElse(null);
             if (match == null) {
                 Integer number = physicalPortNumber(observedPort);
                 List<Map<String, Object>> candidates = number == null ? List.of() : configuredByNumber.getOrDefault(number, List.of());
@@ -81,6 +99,12 @@ public class NmsSwitchPortBindingService {
             if (match == null) {
                 continue;
             }
+            proposed.put(number(observedPort.get("id")),match);
+            claims.computeIfAbsent(number(match.configured().get("id")),k->new ArrayList<>()).add(match);
+        }
+        for (var observedPort:observed) {
+            Match match=proposed.get(number(observedPort.get("id")));
+            if(match==null || claims.get(number(match.configured().get("id"))).size()!=1) continue;
             int updated = jdbcTemplate.update(
                 """
                 update nms_switch_ports
@@ -130,19 +154,6 @@ public class NmsSwitchPortBindingService {
         }
         String value = normalizeInterface(firstText(ifName, ifDescr));
         return PHYSICAL_PORT_NAME.matcher(value).matches();
-    }
-
-    private Match exactNameMatch(
-        Map<String, Object> observed,
-        Map<String, List<Map<String, Object>>> configuredByName
-    ) {
-        for (Object candidateName : new Object[]{observed.get("if_name"), observed.get("if_descr")}) {
-            List<Map<String, Object>> candidates = configuredByName.getOrDefault(normalizeName(candidateName), List.of());
-            if (candidates.size() == 1) {
-                return new Match(candidates.get(0), "IF_NAME_EXACT");
-            }
-        }
-        return null;
     }
 
     private Integer physicalPortNumber(Map<String, Object> observed) {

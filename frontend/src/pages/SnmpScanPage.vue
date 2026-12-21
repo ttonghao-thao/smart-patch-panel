@@ -1,4 +1,17 @@
 <script setup lang="ts">
+function exportResults() {
+  const fields=['id','job_id','device_name','if_index','port_name','ip_address','mac_address','vlan','snapshot_time','source','switch_mgmt_ip','endpoint_ips','ip_conflict','network_scope','vlan_candidates','fdb_status']
+  const lines=(results.data.value?.records||[]).map((row:OpsRow)=>fields.map(k=>{
+    const cell=String(row[k]??'').replace(/"/g,'""').replace(/^(\s*[=+@-])/,"'$1")
+    return '"'+cell+'"'
+  }).join(','))
+  const url=URL.createObjectURL(new Blob(['\ufeff'+[fields.join(','),...lines].join('\r\n')],{type:'text/csv;charset=utf-8'}))
+  const link=document.createElement('a')
+  link.href=url
+  link.download='scan-'+jobId.value+'-'+resultPage.current+'.csv'
+  link.click()
+  setTimeout(()=>URL.revokeObjectURL(url),1000)
+}
 import { Plus, Refresh } from '@element-plus/icons-vue';
 import { ElMessage } from 'element-plus';
 import { computed, reactive, ref, shallowRef, watch } from 'vue';
@@ -67,6 +80,10 @@ const targetColumns: OpsColumn[] = [
   {key:'mac_count',label:'MAC 数',width:74}, {key:'error_message',label:'原因',width:210}, {key:'actions',label:'操作',width:132}
 ];
 const resultColumns: OpsColumn[] = [
+  {key:'switch_mgmt_ip',label:'管理 IP',width:135},{key:'endpoint_ips',label:'终端 IP（观测）',width:190},
+  {key:'network_scope',label:'网络域',width:116},{key:'vlan_candidates',label:'候选 VLAN',width:110},
+  {key:'fdb_status',label:'FDB 状态码',width:108},
+
   {key:'device_name',label:'设备',width:135},{key:'configured_port_name',label:'配置端口',width:104},
   {key:'port_name',label:'SNMP 接口',width:105},{key:'mac_address',label:'MAC 地址',width:151},
   {key:'if_index',label:'ifIndex',width:80,wide:true},{key:'snmp_version',label:'SNMP 版本',width:93,wide:true},
@@ -315,8 +332,10 @@ void loadJobs().then(schedule);
             <el-input v-model="resultFilter.vlan" placeholder="VLAN" clearable />
             <el-button @click="applyDetail()">查询</el-button>
           </div>
+          <el-button :disabled="!results.data.value?.records?.length" @click="exportResults">导出本页 CSV</el-button>
           <OpsError :error="results.error.value" @retry="loadSubtable()" />
           <OpsTable name="scan-results" :rows="results.data.value?.records || []" :columns="resultColumns" :loading="results.loading.value">
+            <template #endpoint_ips="{row}">{{ row.endpoint_ips || '未获取' }}{{ row.ip_conflict?' · 存在冲突':'' }}</template>
             <template #actions="{row}">
               <router-link v-if="row.switch_id" :to="{path:'/nms/switch-ops',query:{switchId:row.switch_id,devicePortId:row.device_port_id,switchPortId:row.switch_port_id}}">交换机</router-link>
               <router-link :to="{path:'/nms/mac-monitor',query:{mac:row.mac_address}}">轨迹</router-link>

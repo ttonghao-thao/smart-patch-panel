@@ -2,6 +2,8 @@
 
 ## 恢复检查点
 
+- MIB-01 · [标准 MIB 增强](changes/2026-12-21-mib.md) · V34 · A–D 本地完成。后端 658、前端 174 项、三视口通过。下一步按记录核对生产副本和 H3C、Huawei、Cisco 实机。交付分支 fix/cad-recognition-audit，CI 由用户离线确认，未部署。
+
 - MR-01 · [多机柜协同](changes/2026-12-20-multi-rack.md) M5 · 2026-12-21 本地实现及隔离验收完成。V32–V33，后端 649 项、前端 172 项、Playwright 42 项通过。交付分支为 fix/cad-recognition-audit，CI 由用户离线确认。下一步按明细完成生产等效副本、目标环境及真实设备验收，MR-02 独立待办。
 
 - DEP-05 · 2026-12-20 · [独立 MQTT Broker](changes/2026-12-20-mqtt-independent.md) 已拆分。旧部署按[迁移步骤](DEPLOYMENT.md#broker)保留数据和设备入口，待现场验证 DTU 上报与响应。

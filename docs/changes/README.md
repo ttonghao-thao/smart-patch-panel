@@ -4,6 +4,8 @@
 
 ## 索引
 
+- [MIB-01 标准 MIB、终端与链路证据](2026-12-21-mib.md)
+
 - [MR-01 多机柜协同与跨柜规划](2026-12-20-multi-rack.md)
 
 - [DEP-05 独立 MQTT Broker 与有限重试](2026-12-20-mqtt-independent.md)

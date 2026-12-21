@@ -37,17 +37,28 @@ public class AccessPolling {
         this.cipher=new VctCredentialCipher(key);
     }
 
-    public record Config(String host,String protocol,int seconds,boolean enabled,String community,String watchMac) {
+    public record Config(String host,String protocol,int seconds,boolean enabled,String community,String watchMac,
+                         Long customerId,MibPolicy policy) {
+        public Config(String host,String protocol,int seconds,boolean enabled,String community,String watchMac) {
+            this(host,protocol,seconds,enabled,community,watchMac,null,null);
+        }
         @Override public String toString() { return protocol; }
     }
 
     void configure(long id,Config c,String actor) {
-        String watch=AccessController.addresses(c.watchMac());
+        boolean ip="IP".equals(c.protocol());
+        if (ip && (c.policy()==null || c.policy().gateway().isEmpty() || !c.policy().contexts().isEmpty()
+            || jdbc.queryForList("select id from nms_customers where status='ACTIVE' and id=?",c.customerId()).isEmpty()))
+            throw AccessController.bad("请配置有效客户、网络域及网关接口对应的 VLAN");
+        String watch=ip?"":AccessController.addresses(c.watchMac());
         if (watch.contains(",")) throw AccessController.bad("每个采集源可指定一个重点观测标识");
         if (c.host()==null || !c.host().matches("([0-9]{1,3}\\.){3}[0-9]{1,3}")
             || Arrays.stream(c.host().split("\\.")).anyMatch(part->Integer.parseInt(part)>255)
-            || !("CAPWAP".equals(c.protocol()) || "FDB".equals(c.protocol())) || c.seconds()<30 || c.seconds()>86400)
+            || !(ip || "CAPWAP".equals(c.protocol()) || "FDB".equals(c.protocol())) || c.seconds()<30 || c.seconds()>86400)
             throw AccessController.bad("请填写有效的 IPv4 地址、采集协议及 30 至 86400 秒周期");
+        if (ip && c.enabled() && !jdbc.queryForList(
+            "select id from nms_switches where mgmt_ip=? and polling_enabled and snmp_community is not null",c.host()).isEmpty())
+            throw AccessController.conflict("该地址已由交换机采集，请在交换机 MIB 能力中授权网关接口");
         if (c.enabled() && c.host().equals(Objects.toString(legacyHost,"").trim()))
             throw AccessController.conflict("该地址已由全局 AC 配置使用，请先停用原配置并重启");
         if (jdbc.queryForList("select id from access_devices where id=? and not archived for update",id).isEmpty())
@@ -67,6 +78,8 @@ public class AccessPolling {
             secret=excluded.secret,watch_mac=excluded.watch_mac,revision=access_sources.revision+1,last_attempt=null,last_success=null,
             state='PENDING',samples='{}',missing='{}'
             """,id,c.host(),c.protocol(),c.seconds(),c.enabled(),secret,watch);
+        jdbc.update("update access_sources set customer_id=?,mib_policy=?::jsonb,coverage=null where device_id=?",
+            ip?c.customerId():null,ip?mapper.valueToTree(c.policy()).toString():null,id);
         event(id,"CONFIG",c.host(),null,c.protocol()+" "+c.enabled()+" "+watch,actor);
     }
 
@@ -114,7 +127,7 @@ public class AccessPolling {
         if (!running.add(id)) throw AccessController.conflict("该设备正在采集");
         try {
             var rows=jdbc.queryForList("""
-                select host(host) address,protocol,secret,revision,watch_mac,samples::text previous,missing::text missing,
+                select host(host) address,protocol,customer_id,mib_policy::text mib_policy,secret,revision,watch_mac,samples::text previous,missing::text missing,
                     state='READY' and last_success>=now()-make_interval(secs=>2*period_seconds) continuous
                 from access_sources where device_id=? and enabled
                 """,id);
@@ -129,16 +142,24 @@ public class AccessPolling {
                 return persist(id,actor,row,wireless,samples,"DUPLICATE_SOURCE");
             try {
                 var target=new NmsSnmpTarget(null,(String)row.get("address"),"v2c",cipher.decrypt((String)row.get("secret")));
-                if (wireless) samples.putAll(snmp.stationTable(target));
-                else {
+                if ("IP".equals(row.get("protocol"))) {
+                    var neighbors=snmp.neighbors(target);
+                    row.put("neighbors",neighbors);
+                    state=neighbors.entries().isEmpty() && neighbors.coverage().status().startsWith("SUCCESS")?
+                        "NO_EVIDENCE":neighbors.coverage().coverageComplete()?"READY":neighbors.coverage().status();
+                } else if (wireless) {
+                    samples.putAll(snmp.stationTable(target));
+                    state=samples.isEmpty()?"NO_EVIDENCE":"READY";
+                } else {
                     var snapshot=snmp.collect(new NmsSnmpTarget(null,target.host(),"v2c",target.community(),false,false,Map.of()));
-                    if (Boolean.TRUE.equals(snapshot.metrics().get("partial"))) throw new java.io.IOException();
+                    row.put("coverage",snapshot.metrics().get("coverage"));
+                    boolean incomplete=Boolean.FALSE.equals(snapshot.metrics().get("fdbComplete"));
                     for (var entry:snapshot.macEntries()) {
                         if (entry.ifIndex()!=null) samples.merge(AccessController.addresses(entry.macAddress()),
                             "ifIndex "+entry.ifIndex(),(a,b)->a.equals(b)?a:"CONFLICT");
                     }
+                    state=incomplete?"PARTIAL":samples.isEmpty()?"NO_EVIDENCE":"READY";
                 }
-                state=samples.isEmpty()?"NO_EVIDENCE":"READY";
             } catch (IllegalStateException invalid) {
                 state="CREDENTIAL_ERROR";
                 cause = invalid;
@@ -186,6 +207,15 @@ public class AccessPolling {
                     where device_id=? and revision=? and enabled
                     """,state,pending,ready,json,ready,id,row.get("revision"))!=1)
                     throw AccessController.conflict("配置或采集结果已变化，请刷新");
+                if (row.get("coverage")!=null)
+                    jdbc.update("update access_sources set coverage=?::jsonb where device_id=?",
+                        mapper.valueToTree(row.get("coverage")).toString(),id);
+                if (row.get("neighbors") instanceof MibTables.Neighbors n) {
+                    jdbc.update("update access_sources set coverage=?::jsonb where device_id=?",
+                        mapper.valueToTree(n.coverage()).toString(),id);
+                    com.smartpatch.panel.service.MibEvidence.save(jdbc,(Long)row.get("customer_id"),null,id,
+                        MibPolicy.parse(row.get("mib_policy")),n.entries());
+                }
                 if (ready && continuous) missing.forEach((mac,old)->{
                     if (!samples.containsKey(mac)) event(id,"LEFT_SOURCE",mac,old,null,actor);
                 });

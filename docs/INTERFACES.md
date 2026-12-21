@@ -420,3 +420,26 @@ Trap 汇总行增加最近一条 trap_id 和 port_check（UP、DOWN、UNKNOWN、
 | GET /api/rack/planned-links/export | 导出活动规划 XLSX，含双端位置、设备、端口、信息点、域及实际控制者。该报表与静态导入模板分开。 |
 
 400 表示参数或端点条件不满足，403 表示无权操作，404 表示目标不在可操作范围或不存在。版本冲突、关联冲突和卸载保护返回 409 和可展示的 message。失败时重新读取，禁止把旧快照显示为新状态。
+
+## MIB-01 标准 MIB
+
+读取沿用 SPP 登录权限，策略写入及客户目录限 ADMIN、SUPER_ADMIN。设备采集沿用现有管理员、OPERATOR 权限。客户用于关联隔离，现有账号角色没有新增租户行级授权。
+
+| 接口 | 契约 |
+|---|---|
+| GET /api/nms/mib/customers | 活动网络客户 ID、编码、名称 |
+| GET /api/nms/mib/switches/{id} | 有效 policy、继承状态、Profile、采样时间、分域 coverage、近 48 次有效时间、历史库存、未定位 LLDP。诊断 JSON 列以字符串返回，无凭据 |
+| PUT /api/nms/mib/switches/{id} | 请求体见下。只允许补充未设置的客户，不能覆盖已有归属。policy 为 null 恢复继承。写入与采集共用设备锁，写操作记入审计。成功后重新采集 |
+| GET /api/nms/mib/port | pointId 或 devicePortId 二选一。返回零或一条规划、接口、RFID、LLDP、采集范围和时效记录 |
+| GET /api/nms/mib/observations | devicePortId 或完整 ip，history 默认 false，current 从 1 开始，size 默认 20 上限 100。返回 records、total、current、size |
+| POST /api/nms/access/{id}/source | 现有配置增加 protocol=IP、customerId 和 policy，需已授权的非空 gateway，contexts 留空。沿用 v2c 加密凭据和原采集入口 |
+
+示例仅说明参数格式，实际 ID 取自授权台账。
+
+```json
+{"customerId":911,"policy":{"scope":"campus/blue","gateway":{"18":100,"23":200},"contexts":[]}}
+```
+
+scope 表示已核对的二层网络与 VRF 组合，可用字母、数字、点、斜线、短横线、下划线，最长 80 字符。gateway 最多 128 对三层 ifIndex 到 VLAN 映射。空对象关闭邻居采集。contexts 最多 32 个 VLAN，限 1–4094，仅在设备明确支持独立 VLAN community 时启用，启用后只取指定上下文 FDB。设备无覆盖策略时继承活动 nms_mib_profiles.capability_json.standardMib，结构同 policy。网关观测为默认 SNMP 实例，未枚举 VRF。
+
+终端、扫描和观测返回 switch_mgmt_ip、endpoint_ips（逗号分隔）、network_scope、vlan_candidates、fdb_status、ip_conflict。终端及观测 evidence 为各 IP 来源的 JSON 数组字符串。原扫描 ip_address 始终为管理 IP。扫描范围不完整时目标标 UNKNOWN / FDB_PARTIAL，可复查。graph.paths.detail 补充 FDB 证据 ID、scope、vlan、候选、IP、attachment、冲突与 LLDP 管理地址。原有路径类型保留。

@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import MibEvidence from './MibEvidence.vue'
+import MibPolicyFields from './MibPolicyFields.vue'
+import { policyOf, readPolicy } from '../utils/mib'
 import { computed, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import http from '../api/http';
@@ -18,7 +21,7 @@ const api = '/nms/access';
 const modes:Record<string,string> = {UNKNOWN:'未知',TERMINAL:'普通终端',PHONE:'IP 电话',BRIDGE:'桥接',TUNNEL:'隧道',NAT:'NAT',SWITCH:'下级交换机',AC:'AC',AP:'AP'};
 const roles = {UNKNOWN:'未知',TERMINAL:'普通终端',PHONE:'电话串接',SWITCH:'下级交换机',AC:'无线控制器',AP:'无线接入点'}
 const forwarding = {UNKNOWN:'未知',BRIDGE:'桥接',TUNNEL:'隧道',NAT:'NAT'}
-const states:Record<string,string> = {TRANSPORT_ERROR:'SNMP 通信失败，请检查管理网连通性',SNMP_ERROR:'SNMP 读取失败，请检查权限及表支持',DUPLICATE_SOURCE:'全局 AC 已采集该地址',READY:'采集成功',NO_EVIDENCE:'未取得有效记录，请核对表支持与权限',PENDING:'等待采集',STALE:'已过期',DISABLED:'已停用',FAILED:'采集失败，请核对 SNMP 访问、只读权限及表支持',CREDENTIAL_ERROR:'凭据读取失败，请核对密钥'};
+const states:Record<string,string> = {PARTIAL:'覆盖不完整',TIMEOUT:'表读取超时',NOT_AVAILABLE:'表不可用',AUTH_ERROR:'访问视图拒绝',TRANSPORT_ERROR:'SNMP 通信失败，请检查管理网连通性',SNMP_ERROR:'SNMP 读取失败，请检查权限及表支持',DUPLICATE_SOURCE:'全局 AC 已采集该地址',READY:'采集成功',NO_EVIDENCE:'未取得有效记录，请核对表支持与权限',PENDING:'等待采集',STALE:'已过期',DISABLED:'已停用',FAILED:'采集失败，请核对 SNMP 访问、只读权限及表支持',CREDENTIAL_ERROR:'凭据读取失败，请核对密钥'};
 type Row = Record<string,any>;
 const visible = ref(false), editing = ref(false), configuring = ref(false), busy = ref(false);
 const devices = ref<Row[]>([]), events = ref<Row[]>([]), points = ref<Row[]>([]);
@@ -94,7 +97,7 @@ function edit(r:Row={}) {
   void searchPoints(r.point_code || '',form.value.pointId);
 }
 function source(r:Row) {
-  form.value={id:r.id,watchMac:r.watch_mac,host:r.host||r.ip,protocol:r.protocol||'CAPWAP',seconds:r.period_seconds||60,enabled:r.enabled??true,community:''};
+  form.value={...readPolicy(JSON.parse(r.mib_policy||'null')),customerId:r.customer_id,id:r.id,watchMac:r.watch_mac,host:r.host||r.ip,protocol:r.protocol||'CAPWAP',seconds:r.period_seconds||60,enabled:r.enabled??true,community:''};
   configuring.value=true;
 }
 async function save(archive=false) {
@@ -108,7 +111,12 @@ async function save(archive=false) {
     catch { return; }
   }
   await perform(async()=>{
-    if(configuring.value) await http.post(api+'/'+form.value.id+'/source',form.value);
+    if(configuring.value) {
+      const v=form.value
+      await http.post(api+'/'+v.id+'/source',{host:v.host,protocol:v.protocol,seconds:v.seconds,enabled:v.enabled,
+        watchMac:v.watchMac,community:v.community,customerId:v.customerId,
+        policy:v.protocol==='IP'?policyOf({scope:v.scope,mapping:v.mapping,contexts:''}):null})
+    }
     else {
       const d=form.value
       // Keep V23 legacy mode when opening an existing registration without changing its network settings.
@@ -139,6 +147,7 @@ async function poll(r:Row) {
   <el-button @click="open">{{ historyOnly?'接入变化':pointId?'查看接入':'接入设备' }}</el-button>
   <el-drawer v-model="visible" append-to-body size="min(1160px, 96vw)" :title="pointId?'信息点接入':'接入设备与变化'">
     <el-alert v-if="failure" type="error" :title="failure" />
+    <MibEvidence v-if="pointId && visible" :point-id="pointId" />
     <el-tabs v-if="!historyOnly" v-model="tab" @tab-change="keyword='';perform(()=>refresh())">
       <el-tab-pane name="devices" label="接入设备" />
       <el-tab-pane name="events" :label="pointId?'该点变化历史':'全局变化历史'" />
@@ -156,7 +165,9 @@ async function poll(r:Row) {
           <p>最近尝试 <OpsTime :value="row.last_attempt" /> · 最近有效记录 <OpsTime :value="row.last_success" /></p>
           <p>品牌 / 型号 {{ [row.brand,row.model].filter(Boolean).join(' / ') || '未填写' }}</p>
           <p>登记 MAC {{ row.macs || '未填写' }} · 接口 {{ row.interface_name || '未知' }}</p>
-          <template v-if="row.samples">
+          <p v-if="row.protocol==='IP'">网关 ARP / NDP · {{ JSON.parse(row.mib_policy||'{}').scope }} · {{ row.coverage || '未探测' }}</p>
+          <p v-else-if="row.protocol==='FDB' && row.coverage">{{ JSON.parse(row.coverage).FDB?.reason }}</p>
+          <template v-if="row.protocol!=='IP' && row.samples">
             <strong>{{ row.protocol==='FDB'?'MAC → 观测接口':'STA → AP 标识' }}</strong>
             <div v-for="(value,key) in JSON.parse(row.samples)" :key="key">{{ key }} → {{ value }}</div>
           </template>
@@ -255,9 +266,10 @@ async function poll(r:Row) {
   <el-dialog v-model="configuring" title="只读 SNMP v2c 采集" append-to-body width="min(480px,96vw)" @closed="form.community=''">
     <el-form label-position="top">
       <el-form-item label="管理 IPv4"><el-input v-model="form.host" /></el-form-item>
-      <el-form-item label="采集能力"><el-radio-group v-model="form.protocol"><el-radio value="CAPWAP">CAPWAP 关联表</el-radio><el-radio value="FDB">桥接 MAC 表</el-radio></el-radio-group></el-form-item>
+      <el-form-item label="采集能力"><el-radio-group v-model="form.protocol"><el-radio value="CAPWAP">CAPWAP 关联表</el-radio><el-radio value="FDB">桥接 MAC 表</el-radio><el-radio value="IP">网关 ARP / NDP</el-radio></el-radio-group></el-form-item>
       <el-form-item label="只读团体字（原地址留空保留）"><el-input v-model="form.community" type="password" autocomplete="new-password" /></el-form-item>
-      <el-form-item label="重点观测 MAC（选填，连续两次有效采集缺失告警）"><el-input v-model="form.watchMac" /></el-form-item>
+      <MibPolicyFields v-if="form.protocol==='IP'" :form="form as any" access />
+      <el-form-item v-else label="重点观测 MAC（选填，连续两次有效采集缺失告警）"><el-input v-model="form.watchMac" /></el-form-item>
       <el-form-item label="周期（秒）"><el-input-number v-model="form.seconds" :min="30" :max="86400" /></el-form-item>
       <el-switch v-model="form.enabled" active-text="启用" />
     </el-form>

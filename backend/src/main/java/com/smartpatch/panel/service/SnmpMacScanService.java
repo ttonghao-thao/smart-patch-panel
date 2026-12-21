@@ -169,11 +169,16 @@ public class SnmpMacScanService {
             .page(jdbcTemplate, """
                 result.id, result.job_id, result.switch_id, result.switch_port_id,
                 configured.id as device_port_id, result.if_index, result.ip_address, result.mac_address,
+                result.ip_address switch_mgmt_ip,e.endpoint_ips,e.ip_conflict,e.network_scope,e.vlan_candidates,e.fdb_status,
                 result.device_name, result.port_name, result.vlan, result.snmp_version, result.snapshot_time, result.source,
                 device.device_id, sw.switch_code, sw.switch_name, configured.port_name as configured_port_name,
                 result.port_name as resolved_port_name
                 """, """
                 from scan_results result left join nms_switches sw on sw.id = result.switch_id
+                left join lateral (select * from mib_endpoint_evidence f where f.switch_id=result.switch_id
+                    and f.scan_job_id=result.job_id and f.switch_port_id=result.switch_port_id
+                    and f.snapshot_time=result.snapshot_time and f.mac_address=result.mac_address
+                    and coalesce(f.vlan_id::text,'')=coalesce(result.vlan,'') order by f.id limit 1) e on true
                 left join devices device on device.id = sw.device_id
                 left join ports configured on configured.id = result.device_port_id and configured.device_id = sw.device_id
                 """, "result.ip_address, result.if_index, result.mac_address, result.id", current, size, 500);

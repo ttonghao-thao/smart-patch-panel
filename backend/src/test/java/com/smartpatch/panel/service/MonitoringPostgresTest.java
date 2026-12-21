@@ -1065,4 +1065,14 @@ class MonitoringPostgresTest {
         assertThat(jdbc.queryForList("select lifecycle_status from alerts where source_type='DTU' and source_id=?",
             String.class,id)).containsExactly("RECOVERED");
     }
+
+    @Autowired com.smartpatch.panel.topology.MibController mib;
+
+    @Test @WithMockUser(roles="OPERATOR")
+    void operatorCannotChangeMibScopeOrReadCustomerDirectory() {
+        org.assertj.core.api.Assertions.assertThatThrownBy(()->mib.configure(1L,null,()->"operator"))
+            .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+        org.assertj.core.api.Assertions.assertThatThrownBy(()->mib.customers())
+            .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+    }
 }
