@@ -56,7 +56,7 @@ final class TopologySql {
             h.evidence->>'business' business,h.computed_at,l.plan_version,
             (select max(id) from alerts where source_type='PLANNED_LINK' and source_id=l.planned_link_id
                 and lifecycle_status in ('ACTIVE','ACKED','PROCESSING') and first_seen_at>=l.plan_version) alert_id,
-            f.id switch_port_id,f.if_name,f.oper_status,f.last_poll_time observed_at,f.speed_mbps,policy.role,
+            s.metrics->>'localChassis' local_chassis,f.id switch_port_id,f.if_name,f.oper_status,f.last_poll_time observed_at,f.speed_mbps,policy.role,
             case when prior.id is not null then round(switch_delta(s.previous,s.metrics,'hcIn',f.idx)*8/s.seconds/1000000,4) end in_mbps,
             case when prior.id is not null then round(switch_delta(s.previous,s.metrics,'hcOut',f.idx)*8/s.seconds/1000000,4) end out_mbps,
             (s.metrics->'neighbors'->f.idx)::text neighbors,s.metrics->'bridges'->>f.idx bridge,

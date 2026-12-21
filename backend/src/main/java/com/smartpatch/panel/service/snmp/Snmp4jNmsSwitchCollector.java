@@ -99,6 +99,8 @@ public class Snmp4jNmsSwitchCollector implements NmsSnmpSwitchCollector {
                 ));
             }
             var tables = new MibTables(root->walk(snmp,communityTarget,root),budget);
+            tables.retainInterfaces=!ports.isEmpty() && adminStatuses.keySet().containsAll(ifDescrs.keySet())
+                && operStatuses.keySet().containsAll(ifDescrs.keySet());
             var contexts=target.policy().contexts();
             tables.bridge(null,contexts.isEmpty());
             for (int vlan:contexts) {
@@ -121,8 +123,7 @@ public class Snmp4jNmsSwitchCollector implements NmsSnmpSwitchCollector {
                 .toList();
             var macEntries=selected.stream().map(f->new SnmpMacEntry(f.ifIndex(),f.mac(),f.vlan())).toList();
             var metrics = new LinkedHashMap<String,Object>();
-            metrics.put("complete", !ports.isEmpty() && adminStatuses.keySet().containsAll(ifDescrs.keySet())
-                && operStatuses.keySet().containsAll(ifDescrs.keySet()));
+            metrics.put("complete", tables.retainInterfaces);
             tables.coverage.put("IF",new MibTables.Coverage(Boolean.TRUE.equals(metrics.get("complete"))?"SUCCESS_DATA":"PARTIAL",
                 Boolean.TRUE.equals(metrics.get("complete")),Set.of(IF_DESCR,IF_OPER_STATUS,IF_ADMIN_STATUS),""));
             metrics.put("coverage",tables.coverage);
@@ -138,8 +139,12 @@ public class Snmp4jNmsSwitchCollector implements NmsSnmpSwitchCollector {
             if (!target.policy().gateway().isEmpty()) ipRows=tables.neighbors().entries();
             else tables.coverage.put("IP",new MibTables.Coverage("NOT_CONFIGURED",false,Set.of(),"未授权网关"));
             tables.coverage.put("STA",new MibTables.Coverage("NOT_CONFIGURED",false,Set.of(),"由接入设备采集"));
-            lldp(tables,ports,metrics);
             tables.identity(metrics,target.inventory());
+            tables.read("IF_EXT",MibTables.ROOT+"2.2.1.6").forEach((key,value)->{
+                String mac=MibTables.mac(value);
+                if (mac!=null) tables.port(new OID(key).last()).put("ifMac",mac);
+            });
+            lldp(tables,ports,metrics);
             var agentPorts=ports.stream().map(SnmpPortSnapshot::ifIndex).collect(java.util.stream.Collectors.toSet());
             if (selected.stream().anyMatch(f->!agentPorts.contains(f.ifIndex()))) {
                 metrics.put("fdbComplete",false);
@@ -177,13 +182,8 @@ public class Snmp4jNmsSwitchCollector implements NmsSnmpSwitchCollector {
                 columns.put("highSpeed","31.1.1.1.15");
                 if (target.discovery()) {
                     var physical=new LinkedHashMap<Integer,String>();
-                    tables.read("IF_EXT",MibTables.ROOT+"2.2.1.6").forEach((key,value)->{
-                        String mac=MibTables.mac(value);
-                        if (mac!=null) {
-                            int index=new OID(key).last();
-                            physical.put(index,mac);
-                            tables.port(index).put("ifMac",mac);
-                        }
+                    tables.interfaces.forEach((idx,attrs)->{
+                        if (attrs.get("ifMac") instanceof String mac) physical.put(idx,mac);
                     });
                     metrics.put("ifMac",physical);
                     columns.put("vlan","17.7.1.4.3.1.1");
@@ -227,6 +227,40 @@ public class Snmp4jNmsSwitchCollector implements NmsSnmpSwitchCollector {
         } finally { deadline.remove(); }
     }
 
+    // Index each IF once. Zero is an ambiguous match, never an ifIndex.
+    static final class LocalPorts {
+        private record Key(String type, String value) {}
+        private final Map<Key,Integer> indices = new HashMap<>();
+
+        LocalPorts(MibTables tables, List<SnmpPortSnapshot> ports) {
+            for (var port : ports) {
+                int index = port.ifIndex();
+                var attrs = tables.interfaces.getOrDefault(index, Map.of());
+                add("1", attrs.get("alias"), index);
+                add("3", attrs.get("ifMac"), index);
+                add("5", port.ifName(), index);
+                for (String type : List.of("description", "7")) {
+                    add(type, port.ifName(), index);
+                    add(type, port.ifDescr(), index);
+                }
+                if (!Boolean.TRUE.equals(attrs.get("ambiguous"))) add("7", attrs.get("entityName"), index);
+            }
+        }
+
+        private void add(String type, Object value, int index) {
+            if (value instanceof String text && !text.isBlank())
+                indices.merge(new Key(type, text), index, (a,b) -> a.equals(b) ? a : 0);
+        }
+
+        Integer resolve(String type, String identity, String description) {
+            var byId = indices.get(new Key(type.isEmpty() ? "7" : type, identity));
+            var byDescription = indices.get(new Key("description", description));
+            if (byId != null && byDescription != null && !byId.equals(byDescription)) return null;
+            Integer result = byId == null ? byDescription : byId;
+            return result == null || result <= 0 ? null : result;
+        }
+    }
+
     private void lldp(MibTables tables,List<SnmpPortSnapshot> ports,Map<String,Object> metrics) {
         String remote="1.0.8802.1.1.2.1.4.1.1.";
         String local="1.0.8802.1.1.2.1.3.7.1.";
@@ -240,7 +274,12 @@ public class Snmp4jNmsSwitchCollector implements NmsSnmpSwitchCollector {
         var supported=tables.text("LLDP",remote+"11");
         var capabilities=tables.read("LLDP",remote+"12");
         var management=tables.management();
-        var locals=tables.text("LLDP",local+"3");
+        var locals=tables.read("LLDP",local+"3");
+        String system="1.0.8802.1.1.2.1.3.";
+        var localType=tables.text("LLDP",system+"1").get("0");
+        var localId=tables.read("LLDP",system+"2").get("0");
+        if ("4".equals(localType) && MibTables.mac(localId)!=null)
+            metrics.put("localChassis",MibTables.mac(localId).replace(":",""));
         var descriptionsLocal=tables.text("LLDP",local+"4");
         var localTypes=tables.text("LLDP",local+"2");
         var enabled=new LinkedHashMap<String,Integer>();
@@ -249,6 +288,7 @@ public class Snmp4jNmsSwitchCollector implements NmsSnmpSwitchCollector {
         var unresolved=new ArrayList<Map<String,String>>();
         var indices=new java.util.TreeSet<>(ids.keySet());
         indices.addAll(names.keySet());
+        var bindings = new LocalPorts(tables, ports);
         for(String suffix:indices) {
             OID key=new OID(suffix);
             if(key.size()!=3) continue;
@@ -269,13 +309,13 @@ public class Snmp4jNmsSwitchCollector implements NmsSnmpSwitchCollector {
             if(supported.containsKey(suffix)) row.put("supported",supported.get(suffix));
             if(localTypes.containsKey(number)) row.put("localSubtype",localTypes.get(number));
             if(management.containsKey(suffix)) row.put("management",String.join(", ",management.get(suffix)));
-            var aliases=new HashSet<String>();
-            for(String field:List.of(locals.getOrDefault(number,""),descriptionsLocal.getOrDefault(number,"")))
-                if(!field.isBlank()) aliases.add(field);
-            var matches=ports.stream().filter(p->aliases.contains(p.ifName()) || aliases.contains(p.ifDescr())).toList();
-            if(matches.size()!=1) { unresolved.add(row); continue; }
-            int index=matches.get(0).ifIndex();
-            if(bridge && !name.isBlank()) bridges.put(index,name);
+            var valueLocal=locals.get(number);
+            String type=localTypes.getOrDefault(number,"");
+            String identity="3".equals(type)?MibTables.mac(valueLocal):java.util.Objects.toString(valueLocal,"");
+            String description=descriptionsLocal.getOrDefault(number,"");
+            Integer index = bindings.resolve(type, identity, description);
+            if (index == null) { unresolved.add(row); continue; }
+            if(bridge) bridges.put(index,name.isBlank()?"LLDP":name);
             neighbors.computeIfAbsent(index,k->new ArrayList<>()).add(row);
         }
         metrics.put("neighbors",neighbors);

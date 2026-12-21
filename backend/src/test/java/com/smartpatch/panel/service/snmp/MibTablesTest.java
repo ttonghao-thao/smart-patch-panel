@@ -13,6 +13,44 @@ class MibTablesTest {
         rows.computeIfAbsent(root,k->new ArrayList<>()).add(new VariableBinding(new OID(root+"."+index),v));
     }
 
+    @Test void lldpAliasMacAndDescriptionRequireUniqueAgreement() {
+        mib.port(71).put("alias","LAN-A");
+        mib.port(71).put("ifMac","00:11:22:33:44:55");
+        mib.port(72).put("alias","LAN-A");
+        var bindings = new Snmp4jNmsSwitchCollector.LocalPorts(mib,List.of(
+            new SnmpPortSnapshot(71,"GE1","first",6,"UP","UP",1000L),
+            new SnmpPortSnapshot(72,"GE2","second",6,"UP","UP",1000L)));
+        assertThat(bindings.resolve("1","LAN-A","")).isNull();
+        assertThat(bindings.resolve("3","00:11:22:33:44:55","first")).isEqualTo(71);
+        assertThat(bindings.resolve("5","GE1","second")).isNull();
+        assertThat(bindings.resolve("7","71","")).isNull();
+    }
+
+    @Test void missingNeighborStateNeverBecomesAnEndpoint() {
+        String key="8.1.4.192.0.2.1";
+        add("4.35.1.4",key,new OctetString(new byte[]{0,1,2,3,4,5}));
+        add("4.35.1.6",key,new Integer32(3));
+        var sample=mib.neighbors();
+        assertThat(sample.entries()).isEmpty();
+        assertThat(sample.coverage().status()).isEqualTo("PARTIAL");
+    }
+
+    @Test void unmappedLearnedAddressBlocksNegativeEvidence() {
+        add("17.4.3.1.2","0.1.2.3.4.5",new Integer32(0));
+        add("17.4.3.1.3","0.1.2.3.4.5",new Integer32(3));
+        mib.bridge(null);
+        assertThat(mib.forwarding).isEmpty();
+        assertThat(mib.coverage.get("FDB").coverageComplete()).isFalse();
+    }
+
+    @Test void failedBridgeWalkKeepsIndependentInterfaceEvidence() {
+        var tables=new MibTables(root->{throw new NmsSnmpSwitchCollector.CollectionException("表读取超时");});
+        tables.retainInterfaces=true;
+        tables.bridge(null);
+        assertThat(tables.coverage.get("FDB").status()).isEqualTo("TIMEOUT");
+        assertThat(tables.coverage.get("FDB").coverageComplete()).isFalse();
+    }
+
     @Test void sharedDatabaseAndPortLists() {
         add("17.1.4.1.2","9",new Integer32(71));
         add("17.7.1.2.2.1.2","7.0.1.2.3.4.5",new Integer32(9));

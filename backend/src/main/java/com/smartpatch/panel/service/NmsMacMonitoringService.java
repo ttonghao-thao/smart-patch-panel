@@ -235,7 +235,9 @@ public class NmsMacMonitoringService {
                        sw.mgmt_ip switch_mgmt_ip,s.endpoint_ips,s.ip_conflict,s.network_scope,s.vlan_candidates,s.fdb_status,s.evidence,
                        sw.switch_name, port.id as device_port_id, port.port_name, sp.if_name,
                        (sw.online_status = 'ONLINE' and sw.collection_status='COMPLETE' and sw.last_successful_poll_at = s.snapshot_time
-                          and s.snapshot_time > now() - interval '30 minutes') as current_observation
+                          and sw.last_poll_time=s.snapshot_time and s.snapshot_time<=now()
+                          and s.snapshot_time > now()-make_interval(secs=>2*coalesce(sw.poll_seconds,300))
+                          and (s.mib_context is null or s.fdb_status=3)) as current_observation
                 from mib_endpoint_evidence s
                 join nms_switches sw on sw.id = s.switch_id
                 left join nms_switch_ports sp on sp.id = s.switch_port_id and sp.switch_id = s.switch_id
@@ -475,35 +477,42 @@ public class NmsMacMonitoringService {
             """
             , counts as (
                 select p.planned_link_id, p.switch_port_id, p.mac_limit,
+                       max(o.customer_id) customer_id, max(o.device_port_id) device_port_id, max(o.switch_id) switch_id,
                        count(distinct o.normalized_mac) as mac_count,
                        min(o.mac_address) as sample_mac
                 from planned p
                 join observations o on o.switch_port_id = p.switch_port_id
-                where (p.port_role in ('NORMAL_TERMINAL','PRINTER','CAMERA','ACCESS_CONTROL') or p.mac_policy='MULTI_LIMIT') and exists (
+                where (p.port_role in ('NORMAL_TERMINAL','PRINTER','CAMERA','ACCESS_CONTROL') or p.mac_policy='MULTI_LIMIT')
+                  and (o.mib_context is null or (o.customer_id is not null and o.network_scope<>'' and o.vlan_id is not null
+                      and substring(o.normalized_mac,2,1) in ('0','4','8','C')))
+                  and exists (
                     select 1 from nms_mac_snapshots prev where prev.switch_port_id=p.switch_port_id
                       and prev.device_port_id=p.device_port_id and prev.snapshot_time>p.planned_at
                       and prev.snapshot_time=p.previous_poll
+                      and (prev.mib_context is null or (prev.fdb_status=3 and prev.customer_id=o.customer_id
+                          and prev.network_scope=o.network_scope and prev.vlan_id=o.vlan_id
+                          and substring(prev.mac_address,2,1) in ('0','4','8','C')))
                     group by prev.switch_port_id having count(distinct prev.mac_address)>p.mac_limit
                 )
-                group by p.planned_link_id, p.switch_port_id, p.mac_limit
+                group by p.planned_link_id, p.switch_port_id, p.mac_limit, o.network_scope, o.vlan_id
             )
             insert into nms_mac_events(
                 customer_id, switch_port_id, device_port_id, switch_id, event_type, mac_address, message, status, severity, detail_json
             )
-            select max(o.customer_id), c.switch_port_id, max(o.device_port_id), max(o.switch_id), 'MAC_OVER_LIMIT', min(o.mac_address),
-                   '疑似私接，连续两次有效观测 MAC 超限，需核对邻居和跳线：' || c.mac_count || '/' || c.mac_limit,
+            select max(c.customer_id), c.switch_port_id, max(c.device_port_id), max(c.switch_id), 'MAC_OVER_LIMIT',
+                   (array_agg(c.sample_mac order by c.mac_count desc,c.sample_mac))[1],
+                   '疑似私接，连续两次有效观测 MAC 超限，需核对邻居和跳线：' || max(c.mac_count) || '/' || c.mac_limit,
                    'OPEN', 'warning',
-                   jsonb_build_object('planned_link_id', c.planned_link_id, 'mac_count', c.mac_count, 'mac_limit', c.mac_limit)
+                   jsonb_build_object('planned_link_id', c.planned_link_id, 'mac_count', max(c.mac_count), 'mac_limit', c.mac_limit)
             from counts c
-            join observations o on o.switch_port_id = c.switch_port_id
-                where c.mac_count > c.mac_limit
+            where c.mac_count > c.mac_limit
               and not exists (
                   select 1 from nms_mac_events e
                   where e.switch_port_id = c.switch_port_id
                     and e.event_type = 'MAC_OVER_LIMIT'
                     and e.status not in ('CLOSED', 'RECOVERED')
               )
-            group by c.planned_link_id, c.switch_port_id, c.mac_count, c.mac_limit
+            group by c.planned_link_id, c.switch_port_id, c.mac_limit
             """
         );
     }
@@ -856,7 +865,7 @@ public class NmsMacMonitoringService {
     private String withCurrentData(boolean limits) {
         return """
             with observations as (
-                select distinct on (regexp_replace(upper(trim(s.mac_address)), '[:.-]', '', 'g'), s.switch_port_id)
+                select distinct on (regexp_replace(upper(trim(s.mac_address)), '[:.-]', '', 'g'), s.switch_port_id%s)
                        s.network_scope,s.vlan_id,s.mib_context,s.id, s.customer_id, s.switch_port_id, s.switch_id, observed.device_port_id, s.mac_address,
                        regexp_replace(upper(trim(s.mac_address)), '[:.-]', '', 'g') as normalized_mac, s.snapshot_time
                 from nms_mac_snapshots s
@@ -873,7 +882,7 @@ public class NmsMacMonitoringService {
                       select 1 from nms_mac_policies policy where policy.device_port_id = observed.device_port_id
                         and policy.status = 'ACTIVE' and (policy.port_role in ('NORMAL_TERMINAL','PRINTER','CAMERA','ACCESS_CONTROL') %s)
                   )
-                order by regexp_replace(upper(trim(s.mac_address)), '[:.-]', '', 'g'), s.switch_port_id, s.snapshot_time desc, s.id desc
+                order by regexp_replace(upper(trim(s.mac_address)), '[:.-]', '', 'g'), s.switch_port_id%s, s.snapshot_time desc, s.id desc
             ), planned as (
                 select link.id as planned_link_id, link.info_point_id,
                        nsp.id as switch_port_id, nsp.device_port_id, nsp.switch_id, link.updated_at as planned_at,
@@ -889,7 +898,8 @@ public class NmsMacMonitoringService {
                         and (not jsonb_exists(m.metrics,'partial') or m.metrics->>'fdbComplete'='true')
                         and mib_edge_sample(m.switch_id,m.sampled_at,nsp.if_index)
                         and not exists(select 1 from switch_metrics cur where cur.switch_id=m.switch_id
-                            and cur.sampled_at=sw.last_successful_poll_at and (cur.metrics->>'ticks')::bigint<(m.metrics->>'ticks')::bigint)
+                            and cur.sampled_at=sw.last_successful_poll_at and ((cur.metrics->>'ticks')::bigint<(m.metrics->>'ticks')::bigint
+                                or cur.metrics->>'agentChanged'='true' or cur.metrics->>'agentTimeReset'='true'))
                         and coalesce((m.metrics->>'fdbComplete')::boolean,true)
                         and m.metrics->'fdbRange' is not distinct from (select cur.metrics->'fdbRange'
                             from switch_metrics cur where cur.switch_id=nsp.switch_id and cur.sampled_at=sw.last_successful_poll_at limit 1)
@@ -909,13 +919,16 @@ public class NmsMacMonitoringService {
                     limit 1
                 ) policy on true
                 where sw.collection_status='COMPLETE' and sw.online_status='ONLINE'
+                    and sw.last_poll_time=sw.last_successful_poll_at
+                    and sw.last_successful_poll_at between now()-make_interval(secs=>2*coalesce(sw.poll_seconds,300)) and now()
                     and mib_edge_sample(sw.id,nsp.last_poll_time,nsp.if_index) and link.status = 'ACTIVE' and nsp.status <> 'STALE' and nsp.last_poll_time = sw.last_successful_poll_at
                 group by link.id, link.info_point_id, nsp.id, nsp.device_port_id, nsp.switch_id,
                          regexp_replace(upper(trim(profile.mac_address)), '[:.-]', '', 'g'),
                          coalesce(policy.mac_limit, 1), coalesce(policy.port_role, 'UNKNOWN'), policy.lost_grace_seconds,
                          sw.online_status, sw.last_successful_poll_at
             )
-            """.formatted(limits ? "or policy.mac_policy='MULTI_LIMIT'" : "");
+            """.formatted(limits ? ", s.network_scope, s.vlan_id" : "",
+                limits ? "or policy.mac_policy='MULTI_LIMIT'" : "", limits ? ", s.network_scope, s.vlan_id" : "");
     }
 
     private Long countRecentSnapshots() {

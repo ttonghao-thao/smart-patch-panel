@@ -43,7 +43,7 @@ const jobsPage = reactive({ current: 1, size: 20 });
 const targetPage = reactive({ current: 1, size: 20 });
 const resultPage = reactive({ current: 1, size: 20 });
 const targetFilter = reactive({ status: '', keyword: '' });
-const resultFilter = reactive<{ mac: string; port: string; vlan: string; switchId?: number }>({ mac:'', port:'', vlan:'' });
+const resultFilter = reactive<{ mac: string; endpointIp: string; port: string; vlan: string; switchId?: number }>({ mac:'', endpointIp:'', port:'', vlan:'' });
 const appliedJobs = shallowRef({ ...filters });
 const appliedTargets = shallowRef({ ...targetFilter });
 const appliedResults = shallowRef({ ...resultFilter });
@@ -213,7 +213,7 @@ watch(() => route.query.scanJobId, async value => {
   Object.assign(targetPage, { current:1 });
   Object.assign(resultPage, { current:1 });
   Object.assign(targetFilter, { status:'', keyword:'' });
-  Object.assign(resultFilter, { mac:'', port:'', vlan:'', switchId:undefined });
+  Object.assign(resultFilter, { mac:'', endpointIp:'', port:'', vlan:'', switchId:undefined });
   appliedTargets.value = { ...targetFilter };
   appliedResults.value = { ...resultFilter };
   if (value != null) {
@@ -328,11 +328,12 @@ void loadJobs().then(schedule);
           <div class="ops-filters">
             <OpsSwitchSelector v-model="resultFilter.switchId" />
             <el-input v-model="resultFilter.mac" placeholder="MAC 地址" clearable />
+            <el-input v-model.trim="resultFilter.endpointIp" placeholder="完整终端 IP" clearable @keyup.enter="applyDetail()" />
             <el-input v-model="resultFilter.port" placeholder="端口 / 接口" clearable />
             <el-input v-model="resultFilter.vlan" placeholder="VLAN" clearable />
             <el-button @click="applyDetail()">查询</el-button>
           </div>
-          <el-button :disabled="!results.data.value?.records?.length" @click="exportResults">导出本页 CSV</el-button>
+          <el-button :disabled="results.loading.value || !!results.error.value || !results.data.value?.records?.length" @click="exportResults">导出本页 CSV</el-button>
           <OpsError :error="results.error.value" @retry="loadSubtable()" />
           <OpsTable name="scan-results" :rows="results.data.value?.records || []" :columns="resultColumns" :loading="results.loading.value">
             <template #endpoint_ips="{row}">{{ row.endpoint_ips || '未获取' }}{{ row.ip_conflict?' · 存在冲突':'' }}</template>

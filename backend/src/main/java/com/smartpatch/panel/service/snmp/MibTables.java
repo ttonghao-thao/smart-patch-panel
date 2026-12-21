@@ -12,6 +12,7 @@ public final class MibTables {
     public record Forwarding(int ifIndex, int bridgePort, String mac, Long fdbId, Set<Integer> candidates,
                       Integer vlan, Integer status, String context) {}
     private final Reader reader;
+    boolean retainInterfaces;
     private final Map<String,Long> spent=new HashMap<>();
     private final long domainBudget;
     private final Set<String> exhausted=new HashSet<>();
@@ -54,7 +55,7 @@ public final class MibTables {
             if (!result.isEmpty()) columns.computeIfAbsent(domain,k->new TreeSet<>()).add(root);
         } catch (IOException | CollectionException e) {
             // An invalid cursor or lost base mapping invalidates the legacy default walk.
-            if (e instanceof CollectionException failure && domain.equals("FDB")
+            if (!retainInterfaces && e instanceof CollectionException failure && domain.equals("FDB")
                 && (failure.getMessage().contains("OID 重复") || root.equals(BRIDGE+"1.4.1.2"))) throw failure;
             if (!domain.startsWith("FDB") && !domain.equals("IP")) exhausted.add(domain);
             failures.putIfAbsent(domain,e instanceof IOException ? "UDP 通信失败" : e.getMessage());
@@ -113,15 +114,23 @@ public final class MibTables {
         if (context==null) {
             read("VLAN",CURRENT+"3").forEach((key,value)->{
                 OID suffix=new OID(key);
-                if (suffix.size()==2 && suffix.last()>0 && suffix.last()<=4094)
-                    vlans.computeIfAbsent(value.toLong(),k->new TreeSet<>()).add(suffix.last());
+                if (suffix.size()!=2 || suffix.last()<=0 || suffix.last()>4094) {
+                    incomplete("VLAN","VLAN 索引不完整或不在可关联范围");
+                    if (q) incomplete(domain,"无法证明 VLAN 与 FDB 完整映射");
+                    return;
+                }
+                vlans.computeIfAbsent(value.toLong(),k->new TreeSet<>()).add(suffix.last());
             });
         }
         if (statuses.keySet().stream().anyMatch(k->!rows.containsKey(k))) incomplete(domain,"FDB 端口与状态索引不一致");
         for (var row:rows.entrySet()) {
             OID suffix=new OID(row.getKey());
             int bridgePort=row.getValue().toInt();
-            if (bridgePort==0) continue;
+            if (bridgePort==0) {
+                var status=statuses.get(row.getKey());
+                if (status==null || status.toInt()==3) incomplete(domain,"动态或未知 FDB 缺少端口");
+                continue;
+            }
             Variable iface=mapping.get(""+bridgePort);
             if (suffix.size()!=(q?7:6) || iface==null || iface.toInt()<=0) {
                 incomplete(domain,"转发表端口无法映射");
@@ -141,7 +150,7 @@ public final class MibTables {
             if (status==null || status.toInt()<1 || status.toInt()>5) incomplete(domain,"缺少有效 FDB 状态，仅保留候选");
             if (q && candidates.isEmpty()) incomplete(domain,"VLAN 与 FDB 映射缺失");
             forwarding.add(new Forwarding(iface.toInt(),bridgePort,mac(new OctetString(bytes)),id,candidates,
-                candidates.size()==1?candidates.iterator().next():null,status==null?null:status.toInt(),
+                candidates.size()==1 && !(q && failures.containsKey("VLAN"))?candidates.iterator().next():null,status==null?null:status.toInt(),
                 context==null?q?"Q":"BRIDGE":"VLAN@"+context));
         }
         if (context==null) {
@@ -205,7 +214,10 @@ public final class MibTables {
                 if (mac==null || mac.equals("00:00:00:00:00:00") || (Integer.parseInt(mac.substring(0,2),16)&1)!=0) continue;
                 Integer kind=kinds.containsKey(key)?kinds.get(key).toInt():null;
                 Integer state=states.containsKey(key)?states.get(key).toInt():null;
-                if (kind==null || !legacy && state==null) incomplete("IP","缺少邻居类型或状态");
+                if (kind==null || kind<1 || kind>(legacy?4:5) || !legacy && (state==null || state<1 || state>7)) {
+                    incomplete("IP","缺少有效邻居类型或状态");
+                    continue;
+                }
                 if (Objects.equals(kind,2) || Objects.equals(state,5) || Objects.equals(state,7)) continue;
                 var updated=ticks.get(key);
                 entries.add(new Neighbor(index.get(0),ip,mac,kind,state,

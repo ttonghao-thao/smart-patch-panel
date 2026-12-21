@@ -11,9 +11,11 @@ import type { DevicePort, LinkMode, PortStatus, PortType, Rack, RackDevice, Rack
 import { deviceRearImageUrl } from './devicePanelImages';
 
 export function toRackWorkbenchModel(snapshot: RackVisualizationSnapshot, roomName?: string): Rack {
-  const deviceByPortId = new Map<number, SnapshotDevice>();
+  const deviceByPortId = new Map<number, NonNullable<DevicePort['plannedLinkedTo']>>();
   snapshot.deviceDetails.forEach((detail) => {
-    detail.ports.forEach((port) => deviceByPortId.set(Number(port.id), detail.device));
+    detail.ports.forEach((port) => deviceByPortId.set(Number(port.id), {
+      deviceId: detail.device.deviceId, portId: String(port.port_id ?? port.port_name)
+    }));
   });
   const plannedPeerByPortId = linkPeerMap(snapshot.plannedLinks, deviceByPortId);
   const detailByDeviceId = new Map<number, DeviceDetail>(snapshot.deviceDetails.map((detail) => [detail.device.id, detail]));
@@ -220,21 +222,21 @@ function toWorkbenchPort(
   };
 }
 
-function linkPeerMap(links: PortLink[], deviceByPortId: Map<number, SnapshotDevice>) {
-  const result = new Map<number, DevicePort['linkedTo']>();
-  links.forEach((link) => {
-    const portA = Number(link.port_a_id);
-    if (link.port_b_id == null) return;
-    const portB = Number(link.port_b_id);
-    const deviceA = deviceByPortId.get(portA);
-    const deviceB = deviceByPortId.get(portB);
-    if (deviceB) {
-      result.set(portA, { deviceId: String(deviceB.id), portId: String(portB) });
-    }
-    if (deviceA) {
-      result.set(portB, { deviceId: String(deviceA.id), portId: String(portA) });
-    }
-  });
+function linkPeerMap(links: PortLink[], local: Map<number, NonNullable<DevicePort['plannedLinkedTo']>>) {
+  const result = new Map<number, DevicePort['plannedLinkedTo']>();
+  for (const link of links) {
+    if (link.port_b_id == null) continue;
+    const a = Number(link.port_a_id);
+    const b = Number(link.port_b_id);
+    result.set(a, local.get(b) ?? {
+      deviceId: link.panel_device_id || '配线架',
+      portId: String(link.panel_port_id ?? link.panel_port_name ?? '端口未知')
+    });
+    result.set(b, local.get(a) ?? {
+      deviceId: link.switch_device_id || '交换机',
+      portId: String(link.switch_port_id ?? link.switch_port_name ?? '端口未知')
+    });
+  }
   return result;
 }
 

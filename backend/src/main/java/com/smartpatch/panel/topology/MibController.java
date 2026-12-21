@@ -114,22 +114,16 @@ public class MibController {
             @RequestParam(defaultValue="1") int current,@RequestParam(defaultValue="20") int size) {
         var query=new OperationsQuery().equal("f.device_port_id",devicePortId);
         if (!ip.isBlank()) {
-            boolean valid=ip.matches("[0-9]{1,3}([.][0-9]{1,3}){3}")
-                && Arrays.stream(ip.split("[.]")).allMatch(part->Integer.parseInt(part)<=255);
-            if (ip.contains(":") && ip.matches("[0-9A-Fa-f:.]{3,45}")) {
-                try { java.net.InetAddress.getByName(ip); valid=true; }
-                catch(java.net.UnknownHostException invalid) { valid=false; }
-            }
-            if (!valid) throw AccessController.bad("请输入有效 IP 地址");
+            OperationsQuery.validateIp(ip);
             query.and("host(?::inet)=any(string_to_array(f.endpoint_ips,', '))",ip);
             query.and("f.mac_address in (select mac from mib_neighbors where ip=?::inet)",ip);
         } else if(devicePortId==null) throw AccessController.bad("请指定端口或 IP");
-        if (!history) query.and("f.snapshot_time=sw.last_successful_poll_at and f.snapshot_time>now()-make_interval(secs=>2*coalesce(sw.poll_seconds,300)) and sw.online_status='ONLINE'");
+        if (!history) query.and("sw.last_poll_time=sw.last_successful_poll_at and sw.collection_status in ('COMPLETE','PARTIAL') and f.snapshot_time=sw.last_successful_poll_at and f.snapshot_time<=now() and f.snapshot_time>now()-make_interval(secs=>2*coalesce(sw.poll_seconds,300)) and sw.online_status='ONLINE'");
         return query.page(jdbc,"""
             f.*,sw.mgmt_ip switch_mgmt_ip,sw.switch_name,sp.if_name,l.location,l.info_point_id,
             coalesce((select string_agg(distinct d.mode,', ') from access_devices d
                 where d.point_id=l.info_point_id and not d.archived),'未知') registered_mode,
-            case when f.snapshot_time<>sw.last_successful_poll_at or sw.collection_status<>'COMPLETE'
+            case when sw.last_poll_time is distinct from f.snapshot_time or f.snapshot_time<>sw.last_successful_poll_at or sw.collection_status<>'COMPLETE'
                 or f.snapshot_time<now()-make_interval(secs=>2*coalesce(sw.poll_seconds,300))
                 or sw.online_status<>'ONLINE' or sw.last_successful_poll_at is null then '历史或不完整'
                 when f.fdb_status is distinct from 3 then '状态未知'

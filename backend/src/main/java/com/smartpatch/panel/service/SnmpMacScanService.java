@@ -161,12 +161,16 @@ public class SnmpMacScanService {
             .page(jdbcTemplate, TARGET_FIELDS, "from scan_job_targets target", "target.id", current, size, 200);
     }
 
-    public Map<String, Object> pageResults(Long jobId, int current, int size, Long switchId, String mac, String port, String vlan) {
+    public Map<String, Object> pageResults(Long jobId, int current, int size, Long switchId, String mac, String port, String vlan, String endpointIp) {
         job(jobId);
-        return new OperationsQuery().equal("result.job_id", jobId).equal("result.switch_id", switchId)
+        var query = new OperationsQuery().equal("result.job_id", jobId).equal("result.switch_id", switchId)
             .contains(OperationsQuery.macExpression("result.mac_address"), OperationsQuery.normalizedMac(mac))
-            .contains("coalesce(configured.port_name, result.port_name)", port).equal("result.vlan", vlan)
-            .page(jdbcTemplate, """
+            .contains("coalesce(configured.port_name, result.port_name)", port).equal("result.vlan", vlan);
+        if (endpointIp != null && !endpointIp.isBlank()) {
+            OperationsQuery.validateIp(endpointIp.trim());
+            query.and("host(?::inet)=any(string_to_array(e.endpoint_ips,', '))", endpointIp.trim());
+        }
+        return query.page(jdbcTemplate, """
                 result.id, result.job_id, result.switch_id, result.switch_port_id,
                 configured.id as device_port_id, result.if_index, result.ip_address, result.mac_address,
                 result.ip_address switch_mgmt_ip,e.endpoint_ips,e.ip_conflict,e.network_scope,e.vlan_candidates,e.fdb_status,

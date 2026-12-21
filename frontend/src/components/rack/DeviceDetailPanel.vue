@@ -32,16 +32,15 @@ function linkText(link: PortLink) {
   const a = portById.value.get(String(link.port_a_id));
   if (link.port_b_id == null) return `${link.switch_device_id} / ${link.switch_port_name} → ${link.info_point_code}（直连）`;
   const b = portById.value.get(String(link.port_b_id));
-  return `${a?.device.deviceId || link.device_a_id || '设备'} / ${a?.port.portName || link.port_a_name || link.port_a_id} → ${b?.device.deviceId || link.device_b_id || '设备'} / ${b?.port.portName || link.port_b_name || link.port_b_id}`;
+  return `${a?.device.deviceId || link.switch_device_id || link.device_a_id || '设备'} / ${a?.port.portName || link.switch_port_name || link.port_a_name || link.switch_port_id || '端口未知'} → ${b?.device.deviceId || link.panel_device_id || link.device_b_id || '设备'} / ${b?.port.portName || link.panel_port_name || link.port_b_name || link.panel_port_id || '端口未知'}`;
 }
 </script>
 
 <template>
   <aside class="device-detail-panel">
     <template v-if="!selectedDevice">
-      <h3>{{ rack.name }}</h3>
+      <h3>{{ rack.name }} · {{ rack.code }}</h3>
       <el-descriptions :column="1" border size="small">
-        <el-descriptions-item label="机柜编码">{{ rack.code }}</el-descriptions-item>
         <el-descriptions-item label="房间">{{ rack.roomName || '-' }}</el-descriptions-item>
         <el-descriptions-item label="容量">{{ rack.capacityU }}U</el-descriptions-item>
         <el-descriptions-item label="设备数量">{{ rack.devices.length }}</el-descriptions-item>

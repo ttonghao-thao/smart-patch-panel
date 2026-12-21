@@ -61,6 +61,8 @@ class Snmp4jNmsSwitchCollectorTest {
         var mib = new TreeMap<OID, Variable>();
         mib.put(new OID("1.3.6.1.2.1.2.2.1.2.1"), new OctetString("Ethernet1/0/1"));
         mib.put(new OID("1.0.8802.1.1.2.1.3.7.1.3.17"),new OctetString("Ethernet1/0/1"));
+        mib.put(new OID("1.0.8802.1.1.2.1.3.1.0"),new Integer32(4));
+        mib.put(new OID("1.0.8802.1.1.2.1.3.2.0"),new OctetString(new byte[]{0,1,2,3,4,6}));
         String remote = "1.0.8802.1.1.2.1.4.1.1.";
         mib.put(new OID(remote+"4.0.17.1"),new Integer32(4));
         mib.put(new OID(remote+"5.0.17.1"),new OctetString(new byte[]{0,1,2,3,4,5}));
@@ -88,6 +90,7 @@ class Snmp4jNmsSwitchCollectorTest {
             NmsSnmpSnapshot snapshot = collector.collect(target);
 
             assertThat(snapshot.sysName()).isEmpty();
+            assertThat(snapshot.metrics()).containsEntry("localChassis","000102030406");
             assertThat(snapshot.metrics().get("neighbors")).isEqualTo(Map.of(1,java.util.List.of(Map.of(
                 "name","AP-X","kind","AP","index","0.17.1","remotePort","eth0",
                 "chassis","000102030405","chassisSubtype","4"))));

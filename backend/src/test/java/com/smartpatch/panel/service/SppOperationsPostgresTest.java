@@ -82,6 +82,10 @@ class SppOperationsPostgresTest {
         Long second = scans.retry(first, null, "test").jobId();
         worker.execute(second);
         assertThat(await(() -> scans.job(second), "SUCCESS")).containsEntry("parent_job_id", first).containsEntry("result_count", 1L);
+        assertThat(scans.pageResults(second,1,20,null,null,null,null,null)).containsEntry("total",1L);
+        assertThat(scans.pageResults(second,1,20,null,null,null,null,"192.0.2.11")).containsEntry("total",0L);
+        assertThatThrownBy(() -> scans.pageResults(second,1,20,null,null,null,null,"192.0.2.256"))
+            .isInstanceOf(ResponseStatusException.class);
         assertThat(scans.job(first)).containsEntry("status", "PARTIAL_FAILED").containsEntry("result_count", 0L);
         assertThat(jdbc.queryForMap("select device_port_id, if_index from scan_results where job_id = ?", second))
             .containsEntry("device_port_id", retryPort).containsEntry("if_index", 101);

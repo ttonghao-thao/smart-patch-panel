@@ -105,6 +105,7 @@ public class TopologyQueryService {
                         var detail = new LinkedHashMap<>(row);
                         detail.put("remote_port",n.path("remotePort").asText());
                         detail.put("chassis",chassis);
+                        detail.put("chassis_subtype",n.path("chassisSubtype").asText());
                         detail.put("neighbor_name",name);
                         detail.put("management",n.path("management").asText());
                         detail.put("remote_subtype",n.path("remotePortSubtype").asText());
@@ -163,9 +164,12 @@ public class TopologyQueryService {
                 if (!"LLDP".equals(path.evidence()) || !"BRIDGE".equals(nodes.get(path.nodes().get(path.nodes().size()-1)).get("kind"))) continue;
                 var local = nodes.get(path.nodes().get(0));
                 var detail = path.detail();
-                String name = Objects.toString(local.get("sys_name"),"");
+                if (local.get("customer_id")==null || !"4".equals(detail.get("chassis_subtype"))
+                    || !"5".equals(detail.get("remote_subtype"))) continue;
+                String name = Objects.toString(detail.get("local_chassis"),"");
                 String port = Objects.toString(detail.get("if_name"),"");
-                String peer = Objects.toString(detail.get("neighbor_name"),"");
+                String peer = Objects.toString(detail.get("chassis"),"");
+                if (!name.matches("[0-9A-F][02468ACE][0-9A-F]{10}") || name.equals("000000000000")) continue;
                 String remote = Objects.toString(detail.get("remote_port"),"");
                 if (name.isBlank() || port.isBlank() || peer.isBlank() || remote.isBlank() || peer.equals(name)) continue;
                 var key = new Adjacency(local.get("customer_id"),name,port,peer,remote);

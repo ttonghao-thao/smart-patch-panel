@@ -10,6 +10,12 @@ describe('标准 MIB',()=>{
       expect(()=>policyOf({...readPolicy(p),mapping})).toThrow()
     expect(()=>policyOf({...readPolicy(p),scope:''})).toThrow()
   })
+  it('rejects excessive gateway interfaces and ambiguous VLAN notation',()=>{
+    const mapping=Array.from({length:129},(_,i)=>(i+1)+'=10').join(',')
+    expect(()=>policyOf({scope:'lab',mapping,contexts:''})).toThrow()
+    for(const contexts of ['1e2','0x10','1.0'])
+      expect(()=>policyOf({scope:'lab',mapping:'',contexts})).toThrow()
+  })
   it('searches IP and keeps adjacency separate from forwarding and ledger',()=>{
     const graph:Graph={wirelessStatus:'DISABLED',nodes:[{id:'s',kind:'SWITCH',name:'s'},{id:'m',kind:'MAC',name:'m'}],
       paths:[{id:'1',nodes:['s','m'],evidence:'FDB',detail:{status:'UNKNOWN',endpoint_ips:'192.0.2.10, fe80::a'}},

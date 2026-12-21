@@ -31,6 +31,25 @@ try {
         await route.fulfill({response})
       })
     }
+    await page.goto('/phase2/snmp-scan?scanJobId=1')
+    await page.getByRole('tab',{name:'MAC 结果'}).click()
+    const ipFilter=page.getByPlaceholder('完整终端 IP')
+    const downloadButton=page.getByRole('button',{name:'导出本页 CSV'})
+    await expect(downloadButton).toBeEnabled()
+    for (const ip of ['192.0.2.1','192.0.2.55']) {
+      await ipFilter.fill(ip)
+      const response=page.waitForResponse(r=>r.url().includes('/results?') && r.url().includes('endpointIp='+ip))
+      await ipFilter.press('Enter')
+      expect((await (await response).json()).total).toBe(ip==='192.0.2.1'?0:1)
+    }
+    const pending=page.waitForEvent('download')
+    await downloadButton.click()
+    const file=await pending
+    const csv=await (await import('node:fs/promises')).readFile(await file.path(),'utf8')
+    expect(csv).toContain('ip_address,mac_address')
+    expect(csv).toContain('switch_mgmt_ip,endpoint_ips')
+    expect(csv).toContain('"192.0.2.1","00:11:22:33:44:55"')
+    expect(csv).toContain('"192.0.2.1","192.0.2.55"')
     await page.goto('/nms/mac-monitor')
     await page.getByRole('tab',{name:'终端查询'}).click()
     await page.getByPlaceholder('完整 MAC / IPv4 / IPv6').fill('192.0.2.55')

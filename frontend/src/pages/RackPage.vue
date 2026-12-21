@@ -6,7 +6,7 @@ import { ElMessage, ElMessageBox } from 'element-plus';
 import http, { downloadBlob, listResource } from '../api/http';
 import RackCollaboration from '../components/rack/RackCollaboration.vue';
 import RackScopeDrawer from '../components/rack/RackScopeDrawer.vue';
-import { sourceLabel, type Domains } from '../types/rackDomains';
+import { withRackCodes, rackLabel, sourceLabel, type Domains } from '../types/rackDomains';
 import { readUiPreference, writeUiPreference } from '../utils/uiPreferences';
 import RackWorkbench from '../components/rack/RackWorkbench.vue';
 import RackLinkPlanningPanel from '../components/rack/RackLinkPlanningPanel.vue';
@@ -59,7 +59,7 @@ async function loadDomains() {
   try {
     const {data}=await http.get<Domains>('/dtu-management-domains');
     if(version!==scopeRequest || !Array.isArray(data?.racks)) return;
-    domains.value=data;
+    domains.value=withRackCodes(data);
     domainError.value=false;
     if(view.value==='multi' && !ids.value.length) chooseGroup();
   } catch { if(version===scopeRequest) domainError.value=true; }
@@ -71,7 +71,7 @@ function chooseGroup() {
   const related=domains.value.members.filter(m=>controller ? m.dtu_id===controller.id :
     membership.value.some(x=>x.dtu_id===m.dtu_id)).map(m=>m.rack_id);
   const building=controller?.building_id || current?.building_id;
-  const candidates=controller ? related : [selected,...related,...remoteLinks.value.flatMap(l=>[l.switchRackId,l.panelRackId])];
+  const candidates=controller ? related : [selected,...remoteLinks.value.flatMap(l=>[l.switchRackId,l.panelRackId]),...related];
   ids.value=[...new Set(candidates.filter((id):id is number=>!!id && domains.value.racks.some(r=>r.rack_id===id && r.building_id===building)))].slice(0,3);
 }
 function setDomain() {
@@ -519,7 +519,7 @@ async function deleteRack() {
   }
   try {
     await ElMessageBox.confirm(
-      `删除机柜「${rack.code} · ${rack.name}」将把 ${impact.deviceCount} 台设备从机柜卸载，并停用 ${impact.plannedLinkCount} 条规划链路（其中静态链路 ${impact.staticLinkCount} 条）。设备资产及 ${impact.portCount} 个端口会保留，可重新上架。${impact.managedMappingCount ? `另有 ${impact.managedMappingCount} 条链路保存 DTU 映射，本操作不会向 DTU 下发清除，设备侧映射将保留。` : ''}确认继续？`,
+      `删除机柜「${rack.name} · ${rack.code}」将把 ${impact.deviceCount} 台设备从机柜卸载，并停用 ${impact.plannedLinkCount} 条规划链路（其中静态链路 ${impact.staticLinkCount} 条）。设备资产及 ${impact.portCount} 个端口会保留，可重新上架。${impact.managedMappingCount ? `另有 ${impact.managedMappingCount} 条链路保存 DTU 映射，本操作不会向 DTU 下发清除，设备侧映射将保留。` : ''}确认继续？`,
       '删除机柜',
       { type: 'warning', confirmButtonText: '确认删除', cancelButtonText: '取消' }
     );
@@ -1124,7 +1124,7 @@ function readError(error: unknown) {
     <div class="rack-context-toolbar ui-surface">
       <div class="rack-context-title">
         <strong v-if="view!=='single'">{{ view==='multi' ? '多机柜协同' : 'RS-485 级联' }}</strong>
-        <strong v-else>{{ selectedRack ? `${selectedRack.code} · ${selectedRack.name}` : '机柜工作台' }}</strong>
+        <strong v-else>{{ selectedRack ? `${selectedRack.name} · ${selectedRack.code}` : '机柜工作台' }}</strong>
         <span v-if="view==='single' && selectedRack">{{ selectedRack.buildingName }} / {{ selectedRack.floorName }} / {{ selectedRack.roomCode || '' }} {{ selectedRack.roomName }}</span>
         <span v-else-if="view==='single'">请从左侧选择机柜</span>
       </div>
@@ -1242,7 +1242,7 @@ function readError(error: unknown) {
       <template #status>
         <div v-if="remoteLinks.length" class="remote-strip">
           <span v-for="l in remoteLinks" :key="l.id">
-            <el-button link type="primary" @click="openPair(l)">跨柜 #{{ l.id }} · {{ l.switchRackName }}/{{ l.switch_device_id }}/{{ l.switch_port_name }} → {{ l.panelRackName }}/{{ l.panel_device_id }}/{{ l.panel_port_name }}</el-button>
+            <el-button link type="primary" @click="openPair(l)">跨柜 #{{ l.id }} · {{ rackLabel(domains,l.switchRackId,l.switchRackName) }}/{{ l.switch_device_id }}/{{ l.switch_port_name }} → {{ rackLabel(domains,l.panelRackId,l.panelRackName) }}/{{ l.panel_device_id }}/{{ l.panel_port_name }}</el-button>
             <el-button link @click="l.switchRackId===selectedRackId ? locate(l.panelRackId!,l.port_b_id!) : locate(l.switchRackId!,l.port_a_id)">定位远端</el-button>
           </span>
         </div>
@@ -1318,7 +1318,7 @@ function readError(error: unknown) {
           <el-option
             v-for="dtu in dtuOptions"
             :key="dtu.id"
-            :label="`${dtu.dtu_id}${dtu.same_rack ? ' · 当前机柜' : ''}`"
+            :label="`${dtu.dtu_id}${dtu.same_rack ? ' · 当前机柜' : dtu.rack_id ? ' · '+rackLabel(domains,dtu.rack_id) : ''}`"
             :value="Number(dtu.id)"
           />
         </el-select>

@@ -338,7 +338,7 @@ I29 内部契约已由用户批准。`jobId` 按正十进制 ASCII 字符串传�
 | `GET /api/nms/observations/traps`、`/api/link-health` | Trap 定向复查保留 `port_check`，同时返回 `port_check_diagnostic` 说明无响应、接口状态不可读或 UDP 通信失败。链路诊断可读取当前仍保留的源 Trap 原因。 |
 | `POST /api/scan-jobs[/preview]` | 请求体使用 `startIp/endIp` 或 `deviceIds`（资产主键），上限 1024 台。仅活动且 SNMP v1/v2c 配置完整的已登记 IPv4 交换机。预览不发送报文；创建时重新校验并保留目标快照。 |
 | `GET /api/scan-jobs[/{id}]` | 列表支持 `jobId/ip/status/from/to` 并统计筛选范围。进度根据成功、失败和未知目标计算，`has_target_details=false` 代表旧任务缺少逐台事实。 |
-| `GET /api/scan-jobs/{id}/targets`、`/{id}/results` | 目标按状态及设备编码/IP 筛选。采集失败保留 `error_code=COLLECTION_FAILED`，`error_message` 使用与立即采集相同的诊断。结果按 `switchId/mac/port/vlan` 分页，只包含成功采集获得的记录。 |
+| `GET /api/scan-jobs/{id}/targets`、`/{id}/results` | 目标按状态及设备编码/IP 筛选。采集失败保留 `error_code=COLLECTION_FAILED`，`error_message` 使用与立即采集相同的诊断。结果按 `switchId/mac/port/vlan/endpointIp` 分页。可选 endpointIp 为完整 IPv4 或 IPv6，仅精确匹配已关联的终端 IP，格式错误返回 400。部分采集可保留已读记录，须同时查看目标状态。 |
 | `POST /api/scan-jobs/{id}/retry` | 可传 `targetIds`（原任务目标主键），为空对象时重试全部失败及未知目标。目标重试再校验当前配置、归属与活动扫描，创建新任务并保留 `parent_job_id`。无逐台记录的旧任务不能重试。 |
 | `GET /api/nms-mac/timeline`、`/events/{id}` | 事件可按 `mac/eventType/status/switchId/devicePortId/from/to` 分页，旧 `limit` 继续可用。 |
 | `GET /api/nms-mac/terminal?mac=` | 接收标准化完整 MAC；按观测交换机、接口、稳定配置端口和 VLAN 分组，保留每组最近观测及历史标记。 |
@@ -442,4 +442,4 @@ Trap 汇总行增加最近一条 trap_id 和 port_check（UP、DOWN、UNKNOWN、
 
 scope 表示已核对的二层网络与 VRF 组合，可用字母、数字、点、斜线、短横线、下划线，最长 80 字符。gateway 最多 128 对三层 ifIndex 到 VLAN 映射。空对象关闭邻居采集。contexts 最多 32 个 VLAN，限 1–4094，仅在设备明确支持独立 VLAN community 时启用，启用后只取指定上下文 FDB。设备无覆盖策略时继承活动 nms_mib_profiles.capability_json.standardMib，结构同 policy。网关观测为默认 SNMP 实例，未枚举 VRF。
 
-终端、扫描和观测返回 switch_mgmt_ip、endpoint_ips（逗号分隔）、network_scope、vlan_candidates、fdb_status、ip_conflict。终端及观测 evidence 为各 IP 来源的 JSON 数组字符串。原扫描 ip_address 始终为管理 IP。扫描范围不完整时目标标 UNKNOWN / FDB_PARTIAL，可复查。graph.paths.detail 补充 FDB 证据 ID、scope、vlan、候选、IP、attachment、冲突与 LLDP 管理地址。原有路径类型保留。
+终端、扫描和观测返回 switch_mgmt_ip、endpoint_ips（逗号分隔）、network_scope、vlan_candidates、fdb_status、ip_conflict。终端及观测 evidence 为各 IP 来源的 JSON 数组字符串。原扫描 ip_address 始终为管理 IP。扫描范围不完整时目标标 UNKNOWN / FDB_PARTIAL，可复查。graph.paths.detail 补充 FDB 证据 ID、scope、vlan、候选、IP、attachment、冲突与 LLDP 管理地址。LLDP 可含本端 local_chassis 与远端 chassis_subtype，仅同客户双向 MAC 型机箱身份、接口名型端口互证时设置 reciprocal。原有路径类型保留。

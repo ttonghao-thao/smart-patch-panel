@@ -1,6 +1,7 @@
 export interface DomainRack {
   rack_id: number;
   rack_name: string;
+  code: string;
   building_id: number;
   path: string;
   domain_label: string;
@@ -46,4 +47,18 @@ export interface Cascade {
 }
 export function sourceLabel(member?: Membership) {
   return member?.sources.replace('HOST','DTU 安装').replace('PANEL_CONTROL','面板实控').replace('MANUAL','人工关联') || '未关联';
+}
+
+export function rackLabel(domains: Domains | undefined, id?: number | null, fallback?: string | null) {
+  const rack = domains?.racks.find(r => r.rack_id === id);
+  const name = rack?.rack_name || fallback;
+  return [name, rack?.code || (id ? '#' + id : '')].filter(Boolean).join(' · ');
+}
+
+export function withRackCodes(data: Domains): Domains {
+  const racks = data.racks.map(r => ({ ...r, path: [r.path, r.code].filter(Boolean).join(' · ') }));
+  const paths = new Map(racks.map(r => [r.rack_id, r.path]));
+  return { ...data, racks, controllers: data.controllers.map(c => ({
+    ...c, path: c.rack_id ? paths.get(c.rack_id) || c.path : c.path
+  })) };
 }

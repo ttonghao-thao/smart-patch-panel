@@ -67,6 +67,22 @@ public final class OperationsQuery {
             + " limit ? offset ?", pageArgs.toArray()), "total", total == null ? 0 : total, "current", page, "size", limit);
     }
 
+    public static void validateIp(String ip) {
+        boolean ipv4 = ip.matches("[0-9]{1,3}([.][0-9]{1,3}){3}")
+            && Arrays.stream(ip.split("[.]")).allMatch(part -> Integer.parseInt(part) <= 255);
+        if (ipv4) return;
+        if (ip.contains(":") && ip.matches("[0-9A-Fa-f:.]{3,45}")) {
+            try {
+                java.net.InetAddress.getByName(ip);
+                return;
+            } catch (java.net.UnknownHostException invalid) {
+                // Only literal addresses may reach the PostgreSQL inet cast.
+            }
+        }
+        throw new org.springframework.web.server.ResponseStatusException(
+            org.springframework.http.HttpStatus.BAD_REQUEST, "请输入有效 IP 地址");
+    }
+
     public static String normalizedMac(String value) {
         return value == null ? "" : value.trim().toUpperCase(Locale.ROOT).replaceAll("[:.\\-]", "");
     }

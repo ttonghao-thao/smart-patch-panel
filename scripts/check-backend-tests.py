@@ -14,7 +14,7 @@ INTEGRATION_MINIMUM = {
     "service.CadUploadPostgresTest": 2,
     "service.BasicDataPostgresTest": 2,
     "service.DtuConfigTaskPostgresTest": 1,
-    "service.LinkHealthPostgresTest": 16,
+    "service.LinkHealthPostgresTest": 17,
     "rack.RfidLedgerPostgresTest": 1,
     "rack.MultiRackPostgresTest": 8,
 }

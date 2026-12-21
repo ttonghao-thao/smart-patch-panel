@@ -374,8 +374,18 @@ describe('rack workbench model', () => {
     const rack = toRackWorkbenchModel(snapshot, '弱电间');
     expect(rack.devices[0].type).toBe('switch');
     expect(rack.devices[1].type).toBe('patchPanel');
-    expect(rack.devices[0].ports[0].plannedLinkedTo).toEqual({ deviceId: '20', portId: '201' });
+    expect(rack.devices[0].ports[0].plannedLinkedTo).toEqual({ deviceId: 'PANEL-001', portId: '1' });
     expect(rack.devices[0].ports[1].linkedTo).toBeUndefined();
+  });
+
+  it('keeps remote peers occupied using the planned device and port identifiers', () => {
+    const rack = toRackWorkbenchModel({
+      ...snapshot,
+      deviceDetails: snapshot.deviceDetails.slice(0, 1),
+      devices: snapshot.devices.slice(0, 1),
+      plannedLinks: [{ ...snapshot.plannedLinks[0], crossRack: true, panel_device_id: 'REMOTE', panel_port_id: 9 }]
+    });
+    expect(rack.devices[0].ports[0].plannedLinkedTo).toEqual({ deviceId: 'REMOTE', portId: '9' });
   });
 
   it('keeps template port coordinates as ratios for rack overlays', () => {

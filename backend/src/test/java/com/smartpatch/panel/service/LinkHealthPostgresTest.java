@@ -205,7 +205,7 @@ class LinkHealthPostgresTest {
 
     @Test
     void reciprocalBridgeNeedsMatchingRemotePortAndCustomer() throws Exception {
-        withLedger(jdbc -> {
+        accessLedger(jdbc -> {
             freshTopology(jdbc);
             jdbc.execute("""
                 update nms_switches set sys_name='A';
@@ -216,12 +216,21 @@ class LinkHealthPostgresTest {
                     values(2,3,'QA-SW2','B','192.0.2.2','qa',1,'B','ONLINE','COMPLETE',now(),now());
                 insert into nms_switch_ports(id,switch_id,device_port_id,if_index,if_name,admin_status,oper_status,last_poll_time)
                     values(2,2,3,1,'GE1','UP','UP',now());
-                update switch_metrics set metrics='{"neighbors":{"3":[{"index":"0.3.1","kind":"BRIDGE","name":"B","remotePort":"GE1"}]}}';
+                insert into nms_customers(id,customer_code,customer_name) values(911,'lab','Lab');
+                update nms_switches set customer_id=911;
+                update switch_metrics set metrics='{"localChassis":"001122334455","neighbors":{"3":[{"index":"0.3.1","kind":"BRIDGE","name":"B","remotePort":"GE1","remotePortSubtype":"5","chassisSubtype":"4","chassis":"001122334466"}]}}';
                 insert into switch_metrics(switch_id,metrics)
-                    values(2,'{"neighbors":{"1":[{"index":"0.1.1","kind":"BRIDGE","name":"A","remotePort":"GE3"}]}}');
+                    values(2,'{"localChassis":"001122334466","neighbors":{"1":[{"index":"0.1.1","kind":"BRIDGE","name":"A","remotePort":"GE3","remotePortSubtype":"5","chassisSubtype":"4","chassis":"001122334455"}]}}');
                 """);
             var service = new com.smartpatch.panel.topology.TopologyQueryService(jdbc,new ObjectMapper(),java.util.List.of());
             assertEquals(2,service.graph().paths().stream().filter(p->Boolean.TRUE.equals(p.detail().get("reciprocal"))).count());
+            for (String sql:java.util.List.of("update nms_switches set customer_id=null",
+                    "update switch_metrics set metrics=metrics-'localChassis' where switch_id=2")) {
+                jdbc.execute("savepoint ambiguity");
+                jdbc.execute(sql);
+                assertEquals(0,service.graph().paths().stream().filter(p->Boolean.TRUE.equals(p.detail().get("reciprocal"))).count());
+                jdbc.execute("rollback to ambiguity");
+            }
             jdbc.execute("update nms_switch_ports set if_name='GE5' where id=2");
             assertEquals(0,service.graph().paths().stream().filter(p->Boolean.TRUE.equals(p.detail().get("reciprocal"))).count());
         });
@@ -540,6 +549,13 @@ class LinkHealthPostgresTest {
             var api=new MibController(jdbc,new ObjectMapper(),new NmsOperationAuditService(jdbc,new ObjectMapper()));
             assertEquals(1,api.port(null,1L).size());
             assertEquals(1L,api.observations(null,"fe80::1",false,1,10).get("total"));
+            jdbc.execute("savepoint failed_poll");
+            jdbc.execute("update nms_switches set last_poll_time=now()+interval '1 second',collection_status='PARTIAL'");
+            assertEquals(0L,api.observations(null,"fe80::1",false,1,10).get("total"));
+            assertEquals(0L,api.observations(1L,"",false,1,10).get("total"));
+            assertEquals(2L,api.observations(1L,"",true,1,10).get("total"));
+            assertEquals(2,jdbc.queryForObject("select count(*) from mib_neighbors",Integer.class));
+            jdbc.execute("rollback to failed_poll");
             assertEquals(2L,api.observations(1L,"",true,1,10).get("total"));
             assertEquals(911L,api.capabilities(1L).get("customer_id"));
             assertEquals(1L,new NmsMacMonitoringService(jdbc,null,null).terminal("AA1122334455",1,20).get("total"));
@@ -593,6 +609,32 @@ class LinkHealthPostgresTest {
         });
     }
 
+    @Test void overLimitRequiresTwoSamplesInOneConfirmedScope() throws Exception {
+        accessLedger(jdbc -> {
+            freshTopology(jdbc);
+            jdbc.execute("""
+                insert into nms_customers(id,customer_code,customer_name) values(911,'lab','Lab');
+                update nms_switches set customer_id=911;
+                update switch_metrics set metrics='{"fdbComplete":true,"fdbRange":[1]}';
+                insert into nms_mac_policies(device_port_id,policy_name,port_role,mac_limit)
+                    values(1,'QA','NORMAL_TERMINAL',1);
+                update nms_mac_snapshots set customer_id=911,network_scope='lab',mib_context='Q',fdb_status=3,
+                    vlan_id=case when mac_address='AA1122334455' then 10 else 20 end,
+                    mac_address='00'||substring(mac_address,3);
+                insert into nms_mac_snapshots(customer_id,switch_id,switch_port_id,device_port_id,mac_address,
+                    network_scope,mib_context,fdb_status,vlan_id,snapshot_time)
+                select customer_id,switch_id,switch_port_id,device_port_id,mac_address,network_scope,mib_context,
+                    fdb_status,vlan_id,now()-interval '1 minute' from nms_mac_snapshots;
+                """);
+            var service=new NmsMacMonitoringService(jdbc,mock(NmsServiceHealthService.class),mock(NmsOperationAuditService.class));
+            assertEquals(0,service.analyzeRecentSnapshots().get("overLimit"));
+            jdbc.execute("update nms_mac_snapshots set vlan_id=10 where snapshot_time=now()");
+            assertEquals(0,service.analyzeRecentSnapshots().get("overLimit"));
+            jdbc.execute("update nms_mac_snapshots set vlan_id=10");
+            assertEquals(1,service.analyzeRecentSnapshots().get("overLimit"));
+        });
+    }
+
     @Test void incompleteRangeOrRestartNeverProducesLossAndIfStaysVisible() throws Exception {
         accessLedger(jdbc->{
             freshTopology(jdbc);
@@ -611,7 +653,8 @@ class LinkHealthPostgresTest {
             assertEquals("UP",jdbc.queryForObject("select oper_status from link_port_observations",String.class));
             assertEquals(0,service.analyzeRecentSnapshots().get("lost"));
             jdbc.execute("update nms_switches set collection_status='COMPLETE'");
-            for(String flags:java.util.List.of("{\"ticks\":120,\"fdbRange\":[2]}","{\"ticks\":1,\"fdbRange\":[1]}")) {
+            for(String flags:java.util.List.of("{\"ticks\":120,\"fdbRange\":[2]}","{\"ticks\":1,\"fdbRange\":[1]}",
+                "{\"ticks\":120,\"fdbRange\":[1],\"agentChanged\":true}")) {
                 jdbc.update("update switch_metrics set metrics=?::jsonb where sampled_at=now()",flags);
                 assertEquals(0,service.analyzeRecentSnapshots().get("lost"));
             }

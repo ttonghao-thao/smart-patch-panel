@@ -20,6 +20,7 @@ const props = withDefaults(defineProps<{
   canOperate?: boolean;
   workspaceMode: RackWorkspaceMode;
   planningFirstPortId?: number;
+  remoteTargetType?: 'switch' | 'patchPanel';
   selectedLinkId?: number;
 }>(), {
   linkMode: 'all',
@@ -75,6 +76,7 @@ const planningTargetType = computed(() => {
   const device = props.rack.devices.find((item) => item.ports.some((port) => Number(port.id) === props.planningFirstPortId));
   if (device?.type === 'switch') return 'patchPanel';
   if (device?.type === 'patchPanel') return 'switch';
+  return props.remoteTargetType;
   return undefined;
 });
 let resizeObserver: ResizeObserver | undefined;

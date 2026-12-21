@@ -15,3 +15,10 @@ values(1,1,1,'00:11:22:33:44:55','lab/blue',10,3,'Q');
 insert into switch_metrics(switch_id,metrics) values(1,'{"coverage":{"FDB":{"status":"SUCCESS_DATA","columns":["17"],"coverageComplete":true}}}');
 insert into mib_neighbors(switch_id,network_scope,vlan_id,if_index,ip,mac,kind,state,origin)
 values(1,'lab/blue',10,18,'192.0.2.55','00:11:22:33:44:55',3,1,'IP-MIB');
+
+insert into scan_jobs(id,scan_type,target_range,status,total_count,success_count)
+values(1,'SNMP_MAC','QA-SW','SUCCESS',1,1);
+update nms_mac_snapshots set scan_job_id=1 where switch_id=1;
+insert into scan_results(job_id,switch_id,switch_port_id,device_port_id,if_index,ip_address,mac_address,device_name,port_name,vlan,snapshot_time,source)
+select 1,1,1,1,3,'192.0.2.1',mac_address,'QA-SW','GE0/0/3','10',snapshot_time,'SNMP'
+from nms_mac_snapshots where switch_id=1;
