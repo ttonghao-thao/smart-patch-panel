@@ -4,6 +4,8 @@
 
 ## 索引
 
+- [RACK-04 机柜、RFID 最新观测和映射复核](2026-12-21-rack-live.md)
+
 - [MR-04 多柜详情与跨柜分道](2026-12-21-multi-rack-routing.md)
 
 - [MIB-02 / MR-03 标准 MIB 与机柜复审](2026-12-21-mib-rack-audit.md)

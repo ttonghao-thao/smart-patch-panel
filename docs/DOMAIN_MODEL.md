@@ -209,3 +209,9 @@ V33 的 ACTIVE planned_port_links 一行代表一条规划。port_a_id 为交换
 mib_neighbors 每行引用一个交换机或接入设备，保留三层 ifIndex、IP、MAC、类型、状态、agent 时间和采集时间。mib_endpoint_evidence 按客户、明确网络域、确定 VLAN、MAC 和前后 5 分钟窗口投影最多 64 条来源证据。同一设备未分配客户时只允许同源匹配。IPv6 链路本地地址还须核对来源和接口。当前来源失效后不再提供当前 IP，超过 10 分钟的历史样本按采样窗口追溯。静态或 stale 不能证明在线。不同 MAC 在同域近期使用相同 IP 标为冲突线索。网关接口号不参与物理绑定。
 
 物理链路继续来自 link_endpoints、rack_link_locations、link_health_states。切换规划后旧观测不归属新规划。link_port_observations 允许同轮成功 IF 独立展示，部分 FDB 禁止用作缺失或迁移依据。
+
+## 机柜 RFID 观测与预览
+
+PortStatusView.rfid 独立表达实测、期望、待下发、已应用、物理状态、告警、采样和显示原因。未规划插入仍是无规划，显示异常。离线或过期保留证据并显示未知。直接连接的交换机口不推断 RFID。
+
+[V35](../backend/src/main/resources/db/final-schema/V35__rack_mapping_reviews.sql) 新增 rack_mapping_reviews。query_id 关联查询命令及操作人，target_scope 固定面板端口、规划版本和资产归属，review_id 绑定一次性 snapshot，approved_ids、consumed_at、sync_id 关联审批与下发。link_id 为空时覆盖真实 DTU 全部面板。查询发布后五分钟内有效，后续同 DTU 读面板命令或掉线会使其失效。相同物理语义的同值更新允许时间和消息 ID 前进。

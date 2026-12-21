@@ -49,7 +49,25 @@ export interface RackDevice {
   dtuCode?: string | null;
 }
 
+export interface RackRfid {
+  uid?: string | null;
+  expectedUid?: string | null;
+  sampledAt?: number | null;
+  displayStatus: PortLinkState;
+  physicalStatus?: string;
+  abnormalReason?: string;
+  evidenceFresh: boolean;
+  appliedUid?: string | null;
+  pendingUid?: string | null;
+  syncStatus?: string;
+  complianceStatus?: string;
+  alarmType?: string;
+  controllingDtuId?: number;
+  warning?: string | null;
+}
+
 export interface RackPort {
+  rfid?: RackRfid | null;
   port_purpose?: string;
   planned_link_id?: number | null;
   id: number;
@@ -183,6 +201,7 @@ export interface PortLink {
 }
 
 export interface PortStatus {
+  rfid?: RackRfid | null;
   portId: number;
   plannedLinkId?: number | null;
   plannedPeerId?: number | null;

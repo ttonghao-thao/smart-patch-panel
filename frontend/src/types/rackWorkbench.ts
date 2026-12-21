@@ -35,6 +35,7 @@ export interface RackDevice {
 }
 
 export interface DevicePort {
+  rfid?: import('./rackVisualization').RackRfid | null;
   id: string;
   sourceId?: number;
   portId: number;

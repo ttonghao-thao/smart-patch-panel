@@ -478,7 +478,9 @@ describe('rack workbench model', () => {
     expect(rackLinkPlanningPanelSource).toContain('清除期望映射');
     expect(rackLinkPlanningPanelSource).toContain('DTU 期望映射下发');
     expect(rackLinkPlanningPanelSource).toContain('同步该 DTU 全部端口映射');
-    expect(rackLinkPlanningPanelSource).toContain('/all/preview');
+    expect(rackLinkPlanningPanelSource).toContain('/live-preview/confirm');
+    expect(rackLinkPlanningPanelSource).not.toContain('/all/preview');
+    expect(rackLinkPlanningPanelSource).toContain('approvedIds: approvals.value');
     expect(rackLinkPlanningPanelSource).toContain('outsideCurrentRackPortCount');
     expect(rackLinkPlanningPanelSource).toContain('/mapping-sync');
     expect(rackLinkPlanningPanelSource).toContain('mapping-sync/commands/${commandId}');

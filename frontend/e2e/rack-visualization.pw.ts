@@ -32,7 +32,7 @@ function device(id: number, rackId: number, startU: number, modelIndex: number, 
   };
 }
 
-async function installRackApi(page: Page, role = 'ADMIN') {
+async function installRackApi(page: Page, role = 'ADMIN', live = false) {
   const user = { id: 1, username: 'rack-review', name: '机柜验收', role, active: true };
   const racks: RackRecord[] = [
     { id: 22, code: 'EMPTY-22', name: '空机柜', capacityU: 22 },
@@ -57,6 +57,7 @@ async function installRackApi(page: Page, role = 'ADMIN') {
   const staticLink = { ...manual, id: 2, source: 'STATIC' as const, port_a_id: 1103, port_b_id: 1403,
     switch_port_name: 'GE3', panel_port_name: 'P3', switch_port_id: 3, panel_port_id: 3,
     verification_state: 'UNKNOWN' as const };
+  if (live) Object.assign(manual, { dtu_id: 7, dtu_code: 'DTU-QA' });
   const links = [manual, staticLink];
   const writes: { path: string; data: Record<string, unknown> }[] = [];
   const available = device(16, 43, 0, 3);
@@ -273,7 +274,7 @@ test('spans the mounting width in device layout and on both full rack faces', as
 async function captureFullRack(page: Page, info: TestInfo, name: string) {
   const viewport = page.viewportSize()!;
   const { height, width } = (await stage(page).boundingBox())!;
-  await page.setViewportSize({ width: Math.max(viewport.width, Math.ceil(width) + 960), height: Math.ceil(height) + 480 });
+  await page.setViewportSize({ width: Math.max(viewport.width, Math.ceil(width) + 960), height: Math.ceil(height) + 480 + Math.ceil((await page.locator(".rack-ledger").boundingBox())?.height ?? 0) });
   await canvas(page).evaluate((element) => element.scrollTo(0, 0));
   await expect(stage(page)).toBeInViewport({ ratio: 1 });
   await capture(page, info, name, true);
@@ -428,7 +429,7 @@ test('selects, hides, creates and drags planning links with existing permissions
   await openRack(page, 43);
   await readyImages(page, 5);
   await expect(page.getByText('链路规划', { exact: true })).toHaveCount(0);
-  await expect(page.getByRole('tab', { name: '链路台账 2' })).toBeVisible();
+  await expect(page.locator('.rack-ledger').getByRole('heading', { name: '链路台账' })).toBeVisible();
   await expectEndpoints(page, [[1101, 1401], [1103, 1403]]);
   const toggle = page.locator('.link-mode-select .el-select__wrapper');
   await toggle.click();
@@ -439,7 +440,11 @@ test('selects, hides, creates and drags planning links with existing permissions
   await expectEndpoints(page, [[1101, 1401], [1103, 1403]]);
   const groups = page.locator('.link-overlay .link-group');
   for (const index of [1, 0]) {
-    await canvas(page).evaluate((element) => element.scrollTo(0, 255));
+    await groups.nth(index).locator('.link-path').evaluate((path: SVGPathElement) => {
+      const pane = path.closest('.rack-left-panel')!;
+      const pt = path.getPointAtLength(path.getTotalLength() * 0.43).matrixTransform(path.getScreenCTM()!);
+      pane.scrollBy(0, pt.y - pane.getBoundingClientRect().top - pane.clientHeight / 2);
+    });
     const point = await groups.nth(index).locator('.link-path').evaluate((element: SVGPathElement) => {
       const p = element.getPointAtLength(element.getTotalLength() * 0.43).matrixTransform(element.getScreenCTM()!);
       return { x: p.x, y: p.y };
@@ -737,4 +742,131 @@ test('multi-rack routes dense rows and follows off-page links over the middle ra
   await expect(badges).toHaveCount(0);
   await expect(page.locator('.business path')).toHaveCount(6);
   expect(writes).toEqual([]);
+});
+
+test('preserves canvas during sixty seconds of heartbeat and RFID updates', async ({ page }, info) => {
+  test.skip(info.project.name !== '1440x900' || !baseline);
+  test.setTimeout(170000);
+  await installRackApi(page);
+  await page.route('**/api/realtime/tickets', r => r.fulfill({ json: { ticket: 'test' } }));
+  let connected = 0;
+  const listeners = new Set<(event: string) => void>();
+  await page.routeWebSocket(/\/ws\/racks/, ws => { connected++; const send = (event: string) => ws.send(event); listeners.add(send); ws.onClose(() => listeners.delete(send)); });
+  let full = 0;
+  let reads = 0;
+  let red = false;
+  page.on('request', r => { if (r.url().includes('/43/visualization')) full++; });
+  await page.route('**/api/racks/43/port-statuses', r => {
+    reads++;
+    return r.fulfill({ json: [{ portId: 1402, state: 'IDLE', rfid: {
+      displayStatus: red ? 'ERROR' : 'IDLE', warning: red ? '未规划端口插入标签' : null,
+      sampledAt: Date.now(), uid: red ? '1122334455667788' : null
+    } }] });
+  });
+  await page.route('**/api/racks/43/planned-links', r => r.fulfill({ json: [] }));
+  for (const before of [true, false]) {
+    const prior = connected;
+    await openRack(page, 43, before ? baseline : undefined);
+    await readyImages(page, 5);
+    await expect.poll(() => connected).toBeGreaterThan(prior);
+    await page.waitForLoadState('networkidle');
+    await expect.poll(() => listeners.size).toBeGreaterThan(0);
+    await capture(page, info, before ? 'rack-before' : 'rack-after');
+    await page.evaluate(() => {
+      const pane = document.querySelector('.rack-canvas-pane')!;
+      const stats = { masks: 0, images: 0, port: pane.querySelector('[data-rack-port-id="1402"]') };
+      Object.assign(window, { rackStats: stats });
+      pane.addEventListener('load', () => stats.images++, true);
+      new MutationObserver(records => {
+        for (const record of records) for (const n of record.addedNodes)
+          if (n instanceof HTMLElement && n.matches('.el-loading-mask')) stats.masks++;
+      }).observe(pane, { childList:true, subtree:true });
+    });
+    full = reads = 0;
+    const times: number[] = [];
+    const began = Date.now();
+    for (let i = 0; i < 120; i++) {
+      red = i % 2 === 0;
+      const start = Date.now();
+      for (const type of ['DTU_HEARTBEAT', 'RFID_STATUS_CHANGED', 'LINK_VERIFICATION_CHANGED'])
+        for (const notify of listeners) notify(JSON.stringify({ rackId:43, type, data:{ dtuId:7, plannedLinkId:1 } }));
+      if (!before) {
+        await page.waitForFunction(expected => document.querySelector('[data-rack-port-id="1402"]')?.classList.contains('error') === expected, red, { timeout: 2000 });
+        times.push(Date.now()-start);
+      }
+      await page.waitForTimeout(Math.max(1, began + (i+1)*500 - Date.now()));
+    }
+    const stats = await page.evaluate(() => {
+      const { masks, images, port } = (window as any).rackStats;
+      return { masks, images, stable: port === document.querySelector('[data-rack-port-id="1402"]') };
+    });
+    console.log({ before, full, reads, ...stats, p95:times.sort((a,b)=>a-b)[113], elapsed:Date.now()-began });
+    if (!before) {
+      expect(stats).toEqual({ masks:0, images:0, stable:true });
+      expect(full).toBe(0);
+      expect(times[113]).toBeLessThan(1000);
+    }
+  }
+});
+
+test('requires operator approval and separate clearance before sending the reviewed DTU mapping', async ({ page }) => {
+  await installRackApi(page, 'ADMIN', true);
+  const confirmations: unknown[] = [];
+  let queries = 0;
+  await page.route('**/api/racks/43/mapping-sync/**', route => {
+    const url = route.request().url();
+    if (url.endsWith('/live-preview')) return route.fulfill({ json: { queryId: ++queries } });
+    if (url.endsWith('/confirm')) {
+      confirmations.push(route.request().postDataJSON());
+      return route.fulfill({ json: { commandId: 77, mappingCount: 1 } });
+    }
+    if (url.endsWith('/commands/77')) return route.fulfill({ json: { status: 'success', terminal: true } });
+    return route.fulfill({ json: {
+      queryId: queries, reviewId: 'review', rackId: 43, dtuId: 7, dtuCode: 'DTU-QA', status: 'success',
+      outsideCurrentRackPortCount: 1, ports: [{ id: 65, panel_id: 'PANEL_QA_1', port_no: 1,
+        expected_jumper_uid: '1122334455667788', observed_uid: null, physical_payload_timestamp: Date.now(),
+        raw_dtu_status: 'DISCONNECTED', changed: queries < 3 }]
+    } });
+  });
+  await openRack(page, 43);
+  const collect = async () => {
+    await page.getByText(/DTU 期望映射下发/).click();
+    await page.getByText(/采集 DTU-QA/).click();
+    await expect(page.getByRole('dialog')).toContainText('1122334455667788');
+  };
+  await collect();
+  await page.getByRole('dialog').getByText('取消').click();
+  await expect(page.getByRole('dialog')).toBeHidden();
+  expect(confirmations).toEqual([]);
+  await collect();
+  const submit = page.getByText('确认全量下发');
+  await expect(submit).toBeDisabled();
+  await page.getByText('批准', { exact: true }).click();
+  await expect(submit).toBeDisabled();
+  await page.getByText(/确认清除 1 个/).click();
+  await submit.click();
+  await expect.poll(() => queries).toBe(3);
+  expect(confirmations).toEqual([{ queryId: 2, reviewId: 'review', approvedIds: [65], confirmClear: true }]);
+  await expect(page.getByText(/未独立读回设备期望配置/)).toBeVisible();
+});
+
+test('preserves the ledger size and selection across collapse and canvas fullscreen', async ({ page }) => {
+  await installRackApi(page);
+  await openRack(page, 43);
+  await port(page, 1101).click();
+  const handle = page.getByRole('separator', { name: '调整链路台账高度' });
+  const box = (await handle.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2 - 24);
+  await page.mouse.up();
+  await expect(handle).toHaveAttribute('aria-valuenow', '204');
+  await page.getByText('收起台账').click();
+  await expect(page.locator('.ledger-body')).toBeHidden();
+  await page.getByText('展开台账').click();
+  await page.getByText('画布全屏').click();
+  await expect(page.locator('.rack-ledger')).toBeHidden();
+  await page.getByText('退出全屏').click();
+  await expect(handle).toHaveAttribute('aria-valuenow', '204');
+  await expect(page).toHaveURL(/portId=1101/);
 });

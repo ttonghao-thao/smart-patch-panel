@@ -21,6 +21,7 @@ public class PortOverviewRealtimeService {
 
     private final JdbcTemplate jdbcTemplate;
     private final PortOverviewEventBroadcaster broadcaster;
+    private final com.smartpatch.panel.rack.RackEventPublisher rackEvents;
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
     public void onChanged(PortOverviewChanged event) {
@@ -42,6 +43,20 @@ public class PortOverviewRealtimeService {
                     Long.class,
                     event.dtuId()
                 ));
+            }
+            if ("DTU_STATUS".equals(event.type()) && event.dtuId() != null) {
+                jdbcTemplate.queryForList("""
+                    select distinct scope.rack_id, c.id as "dtuId", c.code, c.online_status as "onlineStatus",
+                           c.heartbeat_time as "heartbeatTime"
+                    from dtu_controllers c join dtu_rack_scope scope on scope.dtu_id=c.id where c.id=?
+                    """, event.dtuId()).forEach(row -> rackEvents.publish(((Number)row.remove("rack_id")).longValue(),
+                        "DTU_HEARTBEAT", row));
+            } else if (event.dtuId() != null && !deviceIds.isEmpty()) {
+                jdbcTemplate.queryForList("""
+                    select distinct rack_id from devices where id = any(?) and rack_id is not null
+                    """, Long.class, (Object) deviceIds.toArray(Long[]::new))
+                    .forEach(id -> rackEvents.publish(id, "RFID_STATUS_CHANGED", Map.of(
+                        "source", event.type(), "deviceIds", deviceIds, "portIds", event.portIds())));
             }
             if (event.plannedLinkId() != null) {
                 deviceIds.addAll(jdbcTemplate.queryForList(

@@ -175,6 +175,7 @@ public class RackVisualizationService {
                 continue;
             }
             port.put("link_state", status.state().name());
+            port.put("rfid", status.rfid());
             port.put("planned_peer_id", status.plannedPeerId());
             port.put("planned_link_id", status.plannedLinkId());
             port.put("verification_state", status.state().name());

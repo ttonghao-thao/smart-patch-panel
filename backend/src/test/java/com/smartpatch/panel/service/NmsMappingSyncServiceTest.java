@@ -35,7 +35,7 @@ class NmsMappingSyncServiceTest {
     );
 
     @Test
-    void currentModeUsesObservedUidAndDelegatesToStandardCommandPublisher() {
+    void valueModeDelegatesExplicitUidToStandardCommandPublisher() {
         when(jdbcTemplate.queryForMap(contains("from planned_port_links"), eq(11L), eq(7L))).thenReturn(Map.of(
             "dtu_id", 8L,
             "dtu_panel_id", "PANEL_01",
@@ -47,19 +47,19 @@ class NmsMappingSyncServiceTest {
         when(dispatchService.dispatchDtuCommand(eq(8L), eq("SYNC_PORT_MAPPING"), eq("PANEL_01"), any(ObjectNode.class), eq("admin")))
             .thenReturn(Map.of("commandId", 19L, "commandNo", "NMS-001"));
 
-        Map<String, Object> result = service.syncPlannedLink(7L, 11L, "CURRENT", null, "admin");
+        Map<String, Object> result = service.syncPlannedLink(7L, 11L, "VALUE", "65C3CFB88E295301", "admin");
 
         assertThat(result).containsEntry("commandId", 19L).containsEntry("expectedJumperUid", "65C3CFB88E295301");
         verify(dispatchService).dispatchDtuCommand(eq(8L), eq("SYNC_PORT_MAPPING"), eq("PANEL_01"), any(ObjectNode.class), eq("admin"));
     }
 
     @Test
-    void currentModeRejectsMissingRfidInsteadOfCreatingAFalseExpectedMapping() {
+    void currentModeCannotUseCachedRfid() {
         when(jdbcTemplate.queryForMap(contains("from planned_port_links"), eq(11L), eq(7L))).thenReturn(Map.of(
             "dtu_id", 8L,
             "dtu_panel_id", "PANEL_01",
             "panel_port_id", 6,
-            "mapping_actual_jumper_uid", ""
+            "mapping_actual_jumper_uid", "65C3CFB88E295301"
         ));
 
         assertThatThrownBy(() -> service.syncPlannedLink(7L, 11L, "CURRENT", null, "admin"))
@@ -69,24 +69,15 @@ class NmsMappingSyncServiceTest {
     }
 
     @Test
-    void allModeUsesSavedExpectedValuesForEveryRealDtuPort() {
-        when(jdbcTemplate.queryForObject(contains("from planned_port_links"), eq(Integer.class), eq(7L), eq(8L))).thenReturn(1);
-        when(jdbcTemplate.queryForList(contains("from nms_patch_panel_ports"), eq(8L))).thenReturn(List.of(
-            Map.of("panel_id", "PANEL_01", "port_no", 6, "expected_jumper_uid", "65C3CFB88E295301"),
-            Map.of("panel_id", "PANEL_01", "port_no", 7, "expected_jumper_uid", "")
-        ));
-        when(dispatchService.dispatchDtuCommand(eq(8L), eq("SYNC_ALL_MAPPING"), eq("all"), any(ObjectNode.class), eq("admin")))
-            .thenReturn(Map.of("commandId", 21L));
-
-        Map<String, Object> result = service.syncAllForRackDtu(7L, 8L, "admin");
-
-        assertThat(result).containsEntry("mappingCount", 2).containsEntry("commandId", 21L);
-        verify(dispatchService).dispatchDtuCommand(eq(8L), eq("SYNC_ALL_MAPPING"), eq("all"), any(ObjectNode.class), eq("admin"));
+    void allModeRejectsHistoricalReplayWithoutReview() {
+        assertThatThrownBy(() -> service.syncAllForRackDtu(7L, 8L, null, "admin"))
+            .isInstanceOf(ResponseStatusException.class);
+        verify(dispatchService, never()).dispatchDtuCommand(any(), any(), any(), any(), any());
     }
 
     @Test
     void previewShowsFullDtuScopeBeforePublishing() {
-        when(jdbcTemplate.queryForObject(contains("from planned_port_links"), eq(Integer.class), eq(7L), eq(8L))).thenReturn(1);
+        when(jdbcTemplate.queryForObject(contains("from planned_port_links"), eq(Integer.class), eq(7L), eq(8L), eq(7L), eq(8L))).thenReturn(1);
         when(jdbcTemplate.queryForList(contains("from nms_patch_panel_ports"), eq(8L))).thenReturn(List.of(
             Map.of("panel_id", "PANEL_01", "port_no", 6, "expected_jumper_uid", "65C3CFB88E295301", "rack_id", 7L),
             Map.of("panel_id", "PANEL_01", "port_no", 7, "expected_jumper_uid", "", "rack_id", 7L),

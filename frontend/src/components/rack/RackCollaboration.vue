@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { reconcileRack, mergeRackStatuses, type DtuHeartbeat, type RackEvent } from '../../utils/rackUpdates';
+import { openAuthenticatedWebSocket } from '../../utils/realtime';
 import { computed, onUnmounted, ref, watch, nextTick } from 'vue';
 import { ElMessage } from 'element-plus';
 import WorkbenchLayout from '../WorkbenchLayout.vue';
@@ -8,7 +10,7 @@ import http from '../../api/http';
 import { readApiErrorMessage } from '../../utils/apiError';
 import { formatDateTime } from '../../utils/opsMonitor';
 import { rackLabel, sourceLabel, type Cascade, type Domains } from '../../types/rackDomains';
-import type { PortLink, RackVisualizationSnapshot } from '../../types/rackVisualization';
+import type { PortLink, PortStatus, RackVisualizationSnapshot } from '../../types/rackVisualization';
 
 const props = defineProps<{
   view:string; domains:Domains; ids:number[]; dtu?:number; canOperate:boolean;
@@ -19,6 +21,7 @@ const emit = defineEmits<{ change:[ids:number[]]; locate:[rack:number,port?:numb
 const snapshots = ref<RackVisualizationSnapshot[]>([]);
 const cascades = ref<Cascade[]>([]);
 const stale = ref('');
+const disconnected = ref(false);
 const loading = ref(false);
 const first = ref<number>();
 const selected = ref<number>();
@@ -41,6 +44,7 @@ const candidates = computed(()=>{
 const buses=computed(()=>cascades.value.filter(c=>!props.dtu || c.summary.dtuId===props.dtu));
 const devices=computed(()=>snapshots.value.flatMap(s=>s.deviceDetails));
 const detail=computed(()=>devices.value.find(d=>d.device.id===selectedDevice.value));
+const activePort = computed(() => detail.value?.ports.find(p => p.id === selectedPort.value));
 const links=computed(()=>[...new Map(snapshots.value.flatMap(s=>s.plannedLinks).map(l=>[l.id,l])).values()]);
 const link=computed(()=>links.value.find(l=>l.id===selected.value));
 const active=computed(()=>snapshots.value.find(s=>s.plannedLinks.some(l=>l.id===selected.value))
@@ -54,13 +58,16 @@ function panelRack(bus: Cascade['summary'], position: number) {
   return rackLabel(props.domains, panel?.rack_id, panel?.panel_rack) || '位置未知';
 }
 const labels: Record<string,string>={ONLINE:'在线',OFFLINE:'离线',UNKNOWN:'未知',UNREACHABLE:'上级不可达'};
+const heartbeats = ref<Record<number, DtuHeartbeat>>({});
+let loadVersion = 0;
 let request: AbortController | undefined;
 async function load(background=false) {
   if (background && request) return;
+  loadVersion++;
   request?.abort();
   const current = new AbortController();
   request=current;
-  loading.value=!background;
+  loading.value=!background && !snapshots.value.length;
   try {
     const [data,bus]=await Promise.all([
       props.view==='multi' && props.ids.length ? http.get<RackVisualizationSnapshot[]>('/racks/snapshots',
@@ -68,8 +75,8 @@ async function load(background=false) {
       http.get<Cascade[]>('/dtu-ports/cascades',{signal:current.signal})
     ]);
     if(current.signal.aborted) return;
-    snapshots.value=[...data.data].sort((a,b)=>props.ids.indexOf(a.rack.id)-props.ids.indexOf(b.rack.id));
-    cascades.value=bus.data;
+    snapshots.value=reconcileRack(snapshots.value, [...data.data].sort((a,b)=>props.ids.indexOf(a.rack.id)-props.ids.indexOf(b.rack.id)));
+    cascades.value=reconcileRack(cascades.value, bus.data);
     stale.value='';
     if(first.value && !devices.value.some(d=>d.ports.some(p=>p.id===first.value && !p.planned_link_id))) {
       first.value=undefined;
@@ -99,7 +106,105 @@ watch([()=>props.ids.join(','),()=>props.view,()=>props.dtu],()=>{
   void load();
 },{immediate:true});
 watch(()=>props.canOperate,()=>first.value=undefined);
-const timer=window.setInterval(()=>load(true),15000);
+// Subscribe only to visible physical racks. Cross-rack links belong to one snapshot.
+watch([() => props.ids.join(','), () => props.view], (_, __, cleanup) => {
+  if (props.view !== 'multi') return;
+  const sockets = new Set<WebSocket>();
+  const retries = new Set<number>();
+  const offline = new Set<number>();
+  const changed = new Set<number>();
+  let disposed = false;
+  let structural = false;
+  let busy = false;
+  let timer: number | undefined;
+  function schedule(id: number, full: boolean) {
+    changed.add(id);
+    structural ||= full;
+    if (!timer && !busy) timer = window.setTimeout(flush, 200);
+  }
+  async function flush() {
+    timer = undefined;
+    if (disposed) return;
+    if (request) {
+      timer = window.setTimeout(flush, 200);
+      return;
+    }
+    const ids = [...changed];
+    const full = structural || !!stale.value;
+    changed.clear();
+    structural = false;
+    busy = true;
+    const version = loadVersion;
+    try {
+      if (full) await load(true);
+      else await Promise.all(ids.map(async id => {
+        const [statuses, plans] = await Promise.all([
+          http.get<PortStatus[]>(`/racks/${id}/port-statuses`),
+          http.get<PortLink[]>(`/racks/${id}/planned-links`)
+        ]);
+        if (disposed || version !== loadVersion) return;
+        const snapshot = snapshots.value.find(s => s.rack.id === id);
+        if (!snapshot) return;
+        mergeRackStatuses(snapshot, statuses.data);
+        const existing = new Map(links.value.map(l => [l.id, l]));
+        for (const plan of plans.data) {
+          const link = existing.get(plan.id);
+          if (link) reconcileRack(link, plan);
+        }
+      }));
+    } catch (error) {
+      if (!disposed && version === loadVersion) stale.value = readApiErrorMessage(error, '状态更新失败') + '，数据可能已过期';
+    } finally {
+      busy = false;
+      if (!disposed && changed.size) timer = window.setTimeout(flush, 200);
+    }
+  }
+  async function subscribe(id: number, reconnect = false) {
+    function retry() {
+      if (disposed) return;
+      offline.add(id);
+      disconnected.value = true;
+      const t = window.setTimeout(() => { retries.delete(t); void subscribe(id, true); }, 3000);
+      retries.add(t);
+    }
+    try {
+      const socket = await openAuthenticatedWebSocket(`/ws/racks?rackId=${id}`);
+      if (disposed) { socket.close(); return; }
+      sockets.add(socket);
+      socket.onopen = () => {
+        if (disposed) return;
+        offline.delete(id);
+        disconnected.value = offline.size > 0;
+        if (reconnect) schedule(id, true);
+      };
+      socket.onmessage = message => {
+        if (disposed) return;
+        const event: RackEvent = JSON.parse(message.data);
+        if (event.rackId !== id) return;
+        if (event.type === 'DTU_HEARTBEAT') {
+          const heartbeat = event.data as DtuHeartbeat;
+          heartbeats.value[heartbeat.dtuId] = heartbeat;
+        } else if (event.type === 'PORT_STATUS_CHANGED') {
+          const snapshot = snapshots.value.find(s => s.rack.id === id);
+          if (snapshot) mergeRackStatuses(snapshot, [event.data as PortStatus]);
+        } else schedule(id, ['RACK_STATUS_SNAPSHOT','LINK_CHANGED'].includes(event.type));
+      };
+      socket.onclose = () => { sockets.delete(socket); retry(); };
+    } catch { retry(); }
+  }
+  props.ids.forEach(id => void subscribe(id));
+  cleanup(() => {
+    disposed = true;
+    disconnected.value = false;
+    window.clearTimeout(timer);
+    retries.forEach(t => window.clearTimeout(t));
+    sockets.forEach(s => s.close());
+  });
+}, { immediate: true });
+let ticks = 0;
+const timer = window.setInterval(() => {
+  if (props.view !== 'multi' || disconnected.value || stale.value || ++ticks % 8 === 0) void load(true);
+}, 15000);
 onUnmounted(()=>{request?.abort();window.clearInterval(timer);});
 defineExpose({ load });
 function reorder(i:number, destination = i-1) {
@@ -160,7 +265,8 @@ async function port(id:number) {
             <div v-for="r in candidates" :key="r.rack_id" class="choice">
               <el-checkbox :value="r.rack_id">{{ rackLabel(domains,r.rack_id) }}</el-checkbox>
               <small>{{ r.path }}</small>
-              <small v-for="m in domains.members.filter(m=>m.rack_id===r.rack_id)" :key="m.dtu_id">{{ m.code }} · {{ sourceLabel(m) }}</small>
+              <small v-for="m in domains.members.filter(m=>m.rack_id===r.rack_id)" :key="m.dtu_id">{{ m.code }} · {{ sourceLabel(m) }}
+                <span v-if="heartbeats[m.dtu_id]"> · {{ labels[heartbeats[m.dtu_id].onlineStatus] }} {{ formatDateTime(heartbeats[m.dtu_id].heartbeatTime) }}</span></small>
             </div>
           </el-checkbox-group>
         </template>
@@ -171,7 +277,8 @@ async function port(id:number) {
     </template>
     <template #tools>
       <span v-if="stale" class="warning" role="alert">{{ stale }}</span>
-      <span v-else-if="view==='multi'">当前 {{ snapshots.length }} 柜 · DTU {{ devices.filter(d=>d.device.deviceType==='DTU').length }} · 面板 {{ devices.filter(d=>d.device.deviceType==='ELECTRONIC_PATCH_PANEL').length }} · 交换机 {{ devices.filter(d=>d.device.deviceType==='SWITCH').length }} · 跨柜规划 {{ links.filter(l=>l.crossRack).length }}</span>
+      <span v-else-if="disconnected">实时连接中断，正在重连</span>
+      <span v-if="view==='multi'">当前 {{ snapshots.length }} 柜 · DTU {{ devices.filter(d=>d.device.deviceType==='DTU').length }} · 面板 {{ devices.filter(d=>d.device.deviceType==='ELECTRONIC_PATCH_PANEL').length }} · 交换机 {{ devices.filter(d=>d.device.deviceType==='SWITCH').length }} · 跨柜规划 {{ links.filter(l=>l.crossRack).length }}</span>
       <span v-else>RS-485 单总线 · {{ buses.length }} 台控制器 · 按上报位置排序</span>
       <el-button v-if="link" link type="primary" @click="selected=undefined; layout?.collapseInspector()">取消高亮</el-button>
       <el-button v-if="first" link type="primary" @click="first=undefined; planner?.startEndpoint()">已选 {{ context(first)?.device.deviceId }} · 取消选端</el-button>
@@ -216,15 +323,19 @@ async function port(id:number) {
         <el-button link class="close-inspector" @click="layout?.collapseInspector()">收起</el-button>
         <b>{{ detail?.device.deviceId || rackLabel(domains,focus.rack.id,focus.rack.name) }}</b>
         <p v-if="detail">{{ rackLabel(domains,active?.rack.id,active?.rack.name) }} / U{{ detail.device.startU }} · {{ detail.device.dtuCode ? '实控 '+detail.device.dtuCode : '默认域 '+domains.racks.find(r=>r.rack_id===detail?.device.rackId)?.domain_label }}</p>
-        <p v-if="selectedPort">端口 {{ context(selectedPort)?.ports.find(p=>p.id===selectedPort)?.port_name }}</p>
+        <p v-if="activePort">端口 {{ activePort.port_name }}</p>
+        <p v-if="activePort?.rfid"><strong class="warning">{{ activePort.rfid.warning }}</strong>
+          实测 {{ activePort.rfid.uid || '—' }} · 期望 {{ activePort.rfid.expectedUid || '—' }}</p>
         <p v-if="link">规划 #{{ link.id }} · {{ rackLabel(domains,link.switchRackId,link.switchRackName) }} → {{ rackLabel(domains,link.panelRackId,link.panelRackName) || link.info_point_code }}
           <el-button v-if="link.switchRackId" link type="primary" @click="emit('locate',link.switchRackId,link.port_a_id)">定位交换机</el-button>
           <el-button v-if="link.crossRack" link type="primary" @click="emit('locate',link.panelRackId!,link.port_b_id!)">定位配线架</el-button></p>
-        <RackLinkPlanningPanel ref="planner" explicit-selection :rack-id="focus.rack.id" :snapshot="focus" :domains="domains" :floors="floors" :rooms="rooms"
-          :can-operate="canOperate && !stale && !loading" :selected-link-id="selected" @link-select="select" @refresh="load()" />
       </div>
     </template>
   </WorkbenchLayout>
+  <section v-if="view==='multi' && focus" class="rack-ledger" aria-label="链路台账" :class="{ 'link-focus': link }">
+        <RackLinkPlanningPanel ref="planner" explicit-selection :rack-id="focus.rack.id" :snapshot="focus" :domains="domains" :floors="floors" :rooms="rooms"
+          :can-operate="canOperate && !stale && !loading" :selected-link-id="selected" @link-select="select" @refresh="load()" />
+  </section>
 </template>
 <style scoped>
 .close-inspector{float:right}

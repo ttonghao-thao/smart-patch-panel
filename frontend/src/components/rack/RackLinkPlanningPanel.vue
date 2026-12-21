@@ -1,10 +1,12 @@
 <script setup lang="ts">
+import { useAuthStore } from '../../stores/auth';
+import { readUiPreference, writeUiPreference } from '../../utils/uiPreferences';
 import { rackLabel } from '../../types/rackDomains';
 import { useBasicData } from '../../composables/useBasicData'
 import TypeIcon from "../../icons/TypeIcon.vue"
 import LinkHealth from '../operations/LinkHealth.vue';
 import { ArrowRightBold, Connection, Delete, EditPen } from '@element-plus/icons-vue';
-import { computed, onUnmounted, ref, watch } from 'vue';
+import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import http from '../../api/http';
 import { readApiErrorMessage } from '../../utils/apiError';
@@ -72,20 +74,26 @@ interface MappingSyncPreview {
   rackId: number;
   dtuId: number;
   dtuCode?: string;
-  onlineStatus?: string;
-  panelCount: number;
-  mappingCount: number;
-  expectedMappingCount: number;
-  clearMappingCount: number;
+  status: string;
+  message?: string;
+  linkId?: number;
+  missing?: string[];
+  total?: number;
+  queryId: number;
+  reviewId: string;
   outsideCurrentRackPortCount: number;
-  rackPortCounts?: Record<string,number>;
-  hasOutsideCurrentRackPorts: boolean;
-  panels: Array<{
-    panelId: string;
-    rackId?: number;
-    mappingCount: number;
-    expectedMappingCount: number;
-    clearMappingCount: number;
+  ports: Array<{
+    id: number;
+    changed: boolean;
+    blocked: boolean;
+    mqtt_msg_id: string;
+    panel_id: string;
+    port_no: number;
+    rack_id?: number;
+    rack_name?: string;
+    expected_jumper_uid?: string | null;
+    observed_uid?: string | null;
+    physical_payload_timestamp: number;
   }>;
 }
 
@@ -95,13 +103,43 @@ const direct = ref(false);
 const panelDevicePk = ref<number>();
 const panelPortPk = ref<number>();
 const planningVisible = ref(false);
+const endpointVisible = ref(false);
+const moving = ref(false);
+const prefKey = `rack-ledger.${useAuthStore().user?.id}.${props.explicitSelection ? 'multi' : 'single'}`;
+const pref = readUiPreference(prefKey) as { collapsed?: boolean; height?: number } | undefined;
+const collapsed = ref(pref?.collapsed ?? window.innerWidth < 900);
+const ledger = ref<HTMLElement>();
+const ledgerHeight = ref(180);
+resizeLedger(pref?.height || 180);
+watch([collapsed, ledgerHeight], ([hidden, height]) => writeUiPreference(prefKey, { collapsed:hidden, height }));
+let resizing: { y: number; height: number } | undefined;
+
+function resizeLedger(height: number) {
+  ledgerHeight.value = Math.max(144, Math.min(Math.round(window.innerHeight * 0.65), height));
+}
+function startResize(event: PointerEvent) {
+  if (collapsed.value || event.button !== 0) return;
+  (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+  resizing = { y: event.clientY, height: ledgerHeight.value };
+}
+watch(() => props.selectedLinkId, async id => {
+  if (!id) return;
+  collapsed.value = false;
+  if (!filteredLinks.value.some(link => link.id === id)) {
+    linkKeyword.value = linkStateFilter.value = linkSourceFilter.value = '';
+  }
+  await nextTick();
+  const row = ledger.value?.querySelector<HTMLElement>('.link-ledger-row--selected');
+  if (row?.parentElement) row.parentElement.scrollTop += row.getBoundingClientRect().top - row.parentElement.getBoundingClientRect().top;
+});
+
 let infoRequest = 0;
 let mounted = true;
 function writable() {
   return mounted && props.canOperate;
 }
 watch(() => props.canOperate, allowed => {
-  if (!allowed) planningVisible.value = false;
+  if (!allowed) endpointVisible.value = planningVisible.value = false;
 });
 watch(planningVisible, visible => {
   if (!visible) ++infoRequest;
@@ -122,7 +160,7 @@ const linkKeyword = ref('');
 const linkStateFilter = ref('');
 const linkSourceFilter = ref('');
 const infoPointKeyword = ref('');
-let mappingPollTimer: ReturnType<typeof window.setInterval> | undefined;
+let mappingPollTimer: ReturnType<typeof window.setTimeout> | undefined;
 
 const extra = ref<DeviceDetail[]>([]);
 const switchRack = ref<number>();
@@ -193,8 +231,13 @@ const selectedLink = computed(() =>
     ? props.snapshot.plannedLinks.find(link => Number(link.id) === Number(props.selectedLinkId))
     : filteredLinks.value.find(link => Number(link.id) === Number(props.selectedLinkId)) || filteredLinks.value[0]
 );
+type MappingTarget = Pick<PortLink, 'rack_id' | 'dtu_id' | 'dtu_code'>;
 const dtuGroups = computed(() => {
-  const groups = new Map<number, PortLink>();
+  const groups = new Map<number, MappingTarget>();
+  for (const { device } of props.snapshot.deviceDetails) {
+    if (device.deviceType === 'ELECTRONIC_PATCH_PANEL' && device.controllingDtuId && device.rackId)
+      groups.set(device.controllingDtuId, { dtu_id:device.controllingDtuId, dtu_code:device.dtuCode, rack_id:device.rackId });
+  }
   props.snapshot.plannedLinks.forEach((link) => {
     if (link.dtu_id && !groups.has(Number(link.dtu_id))) groups.set(Number(link.dtu_id), link);
   });
@@ -303,6 +346,7 @@ function openPlanning() {
   planningRoomId.value = undefined;
   selectedInfoPointPk.value = undefined;
   infoPoints.value = [];
+  endpointVisible.value = false;
   planningVisible.value = true;
   void loadInfoPoints();
 }
@@ -347,6 +391,7 @@ async function moveEnd(link: PortLink, end: 'SWITCH' | 'PANEL') {
       movingEnd: end, targetPortId: target.id, expectedVersion: link.version
     });
     switchPortPk.value = panelPortPk.value = undefined;
+    endpointVisible.value = false;
     ElMessage.success('规划端点已移动，请核验实际接线');
     emit('refresh');
   } catch (error) {
@@ -367,6 +412,7 @@ async function openInfoPointEditor(link: PortLink) {
   planningRoomId.value = undefined;
   selectedInfoPointPk.value = link.info_point_id ?? undefined;
   infoPoints.value = [];
+  endpointVisible.value = false;
   planningVisible.value = true;
   await loadInfoPoints(false);
 }
@@ -442,7 +488,7 @@ async function reverifyLink(link: PortLink) {
 
 function stopMappingPolling() {
   if (mappingPollTimer) {
-    window.clearInterval(mappingPollTimer);
+    window.clearTimeout(mappingPollTimer);
     mappingPollTimer = undefined;
   }
 }
@@ -451,7 +497,11 @@ async function pollMappingCommand(commandId: number, rackId: number) {
   try {
     const { data } = await http.get<MappingCommandStatus>(`/racks/${rackId}/mapping-sync/commands/${commandId}`);
     mappingCommand.value = data;
-    if (!data.terminal) return;
+    if (!mounted) return;
+    if (!data.terminal) {
+      mappingPollTimer = window.setTimeout(() => void pollMappingCommand(commandId, rackId), 2000);
+      return;
+    }
     stopMappingPolling();
     mappingSyncingLinkId.value = undefined;
     mappingSyncingDtuId.value = undefined;
@@ -460,8 +510,14 @@ async function pollMappingCommand(commandId: number, rackId: number) {
     } else {
       ElMessage.error(data.errorMessage || data.resultMessage || `映射同步${data.status}`);
     }
+    const target = recheck.value;
+    recheck.value = undefined;
+    if (target && writable()) {
+      void syncAllMappings({ rack_id:target.rackId, dtu_id:target.dtuId }, target.linkId, true);
+    }
     emit('refresh');
   } catch (error) {
+    recheck.value = undefined;
     stopMappingPolling();
     mappingSyncingLinkId.value = undefined;
     mappingSyncingDtuId.value = undefined;
@@ -473,7 +529,6 @@ function startMappingPolling(commandId: number, rackId: number) {
   stopMappingPolling();
   mappingCommand.value = undefined;
   void pollMappingCommand(commandId, rackId);
-  mappingPollTimer = window.setInterval(() => void pollMappingCommand(commandId, rackId), 2000);
 }
 
 async function syncPlannedLinkMapping(link: PortLink, mode: 'CURRENT' | 'CLEAR') {
@@ -481,15 +536,10 @@ async function syncPlannedLinkMapping(link: PortLink, mode: 'CURRENT' | 'CLEAR')
     ElMessage.warning('该规划链路尚未绑定真实 DTU，不能同步期望映射');
     return;
   }
-  if (mode === 'CURRENT' && !link.mapping_actual_jumper_uid) {
-    ElMessage.warning('当前端口没有新鲜 RFID UID，不能把空值设为期望映射；如需解除约束请使用“清除期望映射”');
-    return;
-  }
+  if (mode === 'CURRENT') return syncAllMappings(link, link.id);
   try {
     await ElMessageBox.confirm(
-      mode === 'CURRENT'
-        ? `确认将端口 ${link.panel_device_id} / ${link.panel_port_id} 当前 RFID UID ${link.mapping_actual_jumper_uid} 设为期望值并下发？`
-        : `确认清除端口 ${link.panel_device_id} / ${link.panel_port_id} 的期望映射？`,
+      `确认清除端口 ${link.panel_device_id} / ${link.panel_port_id} 的期望映射？`,
       '同步期望映射',
       { type: 'warning', confirmButtonText: '确认下发', cancelButtonText: '取消' }
     );
@@ -511,51 +561,88 @@ async function syncPlannedLinkMapping(link: PortLink, mode: 'CURRENT' | 'CLEAR')
   }
 }
 
-async function syncAllMappings(link: PortLink) {
-  if (!link.dtu_id) {
-    ElMessage.warning('该规划链路尚未绑定真实 DTU，不能执行全量同步');
-    return;
-  }
-  let preview: MappingSyncPreview;
+const review = ref<MappingSyncPreview>();
+const panelCount = computed(() => new Set(review.value?.ports.map(p => p.panel_id)).size);
+const confirmedClear = ref(false);
+const approvals = ref<number[]>([]);
+const progress = ref('');
+const changes = computed(() => review.value?.ports.filter(p => p.changed) || []);
+const ready = computed(() => review.value && changes.value.every(p => !p.blocked && approvals.value.includes(p.id))
+  && (!clearCount.value || confirmedClear.value));
+const recheck = ref<MappingSyncPreview>();
+const reading = ref(false);
+const sending = ref(false);
+const clearCount = computed(() => review.value?.ports.filter(p => !p.observed_uid).length || 0);
+let readVersion = 0;
+
+function closeReview() {
+  ++readVersion;
+  reading.value = false;
+  review.value = undefined;
+  progress.value = '';
+  approvals.value = [];
+  confirmedClear.value = false;
+}
+watch([() => props.rackId, () => props.canOperate], closeReview);
+onUnmounted(closeReview);
+
+async function syncAllMappings(link: MappingTarget, linkId?: number, verifyOnly = false) {
+  if (!link.dtu_id || !writable() || reading.value || sending.value || mappingSyncingDtuId.value) return;
+  closeReview();
+  const version = readVersion;
+  const base = `/racks/${link.rack_id}/mapping-sync/dtus/${link.dtu_id}`;
+  reading.value = true;
+  progress.value = verifyOnly ? "正在复核执行后的物理状态" : "正在主动查询 DTU，等待全部目标面板回包";
   try {
-    const response = await http.get<MappingSyncPreview>(
-      `/racks/${link.rack_id}/mapping-sync/dtus/${link.dtu_id}/all/preview`
-    );
-    preview = response.data;
+    const { data: query } = await http.post<{ queryId: number }>(`${base}/live-preview`, null, { params:{ linkId } });
+    while (version === readVersion) {
+      const { data } = await http.get<MappingSyncPreview>(`${base}/live-preview/${query.queryId}`);
+      if (version !== readVersion || !writable()) return;
+      if (data.status === 'success' && data.reviewId && data.ports?.length) {
+        if (verifyOnly) {
+          const differences = data.ports.filter(p => p.changed).length;
+          const text = `物理复核 #${query.queryId}，${differences} 个端口与平台期望不符。未独立读回设备期望配置。`;
+          if (differences) ElMessage.warning(text);
+          else ElMessage.info(text);
+          emit('refresh');
+        } else review.value = data;
+        return;
+      }
+      if (!['running', 'pending'].includes(data.status)) {
+        ElMessage.error([data.message || '未取得完整的配线架采样', ...(data.missing || [])].join(' · '));
+        return;
+      }
+      if (data.total && data.missing) progress.value = `已收到 ${data.total - data.missing.length}/${data.total}，等待 ${data.missing.join('、')}，按各面板最新上报核对`;
+      await new Promise(resolve => window.setTimeout(resolve, 2000));
+    }
+
   } catch (error) {
-    ElMessage.error(readApiErrorMessage(error, 'DTU 映射影响预检失败'));
-    return;
+    if (version === readVersion) ElMessage.error(readApiErrorMessage(error, 'DTU 采集失败，未下发映射'));
+  } finally {
+    if (version === readVersion) reading.value = false;
   }
-  const panelLabels = preview.panels.slice(0, 5).map((panel) => `${panel.panelId}（${panel.mappingCount} 端口）`);
-  if (preview.panels.length > 5) panelLabels.push(`等 ${preview.panelCount} 台配线架`);
-  const breakdown=Object.entries(preview.rackPortCounts || {}).map(([id,count])=>
-    (props.domains?.racks.find(r=>r.rack_id===Number(id))?.path || id)+' '+count+' 端口').join('、');
-  const outsideWarning = preview.hasOutsideCurrentRackPorts
-    ? `其中 ${preview.outsideCurrentRackPortCount} 个端口不在当前机柜，仍会一并下发。`
-    : '';
-  const offlineWarning = String(preview.onlineStatus || '').toUpperCase() === 'ONLINE'
-    ? ''
-    : `当前 DTU 状态为 ${preview.onlineStatus || 'UNKNOWN'}，发布不代表设备已经执行。`;
-  try {
-    await ElMessageBox.confirm(
-      `DTU ${preview.dtuCode || link.dtu_code || link.dtu_id} 涉及 ${preview.panelCount} 台配线架、${preview.mappingCount} 个端口：${preview.expectedMappingCount} 个下发期望 UID，${preview.clearMappingCount} 个空 UID 将清除约束。配线架：${panelLabels.join('、')}。${breakdown}。${outsideWarning}${offlineWarning}确认同步该 DTU 全部端口映射？`,
-      '同步该 DTU 全部端口映射',
-      { type: 'warning', confirmButtonText: '确认全量下发', cancelButtonText: '取消' }
-    );
-  } catch {
-    return;
-  }
-  if (!writable()) return;
-  mappingSyncingDtuId.value = Number(link.dtu_id);
+}
+
+async function confirmMappings() {
+  const preview = review.value;
+  if (!preview || !writable() || sending.value || !ready.value) return;
+  sending.value = true;
   try {
     const { data } = await http.post<{ commandId: number; mappingCount: number }>(
-      `/racks/${link.rack_id}/mapping-sync/dtus/${link.dtu_id}/all`
+      `/racks/${preview.rackId}/mapping-sync/dtus/${preview.dtuId}/live-preview/confirm`,
+      { queryId: preview.queryId, reviewId: preview.reviewId, approvedIds: approvals.value, confirmClear: confirmedClear.value }
     );
     ElMessage.info(`已发布 ${data.mappingCount} 条映射，正在等待 7.11 response（命令 ${data.commandId}）`);
-    startMappingPolling(data.commandId, link.rack_id);
+    if (mounted) {
+      recheck.value = preview;
+      mappingSyncingDtuId.value = preview.dtuId;
+      startMappingPolling(data.commandId, preview.rackId);
+    }
   } catch (error) {
-    mappingSyncingDtuId.value = undefined;
-    ElMessage.error(readApiErrorMessage(error, '全量映射同步失败'));
+    ElMessage.error(readApiErrorMessage(error, '下发结果未确认，请核对命令记录'));
+  } finally {
+    closeReview();
+    sending.value = false;
   }
 }
 
@@ -688,9 +775,11 @@ async function removeLink(link: PortLink) {
 
 <template>
   <div class="rack-link-planning-panel">
-    <section v-if="canOperate" class="planning-section endpoint-planning-section">
+    <el-dialog v-if="canOperate" v-model="endpointVisible" append-to-body width="min(720px, 94vw)"
+      :title="moving ? '移动规划端点' : '新建链路'">
+    <section class="planning-section endpoint-planning-section">
       <div class="planning-heading">
-        <h4>新建链路</h4>
+        <h4>选择端口</h4>
         <el-tag :type="selectedSwitchPort && (direct || selectedPanelPort) ? 'success' : 'info'">
           {{ selectedSwitchPort && (direct || selectedPanelPort) ? '已选择端口' : '请选择端口' }}
         </el-tag>
@@ -743,17 +832,41 @@ async function removeLink(link: PortLink) {
         </div>
       </div>
 
-      <div v-if="canOperate" class="rack-link-actions endpoint-create-action">
+      <div v-if="canOperate && !moving" class="rack-link-actions endpoint-create-action">
         <el-alert v-if="planningError" type="error" :title="planningError" :closable="false" />
         <el-button type="primary" :icon="Connection" :disabled="!selectedSwitchPort || (!direct && !selectedPanelPort)" @click="checkAndOpenPlanning" :loading="checkingEndpoints">继续选择信息点</el-button>
       </div>
+        <div v-if="moving && selectedLink && selectedLink.source === 'MANUAL'">
+          <small>在上方选择空闲端口，可移动此链路的对应端点。</small>
+          <el-button size="small" :disabled="!selectedSwitchPort || !eligible(selectedSwitchPort) || saving" @click="moveEnd(selectedLink, 'SWITCH')">移动交换机端</el-button>
+          <el-button v-if="selectedLink.port_b_id && !direct" size="small" :disabled="!selectedPanelPort || !eligible(selectedPanelPort) || saving" @click="moveEnd(selectedLink, 'PANEL')">移动配线架端</el-button>
+        </div>
     </section>
+    </el-dialog>
 
-    <section class="planning-section">
-      <div class="planning-heading">
-        <h4>链路台账</h4>
-        <el-tag type="info">{{ snapshot.plannedLinks.length }} 条</el-tag>
-      </div>
+    <div v-if="!collapsed" class="ledger-grip" role="separator" tabindex="0" aria-label="调整链路台账高度"
+      aria-orientation="horizontal" :aria-valuenow="ledgerHeight" @pointerdown="startResize"
+      @pointermove="resizing && resizeLedger(resizing.height + resizing.y - $event.clientY)"
+      @lostpointercapture="resizing = undefined" @keydown.up.prevent="resizeLedger(ledgerHeight + 24)"
+      @keydown.down.prevent="resizeLedger(ledgerHeight - 24)" />
+    <div class="ledger-bar">
+      <h4>链路台账</h4>
+      <el-tag type="info" size="small">{{ filteredLinks.length }} / {{ snapshot.plannedLinks.length }} 条</el-tag>
+      <el-button v-if="canOperate" type="primary" size="small" :icon="Connection" @click="moving=false; endpointVisible=true">新建链路</el-button>
+      <el-dropdown v-if="canOperate && dtuGroups.length" @command="syncAllMappings($event)" trigger="click">
+        <el-button size="small" :loading="reading || !!mappingSyncingDtuId" :disabled="sending || !!mappingSyncingLinkId">DTU 期望映射下发 ▾</el-button>
+        <template #dropdown>
+          <el-dropdown-menu>
+            <el-dropdown-item v-for="target in dtuGroups" :key="target.dtu_id" :command="target">
+              采集 {{ target.dtu_code || 'DTU ' + target.dtu_id }} 全部端口 RFID
+            </el-dropdown-item>
+          </el-dropdown-menu>
+        </template>
+      </el-dropdown>
+      <el-button link :aria-expanded="!collapsed" @click="collapsed=!collapsed">{{ collapsed ? '展开台账' : '收起台账' }}</el-button>
+    </div>
+    <section v-show="!collapsed" ref="ledger" class="planning-section ledger-body" :style="{height:ledgerHeight+'px'}">
+      <div class="ledger-search">
       <div class="link-ledger-filters">
         <el-input v-model="linkKeyword" clearable placeholder="搜索设备、端口、信息点或 DTU" />
         <el-select v-model="linkStateFilter" clearable placeholder="全部核验状态">
@@ -780,12 +893,14 @@ async function removeLink(link: PortLink) {
         >
           <span class="link-ledger-path" :title="ledgerPath(link)">
             {{ ledgerPath(link) }}
+            <small class="ledger-uid">{{ link.port_b_id ? '实测 ' + (link.mapping_actual_jumper_uid || '—') + ' · 期望 ' + (link.mapping_expected_jumper_uid || '—') + ' · ' + (link.mapping_version ? mappingStatusLabel(link.mapping_sync_status) : '未配置') : '直连 · RFID 不适用' }}</small>
           </span>
           <el-tag size="small" :type="portStateMeta(link.verification_state).type">{{ portStateMeta(link.verification_state).label }}</el-tag>
         </button>
       </div>
       <el-empty v-else :description="snapshot.plannedLinks.length ? '没有符合筛选条件的链路' : '暂无规划链路'" :image-size="54" />
 
+      </div>
       <article v-if="selectedLink" class="selected-link-detail">
         <LinkHealth :filter="{linkId:Number(selectedLink.id)}" />
         <div class="selected-link-heading">
@@ -829,12 +944,8 @@ async function removeLink(link: PortLink) {
           </dd>
         </dl>
         <span v-if="mappingCommand?.commandId" class="mapping-command-hint">最近命令 {{ mappingCommand.commandNo || mappingCommand.commandId }}：{{ mappingCommand.status }}</span>
-        <div v-if="canOperate && selectedLink.source === 'MANUAL'">
-          <small>在上方选择空闲端口，可移动此链路的对应端点。</small>
-          <el-button size="small" :disabled="!selectedSwitchPort || !eligible(selectedSwitchPort) || saving" @click="moveEnd(selectedLink, 'SWITCH')">移动交换机端</el-button>
-          <el-button v-if="selectedLink.port_b_id && !direct" size="small" :disabled="!selectedPanelPort || !eligible(selectedPanelPort) || saving" @click="moveEnd(selectedLink, 'PANEL')">移动配线架端</el-button>
-        </div>
         <div v-if="canOperate" class="planned-link-actions">
+          <el-button v-if="selectedLink.source === 'MANUAL'" text type="primary" @click="moving=true; endpointVisible=true">移动端点</el-button>
           <el-button v-if="selectedLink.port_b_id" text type="primary" :loading="verifyingLinkId === Number(selectedLink.id)" @click="reverifyLink(selectedLink)">重新核验</el-button>
           <el-button v-if="selectedLink.dtu_id" text type="primary" :loading="mappingSyncingLinkId === Number(selectedLink.id)" @click="syncPlannedLinkMapping(selectedLink, 'CURRENT')">采用当前 UID</el-button>
           <el-button v-if="selectedLink.dtu_id" text type="warning" :loading="mappingSyncingLinkId === Number(selectedLink.id)" @click="syncPlannedLinkMapping(selectedLink, 'CLEAR')">清除期望映射</el-button>
@@ -843,16 +954,46 @@ async function removeLink(link: PortLink) {
         </div>
       </article>
 
-      <div v-if="canOperate && dtuGroups.length" class="dtu-sync-groups">
-        <div class="dtu-sync-copy">
-          <span class="dtu-sync-title">DTU 期望映射下发</span>
-          <small>将数据库中该 DTU 全部配线架端口的期望 UID 下发到设备；空 UID 将清除对应约束</small>
-        </div>
-        <div class="dtu-sync-actions">
-          <el-button v-for="link in dtuGroups" :key="link.dtu_id" size="small" :loading="mappingSyncingDtuId === Number(link.dtu_id)" @click="syncAllMappings(link)">同步 {{ link.dtu_code || `DTU ${link.dtu_id}` }} 全部端口映射</el-button>
-        </div>
-      </div>
     </section>
+
+    <el-dialog :model-value="reading || !!review" append-to-body width="min(1020px, 94vw)"
+      :title="review?.linkId ? '采用当前 UID · 单端口' : '同步该 DTU 全部端口映射'" :close-on-click-modal="false" :show-close="!sending"
+      :close-on-press-escape="!sending" @close="closeReview">
+      <el-alert v-if="reading" :title="progress" :closable="false" />
+      <template v-if="review">
+        <p>DTU {{ review.dtuCode }} · 查询 #{{ review.queryId }} · 按查询后 {{ panelCount }} 个在线面板最新上报核对，共 {{ review.ports.length }} 个端口，涉及其他机柜或未上架 {{ review.outsideCurrentRackPortCount }} 个。</p>
+        <p>保持 {{ review.ports.length - changes.length }} 项，变更 {{ changes.length }} 项，已批准 {{ approvals.length }} 项，空端口 {{ clearCount }} 个。请逐项确认，未全部批准不会下发。</p>
+        <el-table :data="review.ports" max-height="400" size="small" border>
+          <el-table-column label="采用" width="104" fixed>
+            <template #default="{row}">
+              <span v-if="row.blocked">未规划，禁止</span>
+              <el-checkbox-group v-else-if="row.changed" v-model="approvals">
+                <el-checkbox :value="row.id">批准</el-checkbox>
+              </el-checkbox-group>
+              <span v-else>已核对一致</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="所在机柜" min-width="108"><template #default="{row}">{{ row.rack_name || '未上架' }} {{ row.rack_id ? '#' + row.rack_id : '' }}</template></el-table-column>
+          <el-table-column prop="panel_id" label="配线架" min-width="142" />
+          <el-table-column prop="port_no" label="端口" width="58" />
+          <el-table-column prop="raw_dtu_status" label="物理状态" width="128" />
+          <el-table-column prop="mqtt_msg_id" label="上报 msg_id" min-width="130" show-overflow-tooltip />
+          <el-table-column label="硬件采样时间" min-width="148"><template #default="{row}">{{ new Date(row.physical_payload_timestamp).toLocaleString() }}</template></el-table-column>
+          <el-table-column label="原期望 UID" min-width="152"><template #default="{row}">{{ row.expected_jumper_uid || '未设置' }}</template></el-table-column>
+          <el-table-column label="实测 → 新期望 UID" min-width="156"><template #default="{row}">{{ row.observed_uid || '空端口' }}</template></el-table-column>
+          <el-table-column label="操作" width="80"><template #default="{row}">
+            <el-tag :type="!row.observed_uid ? 'danger' : row.expected_jumper_uid === row.observed_uid ? 'info' : 'warning'">
+              {{ !row.changed ? '保持' : row.observed_uid ? '更新' : '清除' }}
+            </el-tag>
+          </template></el-table-column>
+        </el-table>
+        <el-checkbox v-if="clearCount" v-model="confirmedClear">确认清除 {{ clearCount }} 个空端口的设备期望约束（含原本为空的端口）</el-checkbox>
+      </template>
+      <template #footer>
+        <el-button :disabled="sending" @click="closeReview">取消</el-button>
+        <el-button v-if="review" type="primary" :loading="sending" :disabled="!ready" @click="confirmMappings">{{ review.linkId ? '确认单端下发' : '确认全量下发' }}</el-button>
+      </template>
+    </el-dialog>
 
     <el-dialog
       v-model="planningVisible"
@@ -960,6 +1101,30 @@ async function removeLink(link: PortLink) {
 </template>
 
 <style scoped>
+.ledger-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.ledger-uid { display: block; user-select: text; color: var(--spp-text-muted); margin-top: 4px; white-space: normal; overflow-wrap: anywhere; }
+.ledger-bar h4 { margin: 0; }
+.ledger-bar .el-tag { margin-right: auto; }
+.ledger-grip {
+  height: 10px;
+  cursor: ns-resize;
+  touch-action: none;
+  background: linear-gradient(#b8c5d8, #b8c5d8) center / 54px 4px no-repeat;
+}
+.ledger-grip:hover { background-color: var(--el-color-primary-light-9); }
+.ledger-body { overflow: auto; align-content: start; }
+.ledger-search { min-width: 0; display: grid; gap: 8px; align-content: start; }
+.ledger-body .dtu-sync-groups { grid-column: 1 / -1; }
+@container rack-planning (min-width: 880px) {
+  .ledger-body:has(.selected-link-detail) { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .ledger-body .selected-link-detail { max-height: 100%; overflow: auto; }
+}
+
 .rack-link-planning-panel,
 .planning-section,
 .planned-link-list {

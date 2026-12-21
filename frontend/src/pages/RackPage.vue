@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { reconcileRack } from '../utils/rackUpdates';
 import { Delete, Download, Edit, Plus, Refresh, Upload } from '@element-plus/icons-vue';
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
@@ -59,7 +60,7 @@ async function loadDomains() {
   try {
     const {data}=await http.get<Domains>('/dtu-management-domains');
     if(version!==scopeRequest || !Array.isArray(data?.racks)) return;
-    domains.value=withRackCodes(data);
+    domains.value=reconcileRack(domains.value, withRackCodes(data));
     domainError.value=false;
     if(view.value==='multi' && !ids.value.length) chooseGroup();
   } catch { if(version===scopeRequest) domainError.value=true; }
@@ -282,7 +283,7 @@ const allPorts = computed(() => (snapshot.value?.deviceDetails || []).flatMap((d
   detail.ports
 ));
 const statusCounts = computed(() => {
-  const counts = { IDLE: allPorts.value.filter((port) => (port.link_state || 'IDLE') === 'IDLE').length, DIRECT: 0, PENDING: 0, CORRECT: 0, ERROR: 0, UNKNOWN: 0 };
+  const counts = { IDLE: allPorts.value.filter((port) => (port.rfid?.displayStatus || port.link_state || 'IDLE') === 'IDLE').length, DIRECT: 0, PENDING: 0, CORRECT: 0, ERROR: 0, UNKNOWN: 0 };
   (snapshot.value?.plannedLinks || []).forEach((link) => {
     const state = link.verification_state || 'PENDING';
     counts[state === 'IDLE' ? 'PENDING' : state] += 1;
@@ -345,7 +346,7 @@ async function loadVisualization() {
   if (selectedLinkId.value && !rackStore.snapshot?.plannedLinks.some((link) => Number(link.id) === selectedLinkId.value)) {
     selectedLinkId.value = undefined;
   }
-  rackStore.connect(selectedRackId.value);
+  if (view.value === 'single') void rackStore.connect(selectedRackId.value);
 }
 
 async function loadDeviceModels() {
@@ -392,10 +393,11 @@ async function loadLocationOptions() {
 async function refreshAll() {
   void collaboration.value?.load();
   await Promise.all([loadDomains(), loadLocationOptions(), loadDeviceModels(), loadAvailableDevices()]);
+  const previousRack = selectedRackId.value;
   await loadRacks();
   if (view.value==='multi' && !ids.value.length) chooseGroup();
   if (route.query.scope) drawer.value?.open(dtu.value);
-  await loadVisualization();
+  if (previousRack === selectedRackId.value) await loadVisualization();
 }
 
 function handleFilterBuildingChange() {
@@ -585,11 +587,23 @@ function onRackKeydown(event: KeyboardEvent) {
   rackStore.selectPort();
 }
 
+watch(view, mode => {
+  if (mode === 'single' && selectedRackId.value) void rackStore.connect(selectedRackId.value, true);
+  else rackStore.disconnect();
+});
+const calibration = window.setInterval(() => {
+  const id = selectedRackId.value;
+  if (!id || view.value !== 'single' || rackStore.loading) return;
+  if (!rackStore.snapshot || rackStore.disconnected || rackStore.stale) void rackStore.load(id);
+  else if (Date.now() - rackStore.lastRefresh >= 30000) rackStore.queueUpdate(id);
+}, 15000);
+
 onMounted(() => {
   window.addEventListener('keydown', onRackKeydown);
   void refreshAll();
 });
 onUnmounted(() => {
+  window.clearInterval(calibration);
   window.removeEventListener('keydown', onRackKeydown);
   rackStore.disconnect();
 });
@@ -624,7 +638,7 @@ async function onPortClick(port: RackPort | WorkbenchPort) {
   rackStore.selectPort(portId);
   const rackId = selectedRackId.value;
   const plan = snapshot.value?.plannedLinks.find(link => link.port_a_id === portId || link.port_b_id === portId);
-  if (plan?.crossRack) selectedLinkId.value = plan.id;
+  selectedLinkId.value = plan?.id;
   if (!canOperate.value || rackStore.stale || !snapshot.value || !rackId || checkingQuickLink.value) return;
   const context = portContext(portId);
   if (!context || !['SWITCH', 'PANEL'].includes(context.kind)) {
@@ -690,6 +704,15 @@ function changeWorkspaceMode(mode: RackWorkspaceMode) {
   quickFirstPortId.value = undefined;
   rackStore.selectPort();
   selectedLinkId.value = undefined;
+}
+
+function locateLedgerLink(link: PortLink) {
+  selectLink(link);
+  const port = allPorts.value.find(p => p.id === link.port_a_id || p.id === link.port_b_id);
+  if (port) {
+    rackStore.selectPort(port.id);
+    document.querySelector<HTMLElement>(`.rack-left-panel [data-rack-port-id="${port.id}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }
 }
 
 function selectLink(link: PortLink) {
@@ -1151,6 +1174,7 @@ function readError(error: unknown) {
       <el-button size="small" @click="downloadBlob('/rack/planned-links/export','rack-plans.xlsx')">导出规划</el-button>
       <el-button size="small" @click="drawer?.open(dtu || localScope?.default_dtu_id)">管理范围{{ canOperate?'配置':'' }}</el-button>
       <span v-if="domainError || rackStore.stale" role="alert">读取失败，数据可能已过期</span>
+      <span v-else-if="view==='single' && rackStore.disconnected">实时连接中断，正在重连</span>
       <template v-if="view==='single' && localScope">
         <span>默认域 {{ localScope.domain_label }} · 跨柜规划 {{ remoteLinks.length }}</span>
         <el-button v-for="m in membership" :key="m.dtu_id" link type="primary" @click="locateController(m.dtu_id)">{{ m.code }} · {{ sourceLabel(m) }}</el-button>
@@ -1252,7 +1276,11 @@ function readError(error: unknown) {
           <span><i class="port-dot error"></i>错误 {{ statusCounts.ERROR }}</span>
           <span><i class="port-dot unknown"></i>未知 {{ statusCounts.UNKNOWN }}</span>
           <span>直连 {{ statusCounts.DIRECT }}</span>
+          <span v-if="allPorts.some(p => p.rfid?.displayStatus === 'ERROR')"><i class="port-dot error"></i>RFID 异常端口 {{ allPorts.filter(p => p.rfid?.displayStatus === 'ERROR').length }}</span>
           <span><i class="port-dot pending"></i>核验中 {{ statusCounts.PENDING }}</span>
+          <template v-for="m in membership" :key="m.dtu_id">
+            <small v-if="rackStore.heartbeats[m.dtu_id]">{{ m.code }} · {{ rackStore.heartbeats[m.dtu_id].onlineStatus }} · 心跳 {{ rackStore.heartbeats[m.dtu_id].heartbeatTime }}</small>
+          </template>
           <span title="未选线路弱化，颜色表示配线架 RFID 核验状态">规划链路 {{ snapshot.plannedLinks.length }}</span>
         </div>
       </template>
@@ -1286,7 +1314,7 @@ function readError(error: unknown) {
           :rooms="rooms"
           :can-operate="canOperate && !rackStore.stale"
           :selected-link-id="selectedLinkId"
-          @link-select="selectLink"
+          @link-select="locateLedgerLink"
           @refresh="loadVisualization"
         />
       </template>

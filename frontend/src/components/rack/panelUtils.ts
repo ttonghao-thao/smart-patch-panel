@@ -26,7 +26,8 @@ export function statusLabel(status?: PortStatus) {
 
 export function portTooltip(port: DevicePort) {
   const planned = port.status === 'direct' ? '直连信息点' : port.plannedLinkedTo ? `${port.plannedLinkedTo.deviceId}/${port.plannedLinkedTo.portId}` : '无';
-  return `${port.portName} · ${statusLabel(port.status)}\n规划连接：${planned}`;
+  const evidence = port.rfid ? ` · ${port.rfid.warning || 'RFID'} · 实测 ${port.rfid.uid || '—'} · 期望 ${port.rfid.expectedUid || '—'}` : '';
+  return `${port.portName}${evidence} · ${statusLabel(port.status)}\n规划连接：${planned}`;
 }
 
 export function businessPorts(ports: DevicePort[]) {

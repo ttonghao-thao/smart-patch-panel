@@ -192,7 +192,7 @@ function portStyle(port: DevicePort) {
   position: absolute;
   box-sizing: border-box;
   padding: 0;
-  border: 1px solid transparent;
+  border: 0;
   background: transparent;
   pointer-events: auto;
   cursor: pointer;

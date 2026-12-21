@@ -215,6 +215,7 @@ onUnmounted(() => {
         :cy="selectedPath.from.y"
         r="9"
         class="drag-handle"
+        @click.stop
         @pointerdown="beginDrag($event, selectedPath.raw, 'SWITCH')"
       />
       <circle
@@ -222,6 +223,7 @@ onUnmounted(() => {
         :cy="selectedPath.to.y"
         r="9"
         class="drag-handle"
+        @click.stop
         @pointerdown="beginDrag($event, selectedPath.raw, 'PANEL')"
       />
     </template>

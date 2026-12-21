@@ -38,6 +38,15 @@ public class NmsCommandDispatchService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "DTU id is required");
         }
         Map<String, Object> dtu = jdbcTemplate.queryForMap("select id, code, customer_id from dtu_controllers where id = ?", dtuId);
+        if ("SYNC_PORT_MAPPING".equals(commandType) || "SYNC_ALL_MAPPING".equals(commandType)) {
+            statusCommandTracker.lockDtu(dtuId);
+            if (Boolean.TRUE.equals(jdbcTemplate.queryForObject("""
+                select exists(select from commands where target_type='DTU' and target_id=?
+                    and command_type in ('SYNC_PORT_MAPPING','SYNC_ALL_MAPPING') and status in ('pending','running'))
+                """, Boolean.class, dtuId))) {
+                throw new com.smartpatch.panel.rack.RackConflictException("该 DTU 已有映射命令等待响应，请先核对执行结果");
+            }
+        }
         if (statusCommandTracker.isStatusTopicCommand(commandType)) {
             statusCommandTracker.lockDtu(dtuId);
         }

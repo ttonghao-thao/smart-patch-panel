@@ -119,3 +119,9 @@ RackController 按一次可重复读事务组装多个 RackVisualizationService 
 Snmp4jNmsSwitchCollector 继续拥有 transport、凭据和 WALK 游标。MibTables 按整段索引组合列。IF、FDB、VLAN、LLDP、ENTITY、IP 各自保留可用性。v1/v2c 沿用 GETNEXT、每列 32768 行上限、总时限和重复游标保护。附加域按列检查时间预算，单列仍受总时限限制。SwitchPollScheduler 及 AccessPolling 各自复用原有队列。MibEvidence 在来源校验通过的采样事务内批量写邻居，旧记录按 app.nms.mac-days 清理。
 
 设备每轮用当前接口重建绑定，默认逻辑实例的 ENTITY 端口引用只接受指向 ifIndex 的 RowPointer。名称候选冲突或多个接口争用同一配置端口时不绑定。监控复用原有角色、事件和宽限期，补相邻完整轮次、覆盖范围、agent 时钟及邻居角色校验。[模型](DOMAIN_MODEL.md#标准-mib-证据) · [实施证据](changes/2026-12-21-mib.md)
+
+## 机柜动态更新与采集
+
+PortOverviewRealtimeService 在提交后按活动面板实际位置通知机柜。心跳只更新摘要。单柜 rackVisualization 和多柜 RackCollaboration 合并观测事件后读取 port-statuses、planned-links，按标识更新对象。结构变化和重连重新校准快照，失败保留已有画布。多柜按可见柜订阅并按链路 ID 去重。
+
+NmsMappingSyncService 通过原命令服务和 MqttStatusCommandTracker 发起查询。服务端在预览和确认时都检查最新面板上报与已采纳物理观测。设备控制行锁、预览消费记录和映射版本用于并发检查。MQTT 在数据库事务期间发布，事务无法撤回已发指令。失联时先查命令与设备结果，不自动重发。

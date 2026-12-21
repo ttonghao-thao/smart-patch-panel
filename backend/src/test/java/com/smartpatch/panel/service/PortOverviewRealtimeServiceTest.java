@@ -16,7 +16,7 @@ class PortOverviewRealtimeServiceTest {
 
     private final JdbcTemplate jdbcTemplate = org.mockito.Mockito.mock(JdbcTemplate.class);
     private final PortOverviewEventBroadcaster broadcaster = org.mockito.Mockito.mock(PortOverviewEventBroadcaster.class);
-    private final PortOverviewRealtimeService service = new PortOverviewRealtimeService(jdbcTemplate, broadcaster);
+    private final PortOverviewRealtimeService service = new PortOverviewRealtimeService(jdbcTemplate, broadcaster, org.mockito.Mockito.mock(com.smartpatch.panel.rack.RackEventPublisher.class));
 
     @Test
     void resolvesPanelDeviceAndBroadcastsOnlyLightweightInvalidationData() {

@@ -173,7 +173,12 @@ function flip(id: number) {
   else rear.value.add(id);
 }
 watch(layers, () => writeUiPreference(key, { layers: layers.value }), { deep: true });
-watch([racks, visible, group, layers, zoom, rear, () => props.cascades, () => props.domains],
+const geometryKey = computed(() => JSON.stringify(props.snapshots.map(s => [
+  s.rack.id, s.rack.capacityU, s.devices.map(d => [d.id,d.startU,d.uHeight,d.modelId]),
+  s.deviceDetails.map(d => d.ports.map(p => [p.id,p.xRatio,p.yRatio,p.widthRatio,p.heightRatio]))
+])));
+const routeKey = computed(() => group.value.map(l => [l.id,l.port_a_id,l.port_b_id,l.verification_state].join('/')).join(','));
+watch([geometryKey, routeKey, layers, zoom, rear, () => props.cascades, () => props.domains],
   schedule, { deep: true, flush: 'post' });
 watch([gap, bridgeHeight], () => { if (autoFit.value) { fit(); viewport.value?.scrollTo(0, 0); } }, { flush: 'post' });
 watch(page, () => { hovered.value = undefined; });

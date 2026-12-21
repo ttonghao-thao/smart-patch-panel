@@ -73,7 +73,7 @@
 | 型号配置 | PUT /api/device-model-management/models/{id}/configuration；panel-configuration为受限样张/端口保存；removed_port_ids必须与服务端差集一致；字段由DeviceModelManagementService解析 |
 | 规划创建/预检 | POST /api/racks/{rackId}/planned-links及/precheck；portAId/portBId（亦接受snake_case），portBId 为空表示直连，portAId 必须是交换机端口主键，直连创建必填 infoPointId；label 可选 |
 | 移动/信息点 | PATCH .../planned-links/{linkId}/endpoint：movingEnd、targetPortId、expectedVersion、可选traceId（接受snake_case）；PUT .../info-point：仅经配线架的手工链路允许 infoPointId 为空 |
-| 核验/映射 | POST .../{linkId}/verify 向目标 panel_id 发送 READ_PANEL_STATUS，发布成功返回 PENDING；无有效目标、离线或同类查询在途返回 409，缺少规划返回 404；7.7 完成查询，目标端口缺失、旧回包及超时记 UNKNOWN；mapping-sync接mode（默认CURRENT）/jumperUid；DTU all发送前GET all/preview，范围跨整个DTU；GET mapping-sync/commands/{commandId}读结果 |
+| 核验/映射 | POST .../{linkId}/verify 向目标 panel_id 发送 READ_PANEL_STATUS，发布成功返回 PENDING；无有效目标、离线或同类查询在途返回 409，缺少规划返回 404；7.7 完成查询，目标端口缺失、旧回包及超时记 UNKNOWN；单端 mapping-sync 保留 VALUE / CLEAR，直接 CURRENT 或省略模式返回 409，采用现场值走下述实时预览。历史恢复保留 GET all/preview 和 POST all，仅用于已保存策略重发；GET mapping-sync/commands/{commandId}读结果 |
 | 控制测试 | POST /api/system/control-interface-test/commands：{dtuId,command,target,params}，dtuId为DTU台账主键；options/topology提供真实选择；GET commands/{commandId}读取结果和关联的MQTT回包 |
 | MQTT配置 | POST/PUT /api/system/mqtt-configs：client_id/broker_uri/username/password/root_topic/customer_id/enabled；client_id由环境约束；专用响应脱敏；root_topic支持多层并统一规范化。管理员 POST /api/system/mqtt-configs/{id}/test 返回 id、mqtt_status、message。启用行复用已订阅连接或立即建立长期连接，失败开启新一轮重试。停用行只短暂探测 |
 | 发现/配置下发 | POST /api/mqtt/broadcast/discover可带customerId/customer_id。POST /config含customer_id、scope=ALL或SELECTED、SELECTED时含非空dtu_ids、config_version、可选force_apply及items；ALL走租户广播并由GET config/{messageId}跟踪，SELECTED逐台创建APPLY_DTU_CONFIG命令并返回commands及PUBLISHED/PARTIAL_FAILED/FAILED |
@@ -443,3 +443,12 @@ Trap 汇总行增加最近一条 trap_id 和 port_check（UP、DOWN、UNKNOWN、
 scope 表示已核对的二层网络与 VRF 组合，可用字母、数字、点、斜线、短横线、下划线，最长 80 字符。gateway 最多 128 对三层 ifIndex 到 VLAN 映射。空对象关闭邻居采集。contexts 最多 32 个 VLAN，限 1–4094，仅在设备明确支持独立 VLAN community 时启用，启用后只取指定上下文 FDB。设备无覆盖策略时继承活动 nms_mib_profiles.capability_json.standardMib，结构同 policy。网关观测为默认 SNMP 实例，未枚举 VRF。
 
 终端、扫描和观测返回 switch_mgmt_ip、endpoint_ips（逗号分隔）、network_scope、vlan_candidates、fdb_status、ip_conflict。终端及观测 evidence 为各 IP 来源的 JSON 数组字符串。原扫描 ip_address 始终为管理 IP。扫描范围不完整时目标标 UNKNOWN / FDB_PARTIAL，可复查。graph.paths.detail 补充 FDB 证据 ID、scope、vlan、候选、IP、attachment、冲突与 LLDP 管理地址。LLDP 可含本端 local_chassis 与远端 chassis_subtype，仅同客户双向 MAC 型机箱身份、接口名型端口互证时设置 reciprocal。原有路径类型保留。
+
+## 机柜实时映射 REST
+
+ADMIN / SUPER_ADMIN 以 `/api/racks/{rackId}/mapping-sync/dtus/{dtuId}/live-preview` 为基址。
+
+- POST 发起 READ_PANEL_STATUS，返回 queryId、status。可选 linkId 限定活动链路的面板和待写端口。
+- GET `/{queryId}` 取得进度、total、missing，完成后取得 reviewId、ports、rackPortCounts 和 outsideCurrentRackPortCount。按租户、DTU、面板与查询窗口选择最新 7.7，允许周期上报，核对原始 ports 与已接纳观测。7.7 无请求 ID，不保证特定上报由查询触发。
+- POST `/confirm` 提交 queryId、reviewId、approvedIds（变更行 id）及 confirmClear，服务端重验后返回 commandId、mappingCount。无有效预览、变更未全批准、目标变化或证据不足时拒绝。沿用命令结果查询及原 7.11。未变更任何 MQTT 字段。
+- 机柜 WebSocket 的 DTU_HEARTBEAT 携带心跳摘要，RFID_STATUS_CHANGED 提示按机柜读取最新端口状态。GET port-statuses 和 visualization 追加 rfid，原规划 state 不变。

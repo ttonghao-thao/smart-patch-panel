@@ -41,7 +41,6 @@ const rackZoom = ref<{ unitHeight: number; wheel?: boolean }>();
 const panning = ref(false);
 let panStart: { pointerId: number; x: number; y: number; left: number; top: number } | undefined;
 let suppressPanClick = false;
-const inspectorTab = ref<'object' | 'links'>('object');
 const canvas = ref<HTMLElement>();
 const canvasSize = ref({ width: 0, height: 0 });
 const rack = computed(() => props.snapshot ? toRackWorkbenchModel(props.snapshot, props.roomName) : undefined);
@@ -72,7 +71,6 @@ const hasLinks = computed(() => linkCount.value > 0);
 
 watch(() => props.workspaceMode, () => {
   rackZoom.value = undefined;
-  inspectorTab.value = 'object';
   if (canvas.value) canvas.value.scrollTo(0, 0);
 });
 
@@ -164,12 +162,10 @@ function changeWorkspaceMode(mode: string | number | boolean | undefined) {
 }
 
 function selectPort(port: DevicePort) {
-  inspectorTab.value = 'object';
   emit('portClick', port);
 }
 
 function selectLink(link: import('../../types/rackVisualization').PortLink) {
-  inspectorTab.value = 'links';
   emit('linkSelect', link);
 }
 </script>
@@ -259,26 +255,23 @@ function selectLink(link: import('../../types/rackVisualization').PortLink) {
 
     <template #inspector>
       <div v-if="rack && snapshot" class="rack-right-panel">
-        <el-tabs v-model="inspectorTab" class="rack-inspector-tabs" stretch>
-          <el-tab-pane label="当前对象" name="object">
-            <DeviceDetailPanel
-              :rack="rack"
-              :snapshot="snapshot"
-              :selected-device="selectedDevice"
-              :selected-port="selectedPort"
-              @port-click="selectPort"
-            >
-              <template #device-actions><slot name="device-actions"></slot></template>
-              <template #link-actions><slot name="link-actions"></slot></template>
-            </DeviceDetailPanel>
-          </el-tab-pane>
-          <el-tab-pane :label="`链路台账 ${linkCount}`" name="links">
-            <slot name="planned-links"></slot>
-          </el-tab-pane>
-        </el-tabs>
+        <h3>当前对象</h3>
+        <DeviceDetailPanel
+          :rack="rack"
+          :snapshot="snapshot"
+          :selected-device="selectedDevice"
+          :selected-port="selectedPort"
+          @port-click="selectPort"
+        >
+          <template #device-actions><slot name="device-actions"></slot></template>
+          <template #link-actions><slot name="link-actions"></slot></template>
+        </DeviceDetailPanel>
       </div>
     </template>
   </WorkbenchLayout>
+  <section v-if="snapshot && $slots['planned-links']" class="rack-ledger" aria-label="链路台账">
+    <slot name="planned-links" />
+  </section>
 </template>
 
 <style scoped>
@@ -330,7 +323,5 @@ function selectLink(link: import('../../types/rackVisualization').PortLink) {
   padding: 0 10px 12px;
 }
 
-.rack-inspector-tabs {
-  min-width: 0;
-}
+
 </style>

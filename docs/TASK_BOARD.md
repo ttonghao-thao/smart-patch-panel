@@ -2,6 +2,8 @@
 
 ## 恢复检查点
 
+- RACK-04 · 2026-12-21 · [底部台账、增量观测和实时下发](changes/2026-12-21-rack-live.md) · V35，本地隔离验证。交付 fix/cad-recognition-audit，用户离线核对 CI。下一步在获授权的测试 DTU 上核对采样、插拔及写后响应。保持 7.7 不变。
+
 - RACK-03 · 2026-12-21 · 已修复样张加载期间端口及灯位坐标被截断。[复现与验证](changes/2026-12-12-device-panel-port-editor.md#加载期间坐标截断)。待部署后核对现场原图及历史已保存坐标。
 
 - MR-04 · [多柜详情与跨柜分道](changes/2026-12-21-multi-rack-routing.md) · 前端 178 项、构建、三视口 31 项通过，基准截图按分辨率跳过 2 项。无迁移。交付分支 fix/cad-recognition-audit，CI 由用户离线确认。
@@ -81,6 +83,7 @@
 - SCREEN-01 · 2026-12-12 · 基于 `12876ea` 完成双主题与楼层图纸适配。[本地回归](regression/operations-screen-digital-twin.md#图纸专项) 后仍需目标云端实图和长时间值守验证。
 
 - MON-01 · 2026-12-13 · 基于 `12876ea` 的设备监控与主动运维。[阶段记录](#mon-01)和[验收范围](regression/spp-network-operations.md#monitor-evidence)。本地通过，现场阻塞，未准入。恢复时先核对工作区和后续 SPP-TRAP 迁移，再补真实设备及云端验证。
+- RACK-04 已完成本地实现。现场验收按[专项清单](changes/2026-12-21-rack-live.md)执行。
 - RACK-03 本地候选已完成 1U/2U/4U 样张优化、内置端口校准与连续补录。隔离 PostgreSQL 和 WebKit 复验已覆盖保存、上架及实际显示比例。7 张内置 1U 样张已统一至 3200 × 300，校准与机柜显示通过本地专项验证。 [型号样张验收](changes/2026-12-12-device-panel-port-editor.md#本地验证) · [1U 素材优化](changes/2026-12-12-device-panel-port-editor.md#内置-1u-样张清晰度)
 - RACK-03 的 2U 交换机正背面已统一至 3200 × 600，默认背面和 52 个端口的校准通过本地专项验证。 [2U 素材优化](changes/2026-12-12-device-panel-port-editor.md#内置-2u-样张清晰度)
 - RACK-03 的 S5755E、S5735R 自定义正面样张已在本地按 1U、2U 规格处理。 [自定义素材](changes/2026-12-12-device-panel-port-editor.md#自定义交换机正面样张)

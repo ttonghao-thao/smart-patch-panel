@@ -3,6 +3,15 @@ package com.smartpatch.panel.rack;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+import com.smartpatch.panel.mqtt.CommandMqttService;
+import com.smartpatch.panel.mqtt.MqttClientConfigService;
+import com.smartpatch.panel.mqtt.MqttDiscoveryTracker;
+import com.smartpatch.panel.mqtt.MqttGateway;
+import com.smartpatch.panel.mqtt.MqttMessageProcessor;
+import com.smartpatch.panel.mqtt.MqttRuntimeConfig;
+import com.smartpatch.panel.mqtt.MqttTopicRouter;
+import com.smartpatch.panel.service.NmsCommandDispatchService;
+import org.springframework.context.ApplicationEventPublisher;
 import com.smartpatch.panel.nms.NmsOperationAuditService;
 import com.smartpatch.panel.service.NmsMappingSyncService;
 import com.smartpatch.panel.service.TemplateExcelImportService;
@@ -178,5 +187,220 @@ class MultiRackPostgresTest {
             assertNotEquals(results.get(0).get(),results.get(1).get());
             assertEquals(1,plans.plannedLinks(2L).size());
         } finally { pool.shutdownNow(); }
+    }
+    @Test void unplannedRfidIsRedOnlyWithFreshEvidence() {
+        jdbc.update("update dtu_controllers set online_status='ONLINE'");
+        jdbc.update("update dtu_port_states set physical_payload_timestamp=floor(extract(epoch from now())*1000)");
+        var statuses = new PortLinkStatusService(jdbc);
+        jdbc.update("update nms_patch_panel_ports set expected_jumper_uid='65C3893F751F5302'");
+        assertTrue(statuses.statusesForRack(2L).get(0).rfid().warning().contains("不符"));
+        jdbc.update("update dtu_port_states set jumper_uid=null, physical_status='DISCONNECTED'");
+        assertTrue(statuses.statusesForRack(2L).get(0).rfid().warning().contains("拔出"));
+        plans.deletePlannedLink(1L, 1L);
+        jdbc.update("update dtu_port_states set jumper_uid='1122334455667788',physical_status='CONNECTED'");
+        jdbc.update("update nms_patch_panel_ports set expected_jumper_uid=null");
+        var port = statuses.statusesForRack(2L).get(0);
+        assertEquals(PortLinkState.IDLE, port.state());
+        assertTrue(port.rfid().warning().contains("未规划"));
+        jdbc.update("update dtu_port_states set jumper_uid=null, physical_status='DISCONNECTED'");
+        assertEquals(PortLinkState.IDLE,statuses.statusesForRack(2L).get(0).rfid().displayStatus());
+        jdbc.update("update dtu_port_states set physical_payload_timestamp=1");
+        assertEquals(PortLinkState.UNKNOWN,statuses.statusesForRack(2L).get(0).rfid().displayStatus());
+    }
+
+    private final com.smartpatch.panel.service.NmsCommandDispatchService dispatch =
+        mock(com.smartpatch.panel.service.NmsCommandDispatchService.class);
+    private final com.smartpatch.panel.mqtt.MqttStatusCommandTracker tracker =
+        new com.smartpatch.panel.mqtt.MqttStatusCommandTracker(jdbc);
+    private final NmsMappingSyncService live = new NmsMappingSyncService(jdbc, new com.fasterxml.jackson.databind.ObjectMapper(),
+        dispatch, tracker, mock(NmsOperationAuditService.class));
+
+    private void preparePanel() {
+        jdbc.execute("""
+            update dtu_controllers set online_status='ONLINE',last_outage_at=now()-interval '10 seconds',panel_count=1 where id=1;
+            update ports set port_id=1 where id=2;
+            update dtu_port_states set port_id=1;
+            update nms_patch_panel_ports set port_no=1;
+            insert into nms_patch_panels(panel_code,panel_name,dtu_id,device_id,port_count)
+                values('PANEL_qa_3','qa',1,2,1);
+            """);
+    }
+
+    private void prepareRead() {
+        prepareRead(null);
+    }
+
+    private void prepareRead(Long linkId) {
+        preparePanel();
+        jdbc.execute("""
+            insert into commands(id,command_no,command_type,target_type,target_id,status,issued_by,customer_id,dtu_code,published_at)
+                values(101,'read','READ_PANEL_STATUS','DTU',1,'running','admin','QA','qa',now()-interval '2 seconds'),
+                      (102,'sync','SYNC_ALL_MAPPING','DTU',1,'success','admin','QA','qa',now());
+            """);
+        jdbc.update("update commands set mqtt_msg_id=command_no");
+        String target = linkId == null ? "all" : "PANEL_qa_3";
+        when(dispatch.dispatchDtuCommand(eq(1L), eq("READ_PANEL_STATUS"), eq(target), any(), eq("admin")))
+            .thenReturn(Map.of("commandId",101L));
+        tracker.register(101L,1L,"READ_PANEL_STATUS",target);
+        assertEquals(101L,live.queryHardware(1L,1L,linkId,"admin").get("queryId"));
+    }
+
+    private void reply(String ports, long sample) {
+        jdbc.update("""
+            insert into mqtt_messages(topic,msg_id,customer_id,dtu_code,message_type,direction,payload)
+            values('panel/status','reply','QA','qa','STATUS','UPLINK',jsonb_build_object('timestamp',?::bigint,
+              'payload',jsonb_build_object('panel_id','PANEL_qa_3','address',3,'online',true,
+              'last_poll_time',?::bigint,'ports',?::jsonb)))
+            """,System.currentTimeMillis(),sample,ports);
+        tracker.complete(1L,tracker.PANEL_STATUS,"PANEL_qa_3","reply");
+    }
+
+    @Test void explicitRecoveryAloneUsesSavedPolicy() {
+        preparePanel();
+        jdbc.update("update dtu_port_states set jumper_uid='1122334455667788'");
+        when(dispatch.dispatchDtuCommand(eq(1L),eq("SYNC_ALL_MAPPING"),eq("all"),any(),eq("admin")))
+            .thenReturn(Map.of("commandId",102L));
+        live.restoreSaved(1L,1L,"admin");
+        verify(dispatch).dispatchDtuCommand(eq(1L),eq("SYNC_ALL_MAPPING"),eq("all"),
+            argThat(p->"65C3893F751F5301".equals(p.at("/mappings/0/jumper_uid").asText())),eq("admin"));
+    }
+
+    @Test void singleCurrentRequiresReviewOfActualPanel() {
+        prepareRead(1L);
+        long sample = System.currentTimeMillis();
+        reply("[{\"port_id\":1,\"status\":\"CONNECTED\",\"jumper_uid\":\"1122334455667788\"}]",sample);
+        jdbc.update("update dtu_port_states set jumper_uid='1122334455667788',physical_payload_timestamp=?",sample);
+        var preview = live.hardwarePreview(1L,1L,101L,"admin");
+        assertEquals(1L,preview.get("linkId"));
+        var ids = jdbc.queryForList("select id from nms_patch_panel_ports",Long.class);
+        when(dispatch.dispatchDtuCommand(eq(1L),eq("SYNC_PORT_MAPPING"),eq("PANEL_qa_3"),any(),eq("admin")))
+            .thenReturn(Map.of("commandId",102L));
+        var approval = new NmsMappingSyncService.Confirmation(101L,(UUID)preview.get("reviewId"),ids,false);
+        live.syncAllForRackDtu(1L,1L,approval,"admin");
+        verify(dispatch).dispatchDtuCommand(eq(1L),eq("SYNC_PORT_MAPPING"),eq("PANEL_qa_3"),
+            argThat(p-> "1122334455667788".equals(p.path("jumper_uid").asText())),eq("admin"));
+    }
+
+    @Test void confirmedBatchUsesOnlyTheQueriedUidAndRejectsReplay() {
+        prepareRead();
+        assertEquals("running",live.hardwarePreview(1L,1L,101L,"admin").get("status"));
+        long sample = System.currentTimeMillis();
+        reply("[{\"port_id\":1,\"status\":\"ILLEGAL\",\"jumper_uid\":\"1122334455667788\"}]",sample);
+        jdbc.update("update nms_patch_panel_ports set port_no=1");
+        jdbc.update("update dtu_port_states set port_id=1,jumper_uid='1122334455667788',raw_dtu_status='ILLEGAL',physical_payload_timestamp=?",sample);
+        assertThrows(RackConflictException.class,()->live.hardwarePreview(1L,1L,101L,"other"));
+        var preview = live.hardwarePreview(1L,1L,101L,"admin");
+        assertEquals(1L,preview.get("outsideCurrentRackPortCount"));
+        Long id = jdbc.queryForObject("select id from nms_patch_panel_ports",Long.class);
+        var confirm = new NmsMappingSyncService.Confirmation(101L,(UUID)preview.get("reviewId"),List.of(id),false);
+        jdbc.update("update nms_patch_panel_ports set mapping_version=3");
+        assertThrows(RackConflictException.class,()->live.syncAllForRackDtu(1L,1L,confirm,"admin"));
+        jdbc.update("update nms_patch_panel_ports set mapping_version=2");
+        when(dispatch.dispatchDtuCommand(eq(1L),eq("SYNC_ALL_MAPPING"),eq("all"),any(),eq("admin")))
+            .thenReturn(Map.of("commandId",102L));
+        tx.executeWithoutResult(s->live.syncAllForRackDtu(1L,1L,confirm,"admin"));
+        verify(dispatch).dispatchDtuCommand(eq(1L),eq("SYNC_ALL_MAPPING"),eq("all"),
+            argThat(p->"1122334455667788".equals(p.at("/mappings/0/jumper_uid").asText())),eq("admin"));
+        assertThrows(RackConflictException.class,()->live.syncAllForRackDtu(1L,1L,confirm,"admin"));
+    }
+
+    @Test void oldIncompleteAndUnknownSamplesCannotClearMappings() {
+        prepareRead();
+        reply("[]",1);
+        assertThrows(RackConflictException.class,()->live.hardwarePreview(1L,1L,101L,"admin"));
+        jdbc.update("update mqtt_messages set payload=jsonb_set(payload,'{payload,last_poll_time}',payload->'timestamp')");
+        assertThrows(RackConflictException.class,()->live.hardwarePreview(1L,1L,101L,"admin"));
+        jdbc.update("""
+            update mqtt_messages set payload=jsonb_set(payload,'{payload,ports}',
+                '[{"port_id":1,"status":"UNKNOWN","jumper_uid":null}]')
+            """);
+        assertThrows(RackConflictException.class,()->live.hardwarePreview(1L,1L,101L,"admin"));
+        verify(dispatch,never()).dispatchDtuCommand(any(),eq("SYNC_ALL_MAPPING"),any(),any(),any());
+    }
+
+
+    @Test void latestPeriodicSampleWinsWithoutChangingProtocol() {
+        prepareRead();
+        long sample = System.currentTimeMillis();
+        reply("[]", sample - 10);
+        jdbc.update("update mqtt_messages set msg_id='earlier'");
+        reply("[{\"port_id\":1,\"status\":\"CONNECTED\",\"jumper_uid\":\"1122334455667788\"}]", sample);
+        jdbc.update("update dtu_port_states set jumper_uid='1122334455667788',raw_dtu_status='CONNECTED',physical_payload_timestamp=?",sample);
+        var preview = live.hardwarePreview(1L,1L,101L,"admin");
+        assertEquals("reply", ((Map<?,?>)((List<?>)preview.get("ports")).get(0)).get("mqtt_msg_id"));
+        jdbc.update("update mqtt_messages set msg_id='repeat' where msg_id='reply'");
+        assertEquals(preview.get("reviewId"),live.hardwarePreview(1L,1L,101L,"admin").get("reviewId"));
+        jdbc.update("update dtu_port_states set jumper_uid=null");
+        assertThrows(RackConflictException.class,()->live.hardwarePreview(1L,1L,101L,"admin"));
+    }
+
+    @Test void missingPanelCannotCompleteLiveRead() {
+        prepareRead();
+        assertNull(tracker.complete(1L, tracker.PANEL_STATUS,"PANEL_qa_4","periodic"));
+        var progress=live.hardwarePreview(1L,1L,101L,"admin");
+        assertEquals(List.of("PANEL_qa_3"),progress.get("missing"));
+        jdbc.update("update commands set deadline_at=now()-interval '1 second' where id=101");
+        assertEquals("timeout",live.hardwarePreview(1L,1L,101L,"admin").get("status"));
+        verify(dispatch,never()).dispatchDtuCommand(any(),eq("SYNC_ALL_MAPPING"),any(),any(),any());
+    }
+
+    @Test void clearingRequiresBothRowApprovalAndSeparateConfirmation() {
+        prepareRead();
+        long sample = System.currentTimeMillis();
+        reply("[{\"port_id\":1,\"status\":\"DISCONNECTED\",\"jumper_uid\":null}]",sample);
+        jdbc.update("update dtu_port_states set jumper_uid=null,raw_dtu_status='DISCONNECTED',physical_status='DISCONNECTED',physical_payload_timestamp=?",sample);
+        var preview=live.hardwarePreview(1L,1L,101L,"admin");
+        var token=(UUID)preview.get("reviewId");
+        var ids=List.of(jdbc.queryForObject("select id from nms_patch_panel_ports",Long.class));
+        assertThrows(RackConflictException.class,()->live.syncAllForRackDtu(1L,1L,
+            new NmsMappingSyncService.Confirmation(101L,token,List.of(),true),"admin"));
+        assertThrows(RackConflictException.class,()->live.syncAllForRackDtu(1L,1L,
+            new NmsMappingSyncService.Confirmation(101L,token,ids,false),"admin"));
+        when(dispatch.dispatchDtuCommand(eq(1L),eq("SYNC_ALL_MAPPING"),eq("all"),any(),eq("admin")))
+            .thenReturn(Map.of("commandId",102L));
+        live.syncAllForRackDtu(1L,1L,new NmsMappingSyncService.Confirmation(101L,token,ids,true),"admin");
+        verify(dispatch).dispatchDtuCommand(eq(1L),eq("SYNC_ALL_MAPPING"),eq("all"),
+            argThat(p->p.at("/mappings/0/jumper_uid").isNull()),eq("admin"));
+    }
+
+    @Test void panelStatusWithOnlyMsgIdDrivesConfirmedWriteAndResponse() {
+        preparePanel();
+        var config = mock(MqttClientConfigService.class);
+        when(config.current()).thenReturn(new MqttRuntimeConfig(true, "", "", null, null, "线架系统",
+            "QA", 1, List.of("QA"), 1, 60, true, false));
+        when(config.isCustomerAllowed("QA")).thenReturn(true);
+        var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        var gateway = mock(MqttGateway.class);
+        var publisher = mock(ApplicationEventPublisher.class);
+        var verification = new PlannedLinkVerificationService(jdbc, events, publisher);
+        var commands = new NmsCommandDispatchService(jdbc, mapper,
+            new CommandMqttService(jdbc, gateway, mapper, config), config, tracker, verification);
+        var service = new NmsMappingSyncService(jdbc, mapper, commands, tracker, mock(NmsOperationAuditService.class));
+        var processor = new MqttMessageProcessor(jdbc, mock(com.smartpatch.panel.phase2.AlertService.class), mapper,
+            new MqttTopicRouter("线架系统"), config, mock(MqttDiscoveryTracker.class),
+            mock(com.smartpatch.panel.service.DeviceManagementService.class), tracker, verification, publisher);
+        var query = tx.execute(s -> service.queryHardware(1L,1L,null,"admin"));
+        Long id = (Long)query.get("queryId");
+        verify(gateway).publish(anyString(), contains("READ_PANEL_STATUS"), eq(1), eq(false));
+        long poll = System.currentTimeMillis() + 1;
+        tx.executeWithoutResult(s -> processor.process("线架系统/QA/patchpanel/qa/PANEL_qa_3/status", """
+            {"msg_id":"fresh_01","timestamp":%d,"type":"STATUS","dtu_id":"qa","payload":{
+             "panel_id":"PANEL_qa_3","address":3,"position":1,"online":true,"last_poll_time":%d,
+             "ports":[{"port_id":1,"status":"CONNECTED","jumper_uid":"1122334455667788"}]}}
+            """.formatted(poll,poll)));
+        var preview = tx.execute(s -> service.hardwarePreview(1L,1L,id,"admin"));
+        var ids = jdbc.queryForList("select id from nms_patch_panel_ports",Long.class);
+        var confirmation = new NmsMappingSyncService.Confirmation(id,(UUID)preview.get("reviewId"),ids,false);
+        var result = tx.execute(s -> service.syncAllForRackDtu(1L,1L,confirmation,"admin"));
+        verify(gateway).publish(anyString(), argThat(json -> json.contains("SYNC_ALL_MAPPING")
+            && json.contains("1122334455667788") && !json.contains("65C3893F751F5301")), eq(1), eq(false));
+        String applied = "select applied_expected_jumper_uid from nms_patch_panel_ports";
+        assertEquals("65C3893F751F5302",jdbc.queryForObject(applied,String.class));
+        String msgId = jdbc.queryForObject("select mqtt_msg_id from commands where id=?",String.class,result.get("commandId"));
+        tx.executeWithoutResult(s -> processor.process("线架系统/QA/dtu/qa/response", """
+            {"msg_id":"done_01","timestamp":%d,"type":"RESPONSE","dtu_id":"qa","payload":{
+             "original_msg_id":"%s","command":"SYNC_ALL_MAPPING","success":true,"result":{},"error_code":0,"error_message":null}}
+            """.formatted(System.currentTimeMillis(),msgId)));
+        assertEquals("1122334455667788",jdbc.queryForObject(applied,String.class));
     }
 }

@@ -1,21 +1,18 @@
 import { defineStore } from 'pinia';
+import { reconcileRack, mergeRackStatuses, type RackEvent, type DtuHeartbeat } from '../utils/rackUpdates';
 import http from '../api/http';
 import { openAuthenticatedWebSocket } from '../utils/realtime';
 import type {
+  PortLink,
   PortStatus,
   RackPort,
   RackViewMode,
   RackVisualizationSnapshot
 } from '../types/rackVisualization';
 
-interface RackEvent {
-  type: string;
-  rackId: number;
-  data: unknown;
-}
-
 export const useRackVisualizationStore = defineStore('rack-visualization', {
   state: () => ({
+    heartbeats: {} as Record<number, DtuHeartbeat>,
     snapshot: null as RackVisualizationSnapshot | null,
     selectedDeviceId: undefined as number | undefined,
     selectedPortId: undefined as number | undefined,
@@ -25,6 +22,12 @@ export const useRackVisualizationStore = defineStore('rack-visualization', {
     socket: undefined as WebSocket | undefined,
     reconnectTimer: undefined as number | undefined,
     loadVersion: 0, stale: false,
+    disconnected: false,
+    lastRefresh: 0,
+    updateTimer: undefined as number | undefined,
+    updating: false,
+    queued: false,
+    structural: false,
     connectionVersion: 0
   }),
   getters: {
@@ -41,12 +44,13 @@ export const useRackVisualizationStore = defineStore('rack-visualization', {
     async load(rackId: number) {
       const version = ++this.loadVersion;
       if (this.snapshot?.rack.id !== rackId) this.snapshot = null;
-      this.loading = true;
+      this.loading = !this.snapshot;
       try {
         const { data } = await http.get<RackVisualizationSnapshot>(`/racks/${rackId}/visualization`);
         if (version !== this.loadVersion) return;
-        this.snapshot = data;
+        this.snapshot = reconcileRack(this.snapshot, data);
         this.stale = false;
+        this.lastRefresh = Date.now();
       } catch {
         if (version === this.loadVersion) this.stale = true;
       } finally {
@@ -71,6 +75,7 @@ export const useRackVisualizationStore = defineStore('rack-visualization', {
         socket = await openAuthenticatedWebSocket(`/ws/racks?rackId=${rackId}`);
       } catch {
         if (version === this.connectionVersion) {
+          this.disconnected = true;
           this.reconnectTimer = window.setTimeout(() => void this.connect(rackId, true), 2000);
         }
         return;
@@ -80,10 +85,13 @@ export const useRackVisualizationStore = defineStore('rack-visualization', {
         return;
       }
       this.socket = socket;
-      if (reconnect) socket.onopen = () => {
-        if (version === this.connectionVersion) void this.load(rackId);
+      socket.onopen = () => {
+        if (version !== this.connectionVersion) return;
+        this.disconnected = false;
+        if (reconnect) void this.load(rackId);
       };
       socket.onmessage = (message) => {
+        if (version !== this.connectionVersion) return;
         const event = JSON.parse(message.data) as RackEvent;
         this.applyEvent(event);
       };
@@ -91,11 +99,15 @@ export const useRackVisualizationStore = defineStore('rack-visualization', {
         if (this.socket !== socket) {
           return;
         }
+        this.disconnected = true;
         this.reconnectTimer = window.setTimeout(() => void this.connect(rackId, true), 2000);
       };
     },
     disconnect() {
       this.connectionVersion += 1;
+      window.clearTimeout(this.updateTimer);
+      this.updateTimer = undefined;
+      this.queued = this.structural = this.updating = false;
       if (this.reconnectTimer) {
         window.clearTimeout(this.reconnectTimer);
       }
@@ -108,32 +120,49 @@ export const useRackVisualizationStore = defineStore('rack-visualization', {
       if (!this.snapshot || event.rackId !== this.snapshot.rack.id) {
         return;
       }
-      if (event.type === 'PORT_STATUS_CHANGED') {
-        this.mergeStatuses([event.data as PortStatus]);
-      } else if (event.type === 'RACK_STATUS_SNAPSHOT') {
-        void this.load(event.rackId);
-      } else if (event.type === 'LINK_CHANGED' || event.type === 'LINK_VERIFICATION_CHANGED' || event.type === 'SWITCH_DIAGNOSTICS_CHANGED') {
-        void this.load(event.rackId);
+      if (event.type === 'DTU_HEARTBEAT') {
+        const heartbeat = event.data as DtuHeartbeat;
+        this.heartbeats[heartbeat.dtuId] = heartbeat;
+      } else if (event.type === 'PORT_STATUS_CHANGED') {
+        mergeRackStatuses(this.snapshot, [event.data as PortStatus]);
+      } else if (['RACK_STATUS_SNAPSHOT', 'LINK_CHANGED', 'LINK_VERIFICATION_CHANGED',
+        'SWITCH_DIAGNOSTICS_CHANGED', 'RFID_STATUS_CHANGED'].includes(event.type)) {
+        this.queueUpdate(event.rackId, ['RACK_STATUS_SNAPSHOT', 'LINK_CHANGED'].includes(event.type));
       }
     },
-    mergeStatuses(statuses: PortStatus[]) {
-      if (!this.snapshot) {
-        return;
-      }
-      const byId = new Map(statuses.map((status) => [status.portId, status]));
-      this.snapshot.portStatuses = this.snapshot.portStatuses
-        .filter((status) => !byId.has(status.portId))
-        .concat(statuses);
-      this.snapshot.deviceDetails.forEach((detail) => {
-        detail.ports.forEach((port) => {
-          const status = byId.get(port.id);
-          if (status) {
-            port.link_state = status.state;
-            port.planned_peer_id = status.plannedPeerId;
-            port.verification_state = status.state;
+    queueUpdate(rackId: number, structural = false) {
+      this.structural ||= structural;
+      this.queued = true;
+      if (this.updateTimer || this.updating) return;
+      const connection = this.connectionVersion;
+      this.updateTimer = window.setTimeout(async () => {
+        this.updateTimer = undefined;
+        if (connection !== this.connectionVersion || this.snapshot?.rack.id !== rackId) return;
+        this.updating = true;
+        const full = this.structural || this.stale;
+        this.queued = this.structural = false;
+        const version = this.loadVersion;
+        try {
+          if (full) await this.load(rackId);
+          else {
+            const [statuses, links] = await Promise.all([
+              http.get<PortStatus[]>(`/racks/${rackId}/port-statuses`),
+              http.get<PortLink[]>(`/racks/${rackId}/planned-links`)
+            ]);
+            if (version !== this.loadVersion || connection !== this.connectionVersion || this.snapshot?.rack.id !== rackId) return;
+            mergeRackStatuses(this.snapshot, statuses.data);
+            reconcileRack(this.snapshot.plannedLinks, links.data);
+            this.lastRefresh = Date.now();
           }
-        });
-      });
+        } catch {
+          if (version === this.loadVersion && connection === this.connectionVersion) this.stale = true;
+        } finally {
+          if (connection === this.connectionVersion) {
+            this.updating = false;
+            if (this.queued) this.queueUpdate(rackId);
+          }
+        }
+      }, 180);
     }
   }
 });

@@ -82,6 +82,16 @@ function linkText(link: PortLink) {
           <el-descriptions-item label="端口ID">{{ selectedPort.portId }}</el-descriptions-item>
           <el-descriptions-item label="端口类型">{{ selectedPort.type }}</el-descriptions-item>
           <el-descriptions-item label="端口状态">{{ statusLabel(selectedPort.status) }}</el-descriptions-item>
+          <el-descriptions-item v-if="selectedPort.rfid" label="RFID">
+            <strong v-if="selectedPort.rfid.warning" class="rfid-warning">{{ selectedPort.rfid.warning }}</strong>
+            <div>实测 {{ selectedPort.rfid.uid || '—' }}</div>
+            <div>期望 {{ selectedPort.rfid.expectedUid || '—' }}</div>
+            <div>生效 {{ selectedPort.rfid.appliedUid || '—' }}</div>
+            <div>待下发 {{ selectedPort.rfid.pendingUid || '—' }} · {{ selectedPort.rfid.syncStatus || '未配置' }}</div>
+            <div>物理 {{ selectedPort.rfid.physicalStatus || '未知' }} · {{ selectedPort.rfid.alarmType || selectedPort.rfid.complianceStatus }}</div>
+            <div>实控 DTU {{ snapshot.devices.find(d => d.id === selectedDevice?.sourceId)?.dtuCode || '未确认' }}</div>
+            {{ selectedPort.rfid.sampledAt ? new Date(selectedPort.rfid.sampledAt).toLocaleString() : '尚无采样' }}
+          </el-descriptions-item>
           <el-descriptions-item label="资源状态">{{ selectedPort.resourceStatus || '-' }}</el-descriptions-item>
           <el-descriptions-item label="规划连接">
             {{ selectedPort.status === 'direct' ? plannedLinks[0]?.info_point_code : selectedPort.plannedLinkedTo ? `${selectedPort.plannedLinkedTo.deviceId} / ${selectedPort.plannedLinkedTo.portId}` : '-' }}
@@ -122,6 +132,7 @@ function linkText(link: PortLink) {
 </template>
 
 <style scoped>
+.rfid-warning { color: var(--el-color-danger); }
 .device-detail-panel {
   min-width: 0;
   overflow: visible;

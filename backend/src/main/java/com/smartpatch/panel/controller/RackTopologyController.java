@@ -166,19 +166,48 @@ public class RackTopologyController {
         );
     }
 
-    @PostMapping("/mapping-sync/dtus/{dtuId}/all")
+    @PostMapping("/mapping-sync/dtus/{dtuId}/live-preview")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
+    public Map<String, Object> queryHardware(@PathVariable Long rackId, @PathVariable Long dtuId,
+        @RequestParam(required=false) Long linkId, Principal principal) {
+        return mappingSyncService.queryHardware(rackId, dtuId, linkId, principal.getName());
+    }
+
+    @PostMapping("/mapping-sync/dtus/{dtuId}/live-preview/confirm")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     public Map<String, Object> syncAllMapping(
         @PathVariable Long rackId,
         @PathVariable Long dtuId,
+        @RequestBody NmsMappingSyncService.Confirmation confirmation,
         Principal principal
     ) {
-        return mappingSyncService.syncAllForRackDtu(rackId, dtuId, principal == null ? "system" : principal.getName());
+        return mappingSyncService.syncAllForRackDtu(rackId, dtuId, confirmation, principal.getName());
+    }
+
+    @GetMapping("/mapping-sync/dtus/{dtuId}/live-preview/{queryId}")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
+    public Map<String, Object> previewAllMapping(
+        @PathVariable Long rackId,
+        @PathVariable Long dtuId,
+        @PathVariable Long queryId,
+        Principal principal
+    ) {
+        return mappingSyncService.hardwarePreview(rackId, dtuId, queryId, principal.getName());
+    }
+
+    @PostMapping("/mapping-sync/dtus/{dtuId}/all")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
+    public Map<String, Object> restoreSavedMapping(
+        @PathVariable Long rackId,
+        @PathVariable Long dtuId,
+        Principal principal
+    ) {
+        return mappingSyncService.restoreSaved(rackId, dtuId, principal == null ? "system" : principal.getName());
     }
 
     @GetMapping("/mapping-sync/dtus/{dtuId}/all/preview")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
-    public Map<String, Object> previewAllMapping(
+    public Map<String, Object> previewSavedMapping(
         @PathVariable Long rackId,
         @PathVariable Long dtuId
     ) {
