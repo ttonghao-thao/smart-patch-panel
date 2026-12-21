@@ -2,6 +2,8 @@
 
 ## 恢复检查点
 
+- MR-04 · [多柜详情与跨柜分道](changes/2026-12-21-multi-rack-routing.md) · 前端 178 项、构建、三视口 31 项通过，基准截图按分辨率跳过 2 项。无迁移。交付分支 fix/cad-recognition-audit，CI 由用户离线确认。
+
 - MIB-02 / MR-03 · [标准 MIB T01–T15 与机柜复审](changes/2026-12-21-mib-rack-audit.md) · V34 无迁移。后端 663、前端 176、浏览器 27 项及三视口 MIB 联调通过，旧基准截图 3 项条件跳过。分支 fix/cad-recognition-audit，用户离线确认 CI。下一步核对生产等效副本、真实交换机及跨柜级联和 RFID 回包，未部署。
 
 - MIB-01 · [标准 MIB 增强](changes/2026-12-21-mib.md) · V34 · A–D 本地完成。后端 658、前端 174 项、三视口通过。下一步按记录核对生产副本和 H3C、Huawei、Cisco 实机。交付分支 fix/cad-recognition-audit，CI 由用户离线确认，未部署。

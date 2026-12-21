@@ -25,6 +25,13 @@ const selected = ref<number>();
 const selectedPort = ref<number>();
 const selectedDevice = ref<number>();
 const search = ref('');
+const layout = ref<InstanceType<typeof WorkbenchLayout>>();
+const canvas = ref<InstanceType<typeof MultiRackCanvas>>();
+const inspector = ref<HTMLElement>();
+function reveal() {
+  layout.value?.revealInspector();
+  nextTick(() => inspector.value?.parentElement?.scrollTo(0, 0));
+}
 const planner = ref<InstanceType<typeof RackLinkPlanningPanel>>();
 const candidates = computed(()=>{
   const building=props.domains.racks.find(r=>r.rack_id===props.ids[0])?.building_id;
@@ -61,10 +68,17 @@ async function load(background=false) {
       http.get<Cascade[]>('/dtu-ports/cascades',{signal:current.signal})
     ]);
     if(current.signal.aborted) return;
-    snapshots.value=data.data;
+    snapshots.value=[...data.data].sort((a,b)=>props.ids.indexOf(a.rack.id)-props.ids.indexOf(b.rack.id));
     cascades.value=bus.data;
     stale.value='';
-    if(first.value && !devices.value.some(d=>d.ports.some(p=>p.id===first.value && !p.planned_link_id))) first.value=undefined;
+    if(first.value && !devices.value.some(d=>d.ports.some(p=>p.id===first.value && !p.planned_link_id))) {
+      first.value=undefined;
+      planner.value?.startEndpoint();
+    }
+    if ((selected.value && !link.value) || (selectedPort.value && !context(selectedPort.value))) {
+      selected.value=selectedPort.value=selectedDevice.value=undefined;
+      layout.value?.collapseInspector();
+    }
   } catch(error) {
     if(current.signal.aborted) return;
     first.value=undefined;
@@ -73,10 +87,14 @@ async function load(background=false) {
     if(request===current) {request=undefined;loading.value=false;}
   }
 }
-watch(()=>[props.ids.join(','),props.view,props.dtu],()=>{
+watch([()=>props.ids.join(','),()=>props.view,()=>props.dtu],()=>{
+  layout.value?.collapseInspector();
   search.value='';
+  if(!devices.value.some(d=>props.ids.includes(d.device.rackId!) && d.ports.some(p=>p.id===first.value))) {
+    first.value=undefined;
+    planner.value?.startEndpoint();
+  }
   snapshots.value=snapshots.value.filter(s=>props.ids.includes(s.rack.id));
-  if(!snapshots.value.some(s=>s.deviceDetails.some(d=>d.ports.some(p=>p.id===first.value)))) first.value=undefined;
   selected.value=selectedDevice.value=selectedPort.value=undefined;
   void load();
 },{immediate:true});
@@ -91,7 +109,9 @@ function reorder(i:number, destination = i-1) {
   emit('change',ids);
 }
 function select(l:PortLink) {
+  reveal();
   selectedDevice.value=selectedPort.value=undefined;
+  canvas.value?.followSelection(l.id);
   selected.value=l.id;
   first.value=undefined;
 }
@@ -103,13 +123,15 @@ function context(id:number) { return devices.value.find(d=>d.ports.some(p=>p.id=
 async function port(id:number) {
   const target=context(id);
   if(!target) return;
-  device(target.device.id);
-  selectedPort.value=id;
   const occupied=links.value.find(l=>l.port_a_id===id || l.port_b_id===id);
   if (occupied) return select(occupied);
+  device(target.device.id);
+  selectedPort.value=id;
+  reveal();
   if(!props.canOperate || stale.value || loading.value) return;
   if(!first.value || first.value===id) {
     first.value=first.value===id ? undefined : id;
+    planner.value?.startEndpoint(first.value);
     return;
   }
   const anchor=first.value;
@@ -122,7 +144,7 @@ async function port(id:number) {
 }
 </script>
 <template>
-  <WorkbenchLayout view="rack-collaboration" :inspector-available="view==='multi' && !!focus" :navigation-width="210" :inspector-width="294">
+  <WorkbenchLayout ref="layout" inspector-initially-hidden view="rack-collaboration" :inspector-available="view==='multi' && !!focus" :navigation-width="210" :inspector-width="294">
     <template #navigation>
       <div class="nav">
         <strong>{{ view==='multi'?'协同机柜 · 最多 8 柜':'控制器' }}</strong>
@@ -151,10 +173,11 @@ async function port(id:number) {
       <span v-if="stale" class="warning" role="alert">{{ stale }}</span>
       <span v-else-if="view==='multi'">当前 {{ snapshots.length }} 柜 · DTU {{ devices.filter(d=>d.device.deviceType==='DTU').length }} · 面板 {{ devices.filter(d=>d.device.deviceType==='ELECTRONIC_PATCH_PANEL').length }} · 交换机 {{ devices.filter(d=>d.device.deviceType==='SWITCH').length }} · 跨柜规划 {{ links.filter(l=>l.crossRack).length }}</span>
       <span v-else>RS-485 单总线 · {{ buses.length }} 台控制器 · 按上报位置排序</span>
-      <el-button v-if="first" link type="primary" @click="first=undefined">已选 {{ context(first)?.device.deviceId }} · 取消选端</el-button>
+      <el-button v-if="link" link type="primary" @click="selected=undefined; layout?.collapseInspector()">取消高亮</el-button>
+      <el-button v-if="first" link type="primary" @click="first=undefined; planner?.startEndpoint()">已选 {{ context(first)?.device.deviceId }} · 取消选端</el-button>
     </template>
     <div class="body" v-loading="loading">
-      <MultiRackCanvas v-if="view==='multi' && snapshots.length" :snapshots="snapshots" :domains="domains" :cascades="cascades" :links="links"
+      <MultiRackCanvas ref="canvas" v-if="view==='multi' && snapshots.length" :snapshots="snapshots" :domains="domains" :cascades="cascades" :links="links"
         :first="first" :selected="selected" :device="selectedDevice" :port="selectedPort"
         @port="port" @device="device" @select="select" @locate="id=>emit('locate',id)" />
       <el-empty v-else-if="view==='multi'" description="请选择协同机柜" />
@@ -189,19 +212,24 @@ async function port(id:number) {
       </template>
     </div>
     <template #inspector>
-      <div v-if="view==='multi' && focus" class="inspect">
+      <div v-if="view==='multi' && focus" ref="inspector" class="inspect" :class="{ 'link-focus': link }">
+        <el-button link class="close-inspector" @click="layout?.collapseInspector()">收起</el-button>
         <b>{{ detail?.device.deviceId || rackLabel(domains,focus.rack.id,focus.rack.name) }}</b>
         <p v-if="detail">{{ rackLabel(domains,active?.rack.id,active?.rack.name) }} / U{{ detail.device.startU }} · {{ detail.device.dtuCode ? '实控 '+detail.device.dtuCode : '默认域 '+domains.racks.find(r=>r.rack_id===detail?.device.rackId)?.domain_label }}</p>
+        <p v-if="selectedPort">端口 {{ context(selectedPort)?.ports.find(p=>p.id===selectedPort)?.port_name }}</p>
         <p v-if="link">规划 #{{ link.id }} · {{ rackLabel(domains,link.switchRackId,link.switchRackName) }} → {{ rackLabel(domains,link.panelRackId,link.panelRackName) || link.info_point_code }}
           <el-button v-if="link.switchRackId" link type="primary" @click="emit('locate',link.switchRackId,link.port_a_id)">定位交换机</el-button>
           <el-button v-if="link.crossRack" link type="primary" @click="emit('locate',link.panelRackId!,link.port_b_id!)">定位配线架</el-button></p>
-        <RackLinkPlanningPanel ref="planner" :rack-id="focus.rack.id" :snapshot="focus" :domains="domains" :floors="floors" :rooms="rooms"
+        <RackLinkPlanningPanel ref="planner" explicit-selection :rack-id="focus.rack.id" :snapshot="focus" :domains="domains" :floors="floors" :rooms="rooms"
           :can-operate="canOperate && !stale && !loading" :selected-link-id="selected" @link-select="select" @refresh="load()" />
       </div>
     </template>
   </WorkbenchLayout>
 </template>
 <style scoped>
+.close-inspector{float:right}
+.link-focus :deep(.endpoint-planning-section){order:1}
+.link-focus :deep(.selected-link-detail){order:-1}
 .body{height:100%;min-height:0;overflow:auto}
 .nav,.inspect,section{padding:12px;font-size:13px}
 .nav,.choice{display:flex;flex-direction:column;gap:8px}

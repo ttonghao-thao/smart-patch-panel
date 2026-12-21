@@ -4,6 +4,8 @@
 
 ## 索引
 
+- [MR-04 多柜详情与跨柜分道](2026-12-21-multi-rack-routing.md)
+
 - [MIB-02 / MR-03 标准 MIB 与机柜复审](2026-12-21-mib-rack-audit.md)
 
 - [MIB-01 标准 MIB、终端与链路证据](2026-12-21-mib.md)

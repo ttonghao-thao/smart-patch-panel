@@ -574,12 +574,7 @@ test('fits both rack faces and preserves the wheel anchor, panning and read-only
 
 test('multi-rack real hotspots, rear, remote planning, domain drawer and cascade', async ({ page }, info) => {
   const writes = await installRackApi(page);
-  const racks = [43,44,45].map(id=>({id,code:'R'+id,name:'同名柜',capacityU:42,buildingId:1}));
-  const members = racks.map((r,i)=>({rack_id:r.id,dtu_id:7,code:'DTU-7',sources:['HOST','PANEL_CONTROL','MANUAL'][i],panel_count:i===1?1:0}));
-  await page.route('**/api/dtu-management-domains',route=>route.fulfill({json:{
-    racks:racks.map(r=>({rack_id:r.id,rack_name:r.name,code:r.code,building_id:1,path:'一楼 / '+r.name,default_dtu_id:7,domain_label:'DTU-7'})),
-    controllers:[{id:7,code:'DTU-7',building_id:1,customer_id:'QA',rack_id:43}],members
-  }}));
+  const racks = await setupDomain(page);
   await page.route('**/api/dtu-ports/cascades',route=>route.fulfill({json:[{
     orderConfirmed:false,warning:'级联位置未确认',summary:{dtuId:7,code:'DTU-7',controller:{rack:'机柜43'},panels:[
       {panel_id:'PP-1',rack_id:44,panel_rack:'机柜44',start_u:28,address:5,communication:'UNKNOWN'}
@@ -618,6 +613,15 @@ test('multi-rack real hotspots, rear, remote planning, domain drawer and cascade
     }));
   })).toBeLessThan(2);
   await check();
+  const pane = page.locator('.workbench-inspector');
+  await expect(pane).toBeHidden();
+  await page.locator('.badge').click();
+  await expect(pane).toBeVisible();
+  await expect(pane).toContainText('规划 #27');
+  await check();
+  await pane.locator('.close-inspector').click();
+  await expect(pane).toBeHidden();
+  await check();
   await page.getByText('＋',{exact:true}).click();
   await check();
   await page.getByText('看背面').first().click();
@@ -627,6 +631,8 @@ test('multi-rack real hotspots, rear, remote planning, domain drawer and cascade
   await check();
   await page.screenshot({path:info.outputPath('multi.png')});
   await port(page,1102).click();
+  await expect(pane).toContainText('端口 GE2');
+  await expect(pane).toBeVisible();
   await expect(port(page,1402)).toHaveClass(/planning-eligible/);
   await port(page,1402).click();
   await expect(page.locator('.planning-dialog')).toBeVisible();
@@ -662,6 +668,73 @@ test('multi-rack real hotspots, rear, remote planning, domain drawer and cascade
   await expect(page.locator('.node.confirmed')).toHaveCount(2);
   await expect(page.locator('.node.fault')).toContainText('PP-2');
   await expect(page.getByText(/疑似故障边界/)).toContainText('同名柜 · R43 → 同名柜 · R44');
-  await expect(page.locator('.body > .el-loading-mask')).toBeHidden();
+  await expect(page.locator('.body > .el-loading-mask:visible')).toHaveCount(0);
   await page.screenshot({path:info.outputPath('bus.png'),animations:'disabled'});
+});
+
+async function setupDomain(page: Page) {
+  const racks = [43,44,45].map(id=>({id,code:'R'+id,name:'同名柜',capacityU:42,buildingId:1}));
+  const members = racks.map((r,i)=>({rack_id:r.id,dtu_id:7,code:'DTU-7',sources:['HOST','PANEL_CONTROL','MANUAL'][i],panel_count:i===1?1:0}));
+  await page.route('**/api/dtu-management-domains',route=>route.fulfill({json:{
+    racks:racks.map(r=>({rack_id:r.id,rack_name:r.name,code:r.code,building_id:1,path:'一楼 / '+r.name,default_dtu_id:7,domain_label:'DTU-7'})),
+    controllers:[{id:7,code:'DTU-7',building_id:1,customer_id:'QA',rack_id:43}],members
+  }}));
+  return racks;
+}
+
+test('multi-rack routes dense rows and follows off-page links over the middle rack', async ({ page }, info) => {
+  const writes = await installRackApi(page);
+  const racks = await setupDomain(page);
+  await page.route('**/api/dtu-ports/cascades',route=>route.fulfill({json:[]}));
+  const links = Array.from({length:7}, (_,i) => ({
+    id:101+i,rack_id:43,switchRackId:43,panelRackId:i<6?44:45,crossRack:true,source:'MANUAL',
+    port_a_id:1101+i,port_b_id:(i<6?1401:1601)+i,switch_port_name:'GE'+(i+1),panel_port_name:'P'+(i+1)
+  }));
+  await page.route('**/api/racks/snapshots?*',route=>route.fulfill({json:racks.map((rack,i)=>{
+    const d=device([11,14,16][i],rack.id,28,i?1:0);
+    d.ports=links.map((l,j)=>({...d.ports[0], id:d.device.id*100+j+1,port_id:j+1,
+      port_name:i?l.panel_port_name:l.switch_port_name,xRatio:.1+j*.1,widthRatio:.05,heightRatio:.6}));
+    return {rack,deviceDetails:[d],devices:[d.device],plannedLinks:i?[]:links,alerts:[],portStatuses:[]};
+  })}));
+  await openRack(page,43);
+  await useMode(page,'多机柜协同');
+  const badges = page.locator('.stage .badge');
+  await expect(badges).toHaveCount(6);
+  await expect(page.locator('.multi .tools')).toContainText('共 7 条');
+  await expect(page.locator('.stage mask rect[fill="black"]')).toHaveCount(21);
+  await expect.poll(()=>badges.evaluateAll(nodes=>nodes.every((n,i)=>!i ||
+    n.getBoundingClientRect().top > nodes[i-1].getBoundingClientRect().bottom))).toBe(true);
+  await page.screenshot({path:info.outputPath('dense.png'),animations:'disabled'});
+  await port(page,1107).click();
+  await expect(page.locator('.workbench-inspector')).toContainText('规划 #107');
+  const bridge = page.locator('.business[data-link="107"] path');
+  await expect(bridge).toHaveCount(1);
+  await expect(port(page,1107)).toHaveClass(/selected/);
+  await expect(port(page,1607)).toHaveClass(/selected/);
+  await expect.poll(()=>bridge.evaluate((node:SVGPathElement)=>{
+    const rack=document.querySelectorAll('.stage .rack-frame')[1].getBoundingClientRect();
+    const mid=node.getPointAtLength(node.getTotalLength()/2).matrixTransform(node.getScreenCTM()!);
+    return mid.x > rack.left && mid.x < rack.right && mid.y < rack.top;
+  })).toBe(true);
+  await page.screenshot({path:info.outputPath('bridge.png'),animations:'disabled'});
+  await page.locator('.multi .btn-prev').click();
+  await expect(badges).toHaveCount(6);
+  await port(page,1107).click();
+  await expect(bridge).toHaveCount(1);
+  await page.locator('.multi .btn-prev').click();
+  await badges.first().click();
+  await expect(page.locator('.selected-link-detail')).toContainText('链路 #101');
+  await page.getByText('取消高亮',{exact:true}).click();
+  await expect(page.locator('.workbench-inspector')).toBeHidden();
+  await page.locator('.trace input').fill('GE7');
+  await page.getByRole('option',{name:/#107/}).click();
+  await expect(bridge).toHaveCount(1);
+  await expect(page.locator('.workbench-inspector')).toContainText('规划 #107');
+  await page.locator('.multi .btn-prev').click();
+  await page.locator('.order').last().getByText('上移').click();
+  await expect(page.locator('.workbench-inspector')).toBeHidden();
+  await expect(page.locator('.stage article header b').nth(1)).toContainText('R45');
+  await expect(badges).toHaveCount(0);
+  await expect(page.locator('.business path')).toHaveCount(6);
+  expect(writes).toEqual([]);
 });

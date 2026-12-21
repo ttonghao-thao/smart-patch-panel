@@ -18,6 +18,7 @@ const props = withDefaults(defineProps<{
   navigationWidth?: number;
   inspectorWidth?: number;
   inspectorAvailable?: boolean;
+  inspectorInitiallyHidden?: boolean;
 }>(), {
   navigationWidth: 232,
   inspectorWidth: 300,
@@ -41,6 +42,7 @@ let activeDrag: { pane: Pane; pointerId: number; startX: number; width: number }
 watch(preferenceKey, (key) => {
   const stored = readUiPreference(key);
   preference.value = stored && typeof stored === 'object' ? stored : {};
+  if (props.inspectorInitiallyHidden) preference.value.inspectorHidden = true;
 }, { immediate: true });
 
 const stacked = computed(() => gridWidth.value > 0 && gridWidth.value < 760 && !fullscreen.value);
@@ -87,9 +89,13 @@ function revealInspector() {
   }
 }
 
+function collapseInspector() {
+  preference.value.inspectorHidden = true;
+}
+
 function restoreLayout() {
   fullscreen.value = false;
-  preference.value = {};
+  preference.value = props.inspectorInitiallyHidden ? { inspectorHidden: true } : {};
   savePreference();
 }
 
@@ -137,7 +143,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => observer?.disconnect());
 
-defineExpose({ revealInspector });
+defineExpose({ revealInspector, collapseInspector });
 </script>
 
 <template>

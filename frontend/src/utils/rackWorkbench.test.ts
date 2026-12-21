@@ -307,7 +307,7 @@ describe('rack workbench model', () => {
     expect(rackLinkPlanningPanelSource).toContain('共 {{ infoPoints.length }} 条可用');
     expect(rackLinkPlanningPanelSource).toContain('选择信息点（可选）');
     expect(rackLinkPlanningPanelSource).toContain("selectedInfoPoint ? '创建完整规划' : '创建端口链路'");
-    expect(rackLinkPlanningPanelSource).toContain('defineExpose({ openForPorts })');
+    expect(rackLinkPlanningPanelSource).toContain('defineExpose({ openForPorts, startEndpoint })');
     expect(rackLinkPlanningPanelSource).toContain('selectedSwitch.value?.ports.some((port) => port.id === switchPortPk.value)');
     expect(rackLinkPlanningPanelSource).toContain('selectedPanel.value?.ports.some((port) => port.id === panelPortPk.value)');
     expect(rackLinkPlanningPanelSource).toContain('/info-point`');

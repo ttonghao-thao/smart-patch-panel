@@ -50,6 +50,7 @@ const props = defineProps<{
   rooms: RoomOption[];
   canOperate: boolean;
   selectedLinkId?: number;
+  explicitSelection?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -188,8 +189,9 @@ const filteredLinks = computed(() => {
   });
 });
 const selectedLink = computed(() =>
-  filteredLinks.value.find((link) => Number(link.id) === Number(props.selectedLinkId))
-  || filteredLinks.value[0]
+  props.explicitSelection
+    ? props.snapshot.plannedLinks.find(link => Number(link.id) === Number(props.selectedLinkId))
+    : filteredLinks.value.find(link => Number(link.id) === Number(props.selectedLinkId)) || filteredLinks.value[0]
 );
 const dtuGroups = computed(() => {
   const groups = new Map<number, PortLink>();
@@ -609,7 +611,26 @@ async function waitForMappingCommand(commandId: number, rackId: number) {
 
 onUnmounted(stopMappingPolling);
 
-defineExpose({ openForPorts });
+function startEndpoint(portId?: number) {
+  switchRack.value = panelRack.value = undefined;
+  switchDevicePk.value = panelDevicePk.value = undefined;
+  switchPortPk.value = panelPortPk.value = undefined;
+  if (!portId) return;
+  const item = allDetails.value.find(d => d.ports.some(p => p.id === portId && eligible(p)));
+  if (!item) return;
+  if (isSwitch(item)) {
+    switchRack.value = item.device.rackId || undefined;
+    switchDevicePk.value = item.device.id;
+    switchPortPk.value = portId;
+  } else if (isPanel(item)) {
+    direct.value = false;
+    panelRack.value = item.device.rackId || undefined;
+    panelDevicePk.value = item.device.id;
+    panelPortPk.value = portId;
+  }
+}
+
+defineExpose({ openForPorts, startEndpoint });
 
 
 async function removeLink(link: PortLink) {
