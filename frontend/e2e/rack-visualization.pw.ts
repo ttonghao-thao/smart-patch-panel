@@ -69,6 +69,7 @@ async function installRackApi(page: Page, role = 'ADMIN', live = false) {
     const request = route.request();
     const path = new URL(request.url()).pathname;
     if (path === "/api/link-health") return route.fulfill({ json: { total:0, rows:[], alerts:[] } })
+    if (path === '/api/dtu-ports/cascades') return route.fulfill({ json: [] });
     if (path === '/api/auth/me') return route.fulfill({ json: user });
     if (path === '/api/alerts/summary') return route.fulfill({ json: { unhandled: 0 } });
     if (path === '/api/realtime/tickets') return route.fulfill({ status: 503 });
@@ -250,6 +251,7 @@ async function expectPanelsSpanMountingWidth(page: Page, deviceSelector: string)
 test('spans the mounting width in device layout and on both full rack faces', async ({ page }, info) => {
   const writes = await installRackApi(page);
   await openRack(page, 43);
+  await useMode(page, '设备布局');
   await useMode(page, '放大');
   await expectPanelsSpanMountingWidth(page, '.rack-device-item');
   await expectEndpoints(page, [[1101, 1401], [1103, 1403]]);
@@ -284,6 +286,7 @@ async function captureFullRack(page: Page, info: TestInfo, name: string) {
 test('renders rack capacities, preset scaling, folded rows and existing panel artwork', async ({ page }, info) => {
   await installRackApi(page);
   await openRack(page, 22);
+  await useMode(page, '设备布局');
   await expect(page.getByText('当前机柜暂无已上架设备')).toBeVisible();
   await useMode(page, '显示机柜');
   const recordVisuals = info.project.name === '1440x900';
@@ -427,6 +430,7 @@ test('keeps links and port actions aligned through scroll, rack switches, and de
 test('selects, hides, creates and drags planning links with existing permissions and endpoints', async ({ page }, info) => {
   const writes = await installRackApi(page);
   await openRack(page, 43);
+  await useMode(page, '设备布局');
   await readyImages(page, 5);
   await expect(page.getByText('链路规划', { exact: true })).toHaveCount(0);
   await expect(page.locator('.rack-ledger').getByRole('heading', { name: '链路台账' })).toBeVisible();
@@ -511,6 +515,7 @@ test('keeps rack inspection read-only for a viewer, including at narrow viewport
 test('fits both rack faces and preserves the wheel anchor, panning and read-only rear', async ({ page }, info) => {
   const writes = await installRackApi(page);
   await openRack(page, 43);
+  await useMode(page, '设备布局');
   await expect(page.locator('.rack-rear-stage')).toHaveCount(0);
   await useMode(page, '显示机柜');
   await expectFullRackInViewport(page, 42);
@@ -596,6 +601,7 @@ test('multi-rack real hotspots, rear, remote planning, domain drawer and cascade
   await useMode(page,'多机柜协同');
   await expect(page.locator('.stage article')).toHaveCount(3);
   await expect(page.locator('.stage article header b')).toHaveText(['同名柜 · R43 · 42U','同名柜 · R44 · 42U','同名柜 · R45 · 42U']);
+  await useMode(page,'概览');
   await expect(page.getByText('紧凑',{exact:true})).toHaveCount(0);
   await expect.poll(() => page.locator('.stage .rack-frame').evaluateAll(frames => frames.every(frame => {
     const box = frame.getBoundingClientRect();
@@ -674,6 +680,9 @@ test('multi-rack real hotspots, rear, remote planning, domain drawer and cascade
   await expect(page.locator('.node.fault')).toContainText('PP-2');
   await expect(page.getByText(/疑似故障边界/)).toContainText('同名柜 · R43 → 同名柜 · R44');
   await expect(page.locator('.body > .el-loading-mask:visible')).toHaveCount(0);
+  await expect(page.locator('.topology img')).toHaveCount(3);
+  await expect.poll(()=>page.locator('.topology img').evaluateAll(images =>
+    images.every(image => (image as HTMLImageElement).naturalWidth>0))).toBe(true);
   await page.screenshot({path:info.outputPath('bus.png'),animations:'disabled'});
 });
 
@@ -728,7 +737,11 @@ test('multi-rack routes dense rows and follows off-page links over the middle ra
   await expect(bridge).toHaveCount(1);
   await page.locator('.multi .btn-prev').click();
   await badges.first().click();
+  await expect(page.locator('.selected-link-detail')).toHaveCount(0);
+  await page.locator('.link-ledger-row--selected').getByText('详情').click();
   await expect(page.locator('.selected-link-detail')).toContainText('链路 #101');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.selected-link-detail')).toBeHidden();
   await page.getByText('取消高亮',{exact:true}).click();
   await expect(page.locator('.workbench-inspector')).toBeHidden();
   await page.locator('.trace input').fill('GE7');
@@ -745,7 +758,7 @@ test('multi-rack routes dense rows and follows off-page links over the middle ra
 });
 
 test('preserves canvas during sixty seconds of heartbeat and RFID updates', async ({ page }, info) => {
-  test.skip(info.project.name !== '1440x900' || !baseline);
+  test.skip(info.project.name !== '1440x900');
   test.setTimeout(170000);
   await installRackApi(page);
   await page.route('**/api/realtime/tickets', r => r.fulfill({ json: { ticket: 'test' } }));
@@ -764,7 +777,7 @@ test('preserves canvas during sixty seconds of heartbeat and RFID updates', asyn
     } }] });
   });
   await page.route('**/api/racks/43/planned-links', r => r.fulfill({ json: [] }));
-  for (const before of [true, false]) {
+  for (const before of baseline ? [true, false] : [false]) {
     const prior = connected;
     await openRack(page, 43, before ? baseline : undefined);
     await readyImages(page, 5);
@@ -855,18 +868,312 @@ test('preserves the ledger size and selection across collapse and canvas fullscr
   await openRack(page, 43);
   await port(page, 1101).click();
   const handle = page.getByRole('separator', { name: '调整链路台账高度' });
+  await expect.poll(() => canvas(page).evaluate(e => e.clientHeight)).toBeGreaterThanOrEqual(300);
+  const initial = Number(await handle.getAttribute('aria-valuenow'));
   const box = (await handle.boundingBox())!;
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await page.mouse.down();
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2 - 24);
   await page.mouse.up();
-  await expect(handle).toHaveAttribute('aria-valuenow', '204');
+  const adjusted = Number(await handle.getAttribute('aria-valuenow'));
+  if (page.viewportSize()!.height >= 900) expect(adjusted).toBe(204);
+  expect(adjusted).toBeGreaterThanOrEqual(initial);
+  expect(adjusted).toBeLessThanOrEqual(initial + 24);
+  expect(await canvas(page).evaluate(e=>e.clientHeight)).toBeGreaterThanOrEqual(300);
+  await handle.press('ArrowDown');
+  await expect(handle).toHaveAttribute('aria-valuenow', String(adjusted - 24));
   await page.getByText('收起台账').click();
   await expect(page.locator('.ledger-body')).toBeHidden();
   await page.getByText('展开台账').click();
   await page.getByText('画布全屏').click();
   await expect(page.locator('.rack-ledger')).toBeHidden();
   await page.getByText('退出全屏').click();
-  await expect(handle).toHaveAttribute('aria-valuenow', '204');
+  await expect(handle).toHaveAttribute('aria-valuenow', String(adjusted - 24));
   await expect(page).toHaveURL(/portId=1101/);
+});
+
+const record = process.env.RACK_VIDEO === '1';
+if (record) test.use({ video: { mode: 'on', size: { width: 1440, height: 900 } } });
+
+test.describe('rack viewport acceptance', () => {
+  for (const mode of ['single', 'multi']) test(mode + ' wheel, pan and ledger', async ({ page }, info) => {
+    const writes = await installRackApi(page, 'ADMIN', true);
+    const racks = await setupDomain(page);
+    const multi = mode === 'multi';
+    const sockets = new Map<number, (event: object) => void>();
+    await page.route('**/api/realtime/tickets', r => r.fulfill({ json: { ticket: 'test' } }));
+    await page.routeWebSocket(/\/ws\/racks/, ws => {
+      const id = Number(new URL(ws.url()).searchParams.get('rackId'));
+      sockets.set(id, event => ws.send(JSON.stringify({rackId:id,...event})));
+    });
+    const link = { id:27, rack_id:43, switchRackId:43, panelRackId:44, crossRack:true, source:'MANUAL',
+      port_a_id:1101, port_b_id:1401, switch_device_id:'SW-1U-11', panel_device_id:'PP-1U-14',
+      switch_port_name:'GE1', panel_port_name:'P1', verification_state:'UNKNOWN', dtu_id:7, dtu_code:'DTU-7' };
+    await page.route('**/api/racks/snapshots?*', route => route.fulfill({ json: racks.slice(0,2).map((rack,i) => {
+      const deviceDetails = [device(i ? 14 : 11,rack.id,i ? 39 : 40,i),device(20+i,rack.id,37,3),device(30+i,rack.id,34,2)];
+      return { rack,deviceDetails,devices:deviceDetails.map(d=>d.device),plannedLinks:[link],alerts:[],portStatuses:[] };
+    }) }));
+    if (multi) await page.goto('/racks?view=multi&racks=43,44');
+    else await openRack(page,43);
+    await expect.poll(() => sockets.size, {timeout:2000}).toBe(multi ? 2 : 1);
+    const pane = multi ? page.locator('.multi .viewport') : canvas(page);
+    const frame = pane.locator('.rack-stage').first();
+    await expect(frame).toBeVisible();
+    await expect(page.locator('.ledger-body tbody tr')).toHaveCount(multi ? 1 : 2);
+    if (multi) {
+      await expect(page.locator('.badge')).toHaveCount(1);
+      await expect(page.locator('.stage article > button')).toHaveCount(0);
+    } else await expectFullRackInViewport(page,42);
+    await page.waitForLoadState('networkidle');
+    expect(await pane.evaluate(el=>el.clientHeight)).toBeGreaterThanOrEqual(300);
+    expect(await page.locator('.workspace').evaluate(el=>el.scrollHeight-el.clientHeight)).toBeLessThanOrEqual(1);
+    await page.screenshot({path:info.outputPath(mode+'.png'),animations:'disabled'});
+    const pause = async (ms:number) => { if (record) await page.waitForTimeout(ms); };
+    if (record) await page.evaluate(() => {
+      const cursor = document.createElement('div');
+      cursor.style.cssText = 'position:fixed;pointer-events:none;z-index:9999;border:2px solid #1565db;border-radius:50%;width:20px;height:20px;transform:translate(-50%,-50%);display:none';
+      document.body.append(cursor);
+      for (const type of ['pointermove','pointerdown','pointerup','wheel']) document.addEventListener(type,e=>{
+        const event = e as MouseEvent;
+        Object.assign(cursor.style,{display:'block',left:event.clientX+'px',top:event.clientY+'px',
+          background:event.buttons?'#f28b30bc':'#236de733'});
+      },true);
+    });
+    await pause(700);
+    if (multi) await useMode(page,'概览');
+    else await page.locator('.rack-view-toolbar').getByText('正面',{exact:true}).click();
+    await pause(700);
+    const before = (await frame.boundingBox())!;
+    const x = Math.round(before.x + before.width*0.52);
+    const y = Math.round(before.y + before.height*0.23);
+    await page.mouse.move(x,y);
+    for (let i=0;i<9;i++) {
+      await page.mouse.wheel(0,-85);
+      await page.waitForTimeout(record ? 135 : 35);
+    }
+    const after = (await frame.boundingBox())!;
+    expect(after.height).toBeGreaterThan(before.height*2);
+    for (const axis of ['x','y'] as const) {
+      const pt = axis==='x' ? x : y;
+      const dim = axis==='x' ? 'width' : 'height';
+      expect(Math.abs(after[axis]+(pt-before[axis])*after[dim]/before[dim]-pt)).toBeLessThan(6);
+    }
+    const scroll = () => pane.evaluate(el=>el.scrollTop);
+    const top = await scroll();
+    await page.mouse.down();
+    for (let i=1;i<=20;i++) {
+      await page.mouse.move(x+4*i,y+5*i);
+      await pause(35);
+    }
+    await page.mouse.up();
+    await expect.poll(scroll).toBe(top-100);
+    const panelRack = multi ? 44 : 43;
+    const marker = port(page,1402);
+    const previous = await marker.elementHandle();
+    const state = () => pane.evaluate(el=>[el.scrollLeft, el.scrollTop, el.querySelector('.rack-stage')!.clientHeight]);
+    const original = await state();
+    const notify = sockets.get(panelRack)!;
+    notify({type:'DTU_HEARTBEAT',data:{dtuId:7,onlineStatus:'ONLINE',heartbeatTime:new Date().toISOString()}});
+    for (const red of [true,false]) {
+      notify({type:'PORT_STATUS_CHANGED',data:{portId:1402,state:'IDLE',rfid:{
+        sampledAt:Date.now(),displayStatus:red?'ERROR':'IDLE',uid:red?'1122334455667788':null
+      }}});
+      await expect(marker).toHaveClass(red ? /error/ : /idle/);
+      expect(await previous!.evaluate(el=>el.isConnected)).toBe(true);
+      expect(await state()).toEqual(original);
+    }
+    await pause(550);
+    for (let i=0;i<5;i++) {
+      await page.mouse.wheel(0,90);
+      await page.waitForTimeout(record ? 140 : 35);
+    }
+    await expect.poll(async ()=>(await frame.boundingBox())!.height).toBeLessThan(after.height);
+    if (multi) await useMode(page,'布线操作');
+    else {
+      await useMode(page,'全柜');
+      await page.locator('.rack-view-toolbar').getByText('背面',{exact:true}).click();
+      const rear = page.locator('.rack-rear-stage');
+      const height = (await rear.boundingBox())!.height;
+      await rear.hover();
+      await page.mouse.wheel(0,-320);
+      await expect.poll(async ()=>(await rear.boundingBox())!.height).toBeGreaterThan(height);
+      await pause(600);
+      await useMode(page,'全柜');
+      await useMode(page,'双面');
+    }
+    await pause(500);
+    if (multi) {
+      await page.getByText('仅跨柜').click();
+      await expect(page.locator('.ledger-body tbody tr')).toHaveCount(1);
+      await useMode(page,'画布全屏');
+      await page.locator('.badge').click();
+      await expect(page.locator('.workbench-layout')).toHaveClass(/is-fullscreen/);
+      await useMode(page,'退出全屏');
+    }
+    const row = page.locator('.ledger-body tbody tr').first();
+    await row.getByText('定位').click();
+    await expect(row).toHaveClass(/link-ledger-row--selected/);
+    await expect(page.locator('.selected-link-detail')).toHaveCount(0);
+    await pause(550);
+    await row.getByText('详情').click();
+    await expect(page.locator('.selected-link-detail')).toBeVisible();
+    await expect(page.locator('.selected-link-detail').getByText('移动端点')).toBeVisible();
+    await pause(1200);
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.selected-link-detail')).toBeHidden();
+    await page.getByText('收起台账').click();
+    await pause(600);
+    await page.getByText('展开台账').click();
+    await pause(800);
+    expect(writes).toEqual([]);
+  });
+});
+
+test('fits one and eight empty racks and constrains an oversized saved ledger', async ({page}) => {
+  await installRackApi(page,'VIEWER');
+  const subscriptions = new Set<string>();
+  await page.route('**/api/realtime/tickets',r=>r.fulfill({json:{ticket:'test'}}));
+  await page.routeWebSocket(/\/ws\/racks/,ws=>{subscriptions.add(new URL(ws.url()).searchParams.get('rackId')!);});
+  await page.addInitScript(() => localStorage.setItem('smart_patch_ui.rack-ledger.1.multi', JSON.stringify({height:9000})));
+  const racks = Array.from({length:8}, (_,i)=>({id:43+i,capacityU:i%2 ? 42 : 22,code:'R'+i,name:'空柜'+i}));
+  await page.route('**/api/dtu-management-domains', r=>r.fulfill({json:{
+    controllers:[],members:[],racks:racks.map(rack=>({rack_id:rack.id,rack_name:rack.name,code:rack.code,path:rack.name,building_id:1}))
+  }}));
+  await page.route('**/api/racks/snapshots?*',r=>{
+    const ids = new URL(r.request().url()).searchParams.get('rackIds')!.split(',').map(Number);
+    return r.fulfill({json:racks.filter(rack=>ids.includes(rack.id)).map(rack=>({
+      rack,devices:[],deviceDetails:[],plannedLinks:[],portStatuses:[],alerts:[]
+    }))});
+  });
+  for (const count of [1,8]) {
+    subscriptions.clear();
+    await page.goto('/racks?view=multi&racks='+racks.slice(0,count).map(r=>r.id).join(','));
+    await expect(page.locator('.stage article')).toHaveCount(count);
+    await expect.poll(()=>subscriptions.size,{timeout:2000}).toBe(count);
+    await expect(page.locator('.ledger-bar').getByText('新建链路')).toHaveCount(0);
+    const viewport = page.locator('.multi .viewport');
+    await expect.poll(()=>viewport.evaluate(el=>el.clientHeight)).toBeGreaterThanOrEqual(300);
+    if (count===8) expect(await viewport.evaluate(el=>el.scrollWidth>el.clientWidth)).toBeTruthy();
+    await useMode(page,'概览');
+    await expect.poll(()=>viewport.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
+    await expect(page.locator('.stage .rack-frame').last()).toBeInViewport({ratio:1});
+  }
+});
+
+test('cascade keeps physical order, separates missing evidence and supports navigation',async ({page})=>{
+  await installRackApi(page);
+  await setupDomain(page);
+  const panels = [43,44,43].map((rack_id,i)=>({id:i+1,panel_id:'PP-'+i,rack_id,
+    position:i+1,start_u:28-i,address:i+5,communication:'ONLINE',device_id:14+i}));
+  await page.route('**/api/dtu-ports/cascades', r=>r.fulfill({json:[
+    {orderConfirmed:true,summary:{dtuId:7,code:'DTU-7',dtuStatus:'ONLINE',controller:{startU:32},panels}},
+    {orderConfirmed:false,warning:'上报位置不连续',summary:{dtuId:8,code:'DTU-8',dtuStatus:'UNKNOWN',controller:{},panels:[
+      {position:3,address:3,register_missing:true,communication:'UNKNOWN'},
+      {position:5,address:5,runtime_missing:true,communication:'UNREACHABLE',device_id:32}
+    ]}}
+  ]}));
+  await page.goto('/racks?view=cascade');
+  await expect(page.locator('.node.confirmed')).toHaveCount(3);
+  await expect(page.locator('.node')).toHaveText([/R43/,/R44/,/R43/]);
+  await expect(page.locator('.rack-ledger,.body table')).toHaveCount(0);
+  await expect(page.getByText('查看 DTU 监控')).toHaveAttribute('href','/workbench/dtu-monitor');
+  await page.locator('.bus-choice').last().click();
+  await expect(page.locator('.controller')).toContainText('在线 0 · 离线 0 · 未知或不可达 2');
+  await expect(page.locator('.node.confirmed,.node.fault')).toHaveCount(0);
+  await expect(page.locator('.node')).toHaveText([/位置 3.*注册缺报/,/位置 5.*运行缺报.*未上架/]);
+  await page.locator('.bus-choice').first().click();
+  await useMode(page,'画布全屏');
+  await page.locator('.graph').hover();
+  await page.mouse.wheel(0,-460);
+  const area = page.locator('.topology');
+  await expect.poll(()=>area.evaluate(e=>e.scrollWidth-e.clientWidth)).toBeGreaterThan(100);
+  const before = await area.evaluate(e=>e.scrollLeft);
+  const rect = (await area.boundingBox())!;
+  await page.mouse.move(rect.x+rect.width/2,rect.y+10);
+  await page.mouse.down();
+  await page.mouse.move(rect.x+rect.width/2-80,rect.y+10,{steps:6});
+  await page.mouse.up();
+  await expect.poll(()=>area.evaluate(e=>e.scrollLeft)).toBe(before+80);
+  await useMode(page,'退出全屏');
+  await page.locator('.node').first().click();
+  await expect(page).toHaveURL(/rackId=43.*deviceId=14/);
+  await expect(page.locator('.rack-right-panel')).toContainText('PP-1U-14');
+});
+
+test('blocks DTU mapping confirmation after incomplete live sampling', async ({page})=>{
+  await installRackApi(page,'ADMIN',true);
+  const posts:string[]=[];
+  await page.route('**/api/racks/43/mapping-sync/**',r=>{
+    const path = new URL(r.request().url()).pathname;
+    if (r.request().method()==='POST') posts.push(path);
+    return r.fulfill({json:path.endsWith('live-preview') ? {queryId:45} :
+      {status:'timeout',message:'硬件采样超时',missing:['PP-1']}});
+  });
+  await openRack(page,43);
+  await page.getByText(/DTU 期望映射下发/).click();
+  await page.getByText(/采集 DTU-QA/).click();
+  await expect(page.getByText(/硬件采样超时.*PP-1/)).toBeVisible();
+  await expect(page.getByText('确认全量下发')).toBeHidden();
+  expect(posts).toEqual(['/api/racks/43/mapping-sync/dtus/7/live-preview']);
+});
+
+test('restores a selected port after reconnect and rapid rack changes',async ({page})=>{
+  await installRackApi(page);
+  await page.route('**/api/realtime/tickets',r=>r.fulfill({json:{ticket:'test'}}));
+  let connections=0;
+  let closeSocket: (()=>Promise<void>) | undefined;
+  await page.routeWebSocket(/\/ws\/racks/,ws=>{
+    connections++;
+    closeSocket=()=>ws.close();
+  });
+  await openRack(page,43);
+  await useMode(page,'标准');
+  await port(page,1402).click();
+  await expect(page).toHaveURL(/portId=1402/);
+  const before=connections;
+  const refresh = page.waitForResponse(r=>r.url().includes('/43/visualization'));
+  await closeSocket!();
+  await expect(page.getByText(/实时连接中断/)).toBeVisible();
+  await refresh;
+  expect(connections).toBeGreaterThan(before);
+  await expect(page.getByText(/实时连接中断/)).toBeHidden();
+  await expect(port(page,1402)).toHaveClass(/selected/);
+  await expectRack(page,descending(42),60);
+  await page.route('**/api/racks/22/visualization',async r=>{
+    await new Promise(resolve=>setTimeout(resolve,300));
+    await r.fallback();
+  });
+  const late = page.waitForResponse(r=>r.url().includes('/22/visualization'));
+  await pickRack(page,'EMPTY-22');
+  await pickRack(page,'EMPTY-37');
+  await late;
+  await expectRack(page,descending(37),60);
+  await expect(page).toHaveURL(/rackId=37/);
+});
+
+test('edits a cross-rack endpoint through the drawer and filters direct links',async ({page})=>{
+  const writes=await installRackApi(page);
+  const racks=await setupDomain(page);
+  const plan={id:27,version:4,rack_id:43,switchRackId:43,panelRackId:44,crossRack:true,source:'MANUAL',
+    port_a_id:1101,port_b_id:1401,switch_port_name:'GE1',panel_port_name:'P1',verification_state:'UNKNOWN'};
+  const direct={id:28,rack_id:43,switchRackId:43,port_a_id:1102,source:'MANUAL',verification_state:'DIRECT',info_point_code:'IP-A'};
+  await page.route('**/api/racks/snapshots?*',r=>r.fulfill({json:racks.slice(0,2).map((rack,i)=>{
+    const deviceDetails=[device(i ? 14 : 11,rack.id,40,i)];
+    return {rack,deviceDetails,devices:deviceDetails.map(d=>d.device),plannedLinks:i?[]:[plan,direct],portStatuses:[],alerts:[]};
+  })}));
+  await page.goto('/racks?view=multi&racks=43,44');
+  await expect(page.locator('.ledger-body')).toContainText('RFID 不适用');
+  await page.getByText('仅跨柜').click();
+  await expect(page.locator('.ledger-body tbody tr')).toHaveCount(1);
+  await page.locator('.ledger-body').getByText('详情').click();
+  await page.getByText('移动端点',{exact:true}).click();
+  const panel = page.locator('.endpoint-block').last();
+  await panel.locator('.el-select__wrapper').nth(1).click();
+  await page.getByRole('option',{name:'PP-1U-14'}).click();
+  await panel.locator('.el-select__wrapper').last().click();
+  await page.getByRole('option',{name:/P2/}).click();
+  await page.getByText('移动配线架端').click();
+  await page.locator('.el-message-box .el-button--primary').click();
+  await expect.poll(()=>writes.find(w=>w.path.endsWith('/27/endpoint'))?.data)
+    .toEqual({movingEnd:'PANEL',targetPortId:1402,expectedVersion:4});
 });

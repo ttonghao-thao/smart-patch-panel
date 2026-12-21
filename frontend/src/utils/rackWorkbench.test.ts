@@ -321,7 +321,7 @@ describe('rack workbench model', () => {
   });
 
   it('supports planning from either free front endpoint and moves manual endpoints only', () => {
-    expect(rackPageSource).toContain("workspaceMode = ref<RackWorkspaceMode>('layout')");
+    expect(rackPageSource).toContain("workspaceMode = ref<RackWorkspaceMode>('rack')");
     expect(rackWorkbenchSource).not.toContain('value="view"');
     expect(rackWorkbenchSource).toContain('value="layout">设备布局');
     expect(rackWorkbenchSource).toContain('value="rack">显示机柜');

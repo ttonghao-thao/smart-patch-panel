@@ -3,6 +3,7 @@ import { reconcileRack, mergeRackStatuses, type DtuHeartbeat, type RackEvent } f
 import { openAuthenticatedWebSocket } from '../../utils/realtime';
 import { computed, onUnmounted, ref, watch, nextTick } from 'vue';
 import { ElMessage } from 'element-plus';
+import { useRackViewport, zoomAt } from '../../composables/useRackViewport';
 import WorkbenchLayout from '../WorkbenchLayout.vue';
 import MultiRackCanvas from './MultiRackCanvas.vue';
 import RackLinkPlanningPanel from './RackLinkPlanningPanel.vue';
@@ -32,7 +33,7 @@ const layout = ref<InstanceType<typeof WorkbenchLayout>>();
 const canvas = ref<InstanceType<typeof MultiRackCanvas>>();
 const inspector = ref<HTMLElement>();
 function reveal() {
-  layout.value?.revealInspector();
+  layout.value?.revealInspector(true);
   nextTick(() => inspector.value?.parentElement?.scrollTo(0, 0));
 }
 const planner = ref<InstanceType<typeof RackLinkPlanningPanel>>();
@@ -42,6 +43,31 @@ const candidates = computed(()=>{
     .sort((a,b)=>Number(props.ids.includes(b.rack_id))-Number(props.ids.includes(a.rack_id)));
 });
 const buses=computed(()=>cascades.value.filter(c=>!props.dtu || c.summary.dtuId===props.dtu));
+const chosenBus = ref<number>();
+const bus = computed(() => buses.value.find(b => b.summary.dtuId === chosenBus.value) || buses.value[0]);
+const b = computed(() => bus.value?.summary);
+const boundary = computed(() => bus.value?.cascadeBoundary);
+const controller = computed(() => props.domains.controllers.find(c => c.id === bus.value?.summary.dtuId));
+const topology = ref<HTMLElement>();
+const graph = ref<HTMLElement>();
+const scale = ref(1);
+const { handlers } = useRackViewport(topology);
+const stats = computed(() => {
+  const panels = bus.value?.summary.panels || [];
+  const online = panels.filter(p => p.communication === 'ONLINE').length;
+  const offline = panels.filter(p => p.communication === 'OFFLINE').length;
+  const cabinets = new Set([controller.value?.rack_id, ...panels.map(p => p.rack_id)].filter(Boolean));
+  return { online, offline, unknown: panels.length - online - offline, racks: cabinets.size };
+});
+function zoomBus(event: WheelEvent) {
+  if (topology.value && graph.value) {
+    void zoomAt(event, topology.value, graph.value, scale.value, 0.4, 3, value => scale.value = value);
+  }
+}
+watch(() => bus.value?.summary.dtuId, () => {
+  scale.value = 1;
+  topology.value?.scrollTo(0, 0);
+});
 const devices=computed(()=>snapshots.value.flatMap(s=>s.deviceDetails));
 const detail=computed(()=>devices.value.find(d=>d.device.id===selectedDevice.value));
 const activePort = computed(() => detail.value?.ports.find(p => p.id === selectedPort.value));
@@ -75,6 +101,7 @@ async function load(background=false) {
       http.get<Cascade[]>('/dtu-ports/cascades',{signal:current.signal})
     ]);
     if(current.signal.aborted) return;
+    if (!Array.isArray(bus.data)) throw new Error('Invalid cascade response');
     snapshots.value=reconcileRack(snapshots.value, [...data.data].sort((a,b)=>props.ids.indexOf(a.rack.id)-props.ids.indexOf(b.rack.id)));
     cascades.value=reconcileRack(cascades.value, bus.data);
     stale.value='';
@@ -213,6 +240,11 @@ function reorder(i:number, destination = i-1) {
   ids.splice(destination,0,...ids.splice(i,1));
   emit('change',ids);
 }
+async function locateLink(link: PortLink) {
+  select(link);
+  await nextTick();
+  canvas.value?.locate(link);
+}
 function select(l:PortLink) {
   reveal();
   selectedDevice.value=selectedPort.value=undefined;
@@ -223,6 +255,7 @@ function select(l:PortLink) {
 function device(id:number) {
   selectedDevice.value=id;
   selectedPort.value=selected.value=undefined;
+  reveal();
 }
 function context(id:number) { return devices.value.find(d=>d.ports.some(p=>p.id===id)); }
 async function port(id:number) {
@@ -232,7 +265,6 @@ async function port(id:number) {
   if (occupied) return select(occupied);
   device(target.device.id);
   selectedPort.value=id;
-  reveal();
   if(!props.canOperate || stale.value || loading.value) return;
   if(!first.value || first.value===id) {
     first.value=first.value===id ? undefined : id;
@@ -271,7 +303,12 @@ async function port(id:number) {
           </el-checkbox-group>
         </template>
         <template v-else>
-          <a v-for="b in buses.filter(b=>b.summary.code.includes(search))" :key="b.summary.dtuId" :href="'#bus-'+b.summary.dtuId" @click.prevent="($event.currentTarget as HTMLElement).ownerDocument.getElementById('bus-'+b.summary.dtuId)?.scrollIntoView()">{{ b.summary.code }}</a>
+          <button v-for="{summary:b} in buses.filter(b=>b.summary.code.includes(search))" :key="b.dtuId"
+            class="bus-choice" :aria-pressed="b.dtuId===bus?.summary.dtuId" @click="chosenBus=b.dtuId">
+            <b>{{ b.code }}</b>
+            <span class="status" :class="b.dtuStatus">{{ labels[b.dtuStatus] || '未知' }}</span>
+            <small>{{ controllerRack(b.dtuId,b.controller.rack) }} · {{ b.panels.length }} 台面板</small>
+          </button>
         </template>
       </div>
     </template>
@@ -279,7 +316,13 @@ async function port(id:number) {
       <span v-if="stale" class="warning" role="alert">{{ stale }}</span>
       <span v-else-if="disconnected">实时连接中断，正在重连</span>
       <span v-if="view==='multi'">当前 {{ snapshots.length }} 柜 · DTU {{ devices.filter(d=>d.device.deviceType==='DTU').length }} · 面板 {{ devices.filter(d=>d.device.deviceType==='ELECTRONIC_PATCH_PANEL').length }} · 交换机 {{ devices.filter(d=>d.device.deviceType==='SWITCH').length }} · 跨柜规划 {{ links.filter(l=>l.crossRack).length }}</span>
-      <span v-else>RS-485 单总线 · {{ buses.length }} 台控制器 · 按上报位置排序</span>
+      <span v-else>RS-485 单总线 · {{ buses.length }} 台控制器 · 按上报位置排序
+        <el-button-group size="small">
+          <el-button @click="scale=Math.max(0.4, scale-0.2)">−</el-button>
+          <el-button @click="scale=1">{{ Math.round(scale*100) }}%</el-button>
+          <el-button @click="scale=Math.min(3, scale+0.2)">＋</el-button>
+        </el-button-group>
+      </span>
       <el-button v-if="link" link type="primary" @click="selected=undefined; layout?.collapseInspector()">取消高亮</el-button>
       <el-button v-if="first" link type="primary" @click="first=undefined; planner?.startEndpoint()">已选 {{ context(first)?.device.deviceId }} · 取消选端</el-button>
     </template>
@@ -290,36 +333,48 @@ async function port(id:number) {
       <el-empty v-else-if="view==='multi'" description="请选择协同机柜" />
       <template v-else>
         <el-empty v-if="!buses.length" description="暂无可见级联数据" />
-        <section v-for="{summary:b,warning,orderConfirmed,cascadeBoundary:boundary} in buses" :id="'bus-'+b.dtuId" :key="b.dtuId">
+        <section v-if="bus && b" class="bus">
           <header class="controller">
             <strong>{{ b.code }}</strong>
             <span class="status" :class="b.dtuStatus">{{ labels[b.dtuStatus] || '未知' }}</span>
             <span>{{ controllerRack(b.dtuId,b.controller.rack) }} {{ b.controller.startU ? 'U'+b.controller.startU : '' }}</span>
+            <span>配线架 {{ b.panels.length }} · 在线 {{ stats.online }} · 离线 {{ stats.offline }} · 未知或不可达 {{ stats.unknown }} · 关联柜 {{ stats.racks }}</span>
+            <router-link to="/workbench/dtu-monitor">查看 DTU 监控</router-link>
             <el-button link type="primary" @click="emit('scope',b.dtuId)">管理范围</el-button>
           </header>
-          <p v-if="!orderConfirmed || warning" class="warning">{{ warning || '物理相邻关系未确认' }}</p>
+          <p v-if="!bus.orderConfirmed || bus.warning" class="warning">{{ bus.warning || '物理相邻关系未确认' }}{{ !bus.orderConfirmed ? ' · 仅展示控制归属' : '' }}</p>
           <p v-if="boundary" class="warning">疑似故障边界 · {{ boundary.lastOnline || 'DTU' }} → {{ boundary.firstAffected }}
             （{{ boundary.lastOnline ? panelRack(b,boundary.lastOnline) : controllerRack(b.dtuId,b.controller.rack) }} → {{ panelRack(b,boundary.firstAffected) }}），影响至位置 {{ boundary.end }}</p>
-          <p v-if="!b.panels.length">暂无面板上报</p>
-          <div v-for="(p,i) in b.panels" :key="p.id || 'gap-'+i" class="node"
-            :class="{confirmed:orderConfirmed, fault:boundary && boundary.firstAffected===p.position}">
-            <span class="position">位置 {{ p.position ?? '未确认' }}</span>
-            <div><b>{{ p.panel_id || (p.register_missing?'注册缺报':'面板未知') }}</b>
-              <small>地址 {{ p.address ?? '未知' }}</small></div>
-            <el-button v-if="p.rack_id" link type="primary" @click="emit('locate',p.rack_id,undefined,p.device_id)">
-              {{ rackLabel(domains,p.rack_id,p.panel_rack) }} {{ p.start_u ? '/ U'+p.start_u : '' }}
-            </el-button>
-            <span v-else>{{ p.device_id?'未上架':'位置未知' }}</span>
-            <div><span class="status" :class="p.communication">{{ labels[p.communication] || '未知' }}</span>
-              <small>{{ p.register_missing?'注册缺报':p.runtime_missing?'运行缺报':'DTU 监控' }}</small></div>
-            <div>最后在线 {{ p.last_online_at?formatDateTime(p.last_online_at):'—' }}
-              <small v-if="p.offline_since">异常起点 {{ formatDateTime(p.offline_since) }}</small></div>
+          <div ref="topology" class="topology" v-on="handlers" @wheel="zoomBus">
+            <div class="graph-space">
+              <div ref="graph" class="graph" :style="{ zoom: scale }">
+                <button class="station host" :disabled="!controller?.rack_id"
+                  @click="controller?.rack_id && emit('locate',controller.rack_id,undefined,b.controller.deviceId || controller.device_id)">
+                  <small>DTU · 控制器</small>
+                  <img src="/device-panels/default-dtu-1u-front.png" alt="DTU" draggable="false" />
+                  <b>{{ b.code }}</b>
+                  <span class="status" :class="b.dtuStatus">{{ labels[b.dtuStatus] || '未知' }}</span>
+                  <span>{{ controllerRack(b.dtuId,b.controller.rack) }} {{ b.controller.startU ? '/ U'+b.controller.startU : '' }}</span>
+                </button>
+                <span v-if="!b.panels.length">暂无面板上报</span>
+                <button v-for="(p,i) in b.panels" :key="p.id || 'gap-'+i" class="station node"
+                  :class="{confirmed:bus.orderConfirmed, fault:boundary && boundary.firstAffected===p.position}"
+                  :disabled="!p.rack_id" @click="p.rack_id && emit('locate',p.rack_id,undefined,p.device_id)">
+                  <small>位置 {{ p.position ?? '未确认' }} · 地址 {{ p.address ?? '未知' }}</small>
+                  <img v-if="p.panel_id || p.device_id" src="/device-panels/default-panel-1u-24-front.png" alt="电子配线架" draggable="false" />
+                  <b>{{ p.panel_id || '面板未知' }}</b>
+                  <span class="status" :class="p.communication">{{ labels[p.communication] || '未知' }}</span>
+                  <small v-if="p.register_missing || p.runtime_missing">{{ p.register_missing?'注册缺报':'运行缺报' }}</small>
+                  <span>{{ p.rack_id ? rackLabel(domains,p.rack_id,p.panel_rack) : p.device_id?'未上架':'位置未知' }} {{ p.start_u ? '/ U'+p.start_u : '' }}</span>
+                </button>
+              </div>
+            </div>
           </div>
         </section>
       </template>
     </div>
     <template #inspector>
-      <div v-if="view==='multi' && focus" ref="inspector" class="inspect" :class="{ 'link-focus': link }">
+      <div v-if="view==='multi' && focus" ref="inspector" class="inspect">
         <el-button link class="close-inspector" @click="layout?.collapseInspector()">收起</el-button>
         <b>{{ detail?.device.deviceId || rackLabel(domains,focus.rack.id,focus.rack.name) }}</b>
         <p v-if="detail">{{ rackLabel(domains,active?.rack.id,active?.rack.name) }} / U{{ detail.device.startU }} · {{ detail.device.dtuCode ? '实控 '+detail.device.dtuCode : '默认域 '+domains.racks.find(r=>r.rack_id===detail?.device.rackId)?.domain_label }}</p>
@@ -332,38 +387,44 @@ async function port(id:number) {
       </div>
     </template>
   </WorkbenchLayout>
-  <section v-if="view==='multi' && focus" class="rack-ledger" aria-label="链路台账" :class="{ 'link-focus': link }">
+  <section v-if="view==='multi' && focus" class="rack-ledger" aria-label="链路台账">
         <RackLinkPlanningPanel ref="planner" explicit-selection :rack-id="focus.rack.id" :snapshot="focus" :domains="domains" :floors="floors" :rooms="rooms"
-          :can-operate="canOperate && !stale && !loading" :selected-link-id="selected" @link-select="select" @refresh="load()" />
+          :can-operate="canOperate && !stale && !loading" :selected-link-id="selected" @link-select="locateLink" @refresh="load()" />
   </section>
 </template>
 <style scoped>
 .close-inspector{float:right}
-.link-focus :deep(.endpoint-planning-section){order:1}
-.link-focus :deep(.selected-link-detail){order:-1}
 .body{height:100%;min-height:0;overflow:auto}
-.nav,.inspect,section{padding:12px;font-size:13px}
+.nav,.inspect,.body section{padding:12px;font-size:13px}
 .nav,.choice{display:flex;flex-direction:column;gap:8px}
 .choice,.order{padding:6px;border-bottom:1px solid var(--el-border-color-lighter)}
 small{color:var(--spp-text-muted)}
 .warning{color:var(--el-color-warning-dark-2)}
 .controller{display:flex;flex-wrap:wrap;align-items:center;gap:12px;padding:12px 16px;border-radius:6px;background:var(--el-fill-color-light)}
 .controller strong{font-size:16px}
+.controller a{color:var(--el-color-primary);text-decoration:none}
+.controller a:hover{text-decoration:underline}
 .controller button{margin-left:auto}
-.node{display:grid;grid-template-columns:84px 1fr 1.4fr 1fr 1.5fr;align-items:center;gap:12px;margin:10px 0 0;padding:12px 16px;border:1px solid var(--el-border-color-light);border-radius:6px;overflow-wrap:anywhere}
-.node small{display:block;margin-top:5px}
-.node button{white-space:normal;justify-self:start;text-align:left;height:auto}
-.position,.status{display:inline-flex;align-items:center;gap:6px}
-.position{position:relative;min-height:44px;align-self:stretch}
-.position:before,.status:before{content:"";width:8px;height:8px;border-radius:50%;background:currentColor;flex:none}
-.confirmed .position{color:#16877f}
-.confirmed .position:after{content:"";position:absolute;left:3px;bottom:calc(50% + 4px);height:calc(50% + 20px);width:2px;background:currentColor}
-.confirmed:has(+ .confirmed) .position{background:linear-gradient(currentColor,currentColor) 3px bottom / 2px 50% no-repeat}
-.node.confirmed + .node.confirmed .position:after{height:calc(50% + 32px)}
-.fault{border-color:var(--el-color-warning)}
-.fault .position,.UNREACHABLE{color:var(--el-color-warning-dark-2)}
+.bus-choice,.station{border:1px solid var(--el-border-color);border-radius:8px;background:white;color:inherit;font:inherit;cursor:pointer}
+.bus-choice{display:flex;gap:8px;flex-wrap:wrap;justify-content:space-between;text-align:left;padding:10px}
+.bus-choice[aria-pressed=true],.station:enabled:hover{border-color:var(--el-color-primary);background:var(--el-color-primary-light-9)}
+.bus{display:flex;flex-direction:column;gap:10px;height:100%}
+.bus .warning{background:#fff7dc;color:#855308;padding:6px 12px;margin:0;border-radius:5px}
+.topology{flex:1;min-height:0;overflow:auto;overflow-anchor:none;cursor:grab;user-select:none;background:radial-gradient(#d6e1ee 1px,transparent 1px) 0 0/18px 18px,#f6f9fd}
+.graph-space{display:flex;width:max-content;min-width:100%;min-height:100%;align-items:center;justify-content:center;padding:24px}
+.graph{display:flex;gap:64px;align-items:center}
+.station{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;width:226px;min-height:194px;padding:14px;overflow-wrap:anywhere;box-shadow:0 3px 10px #24436a0d}
+.station:disabled{cursor:default}
+.station img{width:100%;object-fit:contain}
+.station b{font-size:16px}
+.host{border-top:4px solid #2364c5}
+.status{display:inline-flex;align-items:center;gap:6px}
+.status:before{content:"";width:8px;height:8px;border-radius:50%;background:currentColor}
+.confirmed:before{content:"";position:absolute;right:100%;width:66px;top:50%;border-top:3px solid #16877f}
+.fault,.fault:before{border-color:var(--el-color-warning)}
+.fault:before{border-top-style:dashed}
+.UNREACHABLE{color:var(--el-color-warning-dark-2)}
 .ONLINE{color:var(--el-color-success-dark-2)}
 .OFFLINE{color:var(--el-color-danger)}
 .choice :deep(.el-checkbox){height:auto;white-space:normal;overflow-wrap:anywhere}
-@media(max-width:1120px){.node{grid-template-columns:84px 1fr 1fr}.position{grid-row:span 2;align-self:stretch}}
 </style>

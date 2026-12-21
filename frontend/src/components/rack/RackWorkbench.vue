@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useRackViewport, zoomAt } from '../../composables/useRackViewport';
 import { computed, nextTick, ref, watch } from 'vue';
 import type { DevicePort, LinkMode, RackDevice, RackWorkspaceMode } from '../../types/rackWorkbench';
 import type { RackVisualizationSnapshot } from '../../types/rackVisualization';
@@ -38,10 +39,9 @@ const FACE_LABEL_HEIGHT = 26;
 const CANVAS_PADDING = 8;
 const layoutPreset = ref<UnitHeightPreset>('normal');
 const rackZoom = ref<{ unitHeight: number; wheel?: boolean }>();
-const panning = ref(false);
-let panStart: { pointerId: number; x: number; y: number; left: number; top: number } | undefined;
-let suppressPanClick = false;
+const face = ref<'front' | 'rear' | 'both'>('both');
 const canvas = ref<HTMLElement>();
+const { panning, handlers } = useRackViewport(canvas, () => props.workspaceMode === 'rack');
 const canvasSize = ref({ width: 0, height: 0 });
 const rack = computed(() => props.snapshot ? toRackWorkbenchModel(props.snapshot, props.roomName) : undefined);
 const selectedDevice = computed(() => rack.value?.devices.find((device) => device.id === props.selectedDeviceId));
@@ -51,14 +51,14 @@ const fitUnitHeight = computed(() => {
   return rack.value && width > 0 && height > 0
     ? fittedRackUnitHeight(
       rack.value.capacityU,
-      (width - FACE_GAP - 2 * CANVAS_PADDING) / 2,
+      (width - 2 * CANVAS_PADDING - (face.value === 'both' ? FACE_GAP : 0)) / (face.value === 'both' ? 2 : 1),
       height - FACE_LABEL_HEIGHT - 2 * CANVAS_PADDING
     )
     : UNIT_HEIGHT_PRESETS.normal;
 });
 const actualUnitHeight = computed(() => props.workspaceMode === 'layout'
   ? UNIT_HEIGHT_PRESETS[layoutPreset.value]
-  : Math.max(fitUnitHeight.value, rackZoom.value?.unitHeight ?? fitUnitHeight.value));
+  : (rackZoom.value?.unitHeight ?? fitUnitHeight.value));
 const unitHeightPreset = computed(() => {
   if (props.workspaceMode === 'layout') return layoutPreset.value;
   if (actualUnitHeight.value === fitUnitHeight.value) return 'fit';
@@ -89,63 +89,13 @@ async function zoomRack(event: WheelEvent) {
   if (!viewport || props.workspaceMode !== 'rack' || !event.deltaY) return;
   const front = viewport.querySelector<HTMLElement>('.rack-stage');
   const rear = viewport.querySelector<HTMLElement>('.rack-rear-stage');
-  if (!front || !rear) return;
-  event.preventDefault();
-  const frontRect = front.getBoundingClientRect();
-  const rearRect = rear.getBoundingClientRect();
-  const isRear = event.clientX >= (frontRect.right + rearRect.left) / 2;
-  const stage = isRear ? rear : front;
-  const rect = isRear ? rearRect : frontRect;
-  const x = (event.clientX - rect.left) / rect.width;
-  const y = (event.clientY - rect.top) / rect.height;
-  const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? viewport.clientHeight : 1);
-  const nextHeight = Math.min(UNIT_HEIGHT_PRESETS.large, Math.max(
-    fitUnitHeight.value, actualUnitHeight.value * Math.exp(-delta * 0.002)
-  ));
-  if (nextHeight === actualUnitHeight.value) return;
-  rackZoom.value = nextHeight === fitUnitHeight.value ? undefined : { unitHeight: nextHeight, wheel: true };
-  await nextTick();
-  const nextRect = stage.getBoundingClientRect();
-  viewport.scrollBy(nextRect.left + x * nextRect.width - event.clientX, nextRect.top + y * nextRect.height - event.clientY);
-}
-
-function startPan(event: PointerEvent) {
-  suppressPanClick = false;
-  const viewport = canvas.value;
-  if (!viewport || props.workspaceMode !== 'rack' || (event.button !== 0 && event.button !== 1)) return;
-  if (viewport.scrollWidth <= viewport.clientWidth && viewport.scrollHeight <= viewport.clientHeight) return;
-  const target = event.target as Element;
-  const control = target.closest('button, [role="button"], .link-path, .link-halo, .drag-handle');
-  if (event.button === 0 && control && !control.classList.contains('rack-unit-hit')) return;
-  if (event.button === 1) event.preventDefault();
-  panStart = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, left: viewport.scrollLeft, top: viewport.scrollTop };
-}
-
-function movePan(event: PointerEvent) {
-  const viewport = canvas.value;
-  if (!viewport || panStart?.pointerId !== event.pointerId) return;
-  const dx = event.clientX - panStart.x;
-  const dy = event.clientY - panStart.y;
-  if (!panning.value && Math.hypot(dx, dy) < 4) return;
-  if (!panning.value) {
-    viewport.setPointerCapture(event.pointerId);
-    panning.value = true;
-    suppressPanClick = true;
-  }
-  viewport.scrollTo(panStart.left - dx, panStart.top - dy);
-}
-
-function endPan(event: PointerEvent) {
-  if (panStart?.pointerId !== event.pointerId) return;
-  panStart = undefined;
-  panning.value = false;
-}
-
-function preventPanClick(event: MouseEvent) {
-  if (!suppressPanClick || !event.detail) return;
-  suppressPanClick = false;
-  event.stopPropagation();
-  event.preventDefault();
+  const stage = front && rear
+    ? (event.clientX >= (front.getBoundingClientRect().right + rear.getBoundingClientRect().left) / 2 ? rear : front)
+    : front || rear;
+  if (stage) await zoomAt(event, viewport, stage, actualUnitHeight.value, fitUnitHeight.value,
+    UNIT_HEIGHT_PRESETS.large, unitHeight => {
+      rackZoom.value = unitHeight === fitUnitHeight.value ? undefined : { unitHeight, wheel: true };
+    });
 }
 
 watch(canvas, (element, _, onCleanup) => {
@@ -160,6 +110,13 @@ watch(canvas, (element, _, onCleanup) => {
 function changeWorkspaceMode(mode: string | number | boolean | undefined) {
   if (mode === 'layout' || mode === 'rack') emit('workspaceModeChange', mode);
 }
+
+async function locatePort(id: number) {
+  if (face.value === 'rear') face.value = 'front';
+  await nextTick();
+  canvas.value?.querySelector(`[data-rack-port-id="${id}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
+defineExpose({ locatePort });
 
 function selectPort(port: DevicePort) {
   emit('portClick', port);
@@ -187,6 +144,11 @@ function selectLink(link: import('../../types/rackVisualization').PortLink) {
             <el-radio-button value="rack">显示机柜</el-radio-button>
           </el-radio-group>
         </div>
+        <el-radio-group v-if="workspaceMode === 'rack'" v-model="face" size="small">
+          <el-radio-button value="front">正面</el-radio-button>
+          <el-radio-button value="rear">背面</el-radio-button>
+          <el-radio-button value="both">双面</el-radio-button>
+        </el-radio-group>
         <div class="rack-link-visibility">
           <span class="toolbar-label">链路显示</span>
           <el-select v-if="hasLinks" v-model="linkMode" class="link-mode-select">
@@ -222,15 +184,10 @@ function selectLink(link: import('../../types/rackVisualization').PortLink) {
         }"
         data-scroll-region="rack-canvas"
         @wheel="zoomRack"
-        @pointerdown="startPan"
-        @pointermove="movePan"
-        @pointerup="endPan"
-        @pointercancel="endPan"
-        @lostpointercapture="endPan"
-        @pointerleave="(event) => { if (!panning) endPan(event); }"
-        @click.capture="preventPanClick"
+        v-on="handlers"
       >
         <RackCanvas
+          :face="workspaceMode === 'rack' && face !== 'both' ? face : undefined"
           :rack="rack"
           :snapshot="snapshot"
           :selected-device-id="selectedDeviceId"
@@ -276,7 +233,7 @@ function selectLink(link: import('../../types/rackVisualization').PortLink) {
 
 <style scoped>
 .rack-view-toolbar {
-  gap: 6px 12px;
+  gap: 6px 10px;
 }
 
 .rack-task-modes,
@@ -324,4 +281,8 @@ function selectLink(link: import('../../types/rackVisualization').PortLink) {
 }
 
 
+@media (max-width: 1600px) {
+  .toolbar-label { display: none; }
+  .rack-view-toolbar :deep(.el-radio-button__inner) { padding-inline: 8px; }
+}
 </style>

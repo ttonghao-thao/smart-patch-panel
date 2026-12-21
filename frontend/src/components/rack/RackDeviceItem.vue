@@ -71,7 +71,8 @@ function portStyle(port: DevicePort) {
     left: `${port.xRatio * 100}%`,
     top: `${port.yRatio * 100}%`,
     width: `${port.widthRatio * 100}%`,
-    height: `${port.heightRatio * 100}%`
+    height: `${port.heightRatio * 100}%`,
+    clipPath: port.widthRatio * imageSize.value.width < 3 ? 'inset(-1px 10%)' : undefined
   };
 }
 </script>
@@ -196,6 +197,16 @@ function portStyle(port: DevicePort) {
   background: transparent;
   pointer-events: auto;
   cursor: pointer;
+}
+
+/* Retain a hit area for subpixel-height rows without moving port centres. */
+.rack-port-hotspot::before {
+  content: '';
+  position: absolute;
+  inset: 50% 0 auto;
+  transform: translateY(-50%);
+  height: 100%;
+  min-height: 2px;
 }
 
 .rack-port-hotspot.idle {

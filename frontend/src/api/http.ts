@@ -16,7 +16,9 @@ http.interceptors.request.use((config) => {
   if (token) {
     applyAuthorizationHeader(config, token);
   }
-  if (isMutation(config.method)) {
+  // Each simultaneous rack or alert socket consumes its own one-time ticket.
+  const ticket = config.method === 'post' && config.url === '/realtime/tickets';
+  if (isMutation(config.method) && !ticket) {
     const key = mutationKey(config);
     if (pendingMutations.has(key)) {
       return Promise.reject(new CanceledError('重复提交已拦截'));

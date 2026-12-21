@@ -81,7 +81,8 @@ function togglePane(pane: Pane) {
   savePreference();
 }
 
-function revealInspector() {
+function revealInspector(keepFullscreen = false) {
+  if (keepFullscreen && fullscreen.value) return;
   fullscreen.value = false;
   if (preference.value.inspectorHidden) {
     preference.value.inspectorHidden = false;

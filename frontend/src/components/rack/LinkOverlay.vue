@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { computed, onMounted, onUnmounted, ref, useId } from 'vue';
 import type { LinkMode } from '../../types/rackWorkbench';
 import type { RackVisualizationSnapshot, PortLink } from '../../types/rackVisualization';
 import { linkVisibleForMode, toRackLinks } from '../../utils/rackWorkbench';
@@ -21,6 +21,13 @@ const emit = defineEmits<{
   linkSelect: [link: PortLink];
 }>();
 
+// Leave the centre of each port clickable through both the cable and its halo.
+const portClip = useId();
+const cableArea = computed(() => {
+  const { width, height } = props.overlaySize;
+  return `M0 0H${width}V${height}H0Z` + Object.values(props.portCenters)
+    .map(({x,y}) => `M${x-6} ${y-6}h12v12h-12Z`).join('');
+});
 const svgRef = ref<SVGSVGElement>();
 const selectedPlannedLinkId = computed(() => props.selectedLinkId);
 const dragState = ref<{
@@ -172,43 +179,47 @@ onUnmounted(() => {
 
 <template>
   <svg ref="svgRef" class="link-overlay" :viewBox="`0 0 ${overlaySize.width} ${overlaySize.height}`" preserveAspectRatio="none">
-    <g
-      v-for="path in paths"
-      :key="path.id"
-      class="link-group"
-      :class="{ 'is-muted': selectedLinkId && Number(path.raw.id) !== selectedLinkId }"
-    >
-      <path
-        v-if="path.kind === 'planned'"
-        :d="path.d"
-        fill="none"
-        stroke="rgba(255,255,255,.9)"
-        stroke-width="7"
-        class="link-halo"
-        @click.stop="selectPath(path)"
-      />
-      <path
-        :d="path.d"
-        fill="none"
-        :stroke="PORT_STATUS_COLOR[path.status]"
-        stroke-width="3.5"
-        :stroke-dasharray="path.status === 'unknown' || path.status === 'pending' ? '8 6' : undefined"
-        class="link-path"
-        :class="{
-          selectable: path.kind === 'planned',
-          editable: canOperate && path.kind === 'planned' && path.raw.source === 'MANUAL',
-          selected: path.kind === 'planned' && Number(path.raw.id) === selectedPlannedLinkId
-        }"
-        @click.stop="selectPath(path)"
+    <defs>
+      <clipPath :id="portClip"><path clip-rule="evenodd" :d="cableArea" /></clipPath>
+    </defs>
+    <g :clip-path="`url(#${portClip})`">
+      <g
+        v-for="path in paths"
+        :key="path.id"
+        class="link-group"
+        :class="{ 'is-muted': selectedLinkId && Number(path.raw.id) !== selectedLinkId }"
       >
-        <title>{{ path.label }}</title>
-      </path>
-      <template v-if="path.kind === 'planned'">
-        <circle :cx="path.from.x" :cy="path.from.y" r="4.5" :fill="PORT_STATUS_COLOR[path.status]" class="link-endpoint" />
-        <circle :cx="path.to.x" :cy="path.to.y" r="4.5" :fill="PORT_STATUS_COLOR[path.status]" class="link-endpoint" />
-      </template>
+        <path
+          v-if="path.kind === 'planned'"
+          :d="path.d"
+          fill="none"
+          stroke="rgba(255,255,255,.9)"
+          stroke-width="7"
+          class="link-halo"
+          @click.stop="selectPath(path)"
+        />
+        <path
+          :d="path.d"
+          fill="none"
+          :stroke="PORT_STATUS_COLOR[path.status]"
+          stroke-width="3.5"
+          :stroke-dasharray="path.status === 'unknown' || path.status === 'pending' ? '8 6' : undefined"
+          class="link-path"
+          :class="{
+            selectable: path.kind === 'planned',
+            editable: canOperate && path.kind === 'planned' && path.raw.source === 'MANUAL',
+            selected: path.kind === 'planned' && Number(path.raw.id) === selectedPlannedLinkId
+          }"
+          @click.stop="selectPath(path)"
+        >
+          <title>{{ path.label }}</title>
+        </path>
+        <template v-if="path.kind === 'planned'">
+          <circle :cx="path.from.x" :cy="path.from.y" r="4.5" :fill="PORT_STATUS_COLOR[path.status]" class="link-endpoint" />
+          <circle :cx="path.to.x" :cy="path.to.y" r="4.5" :fill="PORT_STATUS_COLOR[path.status]" class="link-endpoint" />
+        </template>
+      </g>
     </g>
-
     <template v-if="selectedPath && canOperate && selectedPath.raw.source === 'MANUAL'">
       <circle
         :cx="selectedPath.from.x"

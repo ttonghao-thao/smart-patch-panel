@@ -689,8 +689,8 @@ body {
   min-width: 0;
 }
 
-.rack-workbench:has(> .rack-ledger) > .workbench-layout:not(.is-fullscreen) {
-  flex: 1 0 470px;
+.workspace > .rack-workbench[data-workbench-page] {
+  gap: 6px;
 }
 
 .workbench-layout.is-fullscreen + .rack-ledger { display: none; }
@@ -698,7 +698,7 @@ body {
 .rack-ledger {
   flex: none;
   min-width: 0;
-  padding: 4px 14px 12px;
+  padding: 0 10px 5px;
   border: 1px solid var(--spp-border-subtle);
   border-radius: 8px;
   background: var(--el-bg-color);

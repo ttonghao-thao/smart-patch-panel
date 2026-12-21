@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch, useId } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref, watch, useId } from 'vue';
+import { useRackViewport, zoomAt } from '../../composables/useRackViewport';
 import RackCanvas from './RackCanvas.vue';
 import { toRackWorkbenchModel } from '../../utils/rackWorkbench';
 import { CROSS_RACK_BRIDGE_HEIGHT, crossRackGap, CROSS_RACK_PAGE_SIZE, routeRackLinks,
   type RackEndpoint, type Rect } from '../../utils/rackLayout';
-import { fittedRackUnitHeight } from '../../utils/rackGeometry';
+import { fittedRackUnitHeight, UNIT_HEIGHT_PRESETS } from '../../utils/rackGeometry';
 import { readUiPreference, writeUiPreference } from '../../utils/uiPreferences';
 import { useAuthStore } from '../../stores/auth';
 import { rackLabel, type Cascade, type Domains } from '../../types/rackDomains';
@@ -39,10 +40,9 @@ const drawable = computed(() => cross.value.filter(l => l.switchRackId && l.pane
 const page = ref(1);
 const pageCount = computed(() => Math.max(1, Math.ceil(drawable.value.length / CROSS_RACK_PAGE_SIZE)));
 const group = computed(() => drawable.value.slice((page.value - 1) * CROSS_RACK_PAGE_SIZE, page.value * CROSS_RACK_PAGE_SIZE));
-const listed = computed(() => {
-  const paged = new Set(drawable.value);
-  return visible.value.filter(l => !paged.has(l) || group.value.includes(l));
-});
+const { handlers } = useRackViewport(viewport);
+const overview = ref(false);
+const wheelPadding = ref(0);
 function distance(link: PortLink) {
   return Math.abs(rackOrder.value.get(link.switchRackId!)! - rackOrder.value.get(link.panelRackId!)!);
 }
@@ -128,8 +128,7 @@ function draw() {
   missing.value = group.value.length - pairs.length;
   for (const [i, route] of routeRackLinks(pairs, spans).entries()) {
     const link = group.value.find(l => l.id === route.id)!;
-    const error = layers.value.includes('异常高亮') && link.verification_state === 'ERROR';
-    result.push({ ...route, link, label:description(link), color:error ? '#ca402f' : colors[i], dashed:false });
+    result.push({ ...route, link, label:description(link), color:colors[i], dashed:false });
   }
   if (layers.value.includes('RS-485')) for (const bus of props.cascades) {
     if (!bus.orderConfirmed) continue;
@@ -149,22 +148,38 @@ function draw() {
   }
   lines.value=result;
 }
-function adjust(delta: number) {
+function manual(value: number) {
   autoFit.value = false;
-  zoom.value = Math.min(72, Math.max(1, zoom.value + delta));
+  zoom.value = Math.min(UNIT_HEIGHT_PRESETS.large, Math.max(1, value));
 }
-function fit() {
+function fit(all = overview.value) {
+  overview.value = all;
   autoFit.value = true;
-  const box=viewport.value;
+  wheelPadding.value = 0;
+  const box = viewport.value;
   if (!box) return;
-  const count = Math.max(1, racks.value.length);
+  const count = Math.max(1, all ? racks.value.length : Math.min(2, racks.value.length));
   const height = Math.max(1, ...racks.value.map(r => r.model.capacityU));
-  const width = Math.max(170, (box.clientWidth - 28 - (count - 1) * gap.value) / count);
-  zoom.value = fittedRackUnitHeight(height, width - 26, box.clientHeight - 156 - bridgeHeight.value);
+  // Stage padding, card border and padding, fixed title and face label.
+  const width = (box.clientWidth - 16 - (count - 1) * gap.value) / count - 10;
+  const room = box.clientHeight - 16 - 10 - 50 - 20 - bridgeHeight.value;
+  const unit = fittedRackUnitHeight(height, width, all ? room : Infinity);
+  zoom.value = all ? unit : Math.max(28, unit);
 }
-const stateLabels: Record<string,string> = {
-  CORRECT:'UID 匹配', ERROR:'异常', UNKNOWN:'未知', PENDING:'核验中', DIRECT:'直连', IDLE:'空闲'
-};
+function reset(all: boolean) {
+  fit(all);
+  viewport.value?.scrollTo(0, 0);
+}
+function wheel(event: WheelEvent) {
+  const box = viewport.value;
+  const target = event.target as Element;
+  const anchor = target.closest('article')?.querySelector('.rack-stage, .rack-rear-stage') || stage.value;
+  if (!box || !anchor) return;
+  return zoomAt(event, box, anchor, zoom.value, 1, UNIT_HEIGHT_PRESETS.large, value => {
+    wheelPadding.value = Math.max(box.clientWidth, box.clientHeight) / 2;
+    manual(value);
+  });
+}
 function localSnapshot(s: RackVisualizationSnapshot) {
   return {...s, plannedLinks:s.plannedLinks.filter(l => !l.crossRack)};
 }
@@ -177,14 +192,18 @@ const geometryKey = computed(() => JSON.stringify(props.snapshots.map(s => [
   s.rack.id, s.rack.capacityU, s.devices.map(d => [d.id,d.startU,d.uHeight,d.modelId]),
   s.deviceDetails.map(d => d.ports.map(p => [p.id,p.xRatio,p.yRatio,p.widthRatio,p.heightRatio]))
 ])));
-const routeKey = computed(() => group.value.map(l => [l.id,l.port_a_id,l.port_b_id,l.verification_state].join('/')).join(','));
+const errorLinks = computed(() => new Set(props.links.filter(l => l.verification_state === 'ERROR').map(l => l.id)));
+function lineColor(line: Line) {
+  return line.link && layers.value.includes('异常高亮') && errorLinks.value.has(line.link.id)
+    ? '#ca402f' : line.color;
+}
+const routeKey = computed(() => group.value.map(l => [l.id,l.port_a_id,l.port_b_id].join('/')).join(','));
 watch([geometryKey, routeKey, layers, zoom, rear, () => props.cascades, () => props.domains],
   schedule, { deep: true, flush: 'post' });
-watch([gap, bridgeHeight], () => { if (autoFit.value) { fit(); viewport.value?.scrollTo(0, 0); } }, { flush: 'post' });
+watch([gap, bridgeHeight], () => { if (autoFit.value) fit(); }, { flush: 'post' });
 watch(page, () => { hovered.value = undefined; });
 watch(() => racks.value.map(r => r.s.rack.id + '/' + r.model.capacityU).join(','), () => {
-  fit();
-  viewport.value?.scrollTo(0, 0);
+  reset(overview.value);
 });
 onMounted(() => {
   observer = new ResizeObserver(entries => {
@@ -197,16 +216,16 @@ onMounted(() => {
   schedule();
 });
 onUnmounted(()=>{ observer?.disconnect(); cancelAnimationFrame(frame); });
-let drag: { x:number; y:number; left:number; top:number } | undefined;
-function pan(e:PointerEvent) {
-  if (!viewport.value || (e.target as HTMLElement).closest('button,.rack-device-item,.business')) return;
-  drag={x:e.clientX,y:e.clientY,left:viewport.value.scrollLeft,top:viewport.value.scrollTop};
-  viewport.value.setPointerCapture(e.pointerId);
+async function locate(link: PortLink) {
+  for (const id of [link.switchRackId, link.panelRackId]) if (id) rear.value.delete(id);
+  await nextTick();
+  followSelection(link.id);
+  const root = stage.value;
+  const port = root?.querySelector(`[data-rack-port-id="${link.port_a_id}"]`)
+    || root?.querySelector(`[data-rack-port-id="${link.port_b_id}"]`);
+  port?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }
-function move(e:PointerEvent) {
-  if (drag && viewport.value) viewport.value.scrollTo(drag.left+drag.x-e.clientX,drag.top+drag.y-e.clientY);
-}
-defineExpose({ fit, followSelection });
+defineExpose({ fit, followSelection, locate });
 </script>
 <template>
   <div class="multi">
@@ -225,59 +244,59 @@ defineExpose({ fit, followSelection });
         <small v-if="cross.length>drawable.length">{{ cross.length-drawable.length }} 条对端未显示</small>
         <small v-if="missing" role="status">{{ missing }} 条端口未定位</small>
       </template>
-      <el-button-group size="small"><el-button @click="adjust(-4)">−</el-button>
-        <el-button @click="fit">全柜适配 · {{ Math.round(zoom/60*100) }}%</el-button>
-        <el-button @click="adjust(4)">＋</el-button></el-button-group>
+      <el-button-group size="small">
+        <el-button :type="overview && autoFit ? 'primary' : ''" @click="reset(true)">概览</el-button>
+        <el-button :type="!overview && autoFit ? 'primary' : ''" @click="reset(false)">布线操作</el-button>
+        <el-button @click="manual(zoom-4)">−</el-button>
+        <el-button @click="reset(true)">全柜适配 · {{ Math.round(zoom/60*100) }}%</el-button>
+        <el-button @click="manual(zoom+4)">＋</el-button>
+        <el-button @click="manual(UNIT_HEIGHT_PRESETS.normal)">标准</el-button>
+        <el-button @click="manual(UNIT_HEIGHT_PRESETS.large)">放大</el-button></el-button-group>
     </div>
-    <div ref="viewport" class="viewport" @pointerdown="pan" @pointermove="move" @lostpointercapture="drag=undefined">
-      <div ref="stage" class="stage" :style="{gap:gap+'px','--bridge-height':bridgeHeight+'px'}" @load.capture="schedule">
-        <article v-for="{s,model} in racks" :key="s.rack.id" :data-cabinet="s.rack.id">
-          <header><b :data-head="s.rack.id" :title="s.rack.name + ' · ' + s.rack.code">{{ s.rack.name }} · {{ s.rack.code }} · {{ s.rack.capacityU }}U</b>
-            <el-button link type="primary" @click="flip(s.rack.id)">{{ rear.has(s.rack.id)?'看正面':'看背面' }}</el-button>
-            <el-button link @click="emit('locate',s.rack.id)">单柜</el-button>
-          </header>
-          <small>默认域 {{ domains.racks.find(r=>r.rack_id===s.rack.id)?.domain_label }}
-            · {{ s.devices.some(d=>d.deviceType==='ELECTRONIC_PATCH_PANEL') ? '电子配线' : '无电子配线架' }}</small>
-          <RackCanvas :rack="model" :snapshot="localSnapshot(s)" :face="rear.has(s.rack.id)?'rear':'front'"
-            workspace-mode="rack" :unit-height="zoom"
-            :link-mode="layers.includes('柜内规划')?'all':'none'" :planning-first-port-id="first" :remote-target-type="targetType"
-            :selected-port-id="String(highlightedPort(s.rack.id) || '')" :selected-device-id="String(device || '')" :selected-link-id="selected"
-            @port-click="emit('port',Number($event.id))" @device-click="emit('device',Number($event.id))" @link-select="emit('select',$event)" />
-          <button v-for="l in listed.filter(l=>l.switchRackId===s.rack.id || l.panelRackId===s.rack.id)" :key="l.id"
-            @mouseenter="hovered=l.id" @mouseleave="hovered=undefined"
-            :class="{active:l.id===selected}" @click="emit('select',l)">
-            {{ l.crossRack?'跨柜规划':l.port_b_id?'柜内规划':'直连' }} #{{ l.id }} · {{ rackLabel(domains,l.switchRackId,l.switchRackName) }} / {{ l.switch_port_name }}
-            → {{ rackLabel(domains,l.panelRackId,l.panelRackName) }} {{ l.panel_port_name || l.info_point_code }} · {{ stateLabels[l.verification_state || ""] || "未知" }}
-          </button>
-        </article>
-        <svg aria-label="跨柜连接">
-          <defs>
-            <mask :id="svgId+'-ports'" maskUnits="userSpaceOnUse" x="0" y="0" width="100%" height="100%">
-              <rect width="100%" height="100%" fill="white" />
-              <rect v-for="(rect,i) in holes" :key="i" v-bind="rect" fill="black" />
-            </mask>
-          </defs>
-          <g :mask="'url(#'+svgId+'-ports)'">
-            <g v-for="(line,i) in lines" :key="i" :class="{business:line.link}" :data-link="line.link?.id"
-              :opacity="focus && line.link?.id!==focus ? 0.16 : 1">
-              <path :id="svgId+'-span-'+i" :d="line.d" :stroke="line.color" fill="none" stroke-linejoin="round"
-                :stroke-dasharray="line.dashed?'6 5':undefined" :stroke-width="line.link && focus===line.link.id ? 3 : 1.6" />
-              <text v-if="!line.link" :fill="line.color" font-size="11"><textPath :href="'#'+svgId+'-span-'+i" startOffset="42%">{{ line.label }}</textPath></text>
+    <div ref="viewport" class="viewport" v-on="handlers" @wheel="wheel">
+      <div class="stage-space" :style="{padding:wheelPadding+'px'}">
+        <div ref="stage" class="stage" :style="{gap:gap+'px','--bridge-height':bridgeHeight+'px'}" @load.capture="schedule">
+          <article v-for="{s,model} in racks" :key="s.rack.id" :data-cabinet="s.rack.id">
+            <header><b :data-head="s.rack.id" :title="s.rack.name + ' · ' + s.rack.code">{{ s.rack.name }} · {{ s.rack.code }} · {{ s.rack.capacityU }}U</b>
+              <el-button link type="primary" @click="flip(s.rack.id)">{{ rear.has(s.rack.id)?'看正面':'看背面' }}</el-button>
+              <el-button link @click="emit('locate',s.rack.id)">单柜</el-button>
+            </header>
+            <small>管理域 {{ domains.racks.find(r=>r.rack_id===s.rack.id)?.domain_label || '未指定' }}</small>
+            <RackCanvas :rack="model" :snapshot="localSnapshot(s)" :face="rear.has(s.rack.id)?'rear':'front'"
+              workspace-mode="rack" :unit-height="zoom"
+              :link-mode="layers.includes('柜内规划')?'all':'none'" :planning-first-port-id="first" :remote-target-type="targetType"
+              :selected-port-id="String(highlightedPort(s.rack.id) || '')" :selected-device-id="String(device || '')" :selected-link-id="selected"
+              @port-click="emit('port',Number($event.id))" @device-click="emit('device',Number($event.id))" @link-select="emit('select',$event)" />
+          </article>
+          <svg aria-label="跨柜连接">
+            <defs>
+              <mask :id="svgId+'-ports'" maskUnits="userSpaceOnUse" x="0" y="0" width="100%" height="100%">
+                <rect width="100%" height="100%" fill="white" />
+                <rect v-for="(rect,i) in holes" :key="i" v-bind="rect" fill="black" />
+              </mask>
+            </defs>
+            <g :mask="'url(#'+svgId+'-ports)'">
+              <g v-for="(line,i) in lines" :key="i" :class="{business:line.link}" :data-link="line.link?.id"
+                :opacity="focus && line.link?.id!==focus ? 0.16 : 1">
+                <path :id="svgId+'-span-'+i" :d="line.d" :stroke="lineColor(line)" fill="none" stroke-linejoin="round"
+                  :stroke-dasharray="line.dashed?'6 5':undefined" :stroke-width="line.link && focus===line.link.id ? 3 : 1.6" />
+                <text v-if="!line.link" :fill="line.color" font-size="11"><textPath :href="'#'+svgId+'-span-'+i" startOffset="42%">{{ line.label }}</textPath></text>
+              </g>
             </g>
-          </g>
+            <template v-for="(line,index) in lines" :key="index">
+              <path v-if="line.link" :d="line.trunk" class="hit" fill="none" stroke="transparent" stroke-width="5"
+                @pointerdown.stop @mouseenter="hovered=line.link.id" @mouseleave="hovered=undefined" @click="emit('select',line.link)">
+                <title>{{ line.label }}</title>
+              </path>
+            </template>
+          </svg>
           <template v-for="(line,index) in lines" :key="index">
-            <path v-if="line.link" :d="line.trunk" class="hit" fill="none" stroke="transparent" stroke-width="5"
-              @pointerdown.stop @mouseenter="hovered=line.link.id" @mouseleave="hovered=undefined" @click="emit('select',line.link)">
-              <title>{{ line.label }}</title>
-            </path>
+            <button v-if="line.link && line.badge" class="badge" :title="line.label" :aria-label="line.label"
+              :style="{left:line.badge.x+'px',top:line.badge.y+'px',color:lineColor(line)}"
+              :class="{chosen:focus===line.link.id}" @click="emit('select',line.link)"
+              @mouseenter="hovered=line.link.id" @mouseleave="hovered=undefined">#{{ line.link.id }}</button>
           </template>
-        </svg>
-        <template v-for="(line,index) in lines" :key="index">
-          <button v-if="line.link && line.badge" class="badge" :title="line.label" :aria-label="line.label"
-            :style="{left:line.badge.x+'px',top:line.badge.y+'px',color:line.color}"
-            :class="{chosen:focus===line.link.id}" @click="emit('select',line.link)"
-            @mouseenter="hovered=line.link.id" @mouseleave="hovered=undefined">#{{ line.link.id }}</button>
-        </template>
+        </div>
       </div>
     </div>
   </div>
@@ -286,16 +305,20 @@ defineExpose({ fit, followSelection });
 .multi{height:100%;display:flex;flex-direction:column;min-height:0}
 .tools,header{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:6px}
 .tools :deep(.el-checkbox){margin-right:10px}
-.viewport{flex:1;overflow:auto;cursor:grab;background:var(--el-fill-color-lighter)}
-.stage{display:flex;position:relative;width:max-content;gap:18px;padding:14px;min-width:100%;justify-content:center;align-items:flex-start}
-header{height:56px;gap:4px;justify-content:center}
-header b,article small{display:block;text-align:center;width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-article{width:min-content;min-width:170px;padding:6px;border:1px solid var(--el-border-color-light);border-radius:6px;background:var(--el-bg-color);font-size:12px}
-small{color:var(--spp-text-muted);padding:5px}
-article :deep(.rack-visual-container){height:auto;min-height:0;--rack-canvas-padding:5px;--rack-pan-block:0px;--rack-pan-inline:0px;--rack-face-label-height:22px}
+.viewport{overflow-anchor:none;user-select:none;flex:1;overflow:auto;cursor:grab;background:var(--el-fill-color-lighter)}
+.stage-space{width:max-content;min-width:100%;min-height:100%;display:flex;align-items:center}
+.stage{display:flex;position:relative;width:max-content;gap:18px;padding:8px;min-width:100%;justify-content:center;align-items:flex-start}
+header{position:relative;container-type:inline-size;height:32px;gap:4px;justify-content:center;padding:0;flex-wrap:nowrap}
+header b,article small{min-width:0;display:block;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+header button{margin:0!important;font-size:12px}
+@container (max-width:180px){
+  header b{position:absolute;top:0;width:100%;font-size:11px}
+  header button{margin-top:13px!important;padding-inline:0}
+}
+article{width:min-content;min-width:80px;padding:4px;border:1px solid var(--el-border-color-light);border-radius:6px;background:var(--el-bg-color);font-size:12px}
+small{color:var(--spp-text-muted);height:18px}
+article :deep(.rack-visual-container){height:auto;min-height:0;--rack-canvas-padding:0px;--rack-pan-block:0px;--rack-pan-inline:0px;--rack-face-label-height:20px}
 article :deep(.rack-port-hotspot){border:0}
-article>button{display:block;width:100%;overflow-wrap:anywhere;text-align:left;background:var(--el-fill-color-light);color:var(--el-color-primary);font-size:12px;margin:5px 0;padding:6px;border:0;cursor:pointer}
-article>button.active{outline:2px solid var(--el-color-primary)}
 svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:8}
 .trace{width:156px}
 article :deep(.rack-face-label){margin-bottom:var(--bridge-height)}

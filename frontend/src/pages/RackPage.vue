@@ -28,7 +28,7 @@ interface PlanningPanelExpose {
   openForPorts: (switchPortId: number, panelPortId: number | null) => Promise<void>;
 }
 const planningPanelRef = ref<PlanningPanelExpose>();
-const workspaceMode = ref<RackWorkspaceMode>('layout');
+const workspaceMode = ref<RackWorkspaceMode>('rack');
 const quickFirstPortId = ref<number>();
 const checkingQuickLink = ref(false);
 const selectedLinkId = ref<number>();
@@ -48,6 +48,7 @@ const view = ref(['multi','cascade'].includes(initial) ? initial : 'single');
 const dtu = ref(Number(route.query.dtuId || (!route.query.rackId && saved?.dtu)) || undefined);
 const ids = ref<number[]>(route.query.racks ? String(route.query.racks).split(',').map(Number).filter(Boolean).slice(0,8) : saved?.ids || []);
 const drawer = ref<InstanceType<typeof RackScopeDrawer>>();
+const workbench = ref<InstanceType<typeof RackWorkbench>>();
 const collaboration = ref<InstanceType<typeof RackCollaboration>>();
 const domains = ref<Domains>({controllers:[],members:[],racks:[]});
 const domainError = ref(false);
@@ -711,7 +712,7 @@ function locateLedgerLink(link: PortLink) {
   const port = allPorts.value.find(p => p.id === link.port_a_id || p.id === link.port_b_id);
   if (port) {
     rackStore.selectPort(port.id);
-    document.querySelector<HTMLElement>(`.rack-left-panel [data-rack-port-id="${port.id}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    void workbench.value?.locatePort(port.id);
   }
 }
 
@@ -1197,7 +1198,7 @@ function readError(error: unknown) {
     <RackCollaboration v-if="view!=='single'" ref="collaboration" :view="view" :domains="domains" :ids="ids"
       :dtu="dtu" :floors="floors" :rooms="rooms" :can-operate="canOperate && !domainError"
       @change="ids=$event" @scope="drawer?.open($event)" @locate="locate" />
-    <RackWorkbench v-else
+    <RackWorkbench v-else ref="workbench"
       :loading="rackStore.loading"
       :snapshot="snapshot || undefined"
       :room-name="roomLabel(selectedRoom)"

@@ -109,13 +109,36 @@ const prefKey = `rack-ledger.${useAuthStore().user?.id}.${props.explicitSelectio
 const pref = readUiPreference(prefKey) as { collapsed?: boolean; height?: number } | undefined;
 const collapsed = ref(pref?.collapsed ?? window.innerWidth < 900);
 const ledger = ref<HTMLElement>();
-const ledgerHeight = ref(180);
-resizeLedger(pref?.height || 180);
-watch([collapsed, ledgerHeight], ([hidden, height]) => writeUiPreference(prefKey, { collapsed:hidden, height }));
+const preferredHeight = ref(typeof pref?.height === 'number' && Number.isFinite(pref.height)
+  ? Math.max(90, pref.height) : 180);
+const available = ref(180);
+const ledgerHeight = computed(() => Math.min(available.value, preferredHeight.value));
+const crossOnly = ref(false);
+const diagnosticId = ref<number>();
+watch([collapsed, preferredHeight], ([hidden, height]) => writeUiPreference(prefKey, { collapsed:hidden, height }));
 let resizing: { y: number; height: number } | undefined;
 
+watch(ledger, (body, _, cleanup) => {
+  const page = body?.closest('.rack-workbench');
+  if (!body || !page) return;
+  const observer = new ResizeObserver(() => {
+    const pane = page.querySelector<HTMLElement>('.rack-left-panel, .multi .viewport');
+    if (!pane?.clientHeight || page.querySelector('.is-fullscreen')) return;
+    // Measure from the pane to the page bottom even when an old preference overflows the grid.
+    const section = body.closest('.rack-ledger');
+    if (!section) return;
+    const chrome = section.getBoundingClientRect().height - body.offsetHeight;
+    const gap = parseFloat(getComputedStyle(page).rowGap) || 0;
+    const free = page.getBoundingClientRect().bottom - pane.getBoundingClientRect().top - chrome - gap;
+    // Reserve the bottom border of the canvas and the grip when reopening.
+    available.value = Math.max(90, Math.floor(free - 301 - (collapsed.value ? 10 : 0)));
+  });
+  for (const el of page.querySelectorAll('.workbench-grid, .rack-state-strip, .multi .tools, .ledger-bar')) observer.observe(el);
+  cleanup(() => observer.disconnect());
+});
+
 function resizeLedger(height: number) {
-  ledgerHeight.value = Math.max(144, Math.min(Math.round(window.innerHeight * 0.65), height));
+  preferredHeight.value = Math.max(90, Math.min(available.value, height));
 }
 function startResize(event: PointerEvent) {
   if (collapsed.value || event.button !== 0) return;
@@ -126,11 +149,13 @@ watch(() => props.selectedLinkId, async id => {
   if (!id) return;
   collapsed.value = false;
   if (!filteredLinks.value.some(link => link.id === id)) {
+    crossOnly.value = false;
     linkKeyword.value = linkStateFilter.value = linkSourceFilter.value = '';
   }
   await nextTick();
   const row = ledger.value?.querySelector<HTMLElement>('.link-ledger-row--selected');
-  if (row?.parentElement) row.parentElement.scrollTop += row.getBoundingClientRect().top - row.parentElement.getBoundingClientRect().top;
+  const scroll = row?.closest('.el-scrollbar__wrap');
+  if (row && scroll) scroll.scrollTop += row.getBoundingClientRect().top - scroll.getBoundingClientRect().top;
 });
 
 let infoRequest = 0;
@@ -210,6 +235,7 @@ const canConfirm = computed(() => Boolean(props.canOperate && !loadingInfoPoints
 const filteredLinks = computed(() => {
   const keyword = linkKeyword.value.trim().toLowerCase();
   return props.snapshot.plannedLinks.filter((link) => {
+    if (crossOnly.value && !link.crossRack) return false;
     if (linkStateFilter.value && link.verification_state !== linkStateFilter.value) return false;
     if (linkSourceFilter.value && link.source !== linkSourceFilter.value) return false;
     if (!keyword) return true;
@@ -226,11 +252,13 @@ const filteredLinks = computed(() => {
     ].some((value) => String(value || '').toLowerCase().includes(keyword));
   });
 });
-const selectedLink = computed(() =>
-  props.explicitSelection
-    ? props.snapshot.plannedLinks.find(link => Number(link.id) === Number(props.selectedLinkId))
-    : filteredLinks.value.find(link => Number(link.id) === Number(props.selectedLinkId)) || filteredLinks.value[0]
-);
+const selectedLink = computed(() => props.snapshot.plannedLinks.find(link => link.id === props.selectedLinkId));
+watch(selectedLink, link => {
+  if (link?.id !== diagnosticId.value) diagnosticId.value = undefined;
+});
+function rowClass({ row }: { row: PortLink }) {
+  return row.id === props.selectedLinkId ? 'link-ledger-row--selected' : '';
+}
 type MappingTarget = Pick<PortLink, 'rack_id' | 'dtu_id' | 'dtu_code'>;
 const dtuGroups = computed(() => {
   const groups = new Map<number, MappingTarget>();
@@ -852,21 +880,6 @@ async function removeLink(link: PortLink) {
     <div class="ledger-bar">
       <h4>链路台账</h4>
       <el-tag type="info" size="small">{{ filteredLinks.length }} / {{ snapshot.plannedLinks.length }} 条</el-tag>
-      <el-button v-if="canOperate" type="primary" size="small" :icon="Connection" @click="moving=false; endpointVisible=true">新建链路</el-button>
-      <el-dropdown v-if="canOperate && dtuGroups.length" @command="syncAllMappings($event)" trigger="click">
-        <el-button size="small" :loading="reading || !!mappingSyncingDtuId" :disabled="sending || !!mappingSyncingLinkId">DTU 期望映射下发 ▾</el-button>
-        <template #dropdown>
-          <el-dropdown-menu>
-            <el-dropdown-item v-for="target in dtuGroups" :key="target.dtu_id" :command="target">
-              采集 {{ target.dtu_code || 'DTU ' + target.dtu_id }} 全部端口 RFID
-            </el-dropdown-item>
-          </el-dropdown-menu>
-        </template>
-      </el-dropdown>
-      <el-button link :aria-expanded="!collapsed" @click="collapsed=!collapsed">{{ collapsed ? '展开台账' : '收起台账' }}</el-button>
-    </div>
-    <section v-show="!collapsed" ref="ledger" class="planning-section ledger-body" :style="{height:ledgerHeight+'px'}">
-      <div class="ledger-search">
       <div class="link-ledger-filters">
         <el-input v-model="linkKeyword" clearable placeholder="搜索设备、端口、信息点或 DTU" />
         <el-select v-model="linkStateFilter" clearable placeholder="全部核验状态">
@@ -882,25 +895,54 @@ async function removeLink(link: PortLink) {
         </el-select>
       </div>
 
-      <div v-if="filteredLinks.length" class="link-ledger-list">
-        <button
-          v-for="link in filteredLinks"
-          :key="link.id"
-          type="button"
-          class="link-ledger-row"
-          :class="{ 'link-ledger-row--selected': Number(selectedLink?.id) === Number(link.id) }"
-          @click="chooseLink(link)"
-        >
-          <span class="link-ledger-path" :title="ledgerPath(link)">
-            {{ ledgerPath(link) }}
-            <small class="ledger-uid">{{ link.port_b_id ? '实测 ' + (link.mapping_actual_jumper_uid || '—') + ' · 期望 ' + (link.mapping_expected_jumper_uid || '—') + ' · ' + (link.mapping_version ? mappingStatusLabel(link.mapping_sync_status) : '未配置') : '直连 · RFID 不适用' }}</small>
-          </span>
-          <el-tag size="small" :type="portStateMeta(link.verification_state).type">{{ portStateMeta(link.verification_state).label }}</el-tag>
-        </button>
-      </div>
-      <el-empty v-else :description="snapshot.plannedLinks.length ? '没有符合筛选条件的链路' : '暂无规划链路'" :image-size="54" />
-
-      </div>
+      <el-checkbox v-if="explicitSelection" v-model="crossOnly" size="small">仅跨柜</el-checkbox>
+      <el-button v-if="canOperate" type="primary" size="small" :icon="Connection" @click="moving=false; endpointVisible=true">新建链路</el-button>
+      <el-dropdown v-if="canOperate && dtuGroups.length" @command="syncAllMappings($event)" trigger="click">
+        <el-button size="small" :loading="reading || !!mappingSyncingDtuId" :disabled="sending || !!mappingSyncingLinkId">DTU 期望映射下发 ▾</el-button>
+        <template #dropdown>
+          <el-dropdown-menu>
+            <el-dropdown-item v-for="target in dtuGroups" :key="target.dtu_id" :command="target">
+              采集 {{ target.dtu_code || 'DTU ' + target.dtu_id }} 全部端口 RFID
+            </el-dropdown-item>
+          </el-dropdown-menu>
+        </template>
+      </el-dropdown>
+      <el-button link :aria-expanded="!collapsed" @click="collapsed=!collapsed">{{ collapsed ? '展开台账' : '收起台账' }}</el-button>
+    </div>
+    <section v-show="!collapsed" ref="ledger" class="planning-section ledger-body" :style="{height:ledgerHeight+'px'}">
+      <el-table :data="filteredLinks" row-key="id" size="small" height="100%"
+        :row-class-name="rowClass" @row-click="chooseLink" :empty-text="snapshot.plannedLinks.length ? '没有符合筛选条件的链路' : '暂无规划链路'">
+        <el-table-column v-if="explicitSelection" label="起点机柜" min-width="115" show-overflow-tooltip>
+          <template #default="{row}">{{ rackLabel(domains,row.switchRackId,row.switchRackName) }}</template>
+        </el-table-column>
+        <el-table-column label="交换机 / 端口" min-width="145" show-overflow-tooltip>
+          <template #default="{row}">{{ [row.switch_device_id, row.switch_port_name].filter(Boolean).join(' / ') || '—' }}</template>
+        </el-table-column>
+        <el-table-column v-if="explicitSelection" label="终点机柜" min-width="115" show-overflow-tooltip>
+          <template #default="{row}">{{ row.port_b_id ? rackLabel(domains,row.panelRackId,row.panelRackName) : '直连' }}</template>
+        </el-table-column>
+        <el-table-column label="配线架 / 端口" min-width="145" show-overflow-tooltip>
+          <template #default="{row}">{{ row.port_b_id ? [row.panel_device_id, row.panel_port_name].filter(Boolean).join(' / ') || '—' : '直连' }}</template>
+        </el-table-column>
+        <el-table-column label="信息点" min-width="108" show-overflow-tooltip>
+          <template #default="{row}">{{ row.info_point_code || '未绑定' }}</template>
+        </el-table-column>
+        <el-table-column label="核验状态" width="140">
+          <template #default="{row}"><el-tag size="small" :type="portStateMeta(row.verification_state).type">{{ portStateMeta(row.verification_state).label }}</el-tag></template>
+        </el-table-column>
+        <el-table-column label="映射状态" min-width="115" show-overflow-tooltip>
+          <template #default="{row}">{{ !row.port_b_id ? 'RFID 不适用' : row.mapping_version ? mappingStatusLabel(row.mapping_sync_status) : '未配置' }}</template>
+        </el-table-column>
+        <el-table-column label="操作" width="116" fixed="right">
+          <template #default="{row}">
+            <el-button link type="primary" @click.stop="chooseLink(row)">定位</el-button>
+            <el-button link type="primary" @click.stop="chooseLink(row); diagnosticId=row.id">详情</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+    </section>
+    <el-drawer append-to-body destroy-on-close title="链路详情与诊断" size="min(720px, 94vw)"
+      :model-value="!!diagnosticId && diagnosticId === selectedLink?.id" @close="diagnosticId=undefined">
       <article v-if="selectedLink" class="selected-link-detail">
         <LinkHealth :filter="{linkId:Number(selectedLink.id)}" />
         <div class="selected-link-heading">
@@ -953,8 +995,7 @@ async function removeLink(link: PortLink) {
           <el-button text type="danger" :icon="Delete" :loading="mappingSyncingLinkId === Number(selectedLink.id)" @click="removeLink(selectedLink)">移除</el-button>
         </div>
       </article>
-
-    </section>
+    </el-drawer>
 
     <el-dialog :model-value="reading || !!review" append-to-body width="min(1020px, 94vw)"
       :title="review?.linkId ? '采用当前 UID · 单端口' : '同步该 DTU 全部端口映射'" :close-on-click-modal="false" :show-close="!sending"
@@ -1107,7 +1148,6 @@ async function removeLink(link: PortLink) {
   gap: 10px;
   flex-wrap: wrap;
 }
-.ledger-uid { display: block; user-select: text; color: var(--spp-text-muted); margin-top: 4px; white-space: normal; overflow-wrap: anywhere; }
 .ledger-bar h4 { margin: 0; }
 .ledger-bar .el-tag { margin-right: auto; }
 .ledger-grip {
@@ -1117,13 +1157,11 @@ async function removeLink(link: PortLink) {
   background: linear-gradient(#b8c5d8, #b8c5d8) center / 54px 4px no-repeat;
 }
 .ledger-grip:hover { background-color: var(--el-color-primary-light-9); }
-.ledger-body { overflow: auto; align-content: start; }
-.ledger-search { min-width: 0; display: grid; gap: 8px; align-content: start; }
-.ledger-body .dtu-sync-groups { grid-column: 1 / -1; }
-@container rack-planning (min-width: 880px) {
-  .ledger-body:has(.selected-link-detail) { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
-  .ledger-body .selected-link-detail { max-height: 100%; overflow: auto; }
-}
+.planning-section.ledger-body { display: block; overflow: hidden; }
+.ledger-bar { min-height: 36px; gap: 6px; }
+.ledger-bar .el-button { margin-left: 0; }
+.ledger-body :deep(.link-ledger-row--selected) { --el-table-tr-bg-color: var(--el-color-primary-light-9); }
+.ledger-body :deep(tbody tr) { cursor: pointer; }
 
 .rack-link-planning-panel,
 .planning-section,
@@ -1134,6 +1172,7 @@ async function removeLink(link: PortLink) {
 }
 
 .rack-link-planning-panel {
+  gap: 0;
   container: rack-planning / inline-size;
 }
 
@@ -1206,6 +1245,7 @@ async function removeLink(link: PortLink) {
 .endpoint-create-action { justify-content: flex-end; }
 
 .link-ledger-filters {
+  flex: 1 1 380px;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
@@ -1228,41 +1268,6 @@ async function removeLink(link: PortLink) {
 .link-ledger-filters > * {
   width: 100%;
   min-width: 0;
-}
-
-.link-ledger-list {
-  display: grid;
-  max-height: 248px;
-  overflow-x: hidden;
-  overflow-y: auto;
-  border: 1px solid #e2e8f0;
-  border-radius: 8px;
-}
-
-.link-ledger-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 8px;
-  align-items: center;
-  width: 100%;
-  padding: 9px 10px;
-  border: 0;
-  border-bottom: 1px solid #eef2f7;
-  color: #334155;
-  background: #fff;
-  text-align: left;
-  cursor: pointer;
-}
-
-.link-ledger-row:last-child { border-bottom: 0; }
-.link-ledger-row:hover { background: #f8fafc; }
-.link-ledger-row--selected { background: #eff6ff; box-shadow: inset 3px 0 #409eff; }
-
-.link-ledger-path {
-  overflow: hidden;
-  font-size: 12px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .selected-link-detail {
