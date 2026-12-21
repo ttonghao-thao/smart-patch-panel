@@ -12,10 +12,10 @@ function storedPort(id: number, order: number, name: string, box: Box, imageHeig
     port_type: 'RJ45', port_purpose: 'UNKNOWN' };
 }
 
-async function openModel(page: Page, file: string, height: number, initialPorts: Port[], role = 'OPERATOR') {
-  const user = { id: 1, username: 'panel-review', name: '样张测试', role, active: true };
+async function openModel(page: Page, file: string, height: number, initialPorts: Port[], uploaded = false) {
+  const user = { id: 1, username: 'panel-review', name: '样张测试', role: 'OPERATOR', active: true };
   const model = { id: 7, brand_id: 1, model_code: 'TEST-SW', device_category: 'SWITCH', brand_name: '系统默认',
-    panel_image_url: `/device-panels/${file}`, u_height: height, configuration_status: 'READY', version: 5,
+    panel_image_url: `${uploaded ? '/uploads' : ''}/device-panels/${file}`, u_height: height, configuration_status: 'READY', version: 5,
     port_count: initialPorts.length, standard_width: 1000, standard_height: 120 * height };
   const submitted: Save[] = [];
   let ports = initialPorts;
@@ -44,8 +44,9 @@ async function openModel(page: Page, file: string, height: number, initialPorts:
     if (path === '/api/system/device-brands') return route.fulfill({ json: { records: [{ id: 1, name: '系统默认', code: 'DEFAULT' }] } });
     if (path === '/api/device-models/7/ports/detect') {
       expect(url.searchParams.get('save')).toBe('false');
-      expect(request.postDataJSON().imageData).toMatch(/^data:image\/png;base64,/);
-      return route.fulfill({ json: { imageWidth: reference.width, imageHeight: reference.height, calibrated: true, ports: reference.ports } });
+      if (uploaded) expect(request.postDataJSON()).toEqual({ imageUrl: model.panel_image_url });
+      else expect(request.postDataJSON().imageData).toMatch(/^data:image\/png;base64,/);
+      return route.fulfill({ json: { imageWidth: reference.width, imageHeight: reference.height, calibrated: !uploaded, ports: reference.ports } });
     }
     if (path === '/api/device-model-management/models/7/panel-configuration') {
       expect(request.method()).toBe('PUT');
@@ -145,3 +146,29 @@ test('repositions calibrated 48-port labels while retaining saved identities and
   expect(submitted[0].removed_port_ids).toEqual([]);
   expect(submitted[0].ports.slice(0, 3).map((port) => port.id)).toEqual([41, 42, 43]);
 });
+
+for (const [height, count] of [[1, 24], [2, 48]]) {
+  test(`preserves saved ${count}-port coordinates while the panel loads`, async ({ page }) => {
+    const file = `default-sw-${height}u-${count}-front.png`;
+    const reference = panelReference.find((entry: { file: string }) => entry.file === file);
+    const boxes: (Box & { port: string })[] = reference.ports;
+    const ports = boxes.map((box, i) => ({
+      ...storedPort(i + 1, i + 1, `P${i + 1}`, box, reference.height),
+      originalWidth: reference.width, indicator_center_x: box.x + 4, indicator_center_y: box.y + 4
+    }));
+    await page.route(`**/uploads/device-panels/${file}`, async (route) => {
+      await page.locator('.port-coordinate-table tbody tr').first().waitFor();
+      await route.fulfill({ path: `public/device-panels/${file}` });
+    });
+    const submitted = await openModel(page, file, height, ports, true);
+    const last = ports[ports.length - 1];
+    await expect(portRect(page, last.port_name)).toHaveAttribute('x', String(last.x));
+    await page.getByRole('button', { name: '识别端口' }).click();
+    await expect(page.getByText(`已更新 ${ports.length} 个，新增 0 个候选`, { exact: false })).toBeVisible();
+    expect(submitted).toHaveLength(0);
+    await page.getByRole('button', { name: '保存并完成型号' }).click();
+    await expect.poll(() => submitted.length).toBe(1);
+    expect(submitted[0].ports).toMatchObject(ports.map(({ id, x, y, width, height, indicator_center_x, indicator_center_y }) =>
+      ({ id, x, y, width, height, indicator_center_x, indicator_center_y })));
+  });
+}

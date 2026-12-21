@@ -1111,23 +1111,24 @@ onMounted(async () => {
                 </el-select>
               </template>
             </el-table-column>
+            <!-- Disabled el-input-number still writes clamped values back on mount. Wait for the actual image bounds. -->
             <el-table-column label="X" min-width="140">
-              <template #default="{ row }"><el-input-number v-model="row.x" :min="0" :max="frontImageWidth" :precision="2" :disabled="portEditDisabled || !panelReady" @change="editPosition(row)" /></template>
+              <template #default="{ row }"><el-input-number v-if="panelReady" v-model="row.x" :min="0" :max="frontImageWidth" :precision="2" :disabled="portEditDisabled" @change="editPosition(row)" /></template>
             </el-table-column>
             <el-table-column label="Y" min-width="140">
-              <template #default="{ row }"><el-input-number v-model="row.y" :min="0" :max="frontImageHeight" :precision="2" :disabled="portEditDisabled || !panelReady" @change="editPosition(row)" /></template>
+              <template #default="{ row }"><el-input-number v-if="panelReady" v-model="row.y" :min="0" :max="frontImageHeight" :precision="2" :disabled="portEditDisabled" @change="editPosition(row)" /></template>
             </el-table-column>
             <el-table-column label="宽" min-width="140">
-              <template #default="{ row }"><el-input-number v-model="row.width" :min="1" :max="frontImageWidth" :precision="2" :disabled="portEditDisabled || !panelReady" /></template>
+              <template #default="{ row }"><el-input-number v-if="panelReady" v-model="row.width" :min="1" :max="frontImageWidth" :precision="2" :disabled="portEditDisabled" /></template>
             </el-table-column>
             <el-table-column label="高" min-width="140">
-              <template #default="{ row }"><el-input-number v-model="row.height" :min="1" :max="frontImageHeight" :precision="2" :disabled="portEditDisabled || !panelReady" /></template>
+              <template #default="{ row }"><el-input-number v-if="panelReady" v-model="row.height" :min="1" :max="frontImageHeight" :precision="2" :disabled="portEditDisabled" /></template>
             </el-table-column>
             <el-table-column label="灯 X" min-width="140">
-              <template #default="{ row }"><el-input-number v-model="row.indicator_center_x" :min="0" :max="frontImageWidth" :precision="2" :disabled="portEditDisabled || !panelReady" /></template>
+              <template #default="{ row }"><el-input-number v-if="panelReady" v-model="row.indicator_center_x" :min="0" :max="frontImageWidth" :precision="2" :disabled="portEditDisabled" /></template>
             </el-table-column>
             <el-table-column label="灯 Y" min-width="140">
-              <template #default="{ row }"><el-input-number v-model="row.indicator_center_y" :min="0" :max="frontImageHeight" :precision="2" :disabled="portEditDisabled || !panelReady" /></template>
+              <template #default="{ row }"><el-input-number v-if="panelReady" v-model="row.indicator_center_y" :min="0" :max="frontImageHeight" :precision="2" :disabled="portEditDisabled" /></template>
             </el-table-column>
             <el-table-column label="操作" width="96" fixed="right">
               <template #default="{ row, $index }">
