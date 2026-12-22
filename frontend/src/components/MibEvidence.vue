@@ -1,14 +1,26 @@
 <script setup lang="ts">
-import { ref, watch, onUnmounted } from 'vue'
+import { computed, ref, watch, onUnmounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import { useAuthStore } from '../stores/auth'
-import { errorText } from '../utils/operations'
+import { errorText, readJson } from '../utils/operations'
 import type { Observation } from '../utils/mib'
 import http from '../api/http'
 import OpsTime from './operations/OpsTime.vue'
-const props=defineProps<{pointId?:number;devicePortId?:number;ip?:string}>()
+const props=defineProps<{pointId?:number;devicePortId?:number;ip?:string;compact?:boolean}>()
 const auth=useAuthStore()
 const port=ref<Record<string,any>>({})
+const attributes = computed(() => readJson(port.value.attributes))
+const emit = defineEmits<{ vlan: [value: { pvid: number; observedAt?: string; fresh: boolean } | undefined] }>()
+watch(port, row => {
+  if (props.compact) emit('vlan', attributes.value.pvid == null ? undefined : {
+    pvid: attributes.value.pvid, observedAt: row.observed_at, fresh: !!row.fresh
+  })
+})
+const attributeNames: Record<string, string> = {
+  pvid: '默认 VLAN', ifMac: '接口自身 MAC', alias: '接口别名', egress: '出口 VLAN',
+  untagged: '无标签 VLAN', staticEgress: '静态出口 VLAN', bridgePort: '网桥端口',
+  entity: '实体索引', entityName: '实体名称'
+}
 const rows=ref<Observation[]>([])
 const busy=ref(false), history=ref(false), failure=ref(''), page=ref(1), total=ref(0)
 let request:AbortController|undefined
@@ -45,14 +57,17 @@ onUnmounted(()=>request?.abort())
   <section v-loading="busy" class="mib-evidence">
     <el-alert v-if="failure" type="error" :title="failure" />
     <template v-if="!ip">
-      <strong>物理台账</strong>
-      <p>{{ port.location || port.port_name || '未找到活动规划' }} · RFID {{ port.rfid || '无有效证据' }}</p>
-      <strong>网络观测</strong>
-      <p>{{ port.mgmt_ip || '管理 IP 未获取' }} / {{ port.if_name || '未绑定接口' }} · ifIndex {{ port.if_index ?? '—' }} · {{ port.binding_method }}</p>
-      <p>管理 / 运行 {{ port.admin_status || '—' }} / {{ port.oper_status || '—' }} · {{ port.speed ?? '—' }} Mbps · MAC {{ port.mac_count ?? '—' }} · <OpsTime :value="port.observed_at" /></p>
+      <p v-if="compact">MIB 观测时间　<OpsTime :value="port.observed_at" /></p>
+      <template v-else>
+        <strong>物理台账</strong>
+        <p>{{ port.location || port.port_name || '未找到活动规划' }} · RFID {{ port.rfid || '无有效证据' }}</p>
+        <strong>网络观测</strong>
+        <p>{{ port.mgmt_ip || '管理 IP 未获取' }} / {{ port.if_name || '未绑定接口' }} · ifIndex {{ port.if_index ?? '—' }} · {{ port.binding_method }}</p>
+        <p>管理 / 运行 {{ port.admin_status || '—' }} / {{ port.oper_status || '—' }} · {{ port.speed ?? '—' }} Mbps · MAC {{ port.mac_count ?? '—' }} · <OpsTime :value="port.observed_at" /></p>
+      </template>
       <p v-if="!port.fresh" class="warning">观测缺失、过期或覆盖不完整，不能确认接入位置</p>
       <template v-if="port.attributes">
-        <p v-for="(value,key) in JSON.parse(port.attributes)" :key="key">{{ key }} · {{ Array.isArray(value)?value.join(', '):value }}</p>
+        <p v-for="(value,key) in attributes" :key="key">{{ compact ? attributeNames[key] || key : key }} · {{ Array.isArray(value)?value.join(', '):value }}</p>
       </template>
       <p v-for="n in JSON.parse(port.neighbors||'[]')" :key="n.index">LLDP · {{ n.name || n.chassis }} / {{ n.remotePort }} {{ n.management }}</p>
       <details v-if="port.coverage"><summary>冲突与缺失检查</summary>

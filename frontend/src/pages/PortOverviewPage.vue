@@ -10,6 +10,9 @@ import { useAuthStore } from '../stores/auth';
 import { readApiErrorMessage } from '../utils/apiError';
 import { commandStatusBadge } from '../utils/controlInterface';
 import { formatDateTime } from '../utils/opsMonitor';
+import SwitchLinkSummary from '../components/SwitchLinkSummary.vue';
+import SwitchPortPlan from '../components/SwitchPortPlan.vue';
+import { overviewLink, panelPeer, wiringLabel } from '../utils/switchPort';
 import RfidStatus from '../components/rack/RfidStatus.vue';
 import { type SwitchPurposeRequest, portPurposes, portPurposeLabel, mappingSyncMeta, mappingVersionSuffix, peerLabel, portStateMeta, verificationReasonText } from '../utils/portOverview';
 import {
@@ -478,7 +481,7 @@ function deviceOnline(device: DataRow) {
 }
 
 function locationLabel(item: DataRow) {
-  return [item.buildingName, item.floorName, item.roomName, item.rackCode, item.startU ? `U${item.startU}` : ''].filter(Boolean).join(' / ') || '未上架';
+  return [item.buildingName, item.floorName, item.roomName, [item.rackName, item.rackCode].filter(Boolean).join(' · '), item.startU ? `U${item.startU}` : ''].filter(Boolean).join(' / ') || '未上架';
 }
 
 function abnormalCount(device: DataRow) {
@@ -699,7 +702,7 @@ onUnmounted(() => {
       ref="workbench"
       view="ports"
       :navigation-width="236"
-      :inspector-width="344"
+      :inspector-width="selectedPort?.deviceType === 'SWITCH' ? 460 : 344"
       :inspector-available="Boolean(selectedPort)"
     >
       <template #tools>
@@ -777,8 +780,12 @@ onUnmounted(() => {
                   <span :title="port.infoPointCode">信息点：{{ port.infoPointCode || '—' }}</span>
                   <span :title="peerLabel(port)">交换机：{{ peerLabel(port) }}</span>
                 </template>
-                <template v-else-if="selectedDevice.deviceType === 'SWITCH'"><span :title="peerLabel(port)">{{ port.state === 'DIRECT' ? '信息点' : '配线架' }}：{{ peerLabel(port) }}</span><span>SNMP：{{ port.adminStatus || 'UNKNOWN' }} / {{ port.operStatus || 'UNKNOWN' }}</span></template>
-                <span class="port-state-label"><RfidStatus :state="port.state" /></span>
+                <template v-else-if="selectedDevice.deviceType === 'SWITCH'">
+                  <span :title="peerLabel(port)">{{ port.plannedPeerPortId || port.state === 'DIRECT' ? peerLabel(port) : '未配置规划' }}</span>
+                  <span :class="'network-' + overviewLink(port).tone">{{ overviewLink(port).link }}</span>
+                  <span class="port-state-label">{{ wiringLabel(port) }}</span>
+                </template>
+                <span v-if="selectedDevice.deviceType !== 'SWITCH'" class="port-state-label"><RfidStatus :state="port.state" /></span>
               </button>
             </div>
           </div>
@@ -802,9 +809,34 @@ onUnmounted(() => {
             <h3 ref="detailHeading" tabindex="-1">端口详情</h3>
             <el-button text size="small" :icon="Close" aria-label="关闭端口详情" @click="closePort" />
           </header>
-          <div class="detail-title"><div><strong>{{ selectedPort.deviceId }} / {{ selectedPort.portName }}</strong><span>端口号 {{ selectedPort.businessPortId }}</span></div><RfidStatus :state="selectedPort.state" /></div>
-
-          <section class="detail-section"><h3>基本信息</h3><dl class="detail-list"><div><dt>设备类型</dt><dd>{{ deviceCatalog.label(selectedPort.deviceType) }}</dd></div><div><dt>设备型号</dt><dd>{{ selectedPort.modelCode || '—' }}</dd></div><div><dt>端口类型 / 速率</dt><dd>{{ selectedPort.portType || '—' }} / {{ selectedPort.speed || selectedPort.speedMbps || '—' }}</dd></div><div><dt>完整位置</dt><dd>{{ locationLabel(selectedPort) }}</dd></div><div><dt>模板位置</dt><dd>第 {{ selectedPort.rowNo || '—' }} 行 / 第 {{ selectedPort.colNo || '—' }} 列</dd></div></dl><p class="section-note">端口位置由设备型号管理维护。</p></section>
+          <template v-if="selectedPort.deviceType === 'SWITCH'">
+            <div class="detail-title">
+              <div><strong>{{ selectedPort.deviceId }} / {{ selectedPort.portName }}</strong>
+                <span>{{ locationLabel(selectedPort) }}</span>
+                <span>{{ [selectedPort.modelCode, selectedPort.portType, selectedPort.ifName].filter(Boolean).join(' · ') }}</span>
+              </div>
+              <span v-if="!selectedPort.plannedPeerPortId && selectedPort.state !== 'DIRECT'">综合状态 · {{ wiringLabel(selectedPort) }}</span>
+            </div>
+            <SwitchPortPlan :key="selectedPort.id" class="detail-section" :port="selectedPort" />
+            <SwitchLinkSummary :view="overviewLink(selectedPort)" :time="selectedPort.portLastPollTime" />
+          </template>
+          <template v-else>
+            <div class="detail-title">
+              <div><strong>{{ selectedPort.deviceId }} / {{ selectedPort.portName }}</strong><span>端口号 {{ selectedPort.businessPortId }}</span></div>
+              <RfidStatus :state="selectedPort.state" />
+            </div>
+            <section class="detail-section">
+              <h3>基本信息</h3>
+              <dl class="detail-list">
+                <div><dt>设备类型</dt><dd>{{ deviceCatalog.label(selectedPort.deviceType) }}</dd></div>
+                <div><dt>设备型号</dt><dd>{{ selectedPort.modelCode || '—' }}</dd></div>
+                <div><dt>端口类型 / 速率</dt><dd>{{ selectedPort.portType || '—' }} / {{ selectedPort.speed || selectedPort.speedMbps || '—' }}</dd></div>
+                <div><dt>完整位置</dt><dd>{{ locationLabel(selectedPort) }}</dd></div>
+                <div><dt>模板位置</dt><dd>第 {{ selectedPort.rowNo || '—' }} 行 / 第 {{ selectedPort.colNo || '—' }} 列</dd></div>
+              </dl>
+              <p class="section-note">端口位置由设备型号管理维护。</p>
+            </section>
+          </template>
 
           <section v-if="selectedPort.deviceType === 'SWITCH'" class="detail-section">
             <h3>端口用途</h3>
@@ -821,9 +853,9 @@ onUnmounted(() => {
             </template>
           </section>
 
-          <section class="detail-section"><h3>规划与核验证据</h3><div class="relation-grid"><div><strong>规划关系 · {{ selectedPort.plannedStatus }}</strong><span>来源：{{ selectedPort.plannedSource || '—' }}</span><span>本柜 {{ selectedPort.rackName || '未上架' }} · 管理域 {{ selectedPort.linkDomain || '—' }}</span><span>对端 {{ peerLabel(selectedPort) }}</span><RouterLink v-if="selectedPort.crossRack" :to="{path:'/racks',query:{rackId:selectedPort.peerRackId,portId:selectedPort.plannedPeerPortId}}">跨柜 · {{ selectedPort.peerRackName }}</RouterLink><span>信息点：{{ selectedPort.infoPointCode || '—' }}</span></div><div v-if="selectedPort.state === 'DIRECT'">直连信息点，无配线架 RFID 核验。</div><div v-else><strong>配线架 RFID 核验 · {{ portStateMeta(selectedPort.state).label }}</strong><span>原因：{{ verificationReasonText(selectedPort.verificationReasonCode) }}</span><span>原因码：{{ selectedPort.verificationReasonCode || '—' }}</span><span>证据级别：{{ selectedPort.verificationLevel || '—' }}</span><span>jumper_uid：{{ selectedPort.jumperUid || '—' }}</span><span>核验时间：{{ formatDateTime(selectedPort.verifiedAt) }}</span></div></div><p v-if="selectedPort.state !== 'DIRECT'" class="section-note">正确连接表示该端口的新鲜读数符合平台期望。交换机对端按规划展示，端口运行状态见 SNMP 诊断。</p></section>
+          <section v-if="selectedPort.deviceType !== 'SWITCH'" class="detail-section"><h3>规划与核验证据</h3><div class="relation-grid"><div><strong>规划关系 · {{ selectedPort.plannedStatus }}</strong><span>来源：{{ selectedPort.plannedSource || '—' }}</span><span>本柜 {{ selectedPort.rackName || '未上架' }} · 管理域 {{ selectedPort.linkDomain || '—' }}</span><span>对端 {{ peerLabel(selectedPort) }}</span><RouterLink v-if="selectedPort.crossRack" :to="{path:'/racks',query:{rackId:selectedPort.peerRackId,portId:selectedPort.plannedPeerPortId}}">跨柜 · {{ selectedPort.peerRackName }}</RouterLink><span>信息点：{{ selectedPort.infoPointCode || '—' }}</span></div><div v-if="selectedPort.state === 'DIRECT'">直连信息点，无配线架 RFID 核验。</div><div v-else><strong>配线架 RFID 核验 · {{ portStateMeta(selectedPort.state).label }}</strong><span>原因：{{ verificationReasonText(selectedPort.verificationReasonCode) }}</span><span>原因码：{{ selectedPort.verificationReasonCode || '—' }}</span><span>证据级别：{{ selectedPort.verificationLevel || '—' }}</span><span>jumper_uid：{{ selectedPort.jumperUid || '—' }}</span><span>核验时间：{{ formatDateTime(selectedPort.verifiedAt) }}</span></div></div><p v-if="selectedPort.state !== 'DIRECT'" class="section-note">正确连接表示该端口的新鲜读数符合平台期望。交换机对端按规划展示，端口运行状态见 SNMP 诊断。</p></section>
 
-          <section class="detail-section"><h3>原始状态</h3><dl class="detail-list"><div><dt>MQTT 原始状态</dt><dd>{{ selectedPort.mqttStatus || '—' }}</dd></div><div><dt>物理状态</dt><dd>{{ selectedPort.physicalStatus || '—' }}</dd></div><div><dt>合规状态</dt><dd>{{ selectedPort.complianceStatus || '—' }}</dd></div><div><dt>活动端口告警</dt><dd>{{ selectedPort.activeAlarmType || '—' }}</dd></div><div><dt>SNMP admin / oper</dt><dd>{{ selectedPort.adminStatus || '—' }} / {{ selectedPort.operStatus || '—' }}</dd></div><div><dt>最后 MQTT</dt><dd>{{ formatDateTime(selectedPort.mqttLastSeenAt) }}</dd></div><div><dt>最后 SNMP</dt><dd>{{ formatDateTime(selectedPort.portLastPollTime || selectedPort.switchLastPollTime) }}</dd></div></dl></section>
+          <section v-if="selectedPort.deviceType === 'ELECTRONIC_PATCH_PANEL'" class="detail-section"><h3>原始状态</h3><dl class="detail-list"><div><dt>MQTT 原始状态</dt><dd>{{ selectedPort.mqttStatus || '—' }}</dd></div><div><dt>物理状态</dt><dd>{{ selectedPort.physicalStatus || '—' }}</dd></div><div><dt>合规状态</dt><dd>{{ selectedPort.complianceStatus || '—' }}</dd></div><div><dt>活动端口告警</dt><dd>{{ selectedPort.activeAlarmType || '—' }}</dd></div><div><dt>最后 MQTT</dt><dd>{{ formatDateTime(selectedPort.mqttLastSeenAt) }}</dd></div></dl></section>
 
           <section v-if="selectedPort.deviceType === 'ELECTRONIC_PATCH_PANEL'" class="detail-section"><h3>期望映射下发状态</h3><dl class="detail-list"><div><dt>规划期望 UID</dt><dd>{{ selectedPort.expectedJumperUid ?? 'null' }}</dd></div><div><dt>同步状态 / 版本</dt><dd><el-tag :type="mappingSyncMeta(selectedPort).type" size="small">{{ mappingSyncMeta(selectedPort).label }}{{ mappingVersionSuffix(selectedPort) }}</el-tag></dd></div><div><dt>待下发 UID</dt><dd>{{ selectedPort.pendingExpectedJumperUid ?? 'null' }}</dd></div><div><dt>DTU 已确认 UID</dt><dd>{{ selectedPort.appliedExpectedJumperUid ?? '未确认' }}</dd></div><div><dt>DTU 已确认版本</dt><dd>{{ selectedPort.appliedMappingVersion ?? '未确认' }}</dd></div><div><dt>最近下发</dt><dd>{{ formatDateTime(selectedPort.mappingLastPublishedAt) }}</dd></div><div><dt>确认时间</dt><dd>{{ formatDateTime(selectedPort.mappingAppliedAt) }}</dd></div><div><dt>最近失败</dt><dd>{{ selectedPort.mappingLastErrorCode != null ? `${selectedPort.mappingLastErrorCode} · ${selectedPort.mappingLastErrorMessage || '—'}` : '—' }}</dd></div></dl><p class="section-note">发布成功只表示 MQTT 已发送；仅匹配 DTU、租户、命令和 original_msg_id 的 7.11 response 才能将映射标记为已确认。</p></section>
 
@@ -832,8 +864,15 @@ onUnmounted(() => {
             <el-table v-if="selectedPort.ledCommands?.length" :data="selectedPort.ledCommands" size="small" empty-text="暂无 LED 命令"><el-table-column prop="commandNo" label="最近命令" min-width="170" /><el-table-column prop="issuedBy" label="操作人" width="100" /><el-table-column prop="status" label="状态" width="90" /><el-table-column label="时间" min-width="150"><template #default="scope">{{ formatDateTime(scope.row.createdAt) }}</template></el-table-column></el-table>
           </section>
 
-          <section class="detail-section"><h3>真实 MQTT 事件时间线</h3><el-table :data="selectedPort.timeline || []" size="small" empty-text="暂无 MQTT EVENT / ALARM / STATUS 事实"><el-table-column prop="source" label="来源" width="90" /><el-table-column prop="eventType" label="类型" width="150" /><el-table-column prop="expectedJumperUid" label="期望 UID" min-width="145" /><el-table-column prop="actualJumperUid" label="实际 UID" min-width="145" /><el-table-column label="时间" min-width="160"><template #default="scope">{{ formatDateTime(scope.row.eventAt) }}</template></el-table-column></el-table></section>
-          <section class="detail-section"><h3>告警</h3><el-table :data="selectedPort.alarms || []" size="small" empty-text="暂无端口级告警"><el-table-column prop="severity" label="级别" width="90" /><el-table-column prop="title" label="告警" min-width="160" /><el-table-column prop="status" label="状态" width="100" /><el-table-column label="最近发生" min-width="160"><template #default="scope">{{ formatDateTime(scope.row.lastSeenAt) }}</template></el-table-column></el-table></section>
+          <section v-if="selectedPort.deviceType === 'ELECTRONIC_PATCH_PANEL'" class="detail-section"><h3>真实 MQTT 事件时间线</h3><el-table :data="selectedPort.timeline || []" size="small" empty-text="暂无 MQTT EVENT / ALARM / STATUS 事实"><el-table-column prop="source" label="来源" width="90" /><el-table-column prop="eventType" label="类型" width="150" /><el-table-column prop="expectedJumperUid" label="期望 UID" min-width="145" /><el-table-column prop="actualJumperUid" label="实际 UID" min-width="145" /><el-table-column label="时间" min-width="160"><template #default="scope">{{ formatDateTime(scope.row.eventAt) }}</template></el-table-column></el-table></section>
+          <section class="detail-section"><h3>告警</h3>
+            <p v-if="selectedPort.deviceType === 'SWITCH' && !selectedPort.alarms?.length" class="section-note">暂无端口级告警</p>
+            <el-table v-else :data="selectedPort.alarms || []" size="small" empty-text="暂无端口级告警"><el-table-column prop="severity" label="级别" width="90" /><el-table-column prop="title" label="告警" min-width="160" /><el-table-column prop="status" label="状态" width="100" /><el-table-column label="最近发生" min-width="160"><template #default="scope">{{ formatDateTime(scope.row.lastSeenAt) }}</template></el-table-column></el-table></section>
+          <footer v-if="selectedPort.deviceType === 'SWITCH'" class="switch-actions">
+            <RouterLink v-if="selectedPort.peerRackId && panelPeer(selectedPort)"
+              :to="{ path: '/racks', query: { rackId: selectedPort.peerRackId, portId: selectedPort.plannedPeerPortId } }">查看关联配线架</RouterLink>
+            <RouterLink :to="{ path: '/nms/switch-ops', query: { deviceId: selectedPort.deviceDbId, devicePortId: selectedPort.id } }">查看交换机运维</RouterLink>
+          </footer>
         </section>
       </template>
     </WorkbenchLayout>
@@ -841,6 +880,22 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+.switch-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  padding: 12px;
+  background: var(--spp-surface);
+  border-top: 1px solid var(--spp-border);
+}
+.switch-actions a { color: var(--el-color-primary); }
+.port-card > .network-success { color: #147553; }
+.port-card > .network-warning { color: #915709; }
+.port-card > .network-info { color: #59677a; }
+
 .purpose-actions { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
 .port-metrics {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 105px), 1fr));
@@ -1143,6 +1198,8 @@ onUnmounted(() => {
 
 .port-detail {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
   gap: var(--spp-gap);
   padding: 0 10px 12px;
 }
