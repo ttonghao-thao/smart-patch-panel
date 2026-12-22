@@ -57,7 +57,7 @@ class DeviceModelManagementServiceTest {
         BufferedImage optimized = ImageIO.read(directory.resolve(url.substring("/uploads/".length())).toFile());
         assertThat(optimized.getWidth()).isEqualTo(3200);
         assertThat(optimized.getHeight()).isEqualTo(1200);
-        assertThat(optimized.getRGB(10, 0)).isZero();
+        assertThat(optimized.getRGB(10, 0)).isEqualTo(0xFF000000);
         assertThat(optimized.getRGB(10, 600)).isEqualTo(0xFF000000);
         verify(jdbc).update(contains("set panel_rear_image_url = ?, version = version + 1"), eq(url), eq(7L));
         verify(ports, never()).provisionPortsForModel(7L);

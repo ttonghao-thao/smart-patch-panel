@@ -590,17 +590,24 @@ async function syncPlannedLinkMapping(link: PortLink, mode: 'CURRENT' | 'CLEAR')
 }
 
 const review = ref<MappingSyncPreview>();
-const panelCount = computed(() => new Set(review.value?.ports.map(p => p.panel_id)).size);
+const panels = computed(() => [...new Set(review.value?.ports.map(p => p.panel_id))]);
+const chosen = ref<string[]>([]);
+const selectedRows = computed(() => review.value?.ports.filter(p => review.value?.linkId || chosen.value.includes(p.panel_id)) || []);
+watch([review, chosen], () => {
+  approvals.value = [];
+  confirmedClear.value = false;
+}, { deep: true });
+watch(review, () => { chosen.value = []; });
 const confirmedClear = ref(false);
 const approvals = ref<number[]>([]);
 const progress = ref('');
-const changes = computed(() => review.value?.ports.filter(p => p.changed) || []);
-const ready = computed(() => review.value && changes.value.every(p => !p.blocked && approvals.value.includes(p.id))
+const changes = computed(() => selectedRows.value.filter(p => p.changed));
+const ready = computed(() => selectedRows.value.length > 0 && changes.value.every(p => !p.blocked && approvals.value.includes(p.id))
   && (!clearCount.value || confirmedClear.value));
 const recheck = ref<MappingSyncPreview>();
 const reading = ref(false);
 const sending = ref(false);
-const clearCount = computed(() => review.value?.ports.filter(p => !p.observed_uid).length || 0);
+const clearCount = computed(() => selectedRows.value.filter(p => !p.observed_uid).length);
 let readVersion = 0;
 
 function closeReview() {
@@ -654,11 +661,22 @@ async function syncAllMappings(link: MappingTarget, linkId?: number, verifyOnly 
 async function confirmMappings() {
   const preview = review.value;
   if (!preview || !writable() || sending.value || !ready.value) return;
+  const panelIds = preview.linkId ? undefined : [...chosen.value];
+  if (panelIds) {
+    const scope = "DTU " + preview.dtuCode + " 将全量下发 " + preview.ports.length + " 个端口。采用配线架 " +
+      panelIds.join("、") + " 的实测状态，变更 " + changes.value.length + " 项，空端口 " + clearCount.value +
+      " 个。其余 " + (panels.value.length - panelIds.length) + " 个配线架保留已确认期望值。";
+    try {
+      await ElMessageBox.confirm(scope, '再次确认下发范围', { confirmButtonText: '确认下发', type: 'warning' });
+    } catch { return; }
+    if (review.value !== preview || !writable() || !ready.value || sending.value ||
+        JSON.stringify(panelIds) !== JSON.stringify(chosen.value)) return;
+  }
   sending.value = true;
   try {
     const { data } = await http.post<{ commandId: number; mappingCount: number }>(
       `/racks/${preview.rackId}/mapping-sync/dtus/${preview.dtuId}/live-preview/confirm`,
-      { queryId: preview.queryId, reviewId: preview.reviewId, approvedIds: approvals.value, confirmClear: confirmedClear.value }
+      { queryId: preview.queryId, reviewId: preview.reviewId, panelIds, approvedIds: approvals.value, confirmClear: confirmedClear.value }
     );
     ElMessage.info(`已发布 ${data.mappingCount} 条映射，正在等待 7.11 response（命令 ${data.commandId}）`);
     if (mounted) {
@@ -1002,9 +1020,17 @@ async function removeLink(link: PortLink) {
       :close-on-press-escape="!sending" @close="closeReview">
       <el-alert v-if="reading" :title="progress" :closable="false" />
       <template v-if="review">
-        <p>DTU {{ review.dtuCode }} · 查询 #{{ review.queryId }} · 按查询后 {{ panelCount }} 个在线面板最新上报核对，共 {{ review.ports.length }} 个端口，涉及其他机柜或未上架 {{ review.outsideCurrentRackPortCount }} 个。</p>
-        <p>保持 {{ review.ports.length - changes.length }} 项，变更 {{ changes.length }} 项，已批准 {{ approvals.length }} 项，空端口 {{ clearCount }} 个。请逐项确认，未全部批准不会下发。</p>
-        <el-table :data="review.ports" max-height="400" size="small" border>
+        <p>DTU {{ review.dtuCode }} · 查询 #{{ review.queryId }} · 按查询后 {{ panels.length }} 个在线面板最新上报核对，共 {{ review.ports.length }} 个端口，涉及其他机柜或未上架 {{ review.outsideCurrentRackPortCount }} 个。</p>
+        <template v-if="!review.linkId">
+          <el-checkbox :model-value="chosen.length === panels.length" :indeterminate="!!chosen.length && chosen.length < panels.length"
+            @change="chosen = $event ? [...panels] : []">全选配线架（已选 {{ chosen.length }}/{{ panels.length }}）</el-checkbox>
+          <el-checkbox-group v-model="chosen">
+            <el-checkbox v-for="id in panels" :key="id" :value="id">{{ id }}</el-checkbox>
+          </el-checkbox-group>
+          <p>整台 DTU 全量下发，仅选中配线架采用实测状态。未选配线架保留已确认期望值，无法确认时禁止下发。</p>
+        </template>
+        <p>选中范围内保持 {{ selectedRows.length - changes.length }} 项，变更 {{ changes.length }} 项，已批准 {{ approvals.length }} 项，空端口 {{ clearCount }} 个。请逐项确认，未全部批准不会下发。</p>
+        <el-table :data="selectedRows" max-height="400" size="small" border>
           <el-table-column label="采用" width="104" fixed>
             <template #default="{row}">
               <span v-if="row.blocked">未规划，禁止</span>

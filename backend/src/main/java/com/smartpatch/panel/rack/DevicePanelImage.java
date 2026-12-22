@@ -70,8 +70,6 @@ public final class DevicePanelImage {
                 int originalWidth = reader.getWidth(0);
                 int originalHeight = reader.getHeight(0);
                 double scale = Math.min(width / (double) originalWidth, height / (double) originalHeight);
-                int contentWidth = Math.max(1, (int) Math.round(originalWidth * scale));
-                int contentHeight = Math.max(1, (int) Math.round(originalHeight * scale));
                 var params = reader.getDefaultReadParam();
                 int subsampling = Math.max(1, (int) Math.floor(1 / scale));
                 params.setSourceSubsampling(subsampling, subsampling, 0, 0);
@@ -83,8 +81,7 @@ public final class DevicePanelImage {
                 Graphics2D graphics = canvas.createGraphics();
                 try {
                     graphics.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
-                    graphics.drawImage(source, (width - contentWidth) / 2, (height - contentHeight) / 2,
-                        contentWidth, contentHeight, null);
+                    graphics.drawImage(source, 0, 0, width, height, null);
                 } finally {
                     graphics.dispose();
                 }

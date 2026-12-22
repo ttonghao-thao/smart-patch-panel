@@ -13,7 +13,7 @@ import type { PortLink, RackVisualizationSnapshot } from '../../types/rackVisual
 
 const props = defineProps<{
   snapshots: RackVisualizationSnapshot[]; domains: Domains; cascades: Cascade[];
-  links: PortLink[]; first?: number; selected?: number; device?: number; port?: number;
+  links: PortLink[]; selected?: number; device?: number; port?: number;
 }>();
 const emit = defineEmits<{ select: [link: PortLink]; device: [id: number]; port: [id: number]; locate: [id: number, port?: number] }>();
 const svgId = useId();
@@ -27,11 +27,6 @@ const rear = ref(new Set<number>());
 const stage = ref<HTMLElement>();
 const viewport = ref<HTMLElement>();
 const racks = computed(() => props.snapshots.map(s => ({ s, model: toRackWorkbenchModel(s) })));
-const targetType = computed(() => {
-  if (!props.first) return undefined;
-  const source = racks.value.flatMap(r => r.model.devices).find(d => d.ports.some(p => Number(p.id) === props.first));
-  return source?.type === 'switch' ? 'patchPanel' : source?.type === 'patchPanel' ? 'switch' : undefined;
-});
 const visible = computed(() => props.links.filter(l => layers.value.includes(l.crossRack ? '跨柜规划' : '柜内规划')));
 const cross = computed(() => visible.value.filter(l => l.crossRack).sort((a,b) => a.id - b.id));
 const rackOrder = computed(() => new Map(props.snapshots.map((s,i) => [s.rack.id, i])));
@@ -41,7 +36,6 @@ const page = ref(1);
 const pageCount = computed(() => Math.max(1, Math.ceil(drawable.value.length / CROSS_RACK_PAGE_SIZE)));
 const group = computed(() => drawable.value.slice((page.value - 1) * CROSS_RACK_PAGE_SIZE, page.value * CROSS_RACK_PAGE_SIZE));
 const { handlers } = useRackViewport(viewport);
-const overview = ref(false);
 const wheelPadding = ref(0);
 function distance(link: PortLink) {
   return Math.abs(rackOrder.value.get(link.switchRackId!)! - rackOrder.value.get(link.panelRackId!)!);
@@ -58,7 +52,7 @@ function highlightedPort(rack: number) {
   const link = focused.value;
   if (link?.switchRackId === rack) return link.port_a_id;
   if (link?.panelRackId === rack) return link.port_b_id;
-  return props.first || props.port;
+  return props.port;
 }
 const colors = ['#1766cb','#7c4bb5','#007e92','#965706','#4456b9','#487921'];
 function choose(id: number) {
@@ -152,22 +146,21 @@ function manual(value: number) {
   autoFit.value = false;
   zoom.value = Math.min(UNIT_HEIGHT_PRESETS.large, Math.max(1, value));
 }
-function fit(all = overview.value) {
-  overview.value = all;
+function fit() {
   autoFit.value = true;
   wheelPadding.value = 0;
   const box = viewport.value;
   if (!box) return;
-  const count = Math.max(1, all ? racks.value.length : Math.min(2, racks.value.length));
+  const count = Math.max(1, racks.value.length);
   const height = Math.max(1, ...racks.value.map(r => r.model.capacityU));
   // Stage padding, card border and padding, fixed title and face label.
   const width = (box.clientWidth - 16 - (count - 1) * gap.value) / count - 10;
   const room = box.clientHeight - 16 - 10 - 50 - 20 - bridgeHeight.value;
-  const unit = fittedRackUnitHeight(height, width, all ? room : Infinity);
-  zoom.value = all ? unit : Math.max(28, unit);
+  const unit = fittedRackUnitHeight(height, width, room);
+  zoom.value = unit;
 }
-function reset(all: boolean) {
-  fit(all);
+function reset() {
+  fit();
   viewport.value?.scrollTo(0, 0);
 }
 function wheel(event: WheelEvent) {
@@ -203,7 +196,7 @@ watch([geometryKey, routeKey, layers, zoom, rear, () => props.cascades, () => pr
 watch([gap, bridgeHeight], () => { if (autoFit.value) fit(); }, { flush: 'post' });
 watch(page, () => { hovered.value = undefined; });
 watch(() => racks.value.map(r => r.s.rack.id + '/' + r.model.capacityU).join(','), () => {
-  reset(overview.value);
+  reset();
 });
 onMounted(() => {
   observer = new ResizeObserver(entries => {
@@ -245,13 +238,11 @@ defineExpose({ fit, followSelection, locate });
         <small v-if="missing" role="status">{{ missing }} 条端口未定位</small>
       </template>
       <el-button-group size="small">
-        <el-button :type="overview && autoFit ? 'primary' : ''" @click="reset(true)">概览</el-button>
-        <el-button :type="!overview && autoFit ? 'primary' : ''" @click="reset(false)">布线操作</el-button>
+        <el-button :type="autoFit ? 'primary' : ''" @click="reset()">概览</el-button>
         <el-button @click="manual(zoom-4)">−</el-button>
-        <el-button @click="reset(true)">全柜适配 · {{ Math.round(zoom/60*100) }}%</el-button>
+        <el-button @click="reset()">全柜适配 · {{ Math.round(zoom/60*100) }}%</el-button>
         <el-button @click="manual(zoom+4)">＋</el-button>
-        <el-button @click="manual(UNIT_HEIGHT_PRESETS.normal)">标准</el-button>
-        <el-button @click="manual(UNIT_HEIGHT_PRESETS.large)">放大</el-button></el-button-group>
+      </el-button-group>
     </div>
     <div ref="viewport" class="viewport" v-on="handlers" @wheel="wheel">
       <div class="stage-space" :style="{padding:wheelPadding+'px'}">
@@ -264,7 +255,7 @@ defineExpose({ fit, followSelection, locate });
             <small>管理域 {{ domains.racks.find(r=>r.rack_id===s.rack.id)?.domain_label || '未指定' }}</small>
             <RackCanvas :rack="model" :snapshot="localSnapshot(s)" :face="rear.has(s.rack.id)?'rear':'front'"
               workspace-mode="rack" :unit-height="zoom"
-              :link-mode="layers.includes('柜内规划')?'all':'none'" :planning-first-port-id="first" :remote-target-type="targetType"
+              :link-mode="layers.includes('柜内规划')?'all':'none'"
               :selected-port-id="String(highlightedPort(s.rack.id) || '')" :selected-device-id="String(device || '')" :selected-link-id="selected"
               @port-click="emit('port',Number($event.id))" @device-click="emit('device',Number($event.id))" @link-select="emit('select',$event)" />
           </article>

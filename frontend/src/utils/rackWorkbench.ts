@@ -161,6 +161,7 @@ function toWorkbenchDevice(
 ): RackDevice {
   const ports = detail?.ports || [];
   const model = detail?.model as Record<string, unknown> | undefined;
+  const frontImageUrl = String(model?.rackFrontImageUrl || model?.rack_front_image_url || model?.panel_image_url || model?.originalImageUrl || '');
   const originalWidth = finiteNumber(model?.standard_width, finiteNumber(ports[0]?.image_width, finiteNumber(ports[0]?.originalWidth, 1)));
   const originalHeight = finiteNumber(model?.standard_height, finiteNumber(ports[0]?.image_height, finiteNumber(ports[0]?.originalHeight, 1)));
   return {
@@ -169,8 +170,8 @@ function toWorkbenchDevice(
     deviceId: device.deviceId,
     typeCode: device.deviceType ?? undefined,
     model: device.model ?? undefined,
-    frontImageUrl: String(model?.rackFrontImageUrl || model?.rack_front_image_url || model?.panel_image_url || model?.originalImageUrl || ''),
-    rearImageUrl: deviceRearImageUrl(device.deviceType, detail?.model?.panel_rear_image_url, device.uHeight),
+    frontImageUrl,
+    rearImageUrl: deviceRearImageUrl(device.deviceType, detail?.model?.panel_rear_image_url || (model?.system_default === false ? frontImageUrl : undefined), device.uHeight),
     originalWidth,
     originalHeight,
     type: device.genericDevice ? 'generic' : mapDeviceType(device.deviceType ?? undefined),

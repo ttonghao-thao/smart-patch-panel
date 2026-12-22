@@ -56,6 +56,7 @@ describe('rack workbench model', () => {
       ...snapshot,
       devices: [device],
       deviceDetails: [{ device, ports: [], modelPorts: [], model: {
+        system_default: false,
         panel_image_url: height === 1 ? '/device-panels/default-cable-1u-front.png' : '/uploads/device-panels/cable-2u-rack-front.png',
         standard_width: 1000, standard_height: 120 * height
       } }],
@@ -65,6 +66,7 @@ describe('rack workbench model', () => {
     expect(rack.devices).toHaveLength(1);
     expect(rack.devices[0].type).toBe('cableManager');
     expect(rack.devices[0].ports).toEqual([]);
+    expect(rack.devices[0].rearImageUrl).toBe(rack.devices[0].frontImageUrl);
     expect(rack.devices[0].frontImageUrl).toBe(cableSnapshot.deviceDetails[0].model?.panel_image_url);
     expect(occupiedUnitNumbers(rack.devices, 42)).toHaveLength(height);
     expect(isRackRangeAvailable(42, rack.devices, 10 + height - 1, 1)).toBe(false);

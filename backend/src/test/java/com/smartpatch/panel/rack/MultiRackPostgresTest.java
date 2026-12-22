@@ -358,7 +358,12 @@ class MultiRackPostgresTest {
             new NmsMappingSyncService.Confirmation(101L,token,ids,false),"admin"));
         when(dispatch.dispatchDtuCommand(eq(1L),eq("SYNC_ALL_MAPPING"),eq("all"),any(),eq("admin")))
             .thenReturn(Map.of("commandId",102L));
-        live.syncAllForRackDtu(1L,1L,new NmsMappingSyncService.Confirmation(101L,token,ids,true),"admin");
+        for (var invalid : List.of(List.<String>of(), List.of("unknown"))) {
+            assertThrows(RackConflictException.class, () -> live.syncAllForRackDtu(1L,1L,
+                new NmsMappingSyncService.Confirmation(101L,token,ids,true,invalid),"admin"));
+        }
+        var panels = jdbc.queryForList("select distinct panel_id from nms_patch_panel_ports", String.class);
+        live.syncAllForRackDtu(1L,1L,new NmsMappingSyncService.Confirmation(101L,token,ids,true,panels),"admin");
         verify(dispatch).dispatchDtuCommand(eq(1L),eq("SYNC_ALL_MAPPING"),eq("all"),
             argThat(p->p.at("/mappings/0/jumper_uid").isNull()),eq("admin"));
     }

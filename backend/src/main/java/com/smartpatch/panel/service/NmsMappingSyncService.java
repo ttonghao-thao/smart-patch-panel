@@ -269,7 +269,7 @@ public class NmsMappingSyncService {
                 else throw conflict(panel + " 端口 " + no + " 状态未知或 UID 无效，请检查 RFID 后重新采集");
             }
             var current = jdbcTemplate.queryForList("""
-                select n.id,n.panel_id,n.port_no,n.expected_jumper_uid,n.mapping_version,n.mapping_sync_status,
+                select n.id,n.panel_id,n.port_no,n.expected_jumper_uid,n.mapping_version,n.applied_mapping_version,n.mapping_sync_status,
                        (select l.id from planned_port_links l join ports port on port.id=l.port_b_id
                         where l.status='ACTIVE' and port.device_id=? and port.port_id=n.port_no) as link_id,
                        n.applied_expected_jumper_uid,s.jumper_uid,s.physical_payload_timestamp,s.raw_dtu_status
@@ -306,7 +306,12 @@ public class NmsMappingSyncService {
         return rows;
     }
 
-    public record Confirmation(Long queryId, java.util.UUID reviewId, List<Long> approvedIds, boolean confirmClear) {}
+    public record Confirmation(Long queryId, java.util.UUID reviewId, List<Long> approvedIds, boolean confirmClear,
+                               List<String> panelIds) {
+        public Confirmation(Long queryId, java.util.UUID reviewId, List<Long> approvedIds, boolean confirmClear) {
+            this(queryId, reviewId, approvedIds, confirmClear, null);
+        }
+    }
 
     @Transactional
     public Map<String, Object> syncAllForRackDtu(Long rackId, Long dtuId, Confirmation confirmation, String operator) {
@@ -317,13 +322,21 @@ public class NmsMappingSyncService {
             throw conflict("本次采样尚未确认或已失效，请重新采集");
         var rows = hardwareRows(dtuId, confirmation.queryId(), review);
         checkSnapshot(review, rows);
-        if (rows.stream().anyMatch(row -> Boolean.TRUE.equals(row.get("blocked"))))
+        var panels = confirmation.panelIds();
+        var selected = rows;
+        if (panels != null) {
+            var available = rows.stream().map(row -> text(row.get("panel_id"))).collect(java.util.stream.Collectors.toSet());
+            if (review.get("link_id") != null || panels.isEmpty() || panels.stream().distinct().count() != panels.size()
+                || !available.containsAll(panels)) throw conflict("请重新选择本次采集范围内的配线架");
+            selected = rows.stream().filter(row -> panels.contains(row.get("panel_id"))).toList();
+        }
+        if (selected.stream().anyMatch(row -> Boolean.TRUE.equals(row.get("blocked"))))
             throw conflict("未规划端口插入新标签，不能将其直接设为合法映射，请先核对规划");
-        var changes = rows.stream().filter(row -> Boolean.TRUE.equals(row.get("changed")))
+        var changes = selected.stream().filter(row -> Boolean.TRUE.equals(row.get("changed")))
             .map(row -> number(row.get("id"))).toList();
         if (confirmation.approvedIds() == null || changes.size()!=confirmation.approvedIds().size()
             || !confirmation.approvedIds().containsAll(changes)) throw conflict("请逐项确认全部变更，未批准时不下发");
-        if (!confirmation.confirmClear() && rows.stream().anyMatch(row -> row.get("observed_uid") == null))
+        if (!confirmation.confirmClear() && selected.stream().anyMatch(row -> row.get("observed_uid") == null))
             throw conflict("请明确确认空端口将清除期望约束");
         jdbcTemplate.update("update rack_mapping_reviews set consumed_at=clock_timestamp(),approved_ids=?::jsonb where query_id=?",
             objectMapper.valueToTree(changes).toString(), confirmation.queryId());
@@ -335,7 +348,7 @@ public class NmsMappingSyncService {
             result.put("mappingCount", 1);
             return result;
         }
-        return publishAll(rackId, dtuId, rows, confirmation.queryId(), operator);
+        return publishAll(rackId, dtuId, rows, confirmation.queryId(), panels, operator);
     }
 
     @Transactional
@@ -345,18 +358,27 @@ public class NmsMappingSyncService {
         requireOnline(dtuId);
         var rows = allMappingRows(dtuId);
         if (rows.isEmpty()) throw conflict("当前 DTU 没有可恢复的期望映射");
-        return publishAll(rackId, dtuId, rows, null, operator);
+        return publishAll(rackId, dtuId, rows, null, null, operator);
+    }
+
+    String mappingTarget(Map<String, Object> row, List<String> panels) {
+        if (panels == null || panels.contains(row.get("panel_id"))) return text(row.get("observed_uid"));
+        if (!"APPLIED".equals(row.get("mapping_sync_status")) || row.get("mapping_version") == null
+            || !java.util.Objects.equals(row.get("mapping_version"), row.get("applied_mapping_version"))
+            || !java.util.Objects.equals(row.get("expected_jumper_uid"), row.get("applied_expected_jumper_uid")))
+            throw conflict("未选配线架 " + row.get("panel_id") + " 期望映射尚未确认一致，无法安全保留");
+        return text(row.get("expected_jumper_uid"));
     }
 
     private Map<String, Object> publishAll(Long rackId, Long dtuId, List<Map<String, Object>> rows,
-                                           Long queryId, String operator) {
+                                           Long queryId, List<String> panels, String operator) {
         ObjectNode params = objectMapper.createObjectNode();
         var mappings = params.putArray("mappings");
         for (Map<String, Object> row : rows) {
             ObjectNode mapping = mappings.addObject();
             mapping.put("panel_id", text(row.get("panel_id")));
             mapping.put("port_id", integer(row.get("port_no")));
-            String expectedUid = normalizeUid(row.get(queryId == null ? "expected_jumper_uid" : "observed_uid"), true);
+            String expectedUid = normalizeUid(queryId == null ? row.get("expected_jumper_uid") : mappingTarget(row, panels), true);
             if (expectedUid == null) {
                 mapping.putNull("jumper_uid");
             } else {
@@ -371,6 +393,7 @@ public class NmsMappingSyncService {
                 result.get("commandId"), queryId);
             payload.put("queryId", queryId);
             payload.put("mode", queryId == null ? "RESTORE" : "LIVE");
+            if (panels != null) payload.put("panelIds", panels);
             payload.put("mappingCount", rows.size());
             payload.put("commandId", result.get("commandId"));
             audit(operator, "NMS_MAPPING_SYNC", "DTU", dtuId, payload, "SUCCESS", "DTU 全量映射已发布，等待 7.11 response");

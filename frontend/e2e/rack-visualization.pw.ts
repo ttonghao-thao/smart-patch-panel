@@ -277,10 +277,17 @@ async function captureFullRack(page: Page, info: TestInfo, name: string) {
   const viewport = page.viewportSize()!;
   const { height, width } = (await stage(page).boundingBox())!;
   await page.setViewportSize({ width: Math.max(viewport.width, Math.ceil(width) + 960), height: Math.ceil(height) + 480 + Math.ceil((await page.locator(".rack-ledger").boundingBox())?.height ?? 0) });
-  await canvas(page).evaluate((element) => element.scrollTo(0, 0));
+  await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  await stage(page).evaluate(el => el.scrollIntoView({ block: 'center', inline: 'center' }));
   await expect(stage(page)).toBeInViewport({ ratio: 1 });
   await capture(page, info, name, true);
   await page.setViewportSize(viewport);
+}
+
+async function zoomRack(page: Page, unit: 60 | 72 | 'fit') {
+  const pane = canvas(page);
+  await pane.dispatchEvent('wheel', { deltaY: unit === 'fit' ? 5000 : -5000 });
+  if (unit === 60) await pane.dispatchEvent('wheel', { deltaY: Math.log(72 / 60) / 0.002 });
 }
 
 test('renders rack capacities, preset scaling, folded rows and existing panel artwork', async ({ page }, info) => {
@@ -292,7 +299,6 @@ test('renders rack capacities, preset scaling, folded rows and existing panel ar
   const recordVisuals = info.project.name === '1440x900';
   for (const capacity of [22, 37, 42]) {
     await pickRack(page, 'EMPTY-' + capacity);
-    await useMode(page, '全柜');
     await expectFullRackInViewport(page, capacity);
     if (capacity === 42) {
       await page.getByRole('button', { name: '新增设备到 U1', exact: true }).click();
@@ -300,7 +306,7 @@ test('renders rack capacities, preset scaling, folded rows and existing panel ar
       await expect(placement.getByText('U1', { exact: true })).toBeVisible();
       await placement.getByRole('button', { name: '取消' }).click();
     }
-    await useMode(page, '标准');
+  await zoomRack(page, 60);
     await expectRack(page, descending(capacity), 60);
     if (recordVisuals) {
       if (capacity === 42) await capture(page, info, 'after-42-empty');
@@ -309,10 +315,9 @@ test('renders rack capacities, preset scaling, folded rows and existing panel ar
   }
   await pickRack(page, 'PARTIAL-42');
   await readyImages(page, 5);
-  await useMode(page, '全柜');
   await expectFullRackInViewport(page, 42);
   await expectEndpoints(page, [[1101, 1401], [1103, 1403]]);
-  await useMode(page, '标准');
+  await zoomRack(page, 60);
   await expectRack(page, descending(42), 60);
   await expectEndpoints(page, [[1101, 1401], [1103, 1403]]);
   const dimensions = await stage(page).locator('.rack-device-item').evaluateAll((devices) => devices.map((device) => {
@@ -341,17 +346,17 @@ test('renders rack capacities, preset scaling, folded rows and existing panel ar
     await visibility.click();
     await page.getByRole('option', { name: '不显示链路' }).click();
     await expect(page.locator('.link-path')).toHaveCount(0);
+    await stage(page).evaluate(el => el.scrollIntoView({block:'start', inline:'center'}));
     const box = (await stage(page).boundingBox())!;
     await page.screenshot({ path: evidence ? resolve(evidence, 'rail-detail.png') : info.outputPath('rail-detail.png'),
       clip: { x: box.x, y: box.y, width: box.width, height: 395 }, animations: 'disabled' });
     await visibility.click();
     await page.getByRole('option', { name: '全部链路' }).click();
   }
-  await useMode(page, '放大');
+  await zoomRack(page, 72);
   await expectRack(page, descending(42), 72);
   await expectEndpoints(page, [[1101, 1401], [1103, 1403]]);
   if (recordVisuals) await captureFullRack(page, info, 'large-42u');
-  await useMode(page, '标准');
   await useMode(page, '设备布局');
   await expectRack(page, [40, 36, 35, 32, 31, 30, 28, 1], 60);
   await expect(structure(page).locator('.rack-fold-mark')).toHaveCount(4);
@@ -361,7 +366,7 @@ test('renders rack capacities, preset scaling, folded rows and existing panel ar
   await pickRack(page, 'DENSE-22');
   await readyImages(page, 10);
   await expectFullRackInViewport(page, 22);
-  await useMode(page, '标准');
+  await zoomRack(page, 60);
   await expectRack(page, descending(22), 60);
   if (recordVisuals) await captureFullRack(page, info, 'dense-22u');
 });
@@ -379,25 +384,25 @@ test('keeps links and port actions aligned through scroll, rack switches, and de
   await useMode(page, '显示机柜');
   await expectFullRackInViewport(page, 42);
   const measurements = [await expectEndpoints(page, [[1101, 1401], [1103, 1403]])];
-  await useMode(page, '标准');
+  await zoomRack(page, 60);
   await expect(port(page, 1101)).toHaveClass(/normal/);
   await expect(port(page, 1101)).toHaveAttribute('title', /GE1/);
   await port(page, 1101).hover();
   await port(page, 1101).dblclick();
   await expect(page).toHaveURL(/portId=1101/);
   await expect(page.getByRole('dialog')).toHaveCount(0);
-  await useMode(page, '放大');
+  await zoomRack(page, 72);
   measurements.push(await expectEndpoints(page, [[1101, 1401], [1103, 1403]]));
   await canvas(page).evaluate((element) => element.scrollTo(120, 390));
   await expect.poll(() => canvas(page).evaluate((element) => element.scrollTop)).toBe(390);
   measurements.push(await expectEndpoints(page, [[1101, 1401], [1103, 1403]]));
   await pickRack(page, 'EMPTY-37');
-  await expectRack(page, descending(37), 72);
+  await expectFullRackInViewport(page, 37);
   await expect(page.locator('.link-path')).toHaveCount(0);
   await pickRack(page, 'PARTIAL-42');
   await readyImages(page, 5);
   measurements.push(await expectEndpoints(page, [[1101, 1401], [1103, 1403]]));
-  await useMode(page, '标准');
+  await zoomRack(page, 60);
   await canvas(page).evaluate((element) => element.scrollTo(0, 0));
 
   const switchImage = page.getByAltText('SW-1U-11', { exact: true });
@@ -503,7 +508,7 @@ test('keeps rack inspection read-only for a viewer, including at narrow viewport
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await page.setViewportSize({ width: 1000, height: 768 });
   await expectFullRackInViewport(page, 42);
-  await useMode(page, '放大');
+  await zoomRack(page, 72);
   await expect.poll(async () => (await page.locator('.rack-frame').boundingBox())?.width).toBeCloseTo(mountingWidth(72), 1);
   await expect.poll(() => canvas(page).evaluate((element) => element.scrollWidth - element.clientWidth)).toBeGreaterThan(0);
   await canvas(page).evaluate((element) => element.scrollTo(470, 200));
@@ -582,7 +587,7 @@ test('fits both rack faces and preserves the wheel anchor, panning and read-only
   expect(writes).toEqual([]);
 });
 
-test('multi-rack real hotspots, rear, remote planning, domain drawer and cascade', async ({ page }, info) => {
+test('multi-rack real hotspots, rear, read-only selection, domain drawer and cascade', async ({ page }, info) => {
   const writes = await installRackApi(page);
   const racks = await setupDomain(page);
   await page.route('**/api/dtu-ports/cascades',route=>route.fulfill({json:[{
@@ -627,10 +632,7 @@ test('multi-rack real hotspots, rear, remote planning, domain drawer and cascade
   const pane = page.locator('.workbench-inspector');
   await expect(pane).toBeHidden();
   await page.locator('.badge').click();
-  await expect(pane).toBeVisible();
-  await expect(pane).toContainText('规划 #27');
   await check();
-  await pane.locator('.close-inspector').click();
   await expect(pane).toBeHidden();
   await check();
   await page.getByText('＋',{exact:true}).click();
@@ -642,16 +644,7 @@ test('multi-rack real hotspots, rear, remote planning, domain drawer and cascade
   await check();
   await page.screenshot({path:info.outputPath('multi.png')});
   await port(page,1102).click();
-  await expect(pane).toContainText('端口 GE2');
-  await expect(pane).toBeVisible();
-  await expect(port(page,1402)).toHaveClass(/planning-eligible/);
   await port(page,1402).click();
-  await expect(page.locator('.planning-dialog')).toBeVisible();
-  await page.locator('.planning-dialog').getByRole('button',{name:/创建|确认|保存/}).last().click();
-  await expect.poll(()=>writes.some(w=>w.path==='/api/racks/43/planned-links' && w.data.portBId===1402)).toBeTruthy();
-  await port(page,1102).click();
-  await port(page,1402).click();
-  await expect(page.locator('.planning-dialog')).toBeVisible();
   await page.route('**/api/racks/snapshots?*', route=>route.fulfill({status:503,json:{message:'读取快照失败'}}));
   await page.getByRole('button',{name:'刷新',exact:true}).first().evaluate((button: HTMLElement) => button.click());
   await expect(page.locator('.planning-dialog')).toBeHidden();
@@ -720,7 +713,6 @@ test('multi-rack routes dense rows and follows off-page links over the middle ra
     n.getBoundingClientRect().top > nodes[i-1].getBoundingClientRect().bottom))).toBe(true);
   await page.screenshot({path:info.outputPath('dense.png'),animations:'disabled'});
   await port(page,1107).click();
-  await expect(page.locator('.workbench-inspector')).toContainText('规划 #107');
   const bridge = page.locator('.business[data-link="107"] path');
   await expect(bridge).toHaveCount(1);
   await expect(port(page,1107)).toHaveClass(/selected/);
@@ -736,10 +728,6 @@ test('multi-rack routes dense rows and follows off-page links over the middle ra
   await port(page,1107).click();
   await expect(bridge).toHaveCount(1);
   await page.locator('.multi .btn-prev').click();
-  await badges.first().click();
-  await expect(page.locator('.selected-link-detail')).toHaveCount(0);
-  await page.locator('.link-ledger-row--selected').getByText('详情').click();
-  await expect(page.locator('.selected-link-detail')).toContainText('链路 #101');
   await page.keyboard.press('Escape');
   await expect(page.locator('.selected-link-detail')).toBeHidden();
   await page.getByText('取消高亮',{exact:true}).click();
@@ -747,7 +735,6 @@ test('multi-rack routes dense rows and follows off-page links over the middle ra
   await page.locator('.trace input').fill('GE7');
   await page.getByRole('option',{name:/#107/}).click();
   await expect(bridge).toHaveCount(1);
-  await expect(page.locator('.workbench-inspector')).toContainText('规划 #107');
   await page.locator('.multi .btn-prev').click();
   await page.locator('.order').last().getByText('上移').click();
   await expect(page.locator('.workbench-inspector')).toBeHidden();
@@ -838,13 +825,18 @@ test('requires operator approval and separate clearance before sending the revie
       queryId: queries, reviewId: 'review', rackId: 43, dtuId: 7, dtuCode: 'DTU-QA', status: 'success',
       outsideCurrentRackPortCount: 1, ports: [{ id: 65, panel_id: 'PANEL_QA_1', port_no: 1,
         expected_jumper_uid: '1122334455667788', observed_uid: null, physical_payload_timestamp: Date.now(),
-        raw_dtu_status: 'DISCONNECTED', changed: queries < 3 }]
+        raw_dtu_status: 'DISCONNECTED', changed: queries < 3 },
+        { id: 66, panel_id: 'PANEL_QA_2', port_no: 1, observed_uid: '8877665544332211', changed: false }]
     } });
   });
   await openRack(page, 43);
   const collect = async () => {
     await page.getByText(/DTU 期望映射下发/).click();
     await page.getByText(/采集 DTU-QA/).click();
+    await page.getByText(/全选配线架/).click();
+    await expect(page.getByRole('dialog')).toContainText('8877665544332211');
+    await page.locator('.el-checkbox__label').filter({hasText:'PANEL_QA_2'}).click();
+    await expect(page.getByRole('dialog')).not.toContainText('8877665544332211');
     await expect(page.getByRole('dialog')).toContainText('1122334455667788');
   };
   await collect();
@@ -858,8 +850,10 @@ test('requires operator approval and separate clearance before sending the revie
   await expect(submit).toBeDisabled();
   await page.getByText(/确认清除 1 个/).click();
   await submit.click();
+  expect(confirmations).toEqual([]);
+  await page.locator('.el-message-box .el-button--primary').click();
   await expect.poll(() => queries).toBe(3);
-  expect(confirmations).toEqual([{ queryId: 2, reviewId: 'review', approvedIds: [65], confirmClear: true }]);
+  expect(confirmations).toEqual([{ queryId: 2, reviewId: 'review', panelIds: ['PANEL_QA_1'], approvedIds: [65], confirmClear: true }]);
   await expect(page.getByText(/未独立读回设备期望配置/)).toBeVisible();
 });
 
@@ -919,7 +913,7 @@ test.describe('rack viewport acceptance', () => {
     const pane = multi ? page.locator('.multi .viewport') : canvas(page);
     const frame = pane.locator('.rack-stage').first();
     await expect(frame).toBeVisible();
-    await expect(page.locator('.ledger-body tbody tr')).toHaveCount(multi ? 1 : 2);
+    await expect(page.locator('.ledger-body tbody tr')).toHaveCount(multi ? 0 : 2);
     if (multi) {
       await expect(page.locator('.badge')).toHaveCount(1);
       await expect(page.locator('.stage article > button')).toHaveCount(0);
@@ -988,9 +982,8 @@ test.describe('rack viewport acceptance', () => {
       await page.waitForTimeout(record ? 140 : 35);
     }
     await expect.poll(async ()=>(await frame.boundingBox())!.height).toBeLessThan(after.height);
-    if (multi) await useMode(page,'布线操作');
-    else {
-      await useMode(page,'全柜');
+    if (!multi) {
+      await zoomRack(page, 'fit');
       await page.locator('.rack-view-toolbar').getByText('背面',{exact:true}).click();
       const rear = page.locator('.rack-rear-stage');
       const height = (await rear.boundingBox())!.height;
@@ -998,17 +991,17 @@ test.describe('rack viewport acceptance', () => {
       await page.mouse.wheel(0,-320);
       await expect.poll(async ()=>(await rear.boundingBox())!.height).toBeGreaterThan(height);
       await pause(600);
-      await useMode(page,'全柜');
+      await zoomRack(page, 'fit');
       await useMode(page,'双面');
     }
     await pause(500);
     if (multi) {
-      await page.getByText('仅跨柜').click();
-      await expect(page.locator('.ledger-body tbody tr')).toHaveCount(1);
       await useMode(page,'画布全屏');
       await page.locator('.badge').click();
       await expect(page.locator('.workbench-layout')).toHaveClass(/is-fullscreen/);
       await useMode(page,'退出全屏');
+      expect(writes).toEqual([]);
+      return;
     }
     const row = page.locator('.ledger-body tbody tr').first();
     await row.getByText('定位').click();
@@ -1053,7 +1046,6 @@ test('fits one and eight empty racks and constrains an oversized saved ledger', 
     await expect(page.locator('.ledger-bar').getByText('新建链路')).toHaveCount(0);
     const viewport = page.locator('.multi .viewport');
     await expect.poll(()=>viewport.evaluate(el=>el.clientHeight)).toBeGreaterThanOrEqual(300);
-    if (count===8) expect(await viewport.evaluate(el=>el.scrollWidth>el.clientWidth)).toBeTruthy();
     await useMode(page,'概览');
     await expect.poll(()=>viewport.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
     await expect(page.locator('.stage .rack-frame').last()).toBeInViewport({ratio:1});
@@ -1127,7 +1119,7 @@ test('restores a selected port after reconnect and rapid rack changes',async ({p
     closeSocket=()=>ws.close();
   });
   await openRack(page,43);
-  await useMode(page,'标准');
+  await zoomRack(page, 60);
   await port(page,1402).click();
   await expect(page).toHaveURL(/portId=1402/);
   const before=connections;
@@ -1147,11 +1139,11 @@ test('restores a selected port after reconnect and rapid rack changes',async ({p
   await pickRack(page,'EMPTY-22');
   await pickRack(page,'EMPTY-37');
   await late;
-  await expectRack(page,descending(37),60);
+  await expectFullRackInViewport(page, 37);
   await expect(page).toHaveURL(/rackId=37/);
 });
 
-test('edits a cross-rack endpoint through the drawer and filters direct links',async ({page})=>{
+test('keeps cross-rack and direct links read-only in overview',async ({page})=>{
   const writes=await installRackApi(page);
   const racks=await setupDomain(page);
   const plan={id:27,version:4,rack_id:43,switchRackId:43,panelRackId:44,crossRack:true,source:'MANUAL',
@@ -1162,18 +1154,10 @@ test('edits a cross-rack endpoint through the drawer and filters direct links',a
     return {rack,deviceDetails,devices:deviceDetails.map(d=>d.device),plannedLinks:i?[]:[plan,direct],portStatuses:[],alerts:[]};
   })}));
   await page.goto('/racks?view=multi&racks=43,44');
-  await expect(page.locator('.ledger-body')).toContainText('RFID 不适用');
-  await page.getByText('仅跨柜').click();
-  await expect(page.locator('.ledger-body tbody tr')).toHaveCount(1);
-  await page.locator('.ledger-body').getByText('详情').click();
-  await page.getByText('移动端点',{exact:true}).click();
-  const panel = page.locator('.endpoint-block').last();
-  await panel.locator('.el-select__wrapper').nth(1).click();
-  await page.getByRole('option',{name:'PP-1U-14'}).click();
-  await panel.locator('.el-select__wrapper').last().click();
-  await page.getByRole('option',{name:/P2/}).click();
-  await page.getByText('移动配线架端').click();
-  await page.locator('.el-message-box .el-button--primary').click();
-  await expect.poll(()=>writes.find(w=>w.path.endsWith('/27/endpoint'))?.data)
-    .toEqual({movingEnd:'PANEL',targetPortId:1402,expectedVersion:4});
+  await expect(page.locator('.stage article')).toHaveCount(2);
+  await expect(page.getByText(/^(详情|布线操作|标准|放大|新建链路)$/)).toHaveCount(0);
+  await expect(page.locator('.ledger-body, .workbench-inspector')).toHaveCount(0);
+  await port(page,1101).click();
+  await expect(port(page,1401)).toHaveClass(/selected/);
+  expect(writes).toEqual([]);
 });

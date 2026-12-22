@@ -2,6 +2,7 @@
 
 ## 恢复检查点
 
+- RACK-06 · 2026-12-22 · fix/cad-recognition-audit。单柜自动适配、多柜只读概览、按配线架复核与型号图片拉伸。无迁移。后端 673、前端 181、三视口 54 通过。待实机核对未选项保留与 7.11，CI 用户离线确认。
 - RACK-05 · 2026-12-21 · [三视图、九张截图和两段视频](changes/2026-12-21-rack-ui.md) · fix/cad-recognition-audit，V35 无迁移。后端 672、前端 181、机柜三视口 51、关联 15 及独立 60 秒增量测试通过。用户离线核对 CI。待授权环境检查真实插拔、硬件采样及 7.11 回包。
 
 - RACK-04 · 2026-12-21 · [底部台账、增量观测和实时下发](changes/2026-12-21-rack-live.md) · V35，本地隔离验证。交付 fix/cad-recognition-audit，用户离线核对 CI。下一步在获授权的测试 DTU 上核对采样、插拔及写后响应。保持 7.7 不变。
@@ -85,6 +86,7 @@
 - SCREEN-01 · 2026-12-12 · 基于 `12876ea` 完成双主题与楼层图纸适配。[本地回归](regression/operations-screen-digital-twin.md#图纸专项) 后仍需目标云端实图和长时间值守验证。
 
 - MON-01 · 2026-12-13 · 基于 `12876ea` 的设备监控与主动运维。[阶段记录](#mon-01)和[验收范围](regression/spp-network-operations.md#monitor-evidence)。本地通过，现场阻塞，未准入。恢复时先核对工作区和后续 SPP-TRAP 迁移，再补真实设备及云端验证。
+- RACK-06 本地完成。按[复核接口](INTERFACES.md)与[机柜回归](regression/rack-and-port-link.md)检查跨柜采样、选择范围及设备响应。
 - RACK-05 本地验收完成。按[机柜回归](regression/rack-and-port-link.md)复核现场。
 - RACK-04 已完成本地实现。现场验收按[专项清单](changes/2026-12-21-rack-live.md)执行。
 - RACK-03 本地候选已完成 1U/2U/4U 样张优化、内置端口校准与连续补录。隔离 PostgreSQL 和 WebKit 复验已覆盖保存、上架及实际显示比例。7 张内置 1U 样张已统一至 3200 × 300，校准与机柜显示通过本地专项验证。 [型号样张验收](changes/2026-12-12-device-panel-port-editor.md#本地验证) · [1U 素材优化](changes/2026-12-12-device-panel-port-editor.md#内置-1u-样张清晰度)

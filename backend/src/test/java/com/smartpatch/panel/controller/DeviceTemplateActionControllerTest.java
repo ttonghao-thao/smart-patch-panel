@@ -85,6 +85,7 @@ class DeviceTemplateActionControllerTest {
         );
         BufferedImage source = new BufferedImage(3200, 590, BufferedImage.TYPE_INT_RGB);
         source.setRGB(100, 100, Color.RED.getRGB());
+        source.setRGB(100, 101, Color.RED.getRGB());
         ByteArrayOutputStream output = new ByteArrayOutputStream();
         ImageIO.write(source, "png", output);
         MockMultipartFile file = new MockMultipartFile("file", "sample.png", "image/png", output.toByteArray());
@@ -98,8 +99,8 @@ class DeviceTemplateActionControllerTest {
         BufferedImage rackFrontImage = ImageIO.read(rackFront.toFile());
         assertEquals(3200, rackFrontImage.getWidth());
         assertEquals(600, rackFrontImage.getHeight());
-        assertEquals(0, rackFrontImage.getRGB(100, 0));
-        assertEquals(Color.RED.getRGB(), rackFrontImage.getRGB(100, 105));
+        assertEquals(Color.BLACK.getRGB(), rackFrontImage.getRGB(100, 0));
+        assertEquals(Color.RED.getRGB(), rackFrontImage.getRGB(100, 102));
         assertEquals(3200, result.get("width"));
         assertEquals(600, result.get("height"));
 
@@ -109,7 +110,7 @@ class DeviceTemplateActionControllerTest {
         assertEquals(4000, replacement.get("originalWidth"));
         assertEquals(800, replacement.get("originalHeight"));
         assertFalse(result.get("url").equals(replacement.get("url")));
-        assertEquals(Color.RED.getRGB(), ImageIO.read(rackFront.toFile()).getRGB(100, 105));
+        assertEquals(Color.RED.getRGB(), ImageIO.read(rackFront.toFile()).getRGB(100, 102));
 
         var small = controller.uploadPanelImage(1L, null, panelImageFile(120, 40));
         assertEquals(3200, small.get("width"));

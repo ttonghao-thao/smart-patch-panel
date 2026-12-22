@@ -102,4 +102,21 @@ class NmsMappingSyncServiceTest {
         assertThat((List<?>) preview.get("panels")).hasSize(2);
         verify(dispatchService, never()).dispatchDtuCommand(any(), any(), any(), any(), any());
     }
+
+    @Test
+    void preservesOnlyConfirmedMappingsOutsideSelectedPanels() {
+        var row = new java.util.HashMap<String, Object>();
+        row.put("panel_id", "A");
+        row.put("observed_uid", "1122334455667788");
+        row.put("expected_jumper_uid", "8877665544332211");
+        assertThat(service.mappingTarget(row, List.of("A"))).isEqualTo(row.get("observed_uid"));
+        assertThatThrownBy(() -> service.mappingTarget(row, List.of("B"))).hasMessageContaining("无法安全保留");
+        row.put("mapping_sync_status", "APPLIED");
+        row.put("mapping_version", 2L);
+        row.put("applied_mapping_version", 2L);
+        row.put("applied_expected_jumper_uid", row.get("expected_jumper_uid"));
+        assertThat(service.mappingTarget(row, List.of("B"))).isEqualTo(row.get("expected_jumper_uid"));
+        row.put("applied_mapping_version", 1L);
+        assertThatThrownBy(() -> service.mappingTarget(row, List.of("B"))).hasMessageContaining("无法安全保留");
+    }
 }

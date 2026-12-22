@@ -9,7 +9,7 @@ test('shows rear defaults by device type and replaces the rear image without cha
     { id: 3, model_code: 'TEST-PANEL', device_category: 'ELECTRONIC_PATCH_PANEL', panel_image_url: '/device-panels/default-panel-1u-24-front.png', port_count: 1 },
     { id: 4, model_code: 'TEST-CABLE', device_category: 'CABLE_MANAGER', panel_image_url: '/device-panels/default-cable-1u-front.png', port_count: 0 },
     { id: 5, model_code: 'TEST-2U-SW', device_category: 'SWITCH', panel_image_url: '/device-panels/default-sw-2u-48-front.png', port_count: 1, u_height: 2 }
-  ].map((model) => ({ u_height: 1, ...model, brand_id: 1, version: 3, configuration_status: 'READY', panel_rear_image_url: null as string | null }));
+  ].map((model) => ({ u_height: 1, ...model, system_default: model.id !== 2, brand_id: 1, version: 3, configuration_status: 'READY', panel_rear_image_url: null as string | null }));
   const replacement = '/uploads/device-panel-rears/replacement.png';
   const photo = resolve('public/device-panels/default-dtu-1u-rear.png');
 
@@ -51,7 +51,7 @@ test('shows rear defaults by device type and replaces the rear image without cha
     ['TEST-PANEL', 'default-panel-1u-24-rear.png'],
     ['TEST-CABLE', 'default-cable-1u-rear.png'],
     ['TEST-2U-SW', 'default-sw-2u-48-rear.png'],
-    ['TEST-SW', 'default-sw-1u-24-rear.png']
+    ['TEST-SW', 'default-sw-1u-24-front.png']
   ]) {
     await page.getByRole('row').filter({ hasText: code }).click();
     await expect(rear).toHaveAttribute('src', '/device-panels/' + image);

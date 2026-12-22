@@ -59,30 +59,13 @@ const fitUnitHeight = computed(() => {
 const actualUnitHeight = computed(() => props.workspaceMode === 'layout'
   ? UNIT_HEIGHT_PRESETS[layoutPreset.value]
   : (rackZoom.value?.unitHeight ?? fitUnitHeight.value));
-const unitHeightPreset = computed(() => {
-  if (props.workspaceMode === 'layout') return layoutPreset.value;
-  if (actualUnitHeight.value === fitUnitHeight.value) return 'fit';
-  if (actualUnitHeight.value === UNIT_HEIGHT_PRESETS.normal) return 'normal';
-  if (actualUnitHeight.value === UNIT_HEIGHT_PRESETS.large) return 'large';
-  return undefined;
-});
 const linkCount = computed(() => props.snapshot?.plannedLinks.length ?? 0);
 const hasLinks = computed(() => linkCount.value > 0);
 
-watch(() => props.workspaceMode, () => {
+watch([() => props.workspaceMode, () => rack.value?.id], () => {
   rackZoom.value = undefined;
   if (canvas.value) canvas.value.scrollTo(0, 0);
 });
-
-function changeUnitHeightPreset(preset: string | number | boolean | undefined) {
-  if (preset === 'fit') {
-    rackZoom.value = undefined;
-    canvas.value?.scrollTo(0, 0);
-  } else if (preset === 'normal' || preset === 'large') {
-    if (props.workspaceMode === 'layout') layoutPreset.value = preset;
-    else rackZoom.value = { unitHeight: UNIT_HEIGHT_PRESETS[preset] };
-  }
-}
 
 async function zoomRack(event: WheelEvent) {
   const viewport = canvas.value;
@@ -157,10 +140,9 @@ function selectLink(link: import('../../types/rackVisualization').PortLink) {
           </el-select>
           <span v-else class="toolbar-label">当前机柜暂无规划链路</span>
         </div>
-        <div class="unit-height-actions">
+        <div v-if="workspaceMode === 'layout'" class="unit-height-actions">
           <span class="toolbar-label">视图比例</span>
-          <el-radio-group :model-value="unitHeightPreset" @change="changeUnitHeightPreset">
-            <el-radio-button v-if="workspaceMode === 'rack'" value="fit">全柜</el-radio-button>
+          <el-radio-group v-model="layoutPreset">
             <el-radio-button value="normal">标准</el-radio-button>
             <el-radio-button value="large">放大</el-radio-button>
           </el-radio-group>
