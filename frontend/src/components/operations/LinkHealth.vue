@@ -40,6 +40,7 @@ watch([() => JSON.stringify(props.filter), status, current, size, query, retry],
 </script>
 
 <template>
+  <slot :result="result" :failure="failure" :refresh="refresh">
   <section class="link-health" aria-label="链路诊断">
     <div class="line">
       <strong>链路诊断</strong>
@@ -104,6 +105,7 @@ watch([() => JSON.stringify(props.filter), status, current, size, query, retry],
     </template>
     <span v-else>正在读取诊断…</span>
   </section>
+  </slot>
 </template>
 
 <style scoped>

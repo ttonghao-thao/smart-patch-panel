@@ -9,6 +9,7 @@ import linkOverlaySource from '../components/rack/LinkOverlay.vue?raw';
 import devicePortImageSource from '../components/DevicePortImage.vue?raw';
 import deviceTemplatePageSource from '../pages/DeviceTemplatePage.vue?raw';
 import rackPageSource from '../pages/RackPage.vue?raw';
+import rackLinkDetailSource from '../components/rack/RackLinkDetail.vue?raw';
 import rackLinkPlanningPanelSource from '../components/rack/RackLinkPlanningPanel.vue?raw';
 import appCssSource from '../styles/app.css?raw';
 import {
@@ -297,7 +298,7 @@ describe('rack workbench model', () => {
     expect(rackLinkPlanningPanelSource).toContain('/available-info-points');
     expect(rackPageSource).toContain('rooms.value = roomResponse.data.records || [];');
     expect(rackLinkPlanningPanelSource).toContain('infoPointId: selectedInfoPointPk.value');
-    expect(rackLinkPlanningPanelSource).toContain("selectedLink.source === 'STATIC' ? '静态导入' : '手动创建'");
+    expect(rackLinkDetailSource).toContain("link.source === 'STATIC' ? '静态导入' : link.source === 'MANUAL' ? '手动创建'");
     expect(rackLinkPlanningPanelSource).toContain('v-if="canOperate"');
     expect(rackLinkPlanningPanelSource).toContain('固定楼栋：{{ fixedBuildingName }}');
     expect(rackLinkPlanningPanelSource).toContain('class="planning-filter-row"');
@@ -456,7 +457,7 @@ describe('rack workbench model', () => {
     expect(rackLinkPlanningPanelSource).toContain('@container rack-planning');
     expect(rackLinkPlanningPanelSource).toContain('grid-template-columns: repeat(2, minmax(0, 1fr))');
     expect(rackLinkPlanningPanelSource).toContain('.link-ledger-filters > *');
-    expect(rackLinkPlanningPanelSource).toContain('.planned-link-actions {\n  flex-wrap: wrap;');
+    expect(rackLinkPlanningPanelSource).toMatch(/\.link-footer \{[^}]*flex-wrap: wrap;/);
     expect(rackLinkPlanningPanelSource).toContain('overflow-wrap: anywhere');
   });
 

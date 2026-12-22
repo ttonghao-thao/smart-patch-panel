@@ -32,7 +32,7 @@ function device(id: number, rackId: number, startU: number, modelIndex: number, 
   };
 }
 
-async function installRackApi(page: Page, role = 'ADMIN', live = false) {
+async function installRackApi(page: Page, role = 'ADMIN', live = false, direct = false) {
   const user = { id: 1, username: 'rack-review', name: '机柜验收', role, active: true };
   const racks: RackRecord[] = [
     { id: 22, code: 'EMPTY-22', name: '空机柜', capacityU: 22 },
@@ -58,6 +58,12 @@ async function installRackApi(page: Page, role = 'ADMIN', live = false) {
     switch_port_name: 'GE3', panel_port_name: 'P3', switch_port_id: 3, panel_port_id: 3,
     verification_state: 'UNKNOWN' as const };
   if (live) Object.assign(manual, { dtu_id: 7, dtu_code: 'DTU-QA' });
+  if (direct) Object.assign(manual, { port_b_id: null, verification_state: 'DIRECT', panel_device_id: null, panel_port_name: null });
+  if (live) Object.assign(manual, {
+    verification_reason_code: 'PANEL_UID_MATCH', mapping_expected_jumper_uid: 'AABB112233445566',
+    mapping_actual_jumper_uid: 'CCDD334455667788', panel_jumper_uid: 'AABB112233445566', panel_observed_at: '2026-12-22T10:24:10',
+    switch_diagnostic_status: 'OBSERVED', switch_admin_status: 'UP', switch_oper_status: 'UP', switch_observed_at: '2026-12-22T10:24:30'
+  });
   const links = [manual, staticLink];
   const writes: { path: string; data: Record<string, unknown> }[] = [];
   const available = device(16, 43, 0, 3);
@@ -1010,7 +1016,10 @@ test.describe('rack viewport acceptance', () => {
     await pause(550);
     await row.getByText('详情').click();
     await expect(page.locator('.selected-link-detail')).toBeVisible();
-    await expect(page.locator('.selected-link-detail').getByText('移动端点')).toBeVisible();
+    await page.getByText('更多操作').click();
+    await expect(page.getByRole('menuitem', {name:'移动端点'})).toBeVisible();
+    await page.getByText('更多操作').click();
+    await expect(page.getByRole('menuitem', {name:'移动端点'})).toBeHidden();
     await pause(1200);
     await page.keyboard.press('Escape');
     await expect(page.locator('.selected-link-detail')).toBeHidden();
@@ -1159,5 +1168,104 @@ test('keeps cross-rack and direct links read-only in overview',async ({page})=>{
   await expect(page.locator('.ledger-body, .workbench-inspector')).toHaveCount(0);
   await port(page,1101).click();
   await expect(port(page,1401)).toHaveClass(/selected/);
+  expect(writes).toEqual([]);
+});
+
+test('link drawer separates samples and requests fresh single-link mapping data', async ({ page }, info) => {
+  const writes = await installRackApi(page, 'ADMIN', true);
+  let update: (() => void) | undefined;
+  await page.route('**/api/realtime/tickets', r => r.fulfill({ json: { ticket: 'test' } }));
+  await page.routeWebSocket(/\/ws\/racks/, ws => {
+    update = () => ws.send(JSON.stringify({ rackId: 43, type: 'PORT_STATUS_CHANGED', data: {
+      portId: 1401, plannedLinkId: 1, state: 'ERROR',
+      rfid: { uid: '9988776655443322', sampledAt: Date.parse('2026-12-22T02:24:35Z'),
+        warning: '实测 UID 与期望不符', displayStatus: 'ERROR', evidenceFresh: true }
+    }}));
+  });
+  let reads = 0;
+  await page.route('**/api/link-health?*', route => {
+    expect(new URL(route.request().url()).searchParams.get('linkId')).toBe('1');
+    reads++;
+    return route.fulfill({ json: { total: 1, alerts: [], rows: [{
+      planned_link_id: 1, status: 'FAULT', computed_at: '2026-12-22T10:24:16',
+      evidence: { management: 'ONLINE', business: 'DOWN', rfid: 'CORRECT', diagnosis: 'TERMINAL_OR_CABLE',
+        uid: 'AABB112233445566', panel_observed_at: '2026-12-22T10:24:08', last_poll_time: '2026-12-22T10:24:12',
+        terminal: 'LOST', expected_mac: '02:3A:7B:21:46:10' },
+      timeline: [{ id: 1, observed_at: '2026-12-22T02:24:08Z', trap_id: 721, port_check: 'DOWN',
+        checked_at: '2026-12-22T10:24:12', diagnosis: 'TERMINAL_OR_CABLE' }]
+    }] } });
+  });
+  await openRack(page, 43);
+  expect(reads).toBe(0);
+  await page.locator('.ledger-body tbody tr').first().getByText('详情').click();
+  const drawer = page.getByRole('dialog', { name: '链路详情与诊断' });
+  await expect(drawer.locator('.states')).toContainText('DOWN');
+  await expect(drawer.locator('.states')).toContainText('UID 匹配');
+  const pane = drawer.getByRole('tabpanel');
+  await expect(pane).toContainText('10:24:08');
+  await expect(pane).toContainText('10:24:10');
+  await expect(pane).toContainText('CCDD3344');
+  await expect(pane).toContainText('采样时间未知');
+  await expect.poll(() => !!update).toBe(true);
+  update!();
+  await expect(pane).toContainText('9988776655443322');
+  await expect(pane).toContainText('10:24:35');
+  await expect(pane).toContainText('10:24:08');
+  await expect(drawer.locator('.sample-warning')).toContainText('实测 UID 与期望不符');
+  expect(reads).toBe(1);
+  await drawer.screenshot({path: info.outputPath('rfid.png'), animations:'disabled'});
+  await drawer.getByRole('tab', { name: '交换机诊断' }).click();
+  await expect(pane).toContainText('10:24:12');
+  await expect(pane).toContainText('10:24:30');
+  await expect(pane).toContainText('运行 UP');
+  await expect(drawer.getByText('重新核验')).toBeInViewport();
+  await drawer.screenshot({path: info.outputPath('switch.png'), animations:'disabled'});
+  await drawer.getByRole('tab', { name: '终端信息' }).click();
+  await expect(pane).toContainText('02:3A:7B:21:46:10');
+  await drawer.screenshot({path: info.outputPath('terminal.png'), animations:'disabled'});
+  await drawer.getByRole('tab', { name: '历史事件' }).click();
+  await expect(pane).toContainText('2026-12-22 10:24:08');
+  await expect(pane).toContainText('2026-12-22 10:24:12');
+  await drawer.getByText('刷新诊断').click();
+  await expect.poll(() => reads).toBe(2);
+  await expect(pane).toContainText('Trap #721');
+  await drawer.screenshot({path: info.outputPath('history.png'), animations:'disabled'});
+  await drawer.getByText('更多操作').click();
+  await page.getByRole('menuitem', { name:'清除期望映射' }).click();
+  await page.getByText('取消', {exact:true}).last().click();
+  expect(writes).toEqual([]);
+  let preview = '';
+  await page.route('**/api/racks/43/mapping-sync/dtus/7/live-preview?*', route => {
+    preview = route.request().url();
+    return route.fulfill({status: 409, json:{message:'采集未完成'}});
+  });
+  await drawer.getByRole('button',{ name:'采用当前 UID' }).click();
+  await expect.poll(() => preview).toContain('linkId=1');
+  await expect(page.getByText('采集未完成')).toBeVisible();
+  expect(writes).toEqual([]);
+  let verified = false;
+  await page.route('**/api/racks/43/planned-links/1/verify', route => {
+    verified = route.request().method() === 'POST';
+    return route.fulfill({ json: {} });
+  });
+  await drawer.getByRole('button',{name:'重新核验'}).click();
+  await expect.poll(() => verified).toBe(true);
+  await expect(page.getByText(/正在等待目标端口的 RFID 读数/)).toBeVisible();
+});
+
+test('link drawer supports direct read-only diagnosis and retry', async ({ page }) => {
+  const writes = await installRackApi(page, 'VIEWER', false, true);
+  await page.route('**/api/link-health?*', route => route.fulfill({status:500, json:{ message:'读取失败' }}), {times:1});
+  await openRack(page,43);
+  await page.locator('.ledger-body tbody tr').first().getByText('详情').click();
+  const drawer = page.getByRole('dialog', {name:'链路详情与诊断'});
+  await expect(drawer.getByRole('tab', {name:'交换机诊断'})).toHaveAttribute('aria-selected','true');
+  await expect(drawer.locator('.path')).toContainText('直连');
+  await expect(drawer.locator('.path')).not.toContainText('电子配线架');
+  await expect(drawer.getByText(/更多操作|重新核验|采用当前 UID/)).toHaveCount(0);
+  await drawer.getByText('重试').click();
+  await expect(drawer).toContainText('暂无匹配的当前规划链路');
+  await drawer.getByText('定位机柜').click();
+  await expect(drawer).toBeHidden();
   expect(writes).toEqual([]);
 });

@@ -5,13 +5,13 @@ import { rackLabel } from '../../types/rackDomains';
 import { useBasicData } from '../../composables/useBasicData'
 import TypeIcon from "../../icons/TypeIcon.vue"
 import LinkHealth from '../operations/LinkHealth.vue';
-import { ArrowRightBold, Connection, Delete, EditPen } from '@element-plus/icons-vue';
+import RackLinkDetail from './RackLinkDetail.vue';
+import { ArrowRightBold, Connection, ArrowDown } from '@element-plus/icons-vue';
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import http from '../../api/http';
 import { readApiErrorMessage } from '../../utils/apiError';
-import { formatDateTime } from '../../utils/opsMonitor';
-import { portStateMeta, verificationReasonText } from '../../utils/portOverview';
+import { portStateMeta } from '../../utils/portOverview';
 import type { DeviceDetail, PortLink, RackPort, RackVisualizationSnapshot } from '../../types/rackVisualization';
 
 interface FloorOption {
@@ -253,6 +253,13 @@ const filteredLinks = computed(() => {
   });
 });
 const selectedLink = computed(() => props.snapshot.plannedLinks.find(link => link.id === props.selectedLinkId));
+const panelSample = computed(() => {
+  const link = selectedLink.value;
+  if (!link?.port_b_id) return;
+  const port = props.snapshot.portStatuses.find(p => p.portId === link.port_b_id);
+  if (port?.plannedLinkId && port.plannedLinkId !== link.id) return;
+  return port?.rfid;
+});
 watch(selectedLink, link => {
   if (link?.id !== diagnosticId.value) diagnosticId.value = undefined;
 });
@@ -305,12 +312,6 @@ function uPosition(detail: DeviceDetail | undefined) {
   if (!detail) return '-';
   const start = Number(detail.device.startU || 1);
   const height = Math.max(1, Number(detail.device.uHeight || 1));
-  return Array.from({ length: height }, (_, index) => `U${start + index}`).join(' / ');
-}
-
-function linkUPosition(startU?: number, uHeight?: number) {
-  const start = Number(startU || 1);
-  const height = Math.max(1, Number(uHeight || 1));
   return Array.from({ length: height }, (_, index) => `U${start + index}`).join(' / ');
 }
 
@@ -607,6 +608,7 @@ const ready = computed(() => selectedRows.value.length > 0 && changes.value.ever
 const recheck = ref<MappingSyncPreview>();
 const reading = ref(false);
 const sending = ref(false);
+const mappingBusy = computed(() => reading.value || sending.value || !!mappingSyncingDtuId.value || !!mappingSyncingLinkId.value);
 const clearCount = computed(() => selectedRows.value.filter(p => !p.observed_uid).length);
 let readVersion = 0;
 
@@ -692,19 +694,8 @@ async function confirmMappings() {
   }
 }
 
-const switchDiagnosticLabel = {
-  UNBOUND: 'SNMP 端口未绑定',
-  OFFLINE: '交换机离线',
-  STALE: 'SNMP 观测已过期',
-  OBSERVED: '已采集绑定端口状态'
-};
-
 function mappingStatusLabel(status?: string) {
   return ({ PENDING: '待发布', PUBLISHED: '已发布待确认', APPLIED: 'DTU 已确认', FAILED: '下发失败' } as Record<string, string>)[String(status || '').toUpperCase()] || '未配置';
-}
-
-function mappingStatusType(status?: string) {
-  return ({ PENDING: 'warning', PUBLISHED: 'info', APPLIED: 'success', FAILED: 'danger' } as Record<string, string>)[String(status || '').toUpperCase()] || 'info';
 }
 
 function hasManagedMapping(link: PortLink) {
@@ -959,60 +950,40 @@ async function removeLink(link: PortLink) {
         </el-table-column>
       </el-table>
     </section>
-    <el-drawer append-to-body destroy-on-close title="链路详情与诊断" size="min(720px, 94vw)"
+    <el-drawer append-to-body destroy-on-close title="链路详情与诊断" header-class="rack-diagnosis-header" size="min(720px, 94vw)"
       :model-value="!!diagnosticId && diagnosticId === selectedLink?.id" @close="diagnosticId=undefined">
-      <article v-if="selectedLink" class="selected-link-detail">
-        <LinkHealth :filter="{linkId:Number(selectedLink.id)}" />
-        <div class="selected-link-heading">
-          <strong>链路 #{{ selectedLink.id }}</strong>
-          <div class="selected-link-tags">
-            <el-tag size="small" :type="selectedLink.source === 'STATIC' ? 'warning' : 'success'">{{ selectedLink.source === 'STATIC' ? '静态导入' : '手动创建' }}</el-tag>
-            <el-tag size="small" v-if="selectedLink.port_b_id" :type="selectedLink.mapping_version ? mappingStatusType(selectedLink.mapping_sync_status) : 'info'">{{ selectedLink.mapping_version ? mappingStatusLabel(selectedLink.mapping_sync_status) : '未配置' }}</el-tag>
-          </div>
-        </div>
-        <dl>
-          <dt>交换机</dt>
-          <dd>{{ selectedLink.switch_device_id }} · 端口ID {{ selectedLink.switch_port_id }} · {{ selectedLink.switch_port_name }} · {{ linkUPosition(selectedLink.switch_start_u ?? undefined, selectedLink.switch_u_height ?? undefined) }}</dd>
-          <dt>接入方式</dt>
-          <dd v-if="!selectedLink.port_b_id">直连信息点 · RFID 与 DTU 映射不适用</dd>
-          <dd v-else>{{ selectedLink.panel_device_id }} · 端口ID {{ selectedLink.panel_port_id }} · {{ selectedLink.panel_port_name }} · {{ linkUPosition(selectedLink.panel_start_u ?? undefined, selectedLink.panel_u_height ?? undefined) }}</dd>
-          <dt>信息点</dt>
-          <dd>{{ selectedLink.info_point_code || '-' }} · {{ [selectedLink.info_point_building_name, selectedLink.info_point_floor_name, selectedLink.info_point_room_name].filter(Boolean).join(' / ') || '-' }}</dd>
-          <template v-if="selectedLink.port_b_id">
-          <dt>配线架 RFID 核验</dt>
-          <dd>{{ verificationReasonText(selectedLink.verification_reason_code) }}（{{ selectedLink.verification_reason_code || 'AWAITING_EVIDENCE' }}）</dd>
-          <dt>RFID 映射</dt>
-          <dd class="mapping-status-cell">
-            <span>实测：{{ selectedLink.mapping_actual_jumper_uid || '—' }}</span>
-            <span>平台期望：{{ selectedLink.mapping_expected_jumper_uid || '未设置' }}</span>
-            <span>观测时间：{{ formatDateTime(selectedLink.panel_observed_at) }}</span>
-            <span v-if="selectedLink.raw_dtu_status === 'ILLEGAL' || selectedLink.alarm_active">设备上报：{{ selectedLink.active_alarm_type || selectedLink.raw_dtu_status }}</span>
-          </dd>
-          <dt>DTU 映射下发</dt>
-          <dd class="mapping-status-cell">
-            <span v-if="selectedLink.mapping_version">请求版本：v{{ selectedLink.mapping_version }}</span>
-            <span v-if="selectedLink.applied_mapping_version">最近确认：v{{ selectedLink.applied_mapping_version }} · {{ selectedLink.mapping_applied_jumper_uid || '已清除约束' }}</span>
-            <span v-else>尚无设备确认记录</span>
-            <span v-if="selectedLink.mapping_sync_status === 'FAILED'">失败原因：{{ selectedLink.mapping_last_error_message || '未记录' }}{{ selectedLink.mapping_last_error_code != null ? '（' + selectedLink.mapping_last_error_code + '）' : '' }}</span>
-          </dd>
+      <LinkHealth v-if="selectedLink && diagnosticId === selectedLink.id" :key="selectedLink.id"
+        :filter="{linkId:Number(selectedLink.id)}" v-slot="{ result, failure, refresh }">
+        <RackLinkDetail :link="selectedLink" :sample="panelSample" :rack="snapshot.rack" :domains="domains"
+          :result="result" :failure="failure" :mapping-label="mappingStatusLabel(selectedLink.mapping_sync_status)"
+          @refresh="refresh" />
+      </LinkHealth>
+      <template #footer>
+        <div v-if="selectedLink" class="link-footer">
+          <el-button link type="primary" @click="chooseLink(selectedLink); diagnosticId=undefined">定位机柜</el-button>
+          <template v-if="canOperate">
+            <el-dropdown trigger="click" :disabled="mappingBusy">
+              <el-button text>更多操作 <el-icon><ArrowDown /></el-icon></el-button>
+              <template #dropdown>
+                <el-dropdown-menu v-if="selectedLink && canOperate">
+                  <template v-if="selectedLink.source === 'MANUAL'">
+                    <el-dropdown-item @click="moving=true; endpointVisible=true">移动端点</el-dropdown-item>
+                    <el-dropdown-item @click="openInfoPointEditor(selectedLink)">{{ selectedLink.info_point_id ? '变更信息点' : '补充信息点' }}</el-dropdown-item>
+                  </template>
+                  <el-dropdown-item v-if="selectedLink.port_b_id && selectedLink.dtu_id" :divided="selectedLink.source === 'MANUAL'"
+                    @click="syncPlannedLinkMapping(selectedLink, 'CLEAR')"><el-text type="warning">清除期望映射</el-text></el-dropdown-item>
+                  <el-dropdown-item @click="removeLink(selectedLink)"><el-text type="danger">移除规划链路</el-text></el-dropdown-item>
+                </el-dropdown-menu>
+              </template>
+            </el-dropdown>
+            <el-button v-if="selectedLink.port_b_id && selectedLink.dtu_id" type="primary" plain :disabled="mappingBusy"
+              :loading="reading" @click="syncPlannedLinkMapping(selectedLink, 'CURRENT')">采用当前 UID</el-button>
+            <el-button v-if="selectedLink.port_b_id" type="primary" :loading="verifyingLinkId === Number(selectedLink.id)"
+              @click="reverifyLink(selectedLink)">重新核验</el-button>
           </template>
-          <dt>交换机 SNMP 诊断</dt>
-          <dd class="mapping-status-cell">
-            <span>{{ switchDiagnosticLabel[selectedLink.switch_diagnostic_status || 'UNBOUND'] }}</span>
-            <span v-if="selectedLink.switch_observed_at">最近采样：管理 {{ selectedLink.switch_admin_status }} · 链路 {{ selectedLink.switch_oper_status }} · {{ formatDateTime(selectedLink.switch_observed_at) }}</span>
-            <span v-if="selectedLink.switch_changed_at">最近观测变化：管理 {{ selectedLink.previous_admin_status }} → {{ selectedLink.changed_admin_status }}，链路 {{ selectedLink.previous_oper_status }} → {{ selectedLink.changed_oper_status }} · {{ formatDateTime(selectedLink.switch_changed_at) }}</span>
-          </dd>
-        </dl>
-        <span v-if="mappingCommand?.commandId" class="mapping-command-hint">最近命令 {{ mappingCommand.commandNo || mappingCommand.commandId }}：{{ mappingCommand.status }}</span>
-        <div v-if="canOperate" class="planned-link-actions">
-          <el-button v-if="selectedLink.source === 'MANUAL'" text type="primary" @click="moving=true; endpointVisible=true">移动端点</el-button>
-          <el-button v-if="selectedLink.port_b_id" text type="primary" :loading="verifyingLinkId === Number(selectedLink.id)" @click="reverifyLink(selectedLink)">重新核验</el-button>
-          <el-button v-if="selectedLink.dtu_id" text type="primary" :loading="mappingSyncingLinkId === Number(selectedLink.id)" @click="syncPlannedLinkMapping(selectedLink, 'CURRENT')">采用当前 UID</el-button>
-          <el-button v-if="selectedLink.dtu_id" text type="warning" :loading="mappingSyncingLinkId === Number(selectedLink.id)" @click="syncPlannedLinkMapping(selectedLink, 'CLEAR')">清除期望映射</el-button>
-          <el-button v-if="selectedLink.source === 'MANUAL'" text type="primary" :icon="EditPen" @click="openInfoPointEditor(selectedLink)">{{ selectedLink.info_point_id ? '变更信息点' : '补充信息点' }}</el-button>
-          <el-button text type="danger" :icon="Delete" :loading="mappingSyncingLinkId === Number(selectedLink.id)" @click="removeLink(selectedLink)">移除</el-button>
         </div>
-      </article>
+        <div v-if="mappingCommand?.commandId" class="mapping-command-hint">本工作台最近命令 {{ mappingCommand.commandNo || mappingCommand.commandId }} · {{ mappingCommand.status }}</div>
+      </template>
     </el-drawer>
 
     <el-dialog :model-value="reading || !!review" append-to-body width="min(1020px, 94vw)"
@@ -1235,7 +1206,6 @@ async function removeLink(link: PortLink) {
 
 .planning-heading,
 .planned-link-title,
-.planned-link-actions,
 .planning-info-heading-actions,
 .endpoint-fields,
 .endpoint-confirm,
@@ -1265,7 +1235,6 @@ async function removeLink(link: PortLink) {
 .endpoint-confirm { flex-wrap: wrap; color: #64748b; font-size: 12px; }
 .endpoint-confirm b { color: #334155; }
 .rack-link-actions { flex-wrap: wrap; }
-.planned-link-actions,
 .planning-info-heading-actions { display: flex; align-items: center; gap: 8px; }
 
 .endpoint-create-action { justify-content: flex-end; }
@@ -1296,48 +1265,6 @@ async function removeLink(link: PortLink) {
   min-width: 0;
 }
 
-.selected-link-detail {
-  padding: 12px;
-  border: 1px solid #e2e8f0;
-  border-radius: 8px;
-  background: #fff;
-}
-
-.selected-link-heading {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 8px;
-  align-items: center;
-}
-
-.selected-link-tags {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.selected-link-detail dl {
-  display: grid;
-  grid-template-columns: 58px minmax(0, 1fr);
-  gap: 7px 10px;
-  margin: 8px 0 0;
-  font-size: 12px;
-}
-
-.selected-link-detail dt { color: #64748b; }
-.selected-link-detail dd { margin: 0; color: #334155; overflow-wrap: anywhere; }
-
-.planned-link-actions {
-  flex-wrap: wrap;
-  gap: 4px;
-  margin-top: 10px;
-  white-space: nowrap;
-}
-
-:deep(.planned-link-actions .el-button + .el-button) { margin-left: 0; }
-:deep(.planned-link-actions .el-button) { padding-right: 4px; padding-left: 4px; font-size: 12px; }
-
 .dtu-sync-groups {
   display: grid;
   gap: 8px;
@@ -1353,12 +1280,17 @@ async function removeLink(link: PortLink) {
 .dtu-sync-actions .el-button + .el-button { margin-left: 0; }
 .dtu-sync-actions :deep(.el-button span) { overflow: hidden; text-overflow: ellipsis; }
 
-.mapping-status-cell {
+:global(.el-drawer__header.rack-diagnosis-header) { margin-bottom: 0; }
+.link-footer {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
+  border-top: 1px solid var(--el-border-color-light);
+  padding-top: 14px;
 }
+.link-footer > :first-child { margin-right: auto; }
+.link-footer .el-button + .el-button { margin-left: 0; }
 
 .mapping-command-hint {
   color: #64748b;
