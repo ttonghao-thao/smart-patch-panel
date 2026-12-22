@@ -1,9 +1,12 @@
 <script setup lang="ts">
+import { mapPortStatus } from '../utils/rackWorkbench';
+import { PORT_STATUS_COLOR, statusLabel } from './rack/panelUtils';
 import { computed, ref } from 'vue';
 import type {
   DeviceDetail,
   PortLink,
   PortLinkState,
+  RfidDisplay,
   RackDevice,
   RackPort,
   RackVisualizationSnapshot
@@ -125,7 +128,7 @@ const cables = computed(() => {
     key: string;
     path: string;
     kind: 'planned';
-    state: PortLinkState;
+    state: PortLinkState | RfidDisplay;
     link: PortLink;
   }>;
 });
@@ -144,20 +147,13 @@ function cable(link: PortLink, kind: 'planned') {
     key: `${kind}-${link.id}`,
     path: cablePath(from, to),
     kind,
-    state: link.verification_state || 'PENDING',
+    state: link.rfid?.displayStatus || link.verification_state || 'PENDING',
     link
   };
 }
 
-function portColor(state: PortLinkState | undefined) {
-  return {
-    DIRECT: '#0d9488',
-    IDLE: '#94a3b8',
-    PENDING: '#3b82f6',
-    CORRECT: '#22c55e',
-    ERROR: '#ef4444',
-    UNKNOWN: '#eab308'
-  }[state || 'IDLE'];
+function portColor(state: PortLinkState | RfidDisplay | undefined) {
+  return PORT_STATUS_COLOR[mapPortStatus(state)];
 }
 
 function unitY(unit: number) {
@@ -184,7 +180,7 @@ function displayDeviceRect(device: RackDevice): Rect {
 }
 
 function portVisualColor(port: RackPort) {
-  return portColor(port.planned_peer_id ? 'CORRECT' : port.link_state);
+  return portColor(port.rfid?.displayStatus ?? port.link_state);
 }
 </script>
 
@@ -270,7 +266,7 @@ function portVisualColor(port: RackPort) {
             stroke-width="1.4"
           />
           <title>
-            {{ port.port_name }} · {{ port.link_state || 'IDLE' }} · 资源状态 {{ port.status || 'FREE' }}
+            {{ port.port_name }} · {{ statusLabel(mapPortStatus(port.rfid?.displayStatus ?? port.link_state)) }} · 资源状态 {{ port.status || 'FREE' }}
           </title>
         </g>
         <circle
@@ -285,7 +281,7 @@ function portVisualColor(port: RackPort) {
           @mouseenter="hoveredPortId = port.id"
           @mouseleave="hoveredPortId = undefined"
         >
-          <title>{{ port.port_name }} 状态灯 · {{ port.link_state || 'IDLE' }}</title>
+          <title>{{ port.port_name }} 状态灯 · {{ statusLabel(mapPortStatus(port.rfid?.displayStatus ?? port.link_state)) }}</title>
         </circle>
       </g>
 
@@ -294,6 +290,7 @@ function portVisualColor(port: RackPort) {
           v-for="item in cables"
           :key="item.key"
           :d="item.path"
+          :style="{ stroke: portColor(item.state) }"
           fill="none"
           :class="[
             'rack-svg-cable',

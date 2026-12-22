@@ -8,7 +8,7 @@ describe('port overview', () => {
   it('maps device and aggregate states for the front-panel view', () => {
     expect(deviceTypeLabel('ELECTRONIC_PATCH_PANEL')).toBe('配线架');
     expect(deviceTypeLabel('SWITCH')).toBe('交换机');
-    expect(portStateMeta('CORRECT')).toMatchObject({ label: '配线架 UID 匹配', type: 'success' });
+    expect(portStateMeta('CORRECT')).toMatchObject({ label: '正确连接', type: 'success' });
     expect(portStateMeta('ERROR')).toMatchObject({ label: '错误', type: 'danger' });
     expect(verificationReasonText('SWITCH_LINK_DOWN_UNCONFIRMED')).toContain('终端关机');
   });

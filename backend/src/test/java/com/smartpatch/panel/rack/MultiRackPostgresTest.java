@@ -15,6 +15,9 @@ import org.springframework.context.ApplicationEventPublisher;
 import com.smartpatch.panel.nms.NmsOperationAuditService;
 import com.smartpatch.panel.service.NmsMappingSyncService;
 import com.smartpatch.panel.service.TemplateExcelImportService;
+import com.smartpatch.panel.service.PortOverviewChanged;
+import com.smartpatch.panel.service.PortOverviewEventBroadcaster;
+import com.smartpatch.panel.service.PortOverviewRealtimeService;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.time.Duration;
@@ -188,6 +191,35 @@ class MultiRackPostgresTest {
             assertEquals(1,plans.plannedLinks(2L).size());
         } finally { pool.shutdownNow(); }
     }
+    @Test void crossRackRfidFollowsHardwareIndependentlyOfVerification() {
+        var statuses = new PortLinkStatusService(jdbc);
+        jdbc.update("update dtu_controllers set online_status='ONLINE'");
+        jdbc.update("update nms_patch_panel_ports set expected_jumper_uid='65C3893F751F5302'");
+        jdbc.update("update dtu_port_states set physical_payload_timestamp=floor(extract(epoch from now())*1000)");
+        for (String[] step : new String[][] {
+            {"CONNECTED", "65C3893F751F5302", "CORRECT"},
+            {"DISCONNECTED", null, "ILLEGAL_DISCONNECT"},
+            {"CONNECTED", "1122334455667788", "ILLEGAL_CONNECT"},
+            {"CONNECTED", null, "ILLEGAL_CONNECT"},
+            {"CONNECTED", "65C3893F751F5302", "CORRECT"},
+            {"UNKNOWN", null, "UNKNOWN"}
+        }) {
+            jdbc.update("update dtu_port_states set physical_status=?,jumper_uid=?", step[0], step[1]);
+            var panel = statuses.statusesForRack(2L).get(0).rfid();
+            assertEquals(step[2], panel.displayStatus().name());
+            assertEquals(panel, plans.plannedLinks(1L).get(0).get("rfid"));
+        }
+        jdbc.update("update dtu_port_states set physical_status='DISCONNECTED'");
+        jdbc.update("update nms_patch_panel_ports set expected_jumper_uid=null");
+        assertEquals(PortStatusView.RfidDisplay.IDLE, statuses.statusesForRack(2L).get(0).rfid().displayStatus());
+        // A newer panel poll without this port invalidates its previous observation.
+        jdbc.update("update dtu_panels set last_success_at=now()+interval '1 second'");
+        assertEquals(PortStatusView.RfidDisplay.UNKNOWN, statuses.statusesForRack(2L).get(0).rfid().displayStatus());
+        jdbc.update("update dtu_panels set last_success_at=null");
+        jdbc.update("update dtu_controllers set online_status='OFFLINE'");
+        assertEquals(PortStatusView.RfidDisplay.UNKNOWN, statuses.statusesForRack(2L).get(0).rfid().displayStatus());
+    }
+
     @Test void unplannedRfidIsRedOnlyWithFreshEvidence() {
         jdbc.update("update dtu_controllers set online_status='ONLINE'");
         jdbc.update("update dtu_port_states set physical_payload_timestamp=floor(extract(epoch from now())*1000)");
@@ -203,9 +235,9 @@ class MultiRackPostgresTest {
         assertEquals(PortLinkState.IDLE, port.state());
         assertTrue(port.rfid().warning().contains("未规划"));
         jdbc.update("update dtu_port_states set jumper_uid=null, physical_status='DISCONNECTED'");
-        assertEquals(PortLinkState.IDLE,statuses.statusesForRack(2L).get(0).rfid().displayStatus());
+        assertEquals(PortStatusView.RfidDisplay.IDLE,statuses.statusesForRack(2L).get(0).rfid().displayStatus());
         jdbc.update("update dtu_port_states set physical_payload_timestamp=1");
-        assertEquals(PortLinkState.UNKNOWN,statuses.statusesForRack(2L).get(0).rfid().displayStatus());
+        assertEquals(PortStatusView.RfidDisplay.UNKNOWN,statuses.statusesForRack(2L).get(0).rfid().displayStatus());
     }
 
     private final com.smartpatch.panel.service.NmsCommandDispatchService dispatch =
@@ -407,5 +439,29 @@ class MultiRackPostgresTest {
              "original_msg_id":"%s","command":"SYNC_ALL_MAPPING","success":true,"result":{},"error_code":0,"error_message":null}}
             """.formatted(System.currentTimeMillis(),msgId)));
         assertEquals("1122334455667788",jdbc.queryForObject(applied,String.class));
+
+        var statuses = new PortLinkStatusService(jdbc);
+        assertEquals(PortStatusView.RfidDisplay.CORRECT, statuses.statusesForRack(2L).get(0).rfid().displayStatus());
+        clearInvocations(gateway, publisher);
+        long unplug = System.currentTimeMillis() + 100;
+        tx.executeWithoutResult(s -> processor.process("线架系统/QA/patchpanel/qa/PANEL_qa_3/alarm", """
+            {"msg_id":"alarm_unplug","timestamp":%d,"type":"ALARM","dtu_id":"qa","payload":{
+             "panel_id":"PANEL_qa_3","port_id":1,"alarm_type":"ILLEGAL_DISCONNECT","severity":"CRITICAL",
+             "expected_jumper_uid":"1122334455667788","actual_jumper_uid":null}}
+            """.formatted(unplug)));
+        assertEquals(PortStatusView.RfidDisplay.ILLEGAL_DISCONNECT, statuses.statusesForRack(2L).get(0).rfid().displayStatus());
+        var changes = org.mockito.ArgumentCaptor.forClass(PortOverviewChanged.class);
+        verify(publisher, atLeastOnce()).publishEvent(changes.capture());
+        var realtime = new PortOverviewRealtimeService(jdbc, mock(PortOverviewEventBroadcaster.class), events);
+        realtime.onChanged(changes.getAllValues().stream().filter(e -> "PORT_ALARM".equals(e.type())).findFirst().orElseThrow());
+        verify(events).publish(eq(1L), eq("RFID_STATUS_CHANGED"), any());
+        verify(events).publish(eq(2L), eq("RFID_STATUS_CHANGED"), any());
+        tx.executeWithoutResult(s -> processor.process("线架系统/QA/patchpanel/qa/PANEL_qa_3/event", """
+            {"msg_id":"restore_01","timestamp":%d,"type":"EVENT","dtu_id":"qa","payload":{
+             "panel_id":"PANEL_qa_3","port_id":1,"event_type":"CONNECT","event_id":"evt_restore",
+             "jumper_uid":"1122334455667788","previous_jumper_uid":null}}
+            """.formatted(unplug + 1)));
+        assertEquals(PortStatusView.RfidDisplay.CORRECT, statuses.statusesForRack(2L).get(0).rfid().displayStatus());
+        verifyNoInteractions(gateway);
     }
 }

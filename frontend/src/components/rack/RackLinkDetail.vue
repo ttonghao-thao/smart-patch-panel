@@ -5,6 +5,7 @@ import { rackLabel, type Domains } from '../../types/rackDomains';
 import type { PortLink, RackRecord, RackRfid } from '../../types/rackVisualization';
 import { linkLabel, type LinkPage } from '../../utils/linkHealth';
 import { verificationReasonText } from '../../utils/portOverview';
+import RfidStatus from './RfidStatus.vue';
 import OpsTime from '../operations/OpsTime.vue';
 
 const props = defineProps<{
@@ -56,7 +57,7 @@ const samePort = computed(() => !!evidence.value?.business && evidence.value.bus
     </header>
     <div class="states">
       <span>业务链路 <b :class="evidence?.business">{{ linkLabel(evidence?.business) }}</b></span>
-      <span>RFID 核验 <b :class="evidence?.rfid">{{ link.port_b_id ? linkLabel(evidence?.rfid) : '不适用' }}</b></span>
+      <span>RFID 核验 <b><RfidStatus v-if="link.port_b_id" :state="sample?.displayStatus ?? row?.rfid?.displayStatus ?? evidence?.rfid" /><template v-else>不适用</template></b></span>
       <span>DTU 管理通信 <b :class="evidence?.management">{{ link.port_b_id ? linkLabel(evidence?.management) : '不适用' }}</b></span>
     </div>
     <div class="conclusion" :class="row?.status" aria-live="polite">
@@ -222,7 +223,7 @@ summary span, a, .notice { color: var(--el-color-primary); }
 .path div { display: grid; justify-items: center; align-content: start; flex: 1; min-width: 0; gap: 2px; }
 .path span { width: 14%; height: 23px; border-bottom: 2px solid #a9bfd9; font-size: 12px; }
 .path .unbound { border-style: none none dashed; }
-.sample-warning { margin-top: 8px; color: var(--el-color-warning-dark-2); }
+.sample-warning { margin-top: 8px; color: var(--muted); }
 .path .el-icon { font-size: 23px; background: var(--el-color-primary-light-9); padding: 8px 14px; box-sizing: content-box; border-radius: 8px; color: var(--el-color-primary); }
 .path b, .path small { max-width: 100%; }
 .path div, small, summary span, li, .conclusion span { font-size: 13px; }

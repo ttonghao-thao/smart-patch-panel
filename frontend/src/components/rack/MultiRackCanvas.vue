@@ -185,10 +185,14 @@ const geometryKey = computed(() => JSON.stringify(props.snapshots.map(s => [
   s.rack.id, s.rack.capacityU, s.devices.map(d => [d.id,d.startU,d.uHeight,d.modelId]),
   s.deviceDetails.map(d => d.ports.map(p => [p.id,p.xRatio,p.yRatio,p.widthRatio,p.heightRatio]))
 ])));
-const errorLinks = computed(() => new Set(props.links.filter(l => l.verification_state === 'ERROR').map(l => l.id)));
+const anomalyColors = computed(() => new Map(props.links.map(link => {
+  const state = link.rfid?.displayStatus ?? link.verification_state;
+  return [link.id, state === 'ILLEGAL_DISCONNECT' ? '#3b82f6'
+    : state === 'ILLEGAL_CONNECT' || state === 'ERROR' ? '#ef4444' : undefined];
+})));
 function lineColor(line: Line) {
-  return line.link && layers.value.includes('异常高亮') && errorLinks.value.has(line.link.id)
-    ? '#ca402f' : line.color;
+  return line.link && layers.value.includes('异常高亮')
+    ? anomalyColors.value.get(line.link.id) ?? line.color : line.color;
 }
 const routeKey = computed(() => group.value.map(l => [l.id,l.port_a_id,l.port_b_id].join('/')).join(','));
 watch([geometryKey, routeKey, layers, zoom, rear, () => props.cascades, () => props.domains],

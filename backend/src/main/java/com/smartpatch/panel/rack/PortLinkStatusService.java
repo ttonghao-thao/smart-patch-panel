@@ -1,5 +1,7 @@
 package com.smartpatch.panel.rack;
 
+import com.smartpatch.panel.rack.PortStatusView.RfidDisplay;
+import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -16,43 +18,46 @@ public class PortLinkStatusService {
     @org.springframework.beans.factory.annotation.Value("${app.link-verification.panel-stale-after:5m}")
     private java.time.Duration staleAfter = java.time.Duration.ofMinutes(5);
 
-    private PortStatusView.Rfid rfid(Map<String, Object> row, PortStatusView link) {
+    private static boolean validUid(String uid) {
+        return uid != null && uid.matches("[0-9A-Fa-f]{16}") && !"0000000000000000".equals(uid);
+    }
+
+    public static RfidDisplay display(boolean planned, boolean online, Long sample, Duration limit,
+                                      String physical, String uid, String expected) {
+        long now = System.currentTimeMillis();
+        if (!online || sample == null || sample < now - limit.toMillis() || sample > now + 30000)
+            return RfidDisplay.UNKNOWN;
+        if ("CONNECTED".equals(physical))
+            return planned && validUid(uid) && uid.equalsIgnoreCase(expected)
+                ? RfidDisplay.CORRECT : RfidDisplay.ILLEGAL_CONNECT;
+        if ("DISCONNECTED".equals(physical) && !validUid(uid))
+            return validUid(expected) ? RfidDisplay.ILLEGAL_DISCONNECT : RfidDisplay.IDLE;
+        return RfidDisplay.UNKNOWN;
+    }
+
+    private static PortStatusView.Rfid rfid(Map<String, Object> row, boolean planned, Duration limit) {
         if (!"ELECTRONIC_PATCH_PANEL".equals(row.get("device_type"))) return null;
         Long sample = number(row.get("physical_payload_timestamp"));
         String uid = (String) row.get("jumper_uid");
         String expected = (String) row.get("expected_jumper_uid");
         String physical = (String) row.get("physical_status");
-        boolean planned = link.plannedLinkId() != null;
-        boolean configured = expected != null && !expected.isBlank();
-        long age = sample == null ? Long.MAX_VALUE : System.currentTimeMillis() - sample;
-        boolean fresh = Boolean.TRUE.equals(row.get("online")) && age >= -30000 && age <= staleAfter.toMillis();
-        String reason;
-        if (!fresh) reason = "EVIDENCE_UNAVAILABLE";
-        else if ("CONNECTED".equals(physical)) {
-            if (!planned) reason = "UNPLANNED_INSERTION";
-            else if (uid == null || !uid.matches("[0-9A-F]{16}") || "0000000000000000".equals(uid)) reason = "UNKNOWN_TAG";
-            else if (!configured) reason = "EXPECTED_UID_NOT_CONFIGURED";
-            else if (!uid.equalsIgnoreCase(expected)) reason = "UID_MISMATCH";
-            else if ("ILLEGAL".equals(row.get("raw_dtu_status")) || Boolean.TRUE.equals(row.get("alarm_active")))
-                reason = "ILLEGAL_INSERTION";
-            else reason = "UID_MATCH";
-        } else if ("DISCONNECTED".equals(physical)) {
-            reason = planned ? "UNEXPECTED_DISCONNECT" : configured ? "RESIDUAL_MAPPING" : "IDLE";
-        } else reason = "EVIDENCE_UNAVAILABLE";
-        PortLinkState display = switch (reason) {
-            case "EVIDENCE_UNAVAILABLE", "RESIDUAL_MAPPING" -> PortLinkState.UNKNOWN;
-            case "UID_MATCH" -> link.state() == PortLinkState.PENDING ? PortLinkState.PENDING : PortLinkState.CORRECT;
-            case "IDLE" -> PortLinkState.IDLE;
-            default -> PortLinkState.ERROR;
+        boolean configured = validUid(expected);
+        RfidDisplay display = display(planned, Boolean.TRUE.equals(row.get("online")), sample, limit, physical, uid, expected);
+        boolean fresh = display != RfidDisplay.UNKNOWN;
+        String reason = switch (display) {
+            case UNKNOWN -> "EVIDENCE_UNAVAILABLE";
+            case CORRECT -> "UID_MATCH";
+            case IDLE -> "IDLE";
+            case ILLEGAL_DISCONNECT -> "UNEXPECTED_DISCONNECT";
+            case ILLEGAL_CONNECT -> !planned ? "UNPLANNED_INSERTION" : !validUid(uid) ? "UNKNOWN_TAG"
+                : !configured ? "EXPECTED_UID_NOT_CONFIGURED" : "UID_MISMATCH";
         };
         String warning = switch (reason) {
             case "UNPLANNED_INSERTION" -> "未规划端口插入标签" + (configured ? "，存在残留期望" : "");
             case "UNKNOWN_TAG" -> "插入标签无法识别";
             case "EXPECTED_UID_NOT_CONFIGURED" -> "新增标签，未设置期望 UID";
             case "UID_MISMATCH" -> "实测 UID 与期望不符";
-            case "ILLEGAL_INSERTION" -> "设备报告 RFID 异常";
-            case "UNEXPECTED_DISCONNECT" -> "异常拔出，端口已断开";
-            case "RESIDUAL_MAPPING" -> "无规划，仍有残留期望";
+            case "UNEXPECTED_DISCONNECT" -> "非法拔出，端口已断开";
             case "EVIDENCE_UNAVAILABLE" -> "离线、缺报或观测过期，以下为最后记录";
             default -> null;
         };
@@ -69,8 +74,7 @@ public class PortLinkStatusService {
         return new PortStatusView(portId, plannedLinkId, plannedPeerId, state, reasonCode);
     }
 
-    public List<PortStatusView> statusesForRack(Long rackId) {
-        List<Map<String, Object>> portRows = jdbcTemplate.queryForList(
+    private static final String PORT_QUERY =
             """
                 select p.id, d.device_type, owner.dtu_id, observed.jumper_uid, observed.physical_payload_timestamp,
                        observed.physical_status, observed.raw_dtu_status, observed.alarm_active,
@@ -78,6 +82,8 @@ public class PortLinkStatusService {
                        case when nms.mapping_version>0 then nms.mapping_sync_status end as mapping_sync_status,
                        observed.compliance_status,observed.active_alarm_type,
                        (panel.online and panel.offline_since is null and controller.online_status='ONLINE'
+                         and (panel.last_success_at is null or
+                              to_timestamp(observed.physical_payload_timestamp/1000.0)>=panel.last_success_at)
                          and (controller.last_outage_at is null or
                               to_timestamp(observed.physical_payload_timestamp/1000.0)>controller.last_outage_at)) as online
                 from ports p
@@ -89,11 +95,24 @@ public class PortLinkStatusService {
                     and observed.panel_id=owner.panel_id and observed.port_id=p.port_id
                 left join nms_patch_panel_ports nms on nms.dtu_id=owner.dtu_id
                     and nms.panel_id=owner.panel_id and nms.port_no=p.port_id
-                where d.rack_id = ?
-                order by p.id
-                """,
-            rackId
-        );
+            """;
+
+    // Resolve the panel end even when the request is for the switch rack.
+    public static void attachRfid(JdbcTemplate jdbc, List<Map<String, Object>> links, Duration limit) {
+        Long[] ids = links.stream().map(link -> number(link.get("port_b_id")))
+            .filter(java.util.Objects::nonNull).distinct().toArray(Long[]::new);
+        if (ids.length == 0) return;
+        Map<Long, PortStatusView.Rfid> samples = new LinkedHashMap<>();
+        for (var row : jdbc.queryForList(PORT_QUERY + " where p.id = any(?)", (Object) ids))
+            samples.put(number(row.get("id")), rfid(row, true, limit));
+        for (var link : links) {
+            Long id = number(link.get("port_b_id"));
+            if (id != null && samples.get(id) != null) link.put("rfid", samples.get(id));
+        }
+    }
+
+    public List<PortStatusView> statusesForRack(Long rackId) {
+        var portRows = jdbcTemplate.queryForList(PORT_QUERY + " where d.rack_id = ? order by p.id", rackId);
         List<Map<String, Object>> plannedRows = jdbcTemplate.queryForList(
             """
                 select link.id, link.port_a_id, link.port_b_id,
@@ -124,7 +143,7 @@ public class PortLinkStatusService {
         return portRows.stream().map(row -> {
             Long id = number(row.get("id"));
             var link = calculate(id, plannedLinkIds.get(id), plannedPeers.get(id), verificationStates.get(id), reasonCodes.get(id));
-            return new PortStatusView(id, link.plannedLinkId(), link.plannedPeerId(), link.state(), link.reasonCode(), rfid(row, link));
+            return new PortStatusView(id, link.plannedLinkId(), link.plannedPeerId(), link.state(), link.reasonCode(), rfid(row, link.plannedLinkId() != null, staleAfter));
         }).toList();
     }
 
@@ -140,7 +159,7 @@ public class PortLinkStatusService {
         return peers;
     }
 
-    private Long number(Object value) {
+    private static Long number(Object value) {
         return value == null ? null : ((Number) value).longValue();
     }
 }

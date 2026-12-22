@@ -452,3 +452,5 @@ ADMIN / SUPER_ADMIN 以 `/api/racks/{rackId}/mapping-sync/dtus/{dtuId}/live-prev
 - GET `/{queryId}` 取得进度、total、missing，完成后取得 reviewId、ports、rackPortCounts 和 outsideCurrentRackPortCount。按租户、DTU、面板与查询窗口选择最新 7.7，允许周期上报，核对原始 ports 与已接纳观测。7.7 无请求 ID，不保证特定上报由查询触发。
 - POST `/confirm` 提交 queryId、reviewId、approvedIds（选中范围全部变更行 id）、confirmClear 和可选 panelIds（本次采集的配线架字符串 ID 数组，非空、无重复，单端不传）。省略 panelIds 沿用原范围。全量命令中未选配线架保留平台期望，须为 APPLIED 且确认版本、UID 与期望一致，否则拒绝，服务端重验后返回 commandId、mappingCount。无有效预览、变更未全批准、目标变化或证据不足时拒绝。沿用命令结果查询及原 7.11。未变更任何 MQTT 字段。
 - 机柜 WebSocket 的 DTU_HEARTBEAT 携带心跳摘要，RFID_STATUS_CHANGED 提示按机柜读取最新端口状态。GET port-statuses 和 visualization 追加 rfid，原规划 state 不变。
+- RACK-08 的 planned-links、visualization.plannedLinks 与 /api/link-health 的 rows 为有配线架的链路追加同结构 rfid，跨柜按 port_b_id 读取。rfid.displayStatus 限 CORRECT、ILLEGAL_CONNECT、ILLEGAL_DISCONNECT、IDLE、UNKNOWN。采样时间 sampledAt 为毫秒。verification_state 和 evidence.rfid 仍是各自核验时的结论。直连无 RFID。
+- /api/port-overview 电子配线架的 state 与上述五态一致，state 筛选支持两个非法状态，summary 增加 illegal_connect、illegal_disconnect。异常筛选包含两类非法和未知。交换机沿用原定义。PORT_EVENT、PORT_ALARM、PANEL_STATUS 等提交后经 RFID_STATUS_CHANGED 通知面板所在柜与关联规划所在柜。

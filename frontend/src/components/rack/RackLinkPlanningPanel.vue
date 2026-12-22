@@ -11,7 +11,7 @@ import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import http from '../../api/http';
 import { readApiErrorMessage } from '../../utils/apiError';
-import { portStateMeta } from '../../utils/portOverview';
+import RfidStatus from './RfidStatus.vue';
 import type { DeviceDetail, PortLink, RackPort, RackVisualizationSnapshot } from '../../types/rackVisualization';
 
 interface FloorOption {
@@ -232,11 +232,23 @@ const selectedInfoPointLocation = computed(() => [
 ].filter(Boolean).join(' / '));
 const canSelectInfoPoint = computed(() => Boolean(direct.value ? selectedSwitchPort.value : selectedPanelPort.value));
 const canConfirm = computed(() => Boolean(props.canOperate && !loadingInfoPoints.value && selectedSwitchPort.value && (direct.value ? selectedInfoPoint.value : selectedPanelPort.value) && !saving.value));
+const samples = computed(() => new Map(props.snapshot.portStatuses.map(p => [p.portId, p])));
+function sampleFor(link: PortLink) {
+  if (!link.port_b_id) return;
+  const port = samples.value.get(link.port_b_id);
+  if (port?.plannedLinkId && port.plannedLinkId !== link.id) return;
+  return port?.rfid ?? link.rfid;
+}
+function ledgerState(link: PortLink) {
+  return sampleFor(link)?.displayStatus ?? link.verification_state;
+}
 const filteredLinks = computed(() => {
   const keyword = linkKeyword.value.trim().toLowerCase();
   return props.snapshot.plannedLinks.filter((link) => {
     if (crossOnly.value && !link.crossRack) return false;
-    if (linkStateFilter.value && link.verification_state !== linkStateFilter.value) return false;
+    if (linkStateFilter.value === 'PENDING') {
+      if (link.verification_state !== 'PENDING') return false;
+    } else if (linkStateFilter.value && ledgerState(link) !== linkStateFilter.value) return false;
     if (linkSourceFilter.value && link.source !== linkSourceFilter.value) return false;
     if (!keyword) return true;
     return [
@@ -253,13 +265,7 @@ const filteredLinks = computed(() => {
   });
 });
 const selectedLink = computed(() => props.snapshot.plannedLinks.find(link => link.id === props.selectedLinkId));
-const panelSample = computed(() => {
-  const link = selectedLink.value;
-  if (!link?.port_b_id) return;
-  const port = props.snapshot.portStatuses.find(p => p.portId === link.port_b_id);
-  if (port?.plannedLinkId && port.plannedLinkId !== link.id) return;
-  return port?.rfid;
-});
+const panelSample = computed(() => selectedLink.value && sampleFor(selectedLink.value));
 watch(selectedLink, link => {
   if (link?.id !== diagnosticId.value) diagnosticId.value = undefined;
 });
@@ -892,10 +898,12 @@ async function removeLink(link: PortLink) {
       <div class="link-ledger-filters">
         <el-input v-model="linkKeyword" clearable placeholder="搜索设备、端口、信息点或 DTU" />
         <el-select v-model="linkStateFilter" clearable placeholder="全部核验状态">
-          <el-option label="待核验" value="PENDING" />
+          <el-option label="核验中" value="PENDING" />
           <el-option label="直连信息点" value="DIRECT" />
-          <el-option label="配线架 UID 匹配" value="CORRECT" />
-          <el-option label="异常" value="ERROR" />
+          <el-option label="正确连接" value="CORRECT" />
+          <el-option label="非法插入" value="ILLEGAL_CONNECT" />
+          <el-option label="非法拔出" value="ILLEGAL_DISCONNECT" />
+          <el-option label="空闲" value="IDLE" />
           <el-option label="未知" value="UNKNOWN" />
         </el-select>
         <el-select v-model="linkSourceFilter" clearable placeholder="全部来源">
@@ -937,7 +945,10 @@ async function removeLink(link: PortLink) {
           <template #default="{row}">{{ row.info_point_code || '未绑定' }}</template>
         </el-table-column>
         <el-table-column label="核验状态" width="140">
-          <template #default="{row}"><el-tag size="small" :type="portStateMeta(row.verification_state).type">{{ portStateMeta(row.verification_state).label }}</el-tag></template>
+          <template #default="{row}">
+            <RfidStatus :state="ledgerState(row)" />
+            <small v-if="row.verification_state === 'PENDING' && sampleFor(row)"> 核验中</small>
+          </template>
         </el-table-column>
         <el-table-column label="映射状态" min-width="115" show-overflow-tooltip>
           <template #default="{row}">{{ !row.port_b_id ? 'RFID 不适用' : row.mapping_version ? mappingStatusLabel(row.mapping_sync_status) : '未配置' }}</template>

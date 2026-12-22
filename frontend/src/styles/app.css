@@ -734,23 +734,23 @@ body {
 }
 
 .port-dot.idle {
-  background: var(--spp-verification-idle);
+  background: #94a3b8;
 }
 
 .port-dot.correct {
-  background: var(--spp-verification-correct);
+  background: #22c55e;
 }
 
 .port-dot.error {
-  background: var(--spp-verification-error);
+  background: #ef4444;
 }
 
 .port-dot.unknown {
-  background: var(--spp-verification-unknown);
+  background: #eab308;
 }
 
-.port-dot.pending {
-  background: var(--spp-verification-pending);
+.port-dot.illegal-disconnect {
+  background: #3b82f6;
 }
 
 .rack-workspace {

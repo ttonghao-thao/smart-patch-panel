@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import RfidSummary from './RfidSummary.vue';
 import { reconcileRack, mergeRackStatuses, type DtuHeartbeat, type RackEvent } from '../../utils/rackUpdates';
 import { openAuthenticatedWebSocket } from '../../utils/realtime';
 import { computed, onUnmounted, ref, watch, nextTick } from 'vue';
@@ -269,6 +270,7 @@ function port(id:number) {
       <span v-if="stale" class="warning" role="alert">{{ stale }}</span>
       <span v-else-if="disconnected">实时连接中断，正在重连</span>
       <span v-if="view==='multi'">当前 {{ snapshots.length }} 柜 · DTU {{ devices.filter(d=>d.device.deviceType==='DTU').length }} · 面板 {{ devices.filter(d=>d.device.deviceType==='ELECTRONIC_PATCH_PANEL').length }} · 交换机 {{ devices.filter(d=>d.device.deviceType==='SWITCH').length }} · 跨柜规划 {{ links.filter(l=>l.crossRack).length }}</span>
+      <RfidSummary v-if="view==='multi'" :ports="devices.flatMap(d => d.ports)" />
       <span v-else>RS-485 单总线 · {{ buses.length }} 台控制器 · 按上报位置排序
         <el-button-group size="small">
           <el-button @click="scale=Math.max(0.4, scale-0.2)">−</el-button>

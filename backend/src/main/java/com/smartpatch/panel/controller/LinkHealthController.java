@@ -20,6 +20,9 @@ public class LinkHealthController {
     private final NamedParameterJdbcTemplate jdbc;
     private final ObjectMapper mapper;
 
+    @org.springframework.beans.factory.annotation.Value("${app.link-verification.panel-stale-after:5m}")
+    private java.time.Duration panelAge = java.time.Duration.ofMinutes(5);
+
     @GetMapping
     public Map<String,Object> search(@RequestParam(required=false) Long linkId,
             @RequestParam(required=false) Long devicePortId, @RequestParam(required=false) Long pointId,
@@ -85,6 +88,7 @@ public class LinkHealthController {
                     order by c.observed_at desc,c.id desc limit 10) t) as timeline
             from page p left join rack_link_locations loc on loc.id=p.planned_link_id
             """,params);
+        com.smartpatch.panel.rack.PortLinkStatusService.attachRfid(jdbc.getJdbcTemplate(), rows, panelAge);
         for (var row : rows) {
             row.put("evidence",mapper.readTree(row.get("evidence")==null ? "{}" : (String)row.get("evidence")));
             row.put("timeline",mapper.readTree(row.get("timeline")==null ? "[]" : row.get("timeline").toString()));

@@ -11,7 +11,7 @@ test('the shared component gallery is available in development only', async ({ p
   await expect(heading).toBeVisible();
   await expect(page.getByRole('button', { name: '禁用', exact: true })).toBeDisabled();
   await expect(page.getByText('暂无匹配资源')).toBeVisible();
-  await expect(page.getByText('配线架 UID 匹配', { exact: true }).first()).toBeVisible();
+  await expect(page.getByText('正确连接', { exact: true }).first()).toBeVisible();
   await page.getByRole('button', { name: '查看详情' }).click();
   await expect(page.getByRole('dialog', { name: '详情样例' })).toBeVisible();
   await page.keyboard.press('Escape');

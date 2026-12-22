@@ -2,6 +2,7 @@
 import { onUnmounted, ref, watch } from 'vue';
 import http from '../../api/http';
 import { healthLabels, linkLabel, type LinkFilter, type LinkPage } from '../../utils/linkHealth';
+import RfidStatus from '../rack/RfidStatus.vue';
 import OpsTime from './OpsTime.vue';
 import OpsPagination from './OpsPagination.vue';
 import { errorText } from '../../utils/operations';
@@ -84,7 +85,9 @@ watch([() => JSON.stringify(props.filter), status, current, size, query, retry],
         </div>
         <div class="metrics">
           <router-link v-if="row.info_point_id" :to="{path:'/info-points',query:{infoPointId:row.info_point_id}}">信息点接入详情</router-link>
-          <div>RFID · {{ linkLabel(row.evidence.rfid) }} {{ row.evidence.uid }} <OpsTime :value="row.evidence.panel_observed_at" /></div>
+          <div>RFID · <RfidStatus :state="row.rfid?.displayStatus ?? row.evidence.rfid" />
+            <template v-if="row.rfid">{{ row.rfid.uid }} <OpsTime v-if="row.rfid.sampledAt" :value="new Date(row.rfid.sampledAt).toISOString()" /></template>
+            <template v-else>{{ row.evidence.uid }} <OpsTime :value="row.evidence.panel_observed_at" /></template></div>
           <div>交换机端口 #{{ row.evidence.switch_port_id ?? '—' }} · {{ linkLabel(row.evidence.business) }} <OpsTime :value="row.evidence.last_poll_time" /></div>
           <div>登记 MAC · {{ row.evidence.expected_mac || '—' }} · {{ linkLabel(row.evidence.terminal) }}
             <span v-if="row.evidence.lost_event_id">事件 #{{ row.evidence.lost_event_id }}</span>

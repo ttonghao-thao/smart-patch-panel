@@ -4,8 +4,9 @@ import { computed } from 'vue';
 import type { DevicePort, Rack, RackDevice } from '../../types/rackWorkbench';
 import type { PortLink, RackVisualizationSnapshot } from '../../types/rackVisualization';
 import { linksForPort, portSummary } from '../../utils/rackWorkbench';
+import RfidStatus from './RfidStatus.vue';
 import DeviceTemplatePanel from './DeviceTemplatePanel.vue';
-import { statusLabel } from './panelUtils';
+import { statusLabel, portColor } from './panelUtils';
 
 const props = defineProps<{
   rack: Rack;
@@ -69,10 +70,14 @@ function linkText(link: PortLink) {
       <p v-if="selectedDevice.type === 'cableManager'">仅占用机柜U位，无端口。</p>
       <div v-else-if="summary" class="detail-summary">
         <span><i class="port-dot idle"></i>空闲 {{ summary.idle }}</span>
-        <span><i class="port-dot correct"></i>配线架 UID 匹配 {{ summary.normal }}</span>
-        <span><i class="port-dot error"></i>错误 {{ summary.error }}</span>
+        <span><i class="port-dot correct"></i>正确连接 {{ summary.normal }}</span>
+        <template v-if="selectedDevice.type === 'patchPanel'">
+          <span><i class="port-dot error"></i>非法插入 {{ summary['illegal-connect'] }}</span>
+          <span><i class="port-dot illegal-disconnect"></i>非法拔出 {{ summary['illegal-disconnect'] }}</span>
+        </template>
+        <span v-else><i class="port-dot error"></i>错误 {{ summary.error }}</span>
         <span><i class="port-dot unknown"></i>未知 {{ summary.unknown }}</span>
-        <span><i class="port-dot pending"></i>核验中 {{ summary.pending }}</span>
+        <span v-if="summary.pending">核验中 {{ summary.pending }}</span>
       </div>
 
       <section class="detail-section">
@@ -81,9 +86,9 @@ function linkText(link: PortLink) {
           <el-descriptions-item label="端口名称">{{ selectedPort.portName }}</el-descriptions-item>
           <el-descriptions-item label="端口ID">{{ selectedPort.portId }}</el-descriptions-item>
           <el-descriptions-item label="端口类型">{{ selectedPort.type }}</el-descriptions-item>
-          <el-descriptions-item label="端口状态">{{ statusLabel(selectedPort.status) }}</el-descriptions-item>
+          <el-descriptions-item label="端口状态"><i class="port-dot" :style="{ background: portColor(selectedPort) }"></i>{{ statusLabel(selectedPort.status) }}</el-descriptions-item>
           <el-descriptions-item v-if="selectedPort.rfid" label="RFID">
-            <strong v-if="selectedPort.rfid.warning" class="rfid-warning">{{ selectedPort.rfid.warning }}</strong>
+            <strong v-if="selectedPort.rfid.warning">{{ selectedPort.rfid.warning }}</strong>
             <div>实测 {{ selectedPort.rfid.uid || '—' }}</div>
             <div>期望 {{ selectedPort.rfid.expectedUid || '—' }}</div>
             <div>生效 {{ selectedPort.rfid.appliedUid || '—' }}</div>
@@ -113,7 +118,7 @@ function linkText(link: PortLink) {
         <h4>端口链路</h4>
         <div class="link-list">
           <div v-for="link in plannedLinks" :key="`planned-${link.id}`" class="link-row">
-            <el-tag size="small">{{ statusLabel(selectedPort.status) }}</el-tag>
+            <RfidStatus :state="selectedPort.rfid?.displayStatus ?? link.rfid?.displayStatus ?? link.verification_state" />
             <span>{{ linkText(link) }}</span>
           </div>
           <el-empty v-if="!plannedLinks.length" description="该端口暂无规划链路" :image-size="52" />
@@ -132,7 +137,6 @@ function linkText(link: PortLink) {
 </template>
 
 <style scoped>
-.rfid-warning { color: var(--el-color-danger); }
 .device-detail-panel {
   min-width: 0;
   overflow: visible;

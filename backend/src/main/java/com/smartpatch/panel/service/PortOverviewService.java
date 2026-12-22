@@ -46,6 +46,9 @@ public class PortOverviewService {
     @Value("${app.port-overview.snmp-stale-after:5m}")
     private Duration snmpStaleAfter = Duration.ofMinutes(5);
 
+    @org.springframework.beans.factory.annotation.Value("${app.link-verification.panel-stale-after:5m}")
+    private java.time.Duration panelAge = java.time.Duration.ofMinutes(5);
+
     public Map<String, Object> options() {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("buildings", jdbcTemplate.queryForList("""
@@ -93,7 +96,9 @@ public class PortOverviewService {
             select code as value, name as label from device_types where code <> 'DTU' order by sort_order, id
             """));
         result.put("states", List.of(
-            Map.of("value", "CORRECT", "label", "配线架 UID 匹配"),
+            Map.of("value", "CORRECT", "label", "正确连接"),
+            Map.of("value", "ILLEGAL_CONNECT", "label", "非法插入"),
+            Map.of("value", "ILLEGAL_DISCONNECT", "label", "非法拔出"),
             Map.of("value", "ERROR", "label", "错误"),
             Map.of("value", "UNKNOWN", "label", "未知"),
             Map.of("value", "PENDING", "label", "核验中"),
@@ -222,7 +227,7 @@ public class PortOverviewService {
             .map(row -> row.get("id") == null ? row : enrichState(row))
             .filter(port -> matchesKeyword(port, keyword))
             .filter(port -> !StringUtils.hasText(stateFilter) || stateFilter.equals(port.get("state")))
-            .filter(port -> !abnormalOnly || Set.of("ERROR", "UNKNOWN").contains(String.valueOf(port.get("state"))))
+            .filter(port -> !abnormalOnly || Set.of("ERROR", "UNKNOWN", "ILLEGAL_CONNECT", "ILLEGAL_DISCONNECT").contains(String.valueOf(port.get("state"))))
             .toList();
 
         Map<Long, Map<String, Object>> devices = new LinkedHashMap<>();
@@ -240,7 +245,7 @@ public class PortOverviewService {
         summary.put("patchPanels", devices.values().stream().filter(device -> "ELECTRONIC_PATCH_PANEL".equals(device.get("deviceType"))).count());
         summary.put("switches", devices.values().stream().filter(device -> "SWITCH".equals(device.get("deviceType"))).count());
         summary.put("ports", visible.size());
-        for (String state : List.of("CORRECT", "ERROR", "UNKNOWN", "PENDING", "DIRECT", "IDLE")) {
+        for (String state : List.of("CORRECT", "ERROR", "ILLEGAL_CONNECT", "ILLEGAL_DISCONNECT", "UNKNOWN", "PENDING", "DIRECT", "IDLE")) {
             summary.put(state.toLowerCase(Locale.ROOT), visible.stream().filter(port -> state.equals(port.get("state"))).count());
         }
 
@@ -399,7 +404,12 @@ public class PortOverviewService {
                    panel.address as "panelAddress", registered.position as "panelPosition", (panel.communication='ONLINE') as "panelOnline", panel.communication as "panelCommunication",
                    panel.last_seen_at as "panelLastSeenAt", nms_panel.id as "nmsPanelId",
                    nms_port.id as "nmsPanelPortId", coalesce(observed.raw_dtu_status, nms_port.raw_dtu_status, 'UNKNOWN') as "mqttStatus",
-                   coalesce(observed.jumper_uid, nms_port.actual_jumper_uid) as "jumperUid",
+                   observed.jumper_uid as "jumperUid", observed.physical_payload_timestamp as "physicalSample",
+                   (registered.online and registered.offline_since is null and controller.online_status='ONLINE'
+                    and (registered.last_success_at is null or
+                         to_timestamp(observed.physical_payload_timestamp/1000.0)>=registered.last_success_at)
+                    and (controller.last_outage_at is null or
+                         to_timestamp(observed.physical_payload_timestamp/1000.0)>controller.last_outage_at)) as "sampleOnline",
                    nms_port.expected_jumper_uid as "expectedJumperUid", nms_port.active_alarm_type as "activeAlarmType",
                    coalesce(nms_port.alarm_active, false) as "alarmActive",
                    coalesce(observed.physical_status, nms_port.physical_status, 'UNKNOWN') as "physicalStatus",
@@ -448,7 +458,7 @@ public class PortOverviewService {
               on observed.dtu_id = panel.dtu_id and observed.panel_id = panel.panel_id and observed.port_id = port.port_id
             left join nms_patch_panels nms_panel on nms_panel.device_id = device.id
             left join nms_patch_panel_ports nms_port
-              on nms_port.patch_panel_id = nms_panel.id and nms_port.port_no = port.port_id
+              on nms_port.dtu_id = panel.dtu_id and nms_port.panel_id = panel.panel_id and nms_port.port_no = port.port_id
             left join nms_switches nms_switch
               on device.device_type = 'SWITCH' and nms_switch.device_id = device.id
             left join nms_switch_ports switch_port
@@ -495,10 +505,15 @@ public class PortOverviewService {
         String verificationState = normalizeUpper(string(port.get("verificationState")));
         boolean direct = plannedPeer == null && port.get("plannedLinkId") != null;
         String state = direct ? "DIRECT" : aggregateState(plannedPeer, verificationState, deviceType, rawStatus, illegal);
+        if ("ELECTRONIC_PATCH_PANEL".equals(deviceType)) {
+            state = com.smartpatch.panel.rack.PortLinkStatusService.display(plannedPeer != null,
+                Boolean.TRUE.equals(port.get("sampleOnline")), number(port.get("physicalSample")), panelAge,
+                string(port.get("physicalStatus")), string(port.get("jumperUid")), string(port.get("expectedJumperUid"))).name();
+        }
         port.put("state", state);
         port.put("rawStatus", rawStatus == null || rawStatus.isBlank() ? "UNKNOWN" : rawStatus);
         port.put("plannedStatus", !direct && plannedPeer == null ? "NONE" : "PLANNED");
-        port.put("verificationStatus", plannedPeer == null ? "NOT_APPLICABLE" : state);
+        port.put("verificationStatus", plannedPeer == null ? "NOT_APPLICABLE" : verificationState == null ? "PENDING" : verificationState);
         port.put("telemetryKnown", telemetryKnown(port, deviceType, rawStatus));
         port.put("ledAvailable", "ELECTRONIC_PATCH_PANEL".equals(deviceType)
             && Boolean.TRUE.equals(port.get("panelOnline"))
@@ -571,7 +586,7 @@ public class PortOverviewService {
             .mapToInt(Long::intValue).max().orElse(Math.min(24, Math.max(1, (ports.size() + 1) / 2)));
         device.put("columnCount", Math.max(1, maxColumn));
         device.put("portCount", ports.size());
-        device.put("errorCount", ports.stream().filter(port -> "ERROR".equals(port.get("state"))).count());
+        device.put("errorCount", ports.stream().filter(port -> Set.of("ERROR", "ILLEGAL_CONNECT", "ILLEGAL_DISCONNECT").contains(port.get("state"))).count());
         device.put("unknownCount", ports.stream().filter(port -> "UNKNOWN".equals(port.get("state"))).count());
     }
 

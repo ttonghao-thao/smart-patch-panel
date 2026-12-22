@@ -14,11 +14,11 @@ it('reuses rack entities by id on reorder without retaining obsolete fields', ()
 });
 
 it('ignores stale samples and preserves the RFID projection during partial planning events', () => {
-  const rfid: RackRfid = { sampledAt: 9, displayStatus: 'ERROR', evidenceFresh: true };
+  const rfid: RackRfid = { sampledAt: 9, displayStatus: 'ILLEGAL_CONNECT', evidenceFresh: true };
   const port = { id: 1, rfid, planned_link_id: 5 };
   const snapshot = { portStatuses: [{ portId: 1, state: 'IDLE', rfid }], deviceDetails: [{ ports: [port] }] } as unknown as RackVisualizationSnapshot;
   mergeRackStatuses(snapshot, [{ portId: 1, state: 'IDLE', rfid: { ...rfid, sampledAt: 8, displayStatus: 'IDLE' } }]);
-  expect(port.rfid.displayStatus).toBe('ERROR');
+  expect(port.rfid.displayStatus).toBe('ILLEGAL_CONNECT');
   mergeRackStatuses(snapshot, [{ portId: 1, state: 'PENDING' }]);
   expect(port.rfid).toBe(rfid);
   expect(port.planned_link_id).toBe(5);

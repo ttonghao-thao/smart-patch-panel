@@ -39,7 +39,7 @@ const showLabels = computed(() => props.mode === 'detail');
         rx="4"
         class="port-face"
         :fill="portColor(port)"
-        :stroke="selectedPortId === port.id ? '#3b82f6' : portColor(port)"
+        :stroke="selectedPortId === port.id ? '#0f172a' : portColor(port)"
         :stroke-width="selectedPortId === port.id ? 4 : 1.6"
       />
       <text v-if="showLabels" :x="281 + index * 58" y="74" text-anchor="middle" class="port-label">{{ port.portName }}</text>

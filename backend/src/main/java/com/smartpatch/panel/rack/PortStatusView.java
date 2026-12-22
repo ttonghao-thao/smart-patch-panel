@@ -8,8 +8,10 @@ public record PortStatusView(
     String reasonCode,
     Rfid rfid
 ) {
+    public enum RfidDisplay { CORRECT, ILLEGAL_CONNECT, ILLEGAL_DISCONNECT, IDLE, UNKNOWN }
+
     public record Rfid(String uid, String expectedUid, Long sampledAt, String warning,
-                       String abnormalReason, PortLinkState displayStatus, String physicalStatus, boolean evidenceFresh,
+                       String abnormalReason, RfidDisplay displayStatus, String physicalStatus, boolean evidenceFresh,
                        String pendingUid, String appliedUid, String syncStatus, String complianceStatus,
                        String alarmType, Long controllingDtuId) {}
 

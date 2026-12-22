@@ -91,6 +91,8 @@ export function occupiedRackUnits(
 
 export function mapPortStatus(state?: PortLinkState | string): PortStatus {
   switch ((state || 'IDLE').toUpperCase()) {
+    case 'ILLEGAL_CONNECT': return 'illegal-connect';
+    case 'ILLEGAL_DISCONNECT': return 'illegal-disconnect';
     case 'CORRECT':
     case 'NORMAL':
     case 'ACTIVE':
@@ -125,10 +127,11 @@ export function mapPortType(type?: string): PortType {
 }
 
 export function toRackLinks(snapshot: RackVisualizationSnapshot): RackLink[] {
+  const panelStates = new Map(snapshot.portStatuses.map(port => [port.portId, port.rfid?.displayStatus]));
   return snapshot.plannedLinks.map((link) => ({
       id: `planned-${link.id}`,
       kind: 'planned' as const,
-      status: mapLinkStatus(link),
+      status: mapPortStatus((link.port_b_id && panelStates.get(link.port_b_id)) || link.rfid?.displayStatus || link.verification_state || 'UNKNOWN'),
       raw: link
     }));
 }
@@ -151,7 +154,7 @@ export function portSummary(ports: DevicePort[]) {
   return ports.reduce((summary, port) => {
     summary[port.status] += 1;
     return summary;
-  }, { direct: 0, idle: 0, pending: 0, normal: 0, error: 0, unknown: 0 } as Record<PortStatus, number>);
+  }, { 'illegal-connect': 0, 'illegal-disconnect': 0, direct: 0, idle: 0, pending: 0, normal: 0, error: 0, unknown: 0 } as Record<PortStatus, number>);
 }
 
 function toWorkbenchDevice(
@@ -252,14 +255,4 @@ function clampRatio(value: number) {
     return 0;
   }
   return Math.max(0, Math.min(1, value));
-}
-
-function mapLinkStatus(link: PortLink): PortStatus {
-  switch (link.verification_state) {
-    case 'DIRECT': return 'direct';
-    case 'CORRECT': return 'normal';
-    case 'ERROR': return 'error';
-    case 'PENDING': return 'pending';
-    default: return 'unknown';
-  }
 }

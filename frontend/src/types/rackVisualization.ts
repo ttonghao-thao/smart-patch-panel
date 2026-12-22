@@ -49,11 +49,13 @@ export interface RackDevice {
   dtuCode?: string | null;
 }
 
+export type RfidDisplay = 'CORRECT' | 'ILLEGAL_CONNECT' | 'ILLEGAL_DISCONNECT' | 'IDLE' | 'UNKNOWN';
+
 export interface RackRfid {
   uid?: string | null;
   expectedUid?: string | null;
   sampledAt?: number | null;
-  displayStatus: PortLinkState;
+  displayStatus: RfidDisplay;
   physicalStatus?: string;
   abnormalReason?: string;
   evidenceFresh: boolean;
@@ -130,6 +132,7 @@ export interface DeviceDetail {
 }
 
 export interface PortLink {
+  rfid?: RackRfid | null;
   switchRackId?: number;
   panelRackId?: number | null;
   switchRackName?: string;

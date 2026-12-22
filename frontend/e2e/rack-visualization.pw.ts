@@ -765,7 +765,7 @@ test('preserves canvas during sixty seconds of heartbeat and RFID updates', asyn
   await page.route('**/api/racks/43/port-statuses', r => {
     reads++;
     return r.fulfill({ json: [{ portId: 1402, state: 'IDLE', rfid: {
-      displayStatus: red ? 'ERROR' : 'IDLE', warning: red ? '未规划端口插入标签' : null,
+      displayStatus: red ? 'ILLEGAL_CONNECT' : 'IDLE', warning: red ? '未规划端口插入标签' : null,
       sampledAt: Date.now(), uid: red ? '1122334455667788' : null
     } }] });
   });
@@ -797,7 +797,7 @@ test('preserves canvas during sixty seconds of heartbeat and RFID updates', asyn
       for (const type of ['DTU_HEARTBEAT', 'RFID_STATUS_CHANGED', 'LINK_VERIFICATION_CHANGED'])
         for (const notify of listeners) notify(JSON.stringify({ rackId:43, type, data:{ dtuId:7, plannedLinkId:1 } }));
       if (!before) {
-        await page.waitForFunction(expected => document.querySelector('[data-rack-port-id="1402"]')?.classList.contains('error') === expected, red, { timeout: 2000 });
+        await page.waitForFunction(expected => document.querySelector('[data-rack-port-id="1402"]')?.classList.contains('illegal-connect') === expected, red, { timeout: 2000 });
         times.push(Date.now()-start);
       }
       await page.waitForTimeout(Math.max(1, began + (i+1)*500 - Date.now()));
@@ -974,11 +974,14 @@ test.describe('rack viewport acceptance', () => {
     const original = await state();
     const notify = sockets.get(panelRack)!;
     notify({type:'DTU_HEARTBEAT',data:{dtuId:7,onlineStatus:'ONLINE',heartbeatTime:new Date().toISOString()}});
-    for (const red of [true,false]) {
+    for (const [displayStatus, color] of [
+      ['CORRECT','34, 197, 94'], ['ILLEGAL_DISCONNECT','59, 130, 246'], ['ILLEGAL_CONNECT','239, 68, 68'],
+      ['CORRECT','34, 197, 94'], ['UNKNOWN','234, 179, 8'], ['IDLE','148, 163, 184']
+    ]) {
       notify({type:'PORT_STATUS_CHANGED',data:{portId:1402,state:'IDLE',rfid:{
-        sampledAt:Date.now(),displayStatus:red?'ERROR':'IDLE',uid:red?'1122334455667788':null
+        sampledAt:Date.now(),displayStatus,evidenceFresh:displayStatus !== 'UNKNOWN'
       }}});
-      await expect(marker).toHaveClass(red ? /error/ : /idle/);
+      await expect(marker).toHaveCSS('background-color', 'rgb(' + color + ')');
       expect(await previous!.evaluate(el=>el.isConnected)).toBe(true);
       expect(await state()).toEqual(original);
     }
@@ -1179,7 +1182,7 @@ test('link drawer separates samples and requests fresh single-link mapping data'
     update = () => ws.send(JSON.stringify({ rackId: 43, type: 'PORT_STATUS_CHANGED', data: {
       portId: 1401, plannedLinkId: 1, state: 'ERROR',
       rfid: { uid: '9988776655443322', sampledAt: Date.parse('2026-12-22T02:24:35Z'),
-        warning: '实测 UID 与期望不符', displayStatus: 'ERROR', evidenceFresh: true }
+        warning: '实测 UID 与期望不符', displayStatus: 'ILLEGAL_CONNECT', evidenceFresh: true }
     }}));
   });
   let reads = 0;
@@ -1200,7 +1203,7 @@ test('link drawer separates samples and requests fresh single-link mapping data'
   await page.locator('.ledger-body tbody tr').first().getByText('详情').click();
   const drawer = page.getByRole('dialog', { name: '链路详情与诊断' });
   await expect(drawer.locator('.states')).toContainText('DOWN');
-  await expect(drawer.locator('.states')).toContainText('UID 匹配');
+  await expect(drawer.locator('.states')).toContainText('正确连接');
   const pane = drawer.getByRole('tabpanel');
   await expect(pane).toContainText('10:24:08');
   await expect(pane).toContainText('10:24:10');
@@ -1208,6 +1211,9 @@ test('link drawer separates samples and requests fresh single-link mapping data'
   await expect(pane).toContainText('采样时间未知');
   await expect.poll(() => !!update).toBe(true);
   update!();
+  await expect(drawer.locator('.states')).toContainText('非法插入');
+  await expect(page.locator('.ledger-body tbody tr').first()).toContainText('非法插入');
+  await expect(page.locator('.rfid-summary')).toContainText(/非法插入\s*1/);
   await expect(pane).toContainText('9988776655443322');
   await expect(pane).toContainText('10:24:35');
   await expect(pane).toContainText('10:24:08');

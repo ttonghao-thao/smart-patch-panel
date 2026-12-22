@@ -74,7 +74,7 @@ const renderedPorts = computed(() => {
         rx="4"
         class="port-face"
         :fill="portColor(item.port)"
-        :stroke="selectedPortId === item.port.id ? '#3b82f6' : portColor(item.port)"
+        :stroke="selectedPortId === item.port.id ? '#0f172a' : portColor(item.port)"
         :stroke-width="selectedPortId === item.port.id ? 4 : 1.6"
       />
       <text v-if="showLabels" :x="item.x + item.width / 2" :y="item.y - 8" class="port-label" text-anchor="middle">
@@ -91,7 +91,7 @@ const renderedPorts = computed(() => {
         height="22"
         rx="4"
         :fill="portColor(port)"
-        :stroke="selectedPortId === port.id ? '#3b82f6' : portColor(port)"
+        :stroke="selectedPortId === port.id ? '#0f172a' : portColor(port)"
         :stroke-width="selectedPortId === port.id ? 4 : 1.4"
       />
       <text v-if="showLabels" :x="50 + index * 44" :y="height - 48" class="port-label" text-anchor="middle">{{ port.type }}</text>

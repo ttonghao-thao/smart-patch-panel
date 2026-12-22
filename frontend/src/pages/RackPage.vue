@@ -5,6 +5,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import http, { downloadBlob, listResource } from '../api/http';
+import RfidSummary from '../components/rack/RfidSummary.vue';
 import RackCollaboration from '../components/rack/RackCollaboration.vue';
 import RackScopeDrawer from '../components/rack/RackScopeDrawer.vue';
 import { withRackCodes, rackLabel, sourceLabel, type Domains } from '../types/rackDomains';
@@ -284,11 +285,11 @@ const allPorts = computed(() => (snapshot.value?.deviceDetails || []).flatMap((d
   detail.ports
 ));
 const statusCounts = computed(() => {
-  const counts = { IDLE: allPorts.value.filter((port) => (port.rfid?.displayStatus || port.link_state || 'IDLE') === 'IDLE').length, DIRECT: 0, PENDING: 0, CORRECT: 0, ERROR: 0, UNKNOWN: 0 };
-  (snapshot.value?.plannedLinks || []).forEach((link) => {
-    const state = link.verification_state || 'PENDING';
-    counts[state === 'IDLE' ? 'PENDING' : state] += 1;
-  });
+  const counts = { DIRECT: 0, PENDING: 0 };
+  for (const link of snapshot.value?.plannedLinks || []) {
+    if (!link.port_b_id) counts.DIRECT++;
+    else if ((link.verification_state ?? 'PENDING') === 'PENDING') counts.PENDING++;
+  }
   return counts;
 });
 
@@ -1272,13 +1273,9 @@ function readError(error: unknown) {
           </span>
         </div>
         <div v-if="snapshot" class="rack-state-strip">
-          <span><i class="port-dot idle"></i>空闲端口 {{ statusCounts.IDLE }}</span>
-          <span><i class="port-dot correct"></i>配线架 UID 匹配 {{ statusCounts.CORRECT }}</span>
-          <span><i class="port-dot error"></i>错误 {{ statusCounts.ERROR }}</span>
-          <span><i class="port-dot unknown"></i>未知 {{ statusCounts.UNKNOWN }}</span>
+          <RfidSummary :ports="allPorts" />
           <span>直连 {{ statusCounts.DIRECT }}</span>
-          <span v-if="allPorts.some(p => p.rfid?.displayStatus === 'ERROR')"><i class="port-dot error"></i>RFID 异常端口 {{ allPorts.filter(p => p.rfid?.displayStatus === 'ERROR').length }}</span>
-          <span><i class="port-dot pending"></i>核验中 {{ statusCounts.PENDING }}</span>
+          <span>链路核验中 {{ statusCounts.PENDING }}</span>
           <template v-for="m in membership" :key="m.dtu_id">
             <small v-if="rackStore.heartbeats[m.dtu_id]">{{ m.code }} · {{ rackStore.heartbeats[m.dtu_id].onlineStatus }} · 心跳 {{ rackStore.heartbeats[m.dtu_id].heartbeatTime }}</small>
           </template>
@@ -1624,6 +1621,10 @@ function readError(error: unknown) {
 
 .rack-state-strip {
   flex: none;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  white-space: nowrap;
+  gap: 12px;
   padding: 7px 10px;
   border-top: 0;
   font-size: var(--spp-caption-size);

@@ -53,7 +53,11 @@ public class PortOverviewRealtimeService {
                         "DTU_HEARTBEAT", row));
             } else if (event.dtuId() != null && !deviceIds.isEmpty()) {
                 jdbcTemplate.queryForList("""
-                    select distinct rack_id from devices where id = any(?) and rack_id is not null
+                    with affected as (select id,rack_id from devices where id = any(?))
+                    select rack_id from affected where rack_id is not null
+                    union
+                    select link.rack_id from affected a join ports p on p.device_id=a.id
+                    join planned_port_links link on link.port_b_id=p.id and link.status='ACTIVE'
                     """, Long.class, (Object) deviceIds.toArray(Long[]::new))
                     .forEach(id -> rackEvents.publish(id, "RFID_STATUS_CHANGED", Map.of(
                         "source", event.type(), "deviceIds", deviceIds, "portIds", event.portIds())));

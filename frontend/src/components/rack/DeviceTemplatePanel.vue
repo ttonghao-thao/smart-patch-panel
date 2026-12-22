@@ -75,7 +75,7 @@ function portRect(port: DevicePort) {
           :height="portRect(port).height"
           rx="7"
           :fill="portColor(port)"
-          :stroke="selectedPortId === port.id ? '#3b82f6' : portColor(port)"
+          :stroke="selectedPortId === port.id ? '#0f172a' : portColor(port)"
         />
         <text
           v-if="mode === 'detail'"
@@ -147,6 +147,7 @@ function portRect(port: DevicePort) {
 }
 
 .device-port.is-selected rect {
+  paint-order: stroke fill;
   stroke-width: 10;
 }
 

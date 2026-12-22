@@ -20,7 +20,9 @@
   --spp-verification-correct: #187450;
   --spp-verification-error: #b53542;
   --spp-verification-unknown: #8d5b13;
-  --spp-verification-pending: #245dca;
+  --spp-verification-pending: #63748a;
+  --spp-verification-illegal_connect: #b53542;
+  --spp-verification-illegal_disconnect: #245dca;
   --spp-verification-idle: #63748a;
 
   --spp-chart-cpu: #245dca;

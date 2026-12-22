@@ -10,6 +10,7 @@ export interface LinkFilter {
   alertId?: number;
 }
 export interface LinkResult {
+  rfid?: import('../types/rackVisualization').RackRfid;
   planned_link_id: number;
   info_point_id?: number; registered_count?: number;
   location: string;
@@ -37,9 +38,9 @@ export interface LinkPage {
 const labels: Record<string,string> = {
   NOT_APPLICABLE:'不适用（直连）',
   ...healthLabels, UP:'UP', DOWN:'DOWN', FAILED:'失败', ONLINE:'在线', OFFLINE:'离线', UNREACHABLE:'DTU 不可达',
-  CORRECT:'UID 匹配', ERROR:'核验异常', MATCH:'符合登记', LOST:'未观测到登记 MAC', PENDING:'待核验',
+  IDLE:'空闲', CORRECT:'正确连接', ERROR:'核验异常', MATCH:'符合登记', LOST:'未观测到登记 MAC', PENDING:'核验中',
   VCT_FAULT:'近期 VCT 检测异常', CONNECT:'跳线插入', DISCONNECT:'跳线拔出', MOVE:'跳线移动',
-  ILLEGAL_CONNECT:'非法接入', ILLEGAL_DISCONNECT:'非法拔出',
+  ILLEGAL_CONNECT:'非法插入', ILLEGAL_DISCONNECT:'非法拔出',
   DEGRADED:'质量下降，建议检查接头并按需执行 VCT', AMBIGUOUS:'多个候选，无法确定改线端口',
   SUSPECTED_SWITCH_PORT_MOVE:'疑似交换机侧改线，请现场确认', DISCONNECTED_DOWN:'物理断开证据一致',
   DISCONNECTED_UP:'拔出后仍持续 UP，疑似接线与规划不符', CONNECTED_UP:'接通证据一致',

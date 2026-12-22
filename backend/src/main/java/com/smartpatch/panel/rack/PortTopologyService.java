@@ -29,8 +29,11 @@ public class PortTopologyService {
     @Value("${app.port-overview.snmp-stale-after:5m}")
     private Duration snmpStaleAfter = Duration.ofMinutes(5);
 
+    @org.springframework.beans.factory.annotation.Value("${app.link-verification.panel-stale-after:5m}")
+    private java.time.Duration panelAge = java.time.Duration.ofMinutes(5);
+
     public List<Map<String, Object>> plannedLinks(Long rackId) {
-        return jdbcTemplate.queryForList(
+        var links = jdbcTemplate.queryForList(
             """
                 select link.*, switch_device.rack_id as "switchRackId",panel_device.rack_id as "panelRackId",
                        coalesce(switch_device.rack_id<>panel_device.rack_id,false) as "crossRack",
@@ -117,6 +120,8 @@ public class PortTopologyService {
                 """,
             snmpStaleAfter.toMillis(), rackId
         );
+        PortLinkStatusService.attachRfid(jdbcTemplate, links, panelAge);
+        return links;
     }
 
     @Transactional

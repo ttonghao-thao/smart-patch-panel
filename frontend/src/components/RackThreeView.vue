@@ -1,9 +1,12 @@
 <script setup lang="ts">
+import { mapPortStatus } from '../utils/rackWorkbench';
+import { PORT_STATUS_COLOR } from './rack/panelUtils';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import type {
   PortLinkState,
+  RfidDisplay,
   RackDevice,
   RackPort,
   RackVisualizationSnapshot
@@ -29,15 +32,8 @@ let frame = 0;
 let resizeObserver: ResizeObserver | undefined;
 let clickable: THREE.Object3D[] = [];
 
-function stateColor(state: PortLinkState | undefined) {
-  return {
-    DIRECT: 0x0d9488,
-    IDLE: 0x94a3b8,
-    PENDING: 0x3b82f6,
-    CORRECT: 0x22c55e,
-    ERROR: 0xef4444,
-    UNKNOWN: 0xeab308
-  }[state || 'IDLE'];
+function stateColor(state: PortLinkState | RfidDisplay | undefined) {
+  return new THREE.Color(PORT_STATUS_COLOR[mapPortStatus(state)]).getHex();
 }
 
 function render() {
@@ -108,8 +104,7 @@ function render() {
       const portMesh = new THREE.Mesh(
         new THREE.BoxGeometry(portWidth, portHeight, 0.035),
         new THREE.MeshStandardMaterial({
-          color: stateColor(port.link_state),
-          emissive: props.selectedPortId === port.id ? 0x665500 : 0x000000
+          color: stateColor(port.rfid?.displayStatus ?? port.link_state)
         })
       );
       portMesh.position.set(
@@ -121,12 +116,16 @@ function render() {
       portPositions.set(port.id, portMesh.position.clone());
       clickable.push(portMesh);
       scene?.add(portMesh);
+      if (props.selectedPortId === port.id) {
+        portMesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(portMesh.geometry),
+          new THREE.LineBasicMaterial({ color: 0xffffff })));
+      }
       if (indicatorXPercent !== undefined && indicatorYPercent !== undefined) {
         const indicatorMesh = new THREE.Mesh(
           new THREE.SphereGeometry(Math.max(0.035, (rackWidth - 0.4) * Number(port.indicator_size_percent ?? 1.35) / 180), 12, 8),
           new THREE.MeshStandardMaterial({
-            color: stateColor(port.link_state),
-            emissive: stateColor(port.link_state),
+            color: stateColor(port.rfid?.displayStatus ?? port.link_state),
+            emissive: stateColor(port.rfid?.displayStatus ?? port.link_state),
             emissiveIntensity: port.link_state === 'ERROR' ? 0.45 : 0.25
           })
         );
@@ -147,7 +146,7 @@ function render() {
       const from = portPositions.get(Number(link.port_a_id));
       const to = portPositions.get(Number(link.port_b_id));
       if (from && to) {
-        addCable(from, to, stateColor(link.verification_state || 'PENDING'), true);
+        addCable(from, to, stateColor(link.rfid?.displayStatus || link.verification_state || 'PENDING'), true);
       }
     });
   }
@@ -212,7 +211,7 @@ function dispose() {
   cancelAnimationFrame(frame);
   frame = 0;
   scene?.traverse((object) => {
-    if (object instanceof THREE.Mesh) {
+    if (object instanceof THREE.Mesh || object instanceof THREE.LineSegments) {
       object.geometry.dispose();
       const materials = Array.isArray(object.material) ? object.material : [object.material];
       materials.forEach((material) => material.dispose());

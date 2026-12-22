@@ -1,13 +1,15 @@
 import type { TagProps } from 'element-plus';
 
-export type PortState = 'DIRECT' | 'CORRECT' | 'ERROR' | 'UNKNOWN' | 'PENDING' | 'IDLE';
+export type PortState = 'ILLEGAL_CONNECT' | 'ILLEGAL_DISCONNECT' | 'DIRECT' | 'CORRECT' | 'ERROR' | 'UNKNOWN' | 'PENDING' | 'IDLE';
 
 const STATE_META: Record<PortState, { label: string; type: TagProps['type'] }> = {
-  CORRECT: { label: '配线架 UID 匹配', type: 'success' },
+  ILLEGAL_CONNECT: { label: '非法插入', type: 'danger' },
+  ILLEGAL_DISCONNECT: { label: '非法拔出', type: 'primary' },
+  CORRECT: { label: '正确连接', type: 'success' },
   ERROR: { label: '错误', type: 'danger' },
   UNKNOWN: { label: '未知', type: 'warning' },
   DIRECT: { label: '直连信息点', type: 'info' },
-  PENDING: { label: '核验中', type: 'primary' },
+  PENDING: { label: '核验中', type: 'info' },
   IDLE: { label: '空闲', type: 'info' }
 };
 

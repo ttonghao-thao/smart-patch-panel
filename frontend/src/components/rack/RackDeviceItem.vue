@@ -3,7 +3,7 @@ import TypeIcon from "../../icons/TypeIcon.vue"
 import { computed, shallowRef } from 'vue';
 import type { DevicePort, RackDevice } from '../../types/rackWorkbench';
 import { fittedPanelSize } from '../../utils/rackGeometry';
-import { portTooltip } from './panelUtils';
+import { portColor, portTooltip } from './panelUtils';
 
 const props = defineProps<{
   device: RackDevice;
@@ -24,7 +24,7 @@ const emit = defineEmits<{
   portClick: [port: DevicePort];
 }>();
 
-const hasErrorPort = computed(() => props.device.ports.some((port) => port.status === 'error'));
+const hasErrorPort = computed(() => props.device.ports.some((port) => ['error', 'illegal-connect', 'illegal-disconnect'].includes(port.status)));
 const selected = computed(() => props.selectedDeviceId === props.device.id);
 const loadedImage = shallowRef<{ url: string; width: number; height: number }>();
 const imageSize = computed(() => {
@@ -68,11 +68,12 @@ function hotspotTitle(port: DevicePort) {
 
 function portStyle(port: DevicePort) {
   return {
+    backgroundColor: portColor(port),
     left: `${port.xRatio * 100}%`,
     top: `${port.yRatio * 100}%`,
     width: `${port.widthRatio * 100}%`,
     height: `${port.heightRatio * 100}%`,
-    clipPath: port.widthRatio * imageSize.value.width < 3 ? 'inset(-1px 10%)' : undefined
+    clipPath: props.selectedPortId !== port.id && port.widthRatio * imageSize.value.width < 3 ? 'inset(-1px 10%)' : undefined
   };
 }
 </script>
@@ -209,33 +210,14 @@ function portStyle(port: DevicePort) {
   min-height: 2px;
 }
 
-.rack-port-hotspot.idle {
-  background: rgba(148, 163, 184, 0.25);
-}
-
-.rack-port-hotspot.direct {
-  background: rgba(13, 148, 136, 0.5);
-}
-
-.rack-port-hotspot.normal {
-  background: rgba(34, 197, 94, 0.45);
-}
-
-.rack-port-hotspot.error {
-  background: rgba(239, 68, 68, 0.55);
-}
-
-.rack-port-hotspot.unknown {
-  background: rgba(234, 179, 8, 0.55);
-}
-
 .rack-port-hotspot:hover,
 .rack-port-hotspot.selected {
-  outline: 2px solid #3b82f6;
+  outline: 2px solid #0f172a;
+  box-shadow: 0 0 0 3px white;
   z-index: 4;
 }
 
-.rack-port-hotspot.planning-eligible {
+.rack-port-hotspot.planning-eligible:not(.selected) {
   outline: 2px solid rgba(14, 165, 233, 0.9);
   outline-offset: 1px;
 }
