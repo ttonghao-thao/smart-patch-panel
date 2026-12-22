@@ -183,8 +183,20 @@ jobs:
         working-directory: frontend
         env:
           UI_E2E_SCREEN_STATE: empty
-        run: npm run test:ui -- operations-screen.pw.ts
-      - name: Populate the isolated database and start the baseline frontend
+        run: npm run test:ui -- operations-screen.pw.ts --output=../build/ui-tests/empty
+      - name: Populate the isolated database
+        id: fixtures
+        run: |
+          docker compose --env-file "$RUNNER_TEMP/smart-patch-panel.env" exec -T postgres \
+            psql -v ON_ERROR_STOP=1 -U smart_patch -d smart_patch_panel < frontend/e2e/fixtures/operations-screen.sql
+      - name: Verify screen interactions and capture current frontend
+        working-directory: frontend
+        env:
+          UI_E2E_SCREEN_STATE: populated
+        run: npm run test:ui -- operations-screen.pw.ts --output=../build/ui-tests/current
+      - name: Start the reference frontend
+        id: reference
+        if: ${{ !cancelled() && steps.fixtures.outcome == 'success' }}
         shell: bash
         env:
           # The reference frontend predates the operations screen redesign.
@@ -202,16 +214,22 @@ jobs:
             docker logs screen-baseline
             exit 1
           fi
-          docker compose --env-file "$RUNNER_TEMP/smart-patch-panel.env" exec -T postgres \
-            psql -v ON_ERROR_STOP=1 -U smart_patch -d smart_patch_panel < frontend/e2e/fixtures/operations-screen.sql
           mkdir -p build/operations-screen-ci
           printf 'Before frontend: %s\nAfter frontend and shared backend: %s\n' "$BASE_SHA" "$GITHUB_SHA" > build/operations-screen-ci/versions.txt
-      - name: Verify screen interactions and capture before and after
+      - name: Verify and capture reference frontend
+        if: ${{ !cancelled() && steps.reference.outcome == 'success' }}
         working-directory: frontend
         env:
-          UI_E2E_SCREEN_STATE: populated
+          UI_E2E_SCREEN_STATE: baseline
           UI_E2E_BASELINE_URL: http://127.0.0.1:8089
-        run: npm run test:ui -- operations-screen.pw.ts
+        run: npm run test:ui -- operations-screen.pw.ts --grep @baseline --workers=1 --output=../build/ui-tests/baseline
+      - name: Inspect screen containers on failure
+        if: failure()
+        run: |
+          docker compose --env-file "$RUNNER_TEMP/smart-patch-panel.env" logs --tail=100 backend frontend
+          if docker inspect screen-baseline >/dev/null 2>&1; then
+            docker logs --tail=100 screen-baseline
+          fi
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -219,7 +237,7 @@ jobs:
           path: |
             build/operations-screen-ci/
             build/ui-tests/
-          if-no-files-found: ignore
+          if-no-files-found: warn
 
   cad-converter:
     name: CAD converter tests

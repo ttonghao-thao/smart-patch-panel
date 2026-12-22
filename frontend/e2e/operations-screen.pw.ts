@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 
 const state = process.env.UI_E2E_SCREEN_STATE;
 const baseline = process.env.UI_E2E_BASELINE_URL;
-const populated = state === 'populated';
+const populated = state === 'populated' || state === 'baseline';
 const screenshotDir = resolve('../build/operations-screen-ci');
 
 test.skip(state !== 'empty' && !populated, 'Runs against the isolated Compose screen fixtures.');
@@ -64,6 +64,44 @@ test('empty deployment distinguishes no data from zero and keeps the screen in v
   await screenshot(page, info, 'after-empty');
 });
 
+if (state === 'baseline') {
+  test('reference frontend @baseline', async ({ page }, info) => {
+    if (!baseline) throw new Error('Set UI_E2E_BASELINE_URL for the reference frontend.');
+    const start = Date.now();
+    const log = (message: string) => console.log(info.project.name, Date.now() - start, message);
+    const errors: string[] = [];
+    page.on('pageerror', error => {
+      errors.push(error.message);
+      log(error.message);
+    });
+    page.on('console', message => {
+      if (['warning', 'error'].includes(message.type())) log(message.text());
+    });
+    page.on('requestfailed', request => log(new URL(request.url()).pathname + ' ' + request.failure()?.errorText));
+    page.on('response', response => {
+      const path = new URL(response.url()).pathname;
+      if (path.startsWith('/api/') || !response.ok()) log(response.status() + ' ' + path);
+    });
+
+    // The legacy Vue component creates its WebGL host only after floors arrive.
+    const screen = new URL('/screen', baseline).href;
+    const [overview, twin] = await Promise.all([
+      page.waitForResponse(response => new URL(response.url()).pathname === '/api/screen/overview'),
+      page.waitForResponse(response => new URL(response.url()).pathname === '/api/screen/digital-twin'),
+      page.goto(screen)
+    ]);
+    expect(overview.status()).toBe(200);
+    expect(twin.status()).toBe(200);
+    await expect(page).toHaveURL(screen);
+    await expect(page.getByRole('navigation', { name: '楼层导航' }).getByRole('button')).toHaveCount(2);
+    await expect(page.locator('.digital-twin-canvas')).toBeVisible();
+    await expect(page.getByText('演示办公楼', { exact: true }).first()).toBeVisible();
+    log('canvas ready');
+    await screenshot(page, info, 'before');
+    expect(errors).toEqual([]);
+  });
+}
+
 test.describe('screen with spatial data', () => {
   test.skip(!populated);
 
@@ -85,12 +123,6 @@ test.describe('screen with spatial data', () => {
     await expect(alertPage).toBeOK();
     expect((await alertPage.json()).total).toBe(13);
 
-    if (baseline) {
-      await page.goto(new URL('/screen', baseline).href);
-      await expect(page.locator('.digital-twin-canvas')).toBeVisible();
-      await expect(page.getByText('演示办公楼', { exact: true }).first()).toBeVisible();
-      await screenshot(page, info, 'before');
-    }
     await page.goto('/screen');
     await expect(page.getByRole('region', { name: '全局核心指标' }).getByRole('link')).toHaveCount(6);
     await expect(page.getByRole('link', { name: /活跃告警/ }).locator('strong')).toHaveText('13');
