@@ -2,6 +2,8 @@
 
 ## 恢复检查点
 
+- RACK-09 · 2026-12-22 · fix/cad-recognition-audit。链路台账增加管理 / 操作列，复用机柜快照。前端 185 项、构建、三视口台账和诊断 9 项通过，现场 SNMP 待核，CI 用户离线确认。
+
 - PORT-02 · 2026-12-22 · fix/cad-recognition-audit。[交换机端口详情](changes/2026-12-22-switch-port-details.md)前端本地通过。无迁移和接口变更。现场核对 SNMP、配线架读数及跨页定位，CI 用户离线确认。
 
 - RACK-08 · 2026-12-22 · fix/cad-recognition-audit。[电子配线架五色](changes/2026-12-22-rfid.md)本地完成。V35 无迁移，MQTT 不变。后端 674、前端 181、三视口 63 项和独立 60 秒增量通过。现场插拔与灯色待核，CI 用户离线确认。
@@ -92,6 +94,7 @@
 - SCREEN-01 · 2026-12-12 · 基于 `12876ea` 完成双主题与楼层图纸适配。[本地回归](regression/operations-screen-digital-twin.md#图纸专项) 后仍需目标云端实图和长时间值守验证。
 
 - MON-01 · 2026-12-13 · 基于 `12876ea` 的设备监控与主动运维。[阶段记录](#mon-01)和[验收范围](regression/spp-network-operations.md#monitor-evidence)。本地通过，现场阻塞，未准入。恢复时先核对工作区和后续 SPP-TRAP 迁移，再补真实设备及云端验证。
+- RACK-09 本地完成。按[链路台账端口状态](FRONTEND_UI.md#链路台账端口状态rack-09)核对现场采集时间和状态组合。
 - RACK-08 本地完成。按[回归清单](regression/rack-and-port-link.md#rack-08-电子配线架五色)验收真机。
 - RACK-07 本地完成。按[链路详情与诊断](FRONTEND_UI.md#链路详情与诊断rack-07)与[回归清单](regression/rack-and-port-link.md#rack-07-链路详情与诊断)复核现场。
 - RACK-06 本地完成。按[复核接口](INTERFACES.md)与[机柜回归](regression/rack-and-port-link.md)检查跨柜采样、选择范围及设备响应。

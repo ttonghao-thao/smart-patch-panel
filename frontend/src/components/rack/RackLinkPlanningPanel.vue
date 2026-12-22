@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useAuthStore } from '../../stores/auth';
+import { displayTime } from '../../utils/operations';
 import { readUiPreference, writeUiPreference } from '../../utils/uiPreferences';
 import { rackLabel } from '../../types/rackDomains';
 import { useBasicData } from '../../composables/useBasicData'
@@ -239,6 +240,18 @@ function sampleFor(link: PortLink) {
   if (port?.plannedLinkId && port.plannedLinkId !== link.id) return;
   return port?.rfid ?? link.rfid;
 }
+function switchObservation(link: PortLink) {
+  const pair = [link.switch_admin_status || '—', link.switch_oper_status || '—'].join('/');
+  const time = displayTime(link.switch_observed_at);
+  switch (link.switch_diagnostic_status) {
+    case 'OBSERVED': return { label: pair, hint: `SNMP 管理状态/操作状态（运行） · ${pair} · ${time}` };
+    case 'UNBOUND': return { label: '未绑定', hint: '未绑定 SNMP 接口' };
+    case 'OFFLINE': return { label: '离线', hint: `交换机离线，上次记录 ${pair} · ${time}` };
+    case 'STALE': return { label: '已过期', hint: `SNMP 观测已过期，上次记录 ${pair} · ${time}` };
+    default: return { label: '—', hint: '暂无可确认的 SNMP 观测' };
+  }
+}
+
 function ledgerState(link: PortLink) {
   return sampleFor(link)?.displayStatus ?? link.verification_state;
 }
@@ -935,6 +948,11 @@ async function removeLink(link: PortLink) {
         <el-table-column label="交换机 / 端口" min-width="145" show-overflow-tooltip>
           <template #default="{row}">{{ [row.switch_device_id, row.switch_port_name].filter(Boolean).join(' / ') || '—' }}</template>
         </el-table-column>
+        <el-table-column label="管理 / 操作" width="126">
+          <template #default="{row}">
+            <span class="switch-observation" :title="switchObservation(row).hint">{{ switchObservation(row).label }}</span>
+          </template>
+        </el-table-column>
         <el-table-column v-if="explicitSelection" label="终点机柜" min-width="115" show-overflow-tooltip>
           <template #default="{row}">{{ row.port_b_id ? rackLabel(domains,row.panelRackId,row.panelRackName) : '直连' }}</template>
         </el-table-column>
@@ -1169,6 +1187,7 @@ async function removeLink(link: PortLink) {
 .ledger-bar { min-height: 36px; gap: 6px; }
 .ledger-bar .el-button { margin-left: 0; }
 .ledger-body :deep(.link-ledger-row--selected) { --el-table-tr-bg-color: var(--el-color-primary-light-9); }
+.switch-observation { display: block; overflow-wrap: anywhere; cursor: help; }
 .ledger-body :deep(tbody tr) { cursor: pointer; }
 
 .rack-link-planning-panel,

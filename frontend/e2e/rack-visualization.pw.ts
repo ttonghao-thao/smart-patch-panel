@@ -64,6 +64,8 @@ async function installRackApi(page: Page, role = 'ADMIN', live = false, direct =
     mapping_actual_jumper_uid: 'CCDD334455667788', panel_jumper_uid: 'AABB112233445566', panel_observed_at: '2026-12-22T10:24:10',
     switch_diagnostic_status: 'OBSERVED', switch_admin_status: 'UP', switch_oper_status: 'UP', switch_observed_at: '2026-12-22T10:24:30'
   });
+  if (live) Object.assign(staticLink, { switch_diagnostic_status: 'OBSERVED', switch_admin_status: 'UP', switch_oper_status: 'DOWN' });
+  if (direct) Object.assign(staticLink, { switch_diagnostic_status: 'STALE', switch_admin_status: 'UP', switch_oper_status: 'UP' });
   const links = [manual, staticLink];
   const writes: { path: string; data: Record<string, unknown> }[] = [];
   const available = device(16, 43, 0, 3);
@@ -1200,6 +1202,10 @@ test('link drawer separates samples and requests fresh single-link mapping data'
   });
   await openRack(page, 43);
   expect(reads).toBe(0);
+  const ledger = page.locator('.ledger-body');
+  await expect(ledger.getByText('管理 / 操作', { exact: true })).toBeVisible();
+  await expect(ledger.locator('.switch-observation')).toHaveText(['UP/UP', 'UP/DOWN']);
+  await expect(ledger.locator('.switch-observation').first()).toHaveAttribute('title', /10:24:30/);
   await page.locator('.ledger-body tbody tr').first().getByText('详情').click();
   const drawer = page.getByRole('dialog', { name: '链路详情与诊断' });
   await expect(drawer.locator('.states')).toContainText('DOWN');
@@ -1263,6 +1269,7 @@ test('link drawer supports direct read-only diagnosis and retry', async ({ page 
   const writes = await installRackApi(page, 'VIEWER', false, true);
   await page.route('**/api/link-health?*', route => route.fulfill({status:500, json:{ message:'读取失败' }}), {times:1});
   await openRack(page,43);
+  await expect(page.locator('.ledger-body .switch-observation')).toHaveText(['—', '已过期']);
   await page.locator('.ledger-body tbody tr').first().getByText('详情').click();
   const drawer = page.getByRole('dialog', {name:'链路详情与诊断'});
   await expect(drawer.getByRole('tab', {name:'交换机诊断'})).toHaveAttribute('aria-selected','true');
