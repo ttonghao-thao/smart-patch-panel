@@ -31,6 +31,7 @@
 | DTU-27 注册缺报 | 替代 DTU-26 对 REGISTER 数组等长的要求。注册缺报按 DTU-32 核对位置。普通状态过期仍按未知处理。 | [验收记录](changes/2026-12-19-register-gaps.md) |
 | DTU-26 级联监控 | 监控列表移除保留资产。展示及核对见 DTU-32。缺报与明确离线分别显示。 | [实施记录](changes/2026-12-19-cascade.md) |
 | ASSET-04 离线资产 | 离线保留归属。设备管理允许运维人员删除已确认离线的配线架，删除离线 DTU 时清理当前归属资产。替代 ADR-010 的禁止删除和 REGISTER 缺报失效规则 | [范围与验证](changes/2026-12-13-asset-ownership.md) |
+| MQTT 端口快照 | 单端口异常隔离。读卡失败或空 UID 与状态冲突时物理状态未知，不推断拔出或自动消警。 | [MQTT-PORT-01](changes/2026-12-23-port-snapshot.md) |
 | MQTT资产来源 | DTU/配线架由上报建档；资产资料与协议身份分离。通用事实写入及HTTP heartbeat旁路已按ADR-030关闭 | [ADR-010](decisions/ADR-010-mqtt-managed-device-assets.md)、[ADR-012](decisions/ADR-012-dtu-panel-model-policy-and-device-views.md) |
 | 数据库迁移基线 | 最终基线采用单一运行迁移链，版本维护在 [运行 Schema](DOMAIN_MODEL.md#schema)。旧链跨基线接管无通用升级路径 | [ADR-011](decisions/ADR-011-final-schema-baseline.md)、[ADR-033](decisions/ADR-033-reset-to-single-final-schema.md) |
 | 基础资料与业务身份 | 保留四种内置设备的身份及专项操作，新增通用分类。房间分类派生机柜资格，端口用途独立于接口。 | [基础资料](DOMAIN_MODEL.md#基础资料) |

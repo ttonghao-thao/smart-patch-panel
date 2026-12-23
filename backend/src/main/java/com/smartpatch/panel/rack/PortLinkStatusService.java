@@ -58,7 +58,9 @@ public class PortLinkStatusService {
             case "EXPECTED_UID_NOT_CONFIGURED" -> "新增标签，未设置期望 UID";
             case "UID_MISMATCH" -> "实测 UID 与期望不符";
             case "UNEXPECTED_DISCONNECT" -> "非法拔出，端口已断开";
-            case "EVIDENCE_UNAVAILABLE" -> "离线、缺报或观测过期，以下为最后记录";
+            case "EVIDENCE_UNAVAILABLE" -> "UNKNOWN".equals(physical) && sample != null
+                ? "端口读数不确定，请检查 RFID 读卡及上报状态"
+                : "离线、缺报或观测过期，以下为最后记录";
             default -> null;
         };
         return new PortStatusView.Rfid(uid, expected, sample, warning, reason, display, physical, fresh,

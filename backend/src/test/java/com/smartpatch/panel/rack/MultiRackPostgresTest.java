@@ -400,6 +400,47 @@ class MultiRackPostgresTest {
             argThat(p->p.at("/mappings/0/jumper_uid").isNull()),eq("admin"));
     }
 
+    @Test void mixedSnapshotPreservesAlarmUntilReliableRecovery() {
+        preparePanel();
+        jdbc.update("update nms_patch_panel_ports set applied_mapping_version=1, applied_expected_jumper_uid=null, alarm_active=true");
+        jdbc.update("update dtu_port_states set alarm_active=true");
+        var config = mock(MqttClientConfigService.class);
+        when(config.isCustomerAllowed("QA")).thenReturn(true);
+        var publisher = mock(ApplicationEventPublisher.class);
+        var processor = new MqttMessageProcessor(jdbc, mock(com.smartpatch.panel.phase2.AlertService.class),
+            new com.fasterxml.jackson.databind.ObjectMapper(), new MqttTopicRouter("线架系统"), config,
+            mock(MqttDiscoveryTracker.class), mock(com.smartpatch.panel.service.DeviceManagementService.class), tracker,
+            new PlannedLinkVerificationService(jdbc, events, publisher), publisher);
+        long poll = System.currentTimeMillis();
+        for (String status : List.of("ILLEGAL", "UNKNOWN", "CONNECTED", "DISCONNECTED")) {
+            long sample = ++poll;
+            tx.executeWithoutResult(s -> processor.process("线架系统/QA/patchpanel/qa/PANEL_qa_3/status", """
+                {"msg_id":"mixed_%s","timestamp":%d,"type":"STATUS","dtu_id":"qa","payload":{
+                 "panel_id":"PANEL_qa_3","address":3,"position":1,"online":true,"last_poll_time":%d,
+                 "ports":[{"port_id":1,"status":"%s","jumper_uid":null},
+                          {"port_id":9,"status":"ILLEGAL","jumper_uid":"65C3A145751F5301"}]}}
+                """.formatted(status,sample,sample,status)));
+            boolean unknown = !"DISCONNECTED".equals(status);
+            for (String table : List.of("dtu_port_states where port_id=1", "nms_patch_panel_ports where port_no=1")) {
+                var row = jdbc.queryForMap("select raw_dtu_status,physical_status,alarm_active from " + table);
+                assertEquals(status, row.get("raw_dtu_status"));
+                assertEquals(unknown ? "UNKNOWN" : "DISCONNECTED", row.get("physical_status"));
+                assertEquals(unknown, row.get("alarm_active"));
+            }
+            assertEquals(sample,jdbc.queryForObject("select physical_payload_timestamp from dtu_port_states where port_id=9 and physical_status='CONNECTED' and jumper_uid='65C3A145751F5301'",Long.class));
+            if (unknown) {
+                var detail = new com.smartpatch.panel.service.PortOverviewService(jdbc,
+                    new com.fasterxml.jackson.databind.ObjectMapper(), null, null, null).detail(2L);
+                assertEquals("UNKNOWN", detail.get("state"));
+                assertEquals(false, detail.get("telemetryKnown"));
+                assertEquals(true, detail.get("alarmActive"));
+                assertNull(detail.get("jumperUid"));
+                assertEquals(PortStatusView.RfidDisplay.UNKNOWN, new PortLinkStatusService(jdbc).statusesForRack(2L).get(0).rfid().displayStatus());
+                assertEquals("PANEL_STATUS_UNKNOWN", jdbc.queryForObject("select reason_code from planned_link_verifications where planned_link_id=1",String.class));
+            }
+        }
+    }
+
     @Test void panelStatusWithOnlyMsgIdDrivesConfirmedWriteAndResponse() {
         preparePanel();
         var config = mock(MqttClientConfigService.class);

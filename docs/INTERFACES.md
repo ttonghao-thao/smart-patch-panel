@@ -154,6 +154,8 @@ GET /api/port-overview/events为认证text/event-stream；只发变化标识，�
 | RESPONSE | original_msg_id、command、success、result、error_code、error_message；成功为0+对象result+null错误，失败为非0+null结果+非空错误字符串；错误码白名单见Validator |
 | 配置items | heartbeat_interval 10～3600、poll_interval_ms 100～10000、modbus_timeout_ms 200～5000、mqtt_keepalive 10～300、event_debounce_ms 0～5000、alarm_enabled布尔；其他键拒绝 |
 
+7.7 / 7.8 快照按端口隔离。面板结构错误仍拒收。无效编号跳过，重复编号、字段冲突或读卡失败写物理 `UNKNOWN`，当前 UID 为空，保留原报文。端口总览 `telemetryKnown=false`，机柜与链路核验显示未知，活动告警保持。硬件映射预览仍要求全量可信采样。EVENT、ALARM 和命令校验不变。
+
 逻辑端口1～24；address 1～127，position 为 1～128 的整数，REGISTER 和 Panel STATUS 均写入位置，跳线 STATUS 只校验位置；jumper_uid为16位大写hex。该表提炼主字段，完整字段以[协议源](线架系统功能需求与MQTT协议设计.md)对应消息章节为准，不因实现读取了额外字段而将其升级为协议要求。字段存在、null和必填条件的校验实现见[MqttProtocolValidator.java](../backend/src/main/java/com/smartpatch/panel/mqtt/MqttProtocolValidator.java)，Topic路由见[MqttTopicRouter.java](../backend/src/main/java/com/smartpatch/panel/mqtt/MqttTopicRouter.java)。
 
 跳线状态是配线架端观测，不能构造精确跳线对。

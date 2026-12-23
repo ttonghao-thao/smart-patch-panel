@@ -207,10 +207,7 @@ public final class MqttProtocolValidator {
         validateIdentity(payload, dtuId);
         requireBoolean(payload, "online");
         requireLong(payload, "last_poll_time");
-        JsonNode ports = requireArray(payload, "ports");
-        for (JsonNode port : ports) {
-            validatePortSnapshot(port);
-        }
+        requireArray(payload, "ports");
     }
 
     static void validateJumperStatusPayload(JsonNode payload) {
@@ -218,10 +215,7 @@ public final class MqttProtocolValidator {
         for (JsonNode panel : panels) {
             requireText(panel, "panel_id");
             validatePosition(panel);
-            JsonNode ports = requireArray(panel, "ports");
-            for (JsonNode port : ports) {
-                validatePortSnapshot(port);
-            }
+            requireArray(panel, "ports");
         }
     }
 
@@ -419,17 +413,32 @@ public final class MqttProtocolValidator {
         return node.get(field).asText();
     }
 
-    private static void validatePortSnapshot(JsonNode port) {
-        requirePortId(port, "port_id");
-        String status = requireText(port, "status");
-        validatePortStatus(status);
-        String jumperUid = requiredNullableJumperUid(port, "jumper_uid");
-        if (("UNKNOWN".equals(status) || "DISCONNECTED".equals(status)) && jumperUid != null) {
-            throw new MqttProtocolException("MQTT " + status + " port status must use null jumper_uid");
+    record PortSnapshot(String rawStatus, String physicalStatus, String uid, String issue) {
+        boolean known() {
+            return !"UNKNOWN".equals(physicalStatus);
         }
-        if (("CONNECTED".equals(status) || "ILLEGAL".equals(status)) && jumperUid == null) {
-            throw new MqttProtocolException("MQTT " + status + " port status requires jumper_uid");
+    }
+
+    // Called only after the envelope and panel identity have passed validation.
+    static PortSnapshot portSnapshot(JsonNode port, boolean duplicate) {
+        String status = port.path("status").asText("");
+        boolean validStatus = PORT_STATUSES.contains(status);
+        if (duplicate || !validStatus) {
+            return new PortSnapshot("UNKNOWN", "UNKNOWN", null, duplicate ? "DUPLICATE_PORT" : "INVALID_STATUS");
         }
+        JsonNode uid = port.path("jumper_uid");
+        if (uid.isMissingNode()) {
+            return new PortSnapshot(status, "UNKNOWN", null, "MISSING_UID_FIELD");
+        }
+        if ("UNKNOWN".equals(status) || "DISCONNECTED".equals(status)) {
+            return uid.isNull() ? new PortSnapshot(status, status, null, null)
+                : new PortSnapshot(status, "UNKNOWN", null, "UNEXPECTED_UID");
+        }
+        if (!uid.isTextual() || !JUMPER_UID.matcher(uid.textValue()).matches()
+            || "0000000000000000".equals(uid.textValue())) {
+            return new PortSnapshot(status, "UNKNOWN", null, uid.isNull() ? "NULL_UID" : "INVALID_UID");
+        }
+        return new PortSnapshot(status, "CONNECTED", uid.textValue(), null);
     }
 
     private static void validateOtaStatusPayload(JsonNode payload) {
@@ -498,12 +507,6 @@ public final class MqttProtocolValidator {
     private static void validateAlarmType(String alarmType) {
         if (!ALARM_TYPES.contains(alarmType)) {
             throw new MqttProtocolException("Invalid MQTT alarm_type: " + alarmType);
-        }
-    }
-
-    private static void validatePortStatus(String status) {
-        if (!PORT_STATUSES.contains(status)) {
-            throw new MqttProtocolException("Invalid MQTT port status: " + status);
         }
     }
 

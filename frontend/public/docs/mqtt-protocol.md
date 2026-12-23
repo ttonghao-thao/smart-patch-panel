@@ -838,6 +838,22 @@ add 43 00 CRC_L CRC_H
 | `ports[].status` | string | 是 | `DISCONNECTED` / `CONNECTED` / `ILLEGAL` / `UNKNOWN` |
 | `ports[].jumper_uid` | string/null | 是 | 当前读到的 UID；读卡失败时可填 `null` |
 
+**端口采样与异常隔离（同样适用于 7.8）**
+
+字段必须存在。读卡失败时 DTU 应上报 `UNKNOWN` 和 JSON `null`。成功轮询并确认端口空闲时才上报 `DISCONNECTED` 和 JSON `null`。字符串 `"UNKNOWN"`、空串和全零 UID 均不能用作实测标签。
+
+| 上报组合 | 平台物理状态 | 处理 |
+|---|---|---|
+| `CONNECTED` 或 `ILLEGAL` + 有效 UID | `CONNECTED` | 保留原始状态，使用当前 UID 核验 |
+| `DISCONNECTED` + `null` | `DISCONNECTED` | 结合期望判断空闲或异常断开 |
+| `UNKNOWN` + `null` | `UNKNOWN` | 读卡失败，不能推断拔出 |
+| `ILLEGAL` 或 `CONNECTED` + `null` | `UNKNOWN` | 兼容现场异常报文，无法确认接入或拔出 |
+| 缺字段、状态与 UID 冲突、UID 非法或同一 ports 数组内端口号重复 | `UNKNOWN` | 仅影响对应端口，当前实测 UID 置空 |
+
+平台保留原报文。缺失、非整数或超出 1～24 的端口号无法定位，跳过该项，不补猜编号。其余端口和面板通信状态照常更新。消息头、面板身份和数组结构仍需通过校验。
+
+未知采样不产生拔出结论、不自动解除活动告警，也不将历史 UID 当作本次读数。后续按采样时间接纳有效观测，符合已应用映射时才允许自动恢复。明确的非法拔出告警仍按 7.6 处理。状态查询收到回包不代表每个端口都已取得可信读数。
+
 ### 7.8 跳线状态汇总（上行）
 
 **主题：** `线架系统/{customer_id}/jumper/{dtu_id}/status`
@@ -885,6 +901,8 @@ add 43 00 CRC_L CRC_H
 | `panels[].ports[].port_id` | int | 是 | 端口号 |
 | `panels[].ports[].status` | string | 是 | 端口状态 |
 | `panels[].ports[].jumper_uid` | string/null | 是 | 跳线 UID |
+
+端口组合、读卡失败和异常隔离规则见 7.7。
 
 > 旧文档此处只包含单个 `panel_id`，但主题为 `jumper/{dtu_id}/status`，语义应为 DTU 下全部面板汇总。新版改为 `panels` 数组。
 

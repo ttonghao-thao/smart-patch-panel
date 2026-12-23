@@ -580,14 +580,50 @@ class MqttMessageProcessorTest {
         verify(jdbcTemplate, never()).update(contains("set status = ?"), any(Object[].class));
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {
+        "{\"status\":\"UNKNOWN\",\"jumper_uid\":null}",
+        "{\"status\":\"CONNECTED\",\"jumper_uid\":null}",
+        "{\"status\":\"ILLEGAL\",\"jumper_uid\":null}",
+        "{\"status\":\"DISCONNECTED\"}",
+        "{\"status\":\"CONNECTED\",\"jumper_uid\":\"0000000000000000\"}",
+        "{\"status\":\"CONNECTED\",\"jumper_uid\":1234567890123456}",
+        "{\"status\":\"ILLEGAL\",\"jumper_uid\":\"bad\"}",
+        "{\"status\":\"INVALID\",\"jumper_uid\":null}"
+    })
+    void unresolvedReadNeverSuppliesCurrentUid(String json) throws Exception {
+        var reading = MqttProtocolValidator.portSnapshot(objectMapper.readTree(json), false);
+        assertThat(reading.physicalStatus()).isEqualTo("UNKNOWN");
+        assertThat(reading.uid()).isNull();
+    }
+
     @Test
-    void rejectsInvalidPortAndAlarmFieldCombinationsBeforeBusinessStateMutation() {
-        assertThatThrownBy(() -> processor.process(
+    void jumperSnapshotSkipsInvalidIdsAndQuarantinesDuplicates() {
+        processor.process("线架系统/CUST_001/jumper/DTU_001/status", """
+            {"msg_id":"jmp_mixed","timestamp":1718092800000,"dtu_id":"DTU_001","type":"STATUS",
+             "payload":{"panels":[{"panel_id":"PANEL_001","position":1,"ports":[
+             null,{"port_id":1.2},{"port_id":25},{"port_id":"2"},
+             {"port_id":7,"status":"DISCONNECTED","jumper_uid":null},
+             {"port_id":7,"status":"CONNECTED","jumper_uid":"65C3A145751F5301"},
+             {"port_id":9,"status":"ILLEGAL","jumper_uid":"65C3A145751F5301"}]}]}}
+            """);
+        verify(jdbcTemplate, times(2)).update(contains("insert into dtu_port_states"), any(Object[].class));
+        verify(jdbcTemplate).update(contains("insert into dtu_port_states"), eq(7L), eq("PANEL_001"),
+            eq(7), eq("UNKNOWN"), eq(null), eq(null), eq(null), eq("UNKNOWN"), eq("UNKNOWN"),
+            eq(1718092800000L), eq(1718092800000L));
+    }
+
+    @Test
+    void isolatesInvalidSnapshotButStillRejectsInvalidAlarm() {
+        processor.process(
             "线架系统/CUST_001/patchpanel/DTU_001/PANEL_DTU_001_1/status",
             """
                 {"msg_id":"status_bad_combo","timestamp":1718092800000,"dtu_id":"DTU_001","type":"STATUS","payload":{"panel_id":"PANEL_DTU_001_1","address":1,"position":1,"online":true,"last_poll_time":1718092800000,"ports":[{"port_id":1,"status":"DISCONNECTED","jumper_uid":"32E59506090104E0"}]}}
                 """
-        )).isInstanceOf(MqttProtocolException.class).hasMessageContaining("DISCONNECTED");
+        );
+        verify(jdbcTemplate).update(contains("insert into dtu_port_states"), eq(7L), eq("PANEL_DTU_001_1"),
+            eq(1), eq("UNKNOWN"), eq(null), eq(null), eq(null), eq("DISCONNECTED"), eq("UNKNOWN"),
+            eq(1718092800000L), eq(1718092800000L));
 
         assertThatThrownBy(() -> processor.process(
             "线架系统/CUST_001/patchpanel/DTU_001/PANEL_001/alarm",
@@ -875,9 +911,10 @@ class MqttMessageProcessorTest {
             """;
         when(jdbcTemplate.queryForObject("select id from dtu_controllers where customer_id = ? and code = ?", Long.class, "CUST_001", "DTU_001")).thenReturn(7L);
 
-        assertThatThrownBy(() -> processor.process("线架系统/CUST_001/patchpanel/DTU_001/PANEL_DTU_001_1/status", json))
-            .isInstanceOf(MqttProtocolException.class)
-            .hasMessageContaining("jumper_uid");
+        processor.process("线架系统/CUST_001/patchpanel/DTU_001/PANEL_DTU_001_1/status", json);
+        verify(jdbcTemplate).update(contains("insert into dtu_port_states"), eq(7L), eq("PANEL_DTU_001_1"),
+            eq(1), eq("UNKNOWN"), eq(null), eq(null), eq(null), eq("UNKNOWN"), eq("UNKNOWN"),
+            eq(1718092795000L), eq(1718092795000L));
     }
 
     @Test

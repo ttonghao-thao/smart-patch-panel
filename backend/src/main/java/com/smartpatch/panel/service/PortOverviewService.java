@@ -538,7 +538,7 @@ public class PortOverviewService {
         if ("ELECTRONIC_PATCH_PANEL".equals(deviceType)) {
             return Boolean.TRUE.equals(port.get("panelOnline"))
                 && "ONLINE".equals(port.get("dtuOnlineStatus"))
-                && Set.of("DISCONNECTED", "CONNECTED", "ILLEGAL").contains(rawStatus);
+                && !"UNKNOWN".equals(port.get("state"));
         }
         if (!"ONLINE".equals(port.get("snmpOnlineStatus"))
             || port.get("nmsSwitchPortId") == null
