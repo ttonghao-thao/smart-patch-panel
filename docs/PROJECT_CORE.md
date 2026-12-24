@@ -4,7 +4,7 @@ smart-patch-panel 管理楼宇、弱电空间、机柜、设备、端口及规�
 
 平台接收 DTU 上报，用配线架实测 RFID 核验规划，独立采集交换机 SNMP 并提供受控 SSH/Telnet VCT。支持交换机端口直连信息点，直连无配线架实测证据。CAD 识别先产生候选，再经复核发布。独立巡检、园区 GIS/光缆、通用 DWG/GeoJSON 和桌面客户端处于当前范围外。生产状态与剩余验收见 [恢复检查点](TASK_BOARD.md#恢复检查点)。
 
-MQTT 协议源为 `docs/线架系统功能需求与MQTT协议设计.md`。CAD 原始交付要求见 [B 级说明](<CAD-DXF文件交付与系统处理说明（B级）.docx>)，差异按 [CAD 任务](TASK_BOARD.md#cad) 核对。
+MQTT 协议源为 `docs/线架系统功能需求与MQTT协议设计v3.md`（v3.0，取代旧文档的 MQTT 章节）。配线架功能需求与 DTU↔配线架 MODBUS-RTU 协议见[设备协议](线架系统功能需求与MQTT协议设计.md)。v3 适配的方案取舍、决定和验证证据分别见[适配方案](SPP-mqtt-v3-design.md)、[ADR-036](decisions/ADR-036-mqtt-protocol-v3.md)和[变更记录](changes/2026-12-24-mqtt-v3.md)。CAD 原始交付要求见 [B 级说明](<CAD-DXF文件交付与系统处理说明（B级）.docx>)，差异按 [CAD 任务](TASK_BOARD.md#cad) 核对。
 
 ## 文档分工
 
@@ -16,6 +16,6 @@ MQTT 协议源为 `docs/线架系统功能需求与MQTT协议设计.md`。CAD �
 | [INTERFACES](INTERFACES.md) · [DEPLOYMENT](DEPLOYMENT.md) | 接口、协议和参数 · 部署、取证与恢复步骤 |
 | [FRONTEND_UI](FRONTEND_UI.md) · [DECISIONS](DECISIONS.md) · [LESSONS_LEARNED](LESSONS_LEARNED.md) | UI 规范 · 有效决定及替代关系 · 复发问题经验 |
 
-历史设计、原始需求与证据从 [archive](archive/README.md)、[changes](changes/README.md)、[decisions](decisions/README.md)、[regression](regression/README.md) 按需查阅。
+历史设计、原始需求与证据从 [archive](archive/README.md)、[changes](changes/README.md)、[decisions](decisions/README.md)、[regression](regression/README.md) 按需查阅。专项方案（如 [MQTT v3 适配](SPP-mqtt-v3-design.md)）记录取舍和设计依据，现行规则仍以上表核心文档为准。
 
 V23 扩展信息点接入设备、多级关系与终端变化监控。接入设备按需轻量登记，采集范围取决于现场开放的标准表。见[实施与验收](changes/2026-12-17-access.md)。

@@ -601,7 +601,7 @@ async function syncPlannedLinkMapping(link: PortLink, mode: 'CURRENT' | 'CLEAR')
       `/racks/${link.rack_id}/planned-links/${link.id}/mapping-sync`,
       { mode }
     );
-    ElMessage.info(`映射命令已发布，正在等待 7.11 response（命令 ${data.commandId}）`);
+    ElMessage.info(`映射命令已发布，正在等待 3.8 response（命令 ${data.commandId}）`);
     startMappingPolling(data.commandId, link.rack_id);
   } catch (error) {
     mappingSyncingLinkId.value = undefined;
@@ -699,7 +699,7 @@ async function confirmMappings() {
       `/racks/${preview.rackId}/mapping-sync/dtus/${preview.dtuId}/live-preview/confirm`,
       { queryId: preview.queryId, reviewId: preview.reviewId, panelIds, approvedIds: approvals.value, confirmClear: confirmedClear.value }
     );
-    ElMessage.info(`已发布 ${data.mappingCount} 条映射，正在等待 7.11 response（命令 ${data.commandId}）`);
+    ElMessage.info(`已发布 ${data.mappingCount} 条映射，正在等待 3.8 response（命令 ${data.commandId}）`);
     if (mounted) {
       recheck.value = preview;
       mappingSyncingDtuId.value = preview.dtuId;
@@ -749,7 +749,7 @@ async function waitForMappingCommand(commandId: number, rackId: number) {
     }
     await new Promise((resolve) => window.setTimeout(resolve, 2000));
   }
-  throw new Error('等待 DTU 7.11 response 超时，规划链路未移除');
+  throw new Error('等待 DTU 3.8 response 超时，规划链路未移除');
 }
 
 onUnmounted(stopMappingPolling);
@@ -781,7 +781,7 @@ async function removeLink(link: PortLink) {
   try {
     if (hasManagedMapping(link)) {
       await ElMessageBox.confirm(
-        `该链路仍保存期望或已应用 RFID 映射。建议先向 DTU ${link.dtu_code || link.dtu_id || '-'} 下发清除，收到 7.11 成功响应后再移除规划；也可仅移除规划并保留设备侧映射。`,
+        `该链路仍保存期望或已应用 RFID 映射。建议先向 DTU ${link.dtu_code || link.dtu_id || '-'} 下发清除，收到 3.8 成功响应后再移除规划；也可仅移除规划并保留设备侧映射。`,
         '映射仍受管理',
         {
           type: 'warning',

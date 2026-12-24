@@ -285,11 +285,13 @@ public class NmsDtuPortalController {
         String checksumType = requiredAnyText(body, "固件校验算法不能为空", "checksumType", "checksum_type")
             .toUpperCase(Locale.ROOT)
             .replace("-", "");
-        if (!"MD5".equals(checksumType) && !"SHA256".equals(checksumType)) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "固件校验算法仅支持 MD5 或 SHA256");
-        }
+        int checksumLength = switch (checksumType) {
+            case "SHA256" -> 64;
+            case "SHA1" -> 40;
+            case "MD5" -> 32;
+            default -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "固件校验算法仅支持 MD5、SHA1 或 SHA256");
+        };
         String checksum = requiredAnyText(body, "固件校验值不能为空", "checksum");
-        int checksumLength = "SHA256".equals(checksumType) ? 64 : 32;
         if (checksum.length() != checksumLength || !checksum.matches("[0-9a-fA-F]+")) {
             throw new ResponseStatusException(
                 HttpStatus.BAD_REQUEST,
@@ -432,7 +434,7 @@ public class NmsDtuPortalController {
                 id
             );
             if (!"CUSTOM".equalsIgnoreCase(recordSource)) {
-                throw new ResponseStatusException(HttpStatus.CONFLICT, "通过 7.14 同步的 DTU 不允许编辑或删除");
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "通过 5.1 发现同步的 DTU 不允许编辑或删除");
             }
         } catch (EmptyResultDataAccessException e) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "DTU 不存在", e);

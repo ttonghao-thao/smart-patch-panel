@@ -42,4 +42,19 @@ class PortLinkStatusServiceTest {
 
         assertEquals(PortLinkState.ERROR, status.state());
     }
+
+    @Test
+    void displayComparesUidsByHardwareCardNumber() {
+        long now = System.currentTimeMillis();
+        java.time.Duration fresh = java.time.Duration.ofMinutes(5);
+
+        assertEquals(PortStatusView.RfidDisplay.CORRECT, PortLinkStatusService.display(
+            true, true, now, fresh, "CONNECTED", "65C3A145751F5301", "A145751F5301"));
+        assertEquals(PortStatusView.RfidDisplay.CORRECT, PortLinkStatusService.display(
+            true, true, now, fresh, "CONNECTED", "FFFFA145751F5301", "65C3A145751F5301"));
+        assertEquals(PortStatusView.RfidDisplay.ILLEGAL_CONNECT, PortLinkStatusService.display(
+            true, true, now, fresh, "CONNECTED", "65C3A145751F5302", "65C3A145751F5301"));
+        assertEquals(PortStatusView.RfidDisplay.ILLEGAL_DISCONNECT, PortLinkStatusService.display(
+            true, true, now, fresh, "DISCONNECTED", null, "A145751F5301"));
+    }
 }

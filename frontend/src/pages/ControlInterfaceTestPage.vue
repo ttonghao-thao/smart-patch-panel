@@ -381,7 +381,7 @@ onUnmounted(resetCommandResult);
 
     <div class="control-test-toolbar">
       <div>
-        <strong>MQTT 7.10 下行控制指令</strong>
+        <strong>MQTT v3 第 4 章下行控制指令</strong>
         <span>OTA_UPGRADE 请在“固件升级”菜单操作</span>
       </div>
       <el-button :icon="Refresh" :loading="loading" @click="loadOptions">刷新真实数据</el-button>

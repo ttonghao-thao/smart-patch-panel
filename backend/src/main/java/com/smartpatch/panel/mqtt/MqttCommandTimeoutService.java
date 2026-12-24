@@ -83,7 +83,7 @@ public class MqttCommandTimeoutService {
                 jdbcTemplate.update(
                     """
                     update nms_patch_panel_ports port
-                    set mapping_sync_status = 'FAILED', mapping_last_error_message = '等待 DTU 7.11 response 超时', updated_at = now()
+                    set mapping_sync_status = 'FAILED', mapping_last_error_message = '等待 DTU 3.8 response 超时', updated_at = now()
                     from nms_mapping_sync_targets target
                     where target.command_id = ?
                       and target.patch_panel_port_id = port.id

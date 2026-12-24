@@ -1,5 +1,6 @@
 package com.smartpatch.panel.rack;
 
+import com.smartpatch.panel.mqtt.JumperUid;
 import com.smartpatch.panel.rack.PortStatusView.RfidDisplay;
 import java.time.Duration;
 import java.util.LinkedHashMap;
@@ -19,7 +20,7 @@ public class PortLinkStatusService {
     private java.time.Duration staleAfter = java.time.Duration.ofMinutes(5);
 
     private static boolean validUid(String uid) {
-        return uid != null && uid.matches("[0-9A-Fa-f]{16}") && !"0000000000000000".equals(uid);
+        return JumperUid.isValid(uid);
     }
 
     public static RfidDisplay display(boolean planned, boolean online, Long sample, Duration limit,
@@ -28,7 +29,7 @@ public class PortLinkStatusService {
         if (!online || sample == null || sample < now - limit.toMillis() || sample > now + 30000)
             return RfidDisplay.UNKNOWN;
         if ("CONNECTED".equals(physical))
-            return planned && validUid(uid) && uid.equalsIgnoreCase(expected)
+            return planned && validUid(uid) && JumperUid.same(expected, uid)
                 ? RfidDisplay.CORRECT : RfidDisplay.ILLEGAL_CONNECT;
         if ("DISCONNECTED".equals(physical) && !validUid(uid))
             return validUid(expected) ? RfidDisplay.ILLEGAL_DISCONNECT : RfidDisplay.IDLE;

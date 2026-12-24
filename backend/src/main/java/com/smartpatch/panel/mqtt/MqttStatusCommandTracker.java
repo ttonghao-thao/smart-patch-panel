@@ -9,10 +9,10 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 
 /**
- * Correlates the status-topic replies defined by MQTT protocol 7.10 without
- * changing the wire protocol. A DTU may have only one outstanding query of a
- * given response kind, because status payloads deliberately do not carry
- * original_msg_id.
+ * Correlates the status-topic replies defined by MQTT protocol v3 section 4 without
+ * changing the wire protocol. A DTU may have only one outstanding query of a given
+ * response kind: periodic STATUS samples carry no original_msg_id, and the query
+ * replies that do carry it (v3 1.4) are not used for correlation.
  */
 @Service
 @RequiredArgsConstructor
@@ -148,7 +148,7 @@ public class MqttStatusCommandTracker {
             jdbcTemplate.update(
                 """
                 update nms_patch_panel_ports port
-                set mapping_sync_status = 'FAILED', mapping_last_error_message = '等待 DTU 7.11 response 超时', updated_at = now()
+                set mapping_sync_status = 'FAILED', mapping_last_error_message = '等待 DTU 3.8 response 超时', updated_at = now()
                 from nms_mapping_sync_targets target
                 where target.command_id = ?
                   and target.patch_panel_port_id = port.id

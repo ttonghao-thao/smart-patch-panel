@@ -565,16 +565,39 @@ class MonitoringPostgresTest {
 
     @Test void registrationChecksAddressAndProtocolIdentity() {
         long t=System.currentTimeMillis()-5000;
-        long id=registerPanels(t,1,127);
+        long id=registerPanels(t,1,247);
         assertThat(monitoring.cascade(id).orElseThrow().summary().panels())
-            .anyMatch(p -> "PANEL_GAP27_127".equals(p.get("panel_id")));
-        org.assertj.core.api.Assertions.assertThatThrownBy(() -> registerPanels(t+1,1,128))
+            .anyMatch(p -> "PANEL_GAP27_247".equals(p.get("panel_id")));
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> registerPanels(t+1,1,248))
             .hasMessageContaining("address");
-        org.assertj.core.api.Assertions.assertThatThrownBy(() -> processor.process(
-            "线架系统/CUST_001/patchpanel/GAP27/PANEL_GAP27_127/status","""
-            {"msg_id":"wrong29","timestamp":%d,"dtu_id":"GAP27","type":"STATUS",
-             "payload":{"panel_id":"PANEL_GAP27_127","address":1,"position":1,"online":true,"last_poll_time":%d,"ports":[]}}
-            """.formatted(t+2,t+2))).hasMessageContaining("panel_id");
+        // The same panel_id reported under another address stays a conflict instead of rebinding the asset.
+        processor.process(
+            "线架系统/CUST_001/patchpanel/GAP27/PANEL_GAP27_247/status","""
+            {"msg_id":"wrong247","timestamp":%d,"dtu_id":"GAP27","type":"STATUS",
+             "payload":{"panel_id":"PANEL_GAP27_247","address":1,"position":1,"online":true,"last_poll_time":%d,"ports":[]}}
+            """.formatted(t+2,t+2));
+        assertThat(jdbc.queryForList("select address from dtu_panels where dtu_id=? and active",Integer.class,id))
+            .containsExactly(247);
+    }
+
+    @Test void registrationAcceptsCustomPanelIdWithoutChangingAssetIdentity() {
+        long t=System.currentTimeMillis()-5000;
+        processor.process("线架系统/CUST_001/dtu/GAP27/register","""
+            {"msg_id":"regCustom%d","timestamp":%d,"dtu_id":"GAP27","type":"REGISTER",
+            "payload":{"network_type":"cellular","firmware_version":"lab","uptime":2000,"panel_count":1,
+            "panels":[{"panel_id":"RACK-A-P01","address":5,"position":1}]}}
+            """.formatted(t,t));
+        long id=jdbc.queryForObject("select id from dtu_controllers where code='GAP27'",Long.class);
+        assertThat(jdbc.queryForMap("select panel_id,address,position from dtu_panels where dtu_id=?",id))
+            .containsEntry("panel_id","RACK-A-P01").containsEntry("address",5).containsEntry("position",1);
+        assertThat(jdbc.queryForObject(
+            "select device_id from devices where id=(select device_id from dtu_panels where dtu_id=?)",String.class,id))
+            .isEqualTo("PANEL_GAP27_5");
+        processor.process("线架系统/CUST_001/patchpanel/GAP27/RACK-A-P01/status","""
+            {"msg_id":"customStatus%d","timestamp":%d,"dtu_id":"GAP27","type":"STATUS",
+             "payload":{"panel_id":"RACK-A-P01","address":5,"position":1,"online":true,"last_poll_time":%d,"ports":[]}}
+            """.formatted(t+1000,t+1000,t+1000));
+        assertThat(jdbc.queryForObject("select online from dtu_panels where dtu_id=?",Boolean.class,id)).isTrue();
     }
 
     @Test @WithMockUser(roles="ADMIN")

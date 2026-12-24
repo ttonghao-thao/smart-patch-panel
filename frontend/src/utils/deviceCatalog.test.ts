@@ -58,7 +58,7 @@ describe('current system management requirements', () => {
     expect(routerSource).toContain("path: 'phase2/device-models', redirect: '/system/device-info'");
   });
 
-  it('tests all 7.10 commands except OTA with real DTU topology and protected dispatch', () => {
+  it('tests all v3 section 4 commands except OTA with real DTU topology and protected dispatch', () => {
     expect(controlInterfaceTestSource).toContain("http.get('/system/control-interface-test/options')");
     expect(controlInterfaceTestSource).toContain('/system/control-interface-test/dtus/${dtuId}/topology');
     expect(controlInterfaceTestSource).toContain("http.post<DispatchResult>('/system/control-interface-test/commands'");
@@ -181,8 +181,10 @@ describe('current system management requirements', () => {
     expect(systemConfigSource).toContain('@click="testConnection(row, reload)"');
     expect(systemConfigSource).not.toContain('<strong>MQTT 客户端配置</strong>');
     expect(dtuConfigSource).toContain('确认 DTU 参数下发');
-    expect(dtuConfigSource).toContain('value="SELECTED">指定 DTU');
-    expect(dtuConfigSource).toContain('v-model="selected" multiple');
+    // Protocol v3 has no APPLY_DTU_CONFIG: DTUs are configured through the tenant broadcast only.
+    expect(dtuConfigSource).not.toContain('value="SELECTED">指定 DTU');
+    expect(dtuConfigSource).toContain('全部 DTU（按租户广播）');
+    expect(dtuConfigSource).not.toContain('v-model="selected" multiple');
     expect(systemConfigSource).not.toContain('<span>控制</span>');
     expect(systemConfigSource).not.toContain('7.15 DTU 批量配置广播（下行/上行）');
     expect(dtuConfigSource).toContain('v-model="customer"');

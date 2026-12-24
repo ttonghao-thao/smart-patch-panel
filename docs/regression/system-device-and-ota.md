@@ -77,10 +77,12 @@
 - [ ] 广播发布成功展示真实 `msgId`，等待覆盖 DTU 最多 3 秒随机延迟的 5 秒平台窗口后自动刷新 DTU 列表和当前监控数据。
 - [ ] 发现请求状态接口按 requestId 返回响应数量、设备列表和 5 秒超时状态；页面不得把“已发布”提示为“DTU 已响应”。
 - [ ] 未启用 MQTT 配置时不发布广播并给出明确提示；已启用但未配置 `customer_id` 时允许发布全租户发现广播。
-- [ ] 【系统配置】7.15 区块标题为“DTU批量配置广播”，不显示“控制”标签、单台验证 DTU、`APPLY_DTU_CONFIG` 按钮或广播结果说明文案；广播表单直接提交 `CONFIG`，保留 `config_version`、`force_apply` 和六项 `items`。
+- [ ] 【系统配置】配置广播按 v3 5.2 提交，不显示“控制”标签、单台验证 DTU、`APPLY_DTU_CONFIG` 按钮或广播结果说明文案；表单直接提交 `CONFIG`，保留 `config_version`、`force_apply` 和六项 `items`。
+- [ ] 【DTU 参数】“下发对象”只有“全部 DTU（按租户广播）”一项，没有指定 DTU 的入口；页面提示 Modbus 超时、MQTT 保活、事件防抖三项在当前固件只保存不生效。直接调用接口时 `scope=SELECTED` 返回 400，`retry-preview` 和 `retry` 返回 409；历史页的重试按钮置灰并有提示，历史指定范围的任务和尝试记录仍可查看。
+- [ ] v3 固件 DTU 对同版本、非强制的配置广播回 `success=true`、`error_code=1011`：平台接收该回包，对应目标记未知并在任务详情保留错误码 1011，不记成功，须人工核查。
 - [ ] “租户ID”是必选下拉，选项来自 DTU REGISTER 写入的未归档 `dtu_controllers`（`record_source = MQTT`）中的非空去重 `customer_id`；无选项时不能提交，手工篡改为空或未注册租户由后端拒绝。
 - [ ] 选择 DTU批量配置广播的租户ID后点击页面空白处，下拉菜单关闭但已选 `customer_id` 文字仍完整可见；发布按钮继续读取同一表单值，选择框不得被同行参数压缩到只剩箭头。
-- [ ] 发布成功后写入 `mqtt_broadcast_operations`，页面按消息 ID 查询每台 DTU 的 7.11 `BROADCAST_CONFIG` response、成功/失败、错误信息和超时状态；不把发布结果冒充设备已应用。
+- [ ] 发布成功后写入 `mqtt_broadcast_operations`，页面按消息 ID 查询每台 DTU 的 3.8 `BROADCAST_CONFIG` response、成功/失败、错误信息和超时状态；不把发布结果冒充设备已应用。
 - [ ] MQTT 客户端配置表的“测试”“编辑”“删除”在同一操作行显示，操作列宽度足够，不发生换行。
 - [ ] DTU监控大屏不出现新增、编辑、删除、DTU名称和数据来源；选择框只显示 `dtu_id`，刷新与发现保持可用。
 - [ ] `POST/PUT/DELETE /api/dtus` 均拒绝台账写入；从未 REGISTER 的历史自定义 DTU 归档且不出现在监控列表。
@@ -110,33 +112,35 @@
 
 ## OTA
 
-- [ ] 页面可下载文件名为 `manifest.yml` 的模板，内容包含 `firmware_version`、`checksum`、`checksum_type`、`force_upgrade` 及 checksum 生成说明。
-- [ ] ZIP 缺少标准 manifest、包含多个 manifest/多个 BIN、解压后超限、非法 `force_upgrade`、checksum 位数或实际值错误时均返回明确错误，且不落盘固件。
+- [ ] 【固件升级】和 DTU 管理页直接上传 `.tar.gz` 应用包（内含 `firmware/firmware.json`、`backend/**`、`frontend/dist/**`），页面不再提供 manifest 模板下载，也不接受 `.zip`。
+- [ ] 包内缺少 `firmware/firmware.json`、JSON 非法或没有版本字段、超过 `APP_FIRMWARE_MAX_FILE_SIZE_BYTES`、扩展名不是 `.tar.gz` 时均返回明确错误，且不落盘固件；成功时返回包内版本、字节数和整包 SHA-256。
 - [ ] 【系统配置】页面不显示 `APP_MQTT_*` 启动同步与 Gateway 单运行配置提示，配置维护和“测试”操作仍可正常使用。
 - [ ] 【固件升级】不显示“支持 .zip”标签、升级闭环说明或总设备/待升级/升级中/已升级/升级失败汇总卡。
 - [ ] “刷新状态”与“搜索 DTU / customer_id / 版本”处于同一工具栏，点击后仍调用真实 `/api/ops-monitor/dtus`，状态单选筛选和 5 秒自动刷新保持有效。
 - [ ] DTU 列表与监控大屏的 `customer_id + dtu_id` 一致。
-- [ ] ZIP 校验 manifest、固件、文件大小和 checksum，返回 HTTP/HTTPS 地址。
+- [ ] 上传返回可访问的 HTTP/HTTPS 地址，不能是浏览器 blob 地址；`ota-upgrade` 接受 MD5、SHA1、SHA256，校验值位数不符返回 400。
 - [ ] 无权限账号无法上传或升级。
 - [ ] 单台/批量下发显示真实命令号；“已下发”不显示为“升级完成”。
-- [ ] 正确展示 DOWNLOADING/VERIFYING/FLASHING/SUCCESS/FAILED 及 1021~1025。
+- [ ] 正确展示 DOWNLOADING/VERIFYING/FLASHING/SUCCESS/FAILED 及 1021~1025、9999。
 - [ ] 新 OTA 下发后只读取发布时间之后、目标版本一致的 status，并只读取 `original_msg_id` 等于最新命令号的 response；旧任务消息不得污染状态。
 - [ ] `response.success=true`、`restart_required=true` 或 `ota_status=SUCCESS` 时仍显示等待重启确认，命令不提前完成；重启后 register 新版本与目标版本一致才确认最终成功。
 - [ ] 1021~1025 分别提示无需升级、校验值、下载地址/网络、固件写入和存储空间处理建议；FAILED 缺少错误码时也不得显示为 `-`。
 
-## 7.10 控制接口测试
+<a id="710-控制接口测试"></a>
+## 控制接口测试（v3 第 4 章）
 
 - [ ] 【系统】菜单向 `SUPER_ADMIN/ADMIN/OPERATOR` 展示“控制接口测试”，其他角色不可见且直接访问路由或接口不能下发命令。
 - [ ] 页面 command 只包含 `SET_PORT_LED`、`READ_PANEL_STATUS`、`QUERY_JUMPER_STATUS`、`QUERY_ENV_SENSOR`、`SYNC_PORT_MAPPING`、`SYNC_ALL_MAPPING`、`QUERY_DTU_STATUS`、`REBOOT`；不得出现 `OTA_UPGRADE`。
 - [ ] DTU 下拉只读取未归档 `dtu_controllers`；配线架只读取所选 DTU 的活动 `dtu_panels`；端口只来自该配线架统一设备端口、`dtu_port_states` 或 `nms_patch_panel_ports`，页面和接口不得生成 1~24 模拟端口。
 - [ ] 手工篡改请求中的 DTU、panel_id 或 port_id 时，后端拒绝不属于当前真实拓扑的数据，且不得发布 MQTT。
-- [ ] 每种命令的 target/params 与 7.10 一致；`READ_PANEL_STATUS` 支持单配线架或 `all`，`SYNC_ALL_MAPPING` 每项必须选择真实 panel_id 和 port_id，空 jumper_uid 明确转换为 `null`。
+- [ ] 每种命令的 target/params 与 v3 第 4 章一致；`READ_PANEL_STATUS` 支持单配线架或 `all`，`SYNC_ALL_MAPPING` 每项必须选择真实 panel_id 和 port_id，空 jumper_uid 明确转换为 `null`，卡号可填 12 位或 16 位。
 - [ ] `REBOOT` 下发前有二次确认；发布成功展示真实 commandNo、mqttMsgId 和 MQTT Topic，并明确“已发布”不等于 DTU 已执行成功。
 - [ ] 成功或发布失败写入 `nms_operation_logs`，action 为 `MQTT_CONTROL_TEST`；命令本身继续写入 `commands` 和 `command_logs`，通过 response/status 确认最终结果。
-- [ ] `SET_PORT_LED`、`SYNC_PORT_MAPPING`、`SYNC_ALL_MAPPING`、`REBOOT` 只通过7.11 `response` 主题结束命令；不得把状态主题当作这些命令的成功响应。
-- [ ] `READ_PANEL_STATUS`、`QUERY_JUMPER_STATUS`、`QUERY_ENV_SENSOR`、`QUERY_DTU_STATUS` 分别只通过7.10规定的 `patchpanel/.../status`、`jumper/{dtu_id}/status`、`env/{dtu_id}/sensor`、`dtu/{dtu_id}/status` 结束命令，不等待7.11 response；同一 DTU 同种查询不能并发等待，`READ_PANEL_STATUS(all)` 必须等待下发时活动配线架的全部状态。
+- [ ] `SET_PORT_LED`、`SYNC_PORT_MAPPING`、`SYNC_ALL_MAPPING`、`REBOOT` 只通过 3.8 `response` 主题结束命令；不得把状态主题当作这些命令的成功响应。
+- [ ] `READ_PANEL_STATUS`、`QUERY_JUMPER_STATUS`、`QUERY_ENV_SENSOR`、`QUERY_DTU_STATUS` 分别只通过 v3 第 4 章规定的 `patchpanel/.../status`、`jumper/{dtu_id}/status`、`env/{dtu_id}/sensor`、`dtu/{dtu_id}/status` 结束命令，不等待 3.8 response；同一 DTU 同种查询不能并发等待，`READ_PANEL_STATUS(all)` 必须等待下发时活动配线架的全部状态。
+- [ ] v3 固件把 `READ_PANEL_STATUS` 回包发在面板状态主题（`type=RESPONSE`）：回包列入结果区并写入命令日志，但不改变端口状态，也不提前完成查询。
 - [ ] 下发成功后结果区每 2 秒轮询 `GET /api/system/control-interface-test/commands/{commandId}`，展示最终 `success/failed/timeout` 状态、`resultMessage`、`errorCode`、`errorMessage`、响应/完成时间及 `command_logs` 时间线；到达终态或离开页面后停止轮询。
-- [ ] 结果区打印已关联上行报文的实际 Topic 和完整 JSON。7.11 成功回包可读 `payload.result`，失败回包可读错误详情。状态查询可查看对应状态数据，查询全部配线架时按收到的顺序逐条显示，包括等待其余配线架期间收到的回包。
+- [ ] 结果区打印已关联上行报文的实际 Topic 和完整 JSON。3.8 成功回包可读 `payload.result`，失败回包可读错误详情，其 `result` 可为空对象、`error_code` 可缺省。状态查询可查看对应状态数据，查询全部配线架时按收到的顺序逐条显示，包括等待其余配线架期间收到的回包。
 - [ ] DTU 未在 60 秒内上报规定的 response/status 主题时，命令记录为 `timeout`，页面停止轮询并提示“等待响应超时”，可通过「查询结果」按钮或【指令管理】继续确认。
 - [ ] 切换命令、切换 DTU 或重新下发时，上一次轮询立即停止并清空旧结果，不出现多条结果并存。
 - [ ] 无权限账号不能访问命令状态查询接口（沿用 `SUPER_ADMIN/ADMIN/OPERATOR`）。

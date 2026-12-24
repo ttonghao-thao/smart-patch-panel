@@ -73,10 +73,10 @@
 | 型号配置 | PUT /api/device-model-management/models/{id}/configuration；panel-configuration为受限样张/端口保存；removed_port_ids必须与服务端差集一致；字段由DeviceModelManagementService解析 |
 | 规划创建/预检 | POST /api/racks/{rackId}/planned-links及/precheck；portAId/portBId（亦接受snake_case），portBId 为空表示直连，portAId 必须是交换机端口主键，直连创建必填 infoPointId；label 可选 |
 | 移动/信息点 | PATCH .../planned-links/{linkId}/endpoint：movingEnd、targetPortId、expectedVersion、可选traceId（接受snake_case）；PUT .../info-point：仅经配线架的手工链路允许 infoPointId 为空 |
-| 核验/映射 | POST .../{linkId}/verify 向目标 panel_id 发送 READ_PANEL_STATUS，发布成功返回 PENDING；无有效目标、离线或同类查询在途返回 409，缺少规划返回 404；7.7 完成查询，目标端口缺失、旧回包及超时记 UNKNOWN；单端 mapping-sync 保留 VALUE / CLEAR，直接 CURRENT 或省略模式返回 409，采用现场值走下述实时预览。历史恢复保留 GET all/preview 和 POST all，仅用于已保存策略重发；GET mapping-sync/commands/{commandId}读结果 |
+| 核验/映射 | POST .../{linkId}/verify 向目标 panel_id 发送 READ_PANEL_STATUS，发布成功返回 PENDING；无有效目标、离线或同类查询在途返回 409，缺少规划返回 404；3.5 的 STATUS 采样完成查询，目标端口缺失、旧回包及超时记 UNKNOWN；单端 mapping-sync 保留 VALUE / CLEAR，直接 CURRENT 或省略模式返回 409，采用现场值走下述实时预览。历史恢复保留 GET all/preview 和 POST all，仅用于已保存策略重发；GET mapping-sync/commands/{commandId}读结果 |
 | 控制测试 | POST /api/system/control-interface-test/commands：{dtuId,command,target,params}，dtuId为DTU台账主键；options/topology提供真实选择；GET commands/{commandId}读取结果和关联的MQTT回包 |
 | MQTT配置 | POST/PUT /api/system/mqtt-configs：client_id/broker_uri/username/password/root_topic/customer_id/enabled；client_id由环境约束；专用响应脱敏；root_topic支持多层并统一规范化。管理员 POST /api/system/mqtt-configs/{id}/test 返回 id、mqtt_status、message。启用行复用已订阅连接或立即建立长期连接，失败开启新一轮重试。停用行只短暂探测 |
-| 发现/配置下发 | POST /api/mqtt/broadcast/discover可带customerId/customer_id。POST /config含customer_id、scope=ALL或SELECTED、SELECTED时含非空dtu_ids、config_version、可选force_apply及items；ALL走租户广播并由GET config/{messageId}跟踪，SELECTED逐台创建APPLY_DTU_CONFIG命令并返回commands及PUBLISHED/PARTIAL_FAILED/FAILED |
+| 发现/配置下发 | POST /api/mqtt/broadcast/discover可带customerId/customer_id。POST /config含customer_id、scope=ALL、config_version、可选force_apply及items，走租户广播并由GET config/{messageId}跟踪；scope=SELECTED返回400，当前DTU固件不支持指定设备下发 |
 | SNMP扫描 | POST /api/scan-jobs选择起止IPv4范围，只筛选已有合规交换机；GET /{id}和/{id}/results读取持久化进度/结果 |
 | VCT | POST /api/nms-vct/manual使用query devicePortId优先、兼容switchPortId、impactConfirmed；202返回异步任务，GET /jobs/{jobId}读取，非同步检测值 |
 | 服务中心 | GET /api/service/commands聚合查询，位置来自当前资产；广播无单台位置；不提供生产页运行/取消入口 |
@@ -95,7 +95,7 @@
 
 表内请求例子为字段结构说明，不是可直接使用的现场参数。服务端详细校验来源：[DeviceModelManagementService.java](../backend/src/main/java/com/smartpatch/panel/service/DeviceModelManagementService.java)、[RackTopologyController.java](../backend/src/main/java/com/smartpatch/panel/controller/RackTopologyController.java)、[ControlInterfaceTestService.java](../backend/src/main/java/com/smartpatch/panel/service/ControlInterfaceTestService.java)、[SystemMqttConfigController.java](../backend/src/main/java/com/smartpatch/panel/controller/SystemMqttConfigController.java)、[MqttBroadcastService.java](../backend/src/main/java/com/smartpatch/panel/mqtt/MqttBroadcastService.java)、[ScanController.java](../backend/src/main/java/com/smartpatch/panel/controller/ScanController.java)、[NmsVctController.java](../backend/src/main/java/com/smartpatch/panel/controller/NmsVctController.java)。
 
-控制测试状态接口的 `responses` 按接收顺序返回已关联的上行报文。每条包含实际 `topic` 和完整信封的缩进 JSON 文本 `payloadText`。7.11 命令返回结束该命令的回包，状态查询返回已满足等待项的回包，查询全部配线架时可在等待期间逐条查看。没有可读取的关联报文时返回 `[]`。
+控制测试状态接口的 `responses` 按接收顺序返回已关联的上行报文。每条包含实际 `topic` 和完整信封的缩进 JSON 文本 `payloadText`。3.8 命令返回结束该命令的回包，状态查询返回已满足等待项的回包，查询全部配线架时可在等待期间逐条查看。READ_PANEL_STATUS 发在面板状态主题上的回包（type=RESPONSE）也列入，仅作证据，不完成查询。没有可读取的关联报文时返回 `[]`。
 
 <a id="exceptions"></a>
 ### 兼容入口约束
@@ -133,30 +133,30 @@ GET /api/port-overview/events为认证text/event-stream；只发变化标识，�
 | {root}/{customer_id}/dtu/{dtu_id}/response | 上行RESPONSE |
 | {root}/{customer_id}/patchpanel/{dtu_id}/{panel_id}/event | 上行EVENT |
 | {root}/{customer_id}/patchpanel/{dtu_id}/{panel_id}/alarm | 上行ALARM |
-| {root}/{customer_id}/patchpanel/{dtu_id}/{panel_id}/status | 上行STATUS |
+| {root}/{customer_id}/patchpanel/{dtu_id}/{panel_id}/status | 上行STATUS；READ_PANEL_STATUS回包为RESPONSE |
 | {root}/{customer_id}/jumper/{dtu_id}/status | 上行STATUS汇总 |
 | {root}/{customer_id}/env/{dtu_id}/sensor | 上行STATUS环境采样 |
 | {root}/broadcast/dtu/discover、{root}/broadcast/dtu/config | 下行DISCOVER/CONFIG；租户在Payload筛选 |
 
-通用信封为msg_id、timestamp（Unix毫秒）、dtu_id、type、payload；广播dtu_id为PLATFORM。LWT允许省略msg_id/timestamp。Topic、信封和panel载荷身份大小写精确匹配；绑定运行租户时拒绝其他租户，空配置租户表示当前Broker内不限制单一租户。
+通用信封为msg_id、timestamp（Unix毫秒）、dtu_id、type、payload；广播dtu_id为PLATFORM。LWT允许省略msg_id/timestamp。对控制指令的响应在信封顶层和payload各带一份original_msg_id，平台从payload读取。Topic、信封和panel载荷身份大小写精确匹配；绑定运行租户时拒绝其他租户，空配置租户表示当前Broker内不限制单一租户。
 
 上行消息按协议定义处理字段；信封、payload及嵌套数组对象中的非规范新增字段一律忽略，不校验其类型、格式或值，不映射到业务字段，不影响规范字段的校验和处理。原始收件箱及消息审计仍完整保留报文。`panel_uid`只在设备侧RS485地址配置中定义，不属于REGISTER、Panel STATUS或Jumper STATUS的MQTT字段，携带时按新增字段忽略。
 
 | Payload分支 | 当前主字段与校验 |
 |---|---|
-| REGISTER | firmware_version、network_type、panel_count、uptime、panels；可选hardware_version、signal_strength、discovery_request_id；uptime为非负毫秒时长；panel_count 与数组长度各为 0～127，数量不符接收并告警；panel含panel_id/address/position |
-| DTU STATUS | network_status、panel_online/offline、mqtt_connected、rs485_status；可选 CPU/内存及 panel_count（0～127，省略保留）；OTA和LWT按独立分支校验 |
+| REGISTER | firmware_version、network_type、panel_count、uptime、panels；可选hardware_version、signal_strength、discovery_request_id；network_type为ethernet/wifi/cellular，兼容旧固件的4g/5g；uptime为非负毫秒时长；panel_count 与数组长度各为 0～247，数量不符接收并告警；panel含panel_id/address/position |
+| DTU STATUS | network_status、panel_online/offline、mqtt_connected、rs485_status；可选 CPU/内存及 panel_count（0～247，省略保留）；OTA和LWT按独立分支校验 |
 | EVENT | panel_id、port_id、event_id、event_type及jumper_uid/previous_jumper_uid；CONNECT新有旧空、DISCONNECT新空旧有、MOVE新旧均有且不同 |
 | ALARM | panel_id、port_id、alarm_type、severity、expected_jumper_uid、actual_jumper_uid；ILLEGAL_CONNECT实际UID与期望不同，ILLEGAL_DISCONNECT实际为空；WARNING/CRITICAL |
 | Panel STATUS | panel_id/position/address/online/last_poll_time/ports；ports含port_id、status、jumper_uid等快照字段 |
 | Jumper STATUS | panels数组，逐面板panel_id/position/ports；保留端口观测，按已确认的活动配线架关系更新运行状态与核验；未知配线架等待带地址的REGISTER或Panel STATUS建档 |
 | ENV | temperature/humidity/sensor_update_time可缺；无采样时间只记日志，不写读数；有效湿度0～100 |
-| RESPONSE | original_msg_id、command、success、result、error_code、error_message；成功为0+对象result+null错误，失败为非0+null结果+非空错误字符串；错误码白名单见Validator |
-| 配置items | heartbeat_interval 10～3600、poll_interval_ms 100～10000、modbus_timeout_ms 200～5000、mqtt_keepalive 10～300、event_debounce_ms 0～5000、alarm_enabled布尔；其他键拒绝 |
+| RESPONSE | original_msg_id、command、success、result、error_code、error_message；成功为success=true、error_code=0、对象result、null错误描述，BROADCAST_CONFIG幂等跳过为success=true且error_code=1011；失败为success=false、null或空对象result、非空错误描述，error_code缺省按0处理、非0须在白名单内；错误码白名单见Validator |
+| 配置items | heartbeat_interval 10～3600、poll_interval_ms 100～10000、modbus_timeout_ms 200～5000、mqtt_keepalive 10～300、event_debounce_ms 0～5000、alarm_enabled布尔；其他键拒绝。v3固件对mqtt_keepalive、modbus_timeout_ms、event_debounce_ms仅保存不生效 |
 
-7.7 / 7.8 快照按端口隔离。面板结构错误仍拒收。无效编号跳过，重复编号、字段冲突或读卡失败写物理 `UNKNOWN`，当前 UID 为空，保留原报文。端口总览 `telemetryKnown=false`，机柜与链路核验显示未知，活动告警保持。硬件映射预览仍要求全量可信采样。EVENT、ALARM 和命令校验不变。
+3.5 / 3.6 快照按端口隔离。面板结构错误仍拒收。无效编号跳过，重复编号、字段冲突或读卡失败写物理 `UNKNOWN`，当前 UID 为空，保留原报文。`UNKNOWN`、`DISCONNECTED` 带 UID，或 `CONNECTED` 缺少 UID，均视为读数不确定：端口总览 `telemetryKnown=false`，机柜与链路核验显示未知，活动告警保持。`ILLEGAL` 按 v3 分两种：带 UID 为非法插入，保留卡号并判已连接；空 UID 为读卡成功的非法拔出，判物理断开并作为可信采样。告警解除规则不变，仍要求实测卡号等于已应用期望，无卡只在无已应用期望时解除。硬件映射预览仍要求全量可信采样。EVENT、ALARM 和命令校验不变。
 
-逻辑端口1～24；address 1～127，position 为 1～128 的整数，REGISTER 和 Panel STATUS 均写入位置，跳线 STATUS 只校验位置；jumper_uid为16位大写hex。该表提炼主字段，完整字段以[协议源](线架系统功能需求与MQTT协议设计.md)对应消息章节为准，不因实现读取了额外字段而将其升级为协议要求。字段存在、null和必填条件的校验实现见[MqttProtocolValidator.java](../backend/src/main/java/com/smartpatch/panel/mqtt/MqttProtocolValidator.java)，Topic路由见[MqttTopicRouter.java](../backend/src/main/java/com/smartpatch/panel/mqtt/MqttTopicRouter.java)。
+逻辑端口1～24；address 1～247，position 为 1～247 的整数，REGISTER 和 Panel STATUS 均写入位置，跳线 STATUS 只校验位置。REGISTER 的 position 为列表顺序，Panel STATUS 的 position 默认等于 address，两处口径不同时以较新样本覆盖。panel_id 默认 `PANEL_{dtu_id}_{address}`，DTU 可经 `panel_id_mapping` 自定义；平台要求非空、不超过128字符、不含 `/`、`+`、`#` 和空白，不再要求等于默认形式，资产身份仍按 DTU + address 识别。上报 jumper_uid 为16位大写hex（前4位 DTU 前缀 + 后12位硬件卡号）；平台下发与比对按后12位卡号，期望值接受12位或16位，台账保留上报原值。该表提炼主字段，完整字段以[协议源](线架系统功能需求与MQTT协议设计v3.md)对应消息章节为准，不因实现读取了额外字段而将其升级为协议要求。字段存在、null和必填条件的校验实现见[MqttProtocolValidator.java](../backend/src/main/java/com/smartpatch/panel/mqtt/MqttProtocolValidator.java)，Topic路由见[MqttTopicRouter.java](../backend/src/main/java/com/smartpatch/panel/mqtt/MqttTopicRouter.java)。
 
 跳线状态是配线架端观测，不能构造精确跳线对。
 
@@ -166,33 +166,32 @@ CONTROL.payload={command,target,params}。下表target为报文目标，不是RE
 
 | command | target / params | 完成判据 |
 |---|---|---|
-| SET_PORT_LED | panel_id；port_id、led_mode=OFF/BLINK_RED/BLINK_GREEN/BLINK_BLUE | 7.11 response |
+| SET_PORT_LED | panel_id；port_id、led_mode=OFF/BLINK_RED/BLINK_GREEN/BLINK_BLUE | 3.8 response |
 | READ_PANEL_STATUS | panel_id或all | patchpanel status等待集合 |
 | QUERY_JUMPER_STATUS | all | jumper status |
 | QUERY_ENV_SENSOR | all | env sensor |
 | QUERY_DTU_STATUS | dtu | dtu status |
-| SYNC_PORT_MAPPING | panel_id；port_id、jumper_uid（null清除） | 7.11 response后更新已应用映射 |
-| SYNC_ALL_MAPPING | all；mappings 数组元素为 panel_id、port_id、jumper_uid，不下发 position | 7.11 response；范围为整个DTU |
-| REBOOT | dtu | 7.11 response |
-| APPLY_DTU_CONFIG | dtu；config_version、force_apply、items | 系统配置页选择一个或多个DTU后逐台创建正式命令；7.11 response关联命令，单台发布失败在批次commands中明确返回 |
-| OTA_UPGRADE | dtu；firmware_url、firmware_version、file_size、checksum_type、checksum、可选force_upgrade | 多阶段response/status，最终目标版本REGISTER确认 |
+| SYNC_PORT_MAPPING | panel_id；port_id、jumper_uid（12或16位，null清除） | 3.8 response后更新已应用映射 |
+| SYNC_ALL_MAPPING | all；mappings 数组元素为 panel_id、port_id、jumper_uid，不下发 position | 3.8 response；范围为整个DTU |
+| REBOOT | dtu | 3.8 response |
+| OTA_UPGRADE | dtu；firmware_url、firmware_version、file_size、checksum_type=MD5/SHA1/SHA256、checksum、可选force_upgrade | 多阶段response/status，最终目标版本REGISTER确认 |
 
-正式测试入口支持其中除OTA/APPLY的8种，OTA独立入口。四类查询由状态主题完成，不套用“每个命令一条response”的概括。正式response同时关联租户、DTU、命令、original_msg_id；查询、映射及OTA有准备/超时状态；旧通用run已关闭。
+正式测试入口支持其中除OTA的8种，OTA独立入口。v3 没有 `APPLY_DTU_CONFIG`，平台不再创建或下发该命令，历史任务与回包仍按 3.8 解码展示。四类查询由状态主题完成，不套用“每个命令一条response”的概括。READ_PANEL_STATUS 的回包发在面板状态主题（type=RESPONSE），按 original_msg_id、租户和 DTU 关联查询命令并写入命令日志；端口状态和查询完成仍由其后的 STATUS 采样驱动，回包不提前完成查询。正式response同时关联租户、DTU、命令、original_msg_id；查询、映射及OTA有准备/超时状态；旧通用run已关闭。
 
-发现广播以request_id关联REGISTER的discovery_request_id，可用空租户发现全部；配置下发要求明确已注册租户、config_version/items。ALL按BROADCAST_CONFIG response统计租户目标快照，SELECTED先整体校验所选DTU归属再逐台下发APPLY_DTU_CONFIG；发布、响应、完成及失败分别保留，不把发布成功当设备执行成功。
+发现广播以request_id关联REGISTER的discovery_request_id，可用空租户发现全部；配置下发只支持按已注册租户广播，要求明确租户、config_version/items，按BROADCAST_CONFIG response统计租户目标快照。success=true且error_code=1011表示设备已有同版本配置而跳过应用，任务记未知并保留1011，须人工核查。发布、响应、完成及失败分别保留，不把发布成功当设备执行成功。
 
 默认QoS=1；panel status/env订阅QoS=0，其余用配置值；下发retained=false。入站独立收件箱、未知DTU重放与错误持久化见[架构](ARCHITECTURE.md)。
 
-原始协议[源文件](线架系统功能需求与MQTT协议设计.md)与[帮助页副本](../frontend/public/docs/mqtt-protocol.md)当前一致。REGISTER 和配线架 STATUS 校验 panel_id 精确等于 `PANEL_{dtu_id}_{address}`，不符拒收；二者任一变化视为新资产，机柜/U位变化不改变身份。后续协议变更仍须同步源、副本、校验/处理器和测试，并明确设备兼容影响。
+原始协议[源文件](线架系统功能需求与MQTT协议设计v3.md)与[帮助页副本](../frontend/public/docs/mqtt-protocol.md)当前一致。REGISTER 和配线架 STATUS 不再要求 panel_id 等于 `PANEL_{dtu_id}_{address}`。资产身份按 DTU + address 识别，DTU 或 address 变化视为新资产，机柜/U位变化不改变身份；同一 DTU 上 panel_id 与 address 的对应关系与建档值不一致时，该条观测不更新状态，原报文保留在收件箱。v3 待设备方确认的四项（firmware.json 版本字段名、离线 STATUS 的 last_poll_time、position 口径、0x10 寄存器映射）见[变更记录](changes/2026-12-24-mqtt-v3.md)。后续协议变更仍须同步源、副本、校验/处理器和测试，并明确设备兼容影响。
 
-证据：[MqttStatusCommandTracker.java](../backend/src/main/java/com/smartpatch/panel/mqtt/MqttStatusCommandTracker.java)、[MqttCommandTimeoutService.java](../backend/src/main/java/com/smartpatch/panel/mqtt/MqttCommandTimeoutService.java)、[MqttBroadcastService.java](../backend/src/main/java/com/smartpatch/panel/mqtt/MqttBroadcastService.java)、[NmsMappingSyncService.java](../backend/src/main/java/com/smartpatch/panel/service/NmsMappingSyncService.java)、[MqttMessageProcessor.java](../backend/src/main/java/com/smartpatch/panel/mqtt/MqttMessageProcessor.java)。
+证据：[MqttStatusCommandTracker.java](../backend/src/main/java/com/smartpatch/panel/mqtt/MqttStatusCommandTracker.java)、[MqttCommandTimeoutService.java](../backend/src/main/java/com/smartpatch/panel/mqtt/MqttCommandTimeoutService.java)、[MqttBroadcastService.java](../backend/src/main/java/com/smartpatch/panel/mqtt/MqttBroadcastService.java)、[NmsMappingSyncService.java](../backend/src/main/java/com/smartpatch/panel/service/NmsMappingSyncService.java)、[MqttMessageProcessor.java](../backend/src/main/java/com/smartpatch/panel/mqtt/MqttMessageProcessor.java)。v3适配的方案取舍见[适配方案](SPP-mqtt-v3-design.md)，组件职责见[架构](ARCHITECTURE.md#mqtt-v3)。
 
 <a id="rs485"></a>
 ## RS485与外部设备责任
 
-设备协议为9600/8N1 Modbus-RTU：0x03读保持寄存器，0x06写单寄存器，0x40～0x44发现/分配/确认地址。LED寄存器0x0001值为(port_id << 8) | color_mode，模式0/1/2/3对应灭/红闪/绿闪/蓝闪；端口n卡号起始为0x0002+(n−1)×4，占4寄存器，CRC低字节在前。
+设备协议为9600/8N1 Modbus-RTU：0x03读保持寄存器，0x06写单寄存器，0x10写多寄存器（v3固件用其下发24路期望卡号，寄存器映射待设备方补充），0x40～0x44发现/分配/确认地址。LED寄存器0x0001值为(port_id << 8) | color_mode，模式0/1/2/3对应灭/红闪/绿闪/蓝闪；端口n卡号起始为0x0002+(n−1)×4，占4寄存器，CRC低字节在前。
 
-具体帧和时序仅引用[设备协议第6章](线架系统功能需求与MQTT协议设计.md#6-dtu-与配线架间协议modbus-rtu)，平台无固件或串口执行实现，不能把文档示例及127节点上限称作现场实测。
+具体帧和时序仅引用[设备协议第6章](线架系统功能需求与MQTT协议设计.md#6-dtu-与配线架间协议modbus-rtu)，平台无固件或串口执行实现，不能把文档示例及247地址上限称作现场实测。
 
 <a id="switch"></a>
 ## SNMP、SSH与VCT
@@ -217,7 +216,7 @@ VCT只使用固定Huawei VRP/H3C Comware/Cisco IOS适配器；接口名严格校
 
 任务状态PENDING/RUNNING/COMPLETED/FAILED/UNSUPPORTED；检测结果NORMAL/FAULT/FAILED/UNSUPPORTED/UNKNOWN。每交换机同一时刻最多一个等待/执行任务，保存四线对、长度、故障距离和受限原始回显；结果由[VctResultParser.java](../backend/src/main/java/com/smartpatch/panel/service/vct/VctResultParser.java)解析。impactConfirmed是实际影响确认；任务受理不等于完成，实机兼容性未验收。
 
-OTA ZIP要求单manifest.yml/.yaml和单bin，校验大小及MD5/SHA256实际值；返回可访问HTTP(S)地址，不能给DTU浏览器blob地址。平台做URL结构校验，授权域名、下载安装和回退属于设备侧责任。[NmsDtuPortalController.java](../backend/src/main/java/com/smartpatch/panel/controller/NmsDtuPortalController.java)。
+OTA固件包为v3 4.9的`.tar.gz`应用包，内含`firmware/firmware.json`、`backend/**`、`frontend/dist/**`。`POST /api/dtus/firmware/upload`以multipart的file上传，仅限ADMIN、SUPER_ADMIN，只接受`.tar.gz`：流式落盘到`uploads/firmware/`并计算整包SHA-256，读取包内`firmware/firmware.json`的`firmware_version`（或`version`）作为版本，不整包读入内存、不解包到磁盘。单包上限`APP_FIRMWARE_MAX_FILE_SIZE_BYTES`（默认64 MiB），`firmware.json`不超过64KB，读到清单前累计扫描不超过256 MiB或20000个条目。返回firmwareVersion、firmwareUrl、relativeUrl、fileSize、checksum、checksumType=SHA256、forceUpgrade=false；被拒或无法解析的包返回400并删除已落盘文件。`POST /api/dtus/{id}/ota-upgrade`接受firmwareUrl、firmwareVersion、fileSize、checksumType（MD5/SHA1/SHA256）、checksum及可选forceUpgrade，校验下载地址为HTTP(S)及校验值位数。授权域名、下载安装和回退属于设备侧责任。[NmsDtuPortalController.java](../backend/src/main/java/com/smartpatch/panel/controller/NmsDtuPortalController.java)、[DtuFirmwarePackageService.java](../backend/src/main/java/com/smartpatch/panel/service/DtuFirmwarePackageService.java)。
 
 <a id="import"></a>
 ## 数据导入与导出
@@ -295,10 +294,11 @@ I29 内部契约已由用户批准。`jobId` 按正十进制 ASCII 字符串传�
 - 房间写入可提供 `classificationCode`；后端派生原有 `roomType`、`normalRoom`、`wiringRoom`。楼栋工作台 `roomType` 接受基础类别及细分编码。信息点接口的 `serviceType` 支持启用的自定义码；端口型号及实例增加 `port_purpose`。
 - 邮件配置保留 `/api/phase2/notification-configs`。新增 `smtp_security` 取值 NONE、STARTTLS_OPTIONAL、STARTTLS、TLS。管理员使用 `POST /api/system/mail/{id}/test` 提交 `email`。SMTP 接受后记录时间；通知记录使用 `GET /api/system/notifications`，支持关键词、状态和日期。
 - 测试指令使用 `/api/system/test-commands` 和 `/api/system/test-command-logs`，原控制测试接口及角色保留。生产指令查询排除有控制测试来源标记的指令。
-- `POST /api/dtu-config/tasks` 接受现有 `customer_id`、`scope`、`dtu_ids`、`config_version`、`items`、`force_apply`，以 UUID `Idempotency-Key` 去重，返回 202 和任务。管理员查询同一路径的历史以及 `/{id}`、`/{id}/targets`、`/{id}/attempts`。列表支持版本、租户、范围、状态、DTU 编号及日期过滤。
-- `POST /api/dtu-config/tasks/{id}/retry-preview` 接受可选目标记录 ID 数组 `targets`，返回每台是否可重试与排除原因。确认用 `POST /{id}/retry`，以 `attempts`（目标记录 ID → 预览对应的尝试 ID）、`confirmForce` 和 UUID `Idempotency-Key` 提交。返回受理数及跳过原因。参数从原任务读取。旧 `/api/mqtt/broadcast/config` 经同一任务执行，保留 msgId 或 commands 等旧结果。
-- 初次 ALL 继续广播。该租户满足有效条件的设备组成统计快照。快照外回包可查原报文。SELECTED 和重试使用定向 APPLY_DTU_CONFIG。后台广播等待 30 秒，定向等待 60 秒。未发送的过期任务记明确发布失败，已尝试且没有确定结果的记未知。
-- 回包通过现有协议校验并匹配原始消息、设备、租户、命令类型后，才进入任务执行证据。矛盾的成功回包不确认配置。1011 为拒绝回包，配置结果须人工核查。非强制未知重试依据同版本幂等条款，强制应用须再次确认并有前次未生效证据。较新或执行中的其他任务、不同参数占用同版本、身份变化均可阻止重试。
+- `POST /api/dtu-config/tasks` 接受 `customer_id`、`scope`（省略为ALL）、`dtu_ids`、`config_version`、`items`、`force_apply`，以 UUID `Idempotency-Key` 去重，返回 202 和任务。`scope=SELECTED` 返回 400：v3 没有对单台 DTU 下发配置的指令，当前固件不支持指定设备下发。管理员查询同一路径的历史以及 `/{id}`、`/{id}/targets`、`/{id}/attempts`。列表支持版本、租户、范围、状态、DTU 编号及日期过滤。
+- `POST /api/dtu-config/tasks/{id}/retry-preview` 和 `POST /{id}/retry` 当前返回 409，提示当前 DTU 固件不支持定向重试，请按租户重新下发配置。定向重试的实现、历史 SELECTED 任务和尝试记录均保留，未改表结构。旧 `/api/mqtt/broadcast/config` 经同一任务执行，`scope=SELECTED` 同样返回 400，其余保留 msgId 或 commands 等旧结果。
+- 下发只按租户广播。该租户满足有效条件的设备组成统计快照。快照外回包可查原报文。后台广播等待 30 秒。未发送的过期任务记明确发布失败，已尝试且没有确定结果的记未知。同版本已绑定其他参数或同租户有进行中的任务时返回 409。
+- 回包通过现有协议校验并匹配原始消息、设备、租户、命令类型后，才进入任务执行证据。矛盾的成功回包不确认配置。success=true且error_code=1011表示设备已有同版本配置、本次未应用，记未知并保留1011，须人工核查。
+- v3固件对`mqtt_keepalive`、`modbus_timeout_ms`、`event_debounce_ms`仅保存不生效，页面在下发前说明；协议取值范围照常校验。
 - `GET /api/dtu-config/tasks/legacy` 显示无法恢复目标快照的旧操作。旧任务保留实际已知状态，历史目标不从当前设备补猜。
 
 <a id="config"></a>
@@ -314,7 +314,7 @@ I29 内部契约已由用户批准。`jobId` 按正十进制 ASCII 字符串传�
 | 身份与时效 | `JWT_SECRET` 至少 32 字节。新库默认用 `APP_BOOTSTRAP_ADMIN_PASSWORD` 创建 `admin` 并要求首次改密。用户缓存默认 15s，WebSocket 一次性票据默认 30s，均在当前进程。按实际来源设置 `APP_CORS_ALLOWED_ORIGINS` |
 | 观测 | SNMP周期默认关闭、300s间隔；RFID 核验与独立 SNMP 诊断新鲜度分别默认 5m，后台每 10 秒检查失效或待重算的台账；DTU心跳超时180s、指标历史7天 |
 | VCT | APP_NMS_VCT_CREDENTIAL_KEY默认空，max-output-chars默认50000；存在代码不等于凭据已配置 |
-| 文件/CAD | 普通上传 20 MiB、CAD 256 MiB。Spring 文件 256 MB、请求 260 MB，Nginx 260m。转换参数 4 MiB、单文件结果 32 MiB、执行默认 600 秒。等待容量默认 20，计算并发为 1。Backend 连接 10 秒、响应读取 660 秒 |
+| 文件/CAD | 普通上传 20 MiB、DTU 固件包 64 MiB（`APP_FIRMWARE_MAX_FILE_SIZE_BYTES`，仅 `.tar.gz`）、CAD 256 MiB。Spring 文件 256 MB、请求 260 MB，Nginx 260m。转换参数 4 MiB、单文件结果 32 MiB、执行默认 600 秒。等待容量默认 20，计算并发为 1。Backend 连接 10 秒、响应读取 660 秒 |
 | Excel预览 | Compose 将 `APP_IMPORT_PREVIEW_*` 传给 Backend，默认 TTL 30m、MAX_ENTRIES 100、MAX_ROWS 50000、CLEANUP_DELAY_MS 60000，作用域为当前进程 |
 | CAD运行 | 本地及 Compose 都使用同一 CAD V2 HTTP 入口。Compose 默认运行上限 4 CPU / 8 GiB，无启动资源预留。内存加交换空间总上限等于内存上限，CPU 竞争时采用较低权重。进程组默认内存保护值 3,584 MiB，较低的 cgroup 上限会下调该值。单任务工作目录上限 2 GiB，同一执行令牌最多启动三次 |
 | 日志与时间 | Compose 业务包默认 INFO，可用 `BACKEND_LOG_LEVEL` 调整。非 Compose 默认 DEBUG，可能记录完整 MQTT Payload。业务动作审计取认证 Principal，协议原文与应用日志分别留存。Compose 时区默认 Asia/Shanghai，协议时间戳为 Unix 毫秒 |
@@ -418,7 +418,7 @@ Trap 汇总行增加最近一条 trap_id 和 port_check（UP、DOWN、UNKNOWN、
 | GET /api/racks/snapshots?rackIds=2,1,3 | 1–8 个同楼栋启用柜，按请求顺序去重，返回单柜快照数组。重复规划仅在首个关联柜的 plannedLinks 返回，双方仍有本柜端口状态。协同快照移除 snmpCommunity。 |
 | GET /api/racks/{rackId}/visualization | rack 增加 managementDomainIds、managementRelationSources、defaultManagementDomainId、domainLabel。设备 controllingDtuId 表示实控。 |
 | /api/racks/{rackId}/planned-links | 任一端柜可读写。返回 switchRackId、panelRackId、crossRack、controllingDtuId、switchDomain、version，保留 id 和 rack_id。POST 及 /precheck 沿用 portAId、portBId。PATCH /{linkId}/endpoint 传 movingEnd、targetPortId、expectedVersion。PUT /{linkId}/info-point 可携带 expectedVersion，DELETE /{linkId} 可用同名查询参数。旧调用省略版本仍可用。 |
-| GET /api/racks/{rackId}/mapping-sync/dtus/{dtuId}/all/preview | 沿用管理员授权及活动规划校验。rackPortCounts 按物理柜 ID 或“未上架”汇总。确认清除数量、外柜影响及设备 7.11 回包。 |
+| GET /api/racks/{rackId}/mapping-sync/dtus/{dtuId}/all/preview | 沿用管理员授权及活动规划校验。rackPortCounts 按物理柜 ID 或“未上架”汇总。确认清除数量、外柜影响及设备 3.8 回包。 |
 | GET /api/rack/planned-links/export | 导出活动规划 XLSX，含双端位置、设备、端口、信息点、域及实际控制者。该报表与静态导入模板分开。 |
 
 400 表示参数或端点条件不满足，403 表示无权操作，404 表示目标不在可操作范围或不存在。版本冲突、关联冲突和卸载保护返回 409 和可展示的 message。失败时重新读取，禁止把旧快照显示为新状态。
@@ -451,7 +451,7 @@ scope 表示已核对的二层网络与 VRF 组合，可用字母、数字、点
 ADMIN / SUPER_ADMIN 以 `/api/racks/{rackId}/mapping-sync/dtus/{dtuId}/live-preview` 为基址。
 
 - POST 发起 READ_PANEL_STATUS，返回 queryId、status。可选 linkId 限定活动链路的面板和待写端口。
-- GET `/{queryId}` 取得进度、total、missing，完成后取得 reviewId、ports、rackPortCounts 和 outsideCurrentRackPortCount。按租户、DTU、面板与查询窗口选择最新 7.7，允许周期上报，核对原始 ports 与已接纳观测。7.7 无请求 ID，不保证特定上报由查询触发。
+- GET `/{queryId}` 取得进度、total、missing，完成后取得 reviewId、ports、rackPortCounts 和 outsideCurrentRackPortCount。按租户、DTU、面板与查询窗口选择最新 3.5 STATUS，允许周期上报，核对原始 ports 与已接纳观测。3.5 的 STATUS 无请求 ID，不保证特定上报由查询触发。
 - POST `/confirm` 提交 queryId、reviewId、approvedIds（选中范围全部变更行 id）、confirmClear 和可选 panelIds（本次采集的配线架字符串 ID 数组，非空、无重复，单端不传）。省略 panelIds 沿用原范围。全量命令中未选配线架保留平台期望，须为 APPLIED 且确认版本、UID 与期望一致，否则拒绝，服务端重验后返回 commandId、mappingCount。无有效预览、变更未全批准、目标变化或证据不足时拒绝。沿用命令结果查询及原 7.11。未变更任何 MQTT 字段。
 - 机柜 WebSocket 的 DTU_HEARTBEAT 携带心跳摘要，RFID_STATUS_CHANGED 提示按机柜读取最新端口状态。GET port-statuses 和 visualization 追加 rfid，原规划 state 不变。
 - RACK-08 的 planned-links、visualization.plannedLinks 与 /api/link-health 的 rows 为有配线架的链路追加同结构 rfid，跨柜按 port_b_id 读取。rfid.displayStatus 限 CORRECT、ILLEGAL_CONNECT、ILLEGAL_DISCONNECT、IDLE、UNKNOWN。采样时间 sampledAt 为毫秒。verification_state 和 evidence.rfid 仍是各自核验时的结论。直连无 RFID。

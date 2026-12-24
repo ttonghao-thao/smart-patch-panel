@@ -415,7 +415,26 @@ public class DtuConfigTaskService {
             """, "legacy.created_at desc, legacy.message_id", new ArrayList<>(), current, size);
     }
 
+    // A retry resends through the directed APPLY_DTU_CONFIG command, which protocol v3 no longer defines.
+    // The directed retry stays implemented so it can be reopened once the firmware supports the command again.
+    private static final boolean DIRECTED_RETRY_SUPPORTED = false;
+    private static final String RETRY_CLOSED = "当前 DTU 固件不支持定向重试，请按租户重新下发配置";
+
     public Map<String, Object> retryPreview(long taskId, List<Long> targets) {
+        if (DIRECTED_RETRY_SUPPORTED) {
+            return retryPreviewDirected(taskId, targets);
+        }
+        throw conflict(RETRY_CLOSED);
+    }
+
+    public JsonNode retry(long taskId, Map<Long, Long> expectedAttempts, boolean confirmForce, UUID key, String actor) {
+        if (DIRECTED_RETRY_SUPPORTED) {
+            return retryDirected(taskId, expectedAttempts, confirmForce, key, actor);
+        }
+        throw conflict(RETRY_CLOSED);
+    }
+
+    private Map<String, Object> retryPreviewDirected(long taskId, List<Long> targets) {
         if (targets != null && (targets.size() > 10000 || targets.stream().anyMatch(target -> target == null || target <= 0))) {
             throw badRequest("重试目标清单无效");
         }
@@ -423,7 +442,7 @@ public class DtuConfigTaskService {
         return Map.of("task", task, "targets", eligibility(task, targets));
     }
 
-    public JsonNode retry(long taskId, Map<Long, Long> expectedAttempts, boolean confirmForce, UUID key, String actor) {
+    private JsonNode retryDirected(long taskId, Map<Long, Long> expectedAttempts, boolean confirmForce, UUID key, String actor) {
         if (expectedAttempts == null || expectedAttempts.isEmpty() || expectedAttempts.size() > 10000
             || expectedAttempts.entrySet().stream().anyMatch(entry -> entry.getKey() == null || entry.getKey() <= 0
                 || entry.getValue() == null || entry.getValue() <= 0)) {
@@ -571,6 +590,8 @@ public class DtuConfigTaskService {
             throw badRequest("租户和配置版本须为 1 至 128 个字符");
         }
         if (!List.of("ALL", "SELECTED").contains(scope)) throw badRequest("下发范围必须为 ALL 或 SELECTED");
+        // Protocol v3 has no APPLY_DTU_CONFIG: a DTU can only be configured through the tenant broadcast.
+        if ("SELECTED".equals(scope)) throw badRequest("当前 DTU 固件不支持指定设备下发，请选择全部 DTU");
         try {
             MqttProtocolValidator.validateConfigPayload(body);
         } catch (MqttProtocolException error) {

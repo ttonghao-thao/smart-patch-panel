@@ -54,6 +54,17 @@ class PlannedLinkVerificationServiceTest {
         }
     }
 
+    @Test
+    void comparesUidsByHardwareCardNumber() {
+        var row = evidence();
+        row.put("expected_jumper_uid", "893F751F5301");
+        assertDecision(row, "CORRECT", "PANEL_UID_MATCH");
+        row.put("expected_jumper_uid", "FFFF893F751F5302");
+        assertDecision(row, "ERROR", "PANEL_UID_MISMATCH");
+        row.put("expected_jumper_uid", "000000000000");
+        assertDecision(row, "UNKNOWN", "PANEL_EXPECTED_UID_MISSING");
+    }
+
     private void assertDecision(Map<String, Object> row, String state, String reason) {
         var decision = service.decide(row);
         assertEquals(state, decision.state());

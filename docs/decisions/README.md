@@ -12,6 +12,7 @@ ADR（Architecture Decision Record）记录长期有效、会影响后续实现�
 
 ## 已接受
 
+- [ADR-036 按 MQTT 协议 v3 适配平台](ADR-036-mqtt-protocol-v3.md)
 - [ADR-035 楼栋 CAD 候选生命周期](ADR-035-cad-candidate-lifecycle.md)
 
 - [ADR-001：GitHub 多人多终端协作](ADR-001-github-multi-terminal-workflow.md)

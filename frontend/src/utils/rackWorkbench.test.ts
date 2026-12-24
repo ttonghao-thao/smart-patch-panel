@@ -476,7 +476,7 @@ describe('rack workbench model', () => {
     expect(rackPageSource).toContain('void router.replace({ query })');
   });
 
-  it('keeps production mapping sync in the rack workflow with 7.11 result polling', () => {
+  it('keeps production mapping sync in the rack workflow with 3.8 result polling', () => {
     expect(rackLinkPlanningPanelSource).toContain('采用当前 UID');
     expect(rackLinkPlanningPanelSource).toContain('清除期望映射');
     expect(rackLinkPlanningPanelSource).toContain('DTU 期望映射下发');

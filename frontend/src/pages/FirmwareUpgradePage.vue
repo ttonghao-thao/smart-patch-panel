@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Download, Refresh, Search, Upload, View } from '@element-plus/icons-vue';
+import { Refresh, Search, Upload, View } from '@element-plus/icons-vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import type { UploadRequestOptions } from 'element-plus';
 import { computed, onMounted, onUnmounted, ref } from 'vue';
@@ -160,8 +160,9 @@ async function loadDtus(silent = false) {
 
 async function uploadFirmware(options: UploadRequestOptions) {
   const file = options.file as File;
-  if (!file.name.toLowerCase().endsWith('.zip')) {
-    const error = new Error('请上传 .zip 固件包');
+  // Protocol v3 4.9: the DTU downloads an application package holding firmware/firmware.json.
+  if (!file.name.toLowerCase().endsWith('.tar.gz')) {
+    const error = new Error('请上传 .tar.gz 固件包');
     options.onError?.(error as any);
     ElMessage.warning(error.message);
     return;
@@ -181,7 +182,6 @@ async function uploadFirmware(options: UploadRequestOptions) {
       checksumType: data.checksumType,
       forceUpgrade: Boolean(data.forceUpgrade)
     };
-    forceUpgrade.value = Boolean(data.forceUpgrade);
     packageFileName.value = file.name;
     statusFilter.value = 'all';
     options.onSuccess?.(data);
@@ -196,7 +196,7 @@ async function uploadFirmware(options: UploadRequestOptions) {
 
 async function confirmSingleUpgrade(row: FirmwareViewRow) {
   if (!firmwarePackage.value) {
-    ElMessage.warning('请先上传并校验固件 ZIP 包');
+    ElMessage.warning('请先上传并校验固件包（.tar.gz）');
     return;
   }
   if (row.uiStatus === 'upgrading') {
@@ -225,7 +225,7 @@ async function confirmSingleUpgrade(row: FirmwareViewRow) {
 
 async function confirmBatchUpgrade() {
   if (!firmwarePackage.value) {
-    ElMessage.warning('请先上传并校验固件 ZIP 包');
+    ElMessage.warning('请先上传并校验固件包（.tar.gz）');
     return;
   }
   const targets = batchTargets();
@@ -378,19 +378,18 @@ onUnmounted(() => {
   <section class="page-block firmware-upgrade-page" v-loading="loading">
     <section class="firmware-upload-section">
       <div class="upload-main">
-        <el-upload v-if="canOperate" :show-file-list="false" accept=".zip" :http-request="uploadFirmware">
+        <el-upload v-if="canOperate" :show-file-list="false" accept=".tar.gz,.gz,application/gzip" :http-request="uploadFirmware">
           <el-button type="primary" :icon="Upload" :loading="firmwareUploading">选择固件包</el-button>
         </el-upload>
         <div class="package-summary">
-          <strong>{{ firmwarePackage?.firmwareVersion || '上传固件包 (.zip)' }}</strong>
+          <strong>{{ firmwarePackage?.firmwareVersion || '上传固件包 (.tar.gz)' }}</strong>
           <span v-if="firmwarePackage">
             {{ packageFileName }} · {{ formatFirmwareSize(firmwarePackage.fileSize) }} · {{ firmwarePackage.checksumType }}
           </span>
-          <span v-else>ZIP 内必须包含 manifest.yml/.yaml 和一个 .bin 文件，后端将校验文件大小与 checksum</span>
+          <span v-else>上传 DTU 应用包 .tar.gz（内含 firmware/firmware.json），平台读取版本并计算 SHA-256，设备端负责解包校验</span>
         </div>
       </div>
       <div class="upload-actions">
-        <el-button tag="a" href="/templates/manifest.yml" download="manifest.yml" :icon="Download">下载 manifest.yml 模板</el-button>
         <el-switch
           v-if="canOperate"
           v-model="forceUpgrade"

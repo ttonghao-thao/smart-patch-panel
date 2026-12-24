@@ -27,7 +27,7 @@
 | 每次需求、修复或重构 | `docs/changes/YYYY-MM-DD-主题.md` |
 | 长期架构、数据模型或协作决定 | `docs/decisions/ADR-NNN-主题.md`，并更新 `docs/DECISIONS.md` 摘要 |
 | 高风险或反复修改点 | `docs/regression/` 对应回归清单 |
-| MQTT Topic、字段、状态机或 DTU 行为 | `docs/线架系统功能需求与MQTT协议设计.md` 和发布副本 |
+| MQTT Topic、字段、状态机或 DTU 行为 | `docs/线架系统功能需求与MQTT协议设计v3.md` 和发布副本；DTU↔配线架 MODBUS-RTU 协议变化另改 `docs/线架系统功能需求与MQTT协议设计.md` |
 | 环境变量或运行方式 | 样例 `.env.example`、[运行配置契约](docs/INTERFACES.md#config)或[部署步骤](docs/DEPLOYMENT.md)，按影响范围更新 |
 | 数据库结构 | 在`backend/src/main/resources/db/final-schema`新增Flyway migration，禁止修改已发布migration；`db/migration`仅为历史参考 |
 

@@ -584,7 +584,6 @@ class MqttMessageProcessorTest {
     @ValueSource(strings = {
         "{\"status\":\"UNKNOWN\",\"jumper_uid\":null}",
         "{\"status\":\"CONNECTED\",\"jumper_uid\":null}",
-        "{\"status\":\"ILLEGAL\",\"jumper_uid\":null}",
         "{\"status\":\"DISCONNECTED\"}",
         "{\"status\":\"CONNECTED\",\"jumper_uid\":\"0000000000000000\"}",
         "{\"status\":\"CONNECTED\",\"jumper_uid\":1234567890123456}",
@@ -595,6 +594,260 @@ class MqttMessageProcessorTest {
         var reading = MqttProtocolValidator.portSnapshot(objectMapper.readTree(json), false);
         assertThat(reading.physicalStatus()).isEqualTo("UNKNOWN");
         assertThat(reading.uid()).isNull();
+    }
+
+    @Test
+    void illegalSnapshotWithoutUidIsATrustedEmptySample() throws Exception {
+        var reading = MqttProtocolValidator.portSnapshot(
+            objectMapper.readTree("{\"status\":\"ILLEGAL\",\"jumper_uid\":null}"), false);
+
+        assertThat(reading.rawStatus()).isEqualTo("ILLEGAL");
+        assertThat(reading.physicalStatus()).isEqualTo("DISCONNECTED");
+        assertThat(reading.uid()).isNull();
+        assertThat(reading.issue()).isNull();
+        assertThat(reading.known()).isTrue();
+    }
+
+    @Test
+    void illegalSnapshotWithUidIsAnIllegalInsertThatKeepsTheCard() throws Exception {
+        var reading = MqttProtocolValidator.portSnapshot(
+            objectMapper.readTree("{\"status\":\"ILLEGAL\",\"jumper_uid\":\"65C3839B75215301\"}"), false);
+
+        assertThat(reading.rawStatus()).isEqualTo("ILLEGAL");
+        assertThat(reading.physicalStatus()).isEqualTo("CONNECTED");
+        assertThat(reading.uid()).isEqualTo("65C3839B75215301");
+        assertThat(reading.issue()).isNull();
+        assertThat(reading.known()).isTrue();
+    }
+
+    @Test
+    void acceptsCellularNetworkTypeInRegister() throws Exception {
+        ObjectNode register = (ObjectNode) objectMapper.readTree(FIELD_REGISTER);
+        ((ObjectNode) register.get("payload")).put("network_type", "cellular");
+
+        processor.process("线架系统/default_customer/dtu/dtu_001/register", objectMapper.writeValueAsString(register));
+
+        verify(jdbcTemplate).update(contains("record_source = 'MQTT'"), eq("dtu_001"), eq("default_customer"), eq("dtu_001"),
+            eq("v1.0.2"), eq("v1.0"), eq(2), eq("cellular"), eq(null), eq(979534L), eq("MQTT"), eq(null), eq(null), eq(1795489080799L));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"ethernet", "wifi", "4g", "5g"})
+    void keepsNetworkTypesOfOlderFirmwareAccepted(String networkType) throws Exception {
+        ObjectNode register = (ObjectNode) objectMapper.readTree(FIELD_REGISTER);
+        ((ObjectNode) register.get("payload")).put("network_type", networkType);
+
+        Map<String, Object> result = processor.process(
+            "线架系统/default_customer/dtu/dtu_001/register", objectMapper.writeValueAsString(register));
+
+        assertThat(result).containsEntry("kind", "DTU_REGISTER");
+    }
+
+    @Test
+    void rejectsNetworkTypeOutsideProtocol() throws Exception {
+        ObjectNode register = (ObjectNode) objectMapper.readTree(FIELD_REGISTER);
+        ((ObjectNode) register.get("payload")).put("network_type", "lora");
+
+        assertThatThrownBy(() -> processor.process(
+            "线架系统/default_customer/dtu/dtu_001/register", objectMapper.writeValueAsString(register)))
+            .isInstanceOf(MqttProtocolException.class)
+            .hasMessageContaining("network_type");
+    }
+
+    @Test
+    void acceptsCustomPanelIdAndModbusRangeAddress() throws Exception {
+        ObjectNode register = (ObjectNode) objectMapper.readTree(FIELD_REGISTER);
+        ObjectNode payload = (ObjectNode) register.get("payload");
+        payload.put("panel_count", 1);
+        payload.putArray("panels").addObject().put("panel_id", "RACK-A-P01").put("address", 247).put("position", 1);
+
+        processor.process("线架系统/default_customer/dtu/dtu_001/register", objectMapper.writeValueAsString(register));
+
+        verify(jdbcTemplate).update(contains("insert into dtu_panels"), eq(7L), eq(null), eq("RACK-A-P01"), eq("7:247"),
+            eq(247), eq(1), eq(true), eq(null), eq(null));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"A/B", "A+B", "A#B", " A", "A B"})
+    void rejectsPanelIdThatCannotTravelAsOneTopicLevel(String panelId) throws Exception {
+        ObjectNode register = (ObjectNode) objectMapper.readTree(FIELD_REGISTER);
+        ObjectNode payload = (ObjectNode) register.get("payload");
+        payload.put("panel_count", 1);
+        payload.putArray("panels").addObject().put("panel_id", panelId).put("address", 1).put("position", 1);
+
+        assertThatThrownBy(() -> processor.process(
+            "线架系统/default_customer/dtu/dtu_001/register", objectMapper.writeValueAsString(register)))
+            .isInstanceOf(MqttProtocolException.class)
+            .hasMessageContaining("panel_id");
+    }
+
+    @Test
+    void rejectsAddressAboveModbusRange() throws Exception {
+        ObjectNode register = (ObjectNode) objectMapper.readTree(FIELD_REGISTER);
+        ObjectNode payload = (ObjectNode) register.get("payload");
+        payload.put("panel_count", 1);
+        payload.putArray("panels").addObject().put("panel_id", "PANEL_dtu_001_248").put("address", 248).put("position", 1);
+
+        assertThatThrownBy(() -> processor.process(
+            "线架系统/default_customer/dtu/dtu_001/register", objectMapper.writeValueAsString(register)))
+            .isInstanceOf(MqttProtocolException.class)
+            .hasMessageContaining("address");
+    }
+
+    @Test
+    void acceptsHardwareDeliveryFailureWithEmptyResultAndErrorCode1008() {
+        String message = "卡号下发硬件失败: timeout";
+        when(jdbcTemplate.queryForList(
+            contains("from commands"), eq("sync_001"), eq("CUST_001"), eq("DTU_001"), eq("SYNC_PORT_MAPPING")
+        )).thenReturn(List.of(Map.of("id", 89L, "status", "running")));
+        when(jdbcTemplate.update(contains("response_stage = ?"), any(Object[].class))).thenReturn(1);
+
+        processor.process("线架系统/CUST_001/dtu/DTU_001/response", """
+            {"msg_id":"rsp_sync_1008","timestamp":1718092800000,"dtu_id":"DTU_001","type":"RESPONSE",
+             "payload":{"original_msg_id":"sync_001","command":"SYNC_PORT_MAPPING","success":false,
+               "result":{},"error_code":1008,"error_message":"%s"}}
+            """.formatted(message));
+
+        ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
+        verify(jdbcTemplate).update(sql.capture(), eq("failed"), eq(true), eq(false), eq("COMPLETED"), eq(true),
+            eq(1008), eq(message), eq(message), eq(89L));
+        assertThat(sql.getValue().chars().filter(character -> character == '?').count()).isEqualTo(9L);
+    }
+
+    @Test
+    void acceptsFailedReplyThatLeavesErrorCodeUnset() {
+        when(jdbcTemplate.queryForList(
+            contains("from commands"), eq("led_001"), eq("CUST_001"), eq("DTU_001"), eq("SET_PORT_LED")
+        )).thenReturn(List.of(Map.of("id", 88L, "status", "running")));
+        when(jdbcTemplate.update(contains("response_stage = ?"), any(Object[].class))).thenReturn(1);
+
+        processor.process("线架系统/CUST_001/dtu/DTU_001/response", """
+            {"msg_id":"rsp_failed_nocode","timestamp":1718092800000,"dtu_id":"DTU_001","type":"RESPONSE",
+             "payload":{"original_msg_id":"led_001","command":"SET_PORT_LED","success":false,
+               "result":null,"error_message":"MODBUS read failed"}}
+            """);
+
+        verify(jdbcTemplate).update(contains("response_stage = ?"), eq("failed"), eq(true), eq(false), eq("COMPLETED"), eq(true),
+            eq(null), eq("MODBUS read failed"), eq("MODBUS read failed"), eq(88L));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+        "{\"command\":\"SET_PORT_LED\",\"success\":true,\"result\":{},\"error_code\":1005,\"error_message\":null}",
+        "{\"command\":\"SET_PORT_LED\",\"success\":true,\"result\":{},\"error_code\":1011,\"error_message\":null}",
+        "{\"command\":\"SET_PORT_LED\",\"success\":false,\"result\":null,\"error_code\":1010,\"error_message\":\"x\"}",
+        "{\"command\":\"SET_PORT_LED\",\"success\":false,\"result\":null,\"error_code\":1005,\"error_message\":null}"
+    })
+    void rejectsResponseOutcomeOutsideProtocol(String payload) {
+        String json = """
+            {"msg_id":"rsp_bad_outcome","timestamp":1718092800000,"dtu_id":"DTU_001","type":"RESPONSE",
+             "payload":{"original_msg_id":"led_001",%s}}
+            """.formatted(payload.substring(1));
+
+        assertThatThrownBy(() -> processor.process("线架系统/CUST_001/dtu/DTU_001/response", json))
+            .isInstanceOf(MqttProtocolException.class);
+        verify(jdbcTemplate, never()).update(contains("insert into mqtt_messages"), any(Object[].class));
+    }
+
+    @Test
+    void acceptsIdempotentBroadcastConfigSkipWithErrorCode1011() {
+        when(jdbcTemplate.queryForList(
+            contains("from mqtt_broadcast_operations"), eq("cfg_001")
+        )).thenReturn(List.of(Map.of("id", 5L, "status", "PUBLISHED", "customer_id", "CUST_001", "expected_count", 2, "response_count", 0)));
+
+        Map<String, Object> result = processor.process("线架系统/CUST_001/dtu/DTU_001/response", """
+            {"msg_id":"rsp_cfg_skip","timestamp":1718092800000,"dtu_id":"DTU_001","type":"RESPONSE",
+             "payload":{"original_msg_id":"cfg_001","command":"BROADCAST_CONFIG","success":true,
+               "result":{"applied_version":"2026122401","applied_items":[],"restart_required":false},
+               "error_code":1011,"error_message":null}}
+            """);
+
+        assertThat(result).containsEntry("kind", "DTU_RESPONSE");
+        verify(jdbcTemplate).update(contains("insert into mqtt_broadcast_responses"), eq(5L), eq("CUST_001"), eq("DTU_001"),
+            eq("rsp_cfg_skip"), eq(true), eq(1011), eq(null), any(String.class));
+    }
+
+    @Test
+    void acceptsReadPanelStatusReplyOnPanelStatusTopicAsEvidenceOnly() {
+        when(jdbcTemplate.queryForList(
+            contains("command_type = 'READ_PANEL_STATUS'"), eq("read_001"), eq("CUST_001"), eq("DTU_001")
+        )).thenReturn(List.of(Map.of("id", 90L, "status", "running")));
+        String json = """
+            {"msg_id":"rsp_read_001","timestamp":1718092800000,"dtu_id":"DTU_001","type":"RESPONSE",
+             "payload":{"original_msg_id":"read_001","command":"READ_PANEL_STATUS","success":true,
+               "result":{"device_address":1,"run_status":0,"led_control":0,
+                 "antenna_status":[0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"raw_registers":[0,0]},
+               "error_code":0,"error_message":null}}
+            """;
+
+        processor.process("线架系统/CUST_001/patchpanel/DTU_001/PANEL_001/status", json);
+
+        verify(jdbcTemplate).update(contains("insert into mqtt_messages"),
+            eq("线架系统/CUST_001/patchpanel/DTU_001/PANEL_001/status"), eq("rsp_read_001"), eq("CUST_001"), eq("DTU_001"),
+            eq("RESPONSE"), eq(json));
+        verify(jdbcTemplate).update("insert into command_logs(command_id, status, message) values (?, ?, ?)",
+            90L, "running", "收到 READ_PANEL_STATUS 回包（面板 PANEL_001）：读取成功，有卡端口 1/24");
+        verify(jdbcTemplate, never()).update(contains("insert into dtu_port_states"), any(Object[].class));
+        verify(jdbcTemplate, never()).update(contains("insert into dtu_panels"), any(Object[].class));
+        verify(statusCommandTracker, never()).complete(any(), any(), any(), any());
+    }
+
+    @Test
+    void acceptsFailedReadPanelStatusReplyWithoutErrorCode() {
+        when(jdbcTemplate.queryForList(
+            contains("command_type = 'READ_PANEL_STATUS'"), eq("read_002"), eq("CUST_001"), eq("DTU_001")
+        )).thenReturn(List.of(Map.of("id", 91L, "status", "running")));
+
+        processor.process("线架系统/CUST_001/patchpanel/DTU_001/PANEL_001/status", """
+            {"msg_id":"rsp_read_fail","timestamp":1718092800000,"dtu_id":"DTU_001","type":"RESPONSE",
+             "payload":{"original_msg_id":"read_002","command":"READ_PANEL_STATUS","success":false,
+               "result":null,"error_message":"MODBUS read timeout"}}
+            """);
+
+        verify(jdbcTemplate).update("insert into command_logs(command_id, status, message) values (?, ?, ?)",
+            91L, "running", "收到 READ_PANEL_STATUS 回包（面板 PANEL_001）：读取失败：MODBUS read timeout");
+    }
+
+    @Test
+    void rejectsResponseCommandsOtherThanReadPanelStatusOnPanelStatusTopic() {
+        assertThatThrownBy(() -> processor.process("线架系统/CUST_001/patchpanel/DTU_001/PANEL_001/status", """
+            {"msg_id":"rsp_led_wrong_topic","timestamp":1718092800000,"dtu_id":"DTU_001","type":"RESPONSE",
+             "payload":{"original_msg_id":"led_001","command":"SET_PORT_LED","success":true,"result":{},"error_code":0,"error_message":null}}
+            """)).isInstanceOf(MqttProtocolException.class).hasMessageContaining("panel status topic");
+    }
+
+    @Test
+    void mappingCommandsAcceptTwelveOrSixteenDigitUids() throws Exception {
+        ObjectNode params = (ObjectNode) objectMapper.readTree("{\"port_id\":5,\"jumper_uid\":\"A145751F5301\"}");
+        MqttProtocolValidator.validateCommand("SYNC_PORT_MAPPING", "PANEL_001", params);
+
+        params.put("jumper_uid", "65C3A145751F5301");
+        MqttProtocolValidator.validateCommand("SYNC_PORT_MAPPING", "PANEL_001", params);
+
+        params.put("jumper_uid", "65C3A145751F53");
+        assertThatThrownBy(() -> MqttProtocolValidator.validateCommand("SYNC_PORT_MAPPING", "PANEL_001", params))
+            .isInstanceOf(MqttProtocolException.class).hasMessageContaining("jumper_uid");
+    }
+
+    @Test
+    void directedConfigCommandIsNoLongerPublishable() {
+        ObjectNode params = objectMapper.createObjectNode().put("config_version", "2026122401");
+        params.set("items", objectMapper.createObjectNode());
+
+        assertThatThrownBy(() -> MqttProtocolValidator.validateCommand("APPLY_DTU_CONFIG", "dtu", params))
+            .isInstanceOf(MqttProtocolException.class).hasMessageContaining("Unsupported MQTT command");
+    }
+
+    @Test
+    void otaUpgradeAcceptsSha1Checksum() {
+        ObjectNode params = objectMapper.createObjectNode();
+        params.put("firmware_url", "https://ota.example.com/firmware.tar.gz");
+        params.put("firmware_version", "v1.0.4");
+        params.put("file_size", 1048576);
+        params.put("checksum", "a".repeat(40));
+        params.put("checksum_type", "SHA1");
+
+        MqttProtocolValidator.validateCommand("OTA_UPGRADE", "dtu", params);
     }
 
     @Test

@@ -7,8 +7,14 @@ import java.util.regex.Pattern;
 
 public final class MqttProtocolValidator {
 
+    /** Highest Modbus slave address a DTU may report (protocol v3 1.2). */
+    public static final int MAX_PANEL_ADDRESS = 247;
+
+    // A custom panel_id travels as one MQTT topic level, so these characters cannot be accepted.
+    private static final Pattern UNSAFE_PANEL_ID = Pattern.compile("[/+#\\s]");
     private static final Pattern JUMPER_UID = Pattern.compile("^[0-9A-F]{16}$");
 
+    // APPLY_DTU_CONFIG is not part of protocol v3 and is no longer published.
     private static final Set<String> COMMANDS = Set.of(
         "SET_PORT_LED",
         "READ_PANEL_STATUS",
@@ -17,10 +23,10 @@ public final class MqttProtocolValidator {
         "SYNC_PORT_MAPPING",
         "SYNC_ALL_MAPPING",
         "QUERY_DTU_STATUS",
-        "APPLY_DTU_CONFIG",
         "OTA_UPGRADE",
         "REBOOT"
     );
+    // Kept decodable for replies to commands published before protocol v3.
     private static final Set<String> RESPONSE_COMMANDS = Set.of(
         "SET_PORT_LED",
         "SYNC_PORT_MAPPING",
@@ -36,13 +42,14 @@ public final class MqttProtocolValidator {
     private static final Set<String> ALARM_SEVERITIES = Set.of("WARNING", "CRITICAL");
     private static final Set<String> PORT_STATUSES = Set.of("DISCONNECTED", "CONNECTED", "ILLEGAL", "UNKNOWN");
     private static final Set<String> OTA_STATUSES = Set.of("IDLE", "DOWNLOADING", "VERIFYING", "FLASHING", "SUCCESS", "FAILED");
-    private static final Set<String> CHECKSUM_TYPES = Set.of("MD5", "SHA256");
+    private static final Set<String> CHECKSUM_TYPES = Set.of("MD5", "SHA1", "SHA256");
     private static final Set<Integer> OTA_ERROR_CODES = Set.of(0, 1021, 1022, 1023, 1024, 1025);
     private static final Set<Integer> RESPONSE_ERROR_CODES = Set.of(
-        0, 1001, 1002, 1003, 1004, 1005, 1006, 1007,
+        0, 1001, 1002, 1003, 1004, 1005, 1006, 1007, 1008,
         1011, 1012, 1013, 1014, 1021, 1022, 1023, 1024, 1025, 9999
     );
-    private static final Set<String> NETWORK_TYPES = Set.of("ethernet", "wifi", "4g", "5g");
+    // 4g and 5g stay accepted for DTUs that predate protocol v3.
+    private static final Set<String> NETWORK_TYPES = Set.of("ethernet", "wifi", "cellular", "4g", "5g");
     private static final Set<String> NETWORK_STATUSES = Set.of("online", "offline", "weak");
     private static final Set<String> RS485_STATUSES = Set.of("normal", "error", "busy");
 
@@ -59,6 +66,10 @@ public final class MqttProtocolValidator {
             }
         }
         String expectedType = expectedType(topic.kind());
+        // v3 4.6: the READ_PANEL_STATUS reply is published on the panel status topic as RESPONSE.
+        if (topic.kind() == MqttTopic.Kind.PATCH_PANEL_STATUS && "RESPONSE".equals(envelope.type())) {
+            expectedType = null;
+        }
         if (expectedType != null && !expectedType.equals(envelope.type())) {
             throw new MqttProtocolException("MQTT type " + envelope.type() + " does not match topic kind " + topic.kind() + ", expected " + expectedType);
         }
@@ -93,15 +104,17 @@ public final class MqttProtocolValidator {
     private static void validatePosition(JsonNode panel) {
         int position = requireInt(panel, "position");
         if (!panel.get("position").isIntegralNumber()) throw new MqttProtocolException("position must be an integer");
-        requireRange("position", position, 1, 128);
+        requireRange("position", position, 1, MAX_PANEL_ADDRESS);
     }
 
-    private static void validateIdentity(JsonNode panel, String dtuId) {
+    private static void validateIdentity(JsonNode panel) {
         int address = requireInt(panel, "address");
         if (!panel.get("address").isIntegralNumber()) throw new MqttProtocolException("address must be an integer");
-        requireRange("address", address, 1, 127);
-        if (!("PANEL_" + dtuId + "_" + address).equals(requireText(panel, "panel_id"))) {
-            throw new MqttProtocolException("panel_id must match PANEL_{dtu_id}_{address}");
+        requireRange("address", address, 1, MAX_PANEL_ADDRESS);
+        // v3 1.1: panel_id defaults to PANEL_{dtu_id}_{address}, but a DTU may map custom ids.
+        String panelId = requireText(panel, "panel_id");
+        if (panelId.length() > 128 || !panelId.equals(panelId.trim()) || UNSAFE_PANEL_ID.matcher(panelId).find()) {
+            throw new MqttProtocolException("Invalid MQTT panel_id: " + panelId);
         }
     }
 
@@ -114,15 +127,15 @@ public final class MqttProtocolValidator {
         if (!NETWORK_TYPES.contains(networkType)) {
             throw new MqttProtocolException("Invalid MQTT network_type: " + networkType);
         }
-        requireRange("panel_count", requireInt(payload, "panel_count"), 0, 127);
+        requireRange("panel_count", requireInt(payload, "panel_count"), 0, MAX_PANEL_ADDRESS);
         long uptime = requireLong(payload, "uptime");
         if (uptime < 0 || uptime >= 1_000_000_000_000L) {
             throw new MqttProtocolException("MQTT uptime must be a non-negative duration in milliseconds, not a Unix timestamp");
         }
         JsonNode panels = requireArray(payload, "panels");
-        requireRange("panels.length", panels.size(), 0, 127);
+        requireRange("panels.length", panels.size(), 0, MAX_PANEL_ADDRESS);
         for (JsonNode panel : panels) {
-            validateIdentity(panel, dtuId);
+            validateIdentity(panel);
             validatePosition(panel);
         }
     }
@@ -141,10 +154,10 @@ public final class MqttProtocolValidator {
             throw new MqttProtocolException("Invalid MQTT network_status: " + networkStatus);
         }
         if (payload.has("panel_count")) {
-            requireRange("panel_count", requireInt(payload, "panel_count"), 0, 127);
+            requireRange("panel_count", requireInt(payload, "panel_count"), 0, MAX_PANEL_ADDRESS);
         }
-        requireRange("panel_online", requireInt(payload, "panel_online"), 0, 127);
-        requireRange("panel_offline", requireInt(payload, "panel_offline"), 0, 127);
+        requireRange("panel_online", requireInt(payload, "panel_online"), 0, MAX_PANEL_ADDRESS);
+        requireRange("panel_offline", requireInt(payload, "panel_offline"), 0, MAX_PANEL_ADDRESS);
         requireBoolean(payload, "mqtt_connected");
         String rs485Status = requireText(payload, "rs485_status");
         if (!RS485_STATUSES.contains(rs485Status)) {
@@ -204,7 +217,7 @@ public final class MqttProtocolValidator {
 
     static void validatePanelStatusPayload(JsonNode payload, String dtuId) {
         validatePosition(payload);
-        validateIdentity(payload, dtuId);
+        validateIdentity(payload);
         requireBoolean(payload, "online");
         requireLong(payload, "last_poll_time");
         requireArray(payload, "ports");
@@ -240,30 +253,51 @@ public final class MqttProtocolValidator {
     }
 
     static void validateResponsePayload(JsonNode payload) {
-        requireText(payload, "original_msg_id");
         String command = requireText(payload, "command");
         validateResponseCommandName(command);
+        validateResponseOutcome(payload, command);
+        if ("OTA_UPGRADE".equals(command)) {
+            validateOtaResponsePayload(payload);
+        }
+    }
+
+    // v3 4.6: the READ_PANEL_STATUS reply is published on the panel status topic with type=RESPONSE.
+    static void validatePanelStatusResponsePayload(JsonNode payload) {
+        String command = requireText(payload, "command");
+        if (!"READ_PANEL_STATUS".equals(command)) {
+            throw new MqttProtocolException("Unsupported MQTT response command on panel status topic: " + command);
+        }
+        validateResponseOutcome(payload, command);
+    }
+
+    private static void validateResponseOutcome(JsonNode payload, String command) {
+        requireText(payload, "original_msg_id");
         requireBoolean(payload, "success");
         requireField(payload, "result");
-        requireInt(payload, "error_code");
         requireField(payload, "error_message");
+        JsonNode errorCodeNode = payload.get("error_code");
+        if (errorCodeNode != null && !errorCodeNode.isNull() && !errorCodeNode.canConvertToInt()) {
+            throw new MqttProtocolException("Invalid MQTT error_code");
+        }
+        // v3 4.6: a failed reply may leave error_code unset; the platform follows success.
+        int errorCode = errorCodeNode != null && errorCodeNode.canConvertToInt() ? errorCodeNode.asInt() : 0;
         boolean success = payload.get("success").asBoolean();
-        int errorCode = payload.get("error_code").asInt();
         if (!RESPONSE_ERROR_CODES.contains(errorCode)) {
-            throw new MqttProtocolException("Undefined MQTT 7.11 error_code: " + errorCode);
+            throw new MqttProtocolException("Undefined MQTT 3.8 error_code: " + errorCode);
         }
         JsonNode result = payload.get("result");
         JsonNode errorMessage = payload.get("error_message");
+        // v3 5.2: an idempotently skipped BROADCAST_CONFIG reports success with error_code 1011.
+        boolean configSkipped = success && "BROADCAST_CONFIG".equals(command) && errorCode == 1011;
         if (success) {
-            if (errorCode != 0 || result == null || !result.isObject() || !errorMessage.isNull()) {
+            if ((errorCode != 0 && !configSkipped) || result == null || !result.isObject()
+                || !(errorMessage.isNull() || (configSkipped && errorMessage.isTextual()))) {
                 throw new MqttProtocolException("Successful MQTT response requires error_code=0, object result and null error_message");
             }
-        } else if (errorCode == 0 || result == null || !result.isNull() || errorMessage.isNull()
+        } else if (result == null || !(result.isNull() || (result.isObject() && result.isEmpty()))
             || !errorMessage.isTextual() || errorMessage.asText().isBlank()) {
-            throw new MqttProtocolException("Failed MQTT response requires non-zero error_code, null result and error_message");
-        }
-        if ("OTA_UPGRADE".equals(command)) {
-            validateOtaResponsePayload(payload);
+            // v3 3.8: a failed reply carries either null or an empty object as result.
+            throw new MqttProtocolException("Failed MQTT response requires error_message and a null or empty result");
         }
     }
 
@@ -285,10 +319,6 @@ public final class MqttProtocolValidator {
             }
             case "QUERY_JUMPER_STATUS", "QUERY_ENV_SENSOR", "SYNC_ALL_MAPPING" -> requireExactTarget(target, "all", command);
             case "QUERY_DTU_STATUS", "REBOOT" -> requireExactTarget(target, "dtu", command);
-            case "APPLY_DTU_CONFIG" -> {
-                requireExactTarget(target, "dtu", command);
-                validateConfigPayload(params);
-            }
             case "OTA_UPGRADE" -> {
                 requireExactTarget(target, "dtu", command);
                 validateOtaUpgradeParams(params);
@@ -296,7 +326,7 @@ public final class MqttProtocolValidator {
             case "SYNC_PORT_MAPPING" -> {
                 requirePanelTarget(target, command);
                 requirePortId(params, "port_id");
-                requiredNullableJumperUid(params, "jumper_uid");
+                outboundJumperUid(params, "jumper_uid");
             }
             default -> {
             }
@@ -306,9 +336,24 @@ public final class MqttProtocolValidator {
             for (JsonNode mapping : mappings) {
                 requireText(mapping, "panel_id");
                 requirePortId(mapping, "port_id");
-                requiredNullableJumperUid(mapping, "jumper_uid");
+                outboundJumperUid(mapping, "jumper_uid");
             }
         }
+    }
+
+    // v3 1.2: the platform may send the full 16 digit UID or the bare 12 digit card number.
+    private static String outboundJumperUid(JsonNode node, String field) {
+        if (node == null || !node.has(field)) {
+            throw new MqttProtocolException("Missing MQTT field: " + field);
+        }
+        String uid = nullableText(node, field);
+        if (uid == null) {
+            return null;
+        }
+        if (!JumperUid.isValid(uid)) {
+            throw new MqttProtocolException("Invalid MQTT jumper_uid field " + field + ": " + uid);
+        }
+        return uid;
     }
 
     private static void validateOtaUpgradeParams(JsonNode params) {
@@ -333,7 +378,11 @@ public final class MqttProtocolValidator {
         if (!CHECKSUM_TYPES.contains(checksumType)) {
             throw new MqttProtocolException("Invalid MQTT checksum_type: " + checksumType);
         }
-        int checksumLength = "SHA256".equals(checksumType) ? 64 : 32;
+        int checksumLength = switch (checksumType) {
+            case "SHA256" -> 64;
+            case "SHA1" -> 40;
+            default -> 32;
+        };
         if (checksum.length() != checksumLength || !checksum.matches("[0-9a-fA-F]+")) {
             throw new MqttProtocolException("Invalid MQTT checksum for " + checksumType);
         }
@@ -430,9 +479,14 @@ public final class MqttProtocolValidator {
         if (uid.isMissingNode()) {
             return new PortSnapshot(status, "UNKNOWN", null, "MISSING_UID_FIELD");
         }
-        if ("UNKNOWN".equals(status) || "DISCONNECTED".equals(status)) {
-            return uid.isNull() ? new PortSnapshot(status, status, null, null)
-                : new PortSnapshot(status, "UNKNOWN", null, "UNEXPECTED_UID");
+        if ("UNKNOWN".equals(status) || "DISCONNECTED".equals(status)
+            || ("ILLEGAL".equals(status) && uid.isNull())) {
+            if (!uid.isNull()) {
+                return new PortSnapshot(status, "UNKNOWN", null, "UNEXPECTED_UID");
+            }
+            // v3 3.5: ILLEGAL without a UID is a successful read of a port whose expected card is absent
+            // (illegal unplug). ILLEGAL with a UID is an illegal insert and keeps the card below.
+            return new PortSnapshot(status, "ILLEGAL".equals(status) ? "DISCONNECTED" : status, null, null);
         }
         if (!uid.isTextual() || !JUMPER_UID.matcher(uid.textValue()).matches()
             || "0000000000000000".equals(uid.textValue())) {

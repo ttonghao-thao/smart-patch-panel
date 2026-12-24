@@ -54,6 +54,35 @@ class NmsMappingSyncServiceTest {
     }
 
     @Test
+    void valueModeAcceptsTwelveDigitCardNumber() {
+        when(jdbcTemplate.queryForMap(contains("from planned_port_links"), eq(11L), eq(7L))).thenReturn(Map.of(
+            "dtu_id", 8L,
+            "dtu_panel_id", "PANEL_01",
+            "panel_port_id", 6,
+            "mapping_actual_jumper_uid", "65C3CFB88E295301"
+        ));
+        when(jdbcTemplate.queryForObject(contains("from nms_patch_panel_ports"), eq(Integer.class), eq(8L), eq("PANEL_01"), eq(6)))
+            .thenReturn(1);
+        when(dispatchService.dispatchDtuCommand(eq(8L), eq("SYNC_PORT_MAPPING"), eq("PANEL_01"), any(ObjectNode.class), eq("admin")))
+            .thenReturn(Map.of("commandId", 19L, "commandNo", "NMS-002"));
+
+        Map<String, Object> result = service.syncPlannedLink(7L, 11L, "VALUE", "cfb88e295301", "admin");
+
+        assertThat(result).containsEntry("expectedJumperUid", "CFB88E295301");
+    }
+
+    @Test
+    void valueModeRejectsUidOutsideTwelveOrSixteenDigits() {
+        when(jdbcTemplate.queryForMap(contains("from planned_port_links"), eq(11L), eq(7L))).thenReturn(Map.of(
+            "dtu_id", 8L, "dtu_panel_id", "PANEL_01", "panel_port_id", 6));
+
+        assertThatThrownBy(() -> service.syncPlannedLink(7L, 11L, "VALUE", "65C3CFB88E2953", "admin"))
+            .isInstanceOf(ResponseStatusException.class)
+            .hasMessageContaining("12 位或 16 位");
+        verify(dispatchService, never()).dispatchDtuCommand(any(), any(), any(), any(), any());
+    }
+
+    @Test
     void currentModeCannotUseCachedRfid() {
         when(jdbcTemplate.queryForMap(contains("from planned_port_links"), eq(11L), eq(7L))).thenReturn(Map.of(
             "dtu_id", 8L,

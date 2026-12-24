@@ -75,7 +75,7 @@ public class PanelMonitoring {
     static String checkPositions(Bus bus) {
         Integer expected = bus.expected();
         if (expected==null || !"ONLINE".equals(bus.dtuStatus())) return null;
-        if (expected<0 || expected>127) return "配置数量越界 " + expected;
+        if (expected<0 || expected>com.smartpatch.panel.mqtt.MqttProtocolValidator.MAX_PANEL_ADDRESS) return "配置数量越界 " + expected;
         Set<Integer> missing = new TreeSet<>();
         for (int i=1;i<=expected;i++) missing.add(i);
         var first = bus.panels().isEmpty() ? Map.of() : bus.panels().get(0);

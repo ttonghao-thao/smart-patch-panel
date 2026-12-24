@@ -38,7 +38,7 @@ flowchart LR
 | frontend/src/pages、components | 业务页面与交互；api/types/utils负责请求、类型声明及视图转换 |
 | backend/.../controller、common | REST处理器、公共CRUD基类；专用动作与继承方法同时决定可用接口 |
 | backend/.../service、rack | 资源、导入、扫描、机柜上架、端口读模型、规划核验等业务 |
-| backend/.../mqtt | Gateway、活动连接、入站收件箱、协议校验、消息投影、查询/response关联和超时 |
+| backend/.../mqtt | Gateway、活动连接、入站收件箱、协议校验、消息投影、查询/response关联和超时；JumperUid统一卡号有效性、录入归一化和按硬件卡号比对 |
 | backend/.../security、config | JWT、用户详情缓存、首次改密、角色、CORS和实时连接配置 |
 | backend/.../service/snmp、service/vct | SNMP采集、固定厂商CLI适配、凭据加密、SSH/Telnet执行和结果解析 |
 | backend/.../resource、phase2、nms | 通用资源注册表、告警/通知及遗留底层服务；仍在同一应用中 |
@@ -49,7 +49,7 @@ flowchart LR
 ## 数据流与事务
 
 1. 人工资源：Vue → Axios → 专用Controller/Service或受限通用CRUD → PostgreSQL。通用资源按phase分组，观测/协议事实与任务记录只读，敏感字段由服务端移除；业务校验不由前端独占。
-2. MQTT观测：Paho按当前活动配置订阅 → 独立事务收件箱 → 按当前完整根Topic路由 → 协议/身份校验 → 业务投影和事实记录。根Topic可为多层，连接重载会重新订阅，路由器处理每条消息时读取当前根；未知DTU消息等待REGISTER重放，错误保留。[PahoMqttGateway.java](../backend/src/main/java/com/smartpatch/panel/mqtt/PahoMqttGateway.java)、[MqttMessageProcessor.java](../backend/src/main/java/com/smartpatch/panel/mqtt/MqttMessageProcessor.java)。
+2. MQTT观测：Paho按当前活动配置订阅 → 独立事务收件箱 → 按当前完整根Topic路由 → 协议/身份校验 → 业务投影和事实记录。根Topic可为多层，连接重载会重新订阅，路由器处理每条消息时读取当前根；未知DTU消息等待REGISTER重放，错误保留。面板状态主题上`type=RESPONSE`的报文是READ_PANEL_STATUS回包，只写命令日志，不进入业务投影。[PahoMqttGateway.java](../backend/src/main/java/com/smartpatch/panel/mqtt/PahoMqttGateway.java)、[MqttMessageProcessor.java](../backend/src/main/java/com/smartpatch/panel/mqtt/MqttMessageProcessor.java)。
 3. 正式控制：业务服务 → 命令/等待集合/映射目标准备 → Gateway → 协议完成主题 → 状态或超时。旧通用commands/run、cancel已返回410，不能作为控制入口。[NmsCommandDispatchService.java](../backend/src/main/java/com/smartpatch/panel/service/NmsCommandDispatchService.java)、[CommandActionController.java](../backend/src/main/java/com/smartpatch/panel/controller/CommandActionController.java)。
 4. SNMP：已配置资产 → 采集接口/MAC → 唯一物理绑定 → MAC分析和交换机端口变化诊断。VCT另走 CLI worker，不用SNMP模拟检测。[NmsSnmpPollingService.java](../backend/src/main/java/com/smartpatch/panel/service/NmsSnmpPollingService.java)、[NmsVctWorker.java](../backend/src/main/java/com/smartpatch/panel/service/vct/NmsVctWorker.java)。
 5. 规划：保存规划及PENDING → 提交后读取在线配线架观测 → 比对实测与期望 UID → 保存核验 → 推送变化。采集失败不回滚已保存的规划。[PlannedLinkVerificationWorker.java](../backend/src/main/java/com/smartpatch/panel/rack/PlannedLinkVerificationWorker.java)。
@@ -58,7 +58,23 @@ flowchart LR
 
 工单分配、处理、关闭及告警转工单由WorkOrderActionService在事务内更新状态与日志；告警转工单锁定告警行以避免并发重复。MQTT/CLI外部副作用不能靠数据库回滚撤回；正式控制入口分别定义失败与超时边界。完整缺口与处置入口见[TASK_BOARD](TASK_BOARD.md)。
 
-DTU 参数下发统一使用独立任务事务。先提交任务、目标、尝试及底层指令，再由 Backend 调用 MQTT Gateway。入站处理在同一事务记录报文及关联结果。后台依据持久化截止时间处理等待和重启遗留，不重放不确定发布。任务创建与重试使用租户级事务锁，设备并发由数据库唯一索引保护。 [接口与执行判据](INTERFACES.md#dtu-config-tasks)
+DTU 参数下发只按租户广播（v3没有对单台DTU下发配置的指令），统一使用独立任务事务。先提交任务、目标、尝试及底层广播操作，再由 Backend 调用 MQTT Gateway。入站处理在同一事务记录报文及关联结果，BROADCAST_CONFIG回包由V8触发器投影到尝试，`success=true`且`error_code=1011`的幂等跳过记为未知并保留错误码。后台依据持久化截止时间处理等待和重启遗留，不重放不确定发布。任务创建使用租户级事务锁，设备并发由数据库唯一索引保护；定向下发与重试的实现保留，接口不再提供。 [接口与执行判据](INTERFACES.md#dtu-config-tasks)
+
+<a id="mqtt-v3"></a>
+## MQTT 协议 v3 适配
+
+协议源为v3。方案取舍见[适配方案](SPP-mqtt-v3-design.md)，主题、载荷和命令契约见[INTERFACES](INTERFACES.md#mqtt)，身份与状态含义见[DOMAIN_MODEL](DOMAIN_MODEL.md#edge)，决定见[ADR-036](decisions/ADR-036-mqtt-protocol-v3.md)。
+
+| 组件 | v3下的职责 |
+|---|---|
+| [MqttProtocolValidator](../backend/src/main/java/com/smartpatch/panel/mqtt/MqttProtocolValidator.java) | 校验信封、主题和载荷分支。`network_type`含cellular并兼容旧固件的4g/5g；错误码白名单含1008；失败回包允许空对象result和缺省error_code，以`success`为准；BROADCAST_CONFIG的`success=true`+`1011`是幂等跳过；面板状态主题上的RESPONSE必须是READ_PANEL_STATUS；address、position和数量上限为247；panel_id只校验非空、长度不超过128、不含`/`、`+`、`#`和空白 |
+| [JumperUid](../backend/src/main/java/com/smartpatch/panel/mqtt/JumperUid.java) | 12位卡号或16位UID的有效性、录入归一化（去空白、转大写）和按后12位硬件卡号的等价比较，供规划核验、机柜RFID、映射同步和入站处理共用 |
+| [MqttMessageProcessor](../backend/src/main/java/com/smartpatch/panel/mqtt/MqttMessageProcessor.java) | 入站投影。端口快照按单口隔离：`ILLEGAL`带UID判已连接并保留卡号，空UID判物理断开并作为可信采样；`UNKNOWN`、`DISCONNECTED`带UID或`CONNECTED`缺UID判未知，不覆盖为拔出或空闲。READ_PANEL_STATUS回包按original_msg_id、租户、DTU关联查询命令并写command_logs。告警解除按实测卡号等于已应用期望，无卡只在无已应用期望时解除 |
+| [MqttStatusCommandTracker](../backend/src/main/java/com/smartpatch/panel/mqtt/MqttStatusCommandTracker.java) | 四类查询仍由各自状态主题的STATUS采样完成，同一DTU同种查询只允许一个在途；READ_PANEL_STATUS回包不进入等待集合，不提前完成查询 |
+| [DtuConfigTaskService](../backend/src/main/java/com/smartpatch/panel/service/DtuConfigTaskService.java) | 只创建按租户广播的任务。`scope=SELECTED`返回400，重试预览和重试返回409；历史任务、尝试记录和定向实现保留 |
+| [DtuFirmwarePackageService](../backend/src/main/java/com/smartpatch/panel/service/DtuFirmwarePackageService.java) | 只接受`.tar.gz`。流式落盘并计算整包SHA-256，读取包内`firmware/firmware.json`的版本；扫描受累计字节数、条目数和清单大小限制，被拒或解析失败时删除已落盘文件 |
+
+资产身份仍由DTU + address决定，panel_id只用于通信。同一DTU上panel_id与address的对应关系和建档值不一致时，该条观测不更新状态，原报文留在收件箱。READ_PANEL_STATUS回包只作证据而不完成查询，是因为映射预览要求查询发布之后的新鲜STATUS采样，回包提前完成会让随后的周期上报被当成旧回包。事务边界不变：入站在收件箱事务内完成校验和投影；配置任务先提交任务再发布；固件包是文件系统副作用，发生在数据库事务之外，由服务在失败时自行清理。
 
 ## 页面与实时读取
 

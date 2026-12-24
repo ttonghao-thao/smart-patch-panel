@@ -25,7 +25,7 @@ import org.springframework.web.server.ResponseStatusException;
 class DtuConfigTaskPostgresTest {
 
     @Test
-    void persistsConfigEvidenceAcrossTimeoutRetryAndRestartWithoutResendingSuccess() throws Exception {
+    void persistsBroadcastConfigEvidenceAcrossTimeoutLateRepliesAndRestartWithoutDirectedRetry() throws Exception {
         var source = new DriverManagerDataSource(System.getenv("RFID_TEST_POSTGRES_URL"),
             System.getenv("RFID_TEST_POSTGRES_USER"), System.getenv("RFID_TEST_POSTGRES_PASSWORD"));
         var jdbc = new JdbcTemplate(source);
@@ -94,89 +94,79 @@ class DtuConfigTaskPostgresTest {
         assertEquals(1, number(service.detail(id), "failed_count"));
         assertEquals(2, number(broadcast.configStatus(message), "response_count"));
 
-        jdbc.update("update dtu_config_attempts set expires_at = now() - interval '1 second' where status = 'WAITING_RESPONSE'");
-        tx.executeWithoutResult(status -> timeout.markExpiredCommands());
-        var partial = service.detail(id);
-        assertEquals("PARTIAL_SUCCESS", partial.get("status"));
-        assertEquals(1, number(partial, "unknown_count"));
-        assertEquals(3, number(partial, "target_count"));
+        // v3 5.2: a DTU that already holds the version answers success with error_code 1011 and nothing applied.
+        respondSkipped(tx, inbound, mapper, "CUST", "dtuC", message, "idempotent-skip", "cfg-X");
+        assertEquals(1, number(service.detail(id), "success_count"));
+        assertEquals(3, number(broadcast.configStatus(message), "response_count"));
+        assertEquals(Map.of("status", "UNKNOWN", "error_code", 1011), jdbc.queryForMap("""
+            select a.status, a.error_code from dtu_config_attempts a
+            join dtu_config_task_targets t on t.id = a.target_id
+            where t.task_id = ? and t.dtu_code = 'dtuC'
+            """, id));
 
-        @SuppressWarnings("unchecked")
-        var eligible = (List<Map<String, Object>>) service.retryPreview(id, List.of()).get("targets");
-        assertEquals(2, eligible.size());
-        assertTrue(eligible.stream().allMatch(row -> Boolean.TRUE.equals(row.get("eligible"))));
-        Map<Long, Long> ids = new java.util.HashMap<>();
-        eligible.forEach(row -> ids.put(number(row, "id"), number(row, "attempt_id")));
-        UUID retryKey = UUID.randomUUID();
-        UUID competingKey = UUID.randomUUID();
-        var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
-        var start = new java.util.concurrent.CountDownLatch(1);
-        try {
-            var firstRetry = pool.submit(() -> {
-                start.await();
-                return service.retry(id, ids, false, retryKey, "admin").path("accepted").asInt();
-            });
-            var secondRetry = pool.submit(() -> {
-                start.await();
-                return service.retry(id, ids, false, competingKey, "another-admin").path("accepted").asInt();
-            });
-            start.countDown();
-            int firstAccepted = firstRetry.get(5, java.util.concurrent.TimeUnit.SECONDS);
-            int secondAccepted = secondRetry.get(5, java.util.concurrent.TimeUnit.SECONDS);
-            assertEquals(2, firstAccepted + secondAccepted);
-            assertEquals(firstAccepted, service.retry(id, ids, false, retryKey, "admin").path("accepted").asInt());
-            assertEquals(secondAccepted, service.retry(id, ids, false, competingKey, "another-admin").path("accepted").asInt());
-        } finally {
-            pool.shutdownNow();
-        }
-        assertEquals(1, submitted.size());
+        // Retries resend through APPLY_DTU_CONFIG, which protocol v3 no longer defines.
+        var retryClosed = assertThrows(ResponseStatusException.class, () -> service.retryPreview(id, List.of()));
+        assertEquals(409, retryClosed.getStatusCode().value());
+        var retryRejected = assertThrows(ResponseStatusException.class,
+            () -> service.retry(id, Map.of(1L, 1L), false, UUID.randomUUID(), "admin"));
+        assertEquals(409, retryRejected.getStatusCode().value());
+        assertTrue(submitted.isEmpty());
+        assertEquals(1, wire.size());
 
         respond(tx, inbound, mapper, "CUST", "dtuC", "BROADCAST_CONFIG", message, "original-late", true, 0, "cfg-X");
-        submitted.remove().run();
-        assertEquals(2, wire.size());
-        assertTrue(wire.get(1).startsWith("spp/CUST/dtu/dtuB/control "));
-        var command = jdbc.queryForObject("select mqtt_msg_id from commands where dtu_code = 'dtuB'", String.class);
-        respond(tx, inbound, mapper, "CUST", "dtuB", "APPLY_DTU_CONFIG", command, "retry-success", true, 0, "cfg-X");
-        assertEquals("SUCCESS", service.detail(id).get("status"));
-        assertEquals(5, number(service.attempts(id, null, 1, 20), "total"));
+        assertEquals("PARTIAL_SUCCESS", service.detail(id).get("status"));
+        assertEquals(3, number(service.attempts(id, null, 1, 20), "total"));
 
         var selected = Map.<String, Object>of("customer_id", "CUST", "scope", "SELECTED", "dtu_ids", List.of(12),
             "config_version", "other-version", "items", Map.of("alarm_enabled", true));
+        var selectedClosed = assertThrows(ResponseStatusException.class,
+            () -> service.create(selected, "admin", UUID.randomUUID()));
+        assertEquals(400, selectedClosed.getStatusCode().value());
+        var legacyClosed = assertThrows(ResponseStatusException.class,
+            () -> service.createLegacy(selected, "admin", UUID.randomUUID()));
+        assertEquals(400, legacyClosed.getStatusCode().value());
+        assertTrue(submitted.isEmpty());
+        assertEquals(1, wire.size());
+
+        // Publish failures of the tenant broadcast keep their distinct device level outcomes.
         gatewayFailure.set(new MqttGateway.PublishRejected("MQTT 未连接"));
-        long publishedFailed = number(service.create(selected, "admin", UUID.randomUUID()), "id");
+        var rejectedRequest = Map.<String, Object>of("customer_id", "CUST", "config_version", "cfg-rejected",
+            "items", Map.of("alarm_enabled", true));
+        long publishedFailed = number(service.create(rejectedRequest, "admin", UUID.randomUUID()), "id");
         submitted.remove().run();
         assertEquals("FAILED", service.detail(publishedFailed).get("status"));
 
         gatewayFailure.set(new MqttProtocolException("Transport interrupted"));
-        long uncertain = number(service.create(selected, "admin", UUID.randomUUID()), "id");
+        var uncertainRequest = Map.<String, Object>of("customer_id", "CUST", "config_version", "cfg-uncertain",
+            "items", Map.of("alarm_enabled", true));
+        long uncertain = number(service.create(uncertainRequest, "admin", UUID.randomUUID()), "id");
         submitted.remove().run();
         assertEquals("UNKNOWN", service.detail(uncertain).get("status"));
-        @SuppressWarnings("unchecked")
-        var blocked = (List<Map<String, Object>>) service.retryPreview(publishedFailed, List.of()).get("targets");
-        assertEquals(false, blocked.get(0).get("eligible"));
+        var uncertainClosed = assertThrows(ResponseStatusException.class,
+            () -> service.retryPreview(uncertain, List.of()));
+        assertEquals(409, uncertainClosed.getStatusCode().value());
 
-        var force = new java.util.HashMap<>(selected);
-        force.put("force_apply", true);
-        force.put("config_version", "force-version");
-        gatewayFailure.set(new MqttProtocolException("Transport interrupted"));
-        long forceUnknown = number(service.create(force, "admin", UUID.randomUUID()), "id");
-        submitted.remove().run();
-        @SuppressWarnings("unchecked")
-        var forceTargets = (List<Map<String, Object>>) service.retryPreview(forceUnknown, List.of()).get("targets");
-        assertEquals(false, forceTargets.get(0).get("eligible"));
-
-        var crossTenant = new java.util.HashMap<>(selected);
-        crossTenant.put("dtu_ids", List.of(12, 21));
-        assertThrows(ResponseStatusException.class, () -> service.create(crossTenant, "admin", UUID.randomUUID()));
-
-        long neverStarted = number(service.create(selected, "admin", UUID.randomUUID()), "id");
+        var neverStartedRequest = Map.<String, Object>of("customer_id", "CUST", "config_version", "cfg-never-started",
+            "items", Map.of("alarm_enabled", true));
+        long neverStarted = number(service.create(neverStartedRequest, "admin", UUID.randomUUID()), "id");
         submitted.clear();
         jdbc.update("update dtu_config_attempts set expires_at = now() - interval '1 second' where status = 'PENDING'");
         tx.executeWithoutResult(status -> timeout.markExpiredCommands());
         var restarted = new DtuConfigTaskService(jdbc, mapper, transactions, submitted::add, mqtt, broadcast, dispatcher, commandMqtt);
         assertEquals("FAILED", restarted.detail(neverStarted).get("status"));
         assertTrue(submitted.isEmpty());
-        assertEquals(2, wire.size());
+        assertEquals(1, wire.size());
+    }
+
+    private static void respondSkipped(TransactionTemplate tx, MqttMessageProcessor processor, ObjectMapper mapper,
+                                       String tenant, String dtu, String original, String reply, String version) {
+        var envelope = mapper.createObjectNode().put("msg_id", reply).put("timestamp", System.currentTimeMillis())
+            .put("type", "RESPONSE").put("dtu_id", dtu);
+        var payload = envelope.putObject("payload").put("original_msg_id", original).put("command", "BROADCAST_CONFIG")
+            .put("success", true).put("error_code", 1011).putNull("error_message");
+        var result = payload.putObject("result").put("applied_version", version).put("restart_required", false);
+        result.putArray("applied_items");
+        tx.executeWithoutResult(status -> processor.process("spp/" + tenant + "/dtu/" + dtu + "/response", envelope.toString()));
     }
 
     private static long number(Map<String, Object> row, String key) {

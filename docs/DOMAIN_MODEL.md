@@ -9,7 +9,7 @@ V26 在 dtu_controllers 增加 monitor_hidden，默认 false。仅影响监控�
 
 V31 在 dtu_controllers 保存与 register_addresses 同序的 register_positions，历史快照按同一 DTU 的有效资产回填。删除资产后按快照排除对应位置，无法确定已删除位置时等待重新注册。registered_monitor_panels 按 1～panel_count 核对物理位置。有效正数快照只展示本次成员、更新的逐台观测及可信缺报位置，历史资产仍保留。位置重复、越界或未上报时不补离线行。缺报位置仅在历史资产唯一时关联其身份。dtu_monitor_panels 保留 V30 运行证据。
 
-V30 更新 dtu_monitor_panels。panel_count 只用于核对数量，运行缺报允许 1～127 内的唯一地址。存在注册快照时，成员必须出现在最近注册明细中，或有更新的逐台状态。保留 V28 的汇总时效、逐台成功轮询、删除及恢复约束。不修改资产身份和历史报文。
+V30 更新 dtu_monitor_panels。panel_count 只用于核对数量，运行缺报允许 1～127 内的唯一地址；该地址条件只存在于 V30 的定义，V31 重定义视图后不再有地址上限，地址范围以协议 v3 的 1～247 为准。存在注册快照时，成员必须出现在最近注册明细中，或有更新的逐台状态。保留 V28 的汇总时效、逐台成功轮询、删除及恢复约束。不修改资产身份和历史报文。
 
 V29 在 dtu_controllers 增加 last_online_at，REGISTER 或在线 STATUS 更新。升级时在线设备取最近心跳与注册时间的较新值，离线设备仅回填有记录的注册时间。registered_monitor_panels 将管理口统一投影为 1，保留历史原值。地址提示已由 DTU-32 取消。
 
@@ -82,8 +82,8 @@ V6 引入 `device_types`、`port_types`、`info_point_types`、`room_types`，�
 | 对象 | 当前身份与投影 | 责任边界 |
 |---|---|---|
 | DTU | dtu_controllers.id；customer_id+code，其中code承接dtu_id；关联devices资产 | 平台保存注册/心跳/在线/指标；正常MQTT路径按复合身份及大小写精确匹配 |
-| PatchPanel | dtu_panels.identity_key以DTU数据库主键+RS485 address识别资产并关联devices；nms_patch_panels是NMS投影 | DTU或address变化创建新资产；仅devices.rack_id/start_u变化仍是同一资产。协议panel_id按PANEL_{dtu_id}_{address}生成并用于设备通信 |
-| RS485节点 | nms_dtu_rs485_nodes及dtu_panels.address/position | 每台 DTU 一个管理口，address为 1～127 的总线地址，position为级联物理顺序，均不是U位；平台只读上报拓扑，不执行串口轮询 |
+| PatchPanel | dtu_panels.identity_key以DTU数据库主键+RS485 address识别资产并关联devices；nms_patch_panels是NMS投影 | DTU或address变化创建新资产；仅devices.rack_id/start_u变化仍是同一资产。协议panel_id默认PANEL_{dtu_id}_{address}，可由DTU自定义，只用于设备通信，不决定资产身份 |
+| RS485节点 | nms_dtu_rs485_nodes及dtu_panels.address/position | 每台 DTU 一个管理口，address为 1～247 的 Modbus 总线地址，position为级联物理顺序，均不是U位；平台只读上报拓扑，不执行串口轮询 |
 | DTU指标 | dtu_env_readings、dtu_status_metric_readings | 环境温湿度与CPU/内存/硬件温度分表；无采样时间的环境消息不新增读数 |
 
 同一DTU活动配线架使用组级default_panel_model_id策略，后续新同步设备继承。资产IP是资料，配线架IP不参与MQTT通信；控制DTU关系在dtu_panels，不是devices上的dtu_controller_id列。
@@ -105,7 +105,7 @@ V6 引入 `device_types`、`port_types`、`info_point_types`、`room_types`，�
 
 配置端口离线仍存在，采集接口数不是面板端口总数。仅唯一匹配的物理接口可绑定配置端口；逻辑接口、歧义、未知命名保持未绑定，不以IF_INDEX_EXACT补猜。medium_type区分COPPER/FIBER/UNKNOWN，VCT还要求真实CLI接口名和确认物理电口。
 
-配线架端口的dtu_port_states与nms_patch_panel_ports保存物理状态、jumper UID、合规状态/告警；这些与规划核验独立。ALARM不应被解释为精确实际对端，观测UID也不会自动成为期望映射。
+配线架端口的dtu_port_states与nms_patch_panel_ports保存物理状态、jumper UID、合规状态/告警；这些与规划核验独立。台账保存上报的 16 位 UID（前 4 位 DTU 前缀、后 12 位硬件卡号），期望与实测按后 12 位卡号比对。ALARM不应被解释为精确实际对端，观测UID也不会自动成为期望映射。
 
 证据：[NmsSnmpPollingService.java](../backend/src/main/java/com/smartpatch/panel/service/NmsSnmpPollingService.java)、[PortOverviewService.java](../backend/src/main/java/com/smartpatch/panel/service/PortOverviewService.java)、[V1__final_schema.sql](../backend/src/main/resources/db/final-schema/V1__final_schema.sql)。
 
@@ -120,11 +120,11 @@ static_links/static_link_nodes/static_link_segments保存导入的“交换机�
 |---|---|
 | IDLE | 视图端口无活动规划 |
 | PENDING | 已请求核验，等待证据 |
-| CORRECT | 活动端口唯一、DTU 与面板在线、物理观测新鲜且 CONNECTED，实测与平台期望均为有效的同一个 16 位大写十六进制 UID |
-| ERROR | 在线且新鲜的观测明确断开，或有效实测 UID 与有效期望不同 |
+| CORRECT | 活动端口唯一、DTU 与面板在线、物理观测新鲜且 CONNECTED，实测与平台期望均为有效 UID 且后 12 位硬件卡号相同（协议 v3 1.2，期望可录为 12 位卡号或 16 位 UID） |
+| ERROR | 在线且新鲜的观测明确断开，或有效实测 UID 与有效期望的硬件卡号不同 |
 | UNKNOWN | 活动端口归属异常、端口/状态缺失、离线、过期、读数或期望无效，或人工查询超时、缺口、返回旧读数 |
 
-UID 全零无效。快照读卡失败、上报组合冲突或编号重复时，当前物理状态为 UNKNOWN，当前 UID 为空。保留原报文与历史事实，未知采样不自动恢复告警。平台按设备物理观测时间判断新鲜度。原始 ILLEGAL 保留在设备状态和告警中，物理占用须结合实测 UID 和平台期望解释。交换机端按规划展示，SNMP 诊断独立记录唯一绑定端口的管理/链路状态及最近一次已知变化。交换机侧交叉接线仍须现场确认。
+UID 全零无效。快照读卡失败、上报组合冲突或编号重复时，当前物理状态为 UNKNOWN，当前 UID 为空。保留原报文与历史事实，未知采样不自动恢复告警。平台按设备物理观测时间判断新鲜度。原始 ILLEGAL 保留在设备状态中，按 v3 分两种：带 UID 为非法插入，物理已连接并保留卡号；空 UID 为读卡成功的非法拔出，物理断开并作为可信空采样。告警解除仍要求实测卡号等于已应用期望，无卡只在无已应用期望时解除。交换机端按规划展示，SNMP 诊断独立记录唯一绑定端口的管理/链路状态及最近一次已知变化。交换机侧交叉接线仍须现场确认。
 
 期望映射、待交付值和已确认值分开，交付状态为PENDING/PUBLISHED/APPLIED/FAILED；发布不等于APPLIED。SYNC_ALL_MAPPING作用于整个DTU；移除规划可以保留设备侧映射，或先清除并等待成功响应。
 
@@ -164,7 +164,7 @@ commands/command_logs、查询等待集合和映射目标描述控制生命周�
 
 ## DTU 参数下发任务
 
-`dtu_config_tasks` 记录不可变参数、版本、租户、范围和发起人。目标使用固定的 DTU 主键和业务编码快照。首次广播的多个尝试共享消息标识，逐台下发和重试分别拥有独立指令及消息标识。响应按下发消息、指令类型、设备和租户匹配。
+`dtu_config_tasks` 记录不可变参数、版本、租户、范围和发起人。目标使用固定的 DTU 主键和业务编码快照。首次广播的多个尝试共享消息标识。v3 起只创建按租户广播的任务，逐台下发和重试不再创建，历史 SELECTED 范围及其独立指令、消息标识保留可查。响应按下发消息、指令类型、设备和租户匹配。
 
 设备状态包括待发送、发布中、等待回包、成功、发布失败、执行失败及未知。任务汇总由固定目标及其尝试证据派生。同一快照的迟到成功可以完成该目标，其他任务的结果独立。原记录和每次尝试均保留。 [V8 迁移](../backend/src/main/resources/db/final-schema/V8__dtu_config_tasks.sql)
 

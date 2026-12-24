@@ -9,6 +9,8 @@ public class StorageProperties {
 
     private String localPath = "./uploads";
     private long maxFileSizeBytes = 20L * 1024L * 1024L;
+    // DTU application packages (protocol v3 4.9) carry backend and frontend, so they get their own limit.
+    private long firmwareMaxFileSizeBytes = 64L * 1024L * 1024L;
     private List<String> allowedImageContentTypes = new ArrayList<>(
         List.of("image/png", "image/jpeg", "image/webp", "image/gif")
     );
@@ -30,6 +32,14 @@ public class StorageProperties {
 
     public void setMaxFileSizeBytes(long maxFileSizeBytes) {
         this.maxFileSizeBytes = maxFileSizeBytes;
+    }
+
+    public long getFirmwareMaxFileSizeBytes() {
+        return firmwareMaxFileSizeBytes;
+    }
+
+    public void setFirmwareMaxFileSizeBytes(long firmwareMaxFileSizeBytes) {
+        this.firmwareMaxFileSizeBytes = firmwareMaxFileSizeBytes;
     }
 
     public List<String> getAllowedImageContentTypes() {

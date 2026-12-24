@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import adminLayoutSource from '../layout/AdminLayout.vue?raw';
 import firmwareUpgradeSource from '../pages/FirmwareUpgradePage.vue?raw';
 import routerSource from '../router/index.ts?raw';
-import manifestTemplateSource from '../../public/templates/manifest.yml?raw';
 import { firmwareStats, formatFirmwareSize, otaErrorLabel, otaPhaseLabel, otaUiStatus } from './dtuFirmware';
 
 describe('dtu firmware helpers', () => {
@@ -38,6 +37,7 @@ describe('dtu firmware helpers', () => {
     expect(otaPhaseLabel('SUCCESS')).toContain('待重启确认');
     expect(otaErrorLabel(1022)).toContain('固件校验失败');
     expect(otaErrorLabel('1025', 'disk full')).toContain('存储空间不足');
+    expect(otaErrorLabel('9999')).toContain('设备内部错误');
   });
 
   it('adds a system firmware page backed by the monitor DTU identity source', () => {
@@ -53,11 +53,11 @@ describe('dtu firmware helpers', () => {
     expect(firmwareUpgradeSource).toContain("['SUPER_ADMIN', 'ADMIN']");
     expect(firmwareUpgradeSource).not.toContain('URL.createObjectURL');
     expect(firmwareUpgradeSource).not.toContain('blob:');
-    expect(firmwareUpgradeSource).toContain('href="/templates/manifest.yml"');
-    expect(firmwareUpgradeSource).toContain('download="manifest.yml"');
-    expect(manifestTemplateSource).toContain('firmware_version:');
-    expect(manifestTemplateSource).toContain('checksum_type: SHA256');
-    expect(manifestTemplateSource).toContain('force_upgrade: false');
+    // Protocol v3 4.9: the DTU downloads a .tar.gz application package, not a zip wrapped binary.
+    expect(firmwareUpgradeSource).toContain("endsWith('.tar.gz')");
+    expect(firmwareUpgradeSource).toContain('accept=".tar.gz,.gz,application/gzip"');
+    expect(firmwareUpgradeSource).toContain('firmware/firmware.json');
+    expect(firmwareUpgradeSource).not.toContain('manifest.yml');
   });
 
   it('keeps firmware status refresh beside search without redundant notices or summary cards', () => {

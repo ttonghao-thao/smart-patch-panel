@@ -110,6 +110,47 @@ class NmsDtuPortalControllerTest {
     }
 
     @Test
+    void otaUpgradeAcceptsSha1AndRejectsOtherAlgorithms() throws Exception {
+        // Protocol v3 4.9 names MD5, SHA1 and SHA256 as the checksum algorithms.
+        when(commandDispatchService.dispatchDtuCommand(eq(9L), eq("OTA_UPGRADE"), eq("dtu"), any(), eq("admin-one")))
+            .thenReturn(Map.of("commandNo", "NMS-OTA-002"));
+
+        controller.otaUpgrade(9L, Map.of(
+            "firmwareUrl", "https://nms.example.com/uploads/firmware/dtu-v1.0.4.tar.gz",
+            "firmwareVersion", "v1.0.4",
+            "fileSize", 2048,
+            "checksum", "B".repeat(40),
+            "checksumType", "sha1",
+            "forceUpgrade", false
+        ), () -> "admin-one");
+
+        ArgumentCaptor<ObjectNode> paramsCaptor = ArgumentCaptor.forClass(ObjectNode.class);
+        verify(commandDispatchService).dispatchDtuCommand(eq(9L), eq("OTA_UPGRADE"), eq("dtu"), paramsCaptor.capture(), eq("admin-one"));
+        assertThat(paramsCaptor.getValue().get("checksum_type").asText()).isEqualTo("SHA1");
+        assertThat(paramsCaptor.getValue().get("firmware_url").asText()).endsWith(".tar.gz");
+        assertThatThrownBy(() -> controller.otaUpgrade(9L, Map.of(
+            "firmwareUrl", "https://nms.example.com/uploads/firmware/dtu-v1.0.4.tar.gz",
+            "firmwareVersion", "v1.0.4",
+            "fileSize", 2048,
+            "checksum", "C".repeat(128),
+            "checksumType", "SHA512",
+            "forceUpgrade", false
+        ), () -> "admin-one")).isInstanceOfSatisfying(ResponseStatusException.class, exception -> {
+            assertThat(exception.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+            assertThat(exception.getReason()).contains("MD5、SHA1 或 SHA256");
+        });
+        assertThatThrownBy(() -> controller.otaUpgrade(9L, Map.of(
+            "firmwareUrl", "https://nms.example.com/uploads/firmware/dtu-v1.0.4.tar.gz",
+            "firmwareVersion", "v1.0.4",
+            "fileSize", 2048,
+            "checksum", "D".repeat(64),
+            "checksumType", "SHA1",
+            "forceUpgrade", false
+        ), () -> "admin-one")).isInstanceOfSatisfying(ResponseStatusException.class, exception ->
+            assertThat(exception.getReason()).contains("40 位"));
+    }
+
+    @Test
     void firmwareMutationsRequireAdministratorRole() throws Exception {
         assertThat(NmsDtuPortalController.class.getMethod(
             "uploadFirmware", MultipartFile.class, String.class, HttpServletRequest.class

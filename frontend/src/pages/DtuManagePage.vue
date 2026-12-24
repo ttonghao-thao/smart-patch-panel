@@ -280,8 +280,9 @@ async function sendDtuCommand(type: 'status' | 'env' | 'jumpers', row?: DtuRow) 
 
 async function uploadFirmware(options: UploadRequestOptions) {
   const file = options.file as File;
-  if (!file.name.toLowerCase().endsWith('.zip')) {
-    const error = new Error('请上传 .zip 固件包');
+  // Protocol v3 4.9: the DTU downloads an application package holding firmware/firmware.json.
+  if (!file.name.toLowerCase().endsWith('.tar.gz')) {
+    const error = new Error('请上传 .tar.gz 固件包');
     options.onError?.(error as any);
     ElMessage.warning(error.message);
     return;
@@ -471,7 +472,7 @@ onMounted(async () => {
 
     <section class="firmware-upload-panel">
       <div class="firmware-upload-left">
-        <el-upload v-if="canOperate" :show-file-list="false" accept=".zip" :http-request="uploadFirmware">
+        <el-upload v-if="canOperate" :show-file-list="false" accept=".tar.gz,.gz,application/gzip" :http-request="uploadFirmware">
           <el-button type="primary" :icon="Upload" :loading="firmwareUploading">上传固件包</el-button>
         </el-upload>
         <div class="firmware-package-info">
@@ -479,7 +480,7 @@ onMounted(async () => {
           <span v-if="firmwarePackage">
             {{ formatFirmwareSize(firmwarePackage.fileSize) }} · {{ firmwarePackage.checksumType }} · {{ firmwarePackage.forceUpgrade ? '强制升级' : '同版本跳过' }}
           </span>
-          <span v-else>支持包含 manifest.yml 和 .bin 的 ZIP 固件包</span>
+          <span v-else>上传 DTU 应用包 .tar.gz（内含 firmware/firmware.json）</span>
         </div>
       </div>
       <div class="firmware-upload-actions">
@@ -492,6 +493,12 @@ onMounted(async () => {
           />
         </el-select>
         <el-button v-if="canOperate" :icon="Share" :loading="actionLoading === 'discover'" :disabled="!discoverCustomerId" @click="discoverDtus">发现 DTU</el-button>
+        <el-switch
+          v-if="canOperate && firmwarePackage"
+          v-model="firmwarePackage.forceUpgrade"
+          active-text="强制升级"
+          inactive-text="同版本跳过"
+        />
         <el-button v-if="canOperate" type="success" :icon="Upload" :disabled="!firmwarePackage" :loading="firmwareActionLoading === 'batch'" @click="batchUpgrade">批量升级</el-button>
       </div>
     </section>

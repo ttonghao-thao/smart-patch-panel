@@ -60,8 +60,8 @@ const targetStates: Record<string, string> = {
   PENDING: '待发送', PUBLISHING: '发布中', WAITING_RESPONSE: '等待设备响应', SUCCESS: '执行成功',
   PUBLISH_FAILED: '发布失败', EXECUTION_FAILED: '执行失败', UNKNOWN: '结果未知'
 };
-const retryStates = new Set(['PUBLISH_FAILED', 'EXECUTION_FAILED', 'UNKNOWN']);
-const canRetry = (target: Target) => retryStates.has(target.status);
+// Protocol v3 has no APPLY_DTU_CONFIG, so the directed retry entry stays closed until firmware support returns.
+const retryClosed = '当前 DTU 固件不支持定向重试，请按租户重新下发配置';
 const hasRetry = (row?: Task) => Boolean(row && row.failed_count + row.unknown_count > 0);
 
 async function load(showLoading = true) {
@@ -237,7 +237,7 @@ function evidence(attempt: Attempt) {
         <el-table-column prop="issued_by" label="操作人" width="100" />
         <el-table-column prop="created_at" label="创建时间" min-width="175" />
         <el-table-column prop="last_retry_at" label="最近重试" min-width="175" />
-        <el-table-column label="操作" width="145"><template #default="{ row }"><el-button v-if="hasRetry(row)" link type="primary" :disabled="retryBusy" @click="showRetry(row)">重试失败及未知</el-button></template></el-table-column>
+        <el-table-column label="操作" width="145"><template #default="{ row }"><el-tooltip v-if="hasRetry(row)" :content="retryClosed" placement="top"><span><el-button link type="primary" disabled>重试失败及未知</el-button></span></el-tooltip></template></el-table-column>
       </el-table>
     </template>
   </template>
@@ -264,11 +264,9 @@ function evidence(attempt: Attempt) {
         <el-select v-model="targetStatus" placeholder="设备状态" clearable @change="reloadFirst">
           <el-option v-for="(label, value) in targetStates" :key="value" :label="label" :value="value" />
         </el-select>
-        <el-button v-if="selected.length" :disabled="retryBusy" @click="showRetry(task, selected)">重试所选（{{ selected.length }}）</el-button>
-        <el-button v-if="hasRetry(task)" type="primary" :disabled="retryBusy" @click="showRetry(task)">重试失败及未知</el-button>
+        <el-tooltip v-if="hasRetry(task)" :content="retryClosed" placement="top"><span><el-button type="primary" disabled>重试失败及未知</el-button></span></el-tooltip>
       </div>
-      <el-table :data="targets" row-key="id" v-loading="loading" @selection-change="selected = $event">
-        <el-table-column type="selection" :selectable="canRetry" reserve-selection />
+      <el-table :data="targets" row-key="id" v-loading="loading">
         <el-table-column prop="dtu_code" label="设备编号" min-width="140" />
         <el-table-column prop="dtu_name" label="名称" min-width="110" />
         <el-table-column label="执行状态" min-width="110"><template #default="{ row }">{{ targetStates[row.status] }}</template></el-table-column>
@@ -276,7 +274,6 @@ function evidence(attempt: Attempt) {
         <el-table-column prop="actual_version" label="回包报告版本" min-width="125" />
         <el-table-column label="操作" width="150"><template #default="{ row }">
           <el-button link type="primary" @click="showAttempts(row)">尝试记录</el-button>
-          <el-button v-if="canRetry(row)" link type="primary" :disabled="retryBusy" @click="showRetry(task!, [row])">重试</el-button>
         </template></el-table-column>
       </el-table>
     </template>

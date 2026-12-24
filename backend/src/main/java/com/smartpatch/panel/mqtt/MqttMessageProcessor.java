@@ -63,7 +63,13 @@ public class MqttMessageProcessor {
             case DTU_STATUS -> handleDtuStatus(topic, envelope, registeredDtuId);
             case PATCH_PANEL_EVENT -> handlePanelEvent(topic, envelope, registeredDtuId);
             case PATCH_PANEL_ALARM -> handlePanelAlarm(topic, envelope, registeredDtuId);
-            case PATCH_PANEL_STATUS -> handlePanelStatus(topic, envelope, registeredDtuId);
+            case PATCH_PANEL_STATUS -> {
+                if ("RESPONSE".equals(envelope.type())) {
+                    handlePanelStatusResponse(topic, envelope);
+                } else {
+                    handlePanelStatus(topic, envelope, registeredDtuId);
+                }
+            }
             case JUMPER_STATUS -> handleJumperStatus(topic, envelope, registeredDtuId);
             case ENV_SENSOR -> handleEnvSensor(envelope, registeredDtuId);
             case DTU_RESPONSE -> handleResponse(topic, envelope);
@@ -116,7 +122,13 @@ public class MqttMessageProcessor {
             case DTU_STATUS -> MqttProtocolValidator.validateDtuStatusPayload(root, envelope.payload());
             case PATCH_PANEL_EVENT -> MqttProtocolValidator.validatePanelEventPayload(envelope.payload());
             case PATCH_PANEL_ALARM -> MqttProtocolValidator.validatePanelAlarmPayload(envelope.payload());
-            case PATCH_PANEL_STATUS -> MqttProtocolValidator.validatePanelStatusPayload(envelope.payload(), envelope.dtuId());
+            case PATCH_PANEL_STATUS -> {
+                if ("RESPONSE".equals(envelope.type())) {
+                    MqttProtocolValidator.validatePanelStatusResponsePayload(envelope.payload());
+                } else {
+                    MqttProtocolValidator.validatePanelStatusPayload(envelope.payload(), envelope.dtuId());
+                }
+            }
             case JUMPER_STATUS -> MqttProtocolValidator.validateJumperStatusPayload(envelope.payload());
             case ENV_SENSOR -> MqttProtocolValidator.validateEnvSensorPayload(envelope.payload());
             case DTU_RESPONSE -> MqttProtocolValidator.validateResponsePayload(envelope.payload());
@@ -488,6 +500,41 @@ public class MqttMessageProcessor {
         ));
     }
 
+    // v3 4.6: READ_PANEL_STATUS replies on the panel status topic with type=RESPONSE. Port states
+    // and query completion stay driven by STATUS samples; the reply is kept as command evidence.
+    private void handlePanelStatusResponse(MqttTopic topic, MqttEnvelope envelope) {
+        JsonNode payload = envelope.payload();
+        String panelId = panelId(topic, payload);
+        boolean success = boolValue(payload, "success", false);
+        JsonNode antennaStatus = payload.path("result").path("antenna_status");
+        int present = 0;
+        if (antennaStatus.isArray()) {
+            for (JsonNode antenna : antennaStatus) {
+                if (antenna.asInt() == 1) present++;
+            }
+        }
+        String message = "收到 READ_PANEL_STATUS 回包（面板 " + panelId + "）：" + (success
+            ? "读取成功，有卡端口 " + present + "/" + (antennaStatus.isArray() ? antennaStatus.size() : 0)
+            : "读取失败" + (nullableText(payload, "error_message") == null ? "" : "：" + nullableText(payload, "error_message")));
+        List<Map<String, Object>> commands = jdbcTemplate.queryForList(
+            """
+            select id, status from commands
+            where mqtt_msg_id = ? and customer_id = ? and dtu_code = ? and command_type = 'READ_PANEL_STATUS'
+            """,
+            requiredText(payload, "original_msg_id"),
+            topic.customerId(),
+            envelope.dtuId()
+        );
+        for (Map<String, Object> command : commands) {
+            jdbcTemplate.update(
+                "insert into command_logs(command_id, status, message) values (?, ?, ?)",
+                ((Number) command.get("id")).longValue(),
+                String.valueOf(command.get("status")),
+                message
+            );
+        }
+    }
+
     private List<Integer> applyPortSnapshots(MqttTopic topic, MqttEnvelope envelope, Long dtuId, String panelId,
                                              JsonNode ports, Long sample, boolean bound, String source) {
         Map<Integer, JsonNode> indexed = new LinkedHashMap<>();
@@ -823,7 +870,7 @@ public class MqttMessageProcessor {
     }
 
     private boolean conflicts(Long dtuId, String panelId, Integer address, Long sample) {
-        if (address==null || address<1 || address>127) return true;
+        if (address==null || address<1 || address>MqttProtocolValidator.MAX_PANEL_ADDRESS) return true;
         // Serialize identity decisions with concurrent reports. Retain conflicting observations in the inbox.
         jdbcTemplate.queryForList("select pg_advisory_xact_lock(hashtext(?))", "panel:" + panelId);
         return Boolean.TRUE.equals(jdbcTemplate.queryForObject("""
@@ -1007,14 +1054,26 @@ public class MqttMessageProcessor {
         );
     }
 
+    // Expected and observed UIDs are compared by hardware card number (protocol v3 1.2). An absent
+    // card only matches an absent expectation, which is the "no card and no expectation" recovery.
+    private static final String UID_MATCHES_EXPECTATION = """
+        ( (?::varchar is null and %s is null)
+          or (?::varchar is not null and %s is not null
+              and upper(right(%s, %d)) = upper(right(?::varchar, %d))) )
+        """;
+
     private boolean hasAppliedMapping(Long dtuId, String panelId, Integer portId, String expectedJumperUid) {
         return jdbcTemplate.queryForList(
             """
             select applied_mapping_version is not null
-                   and applied_expected_jumper_uid is not distinct from ? as matches
+                   and %s as matches
             from nms_patch_panel_ports
             where dtu_id = ? and panel_id = ? and port_no = ?
-            """,
+            """.formatted(UID_MATCHES_EXPECTATION.formatted(
+                "applied_expected_jumper_uid", "applied_expected_jumper_uid",
+                "applied_expected_jumper_uid", JumperUid.CARD_DIGITS, JumperUid.CARD_DIGITS)),
+            expectedJumperUid,
+            expectedJumperUid,
             expectedJumperUid,
             dtuId,
             panelId,
@@ -1028,10 +1087,12 @@ public class MqttMessageProcessor {
             select id, applied_expected_jumper_uid
             from nms_patch_panel_ports
             where dtu_id = ? and panel_id = ? and port_no = ? and applied_mapping_version is not null
-              and applied_expected_jumper_uid is not distinct from ?
+              and %s
               and alarm_active = true
-            """,
-            dtuId, panelId, portId, actualJumperUid
+            """.formatted(UID_MATCHES_EXPECTATION.formatted(
+                "applied_expected_jumper_uid", "applied_expected_jumper_uid",
+                "applied_expected_jumper_uid", JumperUid.CARD_DIGITS, JumperUid.CARD_DIGITS)),
+            dtuId, panelId, portId, actualJumperUid, actualJumperUid, actualJumperUid
         );
         for (Map<String, Object> row : rows) {
             Long portPk = ((Number) row.get("id")).longValue();
@@ -1043,7 +1104,9 @@ public class MqttMessageProcessor {
                     alarm_payload_timestamp = greatest(alarm_payload_timestamp, ?), updated_at = now()
                 where id = ? and alarm_active = true and physical_payload_timestamp = ?
                   and physical_status in ('CONNECTED','DISCONNECTED')
-                  and actual_jumper_uid is not distinct from applied_expected_jumper_uid
+                  and ( (actual_jumper_uid is null and applied_expected_jumper_uid is null)
+                     or (actual_jumper_uid is not null and applied_expected_jumper_uid is not null
+                         and upper(right(actual_jumper_uid, 12)) = upper(right(applied_expected_jumper_uid, 12))) )
                   and (alarm_payload_timestamp is null or alarm_payload_timestamp <= ?)
                 """,
                 payloadTimestamp, payloadTimestamp, portPk, payloadTimestamp, payloadTimestamp

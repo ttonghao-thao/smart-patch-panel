@@ -1,5 +1,6 @@
 package com.smartpatch.panel.rack;
 
+import com.smartpatch.panel.mqtt.JumperUid;
 import com.smartpatch.panel.service.PortOverviewChanged;
 import java.sql.Timestamp;
 import java.time.Duration;
@@ -9,7 +10,6 @@ import java.time.ZoneId;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.regex.Pattern;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationEventPublisher;
@@ -20,8 +20,6 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @RequiredArgsConstructor
 public class PlannedLinkVerificationService {
-
-    private static final Pattern UID = Pattern.compile("[0-9A-F]{16}");
 
     private final JdbcTemplate jdbcTemplate;
     private final RackEventPublisher rackEventPublisher;
@@ -256,13 +254,14 @@ public class PlannedLinkVerificationService {
         if (!validUid(expected)) {
             return new Decision("UNKNOWN", "PANEL_EXPECTED_UID_MISSING", "PANEL_ONLY");
         }
-        return observed.equals(expected)
+        // Compared by hardware card number: a 12 digit expectation matches the 16 digit report (protocol v3 1.2).
+        return JumperUid.same(expected, observed)
             ? new Decision("CORRECT", "PANEL_UID_MATCH", "PANEL_ONLY")
             : new Decision("ERROR", "PANEL_UID_MISMATCH", "PANEL_ONLY");
     }
 
     private boolean validUid(String uid) {
-        return uid != null && UID.matcher(uid).matches() && !"0000000000000000".equals(uid);
+        return JumperUid.isValid(uid);
     }
 
     private record PanelReply(List<Integer> ports, Long timestamp) {}

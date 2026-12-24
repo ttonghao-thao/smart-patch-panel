@@ -102,7 +102,9 @@ export function otaErrorLabel(value?: string | number, message?: string, otaStat
     '1022': '固件校验失败，请核对 checksum 后重新打包',
     '1023': '固件下载失败，请检查下载地址和 DTU 网络',
     '1024': '固件写入失败，设备保持原版本',
-    '1025': '存储空间不足，请清理设备空间后重试'
+    '1025': '存储空间不足，请清理设备空间后重试',
+    // Protocol v3 4.9 reports unexpected device side failures with the generic code 9999.
+    '9999': '设备内部错误，请查看 DTU 日志后重试'
   };
   const label = labels[code];
   if (!code && !message && String(otaStatus || '').toUpperCase() === 'SUCCESS') {

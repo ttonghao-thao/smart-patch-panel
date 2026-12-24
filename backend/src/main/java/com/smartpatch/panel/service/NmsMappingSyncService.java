@@ -3,6 +3,7 @@ package com.smartpatch.panel.service;
 import com.smartpatch.panel.common.FailureDetails;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.smartpatch.panel.mqtt.JumperUid;
 import com.smartpatch.panel.mqtt.MqttStatusCommandTracker;
 import com.smartpatch.panel.nms.NmsOperationAuditService;
 import java.util.LinkedHashMap;
@@ -67,7 +68,7 @@ public class NmsMappingSyncService {
             result = commandDispatchService.dispatchDtuCommand(dtuId, SYNC_PORT_MAPPING, panelId, params, operator);
             audit(operator, "NMS_MAPPING_SYNC", "PLANNED_PORT_LINK", linkId,
                 auditPayload(normalizedMode, expectedUid, result.get("commandId")),
-                "SUCCESS", "单端口映射已发布，等待 7.11 response");
+                "SUCCESS", "单端口映射已发布，等待 3.8 response");
         } catch (RuntimeException error) {
             audit(operator, "NMS_MAPPING_SYNC", "PLANNED_PORT_LINK", linkId,
                 auditPayload(normalizedMode, expectedUid, null),
@@ -208,7 +209,7 @@ public class NmsMappingSyncService {
 
     private List<Map<String, Object>> hardwareRows(Long dtuId, Long queryId, Map<String, Object> review) {
         Long linkId = number(review.get("link_id"));
-        // 7.7 has no request ID. Use the latest panel sample in the query window, including periodic reports.
+        // v3 3.5 STATUS has no request ID. Use the latest panel sample in the query window, including periodic reports.
         var replies = jdbcTemplate.queryForList("""
             select e.panel_id, m.msg_id as mqtt_msg_id, m.payload::text as body, p.device_id, p.address,
                    d.rack_id, rack.name as rack_name, n.port_count, controller.panel_count, p.online
@@ -263,7 +264,8 @@ public class NmsMappingSyncService {
                 if (no < 1 || no > count || observed.containsKey(no)) throw conflict(panel + " 端口号重复或超出范围");
                 String uid = port.path("jumper_uid").asText(null);
                 String state = port.path("status").asText();
-                if ("DISCONNECTED".equals(state) && port.path("jumper_uid").isNull()) observed.put(no, null);
+                // v3 3.5: ILLEGAL without a UID is an empty port whose expected card is absent.
+                if (("DISCONNECTED".equals(state) || "ILLEGAL".equals(state)) && port.path("jumper_uid").isNull()) observed.put(no, null);
                 else if (("CONNECTED".equals(state) || "ILLEGAL".equals(state)) && uid != null
                     && JUMPER_UID.matcher(uid).matches() && !"0000000000000000".equals(uid)) observed.put(no, uid);
                 else throw conflict(panel + " 端口 " + no + " 状态未知或 UID 无效，请检查 RFID 后重新采集");
@@ -282,18 +284,21 @@ public class NmsMappingSyncService {
                 int port = integer(row.get("port_no"));
                 if (linkId != null && !linkId.equals(number(row.get("link_id")))) continue;
                 String uid = observed.get(port);
+                String expectedUid = text(row.get("expected_jumper_uid"));
+                String rawStatus = text(row.get("raw_dtu_status"));
+                boolean sameUid = uid == null ? expectedUid == null : JumperUid.same(expectedUid, uid);
                 if (linkId != null && uid == null) throw conflict("当前端口没有有效 RFID UID，不能设为期望映射");
                 if (!observed.containsKey(port) || !java.util.Objects.equals(row.get("jumper_uid"), uid)
                     || (number(row.get("physical_payload_timestamp")) == null || number(row.get("physical_payload_timestamp")) < sample)
-                    || (uid == null ? !"DISCONNECTED".equals(row.get("raw_dtu_status"))
-                        : !("CONNECTED".equals(row.get("raw_dtu_status")) || "ILLEGAL".equals(row.get("raw_dtu_status"))))
+                    || (uid == null ? !("DISCONNECTED".equals(rawStatus) || "ILLEGAL".equals(rawStatus))
+                        : !("CONNECTED".equals(rawStatus) || "ILLEGAL".equals(rawStatus)))
                     || "PUBLISHED".equals(row.get("mapping_sync_status"))
                     || row.get("mapping_version") instanceof Number v && v.longValue()>0 && "PENDING".equals(row.get("mapping_sync_status"))) {
                     throw conflict(panel + " 端口 " + port + " 状态变化或仍有映射在途，请重新采集");
                 }
                 row.put("physical_payload_timestamp", sample);
-                row.put("changed", !java.util.Objects.equals(uid, row.get("expected_jumper_uid")));
-                row.put("blocked", uid != null && row.get("link_id") == null && !uid.equals(row.get("expected_jumper_uid")));
+                row.put("changed", !sameUid);
+                row.put("blocked", uid != null && row.get("link_id") == null && !sameUid);
                 row.put("rack_id", reply.get("rack_id"));
                 row.put("rack_name", reply.get("rack_name"));
                 row.put("device_id", reply.get("device_id"));
@@ -396,7 +401,7 @@ public class NmsMappingSyncService {
             if (panels != null) payload.put("panelIds", panels);
             payload.put("mappingCount", rows.size());
             payload.put("commandId", result.get("commandId"));
-            audit(operator, "NMS_MAPPING_SYNC", "DTU", dtuId, payload, "SUCCESS", "DTU 全量映射已发布，等待 7.11 response");
+            audit(operator, "NMS_MAPPING_SYNC", "DTU", dtuId, payload, "SUCCESS", "DTU 全量映射已发布，等待 3.8 response");
         } catch (RuntimeException error) {
             audit(operator, "NMS_MAPPING_SYNC", "DTU", dtuId, Map.of("mappingCount", rows.size()), "FAILED", error.getMessage());
             throw error;
@@ -629,8 +634,9 @@ public class NmsMappingSyncService {
             }
             throw badRequest("jumper_uid 不能为空");
         }
-        if (!JUMPER_UID.matcher(normalized).matches() || "0000000000000000".equals(normalized)) {
-            throw badRequest("jumper_uid 必须是有效的非全零 16 位大写十六进制字符串");
+        // v3 1.2: the platform may hand over the full UID or the bare 12 digit card number.
+        if (!JumperUid.isValid(normalized)) {
+            throw badRequest("jumper_uid 必须是有效的非全零 12 位或 16 位大写十六进制字符串");
         }
         return normalized;
     }

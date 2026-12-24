@@ -41,6 +41,8 @@ export function signalLevel(value: unknown) {
 export function networkLabel(type?: string) {
   const value = String(type || '').toLowerCase();
   if (value === 'wifi') return 'WiFi';
+  // cellular is the protocol v3 value; 4g and 5g stay labelled for DTUs that predate it.
+  if (value === 'cellular') return '蜂窝网络';
   if (value === '4g') return '4G';
   if (value === '5g') return '5G';
   if (value === 'ethernet') return '以太网';

@@ -14,8 +14,8 @@ const options = ref<{ customerIds: string[]; dtus: { id: number; code: string; n
 const failed = ref(false);
 const submitting = ref(false);
 const customer = ref('');
-const scope = ref<'ALL' | 'SELECTED'>('ALL');
-const selected = ref<number[]>([]);
+// Protocol v3 has no APPLY_DTU_CONFIG: DTUs can only be configured through the tenant broadcast.
+const scope = 'ALL' as const;
 const version = ref('');
 const force = ref(false);
 const numberFields = [
@@ -30,10 +30,8 @@ const items = ref({
   mqtt_keepalive: 60, event_debounce_ms: 200, alarm_enabled: true
 });
 const devices = computed(() => options.value?.dtus.filter((dtu) => dtu.customerId === customer.value) || []);
-const count = computed(() => scope.value === 'ALL' ? devices.value.length : selected.value.length);
+const count = computed(() => devices.value.length);
 let pending: { body: string; key: string } | undefined;
-
-watch(customer, () => { selected.value = []; });
 
 async function loadOptions() {
   try {
@@ -64,8 +62,8 @@ async function submit() {
   }
   const snapshot = {
     customer_id: customer.value,
-    scope: scope.value,
-    dtu_ids: scope.value === 'SELECTED' ? [...selected.value] : undefined,
+    scope,
+    dtu_ids: undefined,
     config_version: version.value.trim(),
     force_apply: force.value,
     items: { ...items.value }
@@ -73,8 +71,7 @@ async function submit() {
   const lines = numberFields.map(({ key, label }) => label + ' ' + snapshot.items[key]).join('，');
   submitting.value = true;
   try {
-    const target = snapshot.scope === 'ALL' ? '租户广播，当前目标快照预计 ' + count.value + ' 台'
-      : devices.value.filter((dtu) => selected.value.includes(dtu.id)).map((dtu) => dtu.code).join('、');
+    const target = '租户广播，当前目标快照预计 ' + count.value + ' 台';
     try {
       await ElMessageBox.confirm(
         `租户 ${snapshot.customer_id}，版本 ${snapshot.config_version}。目标为 ${target}。参数为 ${lines}，告警${snapshot.items.alarm_enabled ? '启用' : '禁用'}。${snapshot.force_apply ? '已启用强制应用，相同版本也会重新应用。' : ''}`,
@@ -122,16 +119,12 @@ function requestKey() {
           </el-select>
         </el-form-item>
         <el-form-item label="下发范围">
-          <el-radio-group v-model="scope"><el-radio value="ALL">全部 DTU</el-radio><el-radio value="SELECTED">指定 DTU</el-radio></el-radio-group>
-        </el-form-item>
-        <el-form-item v-if="scope === 'SELECTED'" label="目标 DTU" required>
-          <el-select v-model="selected" multiple filterable collapse-tags :disabled="!customer" placeholder="请选择目标">
-            <el-option v-for="device in devices" :key="device.id" :label="[device.code, device.name, device.onlineStatus].filter(Boolean).join(' · ')" :value="device.id" />
-          </el-select>
+          <el-radio-group model-value="ALL"><el-radio value="ALL">全部 DTU（按租户广播）</el-radio></el-radio-group>
         </el-form-item>
       </div>
-      <p v-if="customer">预计 {{ count }} 台。{{ scope === 'ALL' ? '租户广播，统计以提交时设备快照为准。' : '' }}</p>
+      <p v-if="customer">预计 {{ count }} 台。租户广播，统计以提交时设备快照为准。当前 DTU 固件不支持指定设备下发。</p>
       <h3>配置参数</h3>
+      <el-alert title="当前 DTU 固件对 Modbus 超时、MQTT 保活、事件防抖三项只保存不生效；心跳间隔从下一心跳周期起生效，轮询间隔从下一轮扫描起生效，告警开关立即生效。" :closable="false" type="info" />
       <div class="dtu-fields">
         <el-form-item label="配置版本" required><el-input v-model="version" maxlength="128" /></el-form-item>
         <el-form-item v-for="field in numberFields" :key="field.key" :label="field.label">

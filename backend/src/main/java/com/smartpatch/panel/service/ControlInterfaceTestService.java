@@ -160,6 +160,17 @@ public class ControlInterfaceTestService {
                                  and message.received_at = command.responded_at
                                  and message.payload #>> '{payload,original_msg_id}' = command.mqtt_msg_id
                                  and message.payload #>> '{payload,command}' = command.command_type
+                               union all
+                               -- v3 4.6: the READ_PANEL_STATUS reply arrives on the panel status topic as evidence.
+                               select message.id, message.topic, message.payload, message.received_at
+                               from mqtt_messages message
+                               where command.command_type = 'READ_PANEL_STATUS'
+                                 and message.dtu_code = command.dtu_code
+                                 and message.customer_id = command.customer_id
+                                 and message.message_type = 'RESPONSE'
+                                 and message.direction = 'UPLINK'
+                                 and message.payload #>> '{payload,original_msg_id}' = command.mqtt_msg_id
+                                 and message.payload #>> '{payload,command}' = 'READ_PANEL_STATUS'
                            ) reply
                        ), '[]'::json)::text end as responses
                 from commands command
@@ -232,7 +243,7 @@ public class ControlInterfaceTestService {
             if (result.get("commandId") instanceof Number commandId) {
                 jdbcTemplate.update("update commands set control_test = true where id = ?", commandId.longValue());
             }
-            safeAudit(operator, dtu, auditPayload, "SUCCESS", "7.10 控制指令已发布，等待 DTU 响应");
+            safeAudit(operator, dtu, auditPayload, "SUCCESS", "v3 第 4 章控制指令已发布，等待 DTU 响应");
             return result;
         } catch (MqttProtocolException error) {
             safeAudit(operator, dtu, auditPayload, "FAILED", error.getMessage());

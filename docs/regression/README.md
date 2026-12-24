@@ -12,7 +12,7 @@
 
 通用资源、关闭的兼容动作、工单事务与WebSocket票据验收见[兼容接口与实时认证回归](compatibility-interface-security.md)。
 
-DTU选择下发、设备/配线架身份、旧关系退役和CAD楼栋规则验收见[已确认基线决策回归](confirmed-baseline-decisions.md)。
+DTU 配置下发范围（v3 起仅按租户广播）、设备/配线架身份、旧关系退役和CAD楼栋规则验收见[已确认基线决策回归](confirmed-baseline-decisions.md)。MQTT v3 的注册、回包形态、配置广播和 `.tar.gz` OTA 验收项并入[系统设备与 OTA 回归](system-device-and-ota.md)。
 
 D08～D10、报表/类型及历史契约收尾验收见[最终基线契约回归](final-baseline-contracts.md)。
 

@@ -352,7 +352,7 @@ public class PortOverviewService {
             Map<String, Object> result = commandDispatchService.dispatchDtuCommand(
                 number(target.get("dtuId")), "SET_PORT_LED", String.valueOf(target.get("panelId")), params, operator
             );
-            safeAudit(operator, portId, auditPayload, "SUCCESS", "LED 指令已发布，等待 7.11 response");
+            safeAudit(operator, portId, auditPayload, "SUCCESS", "LED 指令已发布，等待 3.8 response");
             return result;
         } catch (RuntimeException error) {
             safeAudit(operator, portId, auditPayload, "FAILED", error.getMessage());

@@ -141,6 +141,7 @@
 | 变量 | 示例值 | 作用与配置建议 |
 |---|---|---|
 | `APP_UPLOAD_MAX_FILE_SIZE_BYTES` | `20971520` | 普通文件上限字节，示例为 20 MiB，同时受网关及 Spring 限制 |
+| `APP_FIRMWARE_MAX_FILE_SIZE_BYTES` | `67108864` | DTU 固件包（`.tar.gz`）单独上限字节，示例为 64 MiB；超过返回 400 且不落盘，仍受网关及 Spring 的 256 MB 限制 |
 | `APP_IMPORT_PREVIEW_TTL` | `30m` | 预览有效时长，按人工确认时间调整 |
 | `APP_IMPORT_PREVIEW_MAX_ENTRIES` | `100` | 进程内预览缓存条目上限，内存紧张时降低 |
 | `APP_IMPORT_PREVIEW_MAX_ROWS` | `50000` | 预览行数限制，按内存预算控制大表 |

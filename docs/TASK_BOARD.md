@@ -2,7 +2,9 @@
 
 ## 恢复检查点
 
-- MQTT-PORT-01 · 2026-12-23 · fix/cad-recognition-audit。[端口快照隔离](changes/2026-12-23-port-snapshot.md)覆盖 7.7、7.8。部署后核对 3 号架 7 口、5 号架 13 口及相邻口，确认读卡异常不误报拔出。CI 用户离线确认。
+- MQTT-V3 · 2026-12-24 · 分支 `fix/spp-v3`，基于 `fix/cad-recognition-audit` @ `c0601a3`，已推送。按 [ADR-036](decisions/ADR-036-mqtt-protocol-v3.md) 和[适配方案](SPP-mqtt-v3-design.md)完成 v3 适配（MQTT-V3-01～07），无迁移，详见[变更记录](changes/2026-12-24-mqtt-v3.md)。独立空库启用全部集成用例，后端 127 类、734 项零失败、零错误、零跳过，基线由 684 提高到 734；前端 185 项和构建通过；协议源与副本一致。本机无 Redis 和 Docker，浏览器冒烟未验证。现场待验：v3 固件注册、状态、READ_PANEL_STATUS 回包、1011、非法拔出与告警恢复、OTA。六项待设备方或用户确认，见变更记录末节。CI 用户离线确认。
+
+- MQTT-PORT-01 · 2026-12-23 · fix/cad-recognition-audit。[端口快照隔离](changes/2026-12-23-port-snapshot.md)覆盖 3.5、3.6（v3 章节号）。部署后核对 3 号架 7 口、5 号架 13 口及相邻口，确认读卡异常不误报拔出。其中 `ILLEGAL + 空 UID` 的口径已由 MQTT-V3 按 v3 改为可信空采样。CI 用户离线确认。
 
 - CI-01 · 2026-12-22 · [大屏基线隔离](changes/2026-12-22-screen-ci.md)已实施，按推送 SHA 核对五项作业和三组截图。
 
@@ -12,12 +14,12 @@
 
 - RACK-08 · 2026-12-22 · fix/cad-recognition-audit。[电子配线架五色](changes/2026-12-22-rfid.md)本地完成。V35 无迁移，MQTT 不变。后端 674、前端 181、三视口 63 项和独立 60 秒增量通过。现场插拔与灯色待核，CI 用户离线确认。
 
-- RACK-07 · 2026-12-22 · fix/cad-recognition-audit。机柜链路诊断抽屉已分为概览、规划路径、四页签及固定操作栏。仅前端，无迁移或协议变化。前端 181 项、构建、三视口机柜与统一诊断 60 项及独立 60 秒增量回归通过。待现场核对实际插拔、单端采样和 7.11。CI 用户离线确认。
+- RACK-07 · 2026-12-22 · fix/cad-recognition-audit。机柜链路诊断抽屉已分为概览、规划路径、四页签及固定操作栏。仅前端，无迁移或协议变化。前端 181 项、构建、三视口机柜与统一诊断 60 项及独立 60 秒增量回归通过。待现场核对实际插拔、单端采样和 3.8 回包。CI 用户离线确认。
 
-- RACK-06 · 2026-12-22 · fix/cad-recognition-audit。单柜自动适配、多柜只读概览、按配线架复核与型号图片拉伸。无迁移。后端 673、前端 181、三视口 54 通过。待实机核对未选项保留与 7.11，CI 用户离线确认。
-- RACK-05 · 2026-12-21 · [三视图、九张截图和两段视频](changes/2026-12-21-rack-ui.md) · fix/cad-recognition-audit，V35 无迁移。后端 672、前端 181、机柜三视口 51、关联 15 及独立 60 秒增量测试通过。用户离线核对 CI。待授权环境检查真实插拔、硬件采样及 7.11 回包。
+- RACK-06 · 2026-12-22 · fix/cad-recognition-audit。单柜自动适配、多柜只读概览、按配线架复核与型号图片拉伸。无迁移。后端 673、前端 181、三视口 54 通过。待实机核对未选项保留与 3.8 回包，CI 用户离线确认。
+- RACK-05 · 2026-12-21 · [三视图、九张截图和两段视频](changes/2026-12-21-rack-ui.md) · fix/cad-recognition-audit，V35 无迁移。后端 672、前端 181、机柜三视口 51、关联 15 及独立 60 秒增量测试通过。用户离线核对 CI。待授权环境检查真实插拔、硬件采样及 3.8 回包。
 
-- RACK-04 · 2026-12-21 · [底部台账、增量观测和实时下发](changes/2026-12-21-rack-live.md) · V35，本地隔离验证。交付 fix/cad-recognition-audit，用户离线核对 CI。下一步在获授权的测试 DTU 上核对采样、插拔及写后响应。保持 7.7 不变。
+- RACK-04 · 2026-12-21 · [底部台账、增量观测和实时下发](changes/2026-12-21-rack-live.md) · V35，本地隔离验证。交付 fix/cad-recognition-audit，用户离线核对 CI。下一步在获授权的测试 DTU 上核对采样、插拔及写后响应。采集判定按 v3 3.5 不变。
 
 - RACK-03 · 2026-12-21 · 已修复样张加载期间端口及灯位坐标被截断。[复现与验证](changes/2026-12-12-device-panel-port-editor.md#加载期间坐标截断)。待部署后核对现场原图及历史已保存坐标。
 
@@ -43,7 +45,7 @@
 
 - MR-02 · P1 交换机互联规划独立待办。独立建模、全局端口互斥、无虚构配线架或 RFID 副作用。
 
-- DTU-35 · 2026-12-19 · [级联位置按设备上报展示](changes/2026-12-19-status-position.md)。沿用 V31。部署后等待新 Panel STATUS，复核 dtu_001 级联位置 3、5、非阻断提示与真实通信状态。
+- DTU-35 · 2026-12-19 · [级联位置按设备上报展示](changes/2026-12-19-status-position.md)。沿用 V31。部署后等待新 Panel STATUS，复核 dtu_001 级联位置 3、5、非阻断提示与真实通信状态。v3 中 REGISTER 的 position 为列表顺序、Panel STATUS 默认等于 address，平台维持较新样本覆盖、不换算。
 
 - ASSET-05 · 2026-12-19 · 基础资料移除设备分类和用途显示颜色入口，保留历史值。前端单测 172 项、三种视口下的隔离浏览器测试 6 项和构建通过，待部署复核。
 
@@ -160,7 +162,8 @@
 
 | 编号及任务 | 状态 · 优先级 · 依赖 | 需求来源与目标 | 已完成与证据 | 剩余风险 · 下一步和验收 |
 |---|---|---|---|---|
-| MQTT-PORT-01 端口快照隔离 | 已实施，现场待验 · P0 | 单口异常不阻断整架，读卡失败不推断拔出 | [改动和验证](changes/2026-12-23-port-snapshot.md) | 现场核对读卡、拔出和告警恢复 |
+| MQTT-V3 按 MQTT 协议 v3 适配 | 本地通过，现场待验 · P0 · DTU-02、DEP-01 | v3 为最新规范，系统按 v3 修改和适配。MQTT-V3-01 协议源切换、02 入站校验与回包形态、03 端口状态语义、04 身份放宽、05 配置任务收窄、06 OTA 固件包、07 文档与基线 | [变更记录](changes/2026-12-24-mqtt-v3.md) · [ADR-036](decisions/ADR-036-mqtt-protocol-v3.md)。无迁移 | 现场用 v3 固件核对注册、状态、READ_PANEL_STATUS 回包、1011、非法拔出与告警恢复、OTA 下载及重启后的 REGISTER。四项待设备方确认，见变更记录 |
+| MQTT-PORT-01 端口快照隔离 | 已实施，现场待验 · P0 | 单口异常不阻断整架，读卡失败不推断拔出 | [改动和验证](changes/2026-12-23-port-snapshot.md)。`ILLEGAL + 空 UID` 已由 MQTT-V3 按 v3 改为可信空采样 | 现场核对读卡、拔出和告警恢复 |
 | ACCESS-01 接入关系 | 本地通过，现场待验 · P0 · NET-01 | 设备身份、关系、观测和历史基础 | [实施范围](changes/2026-12-17-access.md) | 验证台账兼容、人工确认与关系失效 |
 | ACCESS-02 接入识别与策略 | 本地通过，现场待验 · P0 · ACCESS-01 | 级联、电话、终端与 MAC 监控 | [实施范围](changes/2026-12-17-access.md) | 验证反查、证据不足和误报防护 |
 | ACCESS-03 逐设备采集 | 本地通过，现场待验 · P1 · ACCESS-01 | 多 AC、可选 AP 及路由器适配 | [实施范围](changes/2026-12-17-access.md) | 核对兼容升级、来源冲突及实机能力 |
@@ -171,10 +174,10 @@
 | NET-01 网络拓扑 | 本地通过 · LINK-02 | 全局物理、动态接入与管理路径 | [实现与验证](changes/2026-12-15-topology.md) | 实机与大规模现场验收待补 |
 | SPP-01 四页运维工作台 | 验证通过 · P1 · SPP-02 | 用户 T01–T09，真实扫描、MAC 策略、VCT 与台账联动 | V9/V10、隔离 PostgreSQL 和三分辨率 15 项浏览器验证。 [原方案](archive/plans/2026-12-09-spp-network-operations-original.md) · [交付证据](changes/2026-12-09-spp-network-operations.md#验收证据) | 继续 SPP-02 现场验收，确认运行中恢复、快照与稳定端口身份、权限、告警联动和现场截图。 |
 | SPP-02 真实 SNMP、SSH 与 VCT | 阻塞 · P0 · DEP-01、现场交换机及 VCT 维护窗口 | SPP T08 与 ADR-025/027，确认目标机型的实机兼容性 | 隔离验证覆盖扫描、定向重试、权限和 V20 的交换机失败反馈。H3C 转发表乱序已修复，后续 SNMP 超时据现场反馈已消除。[SNMP 诊断](changes/2026-12-11-snmp-collection-diagnostics.md) · [运维失败反馈](changes/2026-12-14-vct-ssh-diagnostics.md) | 在目标部署复验 SNMP、SW1 指纹探测和两台交换机的只读 SSH 测试，核对真实端口绑定、MAC 流转与厂商 VCT 回包。[现行回归](regression/spp-network-operations.md) |
-| DTU-01 系统配置与 DTU 下发任务 | 验证通过 · P1 · DTU-02、DEP-01 | 基础资料及系统配置 T06–T09，保留租户范围、任务及设备级结果 | V7 审计与 V8 任务闭环通过隔离验证。 [实现及验证](changes/2026-12-09-basic-data-system-config.md) | 核对实际 MQTT 租户、邮件、控制测试及真实成功/部分失败/超时；用固件原始回包验证配置版本，不能以发布成功作为设备成功。 |
+| DTU-01 系统配置与 DTU 下发任务 | 验证通过 · P1 · DTU-02、DEP-01 | 基础资料及系统配置 T06–T09，保留租户范围、任务及设备级结果 | V7 审计与 V8 任务闭环通过隔离验证。 [实现及验证](changes/2026-12-09-basic-data-system-config.md) | 核对实际 MQTT 租户、邮件、控制测试及真实成功/部分失败/超时；用固件原始回包验证配置版本，不能以发布成功作为设备成功。v3 起只支持按租户广播，指定下发与重试入口已关闭，现场核对页面提示、历史任务展示及 1011 跳过记录。 |
 | LINK-01 RFID 台账与端口链路现场复验 | 验证通过 · P1 · DTU-02、SPP-02 | ADR-034、JUMPER_STATUS 重复登记、配线架首次上架及后台刷新 | RFID 台账独立于交换机诊断；重复登记与首次上架修复已有专项证据。 [台账](changes/2026-12-03-panel-rfid-ledger.md) · [身份](changes/2026-11-30-jumper-status-panel-identity.md) · [首次上架](changes/2026-11-30-device-panel-placement.md) | 用真实 DTU/RFID 复验同地址重注册、预期 UID 与跳线台账、端口实时刷新、独立 SNMP 变化及回滚。 |
 | OPS-01 告警、工单与通知现场闭环 | 阻塞 · P1 · DEP-01、DTU-02、目标 SMTP 与真实告警 | 原 P1-1～P1-6 的告警证据、处置、幂等及通知，逐条核对仍适用范围。 [历史候选 PR](https://github.com/ttonghao-thao/smart-patch-panel/pull/14) | 当前 V1 有告警事实、规则证据、时间线及工单唯一约束，API 已覆盖转单、处置与日志。映射/下发回归分别见 LINK-01、DTU-01。 [原证据](changes/2026-08-14-alert-evidence-timeline.md) | 先区分当前实现与未合并 PR 的独有行为。现场核对真实告警证据、角色、一次转单、状态日志、邮件及失败记录。 [业务回归](regression/service-center-command-query.md) |
-| DTU-02 Broker、心跳、LED 与 OTA | 阻塞 · P0 · DEP-01、现场 Broker/固件/硬件 | MQTT 协议与设备、监控回归，设备执行按真实证据确认 | 隔离验证已覆盖 DTU 心跳恢复、入站与查询，多层 Topic 和后台刷新有专项记录。 [恢复](changes/2026-12-01-cad-resource-dtu-recovery.md) · [刷新](changes/2026-11-30-device-runtime-refresh.md) · [设备验收](regression/system-device-and-ota.md) | 接入现场 Broker 与设备，验证断线重连、重注册、回包时序、LED/OTA 和异常补偿。保存原始消息、命令与实际设备结果。 |
+| DTU-02 Broker、心跳、LED 与 OTA | 阻塞 · P0 · DEP-01、现场 Broker/固件/硬件 | MQTT 协议与设备、监控回归，设备执行按真实证据确认 | 隔离验证已覆盖 DTU 心跳恢复、入站与查询，多层 Topic 和后台刷新有专项记录。 [恢复](changes/2026-12-01-cad-resource-dtu-recovery.md) · [刷新](changes/2026-11-30-device-runtime-refresh.md) · [设备验收](regression/system-device-and-ota.md) | 接入现场 Broker 与设备，验证断线重连、重注册、回包时序、LED/OTA 和异常补偿。保存原始消息、命令与实际设备结果。v3 回包形态（1008、失败 result 为空、READ_PANEL_STATUS 回包落在面板状态主题）和 .tar.gz OTA 待现场核对。 |
 
 <a id="platform"></a>
 ## 部署、前端及治理
@@ -215,7 +218,7 @@
 |---|---|---|
 | CAD | [接口契约](INTERFACES.md#cad) · [领域模型](DOMAIN_MODEL.md#informationpoint与导入候选) | [整改](changes/2026-12-01-cad-v2-remediation.md) · [CAD 回归](regression/cad-building-import.md) |
 | 机柜与资产 | [二维机柜](rack-visualization-redesign.md) · [领域模型](DOMAIN_MODEL.md) | [机柜回归](regression/rack-and-port-link.md) |
-| MQTT、DTU、SPP | [MQTT 接口](INTERFACES.md#mqtt-topic与payload) · [SPP 接口](INTERFACES.md#spp-operations) | [回归](regression/README.md) · [协议源](线架系统功能需求与MQTT协议设计.md) |
+| MQTT、DTU、SPP | [MQTT 接口](INTERFACES.md#mqtt-topic与payload) · [v3 适配方案](SPP-mqtt-v3-design.md) · [SPP 接口](INTERFACES.md#spp-operations) | [架构](ARCHITECTURE.md#mqtt-v3) · [回归](regression/README.md) · [协议源](线架系统功能需求与MQTT协议设计v3.md) · [设备与 Modbus 协议](线架系统功能需求与MQTT协议设计.md) |
 | 告警、工单、大屏 | [REST 目录](INTERFACES.md#rest) · [运维记录](DOMAIN_MODEL.md#operations) | [服务中心回归](regression/service-center-command-query.md) · [大屏回归](regression/operations-screen-digital-twin.md) |
 | 部署与验收 | [部署](DEPLOYMENT.md) · [运行配置](INTERFACES.md#config) | [CI](../.github/workflows/ci.yml) · [回归](regression/README.md) |
 | 设计分歧、提交历史或任务起因 | [决定](DECISIONS.md) · [变更索引](changes/README.md) | [归档索引](archive/README.md) |
