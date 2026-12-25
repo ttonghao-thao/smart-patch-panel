@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 
 function cadJob(id: number, title: string) {
   const primarySheetId = id * 10;
@@ -168,7 +168,7 @@ test('candidate deletion confirms effects, preserves rows on conflict and refres
 
 test('unsaved candidate edits block deletion', async ({ page }) => {
   const calls = await installCandidateApi(page);
-  await page.getByRole('row').filter({ hasText: '会议室' }).locator('.el-checkbox').first().click();
+  await page.getByRole('row').filter({ hasText: '会议室' }).locator('[aria-label="纳入发布"]').click();
   await page.getByRole('button', { name: '删除', exact: true }).click();
   await expect(page.getByText('请先保存复核修改，再删除候选')).toBeVisible();
   expect(calls).toEqual([]);
@@ -183,3 +183,164 @@ for (const [role, status] of [['VIEWER', 'NEEDS_REVIEW'], ['ADMIN', 'PUBLISHED']
     await expect(remove).toHaveCount(0);
   });
 }
+
+type Call = { method: string; path: string; body: Record<string, any> };
+
+/** Two rooms and two points with engine evidence: one symbol-backed, one text-only. */
+async function installBatchApi(page: Page, reply: (path: string, body: Record<string, any>) => Record<string, any> | undefined = () => undefined) {
+  await installCadApi(page);
+  const job = cadJob(21, '二层');
+  const shared = { selected: true, confirmed: false, action: 'CREATE', coordinateSheetId: 210 };
+  const floor = { ...job.floors[0],
+    rooms: [
+      { ...shared, id: 7, proposedName: '弱电间', proposedCode: 'R7', proposedRoomType: 'NORMAL', confirmed: true, confidenceLevel: 'HIGH' },
+      { ...shared, id: 8, proposedName: '待命名空间', proposedCode: 'R8', proposedRoomType: 'NORMAL', confidenceLevel: 'UNKNOWN',
+        evidence: { evidence: { boundary: 'POLYGONIZED_WALL', name: 'POLYGONIZED_WALL' }, warnings: ['房间边界缺少名称'] } }
+    ],
+    points: [
+      { ...shared, id: 7, proposedCode: 'D7', cadLocalId: 'D7', serviceType: 'DATA', roomCandidateId: 7 as number | null, confidenceLevel: 'LOW',
+        evidence: { evidence: { symbol: 'LAYER_GLYPH', identifier: 'LOCAL_OPTIMAL_MATCH' }, warnings: [] }, xPercent: 30, yPercent: 30 },
+      { ...shared, id: 9, proposedCode: 'D9', cadLocalId: 'D9', serviceType: 'DATA', roomCandidateId: null, confidenceLevel: 'LOW',
+        evidence: { evidence: { identifier: 'LABEL_ONLY', room: 'REVIEW_REQUIRED' }, warnings: [] }, xPercent: 40, yPercent: 40 },
+      { ...shared, id: 10, proposedCode: 'D10', cadLocalId: 'D10', serviceType: 'DATA', roomCandidateId: null, xPercent: 85, yPercent: 85 }
+    ]
+  };
+  const calls: Call[] = [];
+  await page.route(/\/api\/cad\/imports\/21$/, route => route.fulfill({ json: { ...job, status: 'NEEDS_REVIEW', floors: [floor] } }));
+  await page.route(/\/api\/cad\/imports\/21\/(candidates|assistance|geometry|review)/, route => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname.replace('/api/cad/imports/21/', '');
+    const body = request.method() === 'GET' ? {} : request.postDataJSON();
+    calls.push({ method: request.method(), path, body });
+    const extra = reply(path, body) ?? {};
+    if (path === 'geometry') return route.fulfill({ json: { rooms: [{ id: 7, sheetId: 210, spaceType: 'UNKNOWN',
+      geometry: { type: 'Polygon', coordinates: [[[20, 20], [60, 20], [60, 60], [20, 60], [20, 20]]] } }],
+      CABINET: [], DEVICE: [], ROUTE: [], TOPOLOGY: [], symbols: [] } });
+    if (path === 'review') {
+      for (const kind of ['rooms', 'points'] as const) {
+        for (const row of body[kind]) Object.assign(floor[kind].find(item => item.id === row.id) ?? {}, row);
+      }
+      job.reviewVersion++;
+    }
+    if (path.startsWith('candidates/batch-delete/preview') || path === 'assistance') return route.fulfill({ json: extra });
+    if (path === 'candidates/batch-delete') {
+      floor.rooms = floor.rooms.filter(room => !body.items.some((item: { id: number }) => item.kind === 'ROOM' && item.id === room.id));
+      floor.points = floor.points.filter(point => !body.items.some((item: { id: number }) => item.kind === 'POINT' && item.id === point.id));
+      job.reviewVersion++;
+      return route.fulfill({ json: { ...extra, job: { ...job, status: 'NEEDS_REVIEW', floors: [floor] }, reviewVersion: job.reviewVersion } });
+    }
+    return route.fulfill({ json: { ...job, status: 'NEEDS_REVIEW', floors: [floor] } });
+  });
+  await page.goto('/cad-imports');
+  await openTask(page, '二层.dxf');
+  return { calls, floor };
+}
+
+const roomRow = (page: Page, name: string) => page.getByRole('row').filter({ hasText: name });
+const pick = (row: Locator) => row.locator('.el-checkbox').first().click();
+
+test('batch deletion previews blocked candidates and removes the rest in one request', async ({ page }) => {
+  const { calls } = await installBatchApi(page, path => path.endsWith('/preview') ? {
+    reviewVersion: 1, deletable: [{ kind: 'ROOM', id: 8, code: 'R8', label: '待命名空间', dependents: 0 }],
+    blocked: [{ kind: 'ROOM', id: 7, label: '弱电间', reason: '该房间已用于新建机柜，请先调整机柜归属或处理方式并保存复核' }],
+    affectedPoints: 0, unmergedSources: 0 } : { deleted: 1, blocked: [] });
+  await pick(roomRow(page, '待命名空间'));
+  await pick(roomRow(page, '弱电间'));
+  await expect(page.getByText('已选 2 项')).toBeVisible();
+  await page.getByRole('button', { name: '删除所选…' }).click();
+  const dialog = page.getByRole('dialog', { name: '批量删除候选' });
+  await expect(dialog).toContainText('将删除 1 个房间候选、0 个信息点候选');
+  await expect(dialog).toContainText('该房间已用于新建机柜');
+  await dialog.getByRole('button', { name: '取消' }).click();
+  expect(calls.filter(call => call.method === 'POST' && call.path === 'candidates/batch-delete')).toHaveLength(0);
+  await page.getByRole('button', { name: '删除所选…' }).click();
+  await dialog.getByRole('button', { name: '确认删除' }).click();
+  await expect(page.getByText('已删除 1 项候选。1 项保留未删。')).toBeVisible();
+  await expect(page.getByRole('tab', { name: '房间候选（1）' })).toBeVisible();
+  await expect(roomRow(page, '待命名空间')).toHaveCount(0);
+  const preview = calls.find(call => call.path.endsWith('/preview'))!;
+  expect(preview.body).toMatchObject({ reviewVersion: 1, items: [{ kind: 'ROOM', id: 7 }, { kind: 'ROOM', id: 8 }] });
+  const removal = calls.find(call => call.path === 'candidates/batch-delete')!;
+  expect(removal.body).toMatchObject({ reviewVersion: 1, items: [{ kind: 'ROOM', id: 8 }] });
+});
+
+test('withdrawn candidates are saved at once, hidden and can be restored', async ({ page }) => {
+  const { calls } = await installBatchApi(page);
+  await pick(roomRow(page, '待命名空间'));
+  await page.getByRole('button', { name: '不采用', exact: true }).click();
+  await expect(page.getByText('已不采用 1 项；复核已保存，仍有阻断项')).toBeVisible();
+  await expect(roomRow(page, '待命名空间')).toHaveCount(0);
+  await expect(page.getByText('显示已不采用（1）')).toBeVisible();
+  const withdrawn = calls.filter(call => call.path === 'review').at(-1)!;
+  expect(withdrawn.body.rooms.find((row: { id: number }) => row.id === 8)).toMatchObject({ action: 'SKIP', confirmed: false });
+  expect(withdrawn.body.rooms.find((row: { id: number }) => row.id === 7)).toMatchObject({ action: 'CREATE', confirmed: true });
+  await page.locator('.el-checkbox:visible').filter({ hasText: '显示已不采用（1）' }).click();
+  await expect(roomRow(page, '待命名空间')).toHaveClass(/cad-row-withdrawn/);
+  await pick(roomRow(page, '待命名空间'));
+  await page.getByRole('button', { name: '恢复', exact: true }).click();
+  await expect(page.getByText('已恢复 1 项为待复核的新建候选；复核已保存，仍有阻断项')).toBeVisible();
+  expect(calls.filter(call => call.path === 'review').at(-1)!.body.rooms.find((row: { id: number }) => row.id === 8))
+    .toMatchObject({ action: 'CREATE', selected: true, confirmed: false });
+  await expect(roomRow(page, '待命名空间')).not.toHaveClass(/cad-row-withdrawn/);
+});
+
+test('withdrawing a room offers to withdraw its points as well', async ({ page }) => {
+  const { calls } = await installBatchApi(page);
+  await pick(roomRow(page, '弱电间'));
+  await page.getByRole('button', { name: '不采用', exact: true }).click();
+  const prompt = page.locator('.el-message-box');
+  await expect(prompt).toContainText('所选 1 个房间下还有 1 个信息点');
+  await prompt.getByRole('button', { name: '房间和信息点都不采用' }).click();
+  await expect.poll(() => calls.filter(call => call.path === 'review').length).toBe(1);
+  const saved = calls.find(call => call.path === 'review')!.body;
+  expect(saved.rooms.map((row: { id: number; action: string }) => [row.id, row.action])).toEqual([[7, 'SKIP'], [8, 'CREATE']]);
+  expect(saved.points.map((row: { id: number; action: string }) => [row.id, row.action])).toEqual([[7, 'SKIP'], [9, 'CREATE'], [10, 'CREATE']]);
+});
+
+test('batch confirmation separates suggestions and saves in one step', async ({ page }) => {
+  const { calls } = await installBatchApi(page, path => path === 'assistance' ? {
+    reviewVersion: 1, operation: 'CONFIRM_ALL', suggested: 1, unchanged: 0,
+    changes: [
+      { kind: 'ROOM', id: 7, label: '弱电间', reason: '位置、编号及处理方式符合批量确认条件', values: { confirmed: true }, tier: 'HIGH' },
+      { kind: 'POINT', id: 7, label: 'D7', reason: '已分配有效房间，位置及编号符合批量确认条件', values: { confirmed: true }, tier: 'SUGGESTED' }
+    ],
+    skipped: [
+      { kind: 'POINT', id: 9, label: 'D9', reason: '只有编号文字，没有识别到对应符号，请对照原图逐项确认', code: 'POINT_TEXT_ONLY' },
+      { kind: 'FLOOR', id: 21, label: '1层', reason: '楼层号重复，请先关联已有楼层或处理重复候选', code: 'FLOOR_NUMBER_DUPLICATE' }
+    ] } : undefined);
+  await page.getByRole('button', { name: '一键确认符合条件项' }).click();
+  const dialog = page.getByRole('dialog', { name: '复核辅助处理清单' });
+  await expect(dialog).toContainText('其中 1 项为「建议确认」，请抽查');
+  await expect(dialog.getByRole('button', { name: '应用并保存复核' })).toBeDisabled();
+  await dialog.locator('.el-checkbox').filter({ hasText: '我已对照图纸抽查' }).click();
+  await dialog.getByRole('button', { name: '应用并保存复核' }).click();
+  await expect(page.getByText('已应用 2 项，2 项仍需处理；复核已保存，仍有阻断项')).toBeVisible();
+  const saved = calls.filter(call => call.path === 'review');
+  expect(saved).toHaveLength(1);
+  expect(saved[0]!.body.points.find((row: { id: number }) => row.id === 7)).toMatchObject({ confirmed: true });
+  expect(saved[0]!.body.points.find((row: { id: number }) => row.id === 9)).toMatchObject({ confirmed: false });
+
+  await page.getByRole('button', { name: '一键确认符合条件项' }).click();
+  await dialog.getByRole('tab', { name: /需人工处理/ }).click();
+  await expect(dialog.getByRole('row').filter({ hasText: '只有编号文字' }).first()).toContainText('1');
+  await dialog.getByRole('button', { name: '选中这些候选' }).click();
+  await expect(page.getByText('已选中 1 项，可在候选表下方的批量操作栏处理')).toBeVisible();
+  await page.getByRole('tab', { name: /信息点候选/ }).click();
+  await expect(page.getByText('已选 1 项')).toBeVisible();
+});
+
+test('assigns points inside a room boundary through the assignment preview', async ({ page }) => {
+  const { calls } = await installBatchApi(page, path => path === 'assistance' ? {
+    reviewVersion: 1, operation: 'ASSIGN_ROOM', suggested: 0, unchanged: 0, changes: [7, 9].map(id => ({ kind: 'POINT', id, label: `D${id}`,
+      reason: '所属房间改为：弱电间', values: { roomCandidateId: 7, confirmed: false } })), skipped: [] } : undefined);
+  await page.getByRole('row').filter({ hasText: '弱电间' }).getByRole('button', { name: '分配房内点位' }).click();
+  const dialog = page.getByRole('dialog', { name: '复核辅助处理清单' });
+  await expect(dialog).toContainText('可处理 2 项');
+  const request = calls.find(call => call.path === 'assistance')!;
+  expect(request.body).toMatchObject({ operation: 'ASSIGN_ROOM', roomCandidateId: 7, floorCandidateId: 21, pointIds: [7, 9] });
+  await dialog.getByRole('button', { name: '应用并保存复核' }).click();
+  await expect.poll(() => calls.filter(call => call.path === 'review').length).toBe(1);
+  const points = calls.find(call => call.path === 'review')!.body.points;
+  expect(points.find((row: { id: number }) => row.id === 9)).toMatchObject({ roomCandidateId: 7, confirmed: false });
+  expect(points.find((row: { id: number }) => row.id === 10).roomCandidateId).toBeFalsy();
+});

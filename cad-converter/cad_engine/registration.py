@@ -33,7 +33,10 @@ def transform(source, target, ref, src):
     _, sb, vb = np.linalg.svd(centered_b, full_matrices=False)
     scale = np.median(np.linalg.norm(centered_b, axis=1)) / max(np.median(np.linalg.norm(centered_a, axis=1)), 1e-9)
     options = [(np.eye(2), np.zeros(2)),
-               (np.eye(2), np.median(b, axis=0) - np.median(a, axis=0))]
+               (np.eye(2), np.median(b, axis=0) - np.median(a, axis=0)),
+               # Discipline plans of one floor often share a drawing frame, so its offset is a candidate.
+               # It has to pass the same anchor agreement below; a shared frame alone never registers.
+               (np.eye(2), np.array([ref[0] - src[0], ref[1] - src[1]]))]
     if .1 < scale < 10:
         for flip in (1, -1):
             rotation = flip * va.T @ vb

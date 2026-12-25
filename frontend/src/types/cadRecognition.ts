@@ -49,6 +49,24 @@ export type CadRegistrationAnchor = { sourceX: number; sourceY: number; targetX:
 export type CadRegistration = { targetSheetKey: string; method: string; residual?: number; anchors: CadRegistrationAnchor[] };
 type CadRecognitionDiff = { counts: Record<string, number>; changes: { state: string; key: string; label: string; candidateIds: number[] }[] };
 export type CadDiffChoice = { sheetKey: string; key: string; kind: 'SHEET' | 'ROOM' | 'POINT'; decision: 'ADD' | 'UPDATE' | 'REMOVE' | 'KEEP' };
+export type CadAssistanceOperation = 'MATCH_FLOORS' | 'MATCH_ROOMS' | 'ASSIGN_ROOM' | 'CONFIRM_ROOMS' | 'CONFIRM_POINTS' | 'CONFIRM_ALL';
+export type CadAssistanceItem = {
+  kind: 'FLOOR' | 'ROOM' | 'POINT'; id: number; label: string; reason: string;
+  /** Stable server code so every candidate held back for the same reason can be selected together. */
+  code?: string; values?: Record<string, unknown>;
+  /** Confirmations below the highest evidence level are suggestions that the reviewer should spot-check. */
+  tier?: 'HIGH' | 'SUGGESTED';
+};
+export type CadAssistanceResult = {
+  reviewVersion: number; operation: CadAssistanceOperation; changes: CadAssistanceItem[]; skipped: CadAssistanceItem[];
+  unchanged: number; suggested?: number;
+};
+export type CadBatchDeleteRow = { kind: 'ROOM' | 'POINT'; id: number; code: string; label: string; dependents: number };
+export type CadBatchDeletePlan = {
+  reviewVersion: number; deletable: CadBatchDeleteRow[];
+  blocked: { kind: 'ROOM' | 'POINT'; id: number; label: string; reason: string }[];
+  affectedPoints: number; unmergedSources: number;
+};
 export type CadRun = {
   parseToken: string; status: string; local: boolean;
   report: {

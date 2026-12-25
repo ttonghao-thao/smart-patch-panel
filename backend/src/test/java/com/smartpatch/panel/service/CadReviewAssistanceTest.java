@@ -130,4 +130,71 @@ class CadReviewAssistanceTest {
         assertEquals(Map.of("confirmed", false), rows(result, "changes").get(1).get("values"));
     }
 
+    private void evidence(Map<String, Object> row, String level, Map<String, Object> proof) {
+        evidence(row, level, proof, List.of());
+    }
+
+    private void evidence(Map<String, Object> row, String level, Map<String, Object> proof, List<String> warnings) {
+        row.put("confidenceLevel", level);
+        row.put("evidence", Map.of("evidence", proof, "warnings", warnings));
+    }
+
+    @Test void symbolBackedPointsBelowTheHighestLevelAreSuggestedWhileTextOnlyPointsStayManual() {
+        var room = room(2L, "办公室"); room.put("confirmed", true);
+        var suggested = point(3L, "D1", 2L);
+        evidence(suggested, "LOW", Map.of("symbol", "LAYER_GLYPH", "identifier", "LOCAL_OPTIMAL_MATCH"));
+        var textOnly = point(4L, "D2", 2L);
+        evidence(textOnly, "LOW", Map.of("identifier", "LABEL_ONLY", "room", "REVIEW_REQUIRED"));
+        var result = preview(job(List.of(room), List.of(suggested, textOnly)), request("CONFIRM_ALL"));
+        assertEquals(1, rows(result, "changes").size());
+        assertEquals(CadReviewAssistance.SUGGESTED, rows(result, "changes").get(0).get("tier"));
+        assertEquals(1, result.get("suggested"));
+        assertEquals(List.of("POINT_TEXT_ONLY"), rows(result, "skipped").stream().map(r -> r.get("code")).toList());
+        assertEquals(false, suggested.get("confirmed"));
+    }
+
+    @Test void highestLevelStaysVerifiedWhileConflictsAndMissingIdentifiersStayManual() {
+        var room = room(2L, "办公室"); room.put("confirmed", true);
+        var high = point(3L, "D1", 2L);
+        evidence(high, "HIGH", Map.of("symbol", "BLOCK_TEMPLATE", "identifier", "INSERT_ATTRIB"));
+        var conflict = point(4L, "D2", 2L);
+        evidence(conflict, "LOW", Map.of("symbol", "NAMED_BLOCK", "identifier", "LEADER", "identifierConflict", true));
+        var missing = point(5L, "D3", 2L);
+        evidence(missing, "UNKNOWN", Map.of("symbol", "VECTOR_TEMPLATE", "identifier", "MISSING"));
+        var unproofed = point(6L, "D4", 2L); unproofed.put("confidenceLevel", "LOW");
+        var result = preview(job(List.of(room), List.of(high, conflict, missing, unproofed)), request("CONFIRM_ALL"));
+        assertEquals(List.of("HIGH"), rows(result, "changes").stream().map(r -> r.get("tier")).toList());
+        assertEquals(0, result.get("suggested"));
+        assertEquals(List.of("IDENTIFIER_CONFLICT", "IDENTIFIER_MISSING", "LOW_EVIDENCE"),
+            rows(result, "skipped").stream().map(r -> r.get("code")).toList());
+    }
+
+    @Test void roomsWithoutNamedClosedBoundariesExplainWhyTheyAreHeldBack() {
+        var labelOnly = room(2L, "办公室");
+        evidence(labelOnly, "LOW", Map.of("boundary", "LABEL_ONLY", "name", "LABEL_ONLY"), List.of("尚无可校验的闭合边界"));
+        var unnamed = room(3L, "待命名空间");
+        evidence(unnamed, "UNKNOWN", Map.of("boundary", "POLYGONIZED_WALL", "name", "POLYGONIZED_WALL"), List.of("房间边界缺少名称"));
+        var overlapping = room(4L, "机房");
+        evidence(overlapping, "UNKNOWN", Map.of("boundary", "POLYGONIZED_WALL", "name", "ENCLOSED_LABEL"), List.of("房间边界重叠"));
+        var named = room(5L, "库房");
+        evidence(named, "MEDIUM", Map.of("boundary", "CLOSED_BOUNDARY", "name", "ENCLOSED_LABEL"));
+        var result = preview(job(List.of(labelOnly, unnamed, overlapping, named), List.of()), request("CONFIRM_ROOMS"));
+        assertEquals(List.of("ROOM_LABEL_ONLY", "ROOM_UNNAMED", "ROOM_BOUNDARY_WARNING"),
+            rows(result, "skipped").stream().map(r -> r.get("code")).toList());
+        assertEquals("房间边界重叠", rows(result, "skipped").get(2).get("reason"));
+        assertEquals(1, rows(result, "changes").size());
+        assertEquals(CadReviewAssistance.SUGGESTED, rows(result, "changes").get(0).get("tier"));
+        assertEquals(1, result.get("suggested"));
+    }
+
+    @Test void heldBackCandidatesCarryStableReasonCodesForGroupSelection() {
+        var room = room(2L, "引至一层数据库房");
+        var unregistered = point(3L, "D1", null); unregistered.put("coordinateSheetId", 11L);
+        var result = preview(job(List.of(room), List.of(unregistered, point(4L, "D2", null))), request("CONFIRM_ALL"));
+        assertEquals(List.of("ROOM_INSTRUCTION_TEXT", "COORDINATE_UNREGISTERED", "POINT_WITHOUT_ROOM"),
+            rows(result, "skipped").stream().map(r -> r.get("code")).toList());
+        assertEquals(List.of("FLOOR_NOT_LINKED"), rows(preview(job(List.of(room), List.of()), request("MATCH_ROOMS")), "skipped")
+            .stream().map(r -> r.get("code")).toList());
+    }
+
 }

@@ -4,6 +4,7 @@
 
 ## 索引
 
+- [CAD-10 复核批量操作与分级确认](2026-12-25-cad-batch-review.md)
 - [MQTT-V3 按 MQTT 协议 v3 适配平台](2026-12-24-mqtt-v3.md)
 
 - [CI-01 大屏基线隔离](2026-12-22-screen-ci.md)

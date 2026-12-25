@@ -2,6 +2,8 @@
 
 ## 恢复检查点
 
+- CAD-10 · 2026-12-25 · 分支 `feat/cad-batch-review`，基于 `fix/spp-v3` @ `f4dfd46`，已推送。按 [ADR-037](decisions/ADR-037-cad-batch-review-and-tiered-confirmation.md)完成复核批量操作与分级确认，无迁移，详见[变更记录](changes/2026-12-25-cad-batch-review.md)。本地临时 PostgreSQL 启用全部集成用例，后端 127 类、740 项零失败、零错误、零跳过，基线由 734 提高到 740；前端 189 项、构建和 CAD 浏览器三视口 33 项通过；转换器 35 项通过。真实图纸上的图层同义词、图框偏移配准和“建议确认”待部署后核对。本分支需开 PR 后由用户离线确认 CI。
+
 - MQTT-V3 · 2026-12-24 · 分支 `fix/spp-v3`，基于 `fix/cad-recognition-audit` @ `c0601a3`，已推送。按 [ADR-036](decisions/ADR-036-mqtt-protocol-v3.md) 和[适配方案](SPP-mqtt-v3-design.md)完成 v3 适配（MQTT-V3-01～07），无迁移，详见[变更记录](changes/2026-12-24-mqtt-v3.md)。独立空库启用全部集成用例，后端 127 类、734 项零失败、零错误、零跳过，基线由 684 提高到 734；前端 185 项和构建通过；协议源与副本一致。本机无 Redis 和 Docker，浏览器冒烟未验证。现场待验：v3 固件注册、状态、READ_PANEL_STATUS 回包、1011、非法拔出与告警恢复、OTA。六项待设备方或用户确认，见变更记录末节。CI 用户离线确认。
 
 - MQTT-PORT-01 · 2026-12-23 · fix/cad-recognition-audit。[端口快照隔离](changes/2026-12-23-port-snapshot.md)覆盖 3.5、3.6（v3 章节号）。部署后核对 3 号架 7 口、5 号架 13 口及相邻口，确认读卡异常不误报拔出。其中 `ILLEGAL + 空 UID` 的口径已由 MQTT-V3 按 v3 改为可信空采样。CI 用户离线确认。
@@ -143,6 +145,7 @@
 | CAD-07 B 级交付说明与实际能力对照 | 待确认 · P1 · CAD-01、CAD-02 | 交付说明要求稳定图框、主图、房间和点位复核，并曾描述栅格瓦片降级与底图切换预览。 [B 级说明](<CAD-DXF文件交付与系统处理说明（B级）.docx>) | 当前确认以已建楼栋、候选复核、SVG 与事务发布为准。 [现行接口](INTERFACES.md#cad) | 尚无瓦片降级的代码/验收证据，底图换版全流程仍有 CAD-01 缺口。先核对 B 级条款适用范围和实际失败路径，需保留的差异进入实现排期。 |
 | CAD-08 实际轮廓与多视图 | 延期 · P1 · CAD-03 | 用户要求先设计、暂不执行 | [空间识别、工作台、楼层图及大屏方案](changes/2026-12-19-cad-spatial-plan.md) | 明确启动后按 M0–M5 验证，不计入现有能力。 |
 | CAD-09 候选删除 | 验证通过 · P1 | 删除误识别的房间、信息点 | [实现及验证](changes/2026-12-20-cad-candidate-deletion.md) | 云端实图验收待部署。 |
+| CAD-10 复核批量操作与分级确认 | 验证通过 · P1 · CAD-09 | 非专业运维人员减少逐项操作，低置信图纸少落回人工处理 | 批量删除、不采用与恢复、按原因成组选中、按房间边界选点、建议确认与原因码。 [实现及验证](changes/2026-12-25-cad-batch-review.md) · [ADR-037](decisions/ADR-037-cad-batch-review-and-tiered-confirmation.md) | 云端实图验收待部署：图层同义词、图框偏移配准和建议确认的命中情况。准确率仍依赖 CAD-03 标注集；忽略清单、符号学习闭环未实施。 |
 
 <a id="assets"></a>
 ## 资源、机柜及样张

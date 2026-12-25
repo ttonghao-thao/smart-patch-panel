@@ -3,6 +3,7 @@ package com.smartpatch.panel.controller;
 import com.smartpatch.panel.service.CadImportService;
 import com.smartpatch.panel.service.CadParseQueue;
 import com.smartpatch.panel.service.CadRecognitionData;
+import com.smartpatch.panel.model.dto.CadCandidateDeletion;
 import com.smartpatch.panel.model.dto.CadRecognitionAdoption;
 import jakarta.validation.Valid;
 import java.io.IOException;
@@ -94,6 +95,19 @@ public class CadImportController {
     public Map<String, Object> deleteCandidate(@PathVariable Long id, @PathVariable String kind,
             @PathVariable Long candidateId, @RequestParam Long reviewVersion, Principal principal) {
         return service.deleteCandidate(id, kind, candidateId, reviewVersion, operator(principal));
+    }
+
+    @PostMapping("/{id}/candidates/batch-delete/preview")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
+    public Map<String, Object> previewCandidateDeletion(@PathVariable Long id, @Valid @RequestBody CadCandidateDeletion request) {
+        return service.previewCandidateDeletion(id, request);
+    }
+
+    @PostMapping("/{id}/candidates/batch-delete")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
+    public Map<String, Object> deleteCandidates(@PathVariable Long id, @Valid @RequestBody CadCandidateDeletion request,
+                                                Principal principal) {
+        return service.deleteCandidates(id, request, operator(principal));
     }
 
     @PostMapping("/{id}/registration")

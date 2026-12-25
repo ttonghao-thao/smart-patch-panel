@@ -374,6 +374,55 @@ class RecognitionTest(unittest.TestCase):
         self.assertIn(line.dxf.handle, [source["sourceHandle"] for source in captured["sourceEntities"]])
         self.assertEqual(40.0, abs(captured["geometry"][0][1][0] - captured["geometry"][0][0][0]))
 
+    def test_unambiguous_layer_synonyms_receive_categories(self):
+        from cad_engine.sheets import layer_inventory
+        names = {"P-线槽": "CABLE_TRAY", "建筑-轴线": "AXIS", "WLAN": "AP", "RJ45": "DATA_POINT",
+                 "房间名": "ROOM_LABEL", "语音": "VOICE_POINT", "S-UNRECOGNIZED": "UNKNOWN"}
+        for name in names:
+            self.doc.layers.add(name)
+            self.msp.add_line((0, 0), (5, 5), dxfattribs={"layer": name})
+        drawing = Drawing(self.doc, 20, 1000)
+        drawing.read(self.msp)
+        categories = {row["name"]: row["category"] for row in layer_inventory(drawing, [])}
+        self.assertEqual(names, categories)
+
+    def columns(self, origin, positions):
+        for x, y in positions:
+            self.rect(origin + x, y, origin + x + 20, y + 20, "COLUMN")
+
+    def test_same_size_frames_register_by_frame_offset_when_anchor_sets_differ(self):
+        self.frame("1F弱电平面图")
+        self.columns(0, [(100, 100), (300, 400), (500, 100), (700, 400)])
+        self.frame("1F安防平面图", dx=2000)
+        self.columns(2000, [(100, 100), (300, 400), (500, 100)])
+        self.text("D9", (2500, 600))
+        weak, security = self.analyze()["sheets"]
+        self.assertEqual("WEAK_CURRENT", weak["professionalType"])
+        registration = security["registration"]
+        self.assertEqual("SIMILARITY_ARCHITECTURAL_ANCHORS", registration["method"])
+        self.assertEqual(3, registration["matchedAnchorCount"])
+        # The frame offset, not the median of two differently sized anchor sets, carried the alignment.
+        self.assertEqual([[1.0, 0.0], [0.0, 1.0]], registration["matrix"])
+        self.assertEqual([-2000.0, 0.0], registration["translation"])
+        self.assertEqual(weak["key"], registration["targetSheetKey"])
+        point = security["points"][0]
+        self.assertEqual(500.0, point["floorX"])
+        self.assertEqual(weak["key"], point["coordinateSheetKey"])
+
+    def test_frame_offset_is_rejected_when_sheet_content_disagrees(self):
+        # Same frame size, but the security plan's columns sit 50 units off from the weak-current plan.
+        # Fewer anchors also rule out a pure median shift, so nothing may register.
+        self.frame("1F弱电平面图")
+        self.columns(0, [(100, 100), (300, 400), (500, 100), (700, 400)])
+        self.frame("1F安防平面图", dx=2000)
+        self.columns(2000, [(150, 100), (350, 400), (550, 100)])
+        self.text("D9", (2500, 600))
+        weak, security = self.analyze()["sheets"]
+        self.assertNotIn("registration", security)
+        self.assertNotIn("coordinateSheetKey", security["points"][0])
+        self.assertTrue(any(issue["code"] == "REGISTRATION_UNCERTAIN" and issue["sheetKey"] == security["key"]
+                            for issue in self.analyze()["issues"]))
+
 
 class RuntimeTest(unittest.TestCase):
     def test_memory_budget_reserves_headroom_on_lower_cgroup_limits(self):

@@ -1,17 +1,21 @@
 <script setup lang="ts">
 import TypeIcon from "../icons/TypeIcon.vue"
 import { useBasicData } from '../composables/useBasicData';
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox, type UploadFile, type UploadFiles, type TableInstance } from 'element-plus';
 import http from '../api/http';
+import CadAssistanceDialog from "../components/CadAssistanceDialog.vue";
+import CadBatchDeleteDialog from "../components/CadBatchDeleteDialog.vue";
 import CadDrawingViewer from '../components/CadDrawingViewer.vue';
 import CadRecognitionAssets from '../components/CadRecognitionAssets.vue';
 import CadRecognitionTemplates from '../components/CadRecognitionTemplates.vue';
 import CadRecognitionReport from '../components/CadRecognitionReport.vue';
 import { compositeCadDrawing } from '../utils/cadGeometryView';
+import { deletionImpact, eligibleForAssignment, groupByReason, isWithdrawn, pointInRings, type ReasonGroup } from '../utils/cadReview';
 import type {
-  CadAsset, CadBounds, CadDecision, CadDiffChoice, CadEvidence, CadGeometryResult, CadLayer, CadPosition,
+  CadAsset, CadAssistanceItem, CadAssistanceOperation, CadAssistanceResult, CadBatchDeletePlan, CadBounds, CadDecision, CadDiffChoice, CadEvidence,
+  CadGeometryResult, CadLayer, CadPosition,
   CadProgress, CadRegistration, CadRoomGeometry, CadRun, CadShape, CadTemplate, CadUnknownGroup
 } from '../types/cadRecognition';
 import { useAuthStore } from '../stores/auth';
@@ -100,7 +104,28 @@ const floorReviewIssue = computed(() => {
 });
 const selectedCandidateKey = ref('');
 const candidateFilter = ref('ALL');
-const filteredPoints = computed(() => (currentFloor.value?.points || []).filter(p => candidateFilter.value === 'ALL' || (candidateFilter.value === 'UNCONFIRMED' && !p.confirmed) || (candidateFilter.value === 'ROOM' && !p.roomCandidateId) || (candidateFilter.value === 'COORDINATE' && p.coordinateSheetId !== currentFloor.value?.primarySheetId) || (candidateFilter.value === 'DUPLICATE' && currentFloor.value!.points.filter(q => q.proposedCode === p.proposedCode && q.selected && q.action === 'CREATE').length > 1)));
+const filteredPoints = computed(() => visiblePoints.value.filter(p => candidateFilter.value === 'ALL' || (candidateFilter.value === 'UNCONFIRMED' && !p.confirmed) || (candidateFilter.value === 'ROOM' && !p.roomCandidateId) || (candidateFilter.value === 'COORDINATE' && p.coordinateSheetId !== currentFloor.value?.primarySheetId) || (candidateFilter.value === 'DUPLICATE' && currentFloor.value!.points.filter(q => q.proposedCode === p.proposedCode && q.selected && q.action === 'CREATE').length > 1)));
+const BATCH_LIMIT = 500;
+const showSkipped = ref(false);
+// Withdrawn candidates stay in the review but are hidden once the withdrawal has been saved,
+// so an unsaved change never makes a row disappear under the reviewer's hand.
+function withdrawnKeys(payload: string) {
+  try {
+    const saved = JSON.parse(payload);
+    const rows = (kind: string) => (saved[kind] as { id: number; selected: boolean; action: string }[] ?? [])
+      .filter(row => !row.selected || row.action === 'SKIP').map(row => `${kind}:${row.id}`);
+    return new Set([...rows('rooms'), ...rows('points')]);
+  } catch {
+    return new Set<string>();
+  }
+}
+const savedWithdrawn = computed(() => withdrawnKeys(savedPayload.value));
+const withdrawnRecently = (kind: string, row: RoomCandidate | PointCandidate) => isWithdrawn(row) && !savedWithdrawn.value.has(`${kind}:${row.id}`);
+const visibleRooms = computed(() => (currentFloor.value?.rooms || []).filter(row => showSkipped.value || !isWithdrawn(row) || withdrawnRecently('rooms', row)));
+const visiblePoints = computed(() => (currentFloor.value?.points || []).filter(row => showSkipped.value || !isWithdrawn(row) || withdrawnRecently('points', row)));
+const withdrawnRooms = computed(() => (currentFloor.value?.rooms || []).filter(isWithdrawn).length);
+const withdrawnPoints = computed(() => (currentFloor.value?.points || []).filter(isWithdrawn).length);
+function withdrawnRow({ row }: { row: RoomCandidate | PointCandidate }) { return isWithdrawn(row) ? 'cad-row-withdrawn' : ''; }
 const markers = computed(() => {
   const current = [
     ...(visibleFeatures.value.includes('room') ? currentFloor.value?.rooms || [] : []).map(r => ({ key: `R${r.id}`, x: r.xPercent, y: r.yPercent, label: r.proposedName, confirmed: r.confirmed, sheet: r.coordinateSheetId })),
@@ -109,8 +134,9 @@ const markers = computed(() => {
       key: assetKey(row), x: row.xPercent ?? row.position?.[0], y: row.yPercent ?? row.position?.[1],
       label: row.label || row.category || row.kind, confirmed: !!row.decision, sheet: selectedSheetId.value
     })),
-  ].filter(m => m.sheet === selectedSheetId.value && m.x != null && m.y != null).map(m => ({ ...m, x: Number(m.x), y: Number(m.y) }));
-  if (focusPoint.value?.key === selectedCandidateKey.value) current.push({ ...focusPoint.value, confirmed: false, sheet: selectedSheetId.value });
+  ].filter(m => m.sheet === selectedSheetId.value && m.x != null && m.y != null)
+    .map(m => ({ ...m, x: Number(m.x), y: Number(m.y), highlight: highlighted.value?.has(m.key) ?? false }));
+  if (focusPoint.value?.key === selectedCandidateKey.value) current.push({ ...focusPoint.value, confirmed: false, sheet: selectedSheetId.value, highlight: false });
   return current;
 });
 const picked = ref({ x: 50, y: 50 });
@@ -139,7 +165,24 @@ function locate(kind: string, row: RoomCandidate | PointCandidate) { selectedShe
 const supplement = ref(false);
 const addition = ref({ kind: 'ROOM', code: '', name: '' });
 const deleting = ref(false);
-const deleteBusy = computed(() => deleting.value || saving.value || retrying.value || publishing.value || toolLoading.value || assisting.value);
+const skipping = ref(false);
+const deleteBusy = computed(() => deleting.value || skipping.value || saving.value || retrying.value || publishing.value || toolLoading.value || assisting.value);
+const selectedRoomIds = ref<number[]>([]);
+const roomTable = ref<TableInstance>();
+const deletePlan = ref<CadBatchDeletePlan>();
+const deleteOpen = ref(false);
+const highlighted = computed(() => assistanceOpen.value && assistance.value
+  ? new Set(assistance.value.changes.filter(item => item.kind !== 'FLOOR').map(item => `${item.kind === 'ROOM' ? 'R' : 'P'}${item.id}`))
+  : undefined);
+function clearRoomSelection() { selectedRoomIds.value = []; roomTable.value?.clearSelection(); }
+function resetCandidateSelection() {
+  clearPointSelection(); clearRoomSelection(); batchRoomId.value = undefined;
+  selectedCandidateKey.value = ''; focusPoint.value = undefined; interaction.value = undefined; moving.value = false;
+}
+function selectedRooms() { return (currentFloor.value?.rooms || []).filter(row => selectedRoomIds.value.includes(row.id)); }
+function selectedPoints() { return (currentFloor.value?.points || []).filter(row => selectedPointIds.value.includes(row.id)); }
+const assignableSelection = computed(() => selectedPoints().filter(eligibleForAssignment).map(row => row.id));
+
 async function deleteCandidate(kind: 'ROOM' | 'POINT', row: RoomCandidate | PointCandidate) {
   const job = detail.value;
   if (!job || !editable.value || deleteBusy.value) return;
@@ -167,12 +210,7 @@ async function deleteCandidate(kind: 'ROOM' | 'POINT', row: RoomCandidate | Poin
     });
     if (detail.value !== job) return;
     useJob(data);
-    clearPointSelection();
-    batchRoomId.value = undefined;
-    selectedCandidateKey.value = '';
-    focusPoint.value = undefined;
-    interaction.value = undefined;
-    moving.value = false;
+    resetCandidateSelection();
     ElMessage.success(`已删除${type}候选。${impact}`);
     await loadJobs().catch(() => ElMessage.warning('删除已生效，任务列表刷新失败，请重新加载'));
   } catch (error) {
@@ -180,6 +218,116 @@ async function deleteCandidate(kind: 'ROOM' | 'POINT', row: RoomCandidate | Poin
   } finally {
     deleting.value = false;
   }
+}
+
+function selectRows(kind: 'ROOM' | 'POINT', rows: (RoomCandidate | PointCandidate)[]) {
+  const table = kind === 'ROOM' ? roomTable.value : pointTable.value;
+  rows.forEach(row => table?.toggleRowSelection(row, true));
+}
+
+async function previewBatchDelete() {
+  const job = detail.value;
+  if (!job || !editable.value || deleteBusy.value || !selectedRoomIds.value.length && !selectedPointIds.value.length) return;
+  if (dirty.value) {
+    ElMessage.warning('请先保存复核修改，再删除候选');
+    return;
+  }
+  if (selectedRoomIds.value.length + selectedPointIds.value.length > BATCH_LIMIT) {
+    ElMessage.warning(`单次最多删除 ${BATCH_LIMIT} 项，请分批处理`);
+    return;
+  }
+  deleting.value = true;
+  try {
+    const { data } = await http.post<CadBatchDeletePlan>(`/cad/imports/${job.id}/candidates/batch-delete/preview`, {
+      reviewVersion: job.reviewVersion,
+      items: [...selectedRooms().map(row => ({ kind: 'ROOM' as const, id: row.id })), ...selectedPoints().map(row => ({ kind: 'POINT' as const, id: row.id }))]
+    });
+    if (detail.value !== job) return;
+    deletePlan.value = data;
+    deleteOpen.value = true;
+  } catch (error) {
+    ElMessage.error(readApiErrorMessage(error, '批量删除预览失败'));
+  } finally {
+    deleting.value = false;
+  }
+}
+
+async function confirmBatchDelete() {
+  const plan = deletePlan.value, job = detail.value;
+  if (!plan || !job || !editable.value || deleteBusy.value || !plan.deletable.length) return;
+  if (dirty.value || job.reviewVersion !== plan.reviewVersion) {
+    deleteOpen.value = false;
+    ElMessage.warning('复核草稿或版本已变化，请重新预览后删除');
+    return;
+  }
+  const impact = deletionImpact(plan);
+  deleting.value = true;
+  try {
+    const { data } = await http.post<{ job: CadJob; deleted: number; blocked: CadBatchDeletePlan['blocked'] }>(`/cad/imports/${job.id}/candidates/batch-delete`, {
+      reviewVersion: plan.reviewVersion, items: plan.deletable.map(row => ({ kind: row.kind, id: row.id }))
+    });
+    if (detail.value !== job) return;
+    deleteOpen.value = false;
+    useJob(data.job);
+    resetCandidateSelection();
+    // Only removable candidates were sent, so anything kept back is what the preview already reported.
+    const kept = plan.blocked.length;
+    ElMessage.success(`已删除 ${data.deleted} 项候选。${kept ? `${kept} 项保留未删。` : ''}${impact ? `${impact}。` : ''}`);
+    await loadJobs().catch(() => ElMessage.warning('删除已生效，任务列表刷新失败，请重新加载'));
+  } catch (error) {
+    ElMessage.error(readApiErrorMessage(error, '批量删除失败'));
+  } finally {
+    deleting.value = false;
+  }
+}
+
+/** Withdrawing is reversible, unlike deletion. It saves at once so a half-applied draft is never left behind. */
+async function withdrawSelected() {
+  const job = detail.value, floor = currentFloor.value;
+  if (!job || !floor || !editable.value || deleteBusy.value) return;
+  const rooms = selectedRooms().filter(row => !isWithdrawn(row));
+  const points = selectedPoints().filter(row => !isWithdrawn(row));
+  if (!rooms.length && !points.length) {
+    ElMessage.info('所选候选已经是“不采用”状态');
+    return;
+  }
+  const dependents = floor.points.filter(row => eligibleForAssignment(row) && row.roomCandidateId != null
+    && rooms.some(room => room.id === row.roomCandidateId) && !points.includes(row));
+  if (dependents.length) {
+    let cascade: boolean;
+    try {
+      await ElMessageBox.confirm(`所选 ${rooms.length} 个房间下还有 ${dependents.length} 个信息点。只不采用房间时，这些点位会因“未关联房间”阻止发布。`, '不采用房间', {
+        type: 'warning', confirmButtonText: '房间和信息点都不采用', cancelButtonText: '只不采用房间', distinguishCancelAndClose: true });
+      cascade = true;
+    } catch (action) {
+      if (action === 'close') return;
+      cascade = false;
+    }
+    if (cascade) points.push(...dependents);
+  }
+  for (const room of rooms) {
+    room.action = 'SKIP';
+    room.confirmed = false;
+    floor.points.filter(point => point.roomCandidateId === room.id).forEach(point => { point.confirmed = false; });
+  }
+  points.forEach(point => { point.action = 'SKIP'; point.confirmed = false; });
+  resetCandidateSelection();
+  await saveReview(`已不采用 ${rooms.length + points.length} 项`);
+}
+
+async function restoreSelected() {
+  const job = detail.value;
+  if (!job || !editable.value || deleteBusy.value) return;
+  const rooms = selectedRooms().filter(isWithdrawn);
+  const points = selectedPoints().filter(row => isWithdrawn(row) && !row.mergedIntoId);
+  if (!rooms.length && !points.length) {
+    ElMessage.info('请先选择已不采用的候选。合并来源点需要在编辑窗口解除合并');
+    return;
+  }
+  rooms.forEach(row => { row.action = 'CREATE'; row.selected = true; row.confirmed = false; row.targetRoomId = undefined; });
+  points.forEach(row => { row.action = 'CREATE'; row.selected = true; row.confirmed = false; });
+  resetCandidateSelection();
+  await saveReview(`已恢复 ${rooms.length + points.length} 项为待复核的新建候选`);
 }
 
 async function addCandidate() {
@@ -221,18 +369,17 @@ async function registerSheet() {
     ElMessage.success('已配准到主图，请检查标记并确认');
   } catch (e) { ElMessage.error(readApiErrorMessage(e, '配准失败')); }
 }
-type AssistanceOperation = 'MATCH_FLOORS' | 'MATCH_ROOMS' | 'ASSIGN_ROOM' | 'CONFIRM_ROOMS' | 'CONFIRM_POINTS' | 'CONFIRM_ALL';
-interface AssistanceItem { kind: 'FLOOR' | 'ROOM' | 'POINT'; id: number; label: string; reason: string; values?: Record<string, unknown> }
-interface AssistanceResult { reviewVersion: number; operation: AssistanceOperation; changes: AssistanceItem[]; skipped: AssistanceItem[]; unchanged: number }
 const assisting = ref(false);
-const assistance = ref<AssistanceResult>();
+const assistance = ref<CadAssistanceResult>();
 const assistanceOpen = ref(false);
 const assistanceSnapshot = ref('');
-const acknowledged = ref(false);
-const assistanceNeedsAcknowledgement = computed(() => assistance.value?.operation.startsWith('CONFIRM'));
 const selectedPointIds = ref<number[]>([]);
 const pointTable = ref<TableInstance>();
 function clearPointSelection() { selectedPointIds.value = []; pointTable.value?.clearSelection(); }
+// Only rows of the open floor can be selected from the held-back list; other floors are counted separately.
+const reasonGroups = computed<ReasonGroup[]>(() => currentFloor.value && assistance.value
+  ? groupByReason(assistance.value.skipped, new Set(currentFloor.value.rooms.map(row => row.id)), new Set(currentFloor.value.points.map(row => row.id)))
+  : []);
 const batchRoomId = ref<number>();
 const editingRoom = ref<RoomCandidate>();
 const editingPoint = ref<PointCandidate>();
@@ -340,36 +487,96 @@ function applyFloorReview() {
   }
   floorReviewOpen.value = false;
 }
-async function previewAssistance(operation: AssistanceOperation) {
+async function previewAssistance(operation: CadAssistanceOperation) {
   if (!detail.value || !editable.value) return;
   assisting.value = true;
   try {
     const draft = buildReviewPayload();
     const snapshot = JSON.stringify(draft);
     const jobId = detail.value.id;
-    const { data } = await http.post<AssistanceResult>(`/cad/imports/${jobId}/assistance`, {
+    const { data } = await http.post<CadAssistanceResult>(`/cad/imports/${jobId}/assistance`, {
       reviewVersion: detail.value.reviewVersion, draft, operation, floorCandidateId: currentFloor.value?.id,
-      pointIds: operation === 'ASSIGN_ROOM' ? selectedPointIds.value : filteredPoints.value.map(p => p.id), roomCandidateId: batchRoomId.value
+      pointIds: operation === 'ASSIGN_ROOM' ? assignableSelection.value : filteredPoints.value.map(p => p.id), roomCandidateId: batchRoomId.value
     });
     if (detail.value?.id !== jobId || JSON.stringify(buildReviewPayload()) !== snapshot) {
       ElMessage.warning('预览期间草稿已变化，请重新生成建议'); return;
     }
-    assistance.value = data; assistanceSnapshot.value = snapshot; acknowledged.value = false; assistanceOpen.value = true;
+    assistance.value = data; assistanceSnapshot.value = snapshot; assistanceOpen.value = true;
   } catch (e) { ElMessage.error(readApiErrorMessage(e, '生成复核建议失败')); }
   finally { assisting.value = false; }
 }
-function applyAssistance() {
-  if (!assistance.value || !detail.value || (assistanceNeedsAcknowledgement.value && !acknowledged.value)) return;
-  if (JSON.stringify(buildReviewPayload()) !== assistanceSnapshot.value || detail.value.reviewVersion !== assistance.value.reviewVersion) {
+async function applyAssistance(save: boolean) {
+  const result = assistance.value;
+  if (!result || !detail.value) return;
+  if (JSON.stringify(buildReviewPayload()) !== assistanceSnapshot.value || detail.value.reviewVersion !== result.reviewVersion) {
     ElMessage.warning('草稿或复核版本已变化，请重新生成建议'); assistanceOpen.value = false; return;
   }
-  for (const item of assistance.value.changes) {
+  for (const item of result.changes) {
     const rows: (FloorCandidate | RoomCandidate | PointCandidate)[] = item.kind === 'FLOOR' ? detail.value.floors || [] : item.kind === 'ROOM' ? detail.value.floors?.flatMap(f => f.rooms) || [] : detail.value.floors?.flatMap(f => f.points) || [];
     const row = rows?.find(r => r.id === item.id);
     if (row && item.values) Object.assign(row, item.values);
   }
-  ElMessage.success(`已应用 ${assistance.value.changes.length} 项，${assistance.value.skipped.length} 项仍需处理；请保存复核`);
   assistanceOpen.value = false;
+  if (save) await saveReview(`已应用 ${result.changes.length} 项，${result.skipped.length} 项仍需处理`);
+  else ElMessage.success(`已应用 ${result.changes.length} 项，${result.skipped.length} 项仍需处理；请保存复核`);
+}
+function locateAssistance(item: CadAssistanceItem) {
+  if (item.kind === 'FLOOR') return;
+  for (const floor of detail.value?.floors || []) {
+    const row = (item.kind === 'ROOM' ? floor.rooms : floor.points).find(candidate => candidate.id === item.id);
+    if (!row) continue;
+    activeFloorId.value = floor.id;
+    selectedSheetId.value = row.coordinateSheetId ?? floor.primarySheetId;
+    selectedCandidateKey.value = `${item.kind === 'ROOM' ? 'R' : 'P'}${row.id}`;
+    return;
+  }
+}
+function selectReason(group: ReasonGroup) {
+  if (!editable.value) return;
+  selectRows('ROOM', (currentFloor.value?.rooms || []).filter(row => group.rooms.includes(row.id)));
+  selectRows('POINT', (currentFloor.value?.points || []).filter(row => group.points.includes(row.id)));
+  assistanceOpen.value = false;
+  ElMessage.success(`已选中 ${group.rooms.length + group.points.length} 项，可在候选表下方的批量操作栏处理`);
+}
+/** Points already placed on the main drawing are assigned by strict containment; distance is never guessed. */
+async function assignRoomPoints(room: RoomCandidate) {
+  const job = detail.value, floor = currentFloor.value;
+  if (!job || !floor || !editable.value || assisting.value) return;
+  const primary = floor.primarySheetId;
+  if (!primary) {
+    ElMessage.warning('请先为当前楼层选择主户型图');
+    return;
+  }
+  const edited = roomGeometries.value[room.id];
+  let polygon = edited?.sheetId === primary ? edited.geometry : undefined;
+  if (!polygon) {
+    try {
+      const { data } = selectedSheetId.value === primary && geometry.value ? { data: geometry.value } : await http.get<CadGeometryResult>(
+        `/cad/imports/${job.id}/geometry`, { params: { sheetId: primary } });
+      polygon = data.rooms.find(row => row.id === room.id && row.sheetId === primary)?.geometry;
+    } catch (e) {
+      ElMessage.error(readApiErrorMessage(e, '房间边界读取失败'));
+      return;
+    }
+  }
+  if (!polygon) {
+    ElMessage.warning('该房间在主图上没有边界。可先绘制房间边界，或框选点位后批量分配');
+    return;
+  }
+  const rings = polygon.coordinates;
+  const inside = floor.points.filter(row => eligibleForAssignment(row) && row.coordinateSheetId === primary
+    && row.xPercent != null && row.yPercent != null && pointInRings([row.xPercent, row.yPercent], rings));
+  if (!inside.length) {
+    ElMessage.warning('该房间边界内没有已配准到主图的可分配点位');
+    return;
+  }
+  pointTable.value?.clearSelection();
+  inside.forEach(row => pointTable.value?.toggleRowSelection(row, true));
+  // The table reports its own selection change; this is the authoritative list, including rows hidden by a filter.
+  await nextTick();
+  selectedPointIds.value = inside.map(row => row.id);
+  batchRoomId.value = room.id;
+  await previewAssistance('ASSIGN_ROOM');
 }
 function openCapacity() {
   requestedFloorCount.value = Math.max(draftRequiredFloors.value, capacity.value?.configured || 1); capacityOpen.value = true;
@@ -530,18 +737,21 @@ function chooseBox(purpose: typeof boxPurpose.value) {
   interaction.value = 'box';
 }
 
-function handleBox(bounds: CadBounds) {
+async function handleBox(bounds: CadBounds) {
   interaction.value = undefined;
   drawnBox.value = bounds;
   const contains = (x: number, y: number) => x >= bounds[0] && x <= bounds[2] && y >= bounds[1] && y <= bounds[3];
   if (boxPurpose.value === 'select') {
-    selectedPointIds.value = (currentFloor.value?.points || []).filter(row => row.coordinateSheetId === selectedSheetId.value
-      && row.xPercent != null && row.yPercent != null && contains(row.xPercent, row.yPercent)).map(row => row.id);
+    // The box selects rooms as well as points; only candidates placed on the displayed drawing can be selected.
+    const placed = (row: RoomCandidate | PointCandidate) => row.coordinateSheetId === selectedSheetId.value
+      && row.xPercent != null && row.yPercent != null && contains(row.xPercent, row.yPercent);
+    roomTable.value?.clearSelection();
+    (currentFloor.value?.rooms || []).filter(placed).forEach(row => roomTable.value?.toggleRowSelection(row, true));
     pointTable.value?.clearSelection();
-    for (const row of filteredPoints.value) {
-      if (row.xPercent != null && row.yPercent != null && row.coordinateSheetId === selectedSheetId.value
-        && contains(row.xPercent, row.yPercent)) pointTable.value?.toggleRowSelection(row, true);
-    }
+    (currentFloor.value?.points || []).filter(placed).forEach(row => pointTable.value?.toggleRowSelection(row, true));
+    await nextTick();
+    selectedRoomIds.value = (currentFloor.value?.rooms || []).filter(placed).map(row => row.id);
+    selectedPointIds.value = (currentFloor.value?.points || []).filter(placed).map(row => row.id);
   } else if (boxPurpose.value === 'template') {
     localLayers.value = [];
     localDialog.value = true;
@@ -756,7 +966,7 @@ async function openJob(id: number, quiet = false) {
       focusPoint.value = undefined;
       selectedCandidateKey.value = '';
     }
-    clearPointSelection(); batchRoomId.value = undefined;
+    clearPointSelection(); clearRoomSelection(); batchRoomId.value = undefined;
     assistanceOpen.value = false; roomEditorOpen.value = false; pointEditorOpen.value = false; floorReviewOpen.value = false;
     const firstFloor = data.floors?.[0];
     if (!activeFloorId.value || !data.floors?.some((floor) => floor.id === activeFloorId.value)) {
@@ -878,7 +1088,7 @@ function sheetsForFloor(floor: FloorCandidate) {
 
 function selectFloor(floor: FloorCandidate) {
   activeFloorId.value = floor.id;
-  clearPointSelection(); batchRoomId.value = undefined;
+  clearPointSelection(); clearRoomSelection(); batchRoomId.value = undefined;
   const sheet = detail.value?.sheets?.find((item) => item.id === floor.primarySheetId) || sheetsForFloor(floor)[0];
   selectedSheetId.value = sheet?.id;
   sourceSheetId.value = undefined;
@@ -912,13 +1122,15 @@ function buildReviewPayload() {
   };
 }
 
-async function saveReview() {
+/** A prefix lets batch actions say what was saved before the usual readiness result. */
+async function saveReview(prefix = '') {
   if (!detail.value) return;
   saving.value = true;
   try {
     const { data } = await http.put<CadJob>(`/cad/imports/${detail.value.id}/review`, buildReviewPayload());
     useJob(data);
-    ElMessage.success(data.status === 'READY_TO_PUBLISH' ? '复核已保存，任务可以发布' : '复核已保存，仍有阻断项');
+    const result = data.status === 'READY_TO_PUBLISH' ? '复核已保存，任务可以发布' : '复核已保存，仍有阻断项';
+    ElMessage.success(prefix ? `${prefix}；${result}` : result);
     await loadJobs();
   } catch (error) {
     ElMessage.error(readApiErrorMessage(error, '复核保存失败'));
@@ -1199,7 +1411,7 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
               <el-button :disabled="dirty" @click="boxPurpose = 'region'; drawnBox = undefined; localLayers = []; localDialog = true">局部重新识别</el-button>
               <el-button :disabled="dirty" @click="chooseBox('region')">框选识别区域</el-button>
               <el-button @click="chooseBox('template')">框选学习符号</el-button>
-              <el-button v-if="currentFloor" @click="chooseBox('select')">框选候选点位</el-button>
+              <el-button v-if="currentFloor" @click="chooseBox('select')">框选候选</el-button>
               <el-button v-if="/^R\d+$/.test(selectedCandidateKey)" @click="interaction = shapeLayers.some(row => row.key === selectedCandidateKey) ? 'edit-room' : 'draw-room'">编辑房间边界</el-button>
               <el-button v-if="/^[RP]\d+$/.test(selectedCandidateKey)" @click="interaction = 'move-marker'">拖动选中标记</el-button>
               <el-button :disabled="dirty" @click="calibrationOpen = true">规划长度校准</el-button>
@@ -1213,18 +1425,30 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
                 <div v-if="editable" class="review-tools">
                   <el-button :loading="assisting" @click="previewAssistance('MATCH_ROOMS')">已有房间匹配建议</el-button>
                   <el-button :loading="assisting" @click="previewAssistance('CONFIRM_ROOMS')">确认本层符合条件的房间</el-button>
+                  <el-checkbox v-model="showSkipped">显示已不采用（{{ withdrawnRooms }}）</el-checkbox>
                 </div>
-                <el-table :data="currentFloor.rooms" max-height="520" row-key="id">
+                <div v-if="editable" class="review-tools cad-wrap">
+                  <span>已选 {{ selectedRoomIds.length }} 项</span>
+                  <el-button link type="primary" @click="selectRows('ROOM', visibleRooms)">全选</el-button>
+                  <el-button link @click="clearRoomSelection()">清空</el-button>
+                  <el-button :loading="skipping" :disabled="!selectedRoomIds.length || deleteBusy" @click="withdrawSelected()">不采用</el-button>
+                  <el-button :loading="skipping" :disabled="!selectedRoomIds.length || deleteBusy" @click="restoreSelected()">恢复</el-button>
+                  <el-button type="danger" plain :loading="deleting" :disabled="!selectedRoomIds.length || deleteBusy" @click="previewBatchDelete()">删除所选…</el-button>
+                  <span class="muted">“不采用”可恢复并立即保存；“删除”立即生效且无法撤销</span>
+                </div>
+                <el-table ref="roomTable" :data="visibleRooms" max-height="520" row-key="id" :row-class-name="withdrawnRow" @selection-change="(rows: RoomCandidate[]) => selectedRoomIds = rows.map(r => r.id)">
+                  <el-table-column v-if="editable" type="selection" width="44" reserve-selection />
                   <el-table-column label="纳入" width="60"><template #default="{ row }"><el-checkbox v-model="row.selected" :disabled="!editable" aria-label="纳入发布" @change="row.confirmed = false" /></template></el-table-column>
                   <el-table-column label="确认" width="60"><template #default="{ row }"><el-checkbox v-model="row.confirmed" aria-label="房间已确认" :disabled="!editable || !row.selected || row.action === 'SKIP' || row.coordinateSheetId !== currentFloor.primarySheetId" /></template></el-table-column>
                   <el-table-column label="房间" min-width="170"><template #default="{ row }"><div>{{ row.proposedName }}</div><div class="muted">{{ row.proposedCode }}</div><div v-if="row.action === 'MATCH'" class="muted">关联：{{ roomsForCandidate(currentFloor).find(r => r.id === row.targetRoomId)?.name || '尚未选择' }}</div></template></el-table-column>
                   <el-table-column label="类型" width="96"><template #default="{ row }">{{ roomCatalog.label(row.proposedClassification || row.proposedRoomType) }}</template></el-table-column>
                   <el-table-column label="处理" width="80"><template #default="{ row }">{{ { CREATE: '新建', MATCH: '关联', SKIP: '跳过' }[row.action as string] }}</template></el-table-column>
                   <el-table-column label="位置状态" min-width="120"><template #default="{ row }">{{ row.coordinateSheetId === currentFloor.primarySheetId ? '主图位置' : '待配准主图' }}</template></el-table-column>
-                  <el-table-column label="操作" :width="editable ? 162 : 124" fixed="right">
+                  <el-table-column label="操作" :width="editable ? 238 : 124" fixed="right">
                     <template #default="{ row }">
                       <div class="row-actions">
                         <el-button link @click="locate('R', row)">定位</el-button>
+                        <el-button v-if="editable" link type="primary" :disabled="deleteBusy" @click="assignRoomPoints(row)">分配房内点位</el-button>
                         <el-button link type="primary" :disabled="!editable" @click="editRoom(row)">编辑</el-button>
                         <el-button v-if="editable" link type="danger" :disabled="deleteBusy" @click="deleteCandidate('ROOM', row)">删除</el-button>
                       </div>
@@ -1236,14 +1460,20 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
                 <div class="review-tools">
                   <el-select v-model="candidateFilter" style="width: 160px" @change="clearPointSelection"><el-option label="全部点位" value="ALL" /><el-option label="待确认" value="UNCONFIRMED" /><el-option label="未分配房间" value="ROOM" /><el-option label="未配准主图" value="COORDINATE" /><el-option label="重复编号" value="DUPLICATE" /></el-select>
                   <el-button v-if="editable" :loading="assisting" @click="previewAssistance('CONFIRM_POINTS')">确认筛选中符合条件的点位</el-button>
+                  <el-checkbox v-model="showSkipped">显示已不采用（{{ withdrawnPoints }}）</el-checkbox>
                 </div>
-                <div v-if="editable" class="review-tools">
-                  <span>已选择 {{ selectedPointIds.length }} 项</span>
-                  <el-select v-model="batchRoomId" placeholder="批量分配到房间" filterable clearable style="width: 220px"><el-option v-for="room in currentFloor.rooms.filter(r => r.selected && r.action !== 'SKIP')" :key="room.id" :label="`${room.proposedName}（${room.proposedCode}）`" :value="room.id" /></el-select>
-                  <el-button :loading="assisting" :disabled="!selectedPointIds.length || !batchRoomId" @click="previewAssistance('ASSIGN_ROOM')">预览分配</el-button>
+                <div v-if="editable" class="review-tools cad-wrap">
+                  <span>已选 {{ selectedPointIds.length }} 项</span>
+                  <el-button link type="primary" @click="selectRows('POINT', filteredPoints)">选中筛选结果</el-button>
+                  <el-button link @click="clearPointSelection()">清空</el-button>
+                  <el-select v-model="batchRoomId" placeholder="批量分配到房间" filterable clearable style="width: 200px"><el-option v-for="room in currentFloor.rooms.filter(r => r.selected && r.action !== 'SKIP')" :key="room.id" :label="`${room.proposedName}（${room.proposedCode}）`" :value="room.id" /></el-select>
+                  <el-button :loading="assisting" :disabled="!assignableSelection.length || !batchRoomId" @click="previewAssistance('ASSIGN_ROOM')">预览分配</el-button>
+                  <el-button :loading="skipping" :disabled="!selectedPointIds.length || deleteBusy" @click="withdrawSelected()">不采用</el-button>
+                  <el-button :loading="skipping" :disabled="!selectedPointIds.length || deleteBusy" @click="restoreSelected()">恢复</el-button>
+                  <el-button type="danger" plain :loading="deleting" :disabled="!selectedPointIds.length || deleteBusy" @click="previewBatchDelete()">删除所选…</el-button>
                 </div>
-                <el-table ref="pointTable" :data="filteredPoints" max-height="520" row-key="id" @selection-change="(rows: PointCandidate[]) => selectedPointIds = rows.map(r => r.id)">
-                  <el-table-column v-if="editable" type="selection" width="44" :selectable="(row: PointCandidate) => row.selected && row.action === 'CREATE'" />
+                <el-table ref="pointTable" :data="filteredPoints" max-height="520" row-key="id" :row-class-name="withdrawnRow" @selection-change="(rows: PointCandidate[]) => selectedPointIds = rows.map(r => r.id)">
+                  <el-table-column v-if="editable" type="selection" width="44" reserve-selection />
                   <el-table-column label="纳入" width="60"><template #default="{ row }"><el-checkbox v-model="row.selected" aria-label="纳入发布" :disabled="!editable" @change="row.confirmed = false" /></template></el-table-column>
                   <el-table-column label="确认" width="60"><template #default="{ row }"><el-checkbox v-model="row.confirmed" aria-label="信息点已确认" :disabled="!editable || !row.selected || row.action === 'SKIP' || !row.roomCandidateId || !row.proposedCode || row.coordinateSheetId !== currentFloor.primarySheetId" /></template></el-table-column>
                   <el-table-column label="信息点" min-width="180"><template #default="{ row }"><div>{{ row.cadLocalId || '待编号' }} · <TypeIcon v-if="row.serviceType" point :code="row.serviceType" /> {{ pointCatalog.label(row.serviceType) }}</div><div class="candidate-code">{{ row.proposedCode }}</div></template></el-table-column>
@@ -1385,15 +1615,9 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
       </el-form>
       <template #footer><el-button @click="pointEditorOpen = false">完成编辑，返回复核</el-button></template>
     </el-dialog>
-    <el-dialog v-model="assistanceOpen" title="复核辅助处理清单" width="780px">
-      <template v-if="assistance">
-        <p>可处理 {{ assistance.changes.length }} 项，需人工处理 {{ assistance.skipped.length }} 项，未变更 {{ assistance.unchanged }} 项。</p>
-        <el-tabs><el-tab-pane :label="`可处理（${assistance.changes.length}）`"><el-table :data="assistance.changes" max-height="380"><el-table-column prop="label" label="候选" min-width="220" /><el-table-column prop="reason" label="拟执行操作" min-width="320" /></el-table></el-tab-pane><el-tab-pane :label="`需人工处理（${assistance.skipped.length}）`"><el-table :data="assistance.skipped" max-height="380"><el-table-column prop="label" label="候选" min-width="220" /><el-table-column prop="reason" label="原因" min-width="320" /></el-table></el-tab-pane></el-tabs>
-        <el-checkbox v-if="assistanceNeedsAcknowledgement" v-model="acknowledged">我已对照图纸核对本次可处理项的位置、房间及编号</el-checkbox>
-        <p class="muted">应用只修改当前草稿，保存复核后才会重新检查发布条件。</p>
-      </template>
-      <template #footer><el-button @click="assistanceOpen = false">取消</el-button><el-button type="primary" :disabled="!editable || !assistance?.changes.length || (assistanceNeedsAcknowledgement && !acknowledged)" @click="applyAssistance">应用到复核草稿</el-button></template>
-    </el-dialog>
+    <CadAssistanceDialog v-model="assistanceOpen" :result="assistance" :groups="reasonGroups" :editable="editable" :busy="saving"
+      @apply="applyAssistance" @locate="locateAssistance" @select="selectReason" />
+    <CadBatchDeleteDialog v-model="deleteOpen" :plan="deletePlan" :busy="deleting" @confirm="confirmBatchDelete" @closed="deletePlan = undefined" />
     <el-dialog v-model="capacityOpen" title="明确调整楼栋层数" width="540px">
       <p>当前设置 {{ capacity?.configured }} 层；已有 {{ capacity?.existing }} 层，本次新建 {{ capacity?.creating }} 层，发布后需要 {{ capacity?.required }} 层。</p>
       <p>确认后立即更新楼栋层数，不创建楼层；CAD成果仍需单独发布。</p>
@@ -1458,6 +1682,7 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
 .candidate-code { overflow-wrap: anywhere; line-height: 1.5; }
 .issue-list { margin: 0; padding-left: 22px; line-height: 1.9; overflow-wrap: anywhere; }
 .review-content :deep(.el-table .cell) { padding: 0 8px; }
+.review-content :deep(.el-table .cad-row-withdrawn) { color: var(--el-text-color-secondary); background: var(--el-fill-color-lighter); }
 .review-content :deep(.el-table__body .cell) { overflow-wrap: anywhere; }
 .review-content :deep(.el-dialog .el-select) { width: 100%; }
 .upload-row :deep(.el-upload-list) { position: absolute; margin-top: 4px; }

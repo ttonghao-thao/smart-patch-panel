@@ -6,10 +6,12 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.smartpatch.panel.model.dto.CadCandidateDeletion;
 import com.smartpatch.panel.service.CadImportService;
 import com.smartpatch.panel.service.CadParseQueue;
 import com.smartpatch.panel.service.CadRecognitionData;
 import java.security.Principal;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockMultipartFile;
@@ -25,6 +27,21 @@ class CadImportControllerTest {
         var controller = new CadImportController(service, mock(CadParseQueue.class), mock(CadRecognitionData.class));
         controller.deleteCandidate(1L, "POINT", 2L, 4L, () -> "admin");
         verify(service).deleteCandidate(1L, "POINT", 2L, 4L, "admin");
+    }
+
+    @Test
+    void batchCandidateDeletionRequiresAdministratorAndForwardsRequestAndOperator() throws Exception {
+        assertEquals("hasAnyRole('SUPER_ADMIN','ADMIN')", CadImportController.class
+            .getMethod("previewCandidateDeletion", Long.class, CadCandidateDeletion.class).getAnnotation(PreAuthorize.class).value());
+        assertEquals("hasAnyRole('SUPER_ADMIN','ADMIN')", CadImportController.class
+            .getMethod("deleteCandidates", Long.class, CadCandidateDeletion.class, Principal.class).getAnnotation(PreAuthorize.class).value());
+        var service = mock(CadImportService.class);
+        var request = new CadCandidateDeletion(4L, List.of(new CadCandidateDeletion.Item(CadCandidateDeletion.Kind.ROOM, 2L)));
+        var controller = new CadImportController(service, mock(CadParseQueue.class), mock(CadRecognitionData.class));
+        controller.deleteCandidates(1L, request, () -> "admin");
+        verify(service).deleteCandidates(1L, request, "admin");
+        controller.previewCandidateDeletion(1L, request);
+        verify(service).previewCandidateDeletion(1L, request);
     }
 
     @Test

@@ -71,11 +71,15 @@ class CadPlanPublication {
         }
     }
 
-    void detachRoom(long jobId, long candidateId) {
-        if (Boolean.TRUE.equals(jdbc.queryForObject("""
+    boolean roomCreatesCabinet(long jobId, long candidateId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
             select exists(select 1 from cad_cabinet_candidates c join cad_import_sheets s on s.id = c.sheet_id
                 where s.job_id = ? and c.decision->>'action' = 'CREATE' and c.decision->>'roomCandidateId' = ?)
-            """, Boolean.class, jobId, Long.toString(candidateId)))) {
+            """, Boolean.class, jobId, Long.toString(candidateId)));
+    }
+
+    void detachRoom(long jobId, long candidateId) {
+        if (roomCreatesCabinet(jobId, candidateId)) {
             throw conflict("该房间已用于新建机柜，请先调整机柜归属或处理方式并保存复核");
         }
         for (String table : CANDIDATE_TABLES.values()) {

@@ -21,7 +21,7 @@ import { Icon, Circle as CircleStyle, Fill, Stroke, Style, Text } from 'ol/style
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 
 const catalog = useBasicData('info-point-types')
-const props = defineProps<{ url?: string; markers?: { key: string; x: number; y: number; label: string; serviceType?: string; confirmed: boolean }[]; selectedKey?: string; shapes?: CadShape[];
+const props = defineProps<{ url?: string; markers?: { key: string; x: number; y: number; label: string; serviceType?: string; confirmed: boolean; highlight?: boolean }[]; selectedKey?: string; shapes?: CadShape[];
   interaction?: 'box' | 'draw-room' | 'edit-room' | 'move-marker'; interactionKey?: string }>();
 const emit = defineEmits<{
   select: [key: string]; pick: [x: number, y: number]; box: [bounds: CadBounds];
@@ -101,9 +101,17 @@ function drawMarkers() {
   for (const marker of props.markers || []) {
     const feature = new Feature(new Point([marker.x / 100 * extent[2]!, (100 - marker.y) / 100 * extent[3]!]));
     feature.setId(marker.key);
-    feature.setStyle(new Style({ image: marker.serviceType?.trim()
-      ? new Icon({src:markerImage(catalog.lookup(marker.serviceType),marker.confirmed), scale:marker.key === props.selectedKey ? .44 : .32, anchor:[.5,.5]})
-      : new CircleStyle({ radius: marker.key === props.selectedKey ? 9 : 5, fill: new Fill({ color: marker.confirmed ? '#16804a' : '#df6b16' }), stroke: new Stroke({ color: '#fff', width: 2 }) }), text: marker.key === props.selectedKey ? new Text({ text: marker.label, offsetY: -18, fill: new Fill({ color: '#111' }), stroke: new Stroke({ color: '#fff', width: 3 }) }) : undefined }));
+    const selected = marker.key === props.selectedKey;
+    const image = marker.serviceType?.trim()
+      ? new Icon({src:markerImage(catalog.lookup(marker.serviceType),marker.confirmed), scale:selected ? .44 : .32, anchor:[.5,.5]})
+      : new CircleStyle({ radius: selected ? 9 : 5, fill: new Fill({ color: marker.confirmed ? '#16804a' : '#df6b16' }), stroke: new Stroke({ color: '#fff', width: 2 }) });
+    // Batch proposals wear a ring so the reviewer can spot every candidate a list would change.
+    const ring = marker.highlight ? new Style({ image: new CircleStyle({ radius: 15, fill: undefined, stroke: new Stroke({ color: '#e6a23c', width: 3 }) }) }) : undefined;
+    const caption = selected ? new Style({ text: new Text({ text: marker.label, offsetY: -18, fill: new Fill({ color: '#111' }), stroke: new Stroke({ color: '#fff', width: 3 }) }) }) : undefined;
+    const styles = [new Style({ image })];
+    if (ring) styles.push(ring);
+    if (caption) styles.push(caption);
+    feature.setStyle(styles);
     vectors.addFeature(feature);
   }
 }

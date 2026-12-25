@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.smartpatch.panel.config.CadImportProperties;
 import com.smartpatch.panel.config.StorageProperties;
+import com.smartpatch.panel.model.dto.CadCandidateDeletion;
 import com.smartpatch.panel.model.dto.CadRecognitionAdoption;
 import com.smartpatch.panel.nms.NmsOperationAuditService;
 import com.smartpatch.panel.service.impl.LocalStorageService;
@@ -180,6 +181,84 @@ class CadUploadPostgresTest {
         assertEquals(2, jdbc.queryForObject("select count(*) from nms_operation_logs where action='CAD_CANDIDATE_DELETE'", Integer.class));
         jdbc.update("update cad_import_jobs set status='PUBLISHED'");
         assertEquals(409, rejected(job, "POINT", point, 7));
+    }
+
+    @Test void batchDeletionPreviewsBlockedCandidatesAndRemovesTheRestInOneTransaction() {
+        transactions.execute(status -> upload(queue, building));
+        verifyWorkingCoordinates(jdbc, imports);
+        long job = jdbc.queryForObject("select id from cad_import_jobs", Long.class);
+        long point = jdbc.queryForObject("select id from cad_info_point_candidates", Long.class);
+        long wiring = room(job, "R1", "弱电间"), office = room(job, "R2", "办公室");
+        long detached = jdbc.queryForObject("""
+            insert into cad_info_point_candidates(job_id, floor_candidate_id, proposed_code, room_candidate_id, confirmed)
+            select ?, id, 'D2', ?, true from cad_floor_candidates returning id
+            """, Long.class, job, office);
+        jdbc.update("update cad_info_point_candidates set room_candidate_id = ?, confirmed = true where id = ?", wiring, point);
+        jdbc.update("update cad_import_jobs set status='READY_TO_PUBLISH', review_version=5");
+        jdbc.update("""
+            insert into cad_cabinet_candidates(sheet_id, engine_key, payload, decision)
+            select id, 'rack', '{}', jsonb_build_object('action','CREATE','roomCandidateId',?) from cad_import_sheets
+            """, wiring);
+        var request = new CadCandidateDeletion(5L, List.of(item("ROOM", wiring), item("ROOM", office),
+            item("POINT", point), item("ROOM", 999)));
+        var preview = transactions.execute(status -> imports.previewCandidateDeletion(job, request));
+        assertEquals(5L, preview.get("reviewVersion"));
+        assertEquals(List.of("R2", "D1"), codes(preview.get("deletable")));
+        assertEquals(List.of("该房间已用于新建机柜，请先调整机柜归属或处理方式并保存复核", "复核数据已变化，请刷新后重试"),
+            ((List<Map<String, Object>>) preview.get("blocked")).stream().map(row -> row.get("reason")).toList());
+        assertEquals(1, preview.get("affectedPoints"));
+        assertEquals(5L, jdbc.queryForObject("select review_version from cad_import_jobs where id = ?", Long.class, job));
+        assertEquals(2, jdbc.queryForObject("select count(*) from cad_room_candidates", Integer.class));
+        assertEquals(400, assertThrows(ResponseStatusException.class, () -> transactions.execute(status ->
+            imports.previewCandidateDeletion(job, new CadCandidateDeletion(5L, List.of(item("ROOM", office), item("ROOM", office))))))
+            .getStatusCode().value());
+        assertEquals(409, assertThrows(ResponseStatusException.class, () -> transactions.execute(status ->
+            imports.previewCandidateDeletion(job, new CadCandidateDeletion(4L, List.of(item("ROOM", office))))))
+            .getStatusCode().value());
+
+        jdbc.execute("alter table nms_operation_logs add constraint reject_delete check (action <> 'CAD_CANDIDATE_DELETE')");
+        assertThrows(org.springframework.dao.DataIntegrityViolationException.class, () -> transactions.execute(status ->
+            imports.deleteCandidates(job, new CadCandidateDeletion(5L, List.of(item("ROOM", office), item("POINT", point))), "admin")));
+        assertEquals(2, jdbc.queryForObject("select count(*) from cad_room_candidates", Integer.class));
+        assertEquals(2, jdbc.queryForObject("select count(*) from cad_info_point_candidates", Integer.class));
+        assertEquals(5L, jdbc.queryForObject("select review_version from cad_import_jobs where id = ?", Long.class, job));
+        jdbc.execute("alter table nms_operation_logs drop constraint reject_delete");
+
+        var result = transactions.execute(status -> imports.deleteCandidates(job, request, "admin"));
+        assertEquals(2, result.get("deleted"));
+        assertEquals(List.of("该房间已用于新建机柜，请先调整机柜归属或处理方式并保存复核", "复核数据已变化，请刷新后重试"),
+            ((List<Map<String, Object>>) result.get("blocked")).stream().map(row -> row.get("reason")).toList());
+        assertEquals(6L, result.get("reviewVersion"));
+        var detail = (Map<?, ?>) result.get("job");
+        assertEquals(6L, detail.get("reviewVersion"));
+        assertEquals("NEEDS_REVIEW", detail.get("status"));
+        assertEquals(1, ((Map<?, ?>) detail.get("summary")).get("roomCandidates"));
+        assertEquals(1, ((Map<?, ?>) detail.get("summary")).get("infoPointCandidates"));
+        assertEquals(1, jdbc.queryForObject("select count(*) from cad_room_candidates where id = ?", Integer.class, wiring));
+        assertEquals(0, jdbc.queryForObject("select count(*) from cad_info_point_candidates where id <> ?", Integer.class, detached));
+        assertEquals(true, jdbc.queryForObject("""
+            select room_candidate_id is null and not confirmed and review_protected
+            from cad_info_point_candidates where id = ?
+            """, Boolean.class, detached));
+        assertEquals(1, jdbc.queryForObject("select count(*) from nms_operation_logs where action='CAD_CANDIDATE_DELETE'", Integer.class));
+        assertEquals("BATCH", jdbc.queryForObject("""
+            select request_payload->>'kind' from nms_operation_logs where action='CAD_CANDIDATE_DELETE'
+            """, String.class));
+    }
+
+    private CadCandidateDeletion.Item item(String kind, long id) {
+        return new CadCandidateDeletion.Item(CadCandidateDeletion.Kind.valueOf(kind), id);
+    }
+
+    private long room(long job, String code, String name) {
+        return jdbc.queryForObject("""
+            insert into cad_room_candidates(job_id, floor_candidate_id, proposed_code, proposed_name, source_text)
+            select ?, id, ?, ?, ? from cad_floor_candidates returning id
+            """, Long.class, job, code, name, name);
+    }
+
+    @SuppressWarnings("unchecked") private List<String> codes(Object rows) {
+        return ((List<Map<String, Object>>) rows).stream().map(row -> String.valueOf(row.get("code"))).toList();
     }
 
     private int rejected(long job, String kind, long candidate, long revision) {

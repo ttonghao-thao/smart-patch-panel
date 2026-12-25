@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.smartpatch.panel.config.CadImportProperties;
 import com.smartpatch.panel.config.StorageProperties;
+import com.smartpatch.panel.model.dto.CadCandidateDeletion;
 import com.smartpatch.panel.model.dto.CadRecognitionAdoption;
 import com.smartpatch.panel.model.dto.StoredFile;
 import com.smartpatch.panel.nms.NmsOperationAuditService;
@@ -1279,33 +1280,86 @@ public class CadImportService {
         var job = lockJob(id);
         requireStatus(job, JOB_REVIEWABLE, "当前任务状态不能删除候选");
         checkReviewVersion(job, Map.of("reviewVersion", reviewVersion));
-        boolean room = "ROOM".equals(kind);
-        if (!room && !"POINT".equals(kind)) {
+        if (!"ROOM".equals(kind) && !"POINT".equals(kind)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "只能删除房间或信息点候选");
         }
-        String table = room ? "cad_room_candidates" : "cad_info_point_candidates";
-        var candidate = one("select proposed_code from " + table + " where id = ? and job_id = ? for update", candidateId, id);
-        // Both foreign keys use ON DELETE SET NULL. Never let it modify another import.
-        String reference = room ? "room_candidate_id" : "merged_into_id";
-        if (count("select count(*) from cad_info_point_candidates where " + reference + " = ? and job_id <> ?", candidateId, id) > 0) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "存在跨任务的候选引用，请先核对关联");
+        if (candidateId == null) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "复核数据已变化，请刷新后重试");
         }
-        int affected;
-        if (room) {
-            planPublication.detachRoom(id, candidateId);
-            affected = jdbcTemplate.update("""
-                update cad_info_point_candidates set room_candidate_id = null, confirmed = false,
-                    review_protected = true, updated_at = now() where job_id = ? and room_candidate_id = ?
-                """, id, candidateId);
-        } else {
-            affected = jdbcTemplate.update("""
-                update cad_info_point_candidates set merged_into_id = null, action = 'CREATE', confirmed = false,
-                    review_protected = true, updated_at = now() where job_id = ? and merged_into_id = ?
-                """, id, candidateId);
+        var plan = removalPlan(id, List.of(new CadCandidateDeletion.Item(CadCandidateDeletion.Kind.valueOf(kind), candidateId)));
+        // A single deletion keeps rejecting the request instead of silently leaving the candidate behind.
+        if (!plan.blocked().isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, String.valueOf(plan.blocked().get(0).get("reason")));
         }
-        jdbcTemplate.update("delete from cad_candidate_evidence where job_id = ? and candidate_type = ? and candidate_id = ?",
-            id, kind, candidateId);
-        jdbcTemplate.update("delete from " + table + " where job_id = ? and id = ?", id, candidateId);
+        var outcome = CadCandidateRemoval.apply(jdbcTemplate, planPublication, id, plan);
+        finishRemoval(id, job, outcome, operator, Map.of("kind", kind, "candidateId", candidateId,
+            "code", plan.deletable().get(0).code(), "reviewVersion", reviewVersion, "affectedPoints", outcome.affectedPoints()),
+            "ROOM".equals(kind) ? "删除房间候选" : "删除信息点候选");
+        return detail(id);
+    }
+
+    /** Read-only preview: candidates that cannot be deleted are reported with the reason and are never attempted. */
+    @Transactional(readOnly = true, isolation = org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
+    public Map<String, Object> previewCandidateDeletion(Long id, CadCandidateDeletion request) {
+        var job = findJob(id);
+        requireStatus(job, JOB_REVIEWABLE, "当前任务状态不能删除候选");
+        checkRemovalVersion(job, request);
+        return removalPreview(job, removalPlan(id, request.items()));
+    }
+
+    /** Deletes every removable candidate in one transaction with one audit entry and a single version increment. */
+    @Transactional
+    public Map<String, Object> deleteCandidates(Long id, CadCandidateDeletion request, String operator) {
+        var job = lockJob(id);
+        requireStatus(job, JOB_REVIEWABLE, "当前任务状态不能删除候选");
+        checkRemovalVersion(job, request);
+        var plan = removalPlan(id, request.items());
+        var outcome = CadCandidateRemoval.apply(jdbcTemplate, planPublication, id, plan);
+        if (!plan.deletable().isEmpty()) {
+            finishRemoval(id, job, outcome, operator, Map.of("kind", "BATCH", "deleted", outcome.records(),
+                "blocked", plan.blocked(), "reviewVersion", request.reviewVersion(),
+                "affectedPoints", outcome.affectedPoints(), "unmergedSources", outcome.unmergedSources()),
+                "批量删除 " + plan.deletable().size() + " 个候选");
+        }
+        var updated = detail(id);
+        Map<String, Object> result = new LinkedHashMap<>(removalPreview(job, plan));
+        // The response speaks about the state after the deletion, so it carries the new version.
+        result.put("reviewVersion", updated.get("reviewVersion"));
+        result.put("job", updated);
+        result.put("deleted", plan.deletable().size());
+        return result;
+    }
+
+    private CadCandidateRemoval.Plan removalPlan(long id, List<CadCandidateDeletion.Item> items) {
+        Set<List<Object>> seen = new HashSet<>();
+        List<CadCandidateRemoval.Target> targets = new ArrayList<>();
+        for (var item : items) {
+            if (!seen.add(List.of(item.kind().name(), item.id()))) {
+                throw CadRecognitionData.bad("同一个候选只能选择一次");
+            }
+            targets.add(new CadCandidateRemoval.Target(item.kind().name(), item.id()));
+        }
+        return CadCandidateRemoval.plan(jdbcTemplate, planPublication, id, targets);
+    }
+
+    private Map<String, Object> removalPreview(Map<String, Object> job, CadCandidateRemoval.Plan plan) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("reviewVersion", job.get("reviewVersion"));
+        result.put("deletable", plan.deletable().stream().map(CadCandidateRemoval.Item::row).toList());
+        result.put("blocked", plan.blocked());
+        result.put("affectedPoints", plan.affectedPoints());
+        result.put("unmergedSources", plan.unmergedSources());
+        return result;
+    }
+
+    private void checkRemovalVersion(Map<String, Object> job, CadCandidateDeletion request) {
+        if (!java.util.Objects.equals(number(job.get("reviewVersion")), request.reviewVersion())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "复核版本已变化，请刷新");
+        }
+    }
+
+    private void finishRemoval(long id, Map<String, Object> job, CadCandidateRemoval.Outcome outcome, String operator,
+                               Map<String, Object> audit, String message) {
         setReviewStatusAfterPreview(id, number(job.get("buildingId")));
         jdbcTemplate.update("""
             update cad_import_jobs set review_version = review_version + 1,
@@ -1314,10 +1368,7 @@ public class CadImportService {
                     'infoPointCandidates', (select count(*) from cad_info_point_candidates where job_id = ?))
             where id = ?
             """, id, id, id);
-        auditService.log(operator, "CAD_CANDIDATE_DELETE", "CAD_IMPORT_JOB", id,
-            Map.of("kind", kind, "candidateId", candidateId, "code", safe(candidate.get("proposed_code")),
-                "reviewVersion", reviewVersion, "affectedPoints", affected), "SUCCESS", room ? "删除房间候选" : "删除信息点候选");
-        return detail(id);
+        auditService.log(operator, "CAD_CANDIDATE_DELETE", "CAD_IMPORT_JOB", id, audit, "SUCCESS", message);
     }
 
     private void saveRoomGeometries(long jobId, List<Map<String, Object>> rows) {

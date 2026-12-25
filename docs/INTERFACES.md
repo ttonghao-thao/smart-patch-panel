@@ -258,6 +258,8 @@ CAD 任务上传使用 `POST /api/cad/imports`，multipart 参数为已有 `buil
 | 路径 | 方法和参数 |
 |---|---|
 | `/api/cad/imports/{id}/candidates/{kind}/{candidateId}` | DELETE。kind 为 ROOM 或 POINT，必填 query `reviewVersion`。仅 ADMIN、SUPER_ADMIN 在 NEEDS_REVIEW、READY_TO_PUBLISH 可操作。返回更新后的完整详情。无效种类或缺版本 400，权限不足 403，任务不存在 404，状态、版本、候选归属或依赖冲突 409 |
+| `/api/cad/imports/{id}/candidates/batch-delete/preview` | POST。实体 `{reviewVersion, items:[{kind,id}]}`，`items` 为 1～500 项且不得重复，`kind` 为 ROOM 或 POINT。只读预览，返回 `reviewVersion`、`deletable[{kind,id,code,label,dependents}]`、`blocked[{kind,id,label,reason}]`、`affectedPoints`、`unmergedSources`，房间排在信息点之前 |
+| `/api/cad/imports/{id}/candidates/batch-delete` | POST。同一实体、权限和状态。空列表、超过 500 项或重复 400，版本不一致 409。一个事务删除全部 `deletable`，`blocked` 中的候选保留。响应为预览结构，加删除后的 `reviewVersion`、完整任务详情 `job` 和 `deleted` 数量 |
 | `/api/cad/imports/{id}/progress` | GET。队列位置、阶段、心跳、取消状态、业务错误 |
 | `/api/cad/imports/{id}/cancel` | POST。取消排队或执行 |
 | `/api/cad/imports/{id}/report`、`/issues`、`/unknown-symbols` | GET。批次质量报告、当前成果异常和未知符号组 |
@@ -274,6 +276,10 @@ CAD 任务上传使用 `POST /api/cad/imports`，multipart 参数为已有 `buil
 | `/api/cad/floors/{id}/geometry` | GET。已发布空间及规划图层，按原图版本提供 |
 
 删除单项立即生效，递增复核版本并重算候选数量、发布阻断项和状态。删房间保留信息点并清空其归属、撤销确认。新建机柜仍引用时拒绝删除。删合并目标后，来源点解除合并并恢复 CREATE，保留原纳入选择，须重新确认。删除不修改原始报告或正式资源。与差异采纳 REMOVE 的保留并跳过行为分开。
+
+批量删除与单项删除共用同一套依赖规则。候选已不存在、存在跨任务引用、房间已用于新建机柜时列为阻断项，不尝试删除。执行时没有可删项则不改动数据、不递增版本；有可删项时只递增一次复核版本并写一条 `CAD_CANDIDATE_DELETE` 审计，记录删除清单和阻断项。阻断原因处理并保存后可再次选择。
+
+`/assistance` 预览的 `changes` 每项带 `tier`：`HIGH` 为识别置信度最高档且证据完整；`SUGGESTED` 为置信度低于最高档，但符号与编号证据齐全。响应的 `suggested` 是建议确认的数量。`skipped` 每项带稳定原因码 `code`，以 [CadReviewAssistance.java](../backend/src/main/java/com/smartpatch/panel/service/CadReviewAssistance.java) 为准，前端据此按原因成组选中。文字类疑点、编号冲突、缺编号证据和缺房间边界继续留在人工处理。建议确认与原有一键确认走同一个 `review` 保存，发布校验不变。
 
 既有 `review`、`candidates`、`registration`、`regions`、`assistance`、`floor-capacity`、`publish` 保留。已保存的 `reviewVersion` 控制写入，`publish` 使用 query 传版本。复核可以附带 `roomGeometries` 和 `decisions`，分别保存房间边界和资产/规划对象的动作。新建交换机时，发布请求可在 JSON 中按设备候选 ID 提供 `version/community/ipAddress`，这些值随现有设备管理流程使用。DTU 和电子配线架继续按已登记资产关联。显式两端端口证据可经现有规划校验建立规划连接。发布和业务绑定在同一个数据库事务。失败由该事务回滚。已发布数据的版本回退按 [部署恢复](DEPLOYMENT.md#cad-v2-升级) 核验。所有读操作需登录，写操作限 ADMIN 或 SUPER_ADMIN。 [Controller 和权限](../backend/src/main/java/com/smartpatch/panel/controller/CadImportController.java)
 
