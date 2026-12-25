@@ -2,7 +2,7 @@
 
 - 日期：2026-12-25
 - Issue：无
-- Pull Request：无。交付分支 `feat/cad-batch-review`，基于 `fix/spp-v3` @ `f4dfd46`
+- Pull Request：无。交付分支 `fix/spp-v3`，由 `feat/cad-batch-review` 快进合入；开发基于 `fix/spp-v3` @ `f4dfd46`
 - 状态：本地验证完成，已推送，CI 由用户离线确认，实图待验
 - 决定：[ADR-037](../decisions/ADR-037-cad-batch-review-and-tiered-confirmation.md)
 
@@ -62,4 +62,4 @@
 - 同层专业图内容差异较大时，图框偏移候选被控制点校验拒绝，结果与改动前一致。
 - 回退代码不恢复已删除的候选，同 CAD-09。不采用是跳过动作，回退后仍显示为跳过。
 - 未实施：忽略清单及图层模板自学习、同编号聚合、向导式待办、符号学习闭环、编号配对、OCR。取舍见 ADR-037。
-- 目标云端未部署。CI 工作流只在推送 `main`、`fix/cad-recognition-audit` 或对 `main` 的 PR 时触发，本分支需开 PR 后由用户离线确认。
+- 目标云端未部署。CI 工作流只在推送 `main`、`fix/cad-recognition-audit` 或对 `main` 的 PR 时触发，推送 `fix/spp-v3` 同样不触发，需对 `main` 开 PR 后由用户离线确认。

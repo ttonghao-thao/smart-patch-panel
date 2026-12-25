@@ -2,7 +2,7 @@
 
 ## 恢复检查点
 
-- CAD-10 · 2026-12-25 · 分支 `feat/cad-batch-review`，基于 `fix/spp-v3` @ `f4dfd46`，已推送。按 [ADR-037](decisions/ADR-037-cad-batch-review-and-tiered-confirmation.md)完成复核批量操作与分级确认，无迁移，详见[变更记录](changes/2026-12-25-cad-batch-review.md)。本地临时 PostgreSQL 启用全部集成用例，后端 127 类、740 项零失败、零错误、零跳过，基线由 734 提高到 740；前端 189 项、构建和 CAD 浏览器三视口 33 项通过；转换器 35 项通过。真实图纸上的图层同义词、图框偏移配准和“建议确认”待部署后核对。本分支需开 PR 后由用户离线确认 CI。
+- CAD-10 · 2026-12-25 · 已快进合入 `fix/spp-v3` 并推送，开发分支 `feat/cad-batch-review` 基于 `f4dfd46`。按 [ADR-037](decisions/ADR-037-cad-batch-review-and-tiered-confirmation.md)完成复核批量操作与分级确认，无迁移，详见[变更记录](changes/2026-12-25-cad-batch-review.md)。本地临时 PostgreSQL 启用全部集成用例，后端 127 类、740 项零失败、零错误、零跳过，基线由 734 提高到 740；前端 189 项、构建和 CAD 浏览器三视口 33 项通过；转换器 35 项通过。真实图纸上的图层同义词、图框偏移配准和“建议确认”待部署后核对。推送 `fix/spp-v3` 不触发 CI，需对 `main` 开 PR 后由用户离线确认。
 
 - MQTT-V3 · 2026-12-24 · 分支 `fix/spp-v3`，基于 `fix/cad-recognition-audit` @ `c0601a3`，已推送。按 [ADR-036](decisions/ADR-036-mqtt-protocol-v3.md) 和[适配方案](SPP-mqtt-v3-design.md)完成 v3 适配（MQTT-V3-01～07），无迁移，详见[变更记录](changes/2026-12-24-mqtt-v3.md)。独立空库启用全部集成用例，后端 127 类、734 项零失败、零错误、零跳过，基线由 684 提高到 734；前端 185 项和构建通过；协议源与副本一致。本机无 Redis 和 Docker，浏览器冒烟未验证。现场待验：v3 固件注册、状态、READ_PANEL_STATUS 回包、1011、非法拔出与告警恢复、OTA。六项待设备方或用户确认，见变更记录末节。CI 用户离线确认。
 
