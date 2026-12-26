@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { cadDiagnosis } from '../utils/cadDiagnosis';
 import { computed, ref, watch } from 'vue';
 import type { CadDiffChoice, CadPosition, CadRun } from '../types/cadRecognition';
 
@@ -124,8 +125,9 @@ watch(() => report.value?.adoptions, () => { choices.value = choices.value.filte
         @click="emit('adopt', token, choices)">采纳选中的 {{ choices.length }} 项差异</el-button>
       <span v-if="choices.length > maxChoices" class="metric-item">每次最多提交 {{ maxChoices }} 项，请分批采纳。</span>
       <el-table :data="issues" max-height="450" empty-text="当前成果没有识别问题记录" class="metrics">
-        <el-table-column prop="code" label="类型" width="225" />
+        <el-table-column prop="code" label="原因码" width="180" />
         <el-table-column prop="message" label="诊断" min-width="260" />
+        <el-table-column label="建议" min-width="230"><template #default="{ row }">{{ cadDiagnosis(row.code, row.message) }}</template></el-table-column>
         <el-table-column label="位置" width="90"><template #default="{ row }"><el-button v-if="row.sheetKey" link @click="emit('locate', row.sheetKey)">定位</el-button></template></el-table-column>
       </el-table>
     </template>

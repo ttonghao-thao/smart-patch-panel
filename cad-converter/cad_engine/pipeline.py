@@ -65,6 +65,7 @@ def run(request: ConvertRequest, output: Path, diagnostics=None):
     start = time.monotonic()
     stages = {}
     completed = []
+    floor_progress = {}
     current = None
     last = start
     percent_done = 0
@@ -76,7 +77,7 @@ def run(request: ConvertRequest, output: Path, diagnostics=None):
         if current:
             stages[current] = stages.get(current, 0) + round((now - last) * 1000)
         current, last = name, now
-        dump(output / "progress.json", {"stage": name, "progress": percent_done, "message": message, "completed": completed,
+        dump(output / "progress.json", {"stage": name, "progress": percent_done, "message": message, "completed": completed, **floor_progress,
                                         "elapsedMs": round((now - start) * 1000)})
 
     cv2.setNumThreads(1)
@@ -158,7 +159,10 @@ def run(request: ConvertRequest, output: Path, diagnostics=None):
     block_cache = {}
     overlay_count = Counter()
     selection_geometry = None
+    remaining = Counter(s.floor_key for s in sheets if s.professional not in NON_PLANS)
+    floor_progress.update(totalFloors=len(remaining), completedFloors=0)
     for i, sheet in enumerate(sheets):
+        floor_progress.update(currentFloor=sheet.floor_label or sheet.title)
         sheet_start = time.monotonic()
         space_trace = {} if diagnostics is not None else None
         identifier_trace = {} if diagnostics is not None else None
@@ -270,7 +274,15 @@ def run(request: ConvertRequest, output: Path, diagnostics=None):
             overlay_count.update(item["confidenceLevel"] for item in row[family])
         if not request.selection:
             cache.save(sheet, row, reference[sheet.key][0], legends, groups, sheet_issues)
-            completed.append({"title": sheet.title[:128], "floor": sheet.floor_key, "index": i+1,
+            if row["isPlan"]:
+                remaining[sheet.floor_key] -= 1
+                if remaining[sheet.floor_key] == 0:
+                    floor_progress["completedFloors"] += 1
+                    block_cache.clear()
+            completed.append({"elapsedMs": round((time.monotonic() - sheet_start)*1000),
+                              "processPeakMb": round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss /
+                                                     (1024**2 if sys.platform == "darwin" else 1024), 2),
+                              "warnings": len(sheet_issues), "title": sheet.title[:128], "floor": sheet.floor_key, "index": i+1,
                               "rooms": len(row["rooms"]), "points": len(row["points"]), "reused": sheet.key in cache.reused})
             stage("SHEET_READY", min(89, pct+3), f"{sheet.floor_key} · 已暂存 {len(completed)}/{len(sheets)} 张图纸")
         for group in groups:
