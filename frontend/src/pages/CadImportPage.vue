@@ -5,7 +5,7 @@ import CadCandidateList from '../components/CadCandidateList.vue';
 import TypeIcon from "../icons/TypeIcon.vue"
 import { useBasicData } from '../composables/useBasicData';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { useRouter } from 'vue-router';
+import { useRouter, onBeforeRouteLeave } from 'vue-router';
 import { ElMessage, ElMessageBox, type UploadFile, type UploadFiles } from 'element-plus';
 import http from '../api/http';
 import CadAssistanceDialog from "../components/CadAssistanceDialog.vue";
@@ -354,10 +354,14 @@ const roomCounts = computed(() => {
   for (const p of activePoints.value) if (p.roomCandidateId) counts.set(p.roomCandidateId, (counts.get(p.roomCandidateId) || 0) + 1);
   return counts;
 });
+function emptyKinds(f: FloorCandidate) {
+  return [!f.rooms.some(r => !isWithdrawn(r)) && '房间', !f.points.some(r => !isWithdrawn(r)) && '信息点'].filter(Boolean).join('、');
+}
 function floorState(f: FloorCandidate) {
   if (isWithdrawn(f)) return '跳过';
   const rows = [...f.rooms, ...f.points].filter(r => !isWithdrawn(r));
   if (!f.proposedFloorNo || !f.primarySheetId || f.mappingConflict && !f.mappingAcknowledged) return '核对楼层';
+  if (emptyKinds(f)) return '请核对零项 · ' + emptyKinds(f);
   return rows.length && rows.every(r => r.confirmed) ? '已确认' : '待确认';
 }
 function beginAdd(kind: string) {
@@ -813,6 +817,8 @@ const templateSelectionRevision = ref(0);
 const calibrationOpen = ref(false);
 const calibration = ref({ x1: 0, y1: 0, x2: 100, y2: 100, knownMeters: 0 });
 const publishPreviewOpen = ref(false);
+const emptyFloors = computed(() => detail.value?.floors?.filter(f => !isWithdrawn(f) && emptyKinds(f)) || []);
+const emptyAcknowledged = ref(false);
 const publishPlan = ref<Record<string, { action: string; count: number }[]>>({});
 const switchSetup = ref<{ id: number; label: string; version: string; community: string; ipAddress: string }[]>([]);
 const reportLoading = ref(false);
@@ -1347,12 +1353,14 @@ async function openPublishPreview() {
     if (data.reviewVersion !== detail.value.reviewVersion) { ElMessage.warning('复核版本已变化，请刷新任务'); return; }
     publishPlan.value = data.changes;
     switchSetup.value = (data.switches || []).map(row => ({ ...row, version: 'v2c', community: '', ipAddress: '' }));
+    emptyAcknowledged.value = false;
     publishPreviewOpen.value = true;
   } catch (error) { ElMessage.error(readApiErrorMessage(error, '发布预览失败')); }
 }
 
 async function publish() {
   if (!detail.value || dirty.value) return;
+  if (emptyFloors.value.length && !emptyAcknowledged.value) return;
   publishing.value = true;
   try {
     const credentials = Object.fromEntries(switchSetup.value.map(row => [row.id, {
@@ -1409,7 +1417,21 @@ async function retryParse() {
   }
 }
 
+function warnBeforeUnload(event: BeforeUnloadEvent) {
+  if (!dirty.value) return;
+  event.preventDefault();
+  event.returnValue = true;
+}
+onBeforeRouteLeave(async () => {
+  if (!dirty.value) return true;
+  try {
+    await ElMessageBox.confirm('离开后将丢失未保存的复核修改，确定离开？', '未保存草稿');
+    return true;
+  } catch { return false; }
+});
+onBeforeUnmount(() => window.removeEventListener('beforeunload', warnBeforeUnload));
 onMounted(async () => {
+  window.addEventListener('beforeunload', warnBeforeUnload);
   loading.value = true;
   try {
     await Promise.all([loadBaseData(), loadJobs()]);
@@ -1876,6 +1898,10 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
       <template #footer><el-button type="primary" :disabled="!calibration.knownMeters || dirty" @click="saveCalibration">保存校准</el-button></template>
     </el-dialog>
     <el-dialog v-model="publishPreviewOpen" title="发布差异预览" width="650px" @closed="switchSetup = []">
+      <template v-if="emptyFloors.length">
+        <p v-for="f in emptyFloors" :key="f.id">{{ f.proposedName }} · 本次未纳入{{ emptyKinds(f) }}，请核对原图及删除清单。</p>
+        <el-checkbox v-model="emptyAcknowledged">已逐层核对，确认以上类别无需导入</el-checkbox>
+      </template>
       <div class="floor-publication-list">
         <div v-for="floor in detail?.floors?.filter(item => item.selected && item.action !== 'SKIP')" :key="floor.id" class="floor-publication-item">
           <strong>{{ floorDestination(floor) }}</strong>
@@ -1894,7 +1920,7 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
         <el-form-item label="管理 IP"><el-input v-model="item.ipAddress" /></el-form-item>
       </el-form>
       <template #footer><el-button @click="publishPreviewOpen = false">返回复核</el-button>
-        <el-button type="primary" :loading="publishing" :disabled="switchSetup.some(item => !item.community.trim())" @click="publish">确认事务发布</el-button>
+        <el-button type="primary" :loading="publishing" :disabled="(emptyFloors.length > 0 && !emptyAcknowledged) || switchSetup.some(item => !item.community.trim())" @click="publish">确认事务发布</el-button>
       </template>
     </el-dialog>
     <el-dialog v-model="roomEditorOpen" title="编辑房间候选" width="620px">

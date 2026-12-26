@@ -87,6 +87,9 @@ test('corrects two jobs with the same detected floor and previews the saved floo
   const preview = page.getByRole('dialog', { name: '发布差异预览' });
   await expect(preview).toContainText('新建 2层（楼层号 2）');
   await expect(preview).toContainText('建筑户型平面图');
+  await expect(preview.getByRole('button', { name: '确认事务发布' })).toBeDisabled();
+  await preview.getByText('已逐层核对，确认以上类别无需导入').click();
+  await expect(preview.getByRole('button', { name: '确认事务发布' })).toBeEnabled();
   await preview.getByRole('button', { name: '返回复核' }).click();
 
   await page.keyboard.press('Escape');
