@@ -81,6 +81,14 @@ class RecognitionTest(unittest.TestCase):
         self.assertEqual(2, len(original))
         output, perf, restored = attempt(first, floorNumbers=[2,1])
         self.assertEqual(original, restored)
+        progress = json.loads((output/"progress.json").read_text())
+        self.assertEqual(2, progress["readyFloors"])
+        for index, floor in enumerate(("F2", "F1"), 1):
+            manifest = json.loads((output/f"ready-{index:03}.json").read_text())
+            self.assertEqual(output.name, manifest["parseToken"])
+            self.assertEqual({floor}, {row["floorKey"] for row in manifest["sheets"]})
+            for row in manifest["sheets"]:
+                self.assertEqual(restored[row["key"]], json.loads((output/row["geometryFileName"]).read_text()))
         self.assertEqual(2, perf["reusedSheets"])
         self.assertEqual(0, perf["expandedEntityCount"])
         self.assertEqual("F2", json.loads((output/"progress.json").read_text())["completed"][0]["floor"])

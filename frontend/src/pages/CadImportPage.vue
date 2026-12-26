@@ -49,6 +49,7 @@ interface PointCandidate {
   xPercent?: number; yPercent?: number; sourceSheetId?: number; coordinateSheetId?: number; confirmed: boolean; mergedIntoId?: number;
 }
 interface FloorCandidate {
+  floorVersion?: string;
   mapPolicy?: 'KEEP' | 'UPDATE';
   mapPlan?: { policy?: 'KEEP' | 'UPDATE'; aligned: boolean; positioned: boolean; issue?: string };
   mappingConflict?: boolean; mappingAcknowledged?: boolean; floorKey?: string;
@@ -58,6 +59,7 @@ interface FloorCandidate {
 }
 type FloorReview = Pick<FloorCandidate, 'action' | 'proposedName' | 'proposedFloorNo' | 'targetFloorId' | 'primarySheetId'>;
 interface CadJob {
+  earlyReview?: boolean;
   reviewVersion: number;
   existingFloors: FloorOption[]; existingRooms: RoomOption[];
   floorCapacity: { configured: number; existing: number; creating: number; required: number };
@@ -108,7 +110,8 @@ const selectedSheetId = ref<number>();
 let pollTimer: number | undefined;
 const savedPayload = ref('');
 const dirty = computed(() => !!detail.value && JSON.stringify(buildReviewPayload()) !== savedPayload.value);
-const editable = computed(() => canOperate.value && ['NEEDS_REVIEW', 'READY_TO_PUBLISH'].includes(detail.value?.status || ''));
+const earlyReview = computed(() => !!detail.value?.earlyReview);
+const editable = computed(() => canOperate.value && (earlyReview.value || ['NEEDS_REVIEW', 'READY_TO_PUBLISH'].includes(detail.value?.status || '')));
 const floorReviewOpen = ref(false);
 const floorReview = ref<FloorReview>();
 const floorReviewTarget = computed(() => floorsForBuilding().find(floor => floor.id === floorReview.value?.targetFloorId));
@@ -122,7 +125,7 @@ const floorReviewIssue = computed(() => {
   if (draft.action === 'CREATE') {
     if (!draft.proposedName.trim()) return '请输入楼层名称';
     if (!Number.isInteger(draft.proposedFloorNo) || draft.proposedFloorNo === 0) return '请输入非零整数楼层号';
-    if (floorsForBuilding().some(floor => floor.floorNo === draft.proposedFloorNo)) return '该楼层号已存在，请选择“关联已有楼层”';
+    if (linking.value && floorsForBuilding().some(floor => floor.floorNo === draft.proposedFloorNo)) return '该楼层号已存在，请选择“关联已有楼层”';
     if (detail.value?.floors?.some(floor => floor.id !== currentFloor.value?.id && floor.selected && floor.action === 'CREATE'
         && floor.proposedFloorNo === draft.proposedFloorNo)) return '该楼层号已用于本任务的另一楼层';
   }
@@ -159,7 +162,7 @@ const withdrawnPoints = computed(() => (currentFloor.value?.points || []).filter
 
 const advancedTools = ref(false);
 const activeRoom = computed(() => currentFloor.value?.rooms.find(row => 'R' + row.id === selectedCandidateKey.value));
-const roomPoints = computed(() => activeRoom.value ? visiblePoints.value.filter(p => p.roomCandidateId === activeRoom.value!.id) : []);
+const roomPoints = computed(() => activeRoom.value ? activePoints.value.filter(p => p.roomCandidateId === activeRoom.value!.id) : []);
 const unlabelled = (r: RoomCandidate) => r.proposedName === '待命名空间' && !r.confirmed;
 const showRoom = (r: RoomCandidate) => (showSkipped.value || !isWithdrawn(r) || (showDiagnostics.value && unlabelled(r))) &&
   (!unlabelled(r) || showDiagnostics.value || selectedCandidateKey.value === 'R' + r.id || highlighted.value?.has('R' + r.id));
@@ -402,7 +405,7 @@ async function confirmRows(rooms: RoomCandidate[], points: PointCandidate[]) {
   if (!rows.length) return ElMessage.info('请先选择本层纳入的候选');
   const risks = rows.flatMap(r => {
     const notes = [r.issueMessage, r.confidenceLevel === 'LOW' && '低置信度', !r.proposedCode && '缺号',
-      r.coordinateSheetId !== floor.primarySheetId && '未配准', 'cadLocalId' in r && !r.roomCandidateId && '未分配',
+      r.coordinateSheetId !== floor.primarySheetId && '未配准', (r.xPercent == null || r.yPercent == null) && '位置缺失', 'cadLocalId' in r && !r.roomCandidateId && '未分配',
       'proposedName' in r && unlabelled(r) && '未命名',
       'cadLocalId' in r && r.proposedCode && floor.points.some(p => p !== r && !isWithdrawn(p) && p.proposedCode === r.proposedCode) && '重复编号'
     ].filter(Boolean);
@@ -612,13 +615,15 @@ function applyFloorReview() {
     floor.mappingAcknowledged = false;
     if (numberChanged) floor.mappingConflict = true;
     for (const room of floor.rooms) {
-      room.confirmed = false;
+      if (numberChanged || mainSheetChanged || room.action === 'MATCH') room.confirmed = false;
       if (targetChanged) {
         room.targetRoomId = undefined;
         if (room.action === 'MATCH') room.action = 'CREATE';
       }
     }
-    for (const point of floor.points) point.confirmed = false;
+    for (const point of floor.points) {
+      if (numberChanged || mainSheetChanged || floor.rooms.some(r => r.id === point.roomCandidateId && !r.confirmed)) point.confirmed = false;
+    }
   }
   floorReviewOpen.value = false;
 }
@@ -1103,12 +1108,15 @@ async function openJob(id: number, quiet = false) {
   if (!quiet) loading.value = true;
   try {
     if (!quiet) {
+      advancedTools.value = false;
       sourceSheetId.value = undefined;
       pendingAnchor.value = undefined;
       anchors.value = Array.from({ length: 3 }, () => ({ sourceX: 0, sourceY: 0, targetX: 0, targetY: 0 }));
     }
     const { data } = await http.get<CadJob>(`/cad/imports/${id}`);
     if (jobGeneration !== sequence) return;
+    if (quiet && detail.value && detail.value.reviewVersion > data.reviewVersion) { schedulePolling(detail.value); return; }
+    if (quiet && pollBlocked() && detail.value) { schedulePolling(detail.value); return; }
     useJob(data, !quiet || data.status !== detail.value?.status);
     selectedBuildingId.value = data.buildingId;
     if (!quiet) {
@@ -1161,6 +1169,10 @@ async function toggleJob(row: CadJob) {
   selectedCandidateKey.value = '';
 }
 
+function pollBlocked() {
+  return !!(dirty.value || saving.value || roomEditorOpen.value || pointEditorOpen.value || floorReviewOpen.value ||
+    assistanceOpen.value || assignmentRoom.value || assisting.value || interaction.value || moving.value);
+}
 function schedulePolling(job: CadJob) {
   if (pollTimer) window.clearTimeout(pollTimer);
   if (['UPLOADING', 'QUEUED', 'PARSING', 'PUBLISHING'].includes(job.status)) {
@@ -1168,7 +1180,10 @@ function schedulePolling(job: CadJob) {
       if (detail.value?.id !== job.id) return;
       try {
         await updateProgress(job.id);
-        if (jobProgress.value?.status !== job.status) await openJob(job.id, true);
+        if (detail.value?.id !== job.id) return;
+        const changed = jobProgress.value?.status !== detail.value.status ||
+          (jobProgress.value?.storedFloors ?? 0) > (detail.value.floors?.length ?? 0);
+        if (changed && !pollBlocked()) await openJob(job.id, true);
         else schedulePolling(job);
         await loadJobs();
       } catch (error) {
@@ -1280,7 +1295,7 @@ function buildReviewPayload() {
     floors: floors.map((floor) => ({
       mapPolicy: floor.action === 'MATCH' ? floor.mapPolicy || 'KEEP' : undefined,
       expectedMapId: floorsForBuilding().find(o => o.id === targetFloorId(floor))?.mapId,
-      id: floor.id, mappingAcknowledged: floor.mappingAcknowledged, proposedName: floor.proposedName, proposedFloorNo: floor.proposedFloorNo,
+      id: floor.id, floorVersion: floor.floorVersion, mappingAcknowledged: floor.mappingAcknowledged, proposedName: floor.proposedName, proposedFloorNo: floor.proposedFloorNo,
       action: floor.action, targetFloorId: floor.targetFloorId, primarySheetId: floor.primarySheetId, selected: floor.selected
     })),
     rooms: floors.flatMap((floor) => floor.rooms.map((room) => ({
@@ -1290,7 +1305,7 @@ function buildReviewPayload() {
     }))),
     points: floors.flatMap((floor) => floor.points.map((point) => ({
       id: point.id, proposedCode: point.proposedCode, serviceType: point.serviceType,
-      roomCandidateId: point.roomCandidateId, action: point.action, selected: point.selected,
+      roomCandidateId: point.roomCandidateId ?? null, action: point.action, selected: point.selected,
       targetInfoPointId: undefined, confirmed: point.confirmed, xPercent: point.xPercent, yPercent: point.yPercent, coordinateSheetId: point.coordinateSheetId, mergedIntoId: point.mergedIntoId
     })))
   };
@@ -1310,7 +1325,8 @@ async function saveReview(prefix = '', confirmation?: Confirmation, prepare?: (d
     const { data } = await http.put<CadJob>(`/cad/imports/${detail.value.id}/review`, { ...draft, confirmation });
     resetCandidateSelection();
     useJob(data);
-    const result = data.status === 'READY_TO_PUBLISH' ? '复核已保存，任务可以发布' : '复核已保存，仍有阻断项';
+    if (earlyReview.value) schedulePolling(data);
+    const result = data.earlyReview ? '已保存完成楼层的草稿，等待全图识别成功' : data.status === 'READY_TO_PUBLISH' ? '复核已保存，任务可以发布' : '复核已保存，仍有阻断项';
     ElMessage.success(prefix ? `${prefix}；${result}` : result);
     await loadJobs().catch(() => ElMessage.warning('已保存，任务列表刷新失败'));
   } catch (error) {
@@ -1327,7 +1343,7 @@ async function openPublishPreview() {
       reviewVersion: number; changes: typeof publishPlan.value; issues: string[];
       switches: { id: number; label: string }[];
     }>(`/cad/imports/${detail.value.id}/publish-preview`);
-    if (data.issues.length) { ElMessage.warning(data.issues[0]); return; }
+    if (data.issues.length) { ElMessage.warning(data.issues.join('；')); return; }
     if (data.reviewVersion !== detail.value.reviewVersion) { ElMessage.warning('复核版本已变化，请刷新任务'); return; }
     publishPlan.value = data.changes;
     switchSetup.value = (data.switches || []).map(row => ({ ...row, version: 'v2c', community: '', ipAddress: '' }));
@@ -1375,6 +1391,7 @@ async function retryParse() {
   try {
     const { data } = await http.post<CadJob>(`/cad/imports/${job}/parse`, null, { params: { floorNumbers: scope } });
     if (detail.value?.id !== job) return;
+    advancedTools.value = false;
     useJob(data);
     void updateProgress(data.id);
     schedulePolling(data);
@@ -1414,7 +1431,7 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
       <el-tab-pane label="图纸识别" name="tasks" />
       <el-tab-pane label="图纸复核" name="workbench" />
     </el-tabs>
-    <el-alert v-if="canOperate && !loading && !buildings.length" type="info" :closable="false">
+    <el-alert v-if="canOperate && !loading && !buildings.length && tab === 'tasks'" type="info" :closable="false">
       请先在 <router-link to="/building-workbench">楼栋管理</router-link> 创建楼栋，楼层可在发布时新建。
     </el-alert>
     <el-alert v-if="navError" :title="navError" type="warning" :closable="false" />
@@ -1445,12 +1462,12 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
 
     <el-card v-show="tab === 'tasks'" shadow="never">
       <el-table :data="jobs" max-height="300" @row-dblclick="(row: CadJob) => openJob(row.id)">
-        <el-table-column prop="jobNo" label="任务号" min-width="210" />
-        <el-table-column prop="buildingName" label="目标楼栋" min-width="150" />
-        <el-table-column prop="originalFileName" label="CAD 文件" min-width="220" show-overflow-tooltip />
-        <el-table-column label="大小" width="110"><template #default="{ row }">{{ formatSize(row.fileSize) }}</template></el-table-column>
-        <el-table-column label="状态" width="110"><template #default="{ row }"><el-tag :type="statusType(row.status)">{{ statusLabels[row.status] || row.status }}</el-tag></template></el-table-column>
-        <el-table-column label="进度" width="160"><template #default="{ row }"><el-progress :percentage="row.progress" /></template></el-table-column>
+        <el-table-column prop="jobNo" label="任务号" min-width="206" show-overflow-tooltip />
+        <el-table-column prop="buildingName" label="目标楼栋" min-width="115" show-overflow-tooltip />
+        <el-table-column prop="originalFileName" label="CAD 文件" min-width="175" show-overflow-tooltip />
+        <el-table-column label="大小" width="98"><template #default="{ row }">{{ formatSize(row.fileSize) }}</template></el-table-column>
+        <el-table-column label="状态" width="98"><template #default="{ row }"><el-tag :type="statusType(row.status)">{{ statusLabels[row.status] || row.status }}</el-tag></template></el-table-column>
+        <el-table-column label="进度" width="132"><template #default="{ row }"><el-progress :percentage="row.progress" /></template></el-table-column>
         <el-table-column label="操作" width="238" fixed="right"><template #default="{ row }"><el-button link type="primary" @click="toggleJob(row)">{{ detail?.id === row.id ? '收起' : '查看' }}</el-button><el-button link type="primary" @click="showJob(row, true)">查看识别报告</el-button>
           <el-button link type="primary" @click="showJob(row, false)">进入复核</el-button></template></el-table-column>
       </el-table>
@@ -1464,6 +1481,14 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
       <template v-else-if="detail">
         <strong>{{ detail.jobNo }} · {{ detail.originalFileName }}</strong>
         <p>房间与点位为识别候选，需对照原图核实遗漏。警告可继续复核。</p>
+        <el-alert v-if="jobProgress?.errorMessage || detail.errorMessage" type="error" :closable="false"
+          :title="jobProgress?.errorMessage || detail.errorMessage" :description="cadDiagnosis('', jobProgress?.errorMessage || detail.errorMessage || '')" />
+        <details v-if="jobProgress?.stage?.completed?.length">
+          <summary>图框耗时、进程峰值和缓存命中</summary>
+          <p v-for="item in jobProgress.stage.completed" :key="item.index">
+            {{ item.title }} · {{ item.elapsedMs ?? '—' }} ms · {{ item.processPeakMb ?? '—' }} MiB · {{ item.reused ? '已复用' : '重新处理' }}
+          </p>
+        </details>
         <div v-for="floor in detail.floors" :key="floor.id">
           <b>{{ floor.proposedName }}</b>
           <el-button v-for="sheet in sheetsForFloor(floor)" :key="sheet.id" link type="primary" @click="locateSheet(sheet.sheetKey)">
@@ -1475,7 +1500,7 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
       :can-operate="canOperate" :legends="legends" :unknown="unknown" :selection="templateSelection"
       :selection-revision="templateSelectionRevision" @locate="locateSheet" @reprocess="reprocessGroup" />
     <CadRecognitionReport v-if="panel === 'report'" v-loading="reportLoading" :runs="runs" :issues="issues"
-      :editable="editable && !dirty && !toolLoading" @locate="locateSheet" @apply="applyLocal" @adopt="adoptRecognition" @learn="learnRawTemplate" />
+      :sheets="detail?.sheets || []" :editable="editable && !earlyReview && !dirty && !toolLoading" @locate="locateSheet" @apply="applyLocal" @adopt="adoptRecognition" @learn="learnRawTemplate" />
     <el-card v-if="panel === 'rules'" shadow="never">
       <div class="review-tools">
         <el-select v-model="selectedBuildingId" filterable placeholder="目标楼栋" style="width: 220px">
@@ -1518,7 +1543,7 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
             <template v-if="tab === 'workbench' && editable">
               <el-button :loading="saving" @click="saveReview()">保存草稿</el-button>
               <el-button v-if="currentFloor" type="primary" :disabled="isWithdrawn(currentFloor)" @click="confirmRows(currentFloor.rooms, currentFloor.points)">确认本层</el-button>
-              <el-button @click="linking = true">关联与发布</el-button>
+              <el-button :disabled="earlyReview" @click="linking = true">关联与发布</el-button>
             </template>
             <el-button v-if="tab === 'tasks' && canOperate && ['QUEUED', 'PARSING'].includes(detail.status)" :disabled="jobProgress?.cancelRequested" @click="cancelJob">{{ jobProgress?.cancelRequested ? '取消中' : '取消识别' }}</el-button>
             <el-tag v-if="dirty" type="warning">有未保存修改</el-tag>
@@ -1532,6 +1557,7 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
           <p v-if="jobProgress?.stage?.totalFloors">已暂存 {{ jobProgress.stage.completedFloors }}/{{ jobProgress.stage.totalFloors }} 层 · {{ jobProgress.stage.currentFloor }}</p>
           <div v-for="floor in detail.floors" :key="floor.id" class="review-tools cad-wrap">
             <b>{{ floor.proposedName }}</b>{{ floor.rooms.length }} 房间 / {{ floor.points.length }} 点位候选
+            <span class="muted">{{ floorState(floor) }} · {{ [...floor.rooms, ...floor.points].filter(r => r.issueMessage).length }} 项候选提示</span>
             <span v-if="!floor.points.length">未检出点位，请核对专业图和图层</span>
             <el-button link type="primary" @click="selectFloor(floor); tab = 'workbench'">查看图纸</el-button>
           </div>
@@ -1542,8 +1568,9 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
           <span>{{ jobProgress.status === 'QUEUED' ? `队列位置 ${jobProgress.queuePosition ?? '—'}` : jobProgress.stage?.message || '正在领取任务' }}</span>
           <el-progress :percentage="jobProgress.progress" />
         </div>
+        <el-alert v-if="earlyReview" type="info" :closable="false" title="已完成楼层可编辑、分配并确认。补录、图纸工具与发布在识别成功后开放。" />
         <div v-if="jobProgress?.stage?.completed?.length && ['PARSING','FAILED','CANCELLED'].includes(detail.status)" class="review-tools cad-wrap">
-          <span>已暂存 · 跨图核对前仅供预览</span>
+          <span>暂存图框可预览，同层专业图处理完成后可进入复核</span>
           <el-button v-for="item in jobProgress.stage.completed" :key="item.index" link type="primary" @click="viewStaged(item.index)">
             {{ item.title }} · {{ item.rooms }} 房间 / {{ item.points }} 点位 {{ item.reused ? '· 已复用' : '' }}
           </el-button>
@@ -1572,7 +1599,7 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
           >
 
             <div><strong>{{ floor.proposedName }}</strong>
-              <small>{{ floorState(floor) }}</small>
+              <small :class="{ done: floorState(floor) === '已确认' }">{{ floorState(floor) }}</small>
               <small>{{ floor.rooms.filter(r => !isWithdrawn(r)).length }} 房间 / {{ floor.points.filter(p => !isWithdrawn(p)).length }} 点</small></div>
           </div>
           <el-button v-if="editable && currentFloor" class="assign" @click="openFloorReview">编辑楼层</el-button>
@@ -1623,13 +1650,13 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
             </div>
             <div v-if="currentFloor" class="review-tools cad-wrap">
               <strong>楼层平面图</strong>
-              <template v-if="editable && !assignmentRoom">
+              <template v-if="editable && !earlyReview && !assignmentRoom">
                 <el-button :disabled="dirty || !currentFloor.primarySheetId" @click="beginAdd('ROOM')">新增房间</el-button>
                 <el-button :disabled="dirty || !currentFloor.primarySheetId" @click="beginAdd('POINT')">新增点位</el-button>
               </template>
               <el-button v-if="adding" link type="primary" @click="adding = ''">请点击主图选址 · 取消</el-button>
               <el-checkbox v-if="advancedTools" v-model="showDiagnostics">显示未命名空间</el-checkbox>
-              <el-button  @click="advancedTools = !advancedTools">{{ advancedTools ? '收起工具' : '图纸工具' }}</el-button>
+              <el-button v-if="!earlyReview" @click="advancedTools = !advancedTools">{{ advancedTools ? '收起工具' : '图纸工具' }}</el-button>
               <el-button v-if="editable" @click="chooseBox('select')">框选候选</el-button>
             </div>
             <CadDrawingViewer :picking="!!adding || moving || !!pendingAnchor" :url="sourceDiagramUrl" :markers="markers" :shapes="shapeLayers" :selected-key="selectedCandidateKey"
@@ -1654,7 +1681,7 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
               <span v-if="pendingAnchor">请在{{ pendingAnchor.side === 'source' ? '来源图' : '主图' }}点击第 {{ pendingAnchor.index + 1 }} 个控制点</span>
               <span v-else-if="currentFloor">点击图纸读取坐标：{{ picked.x.toFixed(2) }}，{{ picked.y.toFixed(2) }}%</span>
             </div>
-            <div v-if="editable && selectedSheet?.hasGeometry && (advancedTools || interaction || !currentFloor)" class="review-tools cad-wrap">
+            <div v-if="editable && !earlyReview && selectedSheet?.hasGeometry && (advancedTools || interaction || !currentFloor)" class="review-tools cad-wrap">
               <el-button :disabled="dirty" @click="boxPurpose = 'region'; drawnBox = undefined; localLayers = []; localDialog = true">局部重新识别</el-button>
               <el-button :disabled="dirty" @click="chooseBox('region')">框选识别区域</el-button>
               <el-button @click="chooseBox('template')">框选学习符号</el-button>
@@ -1793,7 +1820,9 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
     <el-dialog v-model="floorReviewOpen" title="调整楼层与户型" width="min(560px, 94vw)" @closed="floorReview = undefined">
       <el-form v-if="floorReview && currentFloor" :model="floorReview" label-width="96px">
         <el-form-item label="识别楼层">{{ currentFloor.detectedLabel || '未识别' }}</el-form-item>
-        <el-form-item label="发布方式">
+        <el-alert v-if="!linking && floorsForBuilding().some(o => o.floorNo === floorReview?.proposedFloorNo)" type="info"
+          title="该楼层号已存在，复核完成后请在关联与发布中选择目标楼层。" :closable="false" />
+        <el-form-item v-if="linking" label="发布方式">
           <el-radio-group v-model="floorReview.action">
             <el-radio-button value="CREATE">新建楼层</el-radio-button>
             <el-radio-button value="MATCH">关联已有楼层</el-radio-button>
@@ -1808,11 +1837,12 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
             <el-input v-model="floorReview.proposedName" maxlength="128" />
           </el-form-item>
         </template>
-        <el-form-item v-if="floorReview.action === 'MATCH'" label="已有楼层" required>
+        <el-form-item v-if="linking && floorReview.action === 'MATCH'" label="已有楼层" required>
           <el-select v-model="floorReview.targetFloorId" filterable placeholder="请选择">
             <el-option v-for="floor in floorsForBuilding()" :key="floor.id" :label="`${floor.name}（楼层号 ${floor.floorNo}）`" :value="floor.id" />
           </el-select>
         </el-form-item>
+        <p v-if="!linking && floorReview.action !== 'CREATE'">当前已关联或跳过，需在关联与发布中调整楼层号与名称。</p>
         <el-form-item v-if="floorReview.action !== 'SKIP'" label="主户型图" required>
           <el-select v-model="floorReview.primarySheetId" filterable placeholder="选择作为楼层底图发布的图纸">
             <el-option v-for="sheet in floorReviewSheets" :key="sheet.id" :label="sheet.sheetTitle" :value="sheet.id" />
@@ -2022,4 +2052,11 @@ summary { cursor: pointer; font-weight: 500; line-height: 1.8; }
 .map-pair .el-image { width: 100%; height: 160px; background: #f2f5f8; }
 .floor-publication-item { padding: 12px 0; border-bottom: 1px solid var(--el-border-color); align-items: center; }
 .floor-publication-item strong { width: 100%; }
+.floor-item small:first-of-type { color: #a05e00; }
+.floor-item small.done { color: #16804a; }
+@media (max-height: 820px) {
+  .room-detail p { margin: 6px 0; }
+  .review-content :deep(.cad-viewer__canvas) { height: 53vh; }
+  .review-content :deep(.cad-viewer) { min-height: 380px; }
+}
 </style>

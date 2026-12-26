@@ -33,6 +33,8 @@ public class CadImportWorker {
     private final CadImportProperties properties;
     private final RestOperations http;
     private final Executor executor;
+    private String stagedToken;
+    private int stagedFloors;
     private final AtomicBoolean dispatching = new AtomicBoolean();
 
     public CadImportWorker(CadImportService imports, CadParseQueue queue, CadRecognitionData data,
@@ -63,6 +65,11 @@ public class CadImportWorker {
                 stage.put("peakMemoryMb", peak);
             }
             queue.progress(run, stage, heartbeat.get("epochMs") instanceof Number n ? Instant.ofEpochMilli(n.longValue()) : null);
+            try {
+                stageCompleted(run, directory, stage);
+            } catch (IOException | RuntimeException failure) {
+                LOG.warn("CAD floor checkpoint deferred job={} run={} reason={}", run.jobId(), run.id(), FailureDetails.describe(failure));
+            }
             if (dispatching.compareAndSet(false, true)) {
                 try {
                     executor.execute(() -> {
@@ -164,6 +171,27 @@ public class CadImportWorker {
     private void saveResult(CadParseQueue.Run run, Path directory) throws IOException {
         Path resultFile = data.resultArtifact(directory, "result.json", "result\\.json");
         Map<String, Object> result = data.readResult(resultFile);
+        prepareSheets(run, directory, result);
+        queue.progress(run, readStatus(directory, "progress.json"), null);
+        queue.complete(run, result);
+    }
+
+    private void stageCompleted(CadParseQueue.Run run, Path directory, Map<String, Object> stage) throws IOException {
+        if (run.local() || run.cancelled() || !(stage.get("readyFloors") instanceof Number ready)) return;
+        if (!run.token().equals(stagedToken)) {
+            stagedToken = run.token();
+            stagedFloors = 0;
+        }
+        while (stagedFloors < Math.min(ready.intValue(), 80)) {
+            String name = "ready-%03d.json".formatted(stagedFloors + 1);
+            var result = data.readResult(data.resultArtifact(directory, name, "ready-[0-9]{3}[.]json"));
+            prepareSheets(run, directory, result);
+            imports.stageFloor(run.jobId(), run.token(), result);
+            stagedFloors++;
+        }
+    }
+
+    private void prepareSheets(CadParseQueue.Run run, Path directory, Map<String, Object> result) throws IOException {
         if (!"2.0".equals(result.get("schemaVersion"))) {
             throw new IOException("CAD 转换器版本与 V2 协议不一致");
         }
@@ -201,8 +229,6 @@ public class CadImportWorker {
             }
             sheet.put("previewUrl", imports.publicOutputBase(run.jobId()) + run.token() + "/" + preview.getFileName());
         }
-        queue.progress(run, readStatus(directory, "progress.json"), null);
-        queue.complete(run, result);
     }
 
     private Map<String, Object> readStatus(Path directory, String name) {

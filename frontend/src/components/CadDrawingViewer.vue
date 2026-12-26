@@ -109,9 +109,9 @@ function drawMarkers() {
       feature.setStyle(new Style({ zIndex: active ? 3 : 0, text: new Text({
         text: marker.textOnly ? '待核 · ' + marker.label : marker.label,
         font: active ? 'bold 13px sans-serif' : '12px sans-serif',
-        fill: new Fill({ color: active ? '#9a460d' : '#163d5a' }),
-        backgroundFill: new Fill({ color: '#ffffffeb' }),
-        backgroundStroke: new Stroke({ color: active ? '#df6b16' : '#7399b7', lineDash: bounded ? undefined : [3, 3] }),
+        fill: new Fill({ color: active ? '#164fc6' : '#163d5a' }),
+        backgroundFill: new Fill({ color: active ? '#deebff' : '#ffffffeb' }),
+        backgroundStroke: new Stroke({ color: active ? '#2563eb' : '#7399b7', lineDash: bounded ? undefined : [3, 3] }),
         padding: [3, 5, 3, 5], declutterMode: active ? 'none' : 'declutter'
       }) }));
       vectors.addFeature(feature);
@@ -201,7 +201,12 @@ watch(catalog.entries, drawMarkers);
 watch(() => [props.markers, props.selectedKey], drawMarkers, { deep: true });
 watch(() => props.selectedKey, (key) => {
   const marker = props.markers?.find((item) => item.key === key);
-  if (marker) map?.getView().animate({ center: [marker.x / 100 * extent[2]!, (100 - marker.y) / 100 * extent[3]!], duration: 180 });
+  if (!marker || !map) return;
+  const center = world([marker.x, marker.y]);
+  const pixel = map.getPixelFromCoordinate(center);
+  const size = map.getSize();
+  if (size && pixel && pixel[0] > 32 && pixel[1] > 32 && pixel[0] < size[0] - 32 && pixel[1] < size[1] - 32) return;
+  map.getView().animate({ center, duration: 180 });
 });
 onBeforeUnmount(() => { generation++; map?.setTarget(undefined); });
 </script>

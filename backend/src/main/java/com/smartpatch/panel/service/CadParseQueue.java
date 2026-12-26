@@ -276,7 +276,8 @@ public class CadParseQueue {
 
     public Map<String, Object> progress(long id) {
         var result = jdbc.queryForList("""
-            select j.status, j.progress, r.status as "runStatus", r.parse_token::text as "parseToken",
+            select j.status, j.progress, (select count(*) from cad_floor_candidates where job_id=j.id) as "storedFloors",
+                r.status as "runStatus", r.parse_token::text as "parseToken",
                 r.queued_at as "queuedAt", r.started_at as "startedAt", r.heartbeat_at as "heartbeatAt",
                 r.finished_at as "finishedAt", r.cancel_requested as "cancelRequested",
                 r.error_message as "errorMessage", coalesce(r.stage, '{}'::jsonb)::text as stage,

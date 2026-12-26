@@ -3,13 +3,24 @@ import { cadDiagnosis } from '../utils/cadDiagnosis';
 import { computed, ref, watch } from 'vue';
 import type { CadDiffChoice, CadPosition, CadRun } from '../types/cadRecognition';
 
-const props = defineProps<{ runs: CadRun[]; issues: { code: string; message: string; sheetKey?: string }[]; editable: boolean }>();
+const props = defineProps<{ sheets: { sheetKey: string; sheetTitle: string; floorLabel: string }[]; runs: CadRun[]; issues: { code: string; message: string; sheetKey?: string }[]; editable: boolean }>();
 const emit = defineEmits<{
   apply: [parseToken: string, roomKeys: string[], pointKeys: string[], other: boolean];
   adopt: [parseToken: string, choices: CadDiffChoice[]];
   learn: [geometry: CadPosition[][]];
   locate: [sheetKey: string];
 }>();
+const issueGroups = computed(() => {
+  const groups = new Map<string, typeof props.issues>();
+  for (const issue of props.issues) {
+    const sheet = props.sheets.find(s => s.sheetKey === issue.sheetKey);
+    const name = sheet ? [sheet.floorLabel, sheet.sheetTitle].join(' / ') : issue.sheetKey || '任务';
+    const rows = groups.get(name) || [];
+    rows.push(issue);
+    groups.set(name, rows);
+  }
+  return Array.from(groups, ([name, rows]) => ({ name, rows }));
+});
 const token = ref('');
 const active = computed(() => props.runs.find(run => run.parseToken === token.value));
 const report = computed(() => active.value?.report);
@@ -124,12 +135,17 @@ watch(() => report.value?.adoptions, () => { choices.value = choices.value.filte
       <el-button v-if="report?.reparseDiff && adoptable" class="metrics" type="primary" :disabled="!choices.length || choices.length > maxChoices"
         @click="emit('adopt', token, choices)">采纳选中的 {{ choices.length }} 项差异</el-button>
       <span v-if="choices.length > maxChoices" class="metric-item">每次最多提交 {{ maxChoices }} 项，请分批采纳。</span>
-      <el-table :data="issues" max-height="450" empty-text="当前成果没有识别问题记录" class="metrics">
+      <p>当前候选成果 · {{ issues.length }} 条诊断</p>
+      <details v-for="group in issueGroups" :key="group.name" class="metrics">
+        <summary>{{ group.name }} · {{ group.rows.length }} 条</summary>
+        <el-table :data="group.rows" max-height="450">
+        <el-table-column type="expand"><template #default="{ row }"><pre>{{ JSON.stringify(row, null, 2) }}</pre></template></el-table-column>
         <el-table-column prop="code" label="原因码" width="180" />
         <el-table-column prop="message" label="诊断" min-width="260" />
         <el-table-column label="建议" min-width="230"><template #default="{ row }">{{ cadDiagnosis(row.code, row.message) }}</template></el-table-column>
         <el-table-column label="位置" width="90"><template #default="{ row }"><el-button v-if="row.sheetKey" link @click="emit('locate', row.sheetKey)">定位</el-button></template></el-table-column>
-      </el-table>
+        </el-table>
+      </details>
     </template>
   </el-card>
 </template>

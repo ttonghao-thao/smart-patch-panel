@@ -123,6 +123,9 @@ final class CadReviewAssistance {
             hit = id(room.get("id"));
         }
         Long prior = id(point.get("roomCandidateId"));
+        if (prior == null && Boolean.TRUE.equals(point.get("reviewProtected"))) {
+            return new Issue("POINT_REVIEW_PROTECTED", "已人工复核且未分配，请从房间侧手动分配");
+        }
         Issue ambiguity = anchorIssue(point);
         if (ambiguity != null) return ambiguity;
         if (hit == null && prior != null && "ROOM_ANCHOR".equals(proofOf(point).get("room"))) {
@@ -247,6 +250,10 @@ final class CadReviewAssistance {
                     if (!spatial(request) && !"CONFIRM_ALL".equals(operation) && !requestedPoints.contains(id(point.get("id")))) continue;
                     if (!active(point) || !"CREATE".equals(point.get("action"))) { unchanged++; continue; }
                     if ("ASSIGN_ROOM".equals(operation)) {
+                        if (Objects.equals(id(point.get("roomCandidateId")), id(assignedRoom.get("id")))) {
+                            unchanged++;
+                            continue;
+                        }
                         var old = floorRooms.stream().filter(r -> Objects.equals(id(r.get("id")), id(point.get("roomCandidateId"))))
                             .findFirst().map(CadReviewAssistance::label).orElse("未分配");
                         String warning = Objects.equals(point.get("coordinateSheetId"), floor.get("primarySheetId"))

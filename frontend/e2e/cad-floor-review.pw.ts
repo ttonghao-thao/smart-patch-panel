@@ -30,6 +30,7 @@ async function installCadApi(page: Page, role = 'ADMIN') {
   await page.route((url) => url.pathname.startsWith('/api/'), async (route) => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
+    if (path.endsWith('/options')) return route.fulfill({ json: [] });
     if (path === '/api/auth/me') return route.fulfill({ json: user });
     if (path === '/api/alerts/summary') return route.fulfill({ json: { unhandled: 0 } });
     if (path === '/api/cad/imports') return route.fulfill({ json: jobs });
@@ -90,12 +91,13 @@ test('corrects two jobs with the same detected floor and previews the saved floo
 
   await page.keyboard.press('Escape');
   await openTask(page, '四层.dxf');
-  await page.getByRole('button', { name: '编辑楼层' }).click();
+  await page.getByRole('button', { name: '关联与发布' }).click();
+  await page.getByRole('button', { name: '调整楼层与户型' }).click();
   await dialog.getByText('关联已有楼层', { exact: true }).click();
   await dialog.locator('.el-form-item').filter({ hasText: '已有楼层' }).locator('.el-select__wrapper').click();
   await page.getByRole('option', { name: '办公层（楼层号 4）' }).click();
   await dialog.getByRole('button', { name: '应用到复核' }).click();
-  await page.getByRole('button', { name: '保存草稿' }).click();
+  await page.getByRole('dialog', { name: '关联与发布' }).getByRole('button', { name: '保存草稿' }).click();
   await expect.poll(() => writes.length).toBe(2);
   expect(writes[1]).toMatchObject({ jobId: 41, payload: { reviewVersion: 1,
     floors: [{ id: 41, proposedName: '办公层', proposedFloorNo: 4, targetFloorId: 4, primarySheetId: 410, action: 'MATCH' }] } });

@@ -146,6 +146,31 @@ class CadUploadPostgresTest {
         assertEquals(0, jdbc.queryForObject("select count(*) from info_points", Integer.class));
     }
 
+    @Test void matchingFrameKeepsExistingMapAndReusesItsIdentityByDefault() {
+        transactions.execute(status -> upload(queue, building));
+        verifyWorkingCoordinates(jdbc, imports);
+        long job = jdbc.queryForObject("select id from cad_import_jobs", Long.class);
+        long floor = jdbc.queryForObject("select id from cad_floor_candidates", Long.class);
+        long sheet = jdbc.queryForObject("select id from cad_import_sheets", Long.class);
+        long target = jdbc.queryForObject("insert into floors(building_id,name,floor_no) values (?,'一层',1) returning id", Long.class, building);
+        jdbc.update("update cad_import_sheets set preview_url='/new.svg'");
+        long old = jdbc.queryForObject("""
+            insert into map_assets(floor_id,file_name,file_url,source_sheet_id,checksum_sha256,bounds_json)
+            select ?, 'old', '/old.svg', s.id, j.checksum_sha256, s.bounds_json
+            from cad_import_sheets s join cad_import_jobs j on j.id=s.job_id returning id
+            """, Long.class, target);
+        jdbc.update("update cad_import_jobs set status='NEEDS_REVIEW', review_version=1");
+        jdbc.update("update cad_info_point_candidates set selected=false, action='SKIP'");
+        var mapping = Map.of("id", floor, "action", "MATCH", "targetFloorId", target,
+            "proposedName", "一层", "proposedFloorNo", 1, "primarySheetId", sheet, "selected", true,
+            "mappingAcknowledged", true, "expectedMapId", old);
+        transactions.execute(status -> imports.review(job, Map.of("reviewVersion", 1, "floors", List.of(mapping)), "qa"));
+        assertEquals("[]", imports.previewPublish(job).get("issues").toString());
+        transactions.execute(status -> imports.publish(job, 2L, "qa", Map.of()));
+        assertEquals(List.of(old), jdbc.queryForList("select id from map_assets", Long.class));
+        assertEquals(true, jdbc.queryForObject("select is_active from map_assets", Boolean.class));
+    }
+
     @Test void mapPlanBindsExistingVersionBlocksUnknownCoordinatesAndProtectsPublish() {
         transactions.execute(status -> upload(queue, building));
         verifyWorkingCoordinates(jdbc, imports);
@@ -175,6 +200,62 @@ class CadUploadPostgresTest {
         assertEquals("/new.svg", jdbc.queryForObject("select file_url from map_assets where is_active", String.class));
         assertThrows(ResponseStatusException.class, () -> transactions.execute(status -> imports.publish(job, 3L, "qa", Map.of())));
         assertEquals(1, jdbc.queryForObject("select count(*) from cad_publish_batches", Integer.class));
+    }
+
+    @Test void registeredFloorCanBeReviewedWhileLaterFloorsAppendWithoutOverwritingIt() {
+        transactions.execute(status -> upload(queue, building));
+        var run = transactions.execute(status -> queue.claimOrResume());
+        long job = run.jobId();
+        var first = floorSheet(1);
+        var second = floorSheet(2);
+        var partial = Map.<String, Object>of("parseToken", run.token(), "sheets", List.of(first));
+        transactions.executeWithoutResult(status -> imports.stageFloor(job, run.token(), partial));
+        var detail = imports.detail(job);
+        assertEquals(true, detail.get("earlyReview"));
+        var floor = CadRecognitionData.rows(detail.get("floors")).get(0);
+        floor.put("proposedName", "人工楼层");
+        var draft = Map.<String, Object>of("reviewVersion", detail.get("reviewVersion"), "floors", List.of(floor));
+        var review = transactions.execute(status -> imports.review(job, draft, "qa"));
+        assertEquals("PARSING", review.get("status"));
+        assertThrows(ResponseStatusException.class, () -> transactions.execute(status -> imports.review(job, draft, "qa")));
+        transactions.executeWithoutResult(status -> imports.stageFloor(job, run.token(), partial));
+        transactions.executeWithoutResult(status -> imports.stageFloor(job, run.token(),
+            Map.of("parseToken", run.token(), "sheets", List.of(second))));
+        transactions.executeWithoutResult(status -> imports.saveParseResult(job, run.token(),
+            Map.of("sheets", List.of(first, second), "sourceFormat", "ASCII_DXF", "dxfVersion", "AC1021")));
+        assertEquals(List.of("人工楼层", "2层"), jdbc.queryForList(
+            "select proposed_name from cad_floor_candidates order by id", String.class));
+        assertEquals(2, jdbc.queryForObject("select count(*) from cad_import_sheets", Integer.class));
+        assertEquals("NEEDS_REVIEW", imports.detail(job).get("status"));
+    }
+
+    @Test void scopedRetryAfterFailureKeepsReviewedFloorAndOffersMissingSheet() {
+        transactions.execute(status -> upload(queue, building));
+        var run = transactions.execute(status -> queue.claimOrResume());
+        long job = run.jobId();
+        transactions.executeWithoutResult(status -> imports.stageFloor(job, run.token(),
+            Map.of("parseToken", run.token(), "sheets", List.of(floorSheet(1)))));
+        transactions.executeWithoutResult(status -> queue.fail(run, "测试中断"));
+        var detail = imports.detail(job);
+        assertEquals(true, detail.get("earlyReview"));
+        var floor = CadRecognitionData.rows(detail.get("floors")).get(0);
+        floor.put("proposedName", "一楼复核");
+        transactions.execute(status -> imports.review(job,
+            Map.of("reviewVersion", detail.get("reviewVersion"), "floors", List.of(floor)), "qa"));
+        transactions.executeWithoutResult(status -> queue.retry(job, "qa", List.of(2)));
+        var retry = transactions.execute(status -> queue.claimOrResume());
+        var parsed = new java.util.HashMap<String, Object>();
+        parsed.put("requestedFloors", List.of(2));
+        parsed.put("sheets", List.of(floorSheet(2)));
+        transactions.executeWithoutResult(status -> imports.saveParseResult(job, retry.token(), parsed));
+        assertEquals(Map.of("sheets", List.of(Map.of("sheetKey", "sheet2", "state", "ADDED"))), parsed.get("reparseDiff"));
+        assertEquals(List.of("一楼复核"), jdbc.queryForList("select proposed_name from cad_floor_candidates", String.class));
+    }
+
+    private Map<String, Object> floorSheet(int n) {
+        return new java.util.HashMap<>(Map.of("key", "sheet" + n, "floorKey", "F" + n, "isPlan", true,
+            "primary", true, "floorLabel", n + "层", "floorName", n + "层", "floorNo", n,
+            "title", "平面图", "bounds", Map.of("minX", 0, "minY", 0, "maxX", 10, "maxY", 10)));
     }
 
     @Test void deleteCandidatesKeepsDependentsAndProtectsReviewVersion() {

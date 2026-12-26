@@ -160,6 +160,7 @@ public class CadImportService {
         );
     }
 
+    @Transactional(readOnly = true, isolation = org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
     public Map<String, Object> detail(Long id) {
         Map<String, Object> result = new LinkedHashMap<>(findJob(id));
         try { result.put("summary", objectMapper.readValue(jsonValue(result.get("summary")), Map.class)); }
@@ -198,7 +199,7 @@ public class CadImportService {
                        fc.proposed_name as "proposedName", fc.proposed_floor_no as "proposedFloorNo",
                        fc.floor_type as "floorType", fc.display_order as "displayOrder", fc.action,
                        fc.target_floor_id as "targetFloorId", f.name as "targetFloorName",
-                       fc.primary_sheet_id as "primarySheetId", fc.selected, fc.confidence, fc.reviewed_mapping as "reviewedMapping",
+                       fc.updated_at::text as "floorVersion", fc.primary_sheet_id as "primarySheetId", fc.selected, fc.confidence, fc.reviewed_mapping as "reviewedMapping",
                        fc.issue_message as "issueMessage"
                 from cad_floor_candidates fc
                 left join floors f on f.id = fc.target_floor_id
@@ -274,7 +275,9 @@ public class CadImportService {
     @Transactional(readOnly = true, isolation = org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
     public Map<String, Object> assistance(Long id, Map<String, Object> payload) {
         Map<String, Object> job = detail(id);
-        requireStatus(job, JOB_REVIEWABLE, "当前任务不能进行复核辅助");
+        if (!Boolean.TRUE.equals(job.get("earlyReview"))) {
+            requireStatus(job, JOB_REVIEWABLE, "当前任务不能进行复核辅助");
+        }
         if (!java.util.Objects.equals(number(payload.get("reviewVersion")), number(job.get("reviewVersion")))) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "复核版本已变化，请刷新后重试");
         }
@@ -381,7 +384,7 @@ public class CadImportService {
                 coalesce((plan.value->>'mapId')::bigint,0) <> coalesce(m.id,0) as stale,
                 coalesce(m.checksum_sha256=j.checksum_sha256 and m.checksum_sha256 <> ''
                     and old.sheet_key=s.sheet_key and old.layout_name is not distinct from s.layout_name
-                    and m.bounds_json=s.bounds_json and s.bounds_json ??& array['minX','minY','maxX','maxY'],false) as aligned,
+                    and m.bounds_json=s.bounds_json and jsonb_exists_all(s.bounds_json, array['minX','minY','maxX','maxY']),false) as aligned,
                 exists(select 1 from floor_plan_markers where floor_id=f.target_floor_id)
                   or exists(select 1 from info_points where floor_id=f.target_floor_id and (x_percent is not null or y_percent is not null))
                   or exists(select 1 from cad_floor_plan_features where floor_id=f.target_floor_id) as positioned
@@ -419,7 +422,19 @@ public class CadImportService {
     @Transactional
     public Map<String, Object> review(Long id, Map<String, Object> payload, String operator) {
         Map<String, Object> job = lockJob(id);
-        requireStatus(job, JOB_REVIEWABLE, "当前任务状态不能复核");
+        boolean early = Set.of("PARSING", "FAILED", "CANCELLED").contains(job.get("status")) && job.get("resultToken") != null
+            && job.get("resultToken").equals(job.get("parseToken"));
+        if (!early) requireStatus(job, JOB_REVIEWABLE, "当前任务状态不能复核");
+        if (early) {
+            var floors = list(payload.get("floors"));
+            if (floors.isEmpty()) throw new ResponseStatusException(HttpStatus.CONFLICT, "请等待楼层识别完成");
+            for (var floor : floors) {
+                if (count("select count(*) from cad_floor_candidates where job_id=? and id=? and updated_at::text=?",
+                    id, number(floor.get("id")), safe(floor.get("floorVersion"))) != 1) {
+                    throw new ResponseStatusException(HttpStatus.CONFLICT, "楼层复核版本已变化，请刷新");
+                }
+            }
+        }
         if (!java.util.Objects.equals(number(payload.get("reviewVersion")), number(job.get("reviewVersion")))) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "其他用户已更新复核，请刷新后再保存");
         }
@@ -459,11 +474,11 @@ public class CadImportService {
         projectWorkingCoordinates(id, number(job.get("reviewVersion")) + 1);
         synchronizeWorkingCoordinates(id, number(job.get("reviewVersion")) + 1);
         List<String> issues = validatePublishReadiness(id, number(job.get("buildingId")));
-        String status = issues.isEmpty() ? "READY_TO_PUBLISH" : "NEEDS_REVIEW";
+        String status = early ? safe(job.get("status")) : issues.isEmpty() ? "READY_TO_PUBLISH" : "NEEDS_REVIEW";
         jdbcTemplate.update(
             "update cad_import_jobs set status = ?, progress = ?, reviewed_by = ?, reviewed_at = now(), review_version = review_version + 1, "
                 + "summary_json = jsonb_set(summary_json, '{reviewIssues}', ?::jsonb, true), updated_at = now() where id = ?",
-            status, issues.isEmpty() ? 80 : 70, safe(operator), json(issues), id
+            status, early ? integer(job.get("progress")) : issues.isEmpty() ? 80 : 70, safe(operator), json(issues), id
         );
         Map<String, Object> result = detail(id);
         auditService.log(operator, "CAD_IMPORT_REVIEW", "CAD_IMPORT_JOB", id,
@@ -482,6 +497,11 @@ public class CadImportService {
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT, "楼层已变化"));
         Map<String, Object> summary = new LinkedHashMap<>();
         summary.put("floorId", floor.get("id"));
+        Set<String> codes = new HashSet<>(), duplicates = new HashSet<>();
+        for (var point : list(floor.get("points"))) {
+            String code = safe(point.get("proposedCode"));
+            if (bool(point.get("selected")) && "CREATE".equals(point.get("action")) && !codes.add(code)) duplicates.add(code);
+        }
         int total = 0, risks = 0;
         for (String kind : List.of("rooms", "points")) {
             if (!(scope.get(kind) instanceof List<?> ids)) {
@@ -489,7 +509,7 @@ public class CadImportService {
             }
             Set<Long> remaining = new HashSet<>();
             for (Object item : ids) {
-                if (number(item) == null || !remaining.add(number(item))) {
+                if (!(item instanceof Number n) || n.doubleValue() != n.longValue() || !remaining.add(n.longValue())) {
                     throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "确认对象无效或重复");
                 }
             }
@@ -498,8 +518,10 @@ public class CadImportService {
                     || !remaining.remove(number(row.get("id")))) continue;
                 total++;
                 if (!safe(row.get("issueMessage")).isBlank() || "LOW".equals(row.get("confidenceLevel"))
-                    || safe(row.get("proposedCode")).isBlank() || "points".equals(kind) && row.get("roomCandidateId") == null
-                    || !java.util.Objects.equals(row.get("coordinateSheetId"), floor.get("primarySheetId"))) risks++;
+                    || safe(row.get("proposedCode")).isBlank() || "待命名空间".equals(row.get("proposedName"))
+                    || row.get("xPercent") == null || row.get("yPercent") == null
+                    || "points".equals(kind) && (row.get("roomCandidateId") == null || duplicates.contains(row.get("proposedCode")))
+                    || !Objects.equals(row.get("coordinateSheetId"), floor.get("primarySheetId"))) risks++;
             }
             if (!remaining.isEmpty()) throw new ResponseStatusException(HttpStatus.CONFLICT,
                 "确认对象不在本层、已删除或坐标已变化，请先保存草稿再确认");
@@ -728,7 +750,8 @@ public class CadImportService {
         if (!"PARSING".equals(job.get("status")) || !token.equals(job.get("parseToken"))) {
             return;
         }
-        if (Boolean.TRUE.equals(jdbcTemplate.queryForObject(
+        boolean staged = token.equals(job.get("resultToken"));
+        if (!staged && Boolean.TRUE.equals(jdbcTemplate.queryForObject(
             "select exists(select 1 from cad_import_sheets where job_id = ?)", Boolean.class, id))) {
             parsed.put("reparseDiff", fullRecognitionDiff(id, parsed));
             setReviewStatusAfterPreview(id, number(job.get("buildingId")));
@@ -744,10 +767,66 @@ public class CadImportService {
                 """, id, layer.get("name"), integer(layer.get("entityCount")), json(layer.get("entityTypes")),
                 layer.get("category"), layer.get("evidence"), bool(layer.get("visible")), bool(layer.get("selected")));
         }
+        List<Map<String, Object>> sheets = list(parsed.get("sheets"));
+        if (staged) {
+            Set<String> stored = new HashSet<>(jdbcTemplate.queryForList(
+                "select sheet_key from cad_import_sheets where job_id=?", String.class, id));
+            if (!sheets.stream().map(row -> safe(row.get("key"))).toList().containsAll(stored)) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "已暂存图框与最终成果不一致");
+            }
+            sheets = sheets.stream().filter(row -> !stored.contains(row.get("key"))).toList();
+        }
+        appendSheets(id, job, sheets);
+        for (Map<String, Object> mapping : list(parsed.get("symbolMappings"))) {
+            jdbcTemplate.update("""
+                insert into cad_symbol_mappings(job_id, source_pattern, service_type) values (?, ?, ?) on conflict do nothing
+                """, id, mapping.get("sourcePattern"), mapping.get("serviceType"));
+        }
+        int roomCount = count("select count(*) from cad_room_candidates where job_id = ?", id);
+        int pointCount = count("select count(*) from cad_info_point_candidates where job_id = ?", id);
+        if (parsed.containsKey("recognitionRegions")) {
+            jdbcTemplate.update("update cad_import_jobs set manual_regions = ?::jsonb where id = ?",
+                json(parsed.get("recognitionRegions")), id);
+        }
+        jdbcTemplate.update("""
+            update cad_import_jobs set status = 'NEEDS_REVIEW', progress = 65, dxf_version = ?, source_format = ?,
+                v2_result_token = ?::uuid, summary_json = (summary_json - 'staging') || ?::jsonb, error_message = null,
+                updated_at = now() where id = ?
+            """, parsed.get("dxfVersion"), parsed.get("sourceFormat"), token, json(Map.of(
+                "floorCandidates", count("select count(*) from cad_floor_candidates where job_id=?", id), "roomCandidates", roomCount, "infoPointCandidates", pointCount,
+                "units", safe(parsed.get("units")), "recognition", parsed.getOrDefault("summary", Map.of()),
+                "engineVersion", parsed.getOrDefault("engineVersion", "2.0.0")
+            )), id);
+        if (staged) setReviewStatusAfterPreview(id, number(job.get("buildingId")));
+    }
+
+    /** Only an initial run may append complete, registered floors. A retry always takes the diff path. */
+    @Transactional
+    public void stageFloor(long id, String token, Map<String, Object> parsed) {
+        var job = lockJob(id);
+        if (!"PARSING".equals(job.get("status")) || !token.equals(job.get("parseToken"))
+            || !token.equals(parsed.get("parseToken")) || job.get("resultToken") != null && !token.equals(job.get("resultToken"))) return;
+        if (count("select count(*) from cad_parse_runs where job_id=? and parse_token=?::uuid and status='RUNNING' and not cancel_requested",
+            id, token) != 1) return;
+        var sheets = list(parsed.get("sheets"));
+        var main = sheets.stream().filter(row -> bool(row.get("primary")) && bool(row.get("isPlan"))).toList();
+        if (main.size() != 1) return;
+        String key = safe(main.get(0).get("floorKey"));
+        if (key.isBlank() || sheets.stream().anyMatch(row -> !key.equals(row.get("floorKey")))
+            || count("select count(*) from cad_floor_candidates where job_id=? and floor_key=?", id, key) > 0) return;
+        if (job.get("resultToken") == null && count("select count(*) from cad_import_sheets where job_id=?", id) > 0) return;
+        appendSheets(id, job, sheets);
+        jdbcTemplate.update("""
+            update cad_import_jobs set v2_result_token=?::uuid, summary_json=summary_json || ?::jsonb, updated_at=now()
+            where id=?
+            """, token, json(Map.of("staging", true, "units", safe(parsed.get("units")))), id);
+    }
+
+    private void appendSheets(long id, Map<String, Object> job, List<Map<String, Object>> sheets) {
+        if (sheets.isEmpty()) return;
         Map<String, Long> sheetIds = new LinkedHashMap<>();
         Map<String, Long> floorIds = new LinkedHashMap<>();
         Map<String, Long> primarySheetIds = new LinkedHashMap<>();
-        List<Map<String, Object>> sheets = list(parsed.get("sheets"));
         for (Map<String, Object> sheet : sheets) {
             String sheetKey = safe(sheet.get("key"));
             String floorKey = safe(sheet.get("floorKey"));
@@ -788,7 +867,7 @@ public class CadImportService {
                 join cad_room_candidates m on m.floor_candidate_id = f.id and m.source_sheet_id = f.primary_sheet_id
                     and m.source_text = r.source_text and m.selected
                     and abs(m.x_percent-r.x_percent) < 0.05 and abs(m.y_percent-r.y_percent) < 0.05
-                where r.job_id = ? and r.source_sheet_id <> f.primary_sheet_id
+                where r.job_id = ? and r.floor_candidate_id in (select jsonb_array_elements_text(?::jsonb)::bigint) and r.source_sheet_id <> f.primary_sheet_id
                     and r.coordinate_sheet_id = f.primary_sheet_id and trim(r.source_text) <> ''
                 group by r.id having count(*) = 1
             ), duplicates as (
@@ -797,27 +876,7 @@ public class CadImportService {
             )
             update cad_info_point_candidates p set room_candidate_id=d.main_id
             from duplicates d where p.room_candidate_id=d.id and p.job_id=?
-            """, id, id);
-        for (Map<String, Object> mapping : list(parsed.get("symbolMappings"))) {
-            jdbcTemplate.update("""
-                insert into cad_symbol_mappings(job_id, source_pattern, service_type) values (?, ?, ?) on conflict do nothing
-                """, id, mapping.get("sourcePattern"), mapping.get("serviceType"));
-        }
-        int roomCount = count("select count(*) from cad_room_candidates where job_id = ?", id);
-        int pointCount = count("select count(*) from cad_info_point_candidates where job_id = ?", id);
-        if (parsed.containsKey("recognitionRegions")) {
-            jdbcTemplate.update("update cad_import_jobs set manual_regions = ?::jsonb where id = ?",
-                json(parsed.get("recognitionRegions")), id);
-        }
-        jdbcTemplate.update("""
-            update cad_import_jobs set status = 'NEEDS_REVIEW', progress = 65, dxf_version = ?, source_format = ?,
-                v2_result_token = ?::uuid, summary_json = ?::jsonb, error_message = null, updated_at = now(),
-                reviewed_by = null, reviewed_at = null where id = ?
-            """, parsed.get("dxfVersion"), parsed.get("sourceFormat"), token, json(Map.of(
-                "floorCandidates", floorIds.size(), "roomCandidates", roomCount, "infoPointCandidates", pointCount,
-                "units", safe(parsed.get("units")), "recognition", parsed.getOrDefault("summary", Map.of()),
-                "engineVersion", parsed.getOrDefault("engineVersion", "2.0.0")
-            )), id);
+            """, id, json(floorIds.values()), id);
     }
 
     private Long insertRecognizedSheet(long id, Map<String, Object> sheet, boolean isPlan) {
@@ -2107,7 +2166,14 @@ public class CadImportService {
                 """, jobId
         );
         if (existingCodes > 0) {
-            issues.add("有 " + existingCodes + " 个信息点ID已存在，请修改ID或跳过");
+            var conflicts = jdbcTemplate.queryForList("""
+                select fc.proposed_name || ' / ' || pc.proposed_code
+                from cad_info_point_candidates pc join info_points ip on ip.code=pc.proposed_code
+                join cad_floor_candidates fc on fc.id=pc.floor_candidate_id
+                where pc.job_id=? and pc.selected and pc.action='CREATE' and fc.selected and fc.action<>'SKIP'
+                order by fc.display_order, pc.id limit 20
+                """, String.class, jobId);
+            issues.add("有 " + existingCodes + " 个信息点ID已存在，请核对后跳过或修正编号（最多展示 20 个）" + String.join("、", conflicts));
         }
         return issues;
     }
@@ -2151,6 +2217,7 @@ public class CadImportService {
                        job.file_size as "fileSize", job.checksum_sha256 as "checksumSha256",
                        job.dxf_version as "dxfVersion", job.source_format as "sourceFormat", job.drawing_scope as "drawingScope",
                        job.status, job.progress, job.review_version as "reviewVersion", job.summary_json as summary,
+                       (job.status in ('PARSING','FAILED','CANCELLED') and job.v2_result_token::text=job.parse_token) as "earlyReview",
                        job.error_message as "errorMessage", job.uploaded_by as "uploadedBy",
                        job.reviewed_by as "reviewedBy", job.reviewed_at as "reviewedAt",
                        job.published_by as "publishedBy", job.published_at as "publishedAt",
@@ -2170,7 +2237,7 @@ public class CadImportService {
             """
                 select job.id, job.job_no as "jobNo", job.building_id as "buildingId",
                        b.code as "buildingCode", job.checksum_sha256 as "checksumSha256",
-                       job.source_file_url as "sourceFileUrl", job.status, job.parse_token as "parseToken", job.review_version as "reviewVersion"
+                       job.source_file_url as "sourceFileUrl", job.status, job.parse_token as "parseToken", job.v2_result_token::text as "resultToken", job.progress, job.review_version as "reviewVersion"
                 from cad_import_jobs job join buildings b on b.id = job.building_id
                 where job.id = ? for update of job
                 """, id

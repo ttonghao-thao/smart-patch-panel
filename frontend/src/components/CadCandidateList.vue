@@ -22,6 +22,7 @@ watch(search, () => { ids.value = []; });
 <template>
   <div class="candidate-list">
     <el-input v-model="search" clearable :placeholder="kind === 'R' ? '搜索房间名称 / 编号' : '搜索信息点编号'" />
+    <div class="stats">当前 {{ matches.length }} 项 · 待确认 {{ scope.filter(r => !r.confirmed).length }} / 已确认 {{ scope.filter(r => r.confirmed).length }}</div>
     <div v-if="editable" class="batch">
       <el-button link type="primary" @click="ids = scope.map(r => r.id)">全选本层</el-button>
       <el-button v-if="matches.length !== scope.length" link @click="ids = matches.map(r => r.id)">全选筛选结果</el-button>
@@ -36,7 +37,7 @@ watch(search, () => { ids.value = []; });
         <el-button v-if="advanced" link type="danger" :disabled="!chosen.length" @click="$emit('purge')">永久删除所选…</el-button>
       </template>
     </div>
-    <el-scrollbar max-height="35vh">
+    <el-scrollbar max-height="clamp(180px, 31vh, 400px)">
       <div v-for="row in matches" :key="row.id" role="row" class="candidate"
         :class="{ 'cad-row-withdrawn': deleted, active: activeKey === kind + row.id || ids.includes(row.id) }">
         <el-checkbox v-if="editable" :model-value="ids.includes(row.id)" :aria-label="'选择 ' + row.proposedCode"
@@ -64,7 +65,8 @@ watch(search, () => { ids.value = []; });
 
 <style scoped>
 .batch, .candidate, .commands { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; font-size: 12px; }
-.batch { margin: 10px 0; color: #52657e; }
+.stats { color: #617184; font-size: 12px; margin-top: 6px; }
+.batch { margin: 6px 0; color: #52657e; }
 .candidate { padding: 5px 7px; border-radius: 6px; color: #128056; }
 .candidate:hover, .active { background: var(--el-color-primary-light-9); }
 .label { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; background: none; border: 0; cursor: pointer; text-align: left; color: #51627a; overflow-wrap: anywhere; padding: 5px 0; }

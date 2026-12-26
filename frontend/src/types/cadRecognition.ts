@@ -17,7 +17,7 @@ export type CadIdentifierEvidence = {
 export type CadProgress = {
   status: string; progress: number; queuePosition?: number; cancelRequested?: boolean;
   parseToken?: string;
-  errorMessage?: string;
+  storedFloors?: number; errorMessage?: string;
   stage?: { totalFloors?: number; completedFloors?: number; currentFloor?: string; completed?: { elapsedMs?: number; processPeakMb?: number; warnings?: number; title: string; index: number; floor: string; points: number; rooms: number; reused: boolean }[]; stage?: string; message?: string; peakMemoryMb?: number }; heartbeatAt?: string;
 };
 export type AssetKind = 'CABINET' | 'DEVICE' | 'ROUTE' | 'TOPOLOGY';

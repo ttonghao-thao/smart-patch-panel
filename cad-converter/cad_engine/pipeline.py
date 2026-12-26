@@ -161,6 +161,36 @@ def run(request: ConvertRequest, output: Path, diagnostics=None):
     selection_geometry = None
     remaining = Counter(s.floor_key for s in sheets if s.professional not in NON_PLANS)
     floor_progress.update(totalFloors=len(remaining), completedFloors=0)
+    pending = {}
+    totals = dict.fromkeys(("rooms", "points", "assets", "symbols", "routes", "topologyCandidates"), 0)
+    point_methods, point_conflicts = Counter(), 0
+    risers = {}
+
+    def flush(indices):
+        nonlocal point_conflicts
+        batch = [result[index] for index in indices]
+        if not request.selection:
+            align(batch, reference, issues)
+            review_diagnostics(batch)
+        for index, item in zip(indices, batch):
+            reference.pop(item["key"], None)
+            for junction in item["topology"].get("junctions", []):
+                if junction["kind"] == "RISER" and junction.get("reference"):
+                    risers.setdefault(junction["reference"], []).append({
+                        "sheetKey": item["key"], "floorKey": item["floorKey"], **junction})
+            point_methods.update(p["evidence"]["identifier"] for p in item["points"])
+            point_conflicts += sum(bool(p["evidence"].get("identifierConflict")) for p in item["points"])
+            filename = f"geometry-{index+1:03}.json"
+            artifact = {"sheetKey": item["key"], "topology": item.pop("topology")}
+            for key in totals:
+                totals[key] += len(item[key])
+                artifact[key] = item.pop(key)
+            dump(output / filename, artifact)
+            if (output / filename).stat().st_size > MAX_RESULT_BYTES:
+                raise ValueError("单图成果超过 32 MiB，请缩小图框或按专业拆分")
+            item["geometryFileName"] = filename
+        return batch
+
     for i, sheet in enumerate(sheets):
         floor_progress.update(currentFloor=sheet.floor_label or sheet.title)
         sheet_start = time.monotonic()
@@ -274,17 +304,11 @@ def run(request: ConvertRequest, output: Path, diagnostics=None):
             overlay_count.update(item["confidenceLevel"] for item in row[family])
         if not request.selection:
             cache.save(sheet, row, reference[sheet.key][0], legends, groups, sheet_issues)
-            if row["isPlan"]:
-                remaining[sheet.floor_key] -= 1
-                if remaining[sheet.floor_key] == 0:
-                    floor_progress["completedFloors"] += 1
-                    block_cache.clear()
             completed.append({"elapsedMs": round((time.monotonic() - sheet_start)*1000),
                               "processPeakMb": round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss /
                                                      (1024**2 if sys.platform == "darwin" else 1024), 2),
                               "warnings": len(sheet_issues), "title": sheet.title[:128], "floor": sheet.floor_key, "index": i+1,
                               "rooms": len(row["rooms"]), "points": len(row["points"]), "reused": sheet.key in cache.reused})
-            stage("SHEET_READY", min(89, pct+3), f"{sheet.floor_key} · 已暂存 {len(completed)}/{len(sheets)} 张图纸")
         for group in groups:
             if not group["count"]:
                 continue
@@ -293,29 +317,27 @@ def run(request: ConvertRequest, output: Path, diagnostics=None):
             aggregate["count"] += group["count"]
         legend_rows.extend({**row, "sheetKey": sheet.key} for row in legends)
         issues.extend({**item, "sheetKey": sheet.key} for item in sheet_issues)
-    stage("FUSING_RESULTS", 90, "正在核对跨专业配准、重复编号和风险")
-    if not request.selection:
-        align(result, reference, issues)
-        review_diagnostics(result)
-    risers = {}
-    for sheet in result:
-        for junction in sheet["topology"].get("junctions", []):
-            if junction["kind"] == "RISER" and junction.get("reference"):
-                risers.setdefault(junction["reference"], []).append({"sheetKey": sheet["key"],
-                                                                      "floorKey": sheet["floorKey"], **junction})
-    totals = {key: sum(len(row[key]) for row in result) for key in ("rooms", "points", "assets", "symbols", "routes", "topologyCandidates")}
-    point_methods = Counter(point["evidence"]["identifier"] for sheet in result for point in sheet["points"])
-    point_conflicts = sum(bool(point["evidence"].get("identifierConflict")) for sheet in result for point in sheet["points"])
-    for i, row in enumerate(result):
-        filename = f"geometry-{i+1:03}.json"
-        artifact = {"sheetKey": row["key"], "topology": row.pop("topology")}
-        for key in ("rooms", "points", "assets", "symbols", "routes", "topologyCandidates"):
-            artifact[key] = row.pop(key)
-        dump(output / filename, artifact)
-        if (output / filename).stat().st_size > MAX_RESULT_BYTES:
-            raise ValueError("单图成果超过 32 MiB，请缩小图框或按专业拆分")
-        row["geometryFileName"] = filename
-        geometry_files.append({"sheetKey": row["key"], "fileName": filename})
+        pending.setdefault(sheet.floor_key, []).append(i)
+        if request.selection:
+            continue
+        if row["isPlan"]:
+            remaining[sheet.floor_key] -= 1
+            if remaining[sheet.floor_key] == 0:
+                batch = flush(pending.pop(sheet.floor_key))
+                floor_progress["completedFloors"] += 1
+                block_cache.clear()
+                if len(remaining) > 1:
+                    number = floor_progress["completedFloors"]
+                    dump(output / f"ready-{number:03}.json", {
+                        "schemaVersion": "2.0", "sheets": batch, "parseToken": request.parseToken,
+                        "units": UNITS.get(unit_code, f"DXF_UNIT_{unit_code}"),
+                        "summary": {"checksumSha256": checksum}})
+                    floor_progress["readyFloors"] = number
+        stage("SHEET_READY", min(89, pct+3), f"{sheet.floor_key} · 已暂存 {len(completed)}/{len(sheets)} 张图纸")
+    stage("FUSING_RESULTS", 90, "正在汇总跨层规划和识别风险")
+    for indices in pending.values():
+        flush(indices)
+    geometry_files = [{"sheetKey": item["key"], "fileName": item["geometryFileName"]} for item in result]
     stage("WRITING_RESULTS", 97, "正在保存候选、几何和识别证据")
     end = time.monotonic()
     stages[current] = stages.get(current, 0) + round((end - last) * 1000)
