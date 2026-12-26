@@ -246,11 +246,16 @@ final class CadReviewAssistance {
                     if (!Objects.equals(point.get("floorCandidateId"), floor.get("id"))) continue;
                     if (!spatial(request) && !"CONFIRM_ALL".equals(operation) && !requestedPoints.contains(id(point.get("id")))) continue;
                     if (!active(point) || !"CREATE".equals(point.get("action"))) { unchanged++; continue; }
-                    if (floorIssue != null) { skip(skipped, "POINT", point, floorIssue); continue; }
                     if ("ASSIGN_ROOM".equals(operation)) {
-                        change(changes, "POINT", point, Map.of("roomCandidateId", assignedRoom.get("id"), "confirmed", false), "所属房间改为：" + assignedRoom.get("proposedName"));
+                        var old = floorRooms.stream().filter(r -> Objects.equals(id(r.get("id")), id(point.get("roomCandidateId"))))
+                            .findFirst().map(CadReviewAssistance::label).orElse("未分配");
+                        String warning = Objects.equals(point.get("coordinateSheetId"), floor.get("primarySheetId"))
+                            ? "" : "（未配准，请人工核对）";
+                        change(changes, "POINT", point, Map.of("roomCandidateId", assignedRoom.get("id"), "confirmed", false),
+                            old + " → " + label(assignedRoom) + warning);
                         continue;
                     }
+                    if (floorIssue != null) { skip(skipped, "POINT", point, floorIssue); continue; }
                     if (whole && point.get("targetCode") instanceof String next && !Boolean.TRUE.equals(point.get("confirmed"))
                         && next.length() <= 64 && Objects.equals(point.get("generatedCode"), point.get("proposedCode"))) {
                         if (existingCodes.contains(next) || points.stream().anyMatch(other -> other != point && active(other)

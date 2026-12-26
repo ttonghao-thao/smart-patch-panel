@@ -371,6 +371,22 @@ public class CadImportService {
             }
         }
         planPublication.review(id, payload.get("decisions"));
+        // Soft exclusions share the draft transaction, including edits made outside the list.
+        var blocked = jdbcTemplate.queryForList("""
+            select r.proposed_name from cad_room_candidates r
+            join cad_import_sheets s on s.job_id=r.job_id
+            join cad_cabinet_candidates c on c.sheet_id=s.id and c.decision->>'action'='CREATE'
+                and c.decision->>'roomCandidateId'=r.id::text
+            where r.job_id=? and (not r.selected or r.action='SKIP')
+            """, String.class, id);
+        if (!blocked.isEmpty()) throw new ResponseStatusException(HttpStatus.CONFLICT,
+            "请先解除新建机柜对房间的依赖：" + String.join("、", blocked));
+        jdbcTemplate.update("""
+            update cad_info_point_candidates p set room_candidate_id=null, confirmed=false,
+                review_protected=true, updated_at=now()
+            from cad_room_candidates r where p.job_id=? and p.room_candidate_id=r.id and r.job_id=p.job_id
+                and (not r.selected or r.action='SKIP')
+            """, id);
         saveRoomGeometries(id, list(payload.get("roomGeometries")));
         projectWorkingCoordinates(id, number(job.get("reviewVersion")) + 1);
         synchronizeWorkingCoordinates(id, number(job.get("reviewVersion")) + 1);
@@ -383,8 +399,47 @@ public class CadImportService {
         );
         Map<String, Object> result = detail(id);
         auditService.log(operator, "CAD_IMPORT_REVIEW", "CAD_IMPORT_JOB", id,
-            Map.of("status", status, "issues", issues), "SUCCESS", "DXF 识别候选已复核");
+            Map.of("status", status, "issues", issues, "confirmation", confirmationSummary(result, payload.get("confirmation"))),
+            "SUCCESS", "CAD 识别候选已复核");
         return result;
+    }
+
+    private Map<String, Object> confirmationSummary(Map<String, Object> job, Object value) {
+        if (value == null) return Map.of();
+        if (!(value instanceof Map<?, ?> scope) || number(scope.get("floorId")) == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "确认范围无效");
+        }
+        var floor = list(job.get("floors")).stream()
+            .filter(f -> number(scope.get("floorId")).equals(number(f.get("id")))).findFirst()
+            .orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT, "楼层已变化"));
+        Map<String, Object> summary = new LinkedHashMap<>();
+        summary.put("floorId", floor.get("id"));
+        int total = 0, risks = 0;
+        for (String kind : List.of("rooms", "points")) {
+            if (!(scope.get(kind) instanceof List<?> ids)) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "缺少确认对象");
+            }
+            Set<Long> remaining = new HashSet<>();
+            for (Object item : ids) {
+                if (number(item) == null || !remaining.add(number(item))) {
+                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "确认对象无效或重复");
+                }
+            }
+            for (var row : list(floor.get(kind))) {
+                if (!bool(row.get("selected")) || "SKIP".equals(row.get("action")) || !bool(row.get("confirmed"))
+                    || !remaining.remove(number(row.get("id")))) continue;
+                total++;
+                if (!safe(row.get("issueMessage")).isBlank() || "LOW".equals(row.get("confidenceLevel"))
+                    || safe(row.get("proposedCode")).isBlank() || "points".equals(kind) && row.get("roomCandidateId") == null
+                    || !java.util.Objects.equals(row.get("coordinateSheetId"), floor.get("primarySheetId"))) risks++;
+            }
+            if (!remaining.isEmpty()) throw new ResponseStatusException(HttpStatus.CONFLICT,
+                "确认对象不在本层、已删除或坐标已变化，请先保存草稿再确认");
+            summary.put(kind, ids.size());
+        }
+        if (total == 0) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请选择有效候选");
+        summary.put("risks", risks);
+        return summary;
     }
 
     @Transactional
@@ -1731,7 +1786,7 @@ public class CadImportService {
                         ?::boolean selected, ?::boolean confirmed, ?::numeric(8,4) x, ?::numeric(8,4) y, ?::bigint sheet, ?::text classification) v
                     where c.id = ? and c.job_id = ?
                     """,
-                required(row.get("proposedCode"), "房间编号不能为空"), required(row.get("proposedName"), "房间名称不能为空"),
+                safe(row.get("proposedCode")), required(row.get("proposedName"), "房间名称不能为空"),
                 type, action, number(row.get("targetRoomId")), bool(row.get("selected")), bool(row.get("confirmed")),
                 coordinate(row.get("xPercent")), coordinate(row.get("yPercent")), number(row.get("coordinateSheetId")),
                 classification.isBlank() ? null : classification, number(row.get("id")), jobId
@@ -1742,8 +1797,7 @@ public class CadImportService {
     private void updatePoints(Long jobId, List<Map<String, Object>> rows) {
         for (Map<String, Object> row : rows) {
             String code = safe(row.get("proposedCode"));
-            if ((!code.isBlank() && !INFO_POINT_CODE.matcher(code).matches()) || code.length() > 64
-                || code.isBlank() && bool(row.get("confirmed")) && !"SKIP".equals(row.get("action"))) {
+            if ((!code.isBlank() && !INFO_POINT_CODE.matcher(code).matches()) || code.length() > 64) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "信息点ID仅支持 64 位以内英文字母、数字和短横线");
             }
             String type = safe(row.get("serviceType"));
@@ -1825,7 +1879,7 @@ public class CadImportService {
             for (String table : List.of("cad_room_candidates", "cad_info_point_candidates")) {
                 int unresolved = count("select count(*) from " + table + " where floor_candidate_id = ? and selected = true and action <> 'SKIP' and (confirmed = false or btrim(proposed_code) = '' or coordinate_sheet_id is distinct from ? or x_percent is null or y_percent is null)", floorCandidateId, floor.get("primary_sheet_id"));
                 if (unresolved > 0) {
-                    issues.add(floor.get("proposed_name") + " 有 " + unresolved + " 个" + (table.equals("cad_room_candidates") ? "房间" : "信息点") + "未确认或未配准到主图");
+                    issues.add(floor.get("proposed_name") + " 有 " + unresolved + " 个" + (table.equals("cad_room_candidates") ? "房间" : "信息点") + "未确认或未配准到主图，或缺少编号");
                 }
             }
             if (count("""

@@ -21,7 +21,7 @@ import { Icon, Circle as CircleStyle, Fill, Stroke, Style, Text } from 'ol/style
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 
 const catalog = useBasicData('info-point-types')
-const props = defineProps<{ url?: string; markers?: { key: string; x: number; y: number; label: string; serviceType?: string; confirmed: boolean; highlight?: boolean; textOnly?: boolean }[]; selectedKey?: string; shapes?: CadShape[];
+const props = defineProps<{ url?: string; picking?: boolean; markers?: { key: string; x: number; y: number; label: string; serviceType?: string; confirmed: boolean; highlight?: boolean; textOnly?: boolean }[]; selectedKey?: string; shapes?: CadShape[];
   interaction?: 'box' | 'draw-room' | 'edit-room' | 'move-marker'; interactionKey?: string }>();
 const emit = defineEmits<{
   select: [key: string]; pick: [x: number, y: number]; box: [bounds: CadBounds];
@@ -50,10 +50,10 @@ function drawShapes() {
     const f = new Feature(geometry);
     f.setId(row.key);
     const selected = row.key === props.selectedKey;
-    const color = selected ? '#df6b16' : row.kind === 'room' && !row.wiring ? '#1d70c2' : '#087f75';
+    const color = selected ? '#2563eb' : row.kind === 'room' && !row.wiring ? '#1d70c2' : '#087f75';
     f.setStyle(new Style({
       stroke: new Stroke({ color, width: selected || row.kind === 'route' ? 3 : 1.5, lineDash: row.uncertain ? [5, 4] : undefined }),
-      fill: row.kind === 'room' ? new Fill({ color: selected ? '#df6b1638' : row.wiring ? '#087f752b' : '#1d70c21c' }) : undefined
+      fill: row.kind === 'room' ? new Fill({ color: selected ? '#2563eb38' : row.wiring ? '#087f752b' : '#1d70c21c' }) : undefined
     }));
     shapes.addFeature(f);
   }
@@ -121,8 +121,8 @@ function drawMarkers() {
       ? new Icon({src:markerImage(catalog.lookup(marker.serviceType),marker.confirmed), declutterMode:'none', scale:selected ? .44 : .32, anchor:[.5,.5]})
       : new CircleStyle({ radius: selected ? 9 : 5, fill: new Fill({ color: marker.confirmed ? '#16804a' : '#df6b16' }), stroke: new Stroke({ color: '#fff', width: 2 }) });
     // Batch proposals wear a ring so the reviewer can spot every candidate a list would change.
-    const ring = marker.highlight ? new Style({ image: new CircleStyle({ radius: 15, fill: undefined, stroke: new Stroke({ color: '#e6a23c', width: 3 }) }) }) : undefined;
-    const caption = selected ? new Style({ text: new Text({ text: marker.label, offsetY: -18, fill: new Fill({ color: '#111' }), stroke: new Stroke({ color: '#fff', width: 3 }) }) }) : undefined;
+    const ring = marker.highlight ? new Style({ image: new CircleStyle({ radius: 15, fill: undefined, stroke: new Stroke({ color: '#2563eb', width: 3 }) }) }) : undefined;
+    const caption = selected || marker.highlight ? new Style({ text: new Text({ text: marker.label, offsetY: -18, fill: new Fill({ color: '#111' }), stroke: new Stroke({ color: '#fff', width: 3 }) }) }) : undefined;
     const styles = [new Style({ image, zIndex: 2 })];
     if (ring) styles.push(ring);
     if (caption) styles.push(caption);
@@ -163,7 +163,7 @@ async function buildMap() {
   map.on('singleclick', (event) => {
     if (props.interaction) return;
     const feature = map?.forEachFeatureAtPixel(event.pixel, (item) => item);
-    if (feature) emit('select', String(feature.getId()));
+    if (feature && !props.picking) emit('select', String(feature.getId()));
     else {
       const x = event.coordinate[0]! / extent[2]! * 100;
       const y = 100 - event.coordinate[1]! / extent[3]! * 100;

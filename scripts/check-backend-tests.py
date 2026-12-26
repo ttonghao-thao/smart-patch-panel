@@ -11,7 +11,7 @@ INTEGRATION_MINIMUM = {
     "service.AssetOwnershipPostgresTest": 6,
     "service.MonitoringPostgresTest": 56,
     "service.SppOperationsPostgresTest": 4,
-    "service.CadUploadPostgresTest": 5,
+    "service.CadUploadPostgresTest": 6,
     "service.BasicDataPostgresTest": 2,
     "service.DtuConfigTaskPostgresTest": 1,
     "service.LinkHealthPostgresTest": 17,

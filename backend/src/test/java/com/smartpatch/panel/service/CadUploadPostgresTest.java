@@ -123,6 +123,29 @@ class CadUploadPostgresTest {
         verifyAnchoredGeometry(jdbc, imports);
     }
 
+    @Test void confirmsIncompleteDraftButBlocksPublicationAndRollsBackWrongScope() {
+        transactions.execute(status -> upload(queue, building));
+        verifyWorkingCoordinates(jdbc, imports);
+        long job = jdbc.queryForObject("select id from cad_import_jobs", Long.class);
+        long floor = jdbc.queryForObject("select id from cad_floor_candidates", Long.class);
+        long point = jdbc.queryForObject("select id from cad_info_point_candidates", Long.class);
+        jdbc.update("update cad_import_jobs set status='NEEDS_REVIEW', review_version=1");
+        jdbc.update("update cad_info_point_candidates set proposed_code='', confirmed=false");
+        var wrong = Map.of("floorId", floor, "points", List.of(point + 1), "rooms", List.of());
+        assertThrows(ResponseStatusException.class, () -> transactions.execute(status ->
+            imports.review(job, Map.of("reviewVersion", 1, "confirmation", wrong), "qa")));
+        assertEquals(1, jdbc.queryForObject("select review_version from cad_import_jobs", Integer.class));
+        var scope = Map.of("floorId", floor, "points", List.of(point), "rooms", List.of());
+        var result = transactions.execute(status -> imports.review(job,
+            Map.of("reviewVersion", 1, "confirmation", scope, "points", List.of(Map.of(
+                "id", point, "proposedCode", "", "confirmed", true, "selected", true, "action", "CREATE",
+                "serviceType", "DATA", "coordinateSheetId", jdbc.queryForObject("select id from cad_import_sheets", Long.class),
+                "xPercent", 40, "yPercent", 70))), "qa"));
+        assertEquals("NEEDS_REVIEW", result.get("status"));
+        assertEquals(true, jdbc.queryForObject("select confirmed from cad_info_point_candidates", Boolean.class));
+        assertEquals(0, jdbc.queryForObject("select count(*) from info_points", Integer.class));
+    }
+
     @Test void deleteCandidatesKeepsDependentsAndProtectsReviewVersion() {
         transactions.execute(status -> upload(queue, building));
         verifyWorkingCoordinates(jdbc, imports);
