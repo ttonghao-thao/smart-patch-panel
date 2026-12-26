@@ -101,7 +101,7 @@ function loadSubtable(quiet = false) {
   if (!jobId.value) return Promise.resolve();
   const forTargets = detailTab.value === 'targets';
   return (forTargets ? targets : results).run(signal => http.get('/scan-jobs/' + jobId.value + (forTargets ? '/targets' : '/results'), {
-    signal, params: forTargets ? { ...appliedTargets.value, ...targetPage } : { ...appliedResults.value, ...resultPage }
+    signal, params: forTargets ? { ...appliedTargets.value, ...targetPage } : { ...appliedResults.value, resultId:queryId(route.query.resultId), ...resultPage }
   }).then(response => response.data), false, quiet);
 }
 function loadJob(quiet = false) {
@@ -152,7 +152,7 @@ function clear() {
   apply();
 }
 function openJob(id?: number) {
-  void router.replace({ query: { ...route.query, scanJobId: id } });
+  void router.replace({ query: { ...route.query, scanJobId: id, resultId:undefined } });
 }
 function startCreate() {
   creating.value = true;
@@ -205,11 +205,11 @@ function timeSpent(row: OpsRow) {
   const seconds = (Date.parse(row.finished_at) - Date.parse(row.started_at)) / 1000;
   return Number.isFinite(seconds) && seconds >= 0 ? seconds.toFixed(1) + ' s' : '—';
 }
-watch(() => route.query.scanJobId, async value => {
+watch([() => route.query.scanJobId, () => route.query.resultId], async ([value]) => {
   polling.stop();
   for (const request of [job, targets, results]) request.cancel(true);
   selected.value = [];
-  detailTab.value = 'targets';
+  detailTab.value = queryId(route.query.resultId) ? 'results' : 'targets';
   Object.assign(targetPage, { current:1 });
   Object.assign(resultPage, { current:1 });
   Object.assign(targetFilter, { status:'', keyword:'' });
@@ -326,6 +326,7 @@ void loadJobs().then(schedule);
         </template>
         <template v-else>
           <div class="ops-filters">
+            <el-button v-if="route.query.resultId" @click="openJob(jobId)">查看本次全部结果</el-button>
             <OpsSwitchSelector v-model="resultFilter.switchId" />
             <el-input v-model="resultFilter.mac" placeholder="MAC 地址" clearable />
             <el-input v-model.trim="resultFilter.endpointIp" placeholder="完整终端 IP" clearable @keyup.enter="applyDetail()" />

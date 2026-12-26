@@ -82,6 +82,7 @@ class SppOperationsPostgresTest {
         Long second = scans.retry(first, null, "test").jobId();
         worker.execute(second);
         assertThat(await(() -> scans.job(second), "SUCCESS")).containsEntry("parent_job_id", first).containsEntry("result_count", 1L);
+        assertThat(scans.pageResults(second,1,20,null,null,null,null,null,-1L)).containsEntry("total",0L);
         assertThat(scans.pageResults(second,1,20,null,null,null,null,null)).containsEntry("total",1L);
         assertThat(scans.pageResults(second,1,20,null,null,null,null,"192.0.2.11")).containsEntry("total",0L);
         assertThatThrownBy(() -> scans.pageResults(second,1,20,null,null,null,null,"192.0.2.256"))

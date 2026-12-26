@@ -83,9 +83,9 @@ public class ScanController {
         @PathVariable Long id, @RequestParam(defaultValue = "1") int current, @RequestParam(defaultValue = "100") int size,
         @RequestParam(required = false) Long switchId, @RequestParam(required = false) String mac,
         @RequestParam(required = false) String port, @RequestParam(required = false) String vlan,
-        @RequestParam(required = false) String endpointIp
+        @RequestParam(required = false) String endpointIp, @RequestParam(required = false) Long resultId
     ) {
-        return scanService.pageResults(id, current, size, switchId, mac, port, vlan, endpointIp);
+        return scanService.pageResults(id, current, size, switchId, mac, port, vlan, endpointIp, resultId);
     }
 
     public record ScanRequest(String startIp, String endIp, List<Long> deviceIds) {}

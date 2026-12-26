@@ -17,13 +17,16 @@ import {
   Upload,
   User
 } from '@element-plus/icons-vue';
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import GlobalSearch from '../components/GlobalSearch.vue';
+import { searchKey, type SearchState } from '../utils/globalSearch';
+import { provide, reactive, computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import http from '../api/http';
 import { useAuthStore } from '../stores/auth';
 import { openAuthenticatedWebSocket } from '../utils/realtime';
 import { readUiPreference, writeUiPreference } from '../utils/uiPreferences';
 
+provide(searchKey, reactive<SearchState>({keyword:'',type:'ALL',page:1,scroll:0}));
 const route = useRoute();
 const router = useRouter();
 const auth = useAuthStore();
@@ -328,6 +331,7 @@ onUnmounted(() => {
           />
           <h1>{{ currentMenuTitle }}</h1>
         </div>
+        <GlobalSearch />
         <div class="topbar-user">
           <el-tag v-if="auth.user?.passwordChangeRequired" type="warning">需修改密码</el-tag>
           <el-badge :value="unhandledAlerts" :hidden="unhandledAlerts === 0" class="alert-badge">
@@ -352,7 +356,7 @@ onUnmounted(() => {
             </el-button>
           </div>
         </nav>
-        <router-view />
+        <router-view :key="['/devices','/racks','/building-workbench'].includes(route.path) ? String(route.query.locate || '') : undefined" />
       </el-main>
     </el-container>
   </el-container>

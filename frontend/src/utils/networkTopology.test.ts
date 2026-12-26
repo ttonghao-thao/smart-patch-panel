@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { layout, project, roaming, type Graph } from './networkTopology';
+import { layout, pointProjection, project, roaming, type Graph } from './networkTopology';
 
 const graph:Graph = {
   wirelessStatus:'DISABLED',
@@ -72,4 +72,13 @@ it('retains point anchors and separates cascading devices from management links'
   const scene=layout(data,new Set(),true);
   expect(scene.nodes.find(n=>n.id==='pc')!.y).toBeGreaterThan(scene.nodes.find(n=>n.id==='phone')!.y);
   expect(project(extended,'management','','',false).paths.map(p=>p.id)).toEqual(['5','managed']);
+});
+
+it('expands only exact point paths including observations, direct and isolated points', () => {
+  const focus = pointProjection(graph,'x');
+  expect(focus.paths.map(p=>p.id)).toEqual(['1','4']);
+  expect(layout(focus,new Set(),true).nodes.map(n=>n.id).sort()).toEqual(['a','m','p','x']);
+  expect(pointProjection(graph,'z').paths[0].nodes).toEqual(['a','z']);
+  expect(pointProjection({...graph,paths:[]},'x').nodes.map(n=>n.id)).toEqual(['x']);
+  expect(pointProjection(graph,'missing').nodes).toEqual([]);
 });

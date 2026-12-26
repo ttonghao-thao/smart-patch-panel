@@ -87,6 +87,7 @@ public class InfoPointController extends BaseCrudController<InfoPoint> {
                 .like("location", like)
                 .or()
                 .like("remark", like)
+                .or().apply(ResourceSearch.POINT_FILTER, like)
             );
         }
         if (StringUtils.hasText(serviceType)) {

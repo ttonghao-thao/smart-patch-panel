@@ -1,5 +1,9 @@
 package com.smartpatch.panel.controller;
 
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.server.ResponseStatusException;
+import org.springframework.http.HttpStatus;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -16,6 +20,19 @@ import org.springframework.web.bind.annotation.RestController;
 public class SearchController {
 
     private final JdbcTemplate jdbcTemplate;
+
+    public record Query(String keyword, String type, int page, int size) {}
+
+    @PostMapping("/global")
+    public Map<String,Object> resources(@RequestBody Query request) {
+        String keyword = request.keyword() == null ? "" : request.keyword().strip();
+        String type = request.type() == null ? "" : request.type();
+        if (keyword.isEmpty() || keyword.length()>128 || request.page()<1 || request.size()<1 || request.size()>100
+            || !List.of("", "ALL", "INFO_POINT", "ROOM", "RACK", "DEVICE", "SCAN_RESULT").contains(type)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请检查搜索词、类型与分页范围");
+        }
+        return ResourceSearch.find(jdbcTemplate,keyword,type,request.page(),request.size());
+    }
 
     @GetMapping
     public Map<String, Object> search(@RequestParam(name = "q", required = false) String q, @RequestParam(name = "keyword", required = false) String keyword) {

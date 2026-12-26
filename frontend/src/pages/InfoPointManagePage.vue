@@ -153,10 +153,9 @@ async function loadAccess() {
     if (points.value.map(p=>p.id).join(',')===ids) summaries.value=Object.fromEntries(data.map(row=>[row.id,row]));
   } catch(e) { ElMessage.error('接入摘要读取失败，'+readError(e)); }
 }
+let pointsRequest = 0;
 async function loadPoints() {
-  if (loading.value) {
-    return;
-  }
+  const request = ++pointsRequest;
   loading.value = true;
   try {
     const { data } = await http.get<{ records: InfoPoint[]; total: number }>('/info-points', {
@@ -168,6 +167,7 @@ async function loadPoints() {
         infoPointId: linkedPointId.value || undefined
       }
     });
+    if (request !== pointsRequest) return;
     points.value = data.records || [];
     void loadAccess();
     total.value = data.total || 0;
@@ -178,9 +178,9 @@ async function loadPoints() {
       selectedPointId.value = points.value[0]?.id;
     }
   } catch (error) {
-    ElMessage.error(readError(error));
+    if (request === pointsRequest) ElMessage.error(readError(error));
   } finally {
-    loading.value = false;
+    if (request === pointsRequest) loading.value = false;
   }
 }
 
@@ -504,8 +504,20 @@ onMounted(async () => {
   await loadPoints();
 });
 
-watch([roomId, linkedPointId], () => {
-  current.value = 1;
+let priorFilters: { keyword:string; serviceType:string; page:number } | undefined;
+watch([roomId, linkedPointId, () => route.query.locate], () => {
+  if (route.query.locate && (roomId.value || linkedPointId.value)) {
+    priorFilters ??= {keyword:keyword.value, serviceType:serviceTypeFilter.value, page:current.value};
+    keyword.value = serviceTypeFilter.value = '';
+    current.value = 1;
+  } else if (priorFilters) {
+    keyword.value = priorFilters.keyword;
+    serviceTypeFilter.value = priorFilters.serviceType;
+    current.value = priorFilters.page;
+    priorFilters = undefined;
+  } else {
+    current.value = 1;
+  }
   selectedPointId.value = undefined;
   void loadPoints();
 });
@@ -516,7 +528,8 @@ watch([roomId, linkedPointId], () => {
     <div class="page-toolbar">
       <div aria-hidden="true"></div>
       <div class="toolbar-actions">
-        <el-input v-model="keyword" placeholder="编号 / MAC / IP / 部门 / 联系人" clearable class="table-search" @keyup.enter="loadPoints">
+        <el-button v-if="roomId || linkedPointId" @click="$router.replace('/info-points')">清除定位</el-button>
+        <el-input v-model="keyword" placeholder="筛选本页 · 编号 / 电话 / 房间 / IP / MAC" clearable class="table-search" @keyup.enter="current = 1; loadPoints()" @clear="current = 1; loadPoints()">
           <template #prefix><el-icon><Search /></el-icon></template>
         </el-input>
         <el-select v-model="serviceTypeFilter" placeholder="信息点用途" clearable style="width: 150px" @change="current = 1; loadPoints()">

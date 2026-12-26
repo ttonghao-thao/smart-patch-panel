@@ -1,14 +1,17 @@
 <script setup lang="ts">
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue';
 import http from '../api/http';
 import WorkbenchLayout from '../components/WorkbenchLayout.vue';
 import TopologyCanvas from '../components/topology/TopologyCanvas.vue';
 import OpsTime from '../components/operations/OpsTime.vue';
-import { errorText } from '../utils/operations';
+import { errorText, queryId } from '../utils/operations';
 import { linkLabel } from '../utils/linkHealth';
-import { kinds, layout, levels, location, project, roaming, views, type Graph, type View } from '../utils/networkTopology';
+import { kinds, layout, levels, location, pointProjection, project, roaming, views, type Graph, type View } from '../utils/networkTopology';
 
+const route = useRoute(), router = useRouter();
+const workbench = ref<InstanceType<typeof WorkbenchLayout>>();
+const focus = computed(() => queryId(route.query.infoPointId) ? 'point:'+route.query.infoPointId : '');
 const graph = shallowRef<Graph>({nodes:[],paths:[],wirelessStatus:'PENDING'});
 const moves = ref<ReturnType<typeof roaming>>([]);
 const view = ref<View>('combined');
@@ -33,7 +36,7 @@ async function refresh() {
     const changes = roaming(graph.value,result.data);
     if (changes.length) moves.value = [...changes,...moves.value].slice(0,10);
     graph.value = result.data;
-    if (selected.value && !graph.value.nodes.some(n=>n.id===selected.value)) clearSelection();
+    if (!focus.value && selected.value && !graph.value.nodes.some(n=>n.id===selected.value)) clearSelection();
     updated.value = new Date().toLocaleTimeString();
     failure.value = '';
   } catch (e) {
@@ -77,7 +80,7 @@ const filtered=computed(()=>{
   const used=new Set(paths.flatMap(p=>p.nodes))
   return {...g,paths,nodes:g.nodes.filter(n=>used.has(n.id))}
 })
-const data = computed(()=>project(filtered.value,view.value,scope.value,query.value.trim(),issues.value,domain.value));
+const data = computed(()=>focus.value ? pointProjection(graph.value,focus.value) : project(filtered.value,view.value,scope.value,query.value.trim(),issues.value,domain.value));
 const asset = computed(()=>data.value.byId.get(selected.value));
 const paths = computed(()=>data.value.paths.filter(p=>edge.value.length ? edge.value.includes(p.id) : p.nodes.includes(selected.value)));
 const impact = computed(()=>{
@@ -94,7 +97,7 @@ const impact = computed(()=>{
 const path = computed(()=>paths.value.find(p=>p.id===pathId.value) || (paths.value.length===1 ? paths.value[0] : undefined));
 const detail = computed(()=>path.value?.detail);
 const root = computed(()=>data.value.byId.get(path.value?.nodes[0] || ''));
-const scene = computed(()=>layout(data.value,expanded.value,all.value || !!query.value.trim() || issues.value,path.value));
+const scene = computed(()=>layout(data.value,expanded.value,!!focus.value || all.value || !!query.value.trim() || issues.value,path.value));
 const stats = computed(()=>{
   const counts = new Map<string,Set<string>>();
   for (const n of data.value.nodes) {
@@ -106,10 +109,31 @@ const stats = computed(()=>{
 function clearSelection() {
   selected.value=''; edge.value=[]; pathId.value='';
 }
-watch([view,scope,query,issues,domain,vlan,kind,age],clearSelection);
+watch([view,scope,query,issues,domain,vlan,kind,age],clearSelection,{flush:"sync"});
+let previous: { selected:string; pathId:string; edge:string[]; view:View } | undefined;
+watch([focus,()=>route.query.locate], ([id])=>{
+  if (id) {
+    previous ??= { selected:selected.value, pathId:pathId.value, edge:edge.value, view:view.value };
+    view.value='combined';
+    clearSelection();
+    selected.value=String(id);
+    workbench.value?.revealInspector();
+  } else if (previous) {
+    view.value=previous.view;
+    selected.value=previous.selected;
+    pathId.value=previous.pathId;
+    edge.value=previous.edge;
+    previous=undefined;
+  }
+},{immediate:true});
+onMounted(()=>{ if(focus.value) workbench.value?.revealInspector(); });
+function leaveFocus() {
+  void router.replace({query:{...route.query,infoPointId:undefined,locate:undefined}});
+}
 function pick(id:string) {
   clearSelection();
   selected.value=id;
+  if (focus.value) return;
   if (expanded.value.has(id)) expanded.value.delete(id);
   else expanded.value.add(id);
 }
@@ -126,9 +150,15 @@ function collapse() {
 <template>
   <section data-workbench-page class="network">
     <el-alert v-if="failure" type="error" :closable="false" :title="failure+(updated?' · 正在显示上次快照':'')" />
-    <WorkbenchLayout view="network-topology" :navigation-width="198" :inspector-width="286">
+    <WorkbenchLayout ref="workbench" view="network-topology" :navigation-width="198" :inspector-width="286">
       <template #tools>
-        <div class="tools">
+        <div v-if="focus" class="tools">
+          <b>综合 · 定位信息点 {{ data.byId.get(focus)?.name }}</b>
+          <router-link :to="{path:'/info-points',query:{infoPointId:route.query.infoPointId}}">信息点管理</router-link>
+          <el-button @click="leaveFocus">返回原视图</el-button>
+          <el-button :loading="loading" @click="refresh">刷新</el-button>
+        </div>
+        <div v-else class="tools">
           <el-radio-group v-model="view" size="small">
             <el-radio-button v-for="(label,key) in views" :key="key" :value="key">{{ label }}</el-radio-button>
           </el-radio-group>
@@ -143,7 +173,14 @@ function collapse() {
         </div>
       </template>
       <template #navigation>
-        <aside>
+        <aside v-if="focus">
+          <h3>定位范围</h3>
+          <strong>{{ data.byId.get(focus)?.name }}</strong>
+          <p>{{ data.byId.has(focus) ? location(data.byId.get(focus)!) : "" }}</p>
+          <p>{{ data.paths.length }} 条关联路径</p>
+          <p v-for="s in stats" :key="s.name" class="stat"><span>{{ s.name }}</span><b>{{ s.count }}</b></p>
+        </aside>
+        <aside v-else>
           <h3>逻辑管理域</h3>
           <el-select v-model="domain" clearable filterable placeholder="全部 DTU">
             <el-option v-for="d in graph.nodes.filter(n=>n.kind==='DTU')" :key="d.id" :label="d.name" :value="Number(d.id.split(':')[1])" />
@@ -175,14 +212,15 @@ function collapse() {
           <span v-if="view==='management'">RS-485 与 AC 管理关系</span>
           <template v-else><span>— 规划</span><span>··· FDB</span><span>– – 无线</span><span>— · 邻居</span></template>
         </div>
-        <TopologyCanvas v-if="scene.nodes.length" :scene="scene" :selected="selected" :path="path" :reset-key="[view,scope,query,issues,all,pathId,...expanded].join('|')" @select="pick" @edge="pickEdge" />
-        <el-empty v-else :description="loading?'正在读取拓扑':'当前范围无匹配拓扑'" />
+        <TopologyCanvas v-if="scene.nodes.length" :scene="scene" :focus="focus" :selected="selected" :path="path" :reset-key="[focus,route.query.locate,view,scope,query,issues,all,pathId,...expanded].join('|')" @select="pick" @edge="pickEdge" />
+        <el-empty v-else :description="loading?'正在读取拓扑':failure?'拓扑读取失败':focus?'信息点已失效或当前拓扑中不存在':'当前范围无匹配拓扑'" />
       </div>
       <template #inspector>
         <aside>
           <h3>{{ asset ? kinds[asset.kind] : '路径详情' }}</h3>
           <template v-if="asset">
             <strong>{{ asset.name }}</strong>
+            <p v-if="focus && !paths.length">暂无关联路径</p>
             <p>{{ location(asset) }} {{ asset.start_u ? asset.start_u+'U':'' }}</p>
             <p v-if="asset.status">设备状态 · {{ linkLabel(asset.status) }} <OpsTime :value="asset.observed_at" /></p>
             <p v-if="asset.ip_address">登记 IP · {{ asset.ip_address }}</p>

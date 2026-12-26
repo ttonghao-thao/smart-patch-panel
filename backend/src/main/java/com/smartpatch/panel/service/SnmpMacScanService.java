@@ -162,8 +162,13 @@ public class SnmpMacScanService {
     }
 
     public Map<String, Object> pageResults(Long jobId, int current, int size, Long switchId, String mac, String port, String vlan, String endpointIp) {
+        return pageResults(jobId,current,size,switchId,mac,port,vlan,endpointIp,null);
+    }
+
+    public Map<String, Object> pageResults(Long jobId, int current, int size, Long switchId, String mac, String port,
+                                            String vlan, String endpointIp, Long resultId) {
         job(jobId);
-        var query = new OperationsQuery().equal("result.job_id", jobId).equal("result.switch_id", switchId)
+        var query = new OperationsQuery().equal("result.job_id", jobId).equal("result.id", resultId).equal("result.switch_id", switchId)
             .contains(OperationsQuery.macExpression("result.mac_address"), OperationsQuery.normalizedMac(mac))
             .contains("coalesce(configured.port_name, result.port_name)", port).equal("result.vlan", vlan);
         if (endpointIp != null && !endpointIp.isBlank()) {

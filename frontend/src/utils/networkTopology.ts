@@ -164,3 +164,11 @@ export function roaming(before: Graph, after: Graph) {
     return old && old.id!==ap.id ? [{mac,from:old.name,to:ap.name}] : [];
   });
 }
+
+// Project only paths containing the exact asset. Keep unlinked points visible.
+export function pointProjection(graph: Graph, id: string) {
+  const paths = graph.nodes.some(n => n.kind === 'POINT' && n.id === id)
+    ? graph.paths.filter(p => p.nodes.includes(id) && !['AC','RS485'].includes(p.evidence)) : [];
+  const visible = new Set([id, ...paths.flatMap(p => p.nodes)]);
+  return project({ ...graph, paths, nodes: graph.nodes.filter(n => visible.has(n.id)) }, 'combined', '', '', false);
+}

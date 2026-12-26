@@ -20,6 +20,37 @@ import org.springframework.transaction.annotation.Transactional;
 @EnabledIfEnvironmentVariable(named="SPP_OPS_POSTGRES_TEST",matches="1")
 @Transactional
 class MonitoringPostgresTest {
+    @Autowired com.smartpatch.panel.controller.SearchController search;
+    @Autowired com.smartpatch.panel.controller.InfoPointController points;
+
+    @Test
+    @WithMockUser(roles="VIEWER")
+    void globalSearchFindsProfileAndRoomWithoutExposingPhone() {
+        long b = jdbc.queryForObject("insert into buildings(code,name) values('GS','东楼GS') returning id", Long.class);
+        long f = jdbc.queryForObject("insert into floors(building_id,name,floor_no) values(?,'3F',3) returning id", Long.class,b);
+        long r = jdbc.queryForObject("insert into rooms(floor_id,code,name) values(?,'301','会议室') returning id", Long.class,f);
+        long p = jdbc.queryForObject("insert into info_points(code,name,floor_id,room_id) values('GS-031','GS-031',?,?) returning id",Long.class,f,r);
+        jdbc.update("insert into info_point_profiles(info_point_id,phone) values(?,'010-68971234')",p);
+        var result = search.resources(new com.smartpatch.panel.controller.SearchController.Query("01068971234","",1,20));
+        assertThat(result.toString()).contains("GS-031","电话").doesNotContain("68971234");
+        assertThat(search.resources(new com.smartpatch.panel.controller.SearchController.Query("东楼GS 301","",1,20)).toString())
+            .contains("ROOM","INFO_POINT","会议室","point_count=1");
+        assertThat(search.resources(new com.smartpatch.panel.controller.SearchController.Query("东楼GS 301","ALL",1,1)))
+            .containsEntry("hasMore",true);
+        assertThat(search.resources(new com.smartpatch.panel.controller.SearchController.Query("gs-031","INFO_POINT",1,10)).toString())
+            .contains("GS-031");
+        var original = org.springframework.web.context.request.RequestContextHolder.getRequestAttributes();
+        var request = new org.springframework.mock.web.MockHttpServletRequest();
+        request.setParameter("keyword","01068971234");
+        try {
+            org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(
+                new org.springframework.web.context.request.ServletRequestAttributes(request));
+            assertThat(points.page(1,10).getTotal()).isEqualTo(1);
+        } finally {
+            org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(original);
+        }
+    }
+
     @Autowired JdbcTemplate jdbc;
     @Autowired PanelMonitoring monitoring;
     @Autowired com.smartpatch.panel.controller.LinkHealthController links;

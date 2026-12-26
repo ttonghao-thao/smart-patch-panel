@@ -633,6 +633,13 @@ async function initializeWorkbench() {
     }
   }
   await reloadAll();
+  if (route.query.roomId) {
+    const room = rooms.value.find(item=>item.id===Number(route.query.roomId) && item.floorId===requestedFloorId);
+    if (!room) return ElMessage.warning('未找到指定楼层的房间');
+    await selectRoom(room);
+    infoPointDialogVisible.value = true;
+    return;
+  }
   const requestedPointId = Number(route.query.pointId || 0);
   const point = infoPoints.value.find((item) => item.id === requestedPointId);
   if (point) {

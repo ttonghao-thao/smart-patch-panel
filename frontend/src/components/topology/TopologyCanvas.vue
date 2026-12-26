@@ -5,7 +5,7 @@ import { useBasicData } from '../../composables/useBasicData'
 import { type Asset, colors, kinds, type layout, type Path } from '../../utils/networkTopology';
 import { linkLabel } from '../../utils/linkHealth';
 
-const props = defineProps<{ scene: ReturnType<typeof layout>; selected: string; path?: Path; resetKey: string }>();
+const props = defineProps<{ scene: ReturnType<typeof layout>; focus?: string; selected: string; path?: Path; resetKey: string }>();
 const emit = defineEmits<{ select:[id:string]; edge:[ids:string[]] }>();
 const canvas = ref<SVGSVGElement>();
 const content = ref<SVGGElement>();
@@ -37,9 +37,33 @@ function shortName(name:string) {
   }
   return result;
 }
+let previousViewport: number[] | undefined;
+watch(()=>props.focus,(id,old)=>{
+  if (id && !old) previousViewport = [x.value,y.value,scale.value];
+});
 function fit() {
+  if (!props.focus && previousViewport) {
+    [x.value,y.value,scale.value] = previousViewport;
+    previousViewport = undefined;
+    manualViewport = true;
+    return;
+  }
   manualViewport = false;
   scale.value = Math.min(1.15,width.value/props.scene.width,Math.max(1,height.value-74)/props.scene.height);
+  const target = props.focus && props.scene.nodes.find(n=>n.id===props.focus);
+  if (target) {
+    // Center the point as far as possible while keeping its upstream chain readable.
+    let left=target.x, right=target.x, top=target.y, bottom=target.y;
+    for (const n of props.scene.nodes) {
+      left=Math.min(left,n.x); right=Math.max(right,n.x);
+      top=Math.min(top,n.y); bottom=Math.max(bottom,n.y);
+    }
+    const w=width.value, h=Math.max(1,height.value-74);
+    const factor = scale.value = Math.min(1.15,w/(right-left+214),h/(bottom-top+100));
+    x.value = Math.max((107-left)*factor,Math.min(w/2-target.x*factor,w-(right+107)*factor));
+    y.value = Math.max((50-top)*factor,Math.min(h/2-target.y*factor,h-(bottom+50)*factor));
+    return;
+  }
   x.value = (width.value-props.scene.width*scale.value)/2;
   y.value = (height.value-74-props.scene.height*scale.value)/2;
 }
@@ -101,7 +125,7 @@ watch(()=>props.resetKey,fit);
           <title>{{ e.paths.length }} 条路径 · {{ e.label }}</title>
           <path v-for="hit in [true,false]" :key="String(hit)" fill="none"
             :d="e.route"
-            :stroke="hit?'transparent':e.active?'#265dd0':e.color" :stroke-width="hit?14:e.active?3:2"
+            :stroke="hit?'transparent':(e.active || (focus && !path))?'#265dd0':e.color" :stroke-width="hit?14:(e.active || (focus && !path))?3:2"
             :stroke-dasharray="hit?'':e.type==='WIRELESS'?'7 4':e.type==='FDB'?'2 4':e.type==='LLDP'?'10 4 2 4':''"/>
           <text v-if="e.label && (e.active || scene.edges.length<12)" :x="e.a.x+(e.b.x>e.a.x?10:-10)" :text-anchor="e.b.x>e.a.x?'start':'end'" :y="e.a.y+62"
             font-size="12" fill="#475a74" stroke="#f7fafe" stroke-width="4" paint-order="stroke">{{ e.label }}</text>
@@ -109,8 +133,8 @@ watch(()=>props.resetKey,fit);
         <g v-for="n in scene.nodes" :key="n.id" :transform="'translate('+n.x+' '+n.y+')'" style="cursor:pointer"
           tabindex="0" role="button" :aria-label="n.name" @click="emit('select',n.id)" @keydown.enter.stop="emit('select',n.id)">
           <title>{{ n.name }} · {{ kinds[n.kind] }} · {{ linkLabel(n.status) }}</title>
-          <rect x="-95" y="-35" width="190" height="70" rx="11" fill="white"
-            :stroke="selected===n.id || path?.nodes.includes(n.id) ? '#265dd0':'#c5d2e3'" :stroke-width="selected===n.id?2.5:1.3"/>
+          <rect x="-95" y="-35" width="190" height="70" rx="11" :fill="focus===n.id?'#dbeaff':'white'"
+            :stroke="focus===n.id || selected===n.id || path?.nodes.includes(n.id) ? '#265dd0':'#c5d2e3'" :stroke-width="selected===n.id?2.5:1.3"/>
           <rect x="-84" y="-19" width="38" height="38" rx="9" :fill="background(nodeColor(n))"/>
           <path transform="translate(-77 -12)" :d="symbol(n).path" :data-icon="symbol(n).key" :fill="nodeColor(n)"/>
           <text x="-37" y="-5" font-size="13" font-weight="600" fill="#19263b">{{ shortName(n.name) }}</text>

@@ -16,9 +16,9 @@ http.interceptors.request.use((config) => {
   if (token) {
     applyAuthorizationHeader(config, token);
   }
-  // Each simultaneous rack or alert socket consumes its own one-time ticket.
-  const ticket = config.method === 'post' && config.url === '/realtime/tickets';
-  if (isMutation(config.method) && !ticket) {
+  // Socket tickets are one-use. Search is a cancellable read with a private request body.
+  const independentRequest = config.method === 'post' && ['/realtime/tickets','/search/global'].includes(config.url || '');
+  if (isMutation(config.method) && !independentRequest) {
     const key = mutationKey(config);
     if (pendingMutations.has(key)) {
       return Promise.reject(new CanceledError('重复提交已拦截'));
