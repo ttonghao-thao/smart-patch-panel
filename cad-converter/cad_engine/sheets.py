@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 from scipy.spatial import cKDTree
+import shapely
 from shapely import STRtree, box
 
 from .contracts import LAYER_TYPES, Region
@@ -207,7 +208,7 @@ def layer_inventory(drawing, profiles) -> list[dict]:
 class SpatialSheetIndex:
     def __init__(self, entities):
         self.entities = [e for e in entities if e.bounds is not None]
-        self.index = STRtree([box(*e.bounds) for e in self.entities])
+        self.index = STRtree(shapely.box(*zip(*(e.bounds for e in self.entities))) if self.entities else [])
 
     def query(self, bounds):
         return [self.entities[i] for i in sorted(self.index.query(box(*bounds)))]

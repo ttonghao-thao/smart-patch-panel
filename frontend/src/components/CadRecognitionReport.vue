@@ -63,6 +63,9 @@ watch(() => report.value?.adoptions, () => { choices.value = choices.value.filte
         <el-descriptions-item label="耗时">{{ (report.performance.elapsedMs / 1000).toFixed(2) }} 秒</el-descriptions-item>
         <el-descriptions-item label="峰值内存">{{ report.performance.peakMemoryMb }} MiB</el-descriptions-item>
         <el-descriptions-item label="展开图元">{{ report.performance.expandedEntityCount }}</el-descriptions-item>
+        <el-descriptions-item v-if="report.performance.reusedSheets !== undefined" label="分层复用">
+          {{ report.performance.indexReused ? '已复用索引' : '新建索引' }} · {{ report.performance.reusedSheets }} 个图框
+        </el-descriptions-item>
         <el-descriptions-item label="图元解析覆盖率">{{ ((report.qualityReport?.entityCoverage || 0) * 100).toFixed(2) }}%</el-descriptions-item>
         <el-descriptions-item label="候选置信等级">
           <span v-for="(value, label) in report.qualityReport?.confidenceLevels" :key="label" class="metric-item">{{ label }} {{ value }}</span>

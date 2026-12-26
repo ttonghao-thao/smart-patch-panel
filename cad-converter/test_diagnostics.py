@@ -46,3 +46,25 @@ class DiagnosticTest(unittest.TestCase):
             self.assertEqual(1, report["metrics"]["points"]["tp"])
             self.assertEqual(.5, report["metrics"]["points"]["recall"])
             self.assertNotIn("rooms", report["metrics"])
+
+    def test_split_merge_and_location_only_matching_keep_incorrect_codes_visible(self):
+        def room(name, left, right):
+            return {"id": name, "label": name, "geometry": {"type": "Polygon", "coordinates": [
+                [[left, 0], [right, 0], [right, 10], [left, 10], [left, 0]]]}}
+        one = room("A", 0, 10)
+        parts = [room("B", 0, 5), room("C", 5, 10)]
+        point = {"id": "p", "position": [2, 3], "code": "D1", "roomId": "A"}
+        profile = {"minimumRoomIoU": .8, "pointToleranceCad": 1, "routeToleranceCad": 1}
+        for truth, observed, metric in [([one], parts, "splitCandidates"), (parts, [one], "mergeCandidates")]:
+            actual = dict(point, roomId=truth[0]["id"])
+            labels = {"sourceSha256": "a"*64, "purpose": "development", "sheets": {"s": {
+                "objects": {"rooms": truth, "points": [actual]}}}}
+            predictions = {"sourceSha256": "a"*64, "sheets": {"s": {
+                "rooms": observed, "points": [dict(point, code="D2")]}}}
+            scores = evaluate(labels, predictions, profile)["sheets"]["s"]["metrics"]
+            self.assertEqual(1, scores["rooms"][metric])
+            self.assertEqual(0, scores["points"]["tp"])
+            self.assertEqual(1, scores["points"]["positionOnly"]["tp"])
+            self.assertEqual(0, scores["points"]["codeAccuracy"])
+            self.assertEqual(0, scores["roomAssignment"]["suggestionCoverage"])
+            self.assertIsNone(scores["roomAssignment"]["suggestionAccuracy"])

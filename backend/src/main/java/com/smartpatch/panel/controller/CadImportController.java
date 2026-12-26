@@ -50,15 +50,16 @@ public class CadImportController {
     public Map<String, Object> upload(
         @RequestParam Long buildingId,
         @RequestPart("file") MultipartFile file,
+        @RequestParam(required = false) List<Integer> floorNumbers,
         Principal principal
     ) throws IOException {
-        return queue.upload(buildingId, file, operator(principal));
+        return queue.upload(buildingId, file, operator(principal), floorNumbers);
     }
 
     @PostMapping("/{id}/parse")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
-    public Map<String, Object> retry(@PathVariable Long id, Principal principal) {
-        queue.enqueue(id, null, null, operator(principal));
+    public Map<String, Object> retry(@PathVariable Long id, @RequestParam(required = false) List<Integer> floorNumbers, Principal principal) {
+        queue.retry(id, operator(principal), floorNumbers);
         return service.detail(id);
     }
 
@@ -140,6 +141,11 @@ public class CadImportController {
     public Map<String, Object> cancel(@PathVariable Long id, Principal principal) {
         queue.cancel(id, operator(principal));
         return queue.progress(id);
+    }
+
+    @GetMapping(value = "/{id}/progress/{index}", produces = MediaType.APPLICATION_OCTET_STREAM_VALUE)
+    public byte[] sheetPreview(@PathVariable long id, @PathVariable int index, @RequestParam String parseToken) throws IOException {
+        return queue.sheetPreview(id, parseToken, index);
     }
 
     @GetMapping("/{id}/progress")

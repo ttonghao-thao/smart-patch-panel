@@ -61,7 +61,7 @@ watch(() => props.result, () => { acknowledged.value = false; tab.value = 'chang
     </template>
     <template #footer>
       <el-button @click="open = false">取消</el-button>
-      <el-button :disabled="!editable || !result?.changes.length" @click="emit('apply', false)">仅应用到草稿</el-button>
+      <el-button :disabled="!editable || !result?.changes.length || (['CONFIRM_FLOOR', 'CONFIRM_SPACE'].includes(result.operation) && !acknowledged)" @click="emit('apply', false)">仅应用到草稿</el-button>
       <el-button type="primary" :loading="busy" :disabled="!editable || !result?.changes.length || (confirming && !acknowledged)" @click="emit('apply', true)">应用并保存复核</el-button>
     </template>
   </el-dialog>

@@ -6,6 +6,7 @@ import re
 from collections import Counter
 from itertools import pairwise
 
+import cv2
 import numpy as np
 from scipy.spatial import cKDTree
 from shapely import LineString, Point, Polygon, STRtree, box, make_valid, polygonize_full, unary_union
@@ -96,13 +97,108 @@ def door_bridges(segments, doors, tolerance, diagonal):
     return bridges
 
 
-def detect_rooms(entities: list[Entity], bounds, layer, issues, trace=None):
+# Distinguish references to other spaces from actual names, even on a room-label layer.
+INSTRUCTION = re.compile(r"引至|引自|详见|示意|设权限|说明|接至|电梯头|需专业|注[:：]|(?:排风|送风|回风)(?!井|机房)")
+SPACE_NAME = re.compile(r"大堂|洽谈室|仓库|报告厅|备餐间|厨房|包间|活动区|母婴室|茶水间|休闲区|开放办公区|"
+                        r"会议区|库区|接待区|休息区|库房|排风井|送风井|电井|管井|冷库|^\d+人会议$")
+
+
+def enclosed_spaces(entities, bounds, layer, labels, unit_code, issues):
+    """Recover interior voids, not the closed outlines of structural elements.
+
+    Raster connectivity proposes an interior. Keep only bounded, single-label
+    components stable at two gap scales, back-project rings into CAD coordinates.
+    """
+    mm = {1: 25.4, 2: 304.8, 4: 1., 5: 10., 6: 1000.}.get(unit_code)
+    if not labels or not mm:
+        return []
+    x, y, xx, yy = bounds
+    pitch = max(25. / mm, max(xx - x, yy - y) / 3072)
+    if pitch * mm > 100 or min(xx-x, yy-y) < 40 * pitch:
+        return []
+    pad = 12
+    width, height = (int(math.ceil(v / pitch)) + 2 * pad + 1 for v in (xx-x, yy-y))
+    walls = np.zeros((height, width), dtype=np.uint8)
+    origin = np.array((x, y))
+    count = 0
+    sources = []
+    for entity in entities:
+        if layer(entity) not in {"WALL", "COLUMN", "WINDOW", "DOOR"} or entity.kind not in {"LINE", "POLYLINE", "LWPOLYLINE"}:
+            continue
+        for path in entity.paths:
+            if len(path) < 2:
+                continue
+            count += len(path)-1
+            if count > MAX_SEGMENTS:
+                issues.append({"code": "ENCLOSURE_LIMIT", "message": "建筑线段超过补充分析上限，保留矢量结果"})
+                return []
+            pixel = np.rint((np.asarray(path)-origin)/pitch + pad)
+            if np.max(np.abs(pixel)) > 1e7:
+                continue
+            cv2.polylines(walls, [pixel.astype(np.int32)], False, 255, 1)
+            sources.append(entity)
+    if not count:
+        return []
+
+    def regions(gap):
+        radius = max(1, round(gap / (2 * pitch * mm)))
+        mask = cv2.morphologyEx(walls, cv2.MORPH_CLOSE, np.ones((2*radius+1,)*2, np.uint8))
+        _, ids, stats, _ = cv2.connectedComponentsWithStats(255-mask, connectivity=4)
+        exterior = set(np.r_[ids[pad, :], ids[-pad-1, :], ids[:, pad], ids[:, -pad-1]]) | {0}
+        hits = {}
+        for i, label in enumerate(labels):
+            u, v = np.rint((np.array(label.point)-origin)/pitch + pad).astype(int)
+            if 0 <= u < width and 0 <= v < height:
+                k = int(ids[v, u])
+                if k not in exterior:
+                    hits.setdefault(k, []).append(i)
+        return ids, stats, {values[0]: k for k, values in hits.items() if len(values) == 1}
+
+    a, stats, candidates = regions(200)
+    b, other_stats, other = regions(400)
+    found = []
+    source_index = STRtree([box(*e.bounds) if e.bounds else None for e in sources])
+    for i, k in candidates.items():
+        if i not in other:
+            continue
+        left, bottom, w, h, area = map(int, stats[k])
+        window = np.s_[bottom:bottom+h, left:left+w]
+        component = a[window] == k
+        intersection = np.count_nonzero(component & (b[window] == other[i]))
+        if intersection < .95 * max(area, other_stats[other[i], 4]):
+            continue
+        contours, hierarchy = cv2.findContours(component.astype(np.uint8), cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
+        if not contours or len(contours) > 32 or sum(r[3] == -1 for r in hierarchy[0]) != 1:
+            continue
+        rings = []
+        for contour in contours:
+            # Preserve small holes. Reject the whole recovery if a hole cannot be represented.
+            vertices = cv2.approxPolyDP(contour, .75, True).reshape(-1, 2)
+            rings.append((vertices + (left-pad, bottom-pad))*pitch + origin)
+        if any(len(r) < 3 or len(r) > 255 for r in rings):
+            continue
+        polygon = Polygon(rings[0], rings[1:])
+        if not polygon.is_valid or not polygon.contains(Point(labels[i].point)):
+            continue
+        near = polygon.boundary.buffer(pitch * 3)
+        handles = sorted({sources[j].handle for j in source_index.query(near, predicate="intersects")})
+        found.append((polygon, {"pixelSizeCad": pitch, "gapChecksMm": [200, 400],
+                                "boundaryHandles": handles[:64], "boundarySourceCount": len(handles)}))
+    return found
+
+
+def detect_rooms(entities: list[Entity], bounds, layer, issues, trace=None, unit_code=0):
     clip = box(*bounds)
     diagonal = size(bounds)
     labels = [
         e for e in entities if e.point and e.text and len(e.text.strip()) <= 80 and not TITLE_RE.search(title_text(e.text))
-        and (ROOM_LABELS.search(e.text) or (layer(e) == "ROOM_LABEL" and re.search(r"[\w\u4e00-\u9fff]", e.text)))
+        and (ROOM_LABELS.search(e.text) or SPACE_NAME.search(e.text.strip()) or (layer(e) == "ROOM_LABEL" and re.search(r"[\w\u4e00-\u9fff]", e.text)))
     ]
+    instructions = [e for e in labels if INSTRUCTION.search(e.text)]
+    if instructions:
+        issues.append({"code": "ROOM_INSTRUCTION_TEXT", "message": f"{len(instructions)} 条疑似施工说明未用作房名",
+                       "handles": [e.handle for e in instructions[:100]]})
+        labels = [e for e in labels if not INSTRUCTION.search(e.text)]
     wall = [e for e in entities if layer(e) in {"WALL", "ROOM_LABEL"} and e.paths]
     segments = []
     explicit = []
@@ -132,9 +228,14 @@ def detect_rooms(entities: list[Entity], bounds, layer, issues, trace=None):
     label_points = [Point(e.point) for e in labels]
     label_index = STRtree(label_points)
     polygons = []
-    for polygon, source in (*explicit, *((p, None) for p in cells.geoms)):
+    recovered = enclosed_spaces(entities, bounds, layer, labels, unit_code, issues)
+    for polygon, source, extra in [*((p, e, None) for p, e in explicit),
+                                   *((p, None, None) for p in cells.geoms),
+                                   *((p, None, proof) for p, proof in recovered)]:
         x, y, xx, yy = polygon.bounds
         labeled = sorted(label_index.query(polygon, predicate="covers"))
+        if extra and (len(labeled) != 1 or not polygon.contains(label_points[labeled[0]])):
+            continue
         min_area = clip.area * (.000012 if labeled else .00012)
         if not clip.covers(polygon) or not min_area <= polygon.area < clip.area * .80:
             excluded["outside_frame_or_area"] += 1
@@ -145,24 +246,27 @@ def detect_rooms(entities: list[Entity], bounds, layer, issues, trace=None):
         if source is None and not labeled and polygon.area / ((xx-x) * (yy-y)) < .25:
             excluded["low_compactness"] += 1
             continue
-        polygons.append((polygon, source, labeled))
+        polygons.append((polygon, source, labeled, extra))
     polygon_index = STRtree([p[0] for p in polygons])
     rooms = []
     geometry = []
     assigned = set()
-    for i, (polygon, source, local) in enumerate(polygons):
+    for i, (polygon, source, local, extra) in enumerate(polygons):
         conflicts = []
         duplicate = False
         for j in polygon_index.query(polygon, predicate="intersects"):
             if j >= i:
                 continue
-            other, other_source, _ = polygons[j]
+            other, other_source, _, _ = polygons[j]
             shared = other.intersection(polygon).area
             if shared >= .94 * max(other.area, polygon.area):
                 duplicate = True
                 break
             if shared > .30 * min(other.area, polygon.area):
                 conflicts.append("房间边界重叠")
+        if extra and (conflicts or any(j in assigned for j in local)):
+            excluded["conflicting_recovery"] += 1
+            continue
         if duplicate:
             excluded["overlapping_duplicate"] += 1
             continue
@@ -178,6 +282,10 @@ def detect_rooms(entities: list[Entity], bounds, layer, issues, trace=None):
         paths = [tuple(polygon.exterior.coords), *(tuple(h.coords) for h in polygon.interiors)]
         room = room_row(ents[0] if len(names) == 1 else source, point, bounds, len(rooms),
                         "CLOSED_BOUNDARY" if source else "POLYGONIZED_WALL", warnings)
+        if extra:
+            room["evidence"].update(boundary="ENCLOSED_SPACE", **extra)
+            room["confidenceLevel"] = "MEDIUM"
+            room["issueMessage"] = "由墙、门窗和柱围合，需对照边界抽查"
         if names:
             room["text"] = " / ".join(names)[:255]
         identity = ("BOUNDARY:" + source.entity_id) if source else (
@@ -187,7 +295,10 @@ def detect_rooms(entities: list[Entity], bounds, layer, issues, trace=None):
         room["geometry"] = {"type": "Polygon", "coordinates": path_to_geometry(paths, bounds)}
         room["sourceGeometry"] = {"type": "Polygon", "coordinates": paths}
         rooms.append(room)
-        geometry.append((polygon, room))
+        if not names:
+            room["evidence"]["unlabelledBoundary"] = True
+        if len(names) == 1 and not warnings and polygon.contains(Point(point)):
+            geometry.append((polygon, room))
         assigned.update(local)
     seen = set()
     for i, label in enumerate(labels):
@@ -232,12 +343,11 @@ class RoomIndex:
         near = [self.pairs[i] for i in self.tree.query(point, predicate="dwithin", distance=self.near)]
         if len(near) == 1 and near[0][0].contains(point) and near[0][0].boundary.distance(point) > self.near:
             return near[0][1]["key"], "POINT_IN_POLYGON"
+        # Direction and leaders are clues only. Never place a symbol across a wall.
         for evidence, probe in (("LEADER_IN_POLYGON", leader), ("ORIENTATION_IN_POLYGON", direction)):
             if probe is None:
                 continue
             inside = [row["key"] for geometry, row in near if geometry.contains(Point(probe))]
             if len(inside) == 1:
-                return inside[0], evidence
-        if len(near) == 1 and near[0][0].contains(point):
-            return near[0][1]["key"], "POINT_IN_POLYGON"
+                return None, "REVIEW_" + evidence
         return None, "AMBIGUOUS_BOUNDARY" if near else "NO_CONTAINING_ROOM"

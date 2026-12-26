@@ -17,6 +17,14 @@ export function eligibleForAssignment(row: ReviewRow) {
 
 /** Ray casting in sheet percentages. A point counts as inside the outer ring and outside every hole. */
 export function pointInRings(point: CadPosition, rings: CadPosition[][]) {
+  for (const ring of rings) {
+    for (let i = 1; i < ring.length; i++) {
+      const [x, y] = ring[i - 1], [u, v] = ring[i];
+      const dx = u - x, dy = v - y;
+      const t = Math.max(0, Math.min(1, ((point[0] - x) * dx + (point[1] - y) * dy) / (dx * dx + dy * dy || 1)));
+      if (Math.hypot(point[0] - x - t * dx, point[1] - y - t * dy) <= 0.0001) return false;
+    }
+  }
   const inRing = (ring: CadPosition[]) => {
     let inside = false;
     for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {

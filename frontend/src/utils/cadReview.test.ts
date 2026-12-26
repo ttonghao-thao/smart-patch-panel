@@ -47,3 +47,10 @@ describe('cadReview batch helpers', () => {
     expect(deletionImpact({ affectedPoints: 3, unmergedSources: 1 })).toBe('3 个信息点将失去房间归属并取消确认；1 个合并来源点将恢复为待复核的新建候选');
   });
 });
+
+it('excludes all outer edges, vertices and hole boundaries from suggested ownership', () => {
+  const rings = [square(10, 10, 40), square(20, 20, 8)];
+  for (const xy of [[10,10], [10,25], [50,25], [35,10], [35,50], [20,21], [23,28], [28,26], [22,20]] as CadPosition[]) {
+    expect(pointInRings(xy, rings)).toBe(false);
+  }
+});

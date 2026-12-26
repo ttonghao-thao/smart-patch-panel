@@ -253,6 +253,14 @@ GET `/api/reports/{type}`、`/{type}/export`和`/{type}/drilldown`使用相同�
 
 ### CAD
 
+[CAD-11](changes/2026-12-26-cad11.md) 在 V2 上增加以下可选字段。需同步升级转换器、后端及前端。
+
+- `POST /api/cad/imports` 可附 multipart `floorNumbers`，`POST /api/cad/imports/{id}/parse` 可附同名 query。使用逗号分隔的有序非零整数，最多 80 个，不可重复。上传省略时选全部，重试省略则沿用上次非局部范围，显式空值 `?floorNumbers=` 恢复整图。指定楼层无主图时明确失败。结果主图楼层集合与指定范围不一致则不入库，范围外图框不列为移除。局部 `recognize-region` 可传布尔 `pointsOnly`，不生成房间、设备和管线的新增或移除建议。
+- `GET /api/cad/imports/{id}/progress` 的 `stage.completed[]` 包含 `index/title/floor/rooms/points/reused`，计数为配准与诊断前原始候选。`GET /api/cad/imports/{id}/progress/{index}?parseToken=...` 返回当前执行已完成图框的 SVG 字节，令牌失效或未完成返回 409。内部 `resumeToken` 由同任务上次非局部执行提供。报告 `performance` 增加 `indexReused/reusedSheets/sourceEntityCount`，`expandedEntityCount` 只统计本次展开。
+- 楼层详情增加 `mappingConflict/mappingAcknowledged`。保存复核传 `floors[].mappingAcknowledged`。单层文件标准楼层名、识别层号、发布层号有冲突时按当前目标确认，修改主图或目标后须重新核对。单层文件判别支持 2F、F2、2层、B2 等纯层名。多层不按文件名判定。
+- 管理员 `POST /api/cad/imports/{id}/assistance` 继续传 `reviewVersion/draft/floorCandidateId`。`CONFIRM_FLOOR` 模拟整层同号楼层和同名同类型房间匹配、生成编号随楼层的调整、严格空间归属及分级确认。`CONFIRM_SPACE` 另传 `roomCandidateId`，范围限定在选中房间。草稿变更顺序应用，确认前复核所有变动。同一候选可有多项变动。没有独立提交接口，仍由 review 的版本校验、权限及事务保护。
+- `NUMBER_POINTS` 传 `pointIds`（1–500 项）、`prefix`（1–54 位英文字母、数字或连字符）、`start`（0–999999999）、`direction`（X 或 Y 优先升序）。仅给选中且未确认、无原编号及系统 ID 的主图新点生成系统 ID 草稿，重号跳过。保留原始编号，确认值仍为 false。无编号证据不批量确认。
+
 CAD 任务上传使用 `POST /api/cad/imports`，multipart 参数为已有 `buildingId` 和 `file`。按文件头与扩展名验证 DWG、ASCII/Binary DXF。列表和详情保持原路径，上传与全量 `parse` 将任务持久化为 `QUEUED`。新上传在同一事务预留队列容量、创建任务和入队，容量耗尽返回 503 且不创建任务或持久化原图。确认回滚时删除此次上传专用目录，存量任务仍可使用重试接口。取消排队项后立即结束，运行项收到取消请求后待解析进程组退出。失败重试生成独立 `parseToken`。`PUBLISHED` 不可重新识别。
 
 | 路径 | 方法和参数 |

@@ -432,6 +432,8 @@ public class CadRecognitionData {
         region.put("title", text(sheet.get("sheet_title")).isBlank() ? "待补图名" : text(sheet.get("sheet_title")));
         region.put("floorNo", sheet.get("floor_no"));
         Map<String, Object> selection = new LinkedHashMap<>();
+        if (input.containsKey("pointsOnly") && !(input.get("pointsOnly") instanceof Boolean)) throw bad("仅补点位选项无效");
+        if (Boolean.TRUE.equals(input.get("pointsOnly"))) selection.put("pointsOnly", true);
         selection.put("sheetKey", key);
         selection.put("layers", strings(input.get("layers"), 200));
         selection.put("sheetRegion", region);

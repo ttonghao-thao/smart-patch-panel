@@ -45,14 +45,19 @@ public class CadParseQueue {
     @Transactional
     public void enqueue(Long id, Map<String, Object> regions, Map<String, Object> selection, String operator) {
         reserveCapacity();
-        enqueueReserved(id, regions, selection, operator);
+        enqueueReserved(id, regions, selection, operator, null);
     }
 
     @Transactional(rollbackFor = IOException.class)
     public Map<String, Object> upload(Long buildingId, MultipartFile file, String operator) throws IOException {
+        return upload(buildingId, file, operator, List.of());
+    }
+
+    @Transactional(rollbackFor = IOException.class)
+    public Map<String, Object> upload(Long buildingId, MultipartFile file, String operator, List<Integer> floors) throws IOException {
         reserveCapacity();
         long id = ((Number) imports.create(buildingId, file, operator).get("id")).longValue();
-        enqueueReserved(id, null, null, operator);
+        enqueueReserved(id, null, null, operator, floors);
         return imports.jobMetadata(id);
     }
 
@@ -64,7 +69,14 @@ public class CadParseQueue {
         }
     }
 
-    private void enqueueReserved(Long id, Map<String, Object> regions, Map<String, Object> selection, String operator) {
+    @Transactional
+    public void retry(Long id, String operator, List<Integer> floors) {
+        reserveCapacity();
+        enqueueReserved(id, null, null, operator, floors);
+    }
+
+    private void enqueueReserved(Long id, Map<String, Object> regions, Map<String, Object> selection, String operator,
+                                 List<Integer> floors) {
         Map<String, Object> job = imports.lockJob(id);
         String previousStatus = job.get("status").toString();
         if (!REPARSEABLE.contains(previousStatus) || (selection != null && !REVIEWABLE.contains(previousStatus))) {
@@ -75,12 +87,30 @@ public class CadParseQueue {
         }
         long buildingId = ((Number) job.get("buildingId")).longValue();
         Map<String, Object> snapshot = new LinkedHashMap<>();
+        if (floors != null && (floors.size() > 80 || floors.stream().anyMatch(n -> n == null || n == 0)
+            || floors.stream().distinct().count() != floors.size())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "楼层号不能为零或重复，最多选择 80 层");
+        }
+        var previous = jdbc.queryForList("""
+            select parse_token::text as token, snapshot->'floorNumbers' as scope from cad_parse_runs
+            where job_id=? and not jsonb_exists(snapshot, 'selection') order by id desc limit 1
+            """, id);
+        if (!previous.isEmpty()) {
+            var prior = previous.get(0);
+            snapshot.put("resumeToken", prior.get("token").toString());
+            if (floors == null && regions == null && selection == null && prior.get("scope") != null) {
+                try { floors = mapper.readValue(prior.get("scope").toString(), new TypeReference<List<Integer>>() {}); }
+                catch (IOException invalid) { throw new IllegalStateException("原识别楼层范围无效", invalid); }
+            }
+        }
+        if (floors != null && !floors.isEmpty()) snapshot.put("floorNumbers", floors);
         snapshot.put("regions", regions == null ? imports.manualRegions(id) : imports.prepareRegions(id, job, regions, operator));
         snapshot.put("recognitionRules", imports.recognitionRules(id));
         snapshot.put("symbolTemplates", recognition.symbolSnapshot(buildingId));
         snapshot.put("layerProfiles", recognition.layerSnapshot(id, buildingId));
-        snapshot.put("recognitionOptions", Map.of("detectRooms", true, "detectInformationPoints", true,
-            "detectCabinets", true, "detectRoutes", true, "detectLegends", true, "enableImageMatching", true));
+        boolean pointsOnly = selection != null && Boolean.TRUE.equals(selection.get("pointsOnly"));
+        snapshot.put("recognitionOptions", Map.of("detectRooms", !pointsOnly, "detectInformationPoints", true,
+            "detectCabinets", !pointsOnly, "detectRoutes", !pointsOnly, "detectLegends", true, "enableImageMatching", true));
         if (selection != null) {
             snapshot.put("selection", recognition.validateSelection(id, selection));
         }
@@ -203,6 +233,15 @@ public class CadParseQueue {
             recognition.saveRunReport(run.id(), result);
             setEndStatus(run.jobId(), run.previousStatus(), null);
         } else {
+            if (run.snapshot().get("floorNumbers") instanceof List<?> requested && !requested.isEmpty()) {
+                var completed = CadRecognitionData.rows(result.get("sheets")).stream()
+                    .filter(s -> Boolean.TRUE.equals(s.get("primary")) && s.get("floorNo") instanceof Number)
+                    .map(s -> ((Number) s.get("floorNo")).intValue()).collect(java.util.stream.Collectors.toSet());
+                if (!completed.equals(Set.copyOf(requested))) {
+                    throw new IllegalStateException("转换结果与指定楼层范围不一致，未保存候选");
+                }
+                result.put("requestedFloors", requested);
+            }
             result.put("recognitionRegions", run.snapshot().getOrDefault("regions", List.of()));
             imports.saveParseResult(run.jobId(), run.token(), result);
             recognition.saveRunReport(run.id(), result);
@@ -252,6 +291,18 @@ public class CadParseQueue {
         var row = result.get(0);
         row.put("stage", recognition.object(row.get("stage").toString()));
         return row;
+    }
+
+    public byte[] sheetPreview(long id, String token, int index) throws IOException {
+        var run = progress(id);
+        if (!token.equals(run.get("parseToken")) || !(run.get("stage") instanceof Map<?, ?> stage)
+            || !(stage.get("completed") instanceof List<?> done) || done.stream().noneMatch(entry ->
+                entry instanceof Map<?, ?> row && row.get("index") instanceof Number n && n.intValue() == index)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "该图框尚未完成或执行批次已变化");
+        }
+        var path = recognition.resultArtifact(recognition.runDirectory(id, token),
+            "sheet-%03d.svg".formatted(index), "sheet-[0-9]{3}\\.svg");
+        return java.nio.file.Files.readAllBytes(path);
     }
 
     public List<Map<String, Object>> list() {

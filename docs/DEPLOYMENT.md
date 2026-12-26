@@ -242,6 +242,8 @@ curl --fail --silent --show-error "$APP_URL/build-info.json"
 
 ## CAD V2 升级
 
+CAD-11 随后端执行 [V36](../backend/src/main/resources/db/final-schema/V36__cad_floor_review.sql)，升级前备份并等待现有识别任务结束。配套升级三个镜像，旧版转换器会拒绝新增请求字段。共享上传目录下 `.cad-runs/<jobId>/<parseToken>/floor-*.cache` 为非权威临时数据，按原有临时文件清理周期清理超过 24 小时的缓存。确认可用空间足够，不删除原图、正式预览、几何和执行记录。缓存缺失时回退重算。目标机复核步骤见[验收记录](changes/2026-12-26-cad11.md)。
+
 升级前完成运行中的 CAD 任务，按现有备份步骤同时保留数据库和共享上传目录。停止接收旧版 CAD 请求后，用 [部署步骤](#云端验收) 中的同一版本重新构建并启动 Backend、Frontend 与 CAD 转换器。Flyway 按版本应用尚未执行的 V2、V3 迁移，保留历史任务、复核和已发布资产。升级时遗留的旧版运行记录标记失败，可从原图重新识别。
 
 CAD 转换器默认运行上限为 4 CPU、8 GiB。启动和空闲时按需使用资源，内存预留为 0，CPU 无预留。旧 `.env` 或同名 shell 变量如果显式设置了旧值，更新为 `CAD_CONVERTER_CPUS=4` 和 `CAD_CONVERTER_MEMORY_LIMIT=8g`，或移除覆盖并使用 Compose 默认值。识别全局单并发，单次识别进程组的默认内存保护值为 3,584 MiB。整机容量需结合 Backend、PostgreSQL、Redis 和 Broker 的并行负载验收。

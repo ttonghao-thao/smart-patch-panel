@@ -197,4 +197,84 @@ class CadReviewAssistanceTest {
             .stream().map(r -> r.get("code")).toList());
     }
 
+    private Map<String, Object> space(long id) {
+        var room = room(id, "办公室" + id);
+        room.put("boundary", new CadReviewSpatial(10, Map.of("coordinates", List.of(
+            List.of(List.of(10,10), List.of(50,10), List.of(50,50), List.of(10,50), List.of(10,10)),
+            List.of(List.of(20,20), List.of(30,20), List.of(30,30), List.of(20,30), List.of(20,20))))));
+        return room;
+    }
+
+    private Map<String, Object> socket() {
+        var p = point(3L, "D1", null);
+        p.put("cadLocalId", "D1");
+        evidence(p, "LOW", Map.of("symbol", "LAYER_GLYPH", "identifier", "LOCAL_OPTIMAL_MATCH"));
+        return p;
+    }
+
+    @Test void floorPreviewMatchesExistingLedgerBeforeAssigningWithoutMutatingDraft() {
+        var point = socket();
+        var result = CadReviewAssistance.preview(job(List.of(space(2)), List.of(point)), request("CONFIRM_FLOOR"),
+            List.of(row("id", 111L, "name", "一楼", "floorNo", 1)),
+            List.of(row("id", 222L, "floorId", 111L, "name", "办公室2", "code", "R2", "candidateRoomType", "NORMAL")), Set.of());
+        var changes = rows(result, "changes");
+        assertEquals(List.of("FLOOR", "ROOM", "ROOM", "POINT"), changes.stream().map(r -> r.get("kind")).toList());
+        assertEquals(Map.of("roomCandidateId", 2L, "confirmed", true), changes.get(3).get("values"));
+        assertNull(point.get("roomCandidateId"));
+        assertTrue(rows(result, "skipped").isEmpty());
+    }
+
+    @Test void edgesIncludingHolesAndOverlappingSpacesAreNotAssigned() {
+        var room = space(2);
+        for (double y : new double[]{10, 20, 25, 30, 50, 50.00001}) {
+            var p = socket();
+            p.put("yPercent", y);
+            var result = preview(job(List.of(room), List.of(p)), request("CONFIRM_FLOOR"));
+            assertEquals(y == 25 ? "POINT_WITHOUT_BOUNDARY" : "POINT_AMBIGUOUS_ROOM", rows(result, "skipped").get(0).get("code"));
+        }
+        var result = preview(job(List.of(room, space(4)), List.of(socket())), request("CONFIRM_FLOOR"));
+        assertEquals("POINT_AMBIGUOUS_ROOM", rows(result, "skipped").get(0).get("code"));
+    }
+
+    @Test void spacePreviewProtectsConflictingAssignmentsAndRequiresSymbolProof() {
+        var request = request("CONFIRM_SPACE");
+        request.put("roomCandidateId", 2L);
+        var p = socket();
+        evidence(p, "HIGH", Map.of("identifier", "LABEL_ONLY"));
+        var job = job(List.of(space(2)), List.of(p));
+        assertEquals("POINT_TEXT_ONLY", rows(preview(job, request), "skipped").get(0).get("code"));
+        p.put("roomCandidateId", 99L);
+        assertEquals("POINT_ROOM_CHANGED", rows(preview(job, request("CONFIRM_FLOOR")), "skipped").get(0).get("code"));
+        assertEquals(99L, p.get("roomCandidateId"));
+    }
+
+    @Test void numberDraftRespectsSpatialOrderRawIdsAndOccupiedNumbers() {
+        var request = request("NUMBER_POINTS");
+        request.putAll(Map.of("prefix", "QA-", "start", 7, "direction", "X", "pointIds", List.of(3,4,5)));
+        var a = point(4, "", null);
+        var b = point(5, "", null);
+        b.put("xPercent", 10);
+        var result = CadReviewAssistance.preview(job(List.of(), List.of(socket(), a, b)), request, List.of(), List.of(), Set.of("QA-7"));
+        var changes = rows(result, "changes");
+        assertEquals(1, changes.size());
+        assertEquals(4L, changes.get(0).get("id"));
+        assertEquals(Map.of("proposedCode","QA-8","confirmed",false), changes.get(0).get("values"));
+        assertEquals(2, rows(result, "skipped").size());
+        request.put("pointIds", List.of(123));
+        assertThrows(ResponseStatusException.class, () -> preview(job(List.of(), List.of(a)), request));
+    }
+
+    @Test void floorConflictAcknowledgementIsBoundToTargetAndPrimary() {
+        var job = job(List.of(space(2)), List.of(socket()));
+        job.put("originalFileName","2F.dxf");
+        var floor = rows(job, "floors").get(0);
+        floor.put("floorKey","F1");
+        assertEquals("FLOOR_MAPPING_CONFLICT", rows(preview(job, request("CONFIRM_FLOOR")), "skipped").get(0).get("code"));
+        String first = CadReviewAssistance.mappingKey(job, floor, 1);
+        floor.put("primarySheetId", 12L);
+        assertNotEquals(first, CadReviewAssistance.mappingKey(job, floor, 1));
+        assertEquals("", CadReviewAssistance.mappingKey(job, floor, 2));
+        floor.put("proposedFloorNo", 2);
+        assertFalse(CadReviewAssistance.mappingKey(job, floor, 2).isEmpty());
+    }
 }

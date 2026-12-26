@@ -5,6 +5,9 @@ from itertools import combinations
 import numpy as np
 from scipy.spatial import cKDTree
 
+from shapely import Point, STRtree
+from shapely.geometry import shape
+
 from .sheets import percent, size
 
 
@@ -131,3 +134,41 @@ def align(results, refs, issues):
             else:
                 issues.append({"code": "DUPLICATE_POINT_LOCATION", "sheetKey": a.get("sheetKey"),
                                "message": f"相同编号 {a['localId']} 在已配准图纸的位置不同"})
+
+def review_diagnostics(results):
+    """Keep evidence available while avoiding duplicate rooms and empty structural voids in the default draft."""
+    projected_items = {}
+    for sheet in results:
+        for item in (*sheet["points"], *sheet["assets"]):
+            if item.get("floorX") is not None:
+                projected_items.setdefault(item["coordinateSheetKey"], []).append(Point(item["floorX"], item["floorY"]))
+    for sheet in results:
+        items = [*sheet["points"], *sheet["assets"]]
+        tree = STRtree([Point(p["sourceX"], p["sourceY"]) for p in items] + projected_items.get(sheet["key"], []))
+        for room in sheet["rooms"]:
+            if not room.get("text") and room.get("sourceGeometry"):
+                polygon = shape(room["sourceGeometry"])
+                if not len(tree.query(polygon, predicate="intersects")):
+                    room["evidence"]["diagnostic"] = "EMPTY_UNNAMED_BOUNDARY"
+    primary = {s["key"]: s for s in results if s["primary"]}
+    for sheet in results:
+        transform = sheet.get("registration")
+        if not transform or transform["targetSheetKey"] not in primary:
+            continue
+        target = primary[transform["targetSheetKey"]]
+        candidates = [r for r in target["rooms"] if r.get("text") and r.get("sourceGeometry")]
+        shapes = [shape(r["sourceGeometry"]) for r in candidates]
+        index = STRtree(shapes)
+        for room in sheet["rooms"]:
+            if not room.get("text") or not room.get("sourceGeometry") or room.get("coordinateSheetKey") != target["key"]:
+                continue
+            projected = shape({"type": "Polygon", "coordinates": [
+                np.asarray(path) @ transform["matrix"] + transform["translation"]
+                for path in room["sourceGeometry"]["coordinates"]]})
+            if not projected.is_valid:
+                continue
+            hits = [i for i in index.query(projected) if candidates[i]["text"] == room["text"] and
+                    shapes[i].intersection(projected).area >= .98 * max(shapes[i].area, projected.area)]
+            if len(hits) == 1 and not any(p.get("roomKey") == room["key"] for p in (*sheet["points"], *sheet["assets"])):
+                room["evidence"].update(diagnostic="DUPLICATE_REGISTERED_ROOM",
+                                        primaryRoomKey=candidates[hits[0]]["key"])

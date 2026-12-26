@@ -404,4 +404,37 @@ class CadUploadPostgresTest {
             throw new java.io.UncheckedIOException(error);
         }
     }
+
+    @Test void cancellationAndRetryKeepJobBoundCheckpointAndOrderedFloorScope() {
+        transactions.execute(status -> upload(queue, building));
+        long job = jdbc.queryForObject("select id from cad_import_jobs", Long.class);
+        String first = jdbc.queryForObject("select parse_token::text from cad_parse_runs", String.class);
+        transactions.executeWithoutResult(status -> queue.cancel(job, "admin"));
+        assertThrows(ResponseStatusException.class, () ->
+            transactions.executeWithoutResult(status -> queue.retry(job, "admin", List.of(1, 1))));
+        transactions.executeWithoutResult(status -> queue.retry(job, "admin", List.of(2, 1)));
+        assertEquals(first, jdbc.queryForObject("select snapshot->>'resumeToken' from cad_parse_runs order by id desc limit 1", String.class));
+        transactions.executeWithoutResult(status -> queue.cancel(job, "admin"));
+        transactions.executeWithoutResult(status -> queue.retry(job, "admin", null));
+        assertEquals("[2, 1]", jdbc.queryForObject("select snapshot->>'floorNumbers' from cad_parse_runs order by id desc limit 1", String.class));
+    }
+
+    @Test void scopedRunProtectsStagedPreviewsAndRejectsIncompleteResult() throws Exception {
+        transactions.execute(status -> upload(queue, building));
+        long job = jdbc.queryForObject("select id from cad_import_jobs", Long.class);
+        transactions.executeWithoutResult(status -> queue.cancel(job, "admin"));
+        transactions.executeWithoutResult(status -> queue.retry(job, "admin", List.of(1, 2)));
+        var run = transactions.execute(status -> queue.claimOrResume());
+        var directory = Files.createDirectories(root.resolve(".cad-runs").resolve(Long.toString(job)).resolve(run.token()));
+        Files.writeString(directory.resolve("sheet-001.svg"), "<svg/>");
+        assertThrows(ResponseStatusException.class, () -> queue.sheetPreview(job, run.token(), 1));
+        transactions.executeWithoutResult(status -> queue.progress(run,
+            Map.of("progress", 47, "completed", List.of(Map.of("index", 1))), java.time.Instant.now()));
+        assertThrows(ResponseStatusException.class, () -> queue.sheetPreview(job, UUID.randomUUID().toString(), 1));
+        assertEquals("<svg/>", new String(queue.sheetPreview(job, run.token(), 1), java.nio.charset.StandardCharsets.UTF_8));
+        assertThrows(IllegalStateException.class, () -> transactions.executeWithoutResult(status ->
+            queue.complete(run, Map.of("sheets", List.of(Map.of("primary", true, "floorNo", 1))))));
+        assertEquals(0, jdbc.queryForObject("select count(*) from cad_import_sheets", Integer.class));
+        assertEquals("PARSING", imports.jobMetadata(job).get("status"));
+    }
 }

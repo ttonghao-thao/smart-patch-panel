@@ -1,6 +1,6 @@
 export type CadPosition = [number, number];
 export type CadGeometry = { type: 'Polygon'; coordinates: CadPosition[][] } | { type: 'LineString'; coordinates: CadPosition[] };
-export type CadShape = { key: string; geometry: CadGeometry; kind: 'room' | 'route' };
+export type CadShape = { key: string; geometry: CadGeometry; kind: 'room' | 'route'; wiring?: boolean; uncertain?: boolean };
 export type CadBounds = [number, number, number, number];
 export type CadLayer = {
   id: number; layerName: string; category: string; visible: boolean; selected: boolean; evidence?: string; entityCount: number;
@@ -16,7 +16,8 @@ export type CadIdentifierEvidence = {
 };
 export type CadProgress = {
   status: string; progress: number; queuePosition?: number; cancelRequested?: boolean;
-  stage?: { stage?: string; message?: string; peakMemoryMb?: number }; heartbeatAt?: string;
+  parseToken?: string;
+  stage?: { completed?: { title: string; index: number; floor: string; points: number; rooms: number; reused: boolean }[]; stage?: string; message?: string; peakMemoryMb?: number }; heartbeatAt?: string;
 };
 export type AssetKind = 'CABINET' | 'DEVICE' | 'ROUTE' | 'TOPOLOGY';
 export type CadDecision = {
@@ -49,7 +50,7 @@ export type CadRegistrationAnchor = { sourceX: number; sourceY: number; targetX:
 export type CadRegistration = { targetSheetKey: string; method: string; residual?: number; anchors: CadRegistrationAnchor[] };
 type CadRecognitionDiff = { counts: Record<string, number>; changes: { state: string; key: string; label: string; candidateIds: number[] }[] };
 export type CadDiffChoice = { sheetKey: string; key: string; kind: 'SHEET' | 'ROOM' | 'POINT'; decision: 'ADD' | 'UPDATE' | 'REMOVE' | 'KEEP' };
-export type CadAssistanceOperation = 'MATCH_FLOORS' | 'MATCH_ROOMS' | 'ASSIGN_ROOM' | 'CONFIRM_ROOMS' | 'CONFIRM_POINTS' | 'CONFIRM_ALL';
+export type CadAssistanceOperation = 'MATCH_FLOORS' | 'MATCH_ROOMS' | 'ASSIGN_ROOM' | 'CONFIRM_ROOMS' | 'CONFIRM_POINTS' | 'CONFIRM_ALL' | 'CONFIRM_SPACE' | 'CONFIRM_FLOOR' | 'NUMBER_POINTS';
 export type CadAssistanceItem = {
   kind: 'FLOOR' | 'ROOM' | 'POINT'; id: number; label: string; reason: string;
   /** Stable server code so every candidate held back for the same reason can be selected together. */
@@ -73,7 +74,7 @@ export type CadRun = {
     engineVersion?: string; sourceFormat?: string; legends?: CadLegend[];
     qualityReport?: { totals: Record<string, number>; confidenceLevels: Record<string, number>;
       issueCounts: Record<string, number>; stageElapsedMs: Record<string, number>; entityCoverage: number };
-    performance?: { elapsedMs: number; peakMemoryMb: number; expandedEntityCount: number };
+    performance?: { elapsedMs: number; peakMemoryMb: number; expandedEntityCount: number; reusedSheets?: number; indexReused?: boolean };
     candidateDiff?: Record<'rooms' | 'points', { newCount: number; existingCount: number; additions: { key: string; label: string }[] }>;
     reparseDiff?: { sheets: { sheetKey: string; state: string; rooms?: CadRecognitionDiff; points?: CadRecognitionDiff }[] };
     adoptions?: CadDiffChoice[];

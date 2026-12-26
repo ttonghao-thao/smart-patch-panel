@@ -93,6 +93,24 @@ def paired_quality(family, truth, predicted, profile):
     return 1 - distance / tolerance
 
 
+def partition_errors(truth, detections, minimum_overlap):
+    """Count significant one-to-many overlaps in either direction, excluding mere contact."""
+    actual = [geometry(row, "Polygon") for row in truth]
+    found = [geometry(row, "Polygon") for row in detections]
+    fragments = [0] * len(actual)
+    merged = [0] * len(found)
+    for i, a in enumerate(actual):
+        for j, b in enumerate(found):
+            if b is None or not a.intersects(b):
+                continue
+            common = a.intersection(b).area
+            if common >= minimum_overlap * b.area:
+                fragments[i] += 1
+            if common >= minimum_overlap * a.area:
+                merged[j] += 1
+    return {"splitCandidates": sum(n > 1 for n in fragments), "mergeCandidates": sum(n > 1 for n in merged)}
+
+
 def match(family, actual, found, profile):
     if not actual or not found:
         return []
@@ -115,8 +133,10 @@ def metrics(matches, predicted, actual):
             "f1": 2 * matches / (predicted + actual) if predicted + actual else None}
 
 
-def assignment_metrics(correct, matched, annotated):
+def assignment_metrics(correct, matched, annotated, proposed):
     return {"correct": correct, "eligibleMatchedPoints": matched, "eligibleAnnotatedPoints": annotated,
+            "suggestions": proposed, "suggestionCoverage": proposed / annotated if annotated else None,
+            "suggestionAccuracy": correct / proposed if proposed else None,
             "accuracyOnMatchedPoints": correct / matched if matched else None,
             "accuracyOnAnnotatedPoints": correct / annotated if annotated else None}
 
@@ -136,6 +156,7 @@ def evaluate(annotations, prediction, profile):
     sheets = {}
     aggregate = {key: [0, 0, 0] for key in FAMILIES}
     totals = [0, 0, 0]
+    suggested = 0
     for key, annotated in annotations["sheets"].items():
         results, pairs = {}, {}
         expected = annotated["objects"]
@@ -153,6 +174,21 @@ def evaluate(annotations, prediction, profile):
             values = [len(pairs[family]), len(detections), len(truth)]
             results[family] = metrics(*values)
             results[family]["matched"] = [{"annotation": a["id"], "prediction": b["id"]} for a, b in pairs[family]]
+            if family == "points":
+                # Keep the legacy code+location metric. Measure codes independently of identity matching.
+                spatial = match("locations", truth, detections, profile)
+                numbered = [(a["code"], b.get("code")) for a, b in spatial if a.get("code")]
+                correct = sum(a == b for a, b in numbered)
+                results[family].update(positionOnly=metrics(len(spatial), len(detections), len(truth)),
+                                       matchedCodes=len(numbered), correctCodes=correct,
+                                       codeAccuracy=correct / len(numbered) if numbered else None)
+            if family == "rooms":
+                results[family].update(partition_errors(truth, detections, minimum_iou))
+                overlaps = [paired_quality(family, a, b, profile) for a, b in pairs[family]]
+                named = [(a["label"], b.get("label")) for a, b in pairs[family] if a.get("label")]
+                results[family].update(meanMatchedIoU=sum(overlaps) / len(overlaps) if overlaps else None,
+                                       matchedNames=len(named), correctNames=sum(a == b for a, b in named),
+                                       nameAccuracy=sum(a == b for a, b in named) / len(named) if named else None)
             aggregate[family] = [a+b for a, b in zip(aggregate[family], values)]
         if "rooms" in expected and "points" in expected:
             declared_rooms = {room["id"] for room in expected["rooms"]}
@@ -163,13 +199,15 @@ def evaluate(annotations, prediction, profile):
             placement = [(a["roomId"], b.get("roomId")) for a, b in pairs["points"] if a.get("roomId")]
             correct = sum(room_ids.get(room) == found and found is not None for room, found in placement)
             values = [correct, len(placement), len(annotated_rooms)]
-            results["roomAssignment"] = assignment_metrics(*values)
+            proposed = sum(bool(room) for _, room in placement)
+            suggested += proposed
+            results["roomAssignment"] = assignment_metrics(*values, proposed)
             totals = [a+b for a, b in zip(totals, values)]
         sheets[key] = {"floor": annotated.get("floor"), "profession": annotated.get("profession"), "metrics": results}
     return {"purpose": annotations["purpose"], "sourceSha256": checksum, "profile": profile, "sheets": sheets,
             "unannotatedPredictionSheets": sorted(set(prediction["sheets"]) - set(sheets)),
             "metrics": {k: metrics(*aggregate[k]) for k in FAMILIES if any(k in s["metrics"] for s in sheets.values())},
-            "roomAssignment": assignment_metrics(*totals),
+            "roomAssignment": assignment_metrics(*totals, suggested),
             "performance": prediction.get("performance", {})}
 
 

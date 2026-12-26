@@ -43,6 +43,7 @@ class Selection(Contract):
     bounds: tuple[FiniteFloat, FiniteFloat, FiniteFloat, FiniteFloat] | None = None
     sheetRegion: Region | None = None
     primary: StrictBool = False
+    pointsOnly: StrictBool = False
 
     @model_validator(mode="after")
     def check_bounds(self):
@@ -126,6 +127,8 @@ class ConvertRequest(Contract):
     parseToken: str = Field(pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
     sourcePath: str = Field(min_length=1, max_length=2048)
     outputDir: str = Field(min_length=1, max_length=2048)
+    resumeToken: str | None = Field(default=None, pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+    floorNumbers: list[StrictInt] = Field(default_factory=list, max_length=80)
     regions: list[Region] = Field(default_factory=list, max_length=80)
     recognitionRules: list[RecognitionRule] = Field(default_factory=list, max_length=200)
     symbolTemplates: list[SymbolTemplate] = Field(default_factory=list, max_length=200)

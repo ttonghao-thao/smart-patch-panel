@@ -344,3 +344,41 @@ test('assigns points inside a room boundary through the assignment preview', asy
   expect(points.find((row: { id: number }) => row.id === 9)).toMatchObject({ roomCandidateId: 7, confirmed: false });
   expect(points.find((row: { id: number }) => row.id === 10).roomCandidateId).toBeFalsy();
 });
+
+test('floor assignment is a versioned preview and requires acknowledgement even for draft', async ({ page }) => {
+  const { calls } = await installBatchApi(page, (path, body) => path === 'assistance' ? {
+    reviewVersion: 1, operation: body.operation, suggested: 1, unchanged: 0, skipped: [],
+    changes: [{ kind: 'POINT', id: 7, label: 'D7', reason: '唯一边界包含',
+      values: { confirmed: true, roomCandidateId: 7 }, tier: 'SUGGESTED' }]
+  } : undefined);
+  await page.getByRole('button', { name: '预览本层归属与确认' }).click();
+  const dialog = page.getByRole('dialog', { name: '复核辅助处理清单' });
+  await expect(dialog).toContainText('唯一边界包含');
+  const draft = dialog.getByRole('button', { name: '仅应用到草稿' });
+  await expect(draft).toBeDisabled();
+  await dialog.locator('.el-checkbox').filter({ hasText: '我已对照图纸抽查' }).click();
+  await draft.click();
+  await expect(dialog).toBeHidden();
+  expect(calls.filter(c => c.path === 'review')).toHaveLength(0);
+  expect(calls.find(c => c.path === 'assistance')?.body).toMatchObject({ operation: 'CONFIRM_FLOOR', reviewVersion: 1 });
+});
+
+test('retry rejects duplicate floors and submits the chosen order without editing the review', async ({ page }) => {
+  const { calls } = await installBatchApi(page);
+  const scopes: (string | null)[] = [];
+  await page.route(/\/api\/cad\/imports\/21\/parse(\?|$)/, route => {
+    scopes.push(new URL(route.request().url()).searchParams.get('floorNumbers'));
+    return route.fulfill({ json: cadJob(21, '二层') });
+  });
+  await page.getByRole('button', { name: '按当前规则重新识别' }).click();
+  const input = page.getByPlaceholder('沿用上次识别范围');
+  await input.fill('2,2');
+  const submit = page.locator('.el-message-box').getByRole('button', { name: '开始识别' });
+  await submit.click();
+  await expect(page.getByText('请输入最多 80 个不重复的非零楼层号', { exact: true })).toBeVisible();
+  expect(scopes).toHaveLength(0);
+  await input.fill('2，-1,1');
+  await submit.click();
+  await expect.poll(() => scopes).toEqual(['2,-1,1']);
+  expect(calls.filter(c => c.path === 'review')).toHaveLength(0);
+});

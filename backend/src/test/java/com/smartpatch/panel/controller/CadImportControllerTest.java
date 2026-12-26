@@ -49,10 +49,10 @@ class CadImportControllerTest {
         CadImportService service = mock(CadImportService.class);
         CadParseQueue queue = mock(CadParseQueue.class);
         org.mockito.Mockito.doThrow(new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT))
-            .when(queue).enqueue(9L, null, null, "admin");
+            .when(queue).retry(9L, "admin", null);
         var controller = new CadImportController(service, queue, mock(CadRecognitionData.class));
         org.junit.jupiter.api.Assertions.assertThrows(org.springframework.web.server.ResponseStatusException.class,
-            () -> controller.retry(9L, () -> "admin"));
+            () -> controller.retry(9L, null, () -> "admin"));
         org.mockito.Mockito.verifyNoInteractions(service);
     }
 
@@ -62,10 +62,10 @@ class CadImportControllerTest {
         CadParseQueue queue = mock(CadParseQueue.class);
         var file = new MockMultipartFile("file", "building.dxf", "application/dxf", "0\nSECTION\n".getBytes());
         org.mockito.Mockito.doThrow(new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE))
-            .when(queue).upload(3L, file, "admin");
+            .when(queue).upload(3L, file, "admin", null);
         var controller = new CadImportController(service, queue, mock(CadRecognitionData.class));
         var error = org.junit.jupiter.api.Assertions.assertThrows(org.springframework.web.server.ResponseStatusException.class,
-            () -> controller.upload(3L, file, () -> "admin"));
+            () -> controller.upload(3L, file, null, () -> "admin"));
         assertEquals(503, error.getStatusCode().value());
         org.mockito.Mockito.verifyNoInteractions(service);
     }
@@ -76,13 +76,13 @@ class CadImportControllerTest {
         CadParseQueue queue = mock(CadParseQueue.class);
         var controller = new CadImportController(service, queue, mock(CadRecognitionData.class));
         var file = new MockMultipartFile("file", "building.dxf", "application/dxf", "0\nSECTION\n".getBytes());
-        when(queue.upload(3L, file, "admin")).thenReturn(Map.of("id", 9L, "buildingId", 3L, "status", "QUEUED"));
+        when(queue.upload(3L, file, "admin", null)).thenReturn(Map.of("id", 9L, "buildingId", 3L, "status", "QUEUED"));
 
-        Map<String, Object> result = controller.upload(3L, file, () -> "admin");
+        Map<String, Object> result = controller.upload(3L, file, null, () -> "admin");
 
         assertEquals("QUEUED", result.get("status"));
         assertEquals(3L, result.get("buildingId"));
-        verify(queue).upload(3L, file, "admin");
+        verify(queue).upload(3L, file, "admin", null);
     }
 
     @Test
@@ -101,7 +101,7 @@ class CadImportControllerTest {
     void writeEndpointsRequireAdministratorWhileReadsRequireLogin() throws Exception {
         PreAuthorize controllerRule = CadImportController.class.getAnnotation(PreAuthorize.class);
         PreAuthorize uploadRule = CadImportController.class
-            .getMethod("upload", Long.class, org.springframework.web.multipart.MultipartFile.class, Principal.class)
+            .getMethod("upload", Long.class, org.springframework.web.multipart.MultipartFile.class, java.util.List.class, Principal.class)
             .getAnnotation(PreAuthorize.class);
         PreAuthorize reviewRule = CadImportController.class
             .getMethod("review", Long.class, Map.class, Principal.class)

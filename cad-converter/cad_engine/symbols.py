@@ -519,6 +519,9 @@ def select_identifier_evidence(glyph, items, consumed, issues):
             if source == method and slot not in slots:
                 selected.extend(numbers)
                 slots.add(slot)
+    if method == "LOCAL_OPTIMAL_MATCH" and len(items) > 1:
+        # Ordered logical slots are allowed only for an explicitly multi-port template.
+        selected = [value for item in items for value in item[2]]
     glyph.label_method, glyph.label_entity = method, label
     glyph.linked_labels = list(dict.fromkeys(selected))[:16]
     glyph.leader_probe = tail if leader else None
@@ -611,25 +614,37 @@ def associate_labels(glyphs, children, entities, rules, bounds, issues, trace=No
             if math.dist(entity.point, glyph.point) <= radius * .25:
                 select_identifier_evidence(glyph, [("ADJACENT_TEXT", entity, numbers, None, None)], consumed, issues)
                 continue
-        cost = np.ones((len(gs), len(ls) + len(gs)), dtype=float)
-        for a, i in enumerate(gs):
+        # Separate text entities may label one multi-port insert. Keep an unassigned
+        # option for every slot. A multi-ID text remains indivisible.
+        slots = [i for i in gs for _ in range(
+            min(16, pending[i].template.get("portCount", 1)) if all(len(external[j][1]) == 1 for j in ls) else 1)]
+        cost = np.ones((len(slots), len(ls) + len(slots)), dtype=float)
+        for a, i in enumerate(slots):
             for b, j in enumerate(ls):
                 if label_types[j] <= glyph_types[i]:
                     distance = math.dist(pending[i].point, external[j][0].point)
                     if distance <= radius:
                         cost[a, b] = distance / radius
-        for a, b in zip(*linear_sum_assignment(cost)):
-            if b >= len(ls) or cost[a, b] >= .92:
-                reject("unassigned_or_distance", pending[gs[a]], external[ls[b]][0] if b < len(ls) else None)
-                continue
-            alternatives = np.delete(cost[a, :len(ls)], b)
-            competitors = np.delete(cost[:, b], a)
-            if min(alternatives.min(initial=1.), competitors.min(initial=1.)) < cost[a, b] + .10:
-                reject("ambiguous_alternative", pending[gs[a]], external[ls[b]][0])
+        matches = defaultdict(list)
+        assignment = [(a, b) for a, b in zip(*linear_sum_assignment(cost)) if b < len(ls)]
+        for a, b in assignment:
+            owner = slots[a]
+            peers = [col for row, col in assignment if slots[row] == owner]
+            alternatives = np.delete(cost[a, :len(ls)], peers)
+            competitors = cost[np.asarray(slots) != owner, b]
+            if cost[a, b] >= .92 or min(alternatives.min(initial=1.), competitors.min(initial=1.)) < cost[a, b] + .10:
+                reject("ambiguous_alternative", pending[owner], external[ls[b]][0])
                 continue
             entity, numbers = external[ls[b]]
-            select_identifier_evidence(pending[gs[a]], [("LOCAL_OPTIMAL_MATCH", entity, numbers, None, None)],
-                                       consumed, issues)
+            matches[owner].append(("LOCAL_OPTIMAL_MATCH", entity, numbers, None, None))
+        for i, items in matches.items():
+            if len(items) > 1:
+                if len({item[2][0][0] for item in items}) != len(items):
+                    reject("duplicate_slot_label", pending[i])
+                    continue
+                issues.append({"code": "MULTIPORT_ORDER", "message": "多口符号关联多条文字，请核对端口顺序",
+                               "symbolKey": pending[i].key})
+            select_identifier_evidence(pending[i], items, consumed, issues)
     return labels, consumed
 
 
@@ -649,6 +664,9 @@ def symbol_results(glyphs, children, entities, rules, bounds, room_index, sheet,
             glyph.template = {"category": "INFORMATION_POINT", "serviceType": service, "portCount": 1}
             glyph.compatible_ids = frozenset({"DATA", "AP", "PRINTER"} if service == "DATA" else {"VOICE"})
             glyph.method = "LAYER_GLYPH"
+    # Do not emit the internal outline of a recognized block as a second socket.
+    glyphs = [g for g in glyphs if not (g.entity.kind == "EXPLODED_SYMBOL" and
+              any(e.parent_id in existing for e in g.evidence_entities))]
     labels, consumed = associate_labels(glyphs, children, entities, rules, bounds, issues, trace)
     instances, points, assets = [], [], []
     groups = {}
@@ -694,6 +712,9 @@ def symbol_results(glyphs, children, entities, rules, bounds, room_index, sheet,
         else:
             level = "HIGH" if glyph.method == "BLOCK_TEMPLATE" and glyph.label_method == "INSERT_ATTRIB" and room else "MEDIUM"
             warnings = []
+        if glyph.label_method == "LOCAL_OPTIMAL_MATCH" and len(glyph.identifier_evidence) > 1:
+            warnings.append("多个编号文字的端口顺序须人工核对")
+            glyph.identifier_conflict = True
         if glyph.identifier_conflict:
             level = "LOW"
             warnings.append("编号证据冲突，须逐项人工确认")

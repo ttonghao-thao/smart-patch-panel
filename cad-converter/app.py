@@ -26,7 +26,7 @@ MAX_REQUEST_BYTES = 4 * 1024**2
 CGROUP_ROOT = Path("/sys/fs/cgroup")
 MAX_PROCESS_ATTEMPTS = 3
 MIN_FREE_WORK_BYTES = 256 * 1024**2
-TEMPORARY_FILES = re.compile(r"(?:request|attempts|outcome|heartbeat|progress|result)\.tmp|result\.pending(?:\.tmp)?|(?:progress|worker-error|geometry-[0-9]{3})\.json\.tmp")
+TEMPORARY_FILES = re.compile(r"floor-(?:index|S-[a-f0-9]{20})\.(?:cache|pending)|(?:request|attempts|outcome|heartbeat|progress|result)\.tmp|result\.pending(?:\.tmp)?|(?:progress|worker-error|geometry-[0-9]{3})\.json\.tmp")
 APP_ROOT = Path(__file__).resolve().parent
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 

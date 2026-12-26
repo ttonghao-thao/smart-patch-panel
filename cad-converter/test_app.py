@@ -20,6 +20,85 @@ from cad_engine.symbols import Glyph, associate_labels, identifiers, identifier_
 
 
 class RecognitionTest(unittest.TestCase):
+    def test_recovery_requires_known_units_stable_label_and_preserves_holes(self):
+        from cad_engine.spaces import enclosed_spaces
+        from shapely import Point
+        bounds = (0, 0, 20000, 20000)
+        outer = ((1000, 1000), (19000, 1000), (19000, 18000), (1000, 18000), (1000, 1000))
+        inner = ((2000, 2000), (4000, 2000), (4000, 4000), (2000, 4000), (2000, 2000))
+        edges = [Entity(None, "LINE", str(i), str(i), "WALL", "Model", paths=((a,b),), bounds=bounds)
+                 for i, (a,b) in enumerate(zip(outer, outer[1:]))]
+        edges.append(Entity(None, "POLYLINE", "C", "C", "COLUMN", "Model", paths=(inner,), bounds=bounds))
+        label = Entity(None, "TEXT", "T", "T", "0", "Model", (8000, 8000), text="大堂")
+        def find(labels, units=4):
+            return enclosed_spaces(edges, bounds, lambda e: e.layer, labels, units, [])
+        self.assertFalse(find([label], 0))
+        self.assertFalse(find([label, label]))
+        [(room, evidence)] = find([label])
+        self.assertFalse(room.contains(Point(3000, 3000)))
+        self.assertTrue(room.contains(Point(8000, 8000)))
+        self.assertEqual(evidence["gapChecksMm"], [200, 400])
+
+    def test_instructions_are_not_names_and_shaft_survives(self):
+        self.frame()
+        for i, label in enumerate(["引至一层数据库房", "实验室排风", "实验室排风井", "大堂"]):
+            self.text(label, (100+i*100, 300))
+        result = self.analyze()
+        names = {r["text"] for r in result["sheets"][0]["rooms"]}
+        self.assertIn("实验室排风井", names)
+        self.assertIn("大堂", names)
+        self.assertNotIn("实验室排风", names)
+        self.assertNotIn("引至一层数据库房", names)
+
+    def test_two_separate_numbers_require_explicit_capacity(self):
+        for ports in (1, 2):
+            glyph = Glyph(Entity(None, "INSERT", "G", "G", "0", "Model", (100, 100)),
+                          template={"category": "INFORMATION_POINT", "serviceType": "DATA", "portCount": ports})
+            labels = [Entity(None, "TEXT", code, code, "0", "Model", xy, text=code)
+                      for code, xy in [("D1", (99,100)), ("D2", (101,100))]]
+            issues = []
+            _, consumed = associate_labels([glyph], {}, labels, identifier_rules([]), (0,0,1000,1000), issues)
+            self.assertEqual(len(consumed), 2 if ports == 2 else 0)
+            if ports == 2:
+                self.assertEqual({"D1","D2"}, {value[0] for value in glyph.linked_labels})
+                self.assertIn("MULTIPORT_ORDER", [item["code"] for item in issues])
+
+    def test_resume_scope_corrupt_checkpoint_and_local_reparse(self):
+        from uuid import uuid4
+        self.frame()
+        self.frame("二层弱电平面图", dx=1500)
+        self.doc.saveas(self.source)
+        def attempt(previous=None, **settings):
+            output = self.directory / "1" / str(uuid4())
+            output.mkdir(parents=True)
+            request = ConvertRequest(schemaVersion="2.0", jobId="1", parseToken=output.name,
+                                     resumeToken=previous.name if previous else None, sourcePath=str(self.source),
+                                     outputDir=str(output), **settings)
+            data = run(request, output).model_dump(mode="json")
+            files = {s["key"]: json.loads((output/s["geometryFileName"]).read_text()) for s in data["sheets"]}
+            return output, data["performance"], files
+        first, _, original = attempt()
+        self.assertEqual(2, len(original))
+        output, perf, restored = attempt(first, floorNumbers=[2,1])
+        self.assertEqual(original, restored)
+        self.assertEqual(2, perf["reusedSheets"])
+        self.assertEqual(0, perf["expandedEntityCount"])
+        self.assertEqual("F2", json.loads((output/"progress.json").read_text())["completed"][0]["floor"])
+        _, perf, one = attempt(first, floorNumbers=[1])
+        self.assertEqual(1, perf["reusedSheets"])
+        self.assertEqual(original[next(iter(one))], next(iter(one.values())))
+        with self.assertRaisesRegex(ValueError, "未找到"):
+            attempt(first, floorNumbers=[3])
+        next(first.glob("floor-S-*.cache")).write_bytes(b"incomplete")
+        _, perf, retried = attempt(first)
+        self.assertEqual(1, perf["reusedSheets"])
+        self.assertEqual(original, retried)
+        _, perf, _ = attempt(first, recognitionOptions={"detectRooms": False})
+        self.assertEqual(0, perf["reusedSheets"])
+        self.assertTrue(perf["indexReused"])
+        _, perf, _ = attempt(first, selection={"sheetKey": next(iter(original))})
+        self.assertLess(perf["expandedEntityCount"], perf["sourceEntityCount"])
+
     def test_oversized_label_cluster_does_not_affect_an_independent_match(self):
         template = {"category": "INFORMATION_POINT", "serviceType": "DATA"}
         glyphs = [Glyph(Entity(None, "INSERT", f"G{i}", f"G{i}", "0", "Model", (100, 100)), template=template)

@@ -24,6 +24,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Pattern;
@@ -197,7 +198,7 @@ public class CadImportService {
                        fc.proposed_name as "proposedName", fc.proposed_floor_no as "proposedFloorNo",
                        fc.floor_type as "floorType", fc.display_order as "displayOrder", fc.action,
                        fc.target_floor_id as "targetFloorId", f.name as "targetFloorName",
-                       fc.primary_sheet_id as "primarySheetId", fc.selected, fc.confidence,
+                       fc.primary_sheet_id as "primarySheetId", fc.selected, fc.confidence, fc.reviewed_mapping as "reviewedMapping",
                        fc.issue_message as "issueMessage"
                 from cad_floor_candidates fc
                 left join floors f on f.id = fc.target_floor_id
@@ -206,6 +207,9 @@ public class CadImportService {
         );
         for (Map<String, Object> floor : floors) {
             Long floorCandidateId = number(floor.get("id"));
+            String conflict = CadReviewAssistance.mappingKey(result, floor, floors.size());
+            floor.put("mappingConflict", !conflict.isEmpty());
+            floor.put("mappingAcknowledged", conflict.equals(floor.remove("reviewedMapping")));
             floor.put("rooms", jdbcTemplate.queryForList(
                 """
                     select rc.id, rc.source_text as "sourceText", rc.proposed_code as "proposedCode",
@@ -232,7 +236,7 @@ public class CadImportService {
                            pc.target_info_point_id as "targetInfoPointId", pc.selected,
                            pc.confidence, pc.issue_message as "issueMessage", pc.confirmed,
                            pc.source_sheet_id as "sourceSheetId", pc.coordinate_sheet_id as "coordinateSheetId",
-                           pc.merged_into_id as "mergedIntoId", pc.symbol_key as "symbolKey",
+                           pc.review_protected as "reviewProtected", pc.merged_into_id as "mergedIntoId", pc.symbol_key as "symbolKey",
                            pc.source_x as "sourceX", pc.source_y as "sourceY", pc.floor_x as "floorX", pc.floor_y as "floorY",
                            pc.transform_version as "transformVersion", ev.confidence_level as "confidenceLevel", ev.evidence::text as evidence
                     from cad_info_point_candidates pc
@@ -273,6 +277,30 @@ public class CadImportService {
         Set<String> codes = new HashSet<>();
         for (var floor : list(job.get("floors"))) for (var point : list(floor.get("points"))) codes.add(safe(point.get("proposedCode")));
         for (var point : list(draft.get("points"))) codes.add(safe(point.get("proposedCode")));
+        if (CadReviewAssistance.spatial(payload)) {
+            if ("CONFIRM_FLOOR".equals(payload.get("operation"))) {
+                prepareFloorCodes(job, list(draft.get("floors")), number(payload.get("floorCandidateId")), codes);
+            }
+            Map<Long, CadReviewSpatial> boundaries = new LinkedHashMap<>();
+            jdbcTemplate.query("""
+                select g.room_candidate_id, g.coordinate_sheet_id, g.geometry::text from cad_room_geometries g
+                join cad_room_candidates r on r.id=g.room_candidate_id
+                where r.job_id=? and g.geometry is not null and g.coordinate_sheet_id is not null
+                """, (org.springframework.jdbc.core.RowCallbackHandler) rs -> {
+                    var geometry = recognitionData.object(rs.getString(3));
+                    boundaries.put(rs.getLong(1), new CadReviewSpatial(rs.getLong(2), geometry));
+                }, id);
+            for (var edit : list(draft.get("roomGeometries"))) {
+                recognitionData.validateRoomPolygon(edit.get("geometry"));
+                Long sheetId = number(edit.get("sheetId"));
+                if (sheetId == null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "缺少边界所在图纸");
+                boundaries.put(number(edit.get("id")), new CadReviewSpatial(sheetId, (Map<?, ?>) edit.get("geometry")));
+            }
+            for (var floor : list(job.get("floors"))) for (var room : list(floor.get("rooms"))) {
+                room.put("boundary", boundaries.get(number(room.get("id"))));
+            }
+        }
+        if ("NUMBER_POINTS".equals(payload.get("operation"))) codes.addAll(CadReviewAssistance.numberRange(payload));
         Set<String> existingCodes = new HashSet<>(jdbcTemplate.queryForList(
             "select code from info_points where code in (select jsonb_array_elements_text(?::jsonb))", String.class, json(codes)));
         return CadReviewAssistance.preview(job, payload, list(job.get("existingFloors")), list(job.get("existingRooms")), existingCodes);
@@ -332,6 +360,16 @@ public class CadImportService {
         updateRooms(id, list(payload.get("rooms")));
         updatePoints(id, list(payload.get("points")));
         updateFloors(id, list(payload.get("floors")));
+        for (var row : list(payload.get("floors"))) {
+            if (Boolean.FALSE.equals(row.get("mappingAcknowledged"))) {
+                jdbcTemplate.update("update cad_floor_candidates set reviewed_mapping=null where id=? and job_id=? and reviewed_mapping is not null",
+                    number(row.get("id")), id);
+            } else if (Boolean.TRUE.equals(row.get("mappingAcknowledged"))) {
+                var mapping = mappingEvidence(id, number(row.get("id")));
+                jdbcTemplate.update("update cad_floor_candidates set reviewed_mapping=? where id=? and job_id=?",
+                    mappingSignature(mapping), number(row.get("id")), id);
+            }
+        }
         planPublication.review(id, payload.get("decisions"));
         saveRoomGeometries(id, list(payload.get("roomGeometries")));
         projectWorkingCoordinates(id, number(job.get("reviewVersion")) + 1);
@@ -678,6 +716,10 @@ public class CadImportService {
                 room.getOrDefault("floorXPercent", room.get("xPercent")), room.getOrDefault("floorYPercent", room.get("yPercent")),
                 abbreviate(safe(room.get("issueMessage")), 1000), sheetId, room.get("sourceX"), room.get("sourceY"),
                 coordinateSheet, key, room.get("floorX"), room.get("floorY"), room.get("transformVersion"));
+            if (!addOnly && room.get("evidence") instanceof Map<?, ?> proof
+                && Set.of("EMPTY_UNNAMED_BOUNDARY", "DUPLICATE_REGISTERED_ROOM").contains(safe(proof.get("diagnostic")))) {
+                jdbcTemplate.update("update cad_room_candidates set selected=false, action='SKIP' where id=?", candidate);
+            }
             roomIds.put(key, candidate);
             recognitionData.evidence(jobId, "ROOM", candidate, room);
             jdbcTemplate.update("""
@@ -769,7 +811,10 @@ public class CadImportService {
             .forEach(row -> previous.put(safe(row.get("sheet_key")), row));
         Map<String, Map<String, Object>> next = new LinkedHashMap<>();
         list(parsed.get("sheets")).forEach(row -> next.put(safe(row.get("key")), row));
-        Set<String> sheetKeys = new java.util.LinkedHashSet<>(previous.keySet());
+        // Outside a scoped rerun, the absence of a sheet is not evidence of removal.
+        boolean partial = parsed.get("requestedFloors") instanceof List<?> requested && !requested.isEmpty();
+        Set<String> sheetKeys = new java.util.LinkedHashSet<>();
+        if (!partial) sheetKeys.addAll(previous.keySet());
         sheetKeys.addAll(next.keySet());
         List<Map<String, Object>> sheets = new ArrayList<>();
         for (String key : sheetKeys) {
@@ -804,6 +849,7 @@ public class CadImportService {
             left join cad_candidate_evidence ev on ev.job_id = r.job_id and ev.candidate_type = 'ROOM' and ev.candidate_id = r.id
             where r.source_sheet_id = ? order by r.id
             """, sheetId);
+        if (selection instanceof Map<?, ?> options && Boolean.TRUE.equals(options.get("pointsOnly"))) rooms = List.of();
         var points = jdbcTemplate.queryForList("""
             select p.id, p.engine_key, p.source_entity_handle, p.cad_local_id as source_label, p.source_x, p.source_y,
                 p.action, p.confirmed, p.target_info_point_id as binding, p.review_protected, p.selected,
@@ -979,7 +1025,8 @@ public class CadImportService {
                 sheet.put("previewUrl", publicOutputBase(id) + token + "/" + preview.getFileName());
                 adoptNewSheet(id, job, sheet, sheetIds);
             } else {
-                adoptCandidate(id, job, choice, sheet, changes.get(choice.sheetKey()), sheetIds);
+                adoptCandidate(id, job, choice, sheet, changes.get(choice.sheetKey()), sheetIds,
+                    selection instanceof Map<?, ?> options && Boolean.TRUE.equals(options.get("pointsOnly")));
             }
             adoptionRecords.add(Map.of("sheetKey", choice.sheetKey(), "kind", choice.kind().name(),
                 "key", choice.key(), "decision", choice.decision().name()));
@@ -1014,7 +1061,7 @@ public class CadImportService {
     }
 
     private void adoptCandidate(long jobId, Map<String, Object> job, CadRecognitionAdoption.Choice choice,
-                                Map<String, Object> sheet, Map<String, Object> diff, Map<String, Long> sheetIds) {
+                                Map<String, Object> sheet, Map<String, Object> diff, Map<String, Long> sheetIds, boolean pointsOnly) {
         boolean room = choice.kind() == CadRecognitionAdoption.Kind.ROOM;
         String family = room ? "rooms" : "points";
         if (diff == null || !(diff.get(family) instanceof Map<?, ?> group)) {
@@ -1052,13 +1099,13 @@ public class CadImportService {
                 Map.of("floorKey", sheet.get("floorKey"), family, List.of(proposed)), job, sheetIds, true);
         } else {
             long candidate = ((Number) ((List<?>) change.get("candidateIds")).get(0)).longValue();
-            updateRecognizedCandidate(jobId, job, table, room, floor, sheetId, sheetIds, candidate, sheet, proposed);
+            updateRecognizedCandidate(jobId, job, table, room, floor, sheetId, sheetIds, candidate, sheet, proposed, pointsOnly);
         }
     }
 
     private void updateRecognizedCandidate(long jobId, Map<String, Object> job, String table, boolean room, long floor,
                                            long sheetId, Map<String, Long> sheetIds, long candidate,
-                                           Map<String, Object> sheet, Map<String, Object> proposed) {
+                                           Map<String, Object> sheet, Map<String, Object> proposed, boolean pointsOnly) {
         Long coordinateSheet = sheetIds.getOrDefault(safe(proposed.get("coordinateSheetKey")), sheetId);
         jdbcTemplate.update("""
             update %s set engine_key = ?, source_entity_handle = ?, source_x = ?, source_y = ?,
@@ -1086,9 +1133,9 @@ public class CadImportService {
             String code = label.isBlank() ? "" : normalizeCode(safe(job.get("buildingCode")) + "-" + sheet.get("floorKey") + "-" + typeCode(type) + "-" + label);
             jdbcTemplate.update("""
                 update cad_info_point_candidates set cad_local_id = ?, proposed_code = ?, service_type = ?, symbol_key = ?,
-                    room_candidate_id = (select id from cad_room_candidates where floor_candidate_id = ? and source_sheet_id = ?
-                        and engine_key = ? and selected and action <> 'SKIP' order by id limit 1) where id = ?
-                """, label.isBlank() ? null : abbreviate(label, 128), code, type, proposed.get("symbolKey"), floor, sheetId, proposed.get("roomKey"), candidate);
+                    room_candidate_id = case when ? then room_candidate_id else (select id from cad_room_candidates where floor_candidate_id = ? and source_sheet_id = ?
+                        and engine_key = ? and selected and action <> 'SKIP' order by id limit 1) end where id = ?
+                """, label.isBlank() ? null : abbreviate(label, 128), code, type, proposed.get("symbolKey"), pointsOnly, floor, sheetId, proposed.get("roomKey"), candidate);
         }
         String kind = room ? "ROOM" : "POINT";
         jdbcTemplate.update("delete from cad_candidate_evidence where job_id = ? and candidate_type = ? and candidate_id = ?", jobId, kind, candidate);
@@ -1714,10 +1761,30 @@ public class CadImportService {
         }
     }
 
+    private Map<String, Object> mappingEvidence(Long jobId, Long floorId) {
+        return one("""
+            select f.floor_key as "floorKey", f.proposed_floor_no as "proposedFloorNo", f.primary_sheet_id as "primarySheetId",
+                f.target_floor_id as "targetFloorId", f.action, j.original_file_name as "originalFileName",
+                (select count(*) from cad_floor_candidates where job_id=j.id) as total
+            from cad_floor_candidates f join cad_import_jobs j on f.job_id=j.id where j.id=? and f.id=?
+            """, jobId, floorId);
+    }
+
+    private String mappingSignature(Map<String, Object> mapping) {
+        return CadReviewAssistance.mappingKey(mapping, mapping, integer(mapping.get("total")));
+    }
+
     private List<String> validatePublishReadiness(Long jobId, Long buildingId) {
         List<String> issues = new ArrayList<>();
         List<Map<String, Object>> floors = jdbcTemplate.queryForList(
-            "select * from cad_floor_candidates where job_id = ? and selected = true and action <> 'SKIP'", jobId
+            """
+                select f.*, f.floor_key as "floorKey", f.proposed_floor_no as "proposedFloorNo",
+                    f.primary_sheet_id as "primarySheetId", f.target_floor_id as "targetFloorId",
+                    j.original_file_name as "originalFileName",
+                    (select count(*) from cad_floor_candidates where job_id=j.id) as total
+                from cad_floor_candidates f join cad_import_jobs j on j.id=f.job_id
+                where f.job_id=? and f.selected and f.action <> 'SKIP'
+                """, jobId
         );
         if (floors.isEmpty()) {
             issues.add("至少选择一个楼层");
@@ -1729,6 +1796,13 @@ public class CadImportService {
         }
         for (Map<String, Object> floor : floors) {
             Long floorCandidateId = number(floor.get("id"));
+            String mapping = mappingSignature(floor);
+            if (!mapping.isEmpty() && !mapping.equals(floor.get("reviewed_mapping"))) {
+                issues.add(floor.get("proposed_name") + " 文件名、识别楼层或发布楼层不一致，请核对目标楼层");
+            }
+            if (count("select count(*) from cad_room_candidates where floor_candidate_id=? and selected and action='CREATE' and btrim(proposed_name)='待命名空间'", floorCandidateId) > 0) {
+                issues.add(floor.get("proposed_name") + " 请为纳入的新房间命名或不采用");
+            }
             for (String table : List.of("cad_room_candidates", "cad_info_point_candidates")) {
                 int unresolved = count("select count(*) from " + table + " where floor_candidate_id = ? and selected = true and action <> 'SKIP' and (confirmed = false or btrim(proposed_code) = '' or coordinate_sheet_id is distinct from ? or x_percent is null or y_percent is null)", floorCandidateId, floor.get("primary_sheet_id"));
                 if (unresolved > 0) {
@@ -2079,6 +2153,31 @@ public class CadImportService {
             return databaseValue;
         }
         return json(value);
+    }
+
+    private void prepareFloorCodes(Map<String, Object> job, List<Map<String, Object>> edits, Long scope, Set<String> codes) {
+        for (var floor : list(job.get("floors"))) {
+            if (!Objects.equals(number(floor.get("id")), scope)) continue;
+            var edited = edits.stream().filter(f -> Objects.equals(number(f.get("id")), scope)).findFirst().orElse(floor);
+            Long no = number(edited.getOrDefault("proposedFloorNo", floor.get("proposedFloorNo")));
+            if (no == null || no == 0) return;
+            String target = no < 0 ? "B" + -no : "F" + no;
+            String source = safe(floor.get("floorKey"));
+            if (target.equals(source)) return;
+            String prefix = safe(job.get("buildingCode")) + "-";
+            for (var point : list(floor.get("points"))) {
+                String local = safe(point.get("cadLocalId"));
+                if (local.isBlank() || Boolean.TRUE.equals(point.get("confirmed")) || Boolean.TRUE.equals(point.get("reviewProtected"))) continue;
+                String suffix = "-" + typeCode(safe(point.get("serviceType"))) + "-" + local;
+                String original = normalizeCode(prefix + source + suffix);
+                String next = normalizeCode(prefix + target + suffix);
+                if (!original.equals(next) && original.equals(point.get("proposedCode"))) {
+                    point.put("generatedCode", original);
+                    point.put("targetCode", next);
+                    codes.add(next);
+                }
+            }
+        }
     }
 
     private String normalizeCode(String value) {

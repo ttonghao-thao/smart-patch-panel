@@ -92,7 +92,8 @@ class FinalSchemaBaselineTest {
                     "V24__type_icons_access.sql", "V25__retire_legacy_point_types.sql", "V26__dtu_monitor.sql",
                     "V27__register_gaps.sql", "V28__runtime_panel_offline.sql", "V29__dtu_last_online.sql",
                     "V30__sparse_panel_census.sql",
-                    "V31__physical_panel_inventory.sql", "V32__rack_domains.sql", "V33__cross_rack.sql", "V34__mib_evidence.sql", "V35__rack_mapping_reviews.sql");
+                    "V31__physical_panel_inventory.sql", "V32__rack_domains.sql", "V33__cross_rack.sql", "V34__mib_evidence.sql", "V35__rack_mapping_reviews.sql",
+                    "V36__cad_floor_review.sql");
         }
     }
 

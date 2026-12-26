@@ -98,7 +98,7 @@ class CadImportReviewTest {
     @Test void unconfirmedOrUnregisteredCandidatesBlockPublication() {
         when(jdbc.queryForList(anyString(), any(Object[].class))).thenAnswer(invocation -> {
             String sql = invocation.getArgument(0);
-            if (sql.startsWith("select * from cad_floor_candidates")) return List.of(Map.of("id", 1L, "proposed_name", "一层", "proposed_floor_no", 1, "action", "CREATE", "primary_sheet_id", 10L, "detected_label", "1层"));
+            if (sql.contains("from cad_floor_candidates f join cad_import_jobs j")) return List.of(Map.of("id", 1L, "proposed_name", "一层", "proposed_floor_no", 1, "action", "CREATE", "primary_sheet_id", 10L, "detected_label", "1层"));
             return List.of();
         });
         when(jdbc.queryForObject(anyString(), eq(Integer.class), any(Object[].class))).thenAnswer(invocation -> {
@@ -170,7 +170,7 @@ class CadImportReviewTest {
         when(jdbc.queryForList(anyString(), any(Object[].class))).thenAnswer(invocation -> {
             String sql = invocation.getArgument(0);
             if (sql.contains("for update")) return List.of(Map.of("status", "READY_TO_PUBLISH", "reviewVersion", 2L, "buildingId", 8L));
-            if (sql.startsWith("select * from cad_floor_candidates")) return List.of(Map.of("id", 1L, "proposed_name", "1层", "proposed_floor_no", 1, "action", "CREATE", "primary_sheet_id", 10L, "detected_label", "1层"));
+            if (sql.contains("from cad_floor_candidates f join cad_import_jobs j")) return List.of(Map.of("id", 1L, "proposed_name", "1层", "proposed_floor_no", 1, "action", "CREATE", "primary_sheet_id", 10L, "detected_label", "1层"));
             return List.of();
         });
         capacityCounts(3, 0, 5);

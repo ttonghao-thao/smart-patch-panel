@@ -128,10 +128,10 @@ class Drawing:
         self.coverage: Counter[str] = Counter()
         self.layouts: dict[str, list[Entity]] = {}
 
-    def read(self, layout):
+    def read(self, layout, roots=None):
         result: list[Entity] = []
         for i, raw in enumerate(layout):
-            if isinstance(raw, DXFGraphic):
+            if isinstance(raw, DXFGraphic) and (roots is None or source_handle(raw, str(i)) in roots):
                 self.expand(raw, layout.name, result, (), (), None, "0", str(i))
         self.layouts[layout.name] = result
 

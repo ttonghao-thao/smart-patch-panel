@@ -21,7 +21,7 @@ import { Icon, Circle as CircleStyle, Fill, Stroke, Style, Text } from 'ol/style
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 
 const catalog = useBasicData('info-point-types')
-const props = defineProps<{ url?: string; markers?: { key: string; x: number; y: number; label: string; serviceType?: string; confirmed: boolean; highlight?: boolean }[]; selectedKey?: string; shapes?: CadShape[];
+const props = defineProps<{ url?: string; markers?: { key: string; x: number; y: number; label: string; serviceType?: string; confirmed: boolean; highlight?: boolean; textOnly?: boolean }[]; selectedKey?: string; shapes?: CadShape[];
   interaction?: 'box' | 'draw-room' | 'edit-room' | 'move-marker'; interactionKey?: string }>();
 const emit = defineEmits<{
   select: [key: string]; pick: [x: number, y: number]; box: [bounds: CadBounds];
@@ -49,10 +49,11 @@ function drawShapes() {
       : new LineString(row.geometry.coordinates.map(world));
     const f = new Feature(geometry);
     f.setId(row.key);
-    const color = row.kind === 'room' ? '#1d70c2' : '#087f75';
+    const selected = row.key === props.selectedKey;
+    const color = selected ? '#df6b16' : row.kind === 'room' && !row.wiring ? '#1d70c2' : '#087f75';
     f.setStyle(new Style({
-      stroke: new Stroke({ color, width: row.kind === 'route' ? 3 : 2 }),
-      fill: row.kind === 'room' ? new Fill({ color: 'rgba(29,112,194,0.13)' }) : undefined
+      stroke: new Stroke({ color, width: selected || row.kind === 'route' ? 3 : 1.5, lineDash: row.uncertain ? [5, 4] : undefined }),
+      fill: row.kind === 'room' ? new Fill({ color: selected ? '#df6b1638' : row.wiring ? '#087f752b' : '#1d70c21c' }) : undefined
     }));
     shapes.addFeature(f);
   }
@@ -102,13 +103,27 @@ function drawMarkers() {
     const feature = new Feature(new Point([marker.x / 100 * extent[2]!, (100 - marker.y) / 100 * extent[3]!]));
     feature.setId(marker.key);
     const selected = marker.key === props.selectedKey;
+    if (marker.key.startsWith('R') || marker.textOnly) {
+      const bounded = props.shapes?.some(shape => shape.key === marker.key);
+      const active = selected || marker.highlight;
+      feature.setStyle(new Style({ zIndex: active ? 3 : 0, text: new Text({
+        text: marker.textOnly ? '待核 · ' + marker.label : marker.label,
+        font: active ? 'bold 13px sans-serif' : '12px sans-serif',
+        fill: new Fill({ color: active ? '#9a460d' : '#163d5a' }),
+        backgroundFill: new Fill({ color: '#ffffffeb' }),
+        backgroundStroke: new Stroke({ color: active ? '#df6b16' : '#7399b7', lineDash: bounded ? undefined : [3, 3] }),
+        padding: [3, 5, 3, 5], declutterMode: active ? 'none' : 'declutter'
+      }) }));
+      vectors.addFeature(feature);
+      continue;
+    }
     const image = marker.serviceType?.trim()
-      ? new Icon({src:markerImage(catalog.lookup(marker.serviceType),marker.confirmed), scale:selected ? .44 : .32, anchor:[.5,.5]})
+      ? new Icon({src:markerImage(catalog.lookup(marker.serviceType),marker.confirmed), declutterMode:'none', scale:selected ? .44 : .32, anchor:[.5,.5]})
       : new CircleStyle({ radius: selected ? 9 : 5, fill: new Fill({ color: marker.confirmed ? '#16804a' : '#df6b16' }), stroke: new Stroke({ color: '#fff', width: 2 }) });
     // Batch proposals wear a ring so the reviewer can spot every candidate a list would change.
     const ring = marker.highlight ? new Style({ image: new CircleStyle({ radius: 15, fill: undefined, stroke: new Stroke({ color: '#e6a23c', width: 3 }) }) }) : undefined;
     const caption = selected ? new Style({ text: new Text({ text: marker.label, offsetY: -18, fill: new Fill({ color: '#111' }), stroke: new Stroke({ color: '#fff', width: 3 }) }) }) : undefined;
-    const styles = [new Style({ image })];
+    const styles = [new Style({ image, zIndex: 2 })];
     if (ring) styles.push(ring);
     if (caption) styles.push(caption);
     feature.setStyle(styles);
@@ -141,7 +156,7 @@ async function buildMap() {
   map = new OlMap({
     target: target.value,
     controls: [],
-    layers: [new ImageLayer({ source }), new VectorLayer({ source: shapes }), new VectorLayer({ source: vectors })],
+    layers: [new ImageLayer({ source }), new VectorLayer({ source: shapes }), new VectorLayer({ source: vectors, declutter: true })],
     view: new View({ projection, center: [(extent[2] || 100) / 2, (extent[3] || 100) / 2], zoom: 2, minZoom: 1, maxZoom: 8 })
   });
   map.getView().fit(extent, { padding: [20, 20, 20, 20] });
@@ -180,7 +195,7 @@ watch(() => props.url, async (url) => {
 });
 
 onMounted(() => void buildMap());
-watch(() => props.shapes, drawShapes, { deep: true });
+watch(() => [props.shapes, props.selectedKey], () => { drawShapes(); drawMarkers(); }, { deep: true });
 watch(() => [props.interaction, props.interactionKey], configureInteraction);
 watch(catalog.entries, drawMarkers);
 watch(() => [props.markers, props.selectedKey], drawMarkers, { deep: true });
@@ -204,7 +219,7 @@ onBeforeUnmount(() => { generation++; map?.setTarget(undefined); });
 
 <style scoped>
 .cad-viewer { position: relative; min-height: 430px; overflow: hidden; border: 1px solid var(--el-border-color); border-radius: 6px; background: #f4f7fb; }
-.cad-viewer__canvas { width: 100%; height: 430px; }
+.cad-viewer__canvas { width: 100%; height: clamp(430px, 55vh, 800px); }
 .cad-viewer__tools { position: absolute; z-index: 2; top: 12px; right: 12px; display: flex; gap: 8px; }
 .cad-viewer__tools :deep(.el-button + .el-button) { margin-left: 0; }
 </style>
