@@ -581,7 +581,7 @@ onUnmounted(() => {
 .operation-cell {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   white-space: nowrap;
 }
 

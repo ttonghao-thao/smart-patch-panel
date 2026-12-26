@@ -75,6 +75,7 @@ async function setup(page: Page) {
         { id: 3, featureType: 'CABINET', targetId: null, sheetId: id, xPercent: 45, yPercent: 60 }
       ]);
     }
+    if (path === '/api/system/info-point-types/options') return send([]);
     counts.details++;
     if (path.endsWith('/markers')) return send([{ id: 1, targetType: 'ROOM', floorId: id, markerType: 'WIRING_ROOM',
       targetId: id * 10, targetName: '配线间', xPercent: 12, yPercent: 20 }]);

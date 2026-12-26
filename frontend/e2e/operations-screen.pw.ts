@@ -204,7 +204,11 @@ test.describe('screen with spatial data', () => {
     await page.getByRole('button', { name: '演示机柜', exact: true }).click();
     await expect(page.locator('.selection-metrics').getByText('1 / 2')).toBeVisible();
     await page.getByRole('button', { name: '查看机柜' }).click();
-    await expect(page).toHaveURL(/\/racks\?rackId=\d+$/);
+    // RackPage adds the selected device to the URL after resolving the rack.
+    await expect(page).toHaveURL(url => url.pathname === '/racks'
+      && /^[1-9]\d*$/.test(url.searchParams.get('rackId') ?? '')
+      && url.searchParams.get('view') === 'single');
+    await expect(page.getByText(/演示机柜.*CI-SCREEN-RACK/).first()).toBeVisible();
   });
 
   test('releases WebGL when changing buildings repeatedly', async ({ page }, info) => {

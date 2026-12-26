@@ -118,6 +118,11 @@ test('rack split panes preserve port geometry and remember the layout', async ({
     const rect = port.getBoundingClientRect();
     return [rect.x - frame.x, rect.y - frame.y, rect.width, rect.height].map((value) => Math.round(value * 10));
   });
+  // Pin the zoom to compare absolute port dimensions while the viewport changes.
+  const canvas = page.locator('[data-scroll-region="rack-canvas"]');
+  await expect(canvas.locator('.rack-stage')).toBeVisible();
+  await canvas.dispatchEvent('wheel', { deltaY: -5000 });
+  await expect.poll(() => canvas.evaluate(el => el.scrollHeight - el.clientHeight)).toBeGreaterThan(0);
   const initialGeometry = await geometry();
   const originalWidth = await width(navigator);
   const button = (await handle.boundingBox())!;
@@ -144,7 +149,9 @@ test('rack split panes preserve port geometry and remember the layout', async ({
   await expect.poll(() => width(navigator)).toBe(originalWidth);
   await expect(page.locator('.workbench-inspector')).toBeVisible();
   await page.getByText('显示机柜', { exact: true }).click();
-  const canvas = page.locator('[data-scroll-region="rack-canvas"]');
+  // The initial whole-rack view fits the viewport. Zoom in before checking vertical panning.
+  await expect(canvas.locator('.rack-stage')).toBeVisible();
+  await canvas.dispatchEvent('wheel', { deltaY: -5000 });
   await expect.poll(() => canvas.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeGreaterThan(0);
   await expectNoPageOverflow(page);
 });

@@ -80,7 +80,7 @@ test('refreshes device runtime status every ten seconds and prioritizes a manual
     await expect(page.getByRole('row').filter({ hasText: 'test-panel' }).locator('.el-tag__content').last()).toHaveText('在线');
 
     await page.getByRole('menuitem', { name: '基础资料' }).click();
-    await expect(page).toHaveURL(/\/system\/basic-data\/device-types$/);
+    await expect(page).toHaveURL(/\/system\/basic-data\/device-brands$/);
     await page.clock.fastForward(20_000);
     expect(requests).toHaveLength(4);
   } finally {
