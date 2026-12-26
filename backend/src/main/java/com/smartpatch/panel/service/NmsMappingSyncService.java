@@ -252,8 +252,9 @@ public class NmsMappingSyncService {
             long sample = payload.path("last_poll_time").asLong();
             if (!payload.path("online").asBoolean() || !panel.equals(payload.path("panel_id").asText())
                 || !java.util.Objects.equals(reply.get("address"), payload.path("address").asInt())
-                || sample <= number(review.get("issued_ms")) || sample > message.path("timestamp").asLong()
-                || sample > System.currentTimeMillis() + 30000) {
+                || sample <= number(review.get("issued_ms"))
+                || !com.smartpatch.panel.mqtt.MqttProtocolValidator.validPanelPoll(
+                    sample, message.path("timestamp").asLong(), System.currentTimeMillis())) {
                 throw conflict(panel + " 离线、身份不符或轮询时间未晚于查询，请核对设备时钟并重新采集");
             }
             var ports = payload.path("ports");

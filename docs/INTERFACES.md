@@ -116,7 +116,7 @@
 
 ## 实时通道与文件
 
-GET /api/port-overview/events为认证text/event-stream；只发变化标识，客户端合并通知后静默重读 REST，保留当前面板与交互状态。事件只用于刷新客户端数据。Nginx关闭此路径缓冲并透传Authorization。
+GET /api/port-overview/events为认证text/event-stream；只发变化标识，客户端合并通知后静默重读 REST，保留当前面板与交互状态。事件只用于刷新客户端数据。Nginx关闭此路径缓冲并透传Authorization。该流已提交后，MVC 在异步派发时处理已识别的客户端断连，不向断开的连接追加错误响应。
 
 /ws/racks按rackId订阅，/ws/alerts广播告警。浏览器先以Bearer JWT调用POST /api/realtime/tickets，再将返回ticket作为WebSocket query参数；服务端在握手时一次性消费，缺失、过期或复用均返回401，并将登录用户设为WebSocket Principal。默认有效期30秒，票据保存在单Backend进程内。公开/uploads由Backend本地文件服务提供；它与mobile公开详情一起属于明确可见范围，不是统一私有下载服务。证据：[WebSocketConfig.java](../backend/src/main/java/com/smartpatch/panel/config/WebSocketConfig.java)、[WebSocketTicketService.java](../backend/src/main/java/com/smartpatch/panel/security/WebSocketTicketService.java)、[realtime.ts](../frontend/src/utils/realtime.ts)、[nginx.conf](../frontend/nginx.conf)。
 
@@ -148,7 +148,7 @@ GET /api/port-overview/events为认证text/event-stream；只发变化标识，�
 | DTU STATUS | network_status、panel_online/offline、mqtt_connected、rs485_status；可选 CPU/内存及 panel_count（0～247，省略保留）；OTA和LWT按独立分支校验 |
 | EVENT | panel_id、port_id、event_id、event_type及jumper_uid/previous_jumper_uid；CONNECT新有旧空、DISCONNECT新空旧有、MOVE新旧均有且不同 |
 | ALARM | panel_id、port_id、alarm_type、severity、expected_jumper_uid、actual_jumper_uid；ILLEGAL_CONNECT实际UID与期望不同，ILLEGAL_DISCONNECT实际为空；WARNING/CRITICAL |
-| Panel STATUS | panel_id/position/address/online/last_poll_time/ports；ports含port_id、status、jumper_uid等快照字段 |
+| Panel STATUS | panel_id/position/address/online/last_poll_time/ports；采样与映射复核允许 last_poll_time 最多晚于 timestamp 1 ms；ports含port_id、status、jumper_uid等快照字段 |
 | Jumper STATUS | panels数组，逐面板panel_id/position/ports；保留端口观测，按已确认的活动配线架关系更新运行状态与核验；未知配线架等待带地址的REGISTER或Panel STATUS建档 |
 | ENV | temperature/humidity/sensor_update_time可缺；无采样时间只记日志，不写读数；有效湿度0～100 |
 | RESPONSE | original_msg_id、command、success、result、error_code、error_message；成功为success=true、error_code=0、对象result、null错误描述，BROADCAST_CONFIG幂等跳过为success=true且error_code=1011；失败为success=false、null或空对象result、非空错误描述，error_code缺省按0处理、非0须在白名单内；错误码白名单见Validator |

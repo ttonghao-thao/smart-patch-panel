@@ -7,6 +7,11 @@ import java.util.regex.Pattern;
 
 public final class MqttProtocolValidator {
 
+    // Some DTUs read the two clocks across a millisecond boundary. Keep the actual poll time.
+    public static boolean validPanelPoll(long poll, long timestamp, long now) {
+        return poll >= 946684800000L && poll <= now + 30000 && timestamp >= poll - 1;
+    }
+
     /** Highest Modbus slave address a DTU may report (protocol v3 1.2). */
     public static final int MAX_PANEL_ADDRESS = 247;
 

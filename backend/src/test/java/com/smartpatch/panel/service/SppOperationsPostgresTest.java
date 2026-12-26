@@ -179,4 +179,40 @@ class SppOperationsPostgresTest {
         assertThat(row).containsEntry("status", expected);
         return row;
     }
+
+    @org.springframework.boot.test.web.server.LocalServerPort int port;
+    @Autowired PortOverviewEventBroadcaster broadcaster;
+    @Autowired com.smartpatch.panel.security.JwtService jwt;
+
+    @Test
+    @org.junit.jupiter.api.extension.ExtendWith(org.springframework.boot.test.system.OutputCaptureExtension.class)
+    void disconnectedStreamDoesNotFailHttp(org.springframework.boot.test.system.CapturedOutput logs) throws Exception {
+        var user = new com.smartpatch.panel.model.entity.User();
+        user.setUsername("qa-sse");
+        user.setRole("ADMIN");
+        user.setId(jdbc.queryForObject("""
+            insert into app_user(username,password,name,role) values (?, 'disabled', 'QA', ?) returning id
+            """, Long.class, user.getUsername(), user.getRole()));
+        try (var client = new java.net.Socket("localhost", port)) {
+            client.setSoTimeout(5000);
+            client.setSoLinger(true, 0);
+            String request = "GET /api/port-overview/events HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer "
+                + jwt.generateToken(user) + "\r\nAccept: text/event-stream\r\n\r\n";
+            client.getOutputStream().write(request.getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+            var reader = new java.io.BufferedReader(new java.io.InputStreamReader(client.getInputStream()));
+            assertThat(reader.readLine()).contains("200");
+            while (!"event:connected".equals(java.util.Objects.requireNonNull(reader.readLine()))) {
+                // Read through headers and chunk framing before resetting the connection.
+            }
+        } finally {
+            jdbc.update("delete from app_user where id=?", user.getId());
+        }
+        for (int i = 0; i < 30 && broadcaster.connectionCount() > 0; i++) {
+            broadcaster.broadcast(Map.of("type", "PORT_STATUS"));
+            Thread.sleep(50);
+        }
+        assertThat(broadcaster.connectionCount()).isZero();
+        Thread.sleep(300); // Async redispatch runs after send has returned.
+        assertThat(logs.getAll()).doesNotContain("HTTP operation failed", "Servlet.service()");
+    }
 }

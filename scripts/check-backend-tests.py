@@ -10,13 +10,13 @@ SOURCES = BACKEND / "src/test/java"
 INTEGRATION_MINIMUM = {
     "service.AssetOwnershipPostgresTest": 6,
     "service.MonitoringPostgresTest": 55,
-    "service.SppOperationsPostgresTest": 2,
+    "service.SppOperationsPostgresTest": 3,
     "service.CadUploadPostgresTest": 3,
     "service.BasicDataPostgresTest": 2,
     "service.DtuConfigTaskPostgresTest": 1,
     "service.LinkHealthPostgresTest": 17,
     "rack.RfidLedgerPostgresTest": 1,
-    "rack.MultiRackPostgresTest": 20,
+    "rack.MultiRackPostgresTest": 22,
 }
 
 

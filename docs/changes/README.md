@@ -4,6 +4,8 @@
 
 ## 索引
 
+- [MQTT-PORT-02 面板采样保护与 SSE-01 断连处理](2026-12-25-u2-sse.md)
+
 - [CAD-10 复核批量操作与分级确认](2026-12-25-cad-batch-review.md)
 - [MQTT-V3 按 MQTT 协议 v3 适配平台](2026-12-24-mqtt-v3.md)
 

@@ -556,4 +556,56 @@ class MultiRackPostgresTest {
         assertEquals(PortStatusView.RfidDisplay.CORRECT, statuses.statusesForRack(2L).get(0).rfid().displayStatus());
         verifyNoInteractions(gateway);
     }
+
+    @Test void millisecondBoundaryKeepsAllPanelSamplesVisible() {
+        preparePanel();
+        jdbc.execute("""
+            insert into ports(id,device_id,port_id,port_name,port_type)
+            select n+2,2,n,n::text,'RJ45' from generate_series(2,24) n
+            """);
+        var processor = panelProcessor();
+        var service = new PortLinkStatusService(jdbc);
+        long start = System.currentTimeMillis();
+        // Relative timings of the three U2 STATUS reports, with synthetic empty ports.
+        for (int delta : List.of(0, 5372, 10468)) {
+            long timestamp = start + delta;
+            long poll = timestamp + (delta == 5372 ? 1 : 0);
+            fullPanel(processor, timestamp, poll, "DISCONNECTED");
+            var ports = service.statusesForRack(2L);
+            assertEquals(24, ports.size());
+            for (var port : ports) {
+                assertEquals(poll, port.rfid().sampledAt());
+                assertTrue(port.rfid().evidenceFresh());
+            }
+        }
+    }
+
+    @Test void invalidPollPreservesBothProjectionsAndAlarms() {
+        preparePanel();
+        var processor = panelProcessor();
+        long start = System.currentTimeMillis();
+        fullPanel(processor, start, start, "DISCONNECTED");
+        for (String table : List.of("dtu_port_states", "nms_patch_panel_ports")) {
+            jdbc.update("update " + table + " set alarm_active=true");
+        }
+        for (long offset : List.of(2L, 5000L, -start)) {
+            long timestamp = start + (offset == 2 ? 10 : offset == 5000 ? 20 : 30);
+            fullPanel(processor, timestamp, timestamp + offset, "UNKNOWN");
+            for (String table : List.of("dtu_port_states", "nms_patch_panel_ports")) {
+                assertEquals(24, jdbc.queryForObject("select count(*) from " + table
+                    + " where physical_payload_timestamp=? and physical_status='DISCONNECTED' and alarm_active",
+                    Integer.class, start));
+            }
+        }
+    }
+
+    private void fullPanel(MqttMessageProcessor processor, long timestamp, long poll, String status) {
+        String ports = java.util.stream.IntStream.rangeClosed(1, 24)
+            .mapToObj(id -> "{\"port_id\":" + id + ",\"status\":\"" + status + "\",\"jumper_uid\":null}")
+            .collect(java.util.stream.Collectors.joining(","));
+        tx.executeWithoutResult(s -> processor.process("线架系统/QA/patchpanel/qa/PANEL_qa_3/status", """
+            {"msg_id":"full_%d","timestamp":%d,"type":"STATUS","dtu_id":"qa","payload":{
+             "panel_id":"PANEL_qa_3","address":3,"position":1,"online":true,"last_poll_time":%d,"ports":[%s]}}
+            """.formatted(timestamp, timestamp, poll, ports)));
+    }
 }

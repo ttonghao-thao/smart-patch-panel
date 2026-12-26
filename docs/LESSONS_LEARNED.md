@@ -4,6 +4,7 @@
 
 | 过去的问题 | 原因及今后应核查的证据 |
 |---|---|
+| 整架偶发未知但入站记录为 PROCESSED | 对齐设备时间、成功读卡时间和实际物理采样。空时间不能覆盖旧观测。SSE 发送端捕获异常后仍须验证容器异步派发。[现场回放与断连验收](changes/2026-12-25-u2-sse.md) |
 | 开启系统 SOCKS 代理后，本机后端的 PostgreSQL 用例全部报 `UnknownHostException: 127.0.0.1` | JDK 在 macOS 启动时读入系统代理。pgjdbc 对不在 `socksNonProxyHosts` 的主机不解析地址，JDK 17 又拒绝未解析地址。先用 JDBC 探针区分连接层与用例；本地运行以 `JAVA_TOOL_OPTIONS=-DsocksNonProxyHosts=localhost|127.*|[::1]` 补回环例外，不改项目配置，也不跳过集成用例。[CAD-10](changes/2026-12-25-cad-batch-review.md) |
 | 取消“纳入”后该行在保存前就消失 | 批量状态切换的隐藏条件依赖已保存的结果，不能用当前草稿。浏览器用例应覆盖“未保存修改阻止删除”这类跨保存边界的路径。[CAD-10](changes/2026-12-25-cad-batch-review.md) |
 | 多柜打开后只有首柜立即订阅 | 多条连接并发申请一次性票据时，通用 POST 防重会拦截后续申请。测试应在自动重连前核对所有机柜已订阅，同时验证普通写请求仍防重。[RACK-05](changes/2026-12-21-rack-ui.md) |

@@ -212,6 +212,8 @@ mib_neighbors 每行引用一个交换机或接入设备，保留三层 ifIndex�
 
 ## 机柜 RFID 观测与预览
 
+面板 STATUS 的无效轮询时间不能覆盖两张端口状态表的物理状态、UID 和采样时间，也不能解除告警或完成核验。已有观测按原时间过期，真实离线仍显示未知。
+
 PortStatusView.rfid 独立表达实测、期望、待下发、已应用、物理状态、告警、采样和显示原因。未规划插入仍是无规划，显示异常。离线或过期保留证据并显示未知。直接连接的交换机口不推断 RFID。
 
 [V35](../backend/src/main/resources/db/final-schema/V35__rack_mapping_reviews.sql) 新增 rack_mapping_reviews。query_id 关联查询命令及操作人，target_scope 固定面板端口、规划版本和资产归属，review_id 绑定一次性 snapshot，approved_ids、consumed_at、sync_id 关联审批与下发。link_id 为空时覆盖真实 DTU 全部面板。查询发布后五分钟内有效，后续同 DTU 读面板命令或掉线会使其失效。相同物理语义的同值更新允许时间和消息 ID 前进。

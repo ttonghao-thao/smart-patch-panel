@@ -32,6 +32,7 @@ public class OperationFailureFilter extends OncePerRequestFilter implements WebM
             request.setAttribute(FAILURE, error);
             return null;
         });
+        resolvers.add(new PortOverviewSseDisconnectExceptionResolver());
     }
 
     @Override

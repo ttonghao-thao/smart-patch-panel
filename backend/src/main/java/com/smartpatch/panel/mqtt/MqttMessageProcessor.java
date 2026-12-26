@@ -467,7 +467,14 @@ public class MqttMessageProcessor {
         Long lastPollTime = longValue(payload, "last_poll_time");
         if (conflicts(dtuId, panelId, address, envelope.timestamp())) return;
         if (envelope.timestamp()>System.currentTimeMillis()+30000) return;
-        if (lastPollTime != null && (lastPollTime < 946684800000L || lastPollTime > envelope.timestamp())) lastPollTime = null;
+        if (lastPollTime == null || !MqttProtocolValidator.validPanelPoll(
+                lastPollTime, envelope.timestamp(), System.currentTimeMillis())) {
+            log.warn("MQTT invalid panel poll time dtu={} panel={} msgId={} timestamp={} poll={}",
+                envelope.dtuId(), panelId, envelope.msgId(), envelope.timestamp(), lastPollTime);
+            lastPollTime = null;
+        } else if (lastPollTime > envelope.timestamp()) {
+            log.debug("MQTT panel poll 1ms ahead dtu={} panel={} msgId={}", envelope.dtuId(), panelId, envelope.msgId());
+        }
         String panelAssetId = panelAssetId(envelope.dtuId(), address);
         Long panelDeviceId = boundPanelDevice(dtuId,address,topic.customerId(),panelAssetId);
         if (!jdbcTemplate.queryForList("""
@@ -489,6 +496,12 @@ public class MqttMessageProcessor {
         Long nmsPanelId = upsertNmsPanel(topic.customerId(), dtuId, panelDeviceId, panelId, address, position, online, lastPollTime);
         deviceManagementService.inheritPanelModel(dtuId, panelDeviceId);
         upsertRs485Node(topic.customerId(), dtuId, nmsPanelId, panelId, address, online, lastPollTime);
+        // Preserve panel presence (including offline) without replacing observations or satisfying a query.
+        if (lastPollTime == null) {
+            applicationEventPublisher.publishEvent(PortOverviewChanged.panel(
+                "PANEL_STATUS", dtuId, panelId, List.of(), envelope.timestamp()));
+            return;
+        }
         List<Integer> changedPortIds = applyPortSnapshots(topic, envelope, dtuId, panelId,
             payload.get("ports"), lastPollTime, true, "PANEL_STATUS");
         Long commandId = statusCommandTracker.complete(dtuId, MqttStatusCommandTracker.PANEL_STATUS, panelId, envelope.msgId());
@@ -536,7 +549,7 @@ public class MqttMessageProcessor {
     }
 
     private List<Integer> applyPortSnapshots(MqttTopic topic, MqttEnvelope envelope, Long dtuId, String panelId,
-                                             JsonNode ports, Long sample, boolean bound, String source) {
+                                             JsonNode ports, long sample, boolean bound, String source) {
         Map<Integer, JsonNode> indexed = new LinkedHashMap<>();
         var duplicates = new java.util.HashSet<Integer>();
         for (JsonNode port : ports) {
@@ -1026,7 +1039,7 @@ public class MqttMessageProcessor {
         String jumperUid,
         String previousJumperUid,
         String eventId,
-        Long payloadTimestamp
+        long payloadTimestamp
     ) {
         jdbcTemplate.update(
             """
@@ -1046,7 +1059,6 @@ public class MqttMessageProcessor {
                 last_seen_at = now(),
                 updated_at = now()
             where dtu_port_states.physical_payload_timestamp is null
-               or excluded.physical_payload_timestamp is null
                or excluded.physical_payload_timestamp > dtu_port_states.physical_payload_timestamp
             """,
             dtuId, panelId, portId, "UNKNOWN".equals(physicalStatus) ? "UNKNOWN" : status, jumperUid, previousJumperUid, eventId,
@@ -1139,23 +1151,18 @@ public class MqttMessageProcessor {
             ) values (?, ?, ?, ?, ?, 'ILLEGAL', ?, ?, ?, true, ?, ?, ?, ?, now(), now())
             on conflict (dtu_id, panel_id, port_id) do update set
                 status = case when dtu_port_states.physical_payload_timestamp is null
-                                  or excluded.physical_payload_timestamp is null
                                   or excluded.physical_payload_timestamp > dtu_port_states.physical_payload_timestamp
                               then excluded.status else dtu_port_states.status end,
                 jumper_uid = case when dtu_port_states.physical_payload_timestamp is null
-                                      or excluded.physical_payload_timestamp is null
                                       or excluded.physical_payload_timestamp > dtu_port_states.physical_payload_timestamp
                                   then excluded.jumper_uid else dtu_port_states.jumper_uid end,
                 raw_dtu_status = case when dtu_port_states.physical_payload_timestamp is null
-                                          or excluded.physical_payload_timestamp is null
                                           or excluded.physical_payload_timestamp > dtu_port_states.physical_payload_timestamp
                                       then excluded.raw_dtu_status else dtu_port_states.raw_dtu_status end,
                 physical_status = case when dtu_port_states.physical_payload_timestamp is null
-                                           or excluded.physical_payload_timestamp is null
                                            or excluded.physical_payload_timestamp > dtu_port_states.physical_payload_timestamp
                                        then excluded.physical_status else dtu_port_states.physical_status end,
                 physical_payload_timestamp = case when dtu_port_states.physical_payload_timestamp is null
-                                                       or excluded.physical_payload_timestamp is null
                                                        or excluded.physical_payload_timestamp > dtu_port_states.physical_payload_timestamp
                                                    then excluded.physical_payload_timestamp else dtu_port_states.physical_payload_timestamp end,
                 compliance_status = case when dtu_port_states.compliance_payload_timestamp is null
@@ -1315,7 +1322,7 @@ public class MqttMessageProcessor {
         String physicalStatus,
         String eventType,
         String eventId,
-        Long payloadTimestamp
+        long payloadTimestamp
     ) {
         jdbcTemplate.update(
             """
@@ -1336,7 +1343,6 @@ public class MqttMessageProcessor {
                 status = excluded.status,
                 updated_at = now()
             where nms_patch_panel_ports.physical_payload_timestamp is null
-                or excluded.physical_payload_timestamp is null
                 or excluded.physical_payload_timestamp > nms_patch_panel_ports.physical_payload_timestamp
             """,
             customerDbId(customerCode),
@@ -1370,19 +1376,15 @@ public class MqttMessageProcessor {
             ) values (?, (select id from nms_patch_panels where panel_code = ?), ?, ?, ?, ?, ?, 'ILLEGAL', ?, ?, ?, true, ?, ?, ?, ?, now(), ?, now())
             on conflict (panel_id, port_no) do update set
                 actual_jumper_uid = case when nms_patch_panel_ports.physical_payload_timestamp is null
-                                             or excluded.physical_payload_timestamp is null
                                              or excluded.physical_payload_timestamp > nms_patch_panel_ports.physical_payload_timestamp
                                          then excluded.actual_jumper_uid else nms_patch_panel_ports.actual_jumper_uid end,
                 raw_dtu_status = case when nms_patch_panel_ports.physical_payload_timestamp is null
-                                          or excluded.physical_payload_timestamp is null
                                           or excluded.physical_payload_timestamp > nms_patch_panel_ports.physical_payload_timestamp
                                       then excluded.raw_dtu_status else nms_patch_panel_ports.raw_dtu_status end,
                 physical_status = case when nms_patch_panel_ports.physical_payload_timestamp is null
-                                           or excluded.physical_payload_timestamp is null
                                            or excluded.physical_payload_timestamp > nms_patch_panel_ports.physical_payload_timestamp
                                        then excluded.physical_status else nms_patch_panel_ports.physical_status end,
                 physical_payload_timestamp = case when nms_patch_panel_ports.physical_payload_timestamp is null
-                                                       or excluded.physical_payload_timestamp is null
                                                        or excluded.physical_payload_timestamp > nms_patch_panel_ports.physical_payload_timestamp
                                                    then excluded.physical_payload_timestamp else nms_patch_panel_ports.physical_payload_timestamp end,
                 compliance_status = case when nms_patch_panel_ports.compliance_payload_timestamp is null
