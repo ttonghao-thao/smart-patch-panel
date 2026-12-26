@@ -252,6 +252,12 @@ public class CadImportService {
                 }
             }
         }
+        for (var plan : mapPlans(id)) {
+            plan.put("issue", mapIssue(plan));
+            if (bool(plan.get("stale"))) plan.put("policy", "KEEP");
+            floors.stream().filter(f -> f.get("id").equals(plan.get("id"))).findFirst()
+                .ifPresent(f -> f.put("mapPlan", plan));
+        }
         result.put("floors", floors);
         result.put("existingFloors", existingFloors(number(result.get("buildingId"))));
         result.put("existingRooms", existingRooms(number(result.get("buildingId"))));
@@ -335,7 +341,68 @@ public class CadImportService {
     }
 
     private List<Map<String, Object>> existingFloors(Long buildingId) {
-        return jdbcTemplate.queryForList("select id, building_id as \"buildingId\", name, floor_no as \"floorNo\" from floors where building_id = ? order by floor_no, id", buildingId);
+        return jdbcTemplate.queryForList("""
+            select f.id, f.building_id as "buildingId", f.name, f.floor_no as "floorNo",
+                m.id as "mapId", m.file_url as "mapUrl", m.version_no as "mapVersion",
+                (select count(*) from rooms where floor_id=f.id) as "roomCount",
+                (select count(*) from racks r join rooms a on a.id=r.room_id where a.floor_id=f.id) as "rackCount",
+                (select count(*) from info_points where floor_id=f.id) as "pointCount"
+            from floors f left join lateral (
+                select id,file_url,version_no from map_assets where floor_id=f.id and is_active order by id desc limit 1
+            ) m on true where f.building_id=? order by f.floor_no,f.id
+            """, buildingId);
+    }
+
+    // The draft binds the decision to the actual map, including the absence of a map.
+    private void saveMapPlans(long jobId, List<Map<String, Object>> floors) {
+        for (var floor : floors) {
+            if (!"MATCH".equals(floor.get("action"))) continue;
+            String policy = safe(floor.get("mapPolicy"));
+            if (policy.isBlank()) policy = "KEEP";
+            if (!Set.of("KEEP", "UPDATE").contains(policy)) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "户型图处理方式无效");
+            }
+            Long map = number(floor.get("expectedMapId"));
+            if ("UPDATE".equals(policy) && map == null) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "请重新核对待更新的户型图");
+            }
+            jdbcTemplate.update("""
+                update cad_import_jobs set summary_json=jsonb_set(summary_json, '{mapPlans}',
+                    coalesce(summary_json->'mapPlans','{}'::jsonb) || jsonb_build_object(?::text, ?::jsonb))
+                where id=?
+                """, String.valueOf(floor.get("id")), json(Map.of("policy", policy, "mapId", map == null ? 0L : map)), jobId);
+        }
+    }
+
+    private List<Map<String, Object>> mapPlans(long jobId) {
+        return jdbcTemplate.queryForList("""
+            select f.id, f.proposed_name as name, m.id as "mapId", m.file_url as "previousUrl",
+                s.preview_url as "nextUrl", plan.value->>'policy' as policy,
+                coalesce((plan.value->>'mapId')::bigint,0) <> coalesce(m.id,0) as stale,
+                coalesce(m.checksum_sha256=j.checksum_sha256 and m.checksum_sha256 <> ''
+                    and old.sheet_key=s.sheet_key and old.layout_name is not distinct from s.layout_name
+                    and m.bounds_json=s.bounds_json and s.bounds_json ??& array['minX','minY','maxX','maxY'],false) as aligned,
+                exists(select 1 from floor_plan_markers where floor_id=f.target_floor_id)
+                  or exists(select 1 from info_points where floor_id=f.target_floor_id and (x_percent is not null or y_percent is not null))
+                  or exists(select 1 from cad_floor_plan_features where floor_id=f.target_floor_id) as positioned
+            from cad_floor_candidates f join cad_import_jobs j on j.id=f.job_id
+            left join cad_import_sheets s on s.id=f.primary_sheet_id and s.job_id=f.job_id
+            left join lateral (select j.summary_json->'mapPlans'->(f.id::text) as value) plan on true
+            left join lateral (select * from map_assets where floor_id=f.target_floor_id and is_active order by id desc limit 1) m on true
+            left join cad_import_sheets old on old.id=m.source_sheet_id
+            where f.job_id=? and f.selected and f.action='MATCH'
+            """, jobId);
+    }
+
+    private String mapIssue(Map<String, Object> plan) {
+        if (bool(plan.get("stale"))) return "户型图版本已变化，请刷新并重新保存关联方案";
+        if (safe(plan.get("nextUrl")).isBlank()) return "缺少主图预览，请核对来源图纸";
+        if (bool(plan.get("aligned"))) return "";
+        boolean keeping = plan.get("mapId") != null && !"UPDATE".equals(plan.get("policy"));
+        if (keeping || bool(plan.get("positioned"))) {
+            return "无法证明新旧坐标一致。请核对同源图框，有既有定位时禁止覆盖；无定位时可显式更新";
+        }
+        return "";
     }
 
     private List<Map<String, Object>> existingRooms(Long buildingId) {
@@ -360,6 +427,7 @@ public class CadImportService {
         updateRooms(id, list(payload.get("rooms")));
         updatePoints(id, list(payload.get("points")));
         updateFloors(id, list(payload.get("floors")));
+        saveMapPlans(id, list(payload.get("floors")));
         for (var row : list(payload.get("floors"))) {
             if (Boolean.FALSE.equals(row.get("mappingAcknowledged"))) {
                 jdbcTemplate.update("update cad_floor_candidates set reviewed_mapping=null where id=? and job_id=? and reviewed_mapping is not null",
@@ -452,7 +520,18 @@ public class CadImportService {
         requireStatus(job, Set.of("READY_TO_PUBLISH"), "任务尚未达到可发布状态，请先完成复核");
         Long buildingId = number(job.get("buildingId"));
         jdbcTemplate.queryForList("select id from buildings where id = ? for update", buildingId);
+        jdbcTemplate.queryForList("""
+            select id from floors where building_id=? and id in (
+                select target_floor_id from cad_floor_candidates where job_id=? and selected and action='MATCH'
+            ) order by id for update
+            """, buildingId, id);
+        jdbcTemplate.queryForList("""
+            select id from map_assets where floor_id in (
+                select target_floor_id from cad_floor_candidates where job_id=? and selected and action='MATCH'
+            ) order by id for update
+            """, id);
         List<String> issues = validatePublishReadiness(id, buildingId);
+        var plans = mapPlans(id);
         if (!issues.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, String.join("；", issues));
         }
@@ -492,7 +571,9 @@ public class CadImportService {
             floorBindings.put(candidateId, floorId);
             bind(id, "FLOOR", candidateId, "FLOOR", floorId, null);
             Long sheetId = number(floor.get("primary_sheet_id"));
-            if (sheetId != null) {
+            boolean keep = plans.stream().anyMatch(plan -> candidateId.equals(plan.get("id"))
+                && plan.get("mapId") != null && !"UPDATE".equals(plan.get("policy")));
+            if (sheetId != null && !keep) {
                 Map<String, Object> sheet = one(
                     "select preview_url, sheet_title, bounds_json from cad_import_sheets where id = ? and job_id = ?",
                     sheetId, id
@@ -500,7 +581,7 @@ public class CadImportService {
                 if (StringUtils.hasText((String) sheet.get("preview_url"))) {
                     int version = count("select coalesce(max(version_no), 0) + 1 from map_assets where floor_id = ?", floorId);
                     jdbcTemplate.update(
-                        "update map_assets set is_active = false, updated_at = now() where floor_id = ? and source_type = 'CAD_IMPORT'",
+                        "update map_assets set is_active = false, updated_at = now() where floor_id = ? and is_active",
                         floorId
                     );
                     jdbcTemplate.update(
@@ -587,7 +668,7 @@ public class CadImportService {
             Long floorId = floorBindings.get(number(point.get("floor_candidate_id")));
             Long roomId = roomBindings.get(number(point.get("room_candidate_id")));
             Long mapAssetId = jdbcTemplate.query(
-                "select id from map_assets where floor_id = ? and is_active = true order by version_no desc, id desc limit 1",
+                "select id from map_assets where floor_id = ? and is_active = true order by id desc limit 1",
                 rs -> rs.next() ? rs.getLong(1) : null, floorId
             );
             Long pointId = jdbcTemplate.queryForObject(
@@ -616,6 +697,7 @@ public class CadImportService {
             """, id);
 
         Map<String, Object> resultSummary = Map.of(
+            "floorIds", floorBindings.values(),
             "floorsCreated", floorsCreated,
             "roomsCreated", roomsCreated,
             "infoPointsCreated", pointsCreated,
@@ -1536,7 +1618,7 @@ public class CadImportService {
     public Map<String, Object> previewPublish(Long id) {
         Map<String, Object> job = findJob(id);
         requireStatus(job, JOB_REVIEWABLE, "当前任务不能预览发布");
-        return Map.of("reviewVersion", job.get("reviewVersion"), "changes", planPublication.preview(id), "switches", planPublication.switches(id),
+        return Map.of("reviewVersion", job.get("reviewVersion"), "maps", mapPlans(id), "changes", planPublication.preview(id), "switches", planPublication.switches(id),
             "issues", validatePublishReadiness(id, number(job.get("buildingId"))));
     }
 
@@ -1862,6 +1944,10 @@ public class CadImportService {
         if (floors.isEmpty()) {
             issues.add("至少选择一个楼层");
             return issues;
+        }
+        for (var plan : mapPlans(jobId)) {
+            String reason = mapIssue(plan);
+            if (!reason.isBlank()) issues.add(plan.get("name") + " " + reason);
         }
         var capacity = floorCapacity(jobId, buildingId);
         if (capacity.get("required") > capacity.get("configured")) {

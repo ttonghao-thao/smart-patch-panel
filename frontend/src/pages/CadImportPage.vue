@@ -21,11 +21,14 @@ import type {
   CadGeometryResult, CadLayer, CadPosition,
   CadProgress, CadRegistration, CadRoomGeometry, CadRun, CadShape, CadTemplate, CadUnknownGroup
 } from '../types/cadRecognition';
+import { canView } from '../utils/menuAccess';
 import { useAuthStore } from '../stores/auth';
 import { readApiErrorMessage } from '../utils/apiError';
 
 interface Building { id: number; code: string; name: string }
-interface FloorOption { id: number; buildingId: number; name: string; floorNo: number }
+interface FloorOption {
+  mapId?: number; mapUrl?: string; mapVersion?: number; roomCount?: number; pointCount?: number; rackCount?: number;
+  id: number; buildingId: number; name: string; floorNo: number }
 interface RoomOption { id: number; floorId: number; code: string; name: string; candidateRoomType: string }
 interface CadSheet {
   bounds: { minX: number; minY: number; maxX: number; maxY: number };
@@ -46,6 +49,8 @@ interface PointCandidate {
   xPercent?: number; yPercent?: number; sourceSheetId?: number; coordinateSheetId?: number; confirmed: boolean; mergedIntoId?: number;
 }
 interface FloorCandidate {
+  mapPolicy?: 'KEEP' | 'UPDATE';
+  mapPlan?: { policy?: 'KEEP' | 'UPDATE'; aligned: boolean; positioned: boolean; issue?: string };
   mappingConflict?: boolean; mappingAcknowledged?: boolean; floorKey?: string;
   id: number; detectedLabel: string; proposedName: string; proposedFloorNo?: number; action: string;
   targetFloorId?: number; primarySheetId?: number; selected: boolean; confidence: number; issueMessage?: string;
@@ -593,6 +598,8 @@ function applyFloorReview() {
   const mainSheetChanged = floor.primarySheetId !== draft.primarySheetId;
   Object.assign(floor, {
     ...draft,
+    selected: draft.action !== 'SKIP',
+    mapPolicy: targetChanged || mainSheetChanged ? 'KEEP' : floor.mapPolicy,
     targetFloorId: target?.id,
     proposedName: target?.name ?? (draft.proposedName.trim() || floor.proposedName),
     proposedFloorNo: target?.floorNo ?? draft.proposedFloorNo
@@ -847,6 +854,7 @@ async function updateGeometry() {
 }
 
 function useJob(data: CadJob, resetLayers = false) {
+  for (const f of data.floors || []) f.mapPolicy = f.mapPlan?.policy || 'KEEP';
   detail.value = data;
   decisions.value = {};
   roomGeometries.value = {};
@@ -1223,6 +1231,11 @@ function targetFloorId(floor: FloorCandidate) {
   return floor.action === 'MATCH' ? floor.targetFloorId : undefined;
 }
 
+function mapAction(floor: FloorCandidate) {
+  if (isWithdrawn(floor)) return '跳过';
+  if (!floorsForBuilding().find(o => o.id === targetFloorId(floor))?.mapId) return '新增户型图';
+  return floor.mapPolicy === 'UPDATE' ? '更新户型图，保留旧版本' : '保留原户型图';
+}
 function floorDestination(floor: FloorCandidate) {
   if (!floor.selected || floor.action === 'SKIP') return '跳过';
   const target = floorsForBuilding().find(option => option.id === targetFloorId(floor));
@@ -1265,6 +1278,8 @@ function buildReviewPayload() {
       id: sheet.id, selected: sheet.selected, primaryFloorPlan: sheet.primaryFloorPlan
     })),
     floors: floors.map((floor) => ({
+      mapPolicy: floor.action === 'MATCH' ? floor.mapPolicy || 'KEEP' : undefined,
+      expectedMapId: floorsForBuilding().find(o => o.id === targetFloorId(floor))?.mapId,
       id: floor.id, mappingAcknowledged: floor.mappingAcknowledged, proposedName: floor.proposedName, proposedFloorNo: floor.proposedFloorNo,
       action: floor.action, targetFloorId: floor.targetFloorId, primarySheetId: floor.primarySheetId, selected: floor.selected
     })),
@@ -1333,7 +1348,10 @@ async function publish() {
     publishPreviewOpen.value = false;
     switchSetup.value = [];
     ElMessage.success('CAD 识别成果已发布到楼栋资源台账');
-    await Promise.all([loadJobs(), loadBaseData()]);
+    linking.value = false;
+    if (canView(auth.user, '/building-workbench')) {
+      await router.push({ path: '/building-workbench', query: { floorId: (data.summary?.publishResult as { floorIds?: number[] })?.floorIds?.[0] } });
+    } else await loadJobs();
   } catch (error) { ElMessage.error(readApiErrorMessage(error, '发布失败')); }
   finally { publishing.value = false; }
 }
@@ -1749,6 +1767,19 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
         <div v-for="f in detail.floors" :key="f.id" class="floor-publication-item">
           <strong>{{ f.detectedLabel }} → {{ floorDestination(f) }}</strong>
           <span>{{ mainSheetTitle(f) }} · {{ floorState(f) }}</span>
+          <span>{{ mapAction(f) }}</span>
+          <span>新建 {{ f.rooms.filter(r => r.selected && r.action === 'CREATE').length }} 间 · 关联 {{ f.rooms.filter(r => r.selected && r.action === 'MATCH').length }} 间 · 新建 {{ f.points.filter(eligibleForAssignment).length }} 点 · 跳过 {{ [...f.rooms, ...f.points].filter(isWithdrawn).length }} 项</span>
+          <div v-for="target in floorsForBuilding().filter(o => o.id === targetFloorId(f) && o.mapId)" :key="target.id" class="map-choice">
+            <p>原图 V{{ target.mapVersion }} · 已有 {{ target.roomCount }} 房间 / {{ target.pointCount }} 点 / {{ target.rackCount }} 机柜</p>
+            <div class="map-pair">
+              <el-image v-for="url in [target.mapUrl, detail.sheets?.find(s => s.id === f.primarySheetId)?.previewUrl]" :key="url" :src="url" fit="contain" lazy :preview-src-list="url ? [url] : []" preview-teleported />
+            </div>
+            <el-radio-group v-model="f.mapPolicy">
+              <el-radio value="KEEP">保留原图</el-radio>
+              <el-radio value="UPDATE">更新为右侧主图</el-radio>
+            </el-radio-group>
+            <p>{{ dirty ? '保存草稿后核验坐标' : f.mapPlan?.issue || (f.mapPlan?.aligned ? '同源图框，沿用原坐标' : '无既有定位') }}</p>
+          </div>
           <el-button @click="selectFloor(f); openFloorReview()">调整楼层与户型</el-button>
           <el-button @click="selectFloor(f); linking = false">定位</el-button>
         </div>
@@ -1789,7 +1820,7 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
         </el-form-item>
       </el-form>
       <el-alert v-if="floorReviewIssue" :title="floorReviewIssue" type="warning" :closable="false" show-icon />
-      <p v-else class="muted">应用后点击“保存复核”，再预览发布。</p>
+      <p v-else class="muted">应用后点击“保存草稿”，再预览发布。</p>
       <template #footer>
         <el-button @click="floorReviewOpen = false">取消</el-button>
         <el-button type="primary" :disabled="!editable || !!floorReviewIssue" @click="applyFloorReview">应用到复核</el-button>
@@ -1818,7 +1849,7 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
       <div class="floor-publication-list">
         <div v-for="floor in detail?.floors?.filter(item => item.selected && item.action !== 'SKIP')" :key="floor.id" class="floor-publication-item">
           <strong>{{ floorDestination(floor) }}</strong>
-          <span>{{ mainSheetTitle(floor) }}</span>
+          <span>{{ mainSheetTitle(floor) }} · {{ mapAction(floor) }}</span>
         </div>
       </div>
       <el-descriptions :column="1" border>
@@ -1986,4 +2017,9 @@ summary { cursor: pointer; font-weight: 500; line-height: 1.8; }
 .room-detail { border-top: 1px solid var(--el-border-color); padding-top: 14px; }
 .assign { width: 100%; margin: 10px 0; }
 :global(.cad-risk-list .el-message-box__message) { white-space: pre-line; overflow: auto; max-height: 52vh; overflow-wrap: anywhere; }
+.map-choice { width: 100%; }
+.map-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.map-pair .el-image { width: 100%; height: 160px; background: #f2f5f8; }
+.floor-publication-item { padding: 12px 0; border-bottom: 1px solid var(--el-border-color); align-items: center; }
+.floor-publication-item strong { width: 100%; }
 </style>

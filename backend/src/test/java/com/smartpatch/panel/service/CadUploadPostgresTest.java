@@ -146,6 +146,37 @@ class CadUploadPostgresTest {
         assertEquals(0, jdbc.queryForObject("select count(*) from info_points", Integer.class));
     }
 
+    @Test void mapPlanBindsExistingVersionBlocksUnknownCoordinatesAndProtectsPublish() {
+        transactions.execute(status -> upload(queue, building));
+        verifyWorkingCoordinates(jdbc, imports);
+        long job = jdbc.queryForObject("select id from cad_import_jobs", Long.class);
+        long floor = jdbc.queryForObject("select id from cad_floor_candidates", Long.class);
+        long sheet = jdbc.queryForObject("select id from cad_import_sheets", Long.class);
+        long target = jdbc.queryForObject("insert into floors(building_id,name,floor_no) values (?,'一层',1) returning id", Long.class, building);
+        long old = jdbc.queryForObject("insert into map_assets(floor_id,file_name,file_url) values (?,'old','/old') returning id", Long.class, target);
+        jdbc.update("update cad_import_sheets set preview_url='/new.svg'");
+        jdbc.update("update cad_import_jobs set status='NEEDS_REVIEW', review_version=1");
+        jdbc.update("update cad_info_point_candidates set selected=false, action='SKIP'");
+        var mapping = new java.util.HashMap<String, Object>(Map.of("id", floor, "action", "MATCH", "targetFloorId", target,
+            "proposedName", "一层", "proposedFloorNo", 1, "primarySheetId", sheet, "selected", true,
+            "mappingAcknowledged", true, "expectedMapId", old));
+        var keep = transactions.execute(status -> imports.review(job, Map.of("reviewVersion", 1, "floors", List.of(mapping)), "qa"));
+        assertEquals("NEEDS_REVIEW", keep.get("status"));
+        assertEquals(true, imports.previewPublish(job).get("issues").toString().contains("坐标一致"));
+        mapping.put("mapPolicy", "UPDATE");
+        transactions.execute(status -> imports.review(job, Map.of("reviewVersion", 2, "floors", List.of(mapping)), "qa"));
+        assertEquals("[]", imports.previewPublish(job).get("issues").toString());
+        jdbc.update("insert into map_assets(floor_id,file_name,file_url) values (?,'changed','/changed')", target);
+        assertThrows(ResponseStatusException.class, () -> transactions.execute(status -> imports.publish(job, 3L, "qa", Map.of())));
+        assertEquals(0, jdbc.queryForObject("select count(*) from cad_publish_batches", Integer.class));
+        jdbc.update("delete from map_assets where file_name='changed'");
+        transactions.execute(status -> imports.publish(job, 3L, "qa", Map.of()));
+        assertEquals(false, jdbc.queryForObject("select is_active from map_assets where id=?", Boolean.class, old));
+        assertEquals("/new.svg", jdbc.queryForObject("select file_url from map_assets where is_active", String.class));
+        assertThrows(ResponseStatusException.class, () -> transactions.execute(status -> imports.publish(job, 3L, "qa", Map.of())));
+        assertEquals(1, jdbc.queryForObject("select count(*) from cad_publish_batches", Integer.class));
+    }
+
     @Test void deleteCandidatesKeepsDependentsAndProtectsReviewVersion() {
         transactions.execute(status -> upload(queue, building));
         verifyWorkingCoordinates(jdbc, imports);

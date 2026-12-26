@@ -30,7 +30,7 @@
 ## 验证与交付
 
 - 完整 CI 验收以交付分支同一提交 SHA 的远端结果为准。仓库治理、后端、前端、容器部署与大屏浏览器、CAD 转换器五项作业必须全部成功。每次提交推送后由用户离线确认 GitHub CI，代理默认只核对远端分支和提交 SHA，不在线查询或等待 CI。保留本地测试及 Maven、Surefire 实际计数核验。
-- 后端全量运行 `mvn -B clean test`，当前基线 759 项，新增用例全部纳入，必须零失败、零错误、零跳过。使用 [报告检查脚本](scripts/check-backend-tests.py) 校验总数、各测试类报告与 PostgreSQL 集成用例下限。新增测试沿用 `*Test.java`，同步提高 CI 基线。若确需合并或移除测试，应说明覆盖变化并复核基线，禁止为通过 CI 而过滤、禁用或放宽检查。
+- 后端全量运行 `mvn -B clean test`，当前基线 760 项，新增用例全部纳入，必须零失败、零错误、零跳过。使用 [报告检查脚本](scripts/check-backend-tests.py) 校验总数、各测试类报告与 PostgreSQL 集成用例下限。新增测试沿用 `*Test.java`，同步提高 CI 基线。若确需合并或移除测试，应说明覆盖变化并复核基线，禁止为通过 CI 而过滤、禁用或放宽检查。
 - SQL 迁移检查、SPP、RFID 与 CAD 测试各用独立的临时 PostgreSQL 库。按 [CI 配置](.github/workflows/ci.yml) 启用全部条件测试，禁止连接生产库。缺少环境时明确标记未全量验证。
 
 - [GitHub CI](.github/workflows/ci.yml) 定义后端、前端、转换器及空库容器启动检查，运行状态见 [CI-01](docs/TASK_BOARD.md#platform)。交付运行验收在目标云端容器部署后进行。分别报告自动化、现场结果与待验项，设备任务的完成以真实响应为据。
