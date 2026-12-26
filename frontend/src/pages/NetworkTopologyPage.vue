@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import MenuLink from '../components/MenuLink.vue';
 import { useRoute, useRouter } from 'vue-router'
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue';
 import http from '../api/http';
@@ -154,7 +155,7 @@ function collapse() {
       <template #tools>
         <div v-if="focus" class="tools">
           <b>综合 · 定位信息点 {{ data.byId.get(focus)?.name }}</b>
-          <router-link :to="{path:'/info-points',query:{infoPointId:route.query.infoPointId}}">信息点管理</router-link>
+          <MenuLink :to="{path:'/info-points',query:{infoPointId:route.query.infoPointId}}">信息点管理</MenuLink>
           <el-button @click="leaveFocus">返回原视图</el-button>
           <el-button :loading="loading" @click="refresh">刷新</el-button>
         </div>
@@ -226,11 +227,11 @@ function collapse() {
             <p v-if="asset.ip_address">登记 IP · {{ asset.ip_address }}</p>
             <p v-if="asset.kind==='ACCESS'">{{ asset.code }} · {{ asset.mode }}<br>登记标识 {{ asset.registered_mac || '—' }}</p>
             <p v-if="asset.kind==='POINT'">信息点用途 · {{ asset.type_code || '未分类' }}<br>台账 MAC · {{ asset.registered_mac || '—' }}</p>
-            <router-link v-if="asset.rack_id && asset.id.startsWith('device:')" :to="{path:'/racks',query:{rackId:asset.rack_id,deviceId:asset.id.split(':')[1]}}">机柜定位</router-link>
-            <router-link v-if="asset.kind==='POINT'" :to="{path:'/building-workbench',query:{floorId:asset.floor_id,pointId:asset.id.split(':')[1]}}">楼层定位</router-link>
-            <router-link v-if="asset.kind==='MAC'" :to="{path:'/nms/mac-monitor',query:{mac:asset.name}}">MAC 监控</router-link>
-            <router-link v-if="asset.kind==='DTU'" to="/workbench/dtu-monitor">DTU 监控</router-link>
-            <router-link v-if="asset.switch_id" :to="{path:'/nms/switch-ops',query:{switchId:asset.switch_id}}">交换机运维</router-link>
+            <MenuLink v-if="asset.rack_id && asset.id.startsWith('device:')" :to="{path:'/racks',query:{rackId:asset.rack_id,deviceId:asset.id.split(':')[1]}}">机柜定位</MenuLink>
+            <MenuLink v-if="asset.kind==='POINT'" :to="{path:'/building-workbench',query:{floorId:asset.floor_id,pointId:asset.id.split(':')[1]}}">楼层定位</MenuLink>
+            <MenuLink v-if="asset.kind==='MAC'" :to="{path:'/nms/mac-monitor',query:{mac:asset.name}}">MAC 监控</MenuLink>
+            <MenuLink v-if="asset.kind==='DTU'" to="/workbench/dtu-monitor">DTU 监控</MenuLink>
+            <MenuLink v-if="asset.switch_id" :to="{path:'/nms/switch-ops',query:{switchId:asset.switch_id}}">交换机运维</MenuLink>
           </template>
           <p v-if="!asset && !paths.length">点击设备展开下级，点击连线查看端口和证据。搜索可展开完整匹配路径。</p>
           <template v-if="paths.length">
@@ -267,10 +268,10 @@ function collapse() {
                 {{ detail.panel_port ? '配线架口 '+detail.panel_port+' · '+linkLabel(detail.rfid) : '直连 · RFID 不适用' }}<br>{{ linkLabel(detail.diagnosis) }}</p>
               <p>交换机口总流量（Mbps）<br>入 {{ detail.in_mbps ?? '--' }} · 出 {{ detail.out_mbps ?? '--' }}<br>
                 速率 {{ detail.speed_mbps ?? '--' }} · <OpsTime :value="detail.observed_at" /></p>
-              <router-link v-if="root?.switch_id" :to="{path:'/nms/switch-ops',query:{switchId:root.switch_id,devicePortId:detail.device_port_id}}">端口详情</router-link>
-              <router-link v-if="root?.switch_id" :to="{path:'/nms/vct',query:{switchId:root.switch_id,devicePortId:detail.device_port_id}}">VCT 检测</router-link>
-              <router-link v-if="detail.planned_link_id" :to="{path:'/nms/link-health',query:{linkId:detail.planned_link_id}}">链路诊断</router-link>
-              <router-link v-if="detail.alert_id" :to="{path:'/phase2/alerts',query:{alertId:detail.alert_id}}">关联告警</router-link>
+              <MenuLink v-if="root?.switch_id" :to="{path:'/nms/switch-ops',query:{switchId:root.switch_id,devicePortId:detail.device_port_id}}">端口详情</MenuLink>
+              <MenuLink v-if="root?.switch_id" :to="{path:'/nms/vct',query:{switchId:root.switch_id,devicePortId:detail.device_port_id}}">VCT 检测</MenuLink>
+              <MenuLink v-if="detail.planned_link_id" :to="{path:'/nms/link-health',query:{linkId:detail.planned_link_id}}">链路诊断</MenuLink>
+              <MenuLink v-if="detail.alert_id" :to="{path:'/phase2/alerts',query:{alertId:detail.alert_id}}">关联告警</MenuLink>
             </template>
           </template>
         </aside>

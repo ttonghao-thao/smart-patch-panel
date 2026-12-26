@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import MenuLink from '../components/MenuLink.vue';
 import MibEvidence from '../components/MibEvidence.vue'
 import AccessDevices from '../components/AccessDevices.vue';
 import LinkHealth from '../components/operations/LinkHealth.vue';
@@ -376,10 +377,10 @@ if (tab.value === 'events') void loadEvents();
           <div v-if="currentEvent.closed_at"><dt>处理时间 / 操作人</dt><dd><OpsTime :value="currentEvent.closed_at" /> · {{ displayValue(evidence.closed_by) }}</dd></div>
         </dl>
         <div class="ops-evidence">
-          <router-link v-if="currentEvent.switch_id" :to="{path:'/nms/switch-ops',query:{switchId:currentEvent.switch_id,devicePortId:currentEvent.device_port_id || undefined}}">查看交换机</router-link>
-          <router-link v-if="canOperate && currentEvent.switch_id && currentEvent.device_port_id" :to="{path:'/nms/vct',query:{switchId:currentEvent.switch_id,devicePortId:currentEvent.device_port_id,alertId:currentEvent.alert_id || undefined}}">VCT 诊断</router-link>
-          <router-link v-if="currentEvent.alert_id" :to="{path:'/phase2/alerts',query:{alertId:currentEvent.alert_id}}">关联告警</router-link>
-          <router-link v-if="currentEvent.info_point_id" :to="{path:'/info-points',query:{infoPointId:currentEvent.info_point_id,roomId:currentEvent.room_id || undefined}}">{{ currentEvent.info_point_code }}</router-link>
+          <MenuLink v-if="currentEvent.switch_id" :to="{path:'/nms/switch-ops',query:{switchId:currentEvent.switch_id,devicePortId:currentEvent.device_port_id || undefined}}">查看交换机</MenuLink>
+          <MenuLink v-if="canOperate && currentEvent.switch_id && currentEvent.device_port_id" :to="{path:'/nms/vct',query:{switchId:currentEvent.switch_id,devicePortId:currentEvent.device_port_id,alertId:currentEvent.alert_id || undefined}}">VCT 诊断</MenuLink>
+          <MenuLink v-if="currentEvent.alert_id" :to="{path:'/phase2/alerts',query:{alertId:currentEvent.alert_id}}">关联告警</MenuLink>
+          <MenuLink keep-text v-if="currentEvent.info_point_id" :to="{path:'/info-points',query:{infoPointId:currentEvent.info_point_id,roomId:currentEvent.room_id || undefined}}">{{ currentEvent.info_point_code }}</MenuLink>
           <el-button link type="primary" @click="openTerminal(currentEvent.mac_address)">终端轨迹</el-button>
         </div>
         <LinkHealth v-if="currentEvent.id" :filter="{macEventId:Number(currentEvent.id)}" />
@@ -391,12 +392,12 @@ if (tab.value === 'events') void loadEvents();
     <el-drawer v-model="locationVisible" class="ops-drawer" title="MAC 观测位置" size="min(620px, 100vw)">
       <template v-if="locationDetail">
         <p>终端 IP {{ locationDetail.endpoint_ips || '未获取' }} · 管理 IP {{ locationDetail.switch_mgmt_ip }}</p>
-        <router-link :to="{path:'/nms/topology',query:{q:locationDetail.mac_address}}">查看网络拓扑</router-link>
+        <MenuLink :to="{path:'/nms/topology',query:{q:locationDetail.mac_address}}">查看网络拓扑</MenuLink>
         <p v-for="n in JSON.parse(locationDetail.evidence||'[]')" :key="n.id">{{ n.ip }} · {{ n.source }} #{{ n.id }} / ifIndex {{ n.ifIndex }} · <OpsTime :value="n.observedAt" /></p>
         <p>{{ locationDetail.switch_name }} · {{ displayValue(locationDetail.port_name || locationDetail.if_name) }} · <OpsTime :value="locationDetail.snapshot_time" /></p>
         <div class="ops-evidence">
-          <router-link :to="{path:'/nms/switch-ops',query:{switchId:locationDetail.switch_id,devicePortId:locationDetail.device_port_id || undefined}}">查看交换机</router-link>
-          <router-link v-if="locationDetail.scan_job_id" :to="{path:'/phase2/snmp-scan',query:{scanJobId:locationDetail.scan_job_id}}">来源扫描任务</router-link>
+          <MenuLink :to="{path:'/nms/switch-ops',query:{switchId:locationDetail.switch_id,devicePortId:locationDetail.device_port_id || undefined}}">查看交换机</MenuLink>
+          <MenuLink v-if="locationDetail.scan_job_id" :to="{path:'/phase2/snmp-scan',query:{scanJobId:locationDetail.scan_job_id}}">来源扫描任务</MenuLink>
         </div>
         <OpsPortLinks :switch-id="locationDetail.switch_id || undefined" :device-port-id="locationDetail.device_port_id || undefined" />
       </template>

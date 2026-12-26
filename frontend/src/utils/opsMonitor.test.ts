@@ -48,7 +48,7 @@ describe('operations monitor page contract', () => {
   });
 
   it('provides tenant-scoped DTU discovery next to refresh', () => {
-    expect(opsMonitorPageSource).toContain("http.get('/system/mqtt-configs'");
+    expect(opsMonitorPageSource).toContain("http.get('/ops-monitor/customer-options'");
     expect(opsMonitorPageSource).toContain("http.post('/mqtt/broadcast/discover', { customerId: discoverCustomerId.value })");
     expect(opsMonitorPageSource).toContain('http.get(`/mqtt/broadcast/discover/${encodeURIComponent(requestId)}`)');
     expect(opsMonitorPageSource).toContain('DTU 发现已超时：没有设备返回 REGISTER');

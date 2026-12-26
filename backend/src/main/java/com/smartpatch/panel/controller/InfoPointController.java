@@ -157,6 +157,18 @@ public class InfoPointController extends BaseCrudController<InfoPoint> {
         return created;
     }
 
+    @GetMapping("/options")
+    public Map<String, Object> options(@RequestParam(required = false) Long infoPointId,
+                                       @RequestParam(required = false) String keyword) {
+        QueryWrapper<InfoPoint> query = new QueryWrapper<InfoPoint>().select("id", "code", "location");
+        if (infoPointId != null) {
+            query.eq("id", infoPointId);
+        } else if (StringUtils.hasText(keyword)) {
+            query.and(q -> q.like("code", keyword.trim()).or().like("location", keyword.trim()));
+        }
+        return Map.of("records", infoPointMapper.selectMaps(query.orderByDesc("id").last("limit 50")));
+    }
+
     @GetMapping("/map-markers")
     public List<Map<String, Object>> mapMarkers(@RequestParam Long floorId) {
         return jdbcTemplate.queryForList(

@@ -160,7 +160,7 @@ if (import.meta.env.DEV) {
   });
 }
 
-router.beforeEach(async (to) => {
+router.beforeEach(async (to, from) => {
   const auth = useAuthStore();
   if (!['/login', '/change-password'].includes(to.path) && !to.meta.public && !auth.isLoggedIn) {
     return '/login';
@@ -178,10 +178,11 @@ router.beforeEach(async (to) => {
     return '/change-password';
   }
   if (to.meta.public || to.path === '/change-password' || !auth.isLoggedIn) return true;
-  if (!auth.profileLoaded) {
+  if (!auth.profileLoaded || (from.matched.length && from.path !== to.path)) {
     try {
       await auth.fetchMe();
     } catch {
+      if (auth.profileLoaded) return false;
       auth.logout();
       return '/login';
     }
@@ -190,6 +191,7 @@ router.beforeEach(async (to) => {
   const grants = auth.user?.menuPaths?.split(',') || [];
   const home = grants.find(menu => menu !== '/screen') || grants[0];
   if (!canView(auth.user, to.path)) {
+    if (to.path.startsWith('/system/config/') && canView(auth.user, '/system/config')) return '/system/config/notifications';
     if (home && home !== to.path && canView(auth.user, home)) return home;
     auth.logout();
     return '/login';

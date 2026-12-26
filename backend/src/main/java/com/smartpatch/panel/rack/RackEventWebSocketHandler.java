@@ -1,5 +1,7 @@
 package com.smartpatch.panel.rack;
 
+import org.springframework.context.event.EventListener;
+import com.smartpatch.panel.security.AccountChanged;
 import java.io.IOException;
 import java.net.URI;
 import java.util.Map;
@@ -58,5 +60,10 @@ public class RackEventWebSocketHandler extends TextWebSocketHandler {
         } catch (NumberFormatException exception) {
             return null;
         }
+    }
+
+    @EventListener
+    public void revoke(AccountChanged change) {
+        rackSessions.values().forEach(sessions -> sessions.removeIf(change::disconnect));
     }
 }

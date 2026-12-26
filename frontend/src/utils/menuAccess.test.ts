@@ -21,3 +21,30 @@ describe('account menus', () => {
     expect(canView({ ...user, menuPaths: '/users' }, '/users')).toBe(false);
   });
 });
+
+it('isolates the primary menus and their child pages for every individual grant', () => {
+  const children: Record<string, string[]> = {
+    '/workbench/dtu-monitor': ['/phase2/dtus', '/system/dtus'],
+    '/cad-imports': ['/cad-imports/help'],
+    '/nms/topology': ['/nms/switch-ops', '/nms/mac-monitor', '/nms/link-health', '/nms/traps', '/nms/vct', '/phase2/snmp-scan'],
+    '/service/commands': ['/phase2/alerts', '/phase3/work-orders', '/alarms'],
+    '/system/config': ['mqtt', 'mail', 'notifications'].map(name => '/system/config/' + name),
+    '/system/basic-data': ['device-brands', 'device-types', 'info-point-types', 'room-types', 'port-types'].map(name => '/system/basic-data/' + name),
+    '/system/help': ['/system/manual']
+  };
+  for (const role of ['ADMIN', 'VIEWER']) {
+    for (const menuPaths of assignableMenus) {
+      const user = { username: 'qa', role, menuPaths };
+      for (const menu of assignableMenus) {
+        for (const page of [menu, ...children[menu] || []]) {
+          expect(canView(user, page), role + ' ' + menuPaths + ' -> ' + page).toBe(menu === menuPaths);
+        }
+      }
+      for (const tool of ['dtu', 'dtu/history/1', 'control-test', 'test-commands']) {
+        expect(canView(user, '/system/config/' + tool)).toBe(menuPaths === '/system/config' && role === 'ADMIN');
+      }
+      expect(canView(user, '/users')).toBe(false);
+      expect(canView(user, '/phase2/search')).toBe(false);
+    }
+  }
+});

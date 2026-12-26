@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import MenuLink from './MenuLink.vue';
 import MibEvidence from './MibEvidence.vue'
 import MibPolicyFields from './MibPolicyFields.vue'
 import { policyOf, readPolicy } from '../utils/mib'
@@ -70,7 +71,7 @@ async function refresh(more=false) {
   if(tab.value==='events') {
     const {data}=await http.get(api+'/events',{params:{pointId:props.pointId,keyword:keyword.value,before:more?events.value[events.value.length-1]?.id:0}});
     events.value=more ? [...events.value,...data] : data;
-  } else devices.value=(await http.get(api)).data;
+  } else devices.value=(await http.get(api,{params:{pointId:admin.value ? undefined : props.pointId}})).data;
 }
 function open() {
   visible.value=true;
@@ -81,7 +82,7 @@ function open() {
   void perform(()=>refresh());
 }
 async function searchPoints(keyword:string,infoPointId?:number) {
-  try { points.value=(await http.get('/info-points',{params:{current:1,size:50,keyword,infoPointId}})).data.records; }
+  try { points.value=(await http.get('/info-points/options',{params:{current:1,size:50,keyword,infoPointId}})).data.records; }
   catch(e) { ElMessage.error(errorText(e)); }
 }
 function edit(r:Row={}) {
@@ -172,8 +173,8 @@ async function poll(r:Row) {
             <strong>{{ row.protocol==='FDB'?'MAC → 观测接口':'STA → AP 标识' }}</strong>
             <div v-for="(value,key) in JSON.parse(row.samples)" :key="key">{{ key }} → {{ value }}</div>
           </template>
-          <router-link v-if="row.root_point" :to="{path:'/info-points',query:{infoPointId:row.root_point}}">信息点 {{ row.point_code }}</router-link>
-          <router-link style="margin-left:12px" to="/nms/topology">查看全局拓扑</router-link>
+          <MenuLink keep-text v-if="row.root_point" :to="{path:'/info-points',query:{infoPointId:row.root_point}}">信息点 {{ row.point_code }}</MenuLink>
+          <MenuLink style="margin-left:12px" to="/nms/topology">查看全局拓扑</MenuLink>
         </template></el-table-column>
         <el-table-column label="设备 / 类型" min-width="160"><template #default="{row}">
           <TypeIcon :code="row.type_code" /> {{ row.code }} · {{ catalog.label(row.type_code) }}

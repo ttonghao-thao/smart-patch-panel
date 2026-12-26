@@ -1,5 +1,7 @@
 package com.smartpatch.panel.service;
 
+import org.springframework.context.event.EventListener;
+import com.smartpatch.panel.security.AccountChanged;
 import java.io.IOException;
 import java.time.Duration;
 import java.time.Instant;
@@ -24,7 +26,7 @@ public class PortOverviewEventBroadcaster {
     private Duration realtimeTimeout = Duration.ofMinutes(30);
 
     public SseEmitter connect(String username) {
-        String connectionId = UUID.randomUUID().toString();
+        String connectionId = username + "\0" + UUID.randomUUID().toString();
         SseEmitter emitter = new SseEmitter(realtimeTimeout.toMillis());
         emitters.put(connectionId, emitter);
         emitter.onCompletion(() -> emitters.remove(connectionId));
@@ -68,5 +70,12 @@ public class PortOverviewEventBroadcaster {
             // already committed and can be rejected by Spring Security.
             log.debug("Port overview SSE connection closed while sending: {}", connectionId);
         }
+    }
+
+    @EventListener
+    public void revoke(AccountChanged change) {
+        emitters.forEach((id, emitter) -> {
+            if (id.startsWith(change.username() + "\0") && emitters.remove(id, emitter)) emitter.complete();
+        });
     }
 }

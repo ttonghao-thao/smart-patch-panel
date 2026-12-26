@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import MenuLink from './MenuLink.vue';
 import { computed, ref, watch } from 'vue';
 import http from '../api/http';
 import OpsTime from './operations/OpsTime.vue';
@@ -59,9 +60,9 @@ watch([port, expanded], async ([source, open], _, cleanup) => {
       <template v-else-if="port.plannedPeerPortId">
         <p>规划对端　{{ peerLabel(port) }}</p>
         <p v-if="port.infoPointCode">信息点　{{ port.infoPointCode }}</p>
-        <RouterLink v-if="port.crossRack" :to="{path:'/racks',query:{rackId:port.peerRackId,portId:port.plannedPeerPortId}}">
+        <MenuLink v-if="port.crossRack" :to="{path:'/racks',query:{rackId:port.peerRackId,portId:port.plannedPeerPortId}}">
           跨柜 · {{ port.peerRackName }}
-        </RouterLink>
+        </MenuLink>
         <template v-if="panelPeer(port)">
           <p>
             <b :class="{ matched: port.state === 'CORRECT' }">配线架 {{ wiringLabel(port) }}</b>
@@ -77,7 +78,7 @@ watch([port, expanded], async ([source, open], _, cleanup) => {
               <p>实测 UID　{{ panel.jumperUid || '暂无读数' }}</p>
               <p>采样时间　<OpsTime v-if="sampleTime" :value="sampleTime" /><span v-else>暂无有效采样</span></p>
               <p>核验依据　{{ verificationReasonText(port.verificationReasonCode) }}</p>
-              <RouterLink v-if="panel.rackId && portId" :to="{path:'/racks',query:{rackId:panel.rackId,portId:panel.id,deviceId:panel.deviceDbId}}">在机柜中查看关联配线架</RouterLink>
+              <MenuLink v-if="panel.rackId && portId" :to="{path:'/racks',query:{rackId:panel.rackId,portId:panel.id,deviceId:panel.deviceDbId}}">在机柜中查看关联配线架</MenuLink>
             </template>
             <p v-else-if="!failure">正在读取配线架证据…</p>
           </details>

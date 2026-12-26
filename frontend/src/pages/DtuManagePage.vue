@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import MenuLink from '../components/MenuLink.vue';
 import { Delete, Edit, Monitor, Plus, Refresh, Search, Share, Upload, View } from '@element-plus/icons-vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import type { UploadRequestOptions } from 'element-plus';
@@ -103,7 +104,7 @@ async function loadDtus() {
 }
 
 async function loadCustomers() {
-  const { data } = await http.get<{ records: Record<string, any>[] }>('/phase2/mqtt-configs', {
+  const { data } = await http.get<{ records: Record<string, any>[] }>('/ops-monitor/customer-options', {
     params: { current: 1, size: 500, keyword: undefined }
   });
   const records = (data.records || []).filter((item) => item.enabled === true && item.status === 'ACTIVE');
@@ -670,7 +671,7 @@ onMounted(async () => {
   <el-dialog v-model="detailVisible" title="DTU 固件详情" width="720px" destroy-on-close>
     <el-descriptions v-if="selectedDtu" :column="2" border>
       <el-descriptions-item label="DTU ID">{{ selectedDtu.code }}
-        <RouterLink :to="{path:'/racks',query:{view:'cascade',scope:'1',dtuId:selectedDtu.id}}">管理范围</RouterLink></el-descriptions-item>
+        <MenuLink :to="{path:'/racks',query:{view:'cascade',scope:'1',dtuId:selectedDtu.id}}">管理范围</MenuLink></el-descriptions-item>
       <el-descriptions-item label="DTU 名称">{{ selectedDtu.name || '-' }}</el-descriptions-item>
       <el-descriptions-item label="硬件版本">{{ selectedDtu.hardware_version || '-' }}</el-descriptions-item>
       <el-descriptions-item label="当前固件">{{ selectedDtu.firmware_version || '-' }}</el-descriptions-item>

@@ -20,6 +20,7 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -38,6 +39,14 @@ public class BuildingController extends BaseCrudController<Building> {
 
     private final BuildingMapper buildingMapper;
     private final JdbcTemplate jdbcTemplate;
+
+    @GetMapping("/options")
+    public Map<String, Object> options() {
+        var records = jdbcTemplate.queryForList("""
+            select id, code, name from buildings order by id desc
+            """);
+        return Map.of("records", records, "total", records.size(), "current", 1, "size", records.size());
+    }
 
     @Override
     protected BaseMapper<Building> getMapper() {
@@ -100,7 +109,7 @@ public class BuildingController extends BaseCrudController<Building> {
         }
     }
 
-    @org.springframework.web.bind.annotation.GetMapping("/workbench-tree")
+    @GetMapping("/workbench-tree")
     public Map<String, Object> workbenchTree(
         @org.springframework.web.bind.annotation.RequestParam(defaultValue = "") String buildingName,
         @org.springframework.web.bind.annotation.RequestParam(defaultValue = "") String floorName,

@@ -40,6 +40,14 @@ public class OpsMonitorController {
         if (changed!=1) throw new ResponseStatusException(HttpStatus.CONFLICT,"DTU 已上线或已移出监控列表，请刷新");
     }
 
+    @GetMapping("/customer-options")
+    public Map<String, Object> customerOptions() {
+        return Map.of("records", jdbcTemplate.queryForList("""
+            select distinct customer_id, enabled, status from mqtt_client_configs
+            where enabled and customer_id is not null order by customer_id
+            """));
+    }
+
     @GetMapping("/dtus")
     public Map<String, Object> dtus() {
         return Map.of("records", jdbcTemplate.queryForList(

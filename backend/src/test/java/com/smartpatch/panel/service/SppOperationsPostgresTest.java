@@ -198,6 +198,17 @@ class SppOperationsPostgresTest {
             assertThat(menuStatus(token, "GET", "/users")).isEqualTo(403);
             assertThat(menuStatus(token, "POST", "/users")).isEqualTo(403);
             assertThat(menuStatus(token, "GET", "/devices")).isEqualTo(403);
+            for (String endpoint : List.of("/buildings", "/rooms")) {
+                assertThat(menuStatus(token, "GET", endpoint)).isEqualTo(403);
+                assertThat(menuStatus(token, "GET", endpoint + "/options")).isEqualTo(200);
+            }
+            assertThat(menuStatus(token, "GET", "/nms/access")).isEqualTo(403);
+            assertThat(menuStatus(token, "GET", "/nms/access?pointId=1")).isEqualTo(200);
+            assertThat(menuStatus(token, "GET", "/link-health")).isEqualTo(403);
+            assertThat(menuStatus(token, "GET", "/nms/mib/observations?ip=127.0.0.1")).isEqualTo(403);
+            assertThat(menuStatus(token, "GET", "/nms/mib/port?pointId=1")).isEqualTo(200);
+            assertThat(menuStatus(token, "GET", "/link-health?pointId=1&pointId=2")).isEqualTo(403);
+            var ticket = tickets.issue(user::getUsername);
             var change = new com.smartpatch.panel.model.entity.User();
             change.setRole("VIEWER");
             accounts.update(user.getId(), change);
@@ -205,6 +216,14 @@ class SppOperationsPostgresTest {
             for (String method : List.of("POST", "PUT", "PATCH", "DELETE")) {
                 assertThat(menuStatus(token, method, "/info-points/1")).isEqualTo(403);
             }
+            assertThat(tickets.consume(ticket.ticket())).isNull();
+            change.setMenuPaths("/workbench/dtu-monitor,/devices");
+            accounts.update(user.getId(), change);
+            assertThat(menuStatus(token, "GET", "/info-points")).isEqualTo(403);
+            assertThat(menuStatus(token, "GET", "/info-points/options")).isEqualTo(200);
+            assertThat(menuStatus(token, "GET", "/system/mqtt-configs")).isEqualTo(403);
+            assertThat(menuStatus(token, "GET", "/phase2/mqtt-configs")).isEqualTo(403);
+            assertThat(menuStatus(token, "GET", "/ops-monitor/customer-options")).isEqualTo(200);
             accounts.delete(user.getId());
             jdbc.queryForObject(insert, Long.class, user.getUsername());
             assertThat(menuStatus(token, "GET", "/auth/me")).isEqualTo(401);
@@ -214,6 +233,58 @@ class SppOperationsPostgresTest {
     }
 
     @Autowired com.smartpatch.panel.controller.UserController accounts;
+    @Autowired com.smartpatch.panel.security.WebSocketTicketService tickets;
+    @Autowired org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping requestMappingHandlerMapping;
+
+    @Test
+    void registeredBusinessMethodsRejectMissingGrantsAndViewerMutations() {
+        var account = new com.smartpatch.panel.model.entity.User();
+        var resources = new com.smartpatch.panel.resource.ResourceRegistry().all();
+        String allMenus = "/screen,/workbench/dtu-monitor,/building-workbench,/cad-imports,/racks,"
+            + "/devices,/ports,/info-points,/nms/topology,/service/commands,/phase2/reports,"
+            + "/system/config,/system/basic-data,/system/device-info,/system/firmware-upgrade,/system/help";
+        int checked = 0;
+        int mutations = 0;
+        for (var mapping : requestMappingHandlerMapping.getHandlerMethods().keySet()) {
+            for (String pattern : mapping.getPatternValues()) {
+                if (!pattern.startsWith("/api/")) continue;
+                var paths = pattern.contains("{resource}") ? resources.stream()
+                    .filter(r -> pattern.startsWith("/api/" + r.apiGroup() + "/"))
+                    .map(r -> pattern.replace("{resource}", r.key())).toList() : List.of(pattern);
+                assertThat(paths).as(pattern).isNotEmpty();
+                for (String route : paths) {
+                    String path = route.substring(4).replaceAll("[{][^/]+[}]", "1");
+                    for (var verb : mapping.getMethodsCondition().getMethods()) {
+                        String method = verb.name();
+                        account.setRole("ADMIN");
+                        account.setMenuPaths("");
+                        assertThat(com.smartpatch.panel.security.MenuAccess.allows(account, method, path))
+                            .as("%s %s", method, path).isFalse();
+                        checked++;
+                        if (method.equals("GET") || path.equals("/search/global")) continue;
+                        // Overlapping write grants must be explicitly reviewed, including aliases.
+                        var owners = java.util.Arrays.stream(allMenus.split(",")).filter(menu -> {
+                            account.setMenuPaths(menu);
+                            return com.smartpatch.panel.security.MenuAccess.allows(account, method, path);
+                        }).toList();
+                        if (path.matches("/devices/[0-9]+/offline") || path.matches("/info-points/([0-9]+/position|map-marker)")) {
+                            assertThat(owners).as(path).hasSize(2);
+                        } else {
+                            assertThat(owners).as(path).hasSizeLessThanOrEqualTo(1);
+                        }
+                        account.setRole("VIEWER");
+                        account.setMenuPaths(allMenus);
+                        assertThat(com.smartpatch.panel.security.MenuAccess.allows(account, method, path))
+                            .as("%s %s", method, path).isFalse();
+                        mutations++;
+                    }
+                }
+            }
+        }
+        System.out.printf("Menu policy checked %d method paths, %d non-GET checks%n", checked, mutations);
+        assertThat(checked).isGreaterThan(200);
+        assertThat(mutations).isGreaterThan(100);
+    }
 
     private int menuStatus(String token, String method, String path) throws Exception {
         var request = java.net.http.HttpRequest.newBuilder(java.net.URI.create("http://localhost:" + port + "/api" + path))

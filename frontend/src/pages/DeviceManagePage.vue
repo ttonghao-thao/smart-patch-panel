@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { canView } from '../utils/menuAccess';
+import MenuLink from '../components/MenuLink.vue';
 import TypeIcon from "../icons/TypeIcon.vue"
 import AccessDevices from '../components/AccessDevices.vue';
 import { useRoute } from 'vue-router';
@@ -25,6 +27,7 @@ type DtuGroup = {
 };
 
 const auth = useAuthStore();
+const canOpenRack = computed(() => canView(auth.user, '/racks'));
 const deviceCatalog = useBasicData('device-types');
 const otherTypeFilter = ref('');
 const manualTypes = computed(() => deviceCatalog.options().filter(({ code }) => !['DTU', 'ELECTRONIC_PATCH_PANEL'].includes(code)));
@@ -279,6 +282,7 @@ async function savePanelModel() {
 }
 
 function goRack(asset: DeviceAsset) {
+  if (!canOpenRack.value) return;
   if (asset.rackId) window.location.href = `/racks?rackId=${asset.rackId}`;
 }
 
@@ -384,7 +388,7 @@ onUnmounted(() => {
                     <template v-if="canOperate">
                       <el-button link type="primary" :icon="Edit" @click="openEdit(row)">编辑</el-button>
                       <el-button v-if="row.rowKind === 'DTU'" link type="primary" :icon="Setting" @click="openPanelModel(row.group)">统一配线架型号</el-button>
-                      <el-button v-if="row.rackId" link @click="goRack(row)">查看机柜</el-button>
+                      <el-button v-if="canOpenRack && row.rackId" link @click="goRack(row)">查看机柜</el-button>
                     </template>
                     <el-button v-if="row.runtimeStatus === 'OFFLINE'" link type="danger" :icon="Delete" @click="remove(row)">删除</el-button>
                   </div>
@@ -412,7 +416,7 @@ onUnmounted(() => {
               <el-table-column label="安装位置" min-width="194" show-overflow-tooltip><template #default="{ row }">{{ row.locationLabel }}</template></el-table-column>
               <el-table-column label="高度" width="90" show-overflow-tooltip><template #default="{ row }">{{ row.uHeight }}U</template></el-table-column>
               <el-table-column label="配置" width="82"><template #default="{ row }"><el-tag :type="profileType(row.profileStatus)" size="small">{{ row.profileStatus === 'READY' ? '已完善' : '待完善' }}</el-tag></template></el-table-column>
-              <el-table-column v-if="canOperate" label="操作" width="240" fixed="right"><template #default="{ row }"><div class="operation-cell"><el-button link type="primary" :icon="Edit" @click="openEdit(row)">编辑</el-button><el-button v-if="row.rackId" link @click="goRack(row)">查看机柜</el-button><el-button link type="danger" :icon="Delete" @click="remove(row)">删除</el-button></div></template></el-table-column>
+              <el-table-column v-if="canOperate" label="操作" width="240" fixed="right"><template #default="{ row }"><div class="operation-cell"><el-button link type="primary" :icon="Edit" @click="openEdit(row)">编辑</el-button><el-button v-if="canOpenRack && row.rackId" link @click="goRack(row)">查看机柜</el-button><el-button link type="danger" :icon="Delete" @click="remove(row)">删除</el-button></div></template></el-table-column>
             </el-table>
           </el-tab-pane>
         </el-tabs>
@@ -421,7 +425,7 @@ onUnmounted(() => {
       <template v-else>
         <el-empty v-if="!rackGroups.length" description="暂无设备资产" />
         <div v-for="group in rackGroups" :key="group.key" class="rack-group">
-          <div class="rack-group-title"><div><strong>{{ group.label }}</strong><span>{{ group.assets.length }} 台设备</span></div><el-button v-if="group.rackId" link type="primary" @click="goRack({ rackId: group.rackId })">进入机柜管理</el-button></div>
+          <div class="rack-group-title"><div><strong>{{ group.label }}</strong><span>{{ group.assets.length }} 台设备</span></div><el-button v-if="canOpenRack && group.rackId" link type="primary" @click="goRack({ rackId: group.rackId })">进入机柜管理</el-button></div>
           <el-table class="asset-table ui-table" :data="group.assets" table-layout="fixed">
             <el-table-column label="U位" width="110" show-overflow-tooltip><template #default="{ row }">{{ uRange(row) }}</template></el-table-column>
             <el-table-column label="设备ID" min-width="155" show-overflow-tooltip>
@@ -463,8 +467,8 @@ onUnmounted(() => {
         </el-descriptions>
         <p>物理安装 {{ detailAsset.rackName || '未上架' }} {{ detailAsset.startU ? 'U'+detailAsset.startU : '' }} · 机柜管理域 {{ detailAsset.managementDomains || '未关联' }} · 默认 {{ detailAsset.defaultDomain || '未关联' }}</p>
         <p v-if="detailAsset.deviceType==='ELECTRONIC_PATCH_PANEL'">实际控制 DTU {{ detailAsset.controllingDtuCode || '归属未确认' }}</p>
-        <RouterLink v-if="detailAsset.dtuControllerId" :to="{path:'/racks',query:{view:'cascade',scope:'1',dtuId:detailAsset.dtuControllerId}}">查看管理范围</RouterLink>
-        <el-button v-if="detailAsset.rackId" class="asset-detail-link" type="primary" plain @click="goRack(detailAsset)">查看机柜</el-button>
+        <MenuLink v-if="detailAsset.dtuControllerId" :to="{path:'/racks',query:{view:'cascade',scope:'1',dtuId:detailAsset.dtuControllerId}}">查看管理范围</MenuLink>
+        <el-button v-if="canOpenRack && detailAsset.rackId" class="asset-detail-link" type="primary" plain @click="goRack(detailAsset)">查看机柜</el-button>
       </template>
     </el-drawer>
 

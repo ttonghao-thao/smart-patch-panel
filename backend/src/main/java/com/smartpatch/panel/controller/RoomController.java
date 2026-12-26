@@ -18,6 +18,7 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -37,6 +38,15 @@ public class RoomController extends BaseCrudController<Room> {
     private final RoomMapper roomMapper;
     private final FloorMapper floorMapper;
     private final JdbcTemplate jdbcTemplate;
+
+    @GetMapping("/options")
+    public Map<String, Object> options() {
+        var records = jdbcTemplate.queryForList("""
+            select id, code, name, floor_id as "floorId", room_type as "roomType", wiring_room as "wiringRoom"
+            from rooms order by id desc
+            """);
+        return Map.of("records", records, "total", records.size(), "current", 1, "size", records.size());
+    }
 
     @Override
     protected BaseMapper<Room> getMapper() {

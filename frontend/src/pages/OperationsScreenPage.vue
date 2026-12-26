@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { canView } from '../utils/menuAccess';
+import MenuLink from '../components/MenuLink.vue';
 import { Moon, Sunny, ArrowLeft, ArrowRight, DataLine, FullScreen, OfficeBuilding, Refresh, Warning } from '@element-plus/icons-vue';
 import { computed, onMounted, onUnmounted, ref, shallowRef } from 'vue';
 import { useRouter } from 'vue-router';
@@ -13,6 +15,7 @@ import { ratioPercent } from '../utils/digitalTwin';
 
 const router = useRouter();
 const auth = useAuthStore();
+const canOpenRack = computed(() => canView(auth.user, '/racks'));
 const themeKey = `smart_patch_screen_theme_${auth.user?.id ?? 'local'}`;
 const theme = ref<'light' | 'dark'>(localStorage.getItem(themeKey) === 'dark' ? 'dark' : 'light');
 function toggleTheme() {
@@ -170,6 +173,7 @@ function selectRack(rack: DigitalTwinRack) {
 }
 
 function openRack(rack: DigitalTwinRack) {
+  if (!canOpenRack.value) return;
   void router.push({ path: '/racks', query: { rackId: rack.id } });
 }
 
@@ -329,18 +333,18 @@ onUnmounted(() => {
         <button class="screen-button" type="button" :disabled="overviewLoading" @click="refresh(); twin?.refreshPlans()"><Refresh aria-hidden="true" />刷新</button>
         <button class="screen-button" type="button" @click="toggleFullscreen"><FullScreen aria-hidden="true" />{{ isFullscreen ? '退出全屏' : '全屏' }}</button>
         <button v-if="auth.user?.menuPaths === '/screen'" class="screen-button" type="button" @click="auth.logout(); router.replace('/login')">退出登录</button>
-        <RouterLink v-else class="screen-button" to="/workbench/dtu-monitor"><ArrowLeft aria-hidden="true" />返回系统</RouterLink>
+        <MenuLink v-else class="screen-button" :to="auth.user?.menuPaths?.split(',').find(path => path !== '/screen') || '/workbench/dtu-monitor'"><ArrowLeft aria-hidden="true" />返回系统</MenuLink>
       </div>
       <p v-if="fullscreenFailed" class="fullscreen-message" role="status">当前浏览器无法切换全屏。</p>
     </header>
 
     <section class="screen-metrics" aria-label="全局核心指标">
-      <RouterLink v-for="metric in metrics" :key="metric.label" :to="metric.to" class="metric">
+      <MenuLink keep-text v-for="metric in metrics" :key="metric.label" :to="metric.to" class="metric">
         <span>{{ metric.label }}</span>
         <strong :class="metric.tone && 'tone-' + metric.tone">{{ metric.value }}</strong>
         <small>{{ metric.caption }}</small>
         <ArrowRight class="metric-arrow" aria-hidden="true" />
-      </RouterLink>
+      </MenuLink>
     </section>
 
     <section class="screen-layout">
@@ -414,7 +418,7 @@ onUnmounted(() => {
           <OfficeBuilding aria-hidden="true" />
           <strong>{{ sceneLoading || (!overview && !overviewStale) ? '正在读取空间数据' : sceneStale || !overview ? '空间数据暂不可用' : selectedBuilding ? '当前楼栋暂无楼层' : '尚未建立楼栋' }}</strong>
           <p v-if="overview && !selectedBuilding">已登记 DTU {{ count(overview.assets.dtus) }} 台 · 配线架 {{ count(overview.assets.patchPanels) }} 台 · 交换机 {{ count(overview.assets.switches) }} 台</p>
-          <RouterLink v-if="overview && !sceneStale" class="screen-button" to="/building-workbench">打开楼栋管理<ArrowRight aria-hidden="true" /></RouterLink>
+          <MenuLink v-if="overview && !sceneStale" class="screen-button" to="/building-workbench">打开楼栋管理<ArrowRight aria-hidden="true" /></MenuLink>
           <button v-else-if="sceneStale && selectedBuilding" class="screen-button" type="button" @click="loadScene(selectedBuilding.id)">重新加载楼栋</button>
         </div>
 
@@ -422,7 +426,7 @@ onUnmounted(() => {
           <div class="selection-header">
             <strong>{{ selectedRack?.name || selectedFloor?.name || selectedBuilding?.name }}</strong>
             <span v-if="selectedRack">{{ selectedRack.room_name || '未关联房间' }}</span>
-            <button v-if="selectedRack" class="screen-button selection-link" type="button" @click="openRack(selectedRack)">查看机柜<ArrowRight aria-hidden="true" /></button>
+            <button v-if="canOpenRack && selectedRack" class="screen-button selection-link" type="button" @click="openRack(selectedRack)">查看机柜<ArrowRight aria-hidden="true" /></button>
           </div>
           <dl class="selection-metrics">
             <div v-if="selectedFloor && !selectedRack"><dt>房间</dt><dd>{{ count(selectedFloor.room_count) }}</dd></div>
@@ -440,7 +444,7 @@ onUnmounted(() => {
 
       <div class="screen-column right-column">
         <section class="screen-panel alerts-panel" aria-labelledby="screen-alerts">
-          <header class="panel-header"><h2 id="screen-alerts"><Warning aria-hidden="true" />活跃告警</h2><RouterLink to="/phase2/alerts?active=1">查看全部</RouterLink></header>
+          <header class="panel-header"><h2 id="screen-alerts"><Warning aria-hidden="true" />活跃告警</h2><MenuLink to="/phase2/alerts?active=1">查看全部</MenuLink></header>
           <p v-if="overview?.alertSummary" class="alert-counts">
             <span class="tone-danger">严重 {{ count(overview.alertSummary.bySeverity.CRITICAL ?? 0) }}</span>
             <span class="tone-warning">警告 {{ count(overview.alertSummary.bySeverity.WARNING ?? 0) }}</span>
@@ -460,7 +464,7 @@ onUnmounted(() => {
             <p>{{ lifecycleLabel(selectedAlert.lifecycle_status) }} · {{ selectedAlert.alert_no || '—' }}</p>
             <div class="inspector-actions">
               <button v-if="selectedAlert.building_id && selectedAlert.floor_id && selectedAlert.rack_id" class="screen-button" type="button" @click="locateAlert(selectedAlert)">定位机柜</button>
-              <RouterLink class="screen-button" :to="{ path: '/phase2/alerts', query: { alertId: selectedAlert.id } }">告警详情<ArrowRight aria-hidden="true" /></RouterLink>
+              <MenuLink class="screen-button" :to="{ path: '/phase2/alerts', query: { alertId: selectedAlert.id } }">告警详情<ArrowRight aria-hidden="true" /></MenuLink>
             </div>
             <p v-if="localizationError" class="tone-warning" role="status">{{ localizationError }}</p>
           </div>
@@ -472,7 +476,7 @@ onUnmounted(() => {
             <li v-for="event in overview.latestEvents" :key="event.event_key" class="event-row">
               <span class="screen-tag">{{ eventLabel(event.category) }}</span>
               <div class="stream-copy">
-                <RouterLink v-if="eventTarget(event)" :to="eventTarget(event)!">{{ eventTitle(event) }}</RouterLink>
+                <MenuLink keep-text v-if="eventTarget(event)" :to="eventTarget(event)!">{{ eventTitle(event) }}</MenuLink>
                 <strong v-else>{{ eventTitle(event) }}</strong>
                 <small>{{ eventStatus(event.status) }}<template v-if="event.title && event.title !== eventTitle(event)"> · {{ event.title }}</template></small>
               </div>

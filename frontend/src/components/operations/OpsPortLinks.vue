@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import MenuLink from '../MenuLink.vue';
 import { watch } from 'vue';
 import http from '../../api/http';
 import { useOpsRequest } from '../../utils/operations';
@@ -17,14 +18,14 @@ watch(() => [props.devicePortId, props.switchId], load, { immediate: true });
   <OpsError :error="request.error.value" @retry="load" />
   <p v-if="!devicePortId" class="ops-muted">没有可确认的配置端口关联。</p>
   <div v-else-if="request.data.value" class="ops-evidence">
-    <router-link v-if="request.data.value.rack_id" :to="{ path: '/racks', query: {
+    <MenuLink v-if="request.data.value.rack_id" :to="{ path: '/racks', query: {
       rackId: request.data.value.rack_id, deviceId: request.data.value.device_id, portId: devicePortId
-    } }">在机柜中查看 {{ request.data.value.rack_name }}</router-link>
+    } }">在机柜中查看 {{ request.data.value.rack_name }}</MenuLink>
     <template v-if="request.data.value.links.length">
       <span v-for="link in request.data.value.links" :key="link.id">
-        <router-link v-if="link.info_point_id" :to="{ path: '/info-points', query: {
+        <MenuLink keep-text v-if="link.info_point_id" :to="{ path: '/info-points', query: {
           infoPointId: link.info_point_id, roomId: link.room_id || undefined
-        } }">{{ link.info_point_code }}</router-link>
+        } }">{{ link.info_point_code }}</MenuLink>
         <span v-if="link.link_label"> · {{ link.link_label }}</span>
       </span>
     </template>

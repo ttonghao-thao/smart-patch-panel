@@ -1,5 +1,7 @@
 package com.smartpatch.panel.phase2;
 
+import org.springframework.context.event.EventListener;
+import com.smartpatch.panel.security.AccountChanged;
 import java.io.IOException;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -33,5 +35,10 @@ public class AlertWebSocketHandler extends TextWebSocketHandler {
                 sessions.remove(session);
             }
         }
+    }
+
+    @EventListener
+    public void revoke(AccountChanged change) {
+        sessions.removeIf(change::disconnect);
     }
 }

@@ -53,3 +53,29 @@ for (const role of ['ADMIN', 'VIEWER']) {
     expect(writes).toEqual([]);
   });
 }
+
+test('viewer cannot open command or configuration tools through a nested URL', async ({ page }) => {
+  const writes = await install(page, 'VIEWER', '/system/config');
+  for (const path of ['dtu/history/1', 'control-test', 'test-commands']) {
+    await page.goto('/system/config/' + path);
+    await expect(page).toHaveURL(/\/system\/config\/notifications$/);
+    await expect(page.getByText('控制接口测试', { exact: true })).toHaveCount(0);
+  }
+  expect(writes).toEqual([]);
+});
+
+for (const role of ['ADMIN', 'VIEWER']) {
+  test(role + ' topology respects export permissions and hides unrelated navigation', async ({ page }) => {
+    const writes = await install(page, role, '/nms/topology');
+    await page.route('**/api/nms/topology/graph*', route => route.fulfill({ json: {
+      wirelessStatus: 'DISABLED',
+      nodes: [{ id: 'a', kind: 'SWITCH', name: 'A', rack_id: 1 }, { id: 'x', kind: 'POINT', name: 'X' }],
+      paths: [{ id: '1', nodes: ['a', 'x'], detail: { status: 'NORMAL' }, evidence: 'PLANNED_LINK' }]
+    } }));
+    await page.goto('/nms/topology');
+    await expect(page.getByRole('button', { name: '适应', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: /^(SVG|PNG)$/ })).toHaveCount(role === 'ADMIN' ? 2 : 0);
+    await expect(page.locator('a[href^="/racks"], a[href^="/info-points"]')).toHaveCount(0);
+    expect(writes).toEqual([]);
+  });
+}

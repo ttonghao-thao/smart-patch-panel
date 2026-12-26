@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import MenuLink from '../MenuLink.vue';
 import RfidSummary from './RfidSummary.vue';
 import { reconcileRack, mergeRackStatuses, type DtuHeartbeat, type RackEvent } from '../../utils/rackUpdates';
 import { openAuthenticatedWebSocket } from '../../utils/realtime';
@@ -299,7 +300,7 @@ function port(id:number) {
               <span class="status" :class="b.dtuStatus">{{ labels[b.dtuStatus] || '未知' }}</span>
               <span>{{ controllerRack(b.dtuId,b.controller.rack) }} {{ b.controller.startU ? 'U'+b.controller.startU : '' }}</span>
               <span>配线架 {{ b.panels.length }} · 在线 {{ stats.online }} · 离线 {{ stats.offline }} · 未知或不可达 {{ stats.unknown }} · 关联柜 {{ stats.racks }}</span>
-              <router-link to="/workbench/dtu-monitor">查看 DTU 监控</router-link>
+              <MenuLink to="/workbench/dtu-monitor">查看 DTU 监控</MenuLink>
               <el-button link type="primary" @click="emit('scope',b.dtuId)">管理范围</el-button>
             </header>
             <p v-if="!bus.orderConfirmed || bus.warning" class="warning">{{ bus.warning || '物理相邻关系未确认' }}{{ !bus.orderConfirmed ? ' · 仅展示控制归属' : '' }}</p>

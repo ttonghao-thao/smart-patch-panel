@@ -1477,7 +1477,13 @@ function closeContextMenu() {
   contextMenu.node = undefined;
 }
 
+function canOpenMarker(marker: FloorMarker) {
+  return marker.markerType === 'INFO_POINT'
+    || canView(auth.user, marker.markerType === 'WIRING_ROOM' ? '/racks' : '/info-points');
+}
+
 function openMarkerTarget(marker: FloorMarker) {
+  if (!canOpenMarker(marker)) return;
   selectedMarkerId.value = marker.id;
   if (!marker.targetId) {
     ElMessage.warning('该标记未绑定房间，无法跳转');
@@ -1952,7 +1958,7 @@ onBeforeUnmount(() => {
             <template v-else-if="selectedMarker">
               <strong>{{ selectedMarker.label }}</strong>
               <span>{{ markerRoomLabel(selectedMarker) }}</span>
-              <el-button text type="primary" @click="openMarkerTarget(selectedMarker)">查看关联资源</el-button>
+              <el-button v-if="canOpenMarker(selectedMarker)" text type="primary" @click="openMarkerTarget(selectedMarker)">查看关联资源</el-button>
             </template>
             <template v-else-if="selectedMarkerRoom">
               <strong>{{ selectedMarkerRoom.code }} · {{ selectedMarkerRoom.name }}</strong>

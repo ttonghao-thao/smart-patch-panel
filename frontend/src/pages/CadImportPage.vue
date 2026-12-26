@@ -1,5 +1,6 @@
 
 <script setup lang="ts">
+import MenuLink from '../components/MenuLink.vue';
 import { cadDiagnosis } from '../utils/cadDiagnosis';
 import CadCandidateList from '../components/CadCandidateList.vue';
 import TypeIcon from "../icons/TypeIcon.vue"
@@ -1089,7 +1090,7 @@ function formatSize(size: number) {
 }
 
 async function loadBaseData() {
-  const { data } = await http.get('/buildings', { params: { current: 1, size: 500 } });
+  const { data } = await http.get('/buildings/options');
   buildings.value = data.records || [];
 }
 
@@ -1454,7 +1455,7 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
       <el-tab-pane label="图纸复核" name="workbench" />
     </el-tabs>
     <el-alert v-if="canOperate && !loading && !buildings.length && tab === 'tasks'" type="info" :closable="false">
-      请先在 <router-link to="/building-workbench">楼栋管理</router-link> 创建楼栋，楼层可在发布时新建。
+      请先在 <MenuLink to="/building-workbench">楼栋管理</MenuLink> 创建楼栋，楼层可在发布时新建。
     </el-alert>
     <el-alert v-if="navError" :title="navError" type="warning" :closable="false" />
     <el-card v-show="tab === 'tasks'" shadow="never" class="upload-card">

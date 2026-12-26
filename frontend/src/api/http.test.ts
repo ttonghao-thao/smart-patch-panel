@@ -31,3 +31,22 @@ it('allows independent single-use tickets while blocking duplicate rack writes',
     vi.unstubAllGlobals();
   }
 });
+
+it('blocks viewer business writes before the adapter while allowing account and query requests', async () => {
+  vi.stubGlobal('localStorage', { getItem: () => JSON.stringify({ role: 'VIEWER' }) });
+  const adapter = vi.fn(async (config: InternalAxiosRequestConfig) => ({
+    config, data: {}, status: 200, statusText: 'OK', headers: {}
+  }));
+  try {
+    for (const method of ['post', 'put', 'patch', 'delete']) {
+      await expect(http.request({ method, url: '/devices', adapter })).rejects.toMatchObject({ code: 'ERR_CANCELED' });
+    }
+    expect(adapter).not.toHaveBeenCalled();
+    for (const url of ['/auth/login', '/auth/change-password', '/realtime/tickets', '/search/global']) {
+      await http.post(url, null, { adapter });
+    }
+    expect(adapter).toHaveBeenCalledTimes(4);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

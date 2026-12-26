@@ -1,5 +1,6 @@
 package com.smartpatch.panel.security;
 
+import org.springframework.context.event.EventListener;
 import java.security.Principal;
 import java.time.Duration;
 import java.util.Map;
@@ -45,5 +46,10 @@ public class WebSocketTicketService {
     }
 
     private record Ticket(Principal principal, long expiresAtNanos) {
+    }
+
+    @EventListener
+    public void revoke(AccountChanged change) {
+        tickets.values().removeIf(ticket -> change.username().equals(ticket.principal().getName()));
     }
 }

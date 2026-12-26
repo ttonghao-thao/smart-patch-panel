@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import MenuLink from '../components/MenuLink.vue';
 import DtuPortTable from '../components/DtuPortTable.vue';
 import { ArrowLeft, ArrowRight, Connection, Cpu, Monitor, Refresh, Share, TrendCharts } from '@element-plus/icons-vue';
 import * as echarts from 'echarts';
@@ -104,7 +105,7 @@ async function loadDtus() {
 
 async function loadDiscoverCustomerIds() {
   try {
-    const { data } = await http.get('/system/mqtt-configs', { params: { current: 1, size: 200 } });
+    const { data } = await http.get('/ops-monitor/customer-options', { params: { current: 1, size: 200 } });
     const enabledConfigs = (data.records || []).filter((item: Record<string, any>) => item.enabled === true);
     hasEnabledMqttConfig.value = enabledConfigs.length > 0;
     discoverCustomerIds.value = enabledConfigs
@@ -403,7 +404,7 @@ onUnmounted(() => {
         <el-select v-model="selectedDtuId" class="dtu-select" placeholder="选择 DTU" filterable @change="changeDtu">
           <el-option v-for="item in dtus" :key="item.id" :label="item.code" :value="Number(item.id)" />
         </el-select>
-        <RouterLink v-if="offlineOnly" to="/workbench/dtu-monitor">离线 · 查看全部</RouterLink>
+        <MenuLink v-if="offlineOnly" to="/workbench/dtu-monitor">离线 · 查看全部</MenuLink>
       </div>
       <div v-if="canOperate" class="ops-monitor-actions ui-action-row">
         <el-button type="primary" :icon="Refresh" :loading="refreshing" @click="refreshDtu">刷新</el-button>
@@ -460,7 +461,7 @@ onUnmounted(() => {
             <div>
               <h3>
                 <el-icon><Monitor /></el-icon>
-                <RouterLink :to="{ path: '/devices', query: { dtuId: selectedDtuId } }">设备详情</RouterLink>
+                <MenuLink :to="{ path: '/devices', query: { dtuId: selectedDtuId } }">设备详情</MenuLink>
               </h3>
               <p>最后心跳：{{ formatDateTime(device.heartbeatTime) }}</p>
             </div>

@@ -186,9 +186,9 @@ async function loadPoints() {
 
 async function loadOptions() {
   const [buildingRecords, floorResponse, roomResponse] = await Promise.all([
-    listResource<OptionRecord>('/buildings', 1, 500),
+    listResource<OptionRecord>('/buildings/options', 1, 500),
     http.get<{ records: OptionRecord[] }>('/floors/options'),
-    http.get<{ records: OptionRecord[] }>('/rooms', { params: { current: 1, size: 500 } })
+    http.get<{ records: OptionRecord[] }>('/rooms/options')
   ]);
   buildings.value = buildingRecords.records || [];
   floors.value = floorResponse.data.records || [];

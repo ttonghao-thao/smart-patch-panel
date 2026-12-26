@@ -9,6 +9,9 @@
 - JWT 校验用户名、账号 ID 和启用状态。BCrypt 存储密码。用户详情默认缓存 15 秒，写入时清理本进程缓存。删除后同名重建不能复用旧令牌。
 - 仅固定 `admin`（SUPER_ADMIN）能访问 `/api/users` 全部方法。创建必须提交 `role`（ADMIN 或 VIEWER）和非空 `menuPaths`（以逗号分隔的一级菜单路径，例如 `/racks,/ports`）。更新可省略未修改项。非法角色、空授权、未知菜单和 `/users` 返回 400。固定账号不允许删除、改名、停用和降级。登录响应中的 user、本人信息和用户列表均返回 menuPaths。
 - [菜单授权](../backend/src/main/java/com/smartpatch/panel/security/MenuAccess.java)先校验菜单，再执行既有操作权限。普通管理员可操作授权菜单，只读用户不能写业务、下发、测试、采集、导出和下载二维码。本人改密、申请实时票据及只读的 POST 全局检索独立处理，检索须获全部业务菜单。机柜与告警 WebSocket 握手核对对应菜单。共享的选择项、关联诊断和概览按页面依赖放行读取，不提供行级隔离。
+- AUTH-02 补充。下列 GET 路径均相对 `/api`。DTU 监控和管理通过 `/ops-monitor/customer-options` 读取启用项的 customer_id、enabled、status，不授权完整 MQTT 配置。设备登记使用 `/info-points/options`，可按 infoPointId 或 keyword 查询，最多返回 50 条 id、code、location。机柜及信息点使用 `/buildings/options` 与 `/rooms/options` 读取位置选项，CAD 仅需楼栋选项。完整楼栋和房间列表归楼栋管理。
+- 信息点和楼栋的接入详情请求 `/nms/access`、`/nms/access/events` 须带正整数 pointId。设备管理仍可查全局接入，网络拓扑可查全局事件。共享 MIB 观测要求端口条件，按 IP 查询归网络拓扑。共享 `/link-health` 要求信息点的 pointId、机柜的 linkId 或告警的 alertId。网络拓扑保留全局诊断。
+- 账号缓存失效时，同一后端进程清除该用户名的未消费票据，断开既有告警和机柜 WebSocket，结束端口 SSE。多实例部署未提供跨进程撤权广播。
 - 当前由一个运维团队统一管理，customer_id用于MQTT路由和设备归属筛选，不是登录用户的数据隔离边界；REST不承诺按客户行级隔离。
 - `/api/auth/login`、`/api/health`、`/api/mobile/**`、`/uploads/**`、`/ws/**`在HTTP过滤链放行，另放行OPTIONS及ASYNC/ERROR分派；WebSocket握手另由一次性票据认证，其他请求至少登录。逐操作角色仍以方法/类注解为准，不能把页面按钮权限当作后端保护。[SecurityConfig.java](../backend/src/main/java/com/smartpatch/panel/config/SecurityConfig.java)、[WebSocketTicketHandshakeInterceptor.java](../backend/src/main/java/com/smartpatch/panel/security/WebSocketTicketHandshakeInterceptor.java)。
 - `GET /api/health` 在 Spring Boot 完成启动任务后返回 HTTP 200、`status=UP` 和 `buildVersion`。就绪前或停止接收流量时返回 HTTP 503、`status=DOWN` 及同一版本字段。[HealthController.java](../backend/src/main/java/com/smartpatch/panel/controller/HealthController.java)

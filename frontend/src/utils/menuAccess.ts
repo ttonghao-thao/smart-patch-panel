@@ -29,6 +29,7 @@ export function canView(account: Account | null, path: string) {
   if (!account) return false;
   if (account.role === 'SUPER_ADMIN' && account.username === 'admin') return true;
   if (path === '/users' || !['ADMIN', 'VIEWER'].includes(account.role)) return false;
+  if (account.role === 'VIEWER' && /^\/system\/config\/(dtu|control-test|test-commands)(\/|$)/.test(path)) return false;
   const grants = account.menuPaths?.split(',') || [];
   if (path === '/phase2/search') return assignableMenus.every(menu => grants.includes(menu));
   const owner = menuOwner(path);

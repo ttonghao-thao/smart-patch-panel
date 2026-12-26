@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import MenuLink from '../MenuLink.vue';
 import LinkHealth from './LinkHealth.vue';
 import { computed, ref, watch } from 'vue';
 import http from '../../api/http';
@@ -96,7 +97,7 @@ watch(() => [props.traps,props.switchId,props.devicePortId], (_,__,cleanup) => {
             <pre>{{row.oid}} · {{row.bindings}}</pre></template></el-table-column>
           <el-table-column label="最后收到" min-width="170"><template #default="{row}"><OpsTime :value="row.last_seen_at"/></template></el-table-column>
           <el-table-column label="来源" min-width="148"><template #default="{row}">
-            <router-link v-if="row.switch_id" :to="{path:'/nms/switch-ops',query:{switchId:row.switch_id}}">{{row.switch_name}}</router-link>
+            <MenuLink keep-text v-if="row.switch_id" :to="{path:'/nms/switch-ops',query:{switchId:row.switch_id}}">{{row.switch_name}}</MenuLink>
             <div>{{row.source_ip}}</div></template></el-table-column>
           <el-table-column prop="version" label="版本" width="76" />
           <el-table-column label="事件" min-width="150">
@@ -122,9 +123,9 @@ watch(() => [props.traps,props.switchId,props.devicePortId], (_,__,cleanup) => {
           <div v-for="(label,key) in fields" :key="key">{{ label }}<b>{{result[key]}}</b></div>
         </div>
         <div class="line">
-          <router-link to="/nms/traps">Trap · {{labels[result.receiver.state]}}</router-link>
+          <MenuLink to="/nms/traps">Trap · {{labels[result.receiver.state]}}</MenuLink>
           <span>最近成功采集 <OpsTime :value="result.latest"/></span>
-          <router-link to="/phase2/alerts?active=1">查看活跃告警</router-link>
+          <MenuLink to="/phase2/alerts?active=1">查看活跃告警</MenuLink>
           <details v-if="result.health.length"><summary>设备健康（{{result.health.length}}）</summary>
             <p v-for="s in result.health" :key="s.id">{{s.switch_name}} · {{labels[s.collection_status]}} · 连续无响应 {{s.reach_failures}} · 运行 {{s.ticks == null ? '—' : Math.floor(Number(s.ticks)/6000)+' 分钟'}} · CPU {{sensor(s,'cpu','%')}} · 内存 {{sensor(s,'memory','%')}} · 温度 {{sensor(s,'temperature','℃')}} · {{s.poll_seconds ? s.poll_seconds+' 秒' : '全局周期'}}
               <span v-if="s.last_poll_diagnostic"> · {{ s.last_poll_diagnostic }}</span>

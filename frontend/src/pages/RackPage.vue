@@ -101,7 +101,11 @@ async function locate(id:number,port?:number,device?:number) {
   if(port) rackStore.selectPort(port);
   else if(device) rackStore.selectDevice(device);
 }
+function canLocateController(id: number) {
+  return canView(auth.user, '/devices') || domains.value.controllers.some(c => c.id === id && c.rack_id);
+}
 function locateController(id:number) {
+  if (!canLocateController(id)) return;
   const c=domains.value.controllers.find(c=>c.id===id);
   if(c?.rack_id) void locate(c.rack_id,undefined,c.device_id);
   else void router.push({path:'/devices',query:{dtuId:id}});
@@ -383,9 +387,9 @@ async function loadDtuOptions() {
 
 async function loadLocationOptions() {
   const [buildingData, floorResponse, roomResponse] = await Promise.all([
-    listResource<BuildingOption>('/buildings', 1, 500),
+    listResource<BuildingOption>('/buildings/options', 1, 500),
     http.get<{ records: FloorOption[] }>('/floors/options'),
-    http.get<{ records: RoomOption[] }>('/rooms', { params: { current: 1, size: 500 } })
+    http.get<{ records: RoomOption[] }>('/rooms/options')
   ]);
   buildings.value = buildingData.records || [];
   floors.value = floorResponse.data.records || [];
@@ -1232,7 +1236,7 @@ function readError(error: unknown) {
       </template>
       <template #controllers>
         <div v-if="membership.length" class="rack-controllers">
-          <el-button v-for="m in membership" :key="m.dtu_id" link type="primary"
+          <el-button v-for="m in membership" :key="m.dtu_id" :disabled="!canLocateController(m.dtu_id)" link type="primary"
             @click="locateController(m.dtu_id)">定位 {{ m.code }} · {{ sourceLabel(m) }}</el-button>
         </div>
       </template>

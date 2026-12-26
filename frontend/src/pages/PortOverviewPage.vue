@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import MenuLink from '../components/MenuLink.vue';
 import { Aim, Close, Filter, Refresh, Search } from '@element-plus/icons-vue';
 import { ElMessage } from 'element-plus';
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
@@ -853,7 +854,7 @@ onUnmounted(() => {
             </template>
           </section>
 
-          <section v-if="selectedPort.deviceType !== 'SWITCH'" class="detail-section"><h3>规划与核验证据</h3><div class="relation-grid"><div><strong>规划关系 · {{ selectedPort.plannedStatus }}</strong><span>来源：{{ selectedPort.plannedSource || '—' }}</span><span>本柜 {{ selectedPort.rackName || '未上架' }} · 管理域 {{ selectedPort.linkDomain || '—' }}</span><span>对端 {{ peerLabel(selectedPort) }}</span><RouterLink v-if="selectedPort.crossRack" :to="{path:'/racks',query:{rackId:selectedPort.peerRackId,portId:selectedPort.plannedPeerPortId}}">跨柜 · {{ selectedPort.peerRackName }}</RouterLink><span>信息点：{{ selectedPort.infoPointCode || '—' }}</span></div><div v-if="selectedPort.state === 'DIRECT'">直连信息点，无配线架 RFID 核验。</div><div v-else><strong>配线架 RFID 核验 · {{ portStateMeta(selectedPort.state).label }}</strong><span>原因：{{ verificationReasonText(selectedPort.verificationReasonCode) }}</span><span>原因码：{{ selectedPort.verificationReasonCode || '—' }}</span><span>证据级别：{{ selectedPort.verificationLevel || '—' }}</span><span>jumper_uid：{{ selectedPort.jumperUid || '—' }}</span><span>核验时间：{{ formatDateTime(selectedPort.verifiedAt) }}</span></div></div><p v-if="selectedPort.state !== 'DIRECT'" class="section-note">正确连接表示该端口的新鲜读数符合平台期望。交换机对端按规划展示，端口运行状态见 SNMP 诊断。</p></section>
+          <section v-if="selectedPort.deviceType !== 'SWITCH'" class="detail-section"><h3>规划与核验证据</h3><div class="relation-grid"><div><strong>规划关系 · {{ selectedPort.plannedStatus }}</strong><span>来源：{{ selectedPort.plannedSource || '—' }}</span><span>本柜 {{ selectedPort.rackName || '未上架' }} · 管理域 {{ selectedPort.linkDomain || '—' }}</span><span>对端 {{ peerLabel(selectedPort) }}</span><MenuLink keep-text v-if="selectedPort.crossRack" :to="{path:'/racks',query:{rackId:selectedPort.peerRackId,portId:selectedPort.plannedPeerPortId}}">跨柜 · {{ selectedPort.peerRackName }}</MenuLink><span>信息点：{{ selectedPort.infoPointCode || '—' }}</span></div><div v-if="selectedPort.state === 'DIRECT'">直连信息点，无配线架 RFID 核验。</div><div v-else><strong>配线架 RFID 核验 · {{ portStateMeta(selectedPort.state).label }}</strong><span>原因：{{ verificationReasonText(selectedPort.verificationReasonCode) }}</span><span>原因码：{{ selectedPort.verificationReasonCode || '—' }}</span><span>证据级别：{{ selectedPort.verificationLevel || '—' }}</span><span>jumper_uid：{{ selectedPort.jumperUid || '—' }}</span><span>核验时间：{{ formatDateTime(selectedPort.verifiedAt) }}</span></div></div><p v-if="selectedPort.state !== 'DIRECT'" class="section-note">正确连接表示该端口的新鲜读数符合平台期望。交换机对端按规划展示，端口运行状态见 SNMP 诊断。</p></section>
 
           <section v-if="selectedPort.deviceType === 'ELECTRONIC_PATCH_PANEL'" class="detail-section"><h3>原始状态</h3><dl class="detail-list"><div><dt>MQTT 原始状态</dt><dd>{{ selectedPort.mqttStatus || '—' }}</dd></div><div><dt>物理状态</dt><dd>{{ selectedPort.physicalStatus || '—' }}</dd></div><div><dt>合规状态</dt><dd>{{ selectedPort.complianceStatus || '—' }}</dd></div><div><dt>活动端口告警</dt><dd>{{ selectedPort.activeAlarmType || '—' }}</dd></div><div><dt>最后 MQTT</dt><dd>{{ formatDateTime(selectedPort.mqttLastSeenAt) }}</dd></div></dl></section>
 
@@ -869,9 +870,9 @@ onUnmounted(() => {
             <p v-if="selectedPort.deviceType === 'SWITCH' && !selectedPort.alarms?.length" class="section-note">暂无端口级告警</p>
             <el-table v-else :data="selectedPort.alarms || []" size="small" empty-text="暂无端口级告警"><el-table-column prop="severity" label="级别" width="90" /><el-table-column prop="title" label="告警" min-width="160" /><el-table-column prop="status" label="状态" width="100" /><el-table-column label="最近发生" min-width="160"><template #default="scope">{{ formatDateTime(scope.row.lastSeenAt) }}</template></el-table-column></el-table></section>
           <footer v-if="selectedPort.deviceType === 'SWITCH'" class="switch-actions">
-            <RouterLink v-if="selectedPort.peerRackId && panelPeer(selectedPort)"
-              :to="{ path: '/racks', query: { rackId: selectedPort.peerRackId, portId: selectedPort.plannedPeerPortId } }">查看关联配线架</RouterLink>
-            <RouterLink :to="{ path: '/nms/switch-ops', query: { deviceId: selectedPort.deviceDbId, devicePortId: selectedPort.id } }">查看交换机运维</RouterLink>
+            <MenuLink v-if="selectedPort.peerRackId && panelPeer(selectedPort)"
+              :to="{ path: '/racks', query: { rackId: selectedPort.peerRackId, portId: selectedPort.plannedPeerPortId } }">查看关联配线架</MenuLink>
+            <MenuLink :to="{ path: '/nms/switch-ops', query: { deviceId: selectedPort.deviceDbId, devicePortId: selectedPort.id } }">查看交换机运维</MenuLink>
           </footer>
         </section>
       </template>

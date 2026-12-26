@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import MenuLink from '../components/MenuLink.vue';
 import { useAuthStore } from '../stores/auth';
 import LinkHealth from '../components/operations/LinkHealth.vue';
 import { formatDateTime, rs485Label } from '../utils/opsMonitor';
@@ -155,7 +156,7 @@ onUnmounted(() => {
 <template>
   <section class="page-block">
     <div class="page-toolbar">
-      <RouterLink v-if="activeOnly" to="/phase2/alerts">查看所有状态</RouterLink>
+      <MenuLink v-if="activeOnly" to="/phase2/alerts">查看所有状态</MenuLink>
       <div v-else aria-hidden="true"></div>
       <div class="toolbar-actions">
         <el-button :icon="Bell" @click="loadAlerts">刷新</el-button>
@@ -224,8 +225,8 @@ onUnmounted(() => {
         </section>
         <p v-if="evidence?.switch_id && evidence.device_port_id">
           {{evidence.location || "物理链路未确认"}} ·
-          <router-link :to="{path:'/nms/switch-ops',query:{switchId:evidence.switch_id,devicePortId:evidence.device_port_id}}">查看端口</router-link> ·
-          <router-link :to="{path:'/nms/vct',query:{switchId:evidence.switch_id,devicePortId:evidence.device_port_id,alertId:selectedAlert?.id}}">进入 VCT 检测</router-link>
+          <MenuLink :to="{path:'/nms/switch-ops',query:{switchId:evidence.switch_id,devicePortId:evidence.device_port_id}}">查看端口</MenuLink> ·
+          <MenuLink :to="{path:'/nms/vct',query:{switchId:evidence.switch_id,devicePortId:evidence.device_port_id,alertId:selectedAlert?.id}}">进入 VCT 检测</MenuLink>
         </p>
         <p v-if="evidence?.jumper_event">同期跳线事件 {{ evidence.jumper_event }} · {{ formatDateTime(evidence.jumper_event_at) }}，请核实关联</p>
         <p v-if="evidence?.panel_observed_at">配线架观测 {{ evidence.panel_status }} · {{ formatDateTime(evidence.panel_observed_at) }}</p>

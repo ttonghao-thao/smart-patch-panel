@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import MenuLink from '../components/MenuLink.vue';
 import { Plus, Refresh, Setting } from '@element-plus/icons-vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { computed, reactive, ref, shallowRef, watch } from 'vue';
@@ -389,9 +390,9 @@ void capabilities.run(signal => http.get('/nms-vct/capabilities',{signal}).then(
         <h3>业务关联</h3>
         <OpsPortLinks :switch-id="detail.switch_id || undefined" :device-port-id="detail.device_port_id || undefined" />
         <div class="ops-evidence">
-          <router-link v-if="detail.switch_id" :to="{path:'/nms/switch-ops',query:{switchId:detail.switch_id,devicePortId:detail.device_port_id || undefined}}">查看交换机</router-link>
-          <router-link v-if="detail.trigger_alert_id" :to="{path:'/phase2/alerts',query:{alertId:detail.trigger_alert_id}}">关联告警</router-link>
-          <router-link v-if="detail.trigger_work_order_id" :to="{path:'/phase3/work-orders',query:{workOrderId:detail.trigger_work_order_id}}">关联工单</router-link>
+          <MenuLink v-if="detail.switch_id" :to="{path:'/nms/switch-ops',query:{switchId:detail.switch_id,devicePortId:detail.device_port_id || undefined}}">查看交换机</MenuLink>
+          <MenuLink v-if="detail.trigger_alert_id" :to="{path:'/phase2/alerts',query:{alertId:detail.trigger_alert_id}}">关联告警</MenuLink>
+          <MenuLink v-if="detail.trigger_work_order_id" :to="{path:'/phase3/work-orders',query:{workOrderId:detail.trigger_work_order_id}}">关联工单</MenuLink>
           <el-button v-if="canOperate && detail.device_port_id && !activeTask(detail.status)" link type="primary"
             @click="startCreate(detail.switch_id,detail.device_port_id,detail.trigger_alert_id || undefined)">人工重测</el-button>
           <el-button v-if="canOperate && !activeTask(detail.status)" link type="primary" @click="loadOutput">查看脱敏输出</el-button>

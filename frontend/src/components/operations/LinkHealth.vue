@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import MenuLink from '../MenuLink.vue';
 import { onUnmounted, ref, watch } from 'vue';
 import http from '../../api/http';
 import { healthLabels, linkLabel, type LinkFilter, type LinkPage } from '../../utils/linkHealth';
@@ -56,9 +57,9 @@ watch([() => JSON.stringify(props.filter), status, current, size, query, retry],
     <p v-if="failure" role="alert">{{ failure }}</p>
     <template v-else-if="result">
       <div v-for="a in result.alerts" :key="a.id" class="line">
-        <router-link :to="{path:'/phase2/alerts',query:{alertId:a.id}}">
+        <MenuLink keep-text :to="{path:'/phase2/alerts',query:{alertId:a.id}}">
           {{ a.parent_alert_id ? '关联告警' : result.alerts.length > 1 ? '主告警' : '告警' }} #{{ a.id }} · {{ a.title }}
-        </router-link>
+        </MenuLink>
         {{ a.lifecycle_status }}
         <span v-if="a.recovered_at">恢复于 <OpsTime :value="a.recovered_at" /></span>
       </div>
@@ -79,12 +80,12 @@ watch([() => JSON.stringify(props.filter), status, current, size, query, retry],
           <strong>{{ linkLabel(row.evidence.diagnosis) }}</strong>
         </summary>
         <div class="line">
-          <router-link :to="{path:'/racks',query:{rackId:row.rack_id,portId:row.port_a_id}}">定位机柜</router-link>
-          <router-link v-if="row.cross_rack" :to="{path:'/racks',query:{rackId:row.panel_rack_id,portId:row.port_b_id}}">定位配线架</router-link>
+          <MenuLink :to="{path:'/racks',query:{rackId:row.rack_id,portId:row.port_a_id}}">定位机柜</MenuLink>
+          <MenuLink v-if="row.cross_rack" :to="{path:'/racks',query:{rackId:row.panel_rack_id,portId:row.port_b_id}}">定位配线架</MenuLink>
           计算于 <OpsTime :value="row.computed_at" />
         </div>
         <div class="metrics">
-          <router-link v-if="row.info_point_id" :to="{path:'/info-points',query:{infoPointId:row.info_point_id}}">信息点接入详情</router-link>
+          <MenuLink v-if="row.info_point_id" :to="{path:'/info-points',query:{infoPointId:row.info_point_id}}">信息点接入详情</MenuLink>
           <div>RFID · <RfidStatus :state="row.rfid?.displayStatus ?? row.evidence.rfid" />
             <template v-if="row.rfid">{{ row.rfid.uid }} <OpsTime v-if="row.rfid.sampledAt" :value="new Date(row.rfid.sampledAt).toISOString()" /></template>
             <template v-else>{{ row.evidence.uid }} <OpsTime :value="row.evidence.panel_observed_at" /></template></div>

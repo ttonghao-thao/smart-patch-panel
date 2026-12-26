@@ -1,3 +1,4 @@
+import { readUser } from '../stores/userProfile';
 import axios, { AxiosHeaders, CanceledError } from 'axios';
 import type { InternalAxiosRequestConfig } from 'axios';
 import type { PageResponse } from '../types/resource';
@@ -19,6 +20,11 @@ http.interceptors.request.use((config) => {
   // Socket tickets are one-use. Search is a cancellable read with a private request body.
   const independentRequest = config.method === 'post' && ['/realtime/tickets','/search/global'].includes(config.url || '');
   if (isMutation(config.method) && !independentRequest) {
+    if (token && !['/auth/login', '/auth/change-password'].includes(config.url || '')) {
+      if (readUser()?.role === 'VIEWER') {
+        return Promise.reject(new CanceledError('只读用户不能执行此操作'));
+      }
+    }
     const key = mutationKey(config);
     if (pendingMutations.has(key)) {
       return Promise.reject(new CanceledError('重复提交已拦截'));
@@ -45,6 +51,9 @@ http.interceptors.response.use(
       if (!mutation && window.location.pathname !== '/login') {
         window.location.href = '/login';
       }
+    }
+    if (error.response?.status === 403 && error.config?.url !== '/auth/me') {
+      window.dispatchEvent(new Event('access-denied'));
     }
     if (error.response?.status === 428 && window.location.pathname !== '/change-password') {
       window.location.href = '/change-password';

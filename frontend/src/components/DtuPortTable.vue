@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import MenuLink from './MenuLink.vue';
 import { computed, onUnmounted, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { readApiErrorMessage } from '../utils/apiError';
@@ -133,9 +134,9 @@ async function deleteOffline(bus: Bus, panel?: Panel) {
                 <thead><tr><th>配线架编号 / 安装位置</th><th title="DTU 上报的 position">级联位置</th><th>通信地址</th><th>通信状态</th><th>最后在线</th><th v-if="canDelete">操作</th></tr></thead>
                 <tbody>
                   <tr v-for="p in visiblePanels(bus)" :key="p.id ?? 'gap-' + p.position">
-                    <td><RouterLink v-if="p.device_id" :to="{ path:'/devices', query:{ dtuId:bus.dtuId, panelId:p.device_id } }">{{ p.panel_id }}</RouterLink>
+                    <td><MenuLink keep-text v-if="p.device_id" :to="{ path:'/devices', query:{ dtuId:bus.dtuId, panelId:p.device_id } }">{{ p.panel_id }}</MenuLink>
                       <span v-else>{{ p.panel_id || '位置 ' + p.position + '（注册缺报）' }}</span>
-                      <br><RouterLink v-if="p.rack_id" :to="{path:'/racks',query:{rackId:p.rack_id,deviceId:p.device_id}}">{{ p.panel_rack }} / U{{ p.start_u }}</RouterLink><span v-else>{{ p.device_id?'未上架':'—' }}</span></td>
+                      <br><MenuLink keep-text v-if="p.rack_id" :to="{path:'/racks',query:{rackId:p.rack_id,deviceId:p.device_id}}">{{ p.panel_rack }} / U{{ p.start_u }}</MenuLink><span v-else>{{ p.device_id?'未上架':'—' }}</span></td>
                     <td>{{ p.position ?? '—' }}</td>
                     <td>{{ p.address ?? '—' }}</td>
                     <td :class="p.communication">{{ labels[p.communication] || '未知' }}<small v-if="p.runtime_missing"> · 运行缺报</small></td>

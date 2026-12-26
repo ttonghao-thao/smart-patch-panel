@@ -24,7 +24,7 @@ class CustomUserDetailsServiceTest {
     void reusesUserWithinTtlAndReloadsAfterExplicitEviction() {
         UserMapper userMapper = mock(UserMapper.class);
         when(userMapper.selectOne(any())).thenReturn(user("admin"));
-        CustomUserDetailsService service = new CustomUserDetailsService(userMapper, Duration.ofSeconds(15));
+        CustomUserDetailsService service = new CustomUserDetailsService(userMapper, event -> {}, Duration.ofSeconds(15));
 
         UserDetails first = service.loadUserByUsername("admin");
         UserDetails cached = service.loadUserByUsername("admin");
@@ -43,7 +43,7 @@ class CustomUserDetailsServiceTest {
     void zeroTtlDisablesReuse() {
         UserMapper userMapper = mock(UserMapper.class);
         when(userMapper.selectOne(any())).thenReturn(user("admin"));
-        CustomUserDetailsService service = new CustomUserDetailsService(userMapper, Duration.ZERO);
+        CustomUserDetailsService service = new CustomUserDetailsService(userMapper, event -> {}, Duration.ZERO);
 
         service.loadUserByUsername("admin");
         service.loadUserByUsername("admin");
@@ -61,7 +61,7 @@ class CustomUserDetailsServiceTest {
             assertThat(releaseQuery.await(5, TimeUnit.SECONDS)).isTrue();
             return user("admin");
         });
-        CustomUserDetailsService service = new CustomUserDetailsService(userMapper, Duration.ofSeconds(15));
+        CustomUserDetailsService service = new CustomUserDetailsService(userMapper, event -> {}, Duration.ofSeconds(15));
         ExecutorService executor = Executors.newFixedThreadPool(2);
         try {
             Future<UserDetails> first = executor.submit(() -> service.loadUserByUsername("admin"));

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import MenuLink from '../MenuLink.vue';
 import { computed, ref } from 'vue';
 import { Monitor, SetUp, Location } from '@element-plus/icons-vue';
 import { rackLabel, type Domains } from '../../types/rackDomains';
@@ -78,7 +79,7 @@ const samePort = computed(() => !!evidence.value?.business && evidence.value.bus
       <summary>规划路径 <span>{{ link.source === 'STATIC' ? '静态导入' : link.source === 'MANUAL' ? '手动创建' : '' }} · 查看端口与位置</span></summary>
       <p>交换机端口 ID {{ link.switch_port_id ?? '—' }} <template v-if="link.port_b_id"> · 配线架端口 ID {{ link.panel_port_id ?? '—' }}</template></p>
       <p v-if="row?.link_domain">{{ link.port_b_id ? '实控 DTU' : '直连默认域' }} {{ row.link_domain }}</p>
-      <router-link v-if="row?.cross_rack" :to="{path:'/racks',query:{rackId:row.panel_rack_id,portId:row.port_b_id}}">定位配线架</router-link>
+      <MenuLink v-if="row?.cross_rack" :to="{path:'/racks',query:{rackId:row.panel_rack_id,portId:row.port_b_id}}">定位配线架</MenuLink>
     </details>
     <div class="path" aria-label="规划路径">
       <div>
@@ -168,7 +169,7 @@ const samePort = computed(() => !!evidence.value?.business && evidence.value.bus
         </dl>
         <p v-if="evidence?.candidates?.length">候选端口仅供人工核对。</p>
         <p v-if="evidence?.terminal === 'LOST'">未观测到登记 MAC，无法据此确认终端离线。</p>
-        <router-link v-if="link.info_point_id" :to="{path:'/info-points',query:{infoPointId:link.info_point_id}}">查看信息点接入详情 ›</router-link>
+        <MenuLink v-if="link.info_point_id" :to="{path:'/info-points',query:{infoPointId:link.info_point_id}}">查看信息点接入详情 ›</MenuLink>
       </el-tab-pane>
       <el-tab-pane label="历史事件" name="history">
         <template v-if="row">

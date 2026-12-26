@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import MenuLink from '../components/MenuLink.vue';
 import MibEvidence from '../components/MibEvidence.vue'
 import MibCapabilities from '../components/MibCapabilities.vue'
 import LinkHealth from '../components/operations/LinkHealth.vue';
@@ -267,7 +268,7 @@ watch(macPage, () => void loadMac());
         <span>{{ switchRow.switch_code }} · {{ displayValue(switchRow.mgmt_ip) }} · {{ [switchRow.vendor, switchRow.model].filter(Boolean).join(' ') }}</span>
         <span class="ops-muted">SNMP {{ switchRow.snmp_ready ? displayValue(switchRow.snmp_version) : '未配置' }}</span>
         <span>默认域 {{ switchRow.domain_label || '未关联' }}</span>
-        <router-link v-if="switchRow.rack_id" :to="{ path:'/racks', query:{ rackId:switchRow.rack_id, deviceId:switchRow.device_id } }">{{ switchRow.rack_name }}</router-link>
+        <MenuLink keep-text v-if="switchRow.rack_id" :to="{ path:'/racks', query:{ rackId:switchRow.rack_id, deviceId:switchRow.device_id } }">{{ switchRow.rack_name }}</MenuLink>
       </div>
       <dl class="ops-detail">
         <div><dt>最近成功采集</dt><dd><OpsTime :value="switchRow.last_successful_poll_at" /></dd></div>
@@ -317,7 +318,7 @@ watch(macPage, () => void loadMac());
           <template #mac_count="{row}"><el-button v-if="row.mac_count != null" link type="primary" @click="showMac(row)">{{ row.mac_count }}</el-button><span v-else>—</span></template>
           <template #actions="{row}">
             <el-button link type="primary" @click="showPort(row)">详情</el-button>
-            <router-link v-if="row.vct_ready && canOperate" class="ops-port-vct" :to="{ path:'/nms/vct', query:{ switchId, devicePortId:row.id } }">VCT</router-link>
+            <MenuLink v-if="row.vct_ready && canOperate" class="ops-port-vct" :to="{ path:'/nms/vct', query:{ switchId, devicePortId:row.id } }">VCT</MenuLink>
           </template>
           <OpsPagination v-model:current="portPage.current" v-model:size="portPage.size" :total="filteredPorts.length" />
         </OpsTable>
@@ -337,7 +338,7 @@ watch(macPage, () => void loadMac());
         <OpsTable fit-viewport name="switch-mac" :rows="macRequest.data.value?.records || []" :columns="macColumns"
           :loading="macRequest.loading.value" :empty="macRequest.error.value ? '查询失败' : macRequest.data.value?.collected ? '快照中没有符合条件的 MAC' : '未成功采集'">
           <template #mac_address="{row}"><el-button link @click="copyMac(row.mac_address)" title="复制 MAC">{{ row.mac_address }}</el-button></template>
-          <template #actions="{row}"><router-link :to="{ path:'/nms/mac-monitor', query:{ mac:row.mac_address } }">终端轨迹</router-link></template>
+          <template #actions="{row}"><MenuLink :to="{ path:'/nms/mac-monitor', query:{ mac:row.mac_address } }">终端轨迹</MenuLink></template>
           <OpsPagination v-model:current="macPage.current" v-model:size="macPage.size" :total="macRequest.data.value?.total || 0" />
         </OpsTable>
       </template>
@@ -394,7 +395,7 @@ watch(macPage, () => void loadMac());
           <summary>最近检测</summary>
           <template v-if="detailHistory.data.value?.records?.length">
             <div v-for="test in detailHistory.data.value.records" :key="test.job_id" class="ops-evidence">
-              <router-link :to="{ path:'/nms/vct', query:{ vctJobId:test.job_id } }">{{ test.job_no }}</router-link>
+              <MenuLink keep-text :to="{ path:'/nms/vct', query:{ vctJobId:test.job_id } }">{{ test.job_no }}</MenuLink>
               <OpsStatus :value="test.result_status || test.job_status" /><OpsTime :value="test.requested_at" />
             </div>
           </template>
@@ -404,7 +405,7 @@ watch(macPage, () => void loadMac());
       <template #footer>
         <template v-if="detail">
           <el-button v-if="detail.nms_switch_port_id" type="primary" plain @click="showMac(detail)">查看此端口的 MAC</el-button>
-          <router-link v-if="detail.vct_ready && canOperate" class="ops-port-vct" :to="{path:'/nms/vct',query:{switchId,devicePortId:detail.id}}">前往 VCT 检测</router-link>
+          <MenuLink v-if="detail.vct_ready && canOperate" class="ops-port-vct" :to="{path:'/nms/vct',query:{switchId,devicePortId:detail.id}}">前往 VCT 检测</MenuLink>
         </template>
       </template>
     </el-drawer>

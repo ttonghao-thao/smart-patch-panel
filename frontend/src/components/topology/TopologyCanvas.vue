@@ -4,7 +4,9 @@ import { resolveIcon, ink, background } from '../../icons/registry'
 import { useBasicData } from '../../composables/useBasicData'
 import { type Asset, colors, kinds, type layout, type Path } from '../../utils/networkTopology';
 import { linkLabel } from '../../utils/linkHealth';
+import { useAuthStore } from '../../stores/auth';
 
+const auth = useAuthStore();
 const props = defineProps<{ scene: ReturnType<typeof layout>; focus?: string; selected: string; path?: Path; resetKey: string }>();
 const emit = defineEmits<{ select:[id:string]; edge:[ids:string[]] }>();
 const canvas = ref<SVGSVGElement>();
@@ -90,6 +92,7 @@ function jump(e:MouseEvent) {
   y.value = height.value/2-(e.clientY-rect.top)/rect.height*props.scene.height*scale.value;
 }
 function download(format:'svg'|'png') {
+  if (!auth.canWrite) return;
   const w = props.scene.width, h = props.scene.height;
   const svg = '<svg xmlns="http://www.w3.org/2000/svg" font-family="sans-serif" width="'+w+'" height="'+h+'"><rect width="100%" height="100%" fill="#f7fafe"/>'+content.value!.innerHTML+'</svg>';
   const url = URL.createObjectURL(new Blob([svg],{type:'image/svg+xml;charset=utf-8'}));
@@ -146,7 +149,9 @@ watch(()=>props.resetKey,fit);
     <div class="controls">
       <button aria-label="缩小" @click="zoom(.8)">−</button><button @click="fit">适应</button>
       <button aria-label="放大" @click="zoom(1.25)">＋</button>
-      <button @click="download('svg')">SVG</button><button @click="download('png')">PNG</button>
+      <template v-if="auth.canWrite">
+        <button @click="download('svg')">SVG</button><button @click="download('png')">PNG</button>
+      </template>
     </div>
     <svg class="mini" :viewBox="'0 0 '+scene.width+' '+scene.height" preserveAspectRatio="none" @click="jump">
       <line v-for="e in scene.edges" :key="e.from+e.to" :x1="e.a.x" :y1="e.a.y" :x2="e.b.x" :y2="e.b.y" stroke="#a0aec1" stroke-width="4"/>

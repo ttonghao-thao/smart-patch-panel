@@ -7,6 +7,7 @@ import java.time.Duration;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.core.userdetails.UsernameNotFoundException;
@@ -15,15 +16,18 @@ import org.springframework.stereotype.Service;
 @Service
 public class CustomUserDetailsService implements UserDetailsService {
 
+    private final ApplicationEventPublisher events;
     private final UserMapper userMapper;
     private final long cacheTtlNanos;
     private final ConcurrentMap<String, CacheEntry> cache = new ConcurrentHashMap<>();
 
     public CustomUserDetailsService(
         UserMapper userMapper,
+        ApplicationEventPublisher events,
         @Value("${app.security.user-cache-ttl:15s}") Duration cacheTtl
     ) {
         this.userMapper = userMapper;
+        this.events = events;
         this.cacheTtlNanos = Math.max(0L, cacheTtl.toNanos());
     }
 
@@ -53,6 +57,7 @@ public class CustomUserDetailsService implements UserDetailsService {
             synchronized (cache) {
                 cache.remove(username);
             }
+            events.publishEvent(new AccountChanged(username));
         }
     }
 

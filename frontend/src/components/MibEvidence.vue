@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import MenuLink from './MenuLink.vue';
 import { computed, ref, watch, onUnmounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import { canView } from '../utils/menuAccess';
@@ -75,7 +76,7 @@ onUnmounted(()=>request?.abort())
         <p v-for="(item,key) in JSON.parse(port.coverage)" :key="key">{{ key }} · {{ item.status }} {{ item.reason }}</p>
       </details>
       <el-button v-if="port.switch_id && auth.canWrite && canView(auth.user, '/nms/topology')" :disabled="busy" link type="primary" @click="load(true)">刷新交换机观测</el-button>
-      <router-link v-if="port.planned_link_id" :to="{path:'/nms/link-health',query:{linkId:port.planned_link_id}}">复核规划</router-link>
+      <MenuLink v-if="port.planned_link_id" :to="{path:'/nms/link-health',query:{linkId:port.planned_link_id}}">复核规划</MenuLink>
     </template>
     <div class="tools"><strong>终端证据 · {{ total }}</strong>
       <el-switch v-model="history" active-text="含历史" @change="page=1;load()" />
@@ -83,7 +84,7 @@ onUnmounted(()=>request?.abort())
     </div>
     <p v-if="!busy&&!rows.length">未获取可关联的终端观测</p>
     <article v-for="r in rows" :key="r.id">
-      <router-link :to="{path:'/nms/mac-monitor',query:{mac:r.mac_address}}">{{ r.mac_address }}</router-link>
+      <MenuLink keep-text :to="{path:'/nms/mac-monitor',query:{mac:r.mac_address}}">{{ r.mac_address }}</MenuLink>
       <span>{{ r.attachment }} · 登记角色 {{ r.registered_mode || '未知' }}</span>
       <p v-if="r.ip_conflict" class="warning">同域 IP 近期对应多个 MAC，需复核</p>
       <p>{{ r.location || r.switch_name }} / {{ r.if_name }} · 管理 IP {{ r.switch_mgmt_ip }}</p>
@@ -91,8 +92,8 @@ onUnmounted(()=>request?.abort())
       <details><summary>FDB #{{ r.id }} · <OpsTime :value="r.snapshot_time" /></summary>
         <p v-for="n in JSON.parse(r.evidence||'[]')" :key="n.id">{{ n.origin || n.source }} #{{ n.id }} · {{ n.switchId?'交换机 #'+n.switchId:'网关 #'+n.accessId }} · {{ n.ip }} / ifIndex {{ n.ifIndex }} · {{ n.type===4?'静态':'动态' }} / {{ n.state===2?'stale（不能证明在线）':n.state ?? '状态未知' }} · <OpsTime :value="n.observedAt" /></p>
       </details>
-      <router-link :to="{path:'/nms/topology',query:{q:r.mac_address}}">查看拓扑</router-link>
-      <router-link v-if="r.info_point_id" :to="{path:'/info-points',query:{infoPointId:r.info_point_id}}">信息点</router-link>
+      <MenuLink :to="{path:'/nms/topology',query:{q:r.mac_address}}">查看拓扑</MenuLink>
+      <MenuLink v-if="r.info_point_id" :to="{path:'/info-points',query:{infoPointId:r.info_point_id}}">信息点</MenuLink>
     </article>
     <el-pagination v-if="total>10" v-model:current-page="page" small layout="prev, pager, next" :page-size="10" :total="total" @current-change="load()" />
   </section>
