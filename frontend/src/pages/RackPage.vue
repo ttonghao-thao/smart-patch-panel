@@ -7,6 +7,7 @@ import { ElMessage, ElMessageBox } from 'element-plus';
 import http, { downloadBlob, listResource } from '../api/http';
 import RfidSummary from '../components/rack/RfidSummary.vue';
 import RackCollaboration from '../components/rack/RackCollaboration.vue';
+import RackViewControls from '../components/rack/RackViewControls.vue';
 import RackScopeDrawer from '../components/rack/RackScopeDrawer.vue';
 import { withRackCodes, rackLabel, sourceLabel, type Domains } from '../types/rackDomains';
 import { readUiPreference, writeUiPreference } from '../utils/uiPreferences';
@@ -76,6 +77,12 @@ function chooseGroup() {
   const building=controller?.building_id || current?.building_id;
   const candidates=controller ? related : [selected,...remoteLinks.value.flatMap(l=>[l.switchRackId,l.panelRackId]),...related];
   ids.value=[...new Set(candidates.filter((id):id is number=>!!id && domains.value.racks.some(r=>r.rack_id===id && r.building_id===building)))].slice(0,3);
+}
+function openScope() {
+  drawer.value?.open(dtu.value || localScope.value?.default_dtu_id);
+}
+function exportPlans() {
+  return downloadBlob('/rack/planned-links/export', 'rack-plans.xlsx');
 }
 function setDomain() {
   chooseGroup();
@@ -1165,24 +1172,8 @@ function readError(error: unknown) {
       </div>
     </div>
 
-    <div class="ui-surface scope-bar ui-action-row">
-      <el-radio-group v-model="view" size="small">
-        <el-radio-button value="single">单机柜</el-radio-button><el-radio-button value="multi">多机柜协同</el-radio-button>
-        <el-radio-button value="cascade">RS-485 级联</el-radio-button>
-      </el-radio-group>
-      <el-select v-model="dtu" filterable clearable placeholder="全部 DTU 管理域" style="width:185px" @change="setDomain">
-        <el-option v-for="c in domains.controllers" :key="c.id" :value="c.id" :label="c.code+' · '+c.customer_id" />
-      </el-select>
-      <el-button size="small" @click="downloadBlob('/rack/planned-links/export','rack-plans.xlsx')">导出规划</el-button>
-      <el-button size="small" @click="drawer?.open(dtu || localScope?.default_dtu_id)">管理范围{{ canOperate?'配置':'' }}</el-button>
-      <span v-if="domainError || rackStore.stale" role="alert">读取失败，数据可能已过期</span>
-      <span v-else-if="view==='single' && rackStore.disconnected">实时连接中断，正在重连</span>
-      <template v-if="view==='single' && localScope">
-        <span>默认域 {{ localScope.domain_label }} · 跨柜规划 {{ remoteLinks.length }}</span>
-        <el-button v-for="m in membership" :key="m.dtu_id" link type="primary" @click="locateController(m.dtu_id)">{{ m.code }} · {{ sourceLabel(m) }}</el-button>
-        <span v-if="snapshot && !snapshot.devices.some(d=>d.deviceType==='ELECTRONIC_PATCH_PANEL')">无电子配线架 / 直连管理</span>
-      </template>
-    </div>
+    <div v-if="domainError || rackStore.stale" class="rack-warning" role="alert">读取失败，数据可能已过期</div>
+    <div v-else-if="view==='single' && rackStore.disconnected" class="rack-warning" role="alert">实时连接中断，正在重连</div>
     <el-dialog v-if="relocation" :model-value="true" title="移动已上架设备" width="480px" append-to-body @close="relocation=undefined">
       <p>{{ relocation.code }} · 保留设备、端口及规划，移动后须重新核验实际接线。</p>
       <el-select v-model="relocation.rackId" filterable placeholder="目标机柜">
@@ -1198,7 +1189,16 @@ function readError(error: unknown) {
     <RackScopeDrawer ref="drawer" :domains="domains" :can-operate="canOperate && !domainError" @refresh="refreshAll" @locate="locate" />
     <RackCollaboration v-if="view!=='single'" ref="collaboration" :view="view" :domains="domains" :ids="ids"
       :dtu="dtu" :floors="floors" :rooms="rooms" :can-operate="canOperate && !domainError"
-      @change="ids=$event" @scope="drawer?.open($event)" @locate="locate" />
+      @change="ids=$event" @scope="drawer?.open($event)" @locate="locate">
+      <template #views>
+        <RackViewControls v-model:view="view" v-model:dtu="dtu" :controllers="domains.controllers" @change="setDomain" />
+        <el-button v-if="view==='cascade'" size="small" @click="openScope">管理范围{{ canOperate?'配置':'' }}</el-button>
+      </template>
+      <template #more>
+        <el-dropdown-item @click="exportPlans">导出规划</el-dropdown-item>
+        <el-dropdown-item v-if="view!=='cascade'" @click="openScope">管理范围{{ canOperate?'配置':'' }}</el-dropdown-item>
+      </template>
+    </RackCollaboration>
     <RackWorkbench v-else ref="workbench"
       :loading="rackStore.loading"
       :snapshot="snapshot || undefined"
@@ -1218,6 +1218,19 @@ function readError(error: unknown) {
       @link-endpoint-move="movePlannedEndpoint"
       @unit-click="openSwitchDialog"
     >
+      <template #views>
+        <RackViewControls v-model:view="view" v-model:dtu="dtu" :controllers="domains.controllers" @change="setDomain" />
+      </template>
+      <template #more>
+        <el-dropdown-item @click="exportPlans">导出规划</el-dropdown-item>
+        <el-dropdown-item @click="openScope">管理范围{{ canOperate?'配置':'' }}</el-dropdown-item>
+      </template>
+      <template #controllers>
+        <div v-if="membership.length" class="rack-controllers">
+          <el-button v-for="m in membership" :key="m.dtu_id" link type="primary"
+            @click="locateController(m.dtu_id)">定位 {{ m.code }} · {{ sourceLabel(m) }}</el-button>
+        </div>
+      </template>
       <template #navigation>
         <div class="rack-navigator">
           <div class="rack-navigator-heading">
@@ -1273,6 +1286,7 @@ function readError(error: unknown) {
           </span>
         </div>
         <div v-if="snapshot" class="rack-state-strip">
+          <span v-if="localScope && !snapshot.devices.some(d=>d.deviceType==='ELECTRONIC_PATCH_PANEL')">无电子配线架 / 直连管理</span>
           <RfidSummary :ports="allPorts" />
           <span>直连 {{ statusCounts.DIRECT }}</span>
           <span>链路核验中 {{ statusCounts.PENDING }}</span>
@@ -1657,7 +1671,10 @@ function readError(error: unknown) {
 </style>
 
 <style scoped>
-.scope-bar,.remote-strip{padding:6px 10px;gap:10px;font-size:12px;max-height:76px;overflow:auto;flex-shrink:0}
+.rack-warning { color: var(--el-color-danger); font-size: 13px; }
+.rack-controllers { display: grid; justify-items: start; gap: 6px; margin-bottom: 8px; }
+.rack-controllers .el-button { white-space: normal; overflow-wrap: anywhere; margin: 0; text-align: left; }
+.remote-strip{padding:6px 10px;gap:10px;font-size:12px;max-height:76px;overflow:auto;flex-shrink:0}
 .remote-strip{white-space:nowrap;border-bottom:1px solid var(--el-border-color-light)}
 .remote-strip span{margin-right:18px}
 </style>

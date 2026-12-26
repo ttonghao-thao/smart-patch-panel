@@ -130,7 +130,7 @@ test('rack split panes preserve port geometry and remember the layout', async ({
   await expect.poll(() => width(navigator)).toBe(originalWidth + 45);
   await page.getByRole('button', { name: '隐藏详情' }).click();
   await expect(page.locator('.workbench-inspector')).toBeHidden();
-  await page.getByRole('button', { name: '画布全屏' }).click();
+  await page.getByRole('button', { name: '全屏' }).click();
   await expect(navigator).toBeHidden();
   await expect(page.locator('.workbench-layout')).toHaveClass(/is-fullscreen/);
   expect(await geometry()).toEqual(initialGeometry);
@@ -139,7 +139,8 @@ test('rack split panes preserve port geometry and remember the layout', async ({
   await page.reload();
   await expect.poll(() => width(navigator)).toBe(originalWidth + 45);
   await expect(page.locator('.workbench-inspector')).toBeHidden();
-  await page.getByRole('button', { name: '恢复布局' }).click();
+  await page.getByRole('button', { name: '更多', exact: true }).click();
+  await page.getByRole('menuitem', { name: '恢复布局' }).click();
   await expect.poll(() => width(navigator)).toBe(originalWidth);
   await expect(page.locator('.workbench-inspector')).toBeVisible();
   await page.getByText('显示机柜', { exact: true }).click();

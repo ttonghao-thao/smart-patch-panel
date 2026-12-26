@@ -509,6 +509,10 @@ test('keeps rack inspection read-only for a viewer, including at narrow viewport
   await readyImages(page, 5);
   await useMode(page, '显示机柜');
   await expect(page.getByText('链路规划', { exact: true })).toHaveCount(0);
+  await page.locator('.workbench-toolbar').getByText('更多').click();
+  await expect(page.getByRole('menuitem', { name: '管理范围', exact: true })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: '管理范围配置' })).toHaveCount(0);
+  await page.keyboard.press('Escape');
   await expect(page.getByRole('button', { name: /^新增设备到 U/ })).toHaveCount(0);
   await expect(page.getByRole('button', { name: '从机柜移除' })).toHaveCount(0);
   await expectFullRackInViewport(page, 42);
@@ -659,6 +663,7 @@ test('multi-rack real hotspots, rear, read-only selection, domain drawer and cas
   await expect(page.getByText(/数据可能已过期/).first()).toBeVisible();
   await expect(page.locator('.stage article')).toHaveCount(2);
   await expect(page.locator('.endpoint-planning-section')).toHaveCount(0);
+  await useMode(page,'更多');
   await useMode(page,'管理范围配置');
   await expect(page.getByText('解除人工关联',{exact:true})).toBeVisible();
   await page.keyboard.press('Escape');
@@ -887,7 +892,7 @@ test('preserves the ledger size and selection across collapse and canvas fullscr
   await page.getByText('收起台账').click();
   await expect(page.locator('.ledger-body')).toBeHidden();
   await page.getByText('展开台账').click();
-  await page.getByText('画布全屏').click();
+  await page.getByText('全屏').click();
   await expect(page.locator('.rack-ledger')).toBeHidden();
   await page.getByText('退出全屏').click();
   await expect(handle).toHaveAttribute('aria-valuenow', String(adjusted - 24));
@@ -1007,7 +1012,7 @@ test.describe('rack viewport acceptance', () => {
     }
     await pause(500);
     if (multi) {
-      await useMode(page,'画布全屏');
+      await useMode(page,'全屏');
       await page.locator('.badge').click();
       await expect(page.locator('.workbench-layout')).toHaveClass(/is-fullscreen/);
       await useMode(page,'退出全屏');
@@ -1088,7 +1093,7 @@ test('cascade keeps physical order, separates missing evidence and supports navi
   await expect(page.locator('.node.confirmed,.node.fault')).toHaveCount(0);
   await expect(page.locator('.node')).toHaveText([/位置 3.*注册缺报/,/位置 5.*运行缺报.*未上架/]);
   await page.locator('.bus-choice').first().click();
-  await useMode(page,'画布全屏');
+  await useMode(page,'全屏');
   await page.locator('.graph').hover();
   await page.mouse.wheel(0,-460);
   const area = page.locator('.topology');
@@ -1281,4 +1286,37 @@ test('link drawer supports direct read-only diagnosis and retry', async ({ page 
   await drawer.getByText('定位机柜').click();
   await expect(drawer).toBeHidden();
   expect(writes).toEqual([]);
+});
+
+test('keeps rack controls on one row and moves controller location into details', async ({ page }, info) => {
+  await installRackApi(page);
+  await setupDomain(page);
+  await openRack(page, 43);
+  const toolbar = page.locator('.workbench-toolbar');
+  const content = toolbar.locator('.workbench-toolbar-content');
+  await expect(toolbar.getByText('双面')).toBeVisible();
+  await expect(toolbar).not.toContainText(/默认域|跨柜规划|DTU 安装|面板实控/);
+  await expect(page.locator('.workbench-inspector').getByText(/定位 DTU-7/)).toBeVisible();
+  await toolbar.screenshot({ path: info.outputPath('toolbar.png') });
+  expect(await toolbar.evaluate(el => el.clientHeight)).toBeLessThanOrEqual(44);
+  expect(await content.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
+  await toolbar.locator('.domain-select').click();
+  await page.getByRole('option', { name: 'DTU-7 · QA' }).click();
+  await expect(page).toHaveURL(/dtuId=7/);
+  await expect(page.locator('.rack-navigator-item')).toHaveCount(2);
+  await page.locator('.rack-navigator-item').filter({ hasText: 'DENSE-22' }).click();
+  await expect(page).toHaveURL(/rackId=44/);
+  await page.locator('.workbench-inspector').getByText(/定位 DTU-7/).click();
+  await expect(page).toHaveURL(/rackId=43/);
+  await expect(page).not.toHaveURL(/dtuId=7/);
+  await toolbar.getByRole('button', { name: '隐藏详情' }).click();
+  await toolbar.getByText('更多').click();
+  await expect(page.getByRole('menuitem', { name: '导出规划' })).toBeVisible();
+  await page.getByRole('menuitem', { name: '恢复布局' }).click();
+  await expect(page.locator('.workbench-inspector')).toBeVisible();
+  await page.setViewportSize({ width: 1000, height: 768 });
+  await toolbar.getByText('背面', { exact: true }).click();
+  await expect(page.locator('.rack-rear-stage')).toBeVisible();
+  await expect(toolbar.getByText('更多')).toBeInViewport();
+  expect(await toolbar.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
 });

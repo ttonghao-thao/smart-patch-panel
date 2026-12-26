@@ -118,11 +118,12 @@ function selectLink(link: import('../../types/rackVisualization').PortLink) {
     :inspector-available="Boolean(snapshot)"
   >
     <template #navigation><slot name="navigation" /></template>
+    <template v-if="$slots.more" #more><slot name="more" /></template>
     <template #tools>
+      <slot name="views" />
       <div v-if="snapshot" class="rack-view-toolbar ui-action-row">
         <div class="rack-task-modes">
-          <span class="toolbar-label">操作模式</span>
-          <el-radio-group :model-value="workspaceMode" @change="changeWorkspaceMode">
+          <el-radio-group aria-label="操作模式" size="small" :model-value="workspaceMode" @change="changeWorkspaceMode">
             <el-radio-button value="layout">设备布局</el-radio-button>
             <el-radio-button value="rack">显示机柜</el-radio-button>
           </el-radio-group>
@@ -133,16 +134,14 @@ function selectLink(link: import('../../types/rackVisualization').PortLink) {
           <el-radio-button value="both">双面</el-radio-button>
         </el-radio-group>
         <div class="rack-link-visibility">
-          <span class="toolbar-label">链路显示</span>
-          <el-select v-if="hasLinks" v-model="linkMode" class="link-mode-select">
+          <el-select v-if="hasLinks" v-model="linkMode" size="small" aria-label="链路显示" class="link-mode-select">
             <el-option label="不显示链路" value="none" />
             <el-option label="全部链路" value="all" />
           </el-select>
-          <span v-else class="toolbar-label">当前机柜暂无规划链路</span>
+          <span v-else title="当前机柜暂无规划链路" class="toolbar-label">暂无链路</span>
         </div>
         <div v-if="workspaceMode === 'layout'" class="unit-height-actions">
-          <span class="toolbar-label">视图比例</span>
-          <el-radio-group v-model="layoutPreset">
+          <el-radio-group v-model="layoutPreset" size="small" aria-label="视图比例">
             <el-radio-button value="normal">标准</el-radio-button>
             <el-radio-button value="large">放大</el-radio-button>
           </el-radio-group>
@@ -195,6 +194,7 @@ function selectLink(link: import('../../types/rackVisualization').PortLink) {
     <template #inspector>
       <div v-if="rack && snapshot" class="rack-right-panel">
         <h3>当前对象</h3>
+        <slot name="controllers" />
         <DeviceDetailPanel
           :rack="rack"
           :snapshot="snapshot"
@@ -215,7 +215,10 @@ function selectLink(link: import('../../types/rackVisualization').PortLink) {
 
 <style scoped>
 .rack-view-toolbar {
-  gap: 6px 10px;
+  flex-wrap: nowrap;
+  gap: 10px;
+  border-left: 1px solid var(--el-border-color);
+  padding-left: 10px;
 }
 
 .rack-task-modes,
@@ -223,7 +226,7 @@ function selectLink(link: import('../../types/rackVisualization').PortLink) {
 .unit-height-actions {
   display: inline-flex;
   align-items: center;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 6px;
 }
 
@@ -264,7 +267,7 @@ function selectLink(link: import('../../types/rackVisualization').PortLink) {
 
 
 @media (max-width: 1600px) {
-  .toolbar-label { display: none; }
+
   .rack-view-toolbar :deep(.el-radio-button__inner) { padding-inline: 8px; }
 }
 </style>

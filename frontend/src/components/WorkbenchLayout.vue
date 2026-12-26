@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Close, Fold, FullScreen, Operation, RefreshLeft } from '@element-plus/icons-vue';
+import { Close, Fold, FullScreen, MoreFilled, Operation, RefreshLeft } from '@element-plus/icons-vue';
 import { computed, onBeforeUnmount, onMounted, ref, useId, useSlots, watch } from 'vue';
 import { useAuthStore } from '../stores/auth';
 import { readUiPreference, writeUiPreference } from '../utils/uiPreferences';
@@ -149,7 +149,7 @@ defineExpose({ revealInspector, collapseInspector });
 
 <template>
   <div class="workbench-layout" :class="{ 'is-fullscreen': fullscreen }" @keydown.esc="exitOnEscape">
-    <div class="workbench-toolbar ui-surface">
+    <div class="workbench-toolbar ui-surface" :class="{ 'is-compact': $slots.more }">
       <div v-if="$slots.tools" class="workbench-toolbar-content"><slot name="tools" /></div>
       <div class="workbench-layout-actions ui-action-row" role="group" aria-label="工作台布局">
         <el-button
@@ -180,9 +180,18 @@ defineExpose({ revealInspector, collapseInspector });
           :icon="fullscreen ? Close : FullScreen"
           :aria-pressed="fullscreen"
           @click="fullscreen = !fullscreen"
-        >{{ fullscreen ? '退出全屏' : '画布全屏' }}</el-button>
+        >{{ fullscreen ? '退出全屏' : $slots.more ? '全屏' : '画布全屏' }}</el-button>
+        <el-dropdown v-if="$slots.more && !fullscreen" trigger="click">
+          <el-button text size="small" :icon="MoreFilled">更多</el-button>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <slot name="more" />
+              <el-dropdown-item divided :icon="RefreshLeft" @click="restoreLayout">恢复布局</el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
         <el-button
-          v-if="!fullscreen"
+          v-else-if="!fullscreen"
           text
           size="small"
           :icon="RefreshLeft"
@@ -265,6 +274,28 @@ defineExpose({ revealInspector, collapseInspector });
   gap: 4px var(--spp-gap);
   padding: 5px 8px;
 }
+
+.workbench-toolbar.is-compact {
+  flex: none;
+  flex-wrap: nowrap;
+  padding: 7px 10px;
+  gap: 8px;
+}
+
+.is-compact .workbench-toolbar-content {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  overflow-x: auto;
+  white-space: nowrap;
+  scrollbar-width: thin;
+}
+
+.is-compact .workbench-toolbar-content :deep(> *) { flex: none; }
+.is-compact .workbench-toolbar-content :deep(.el-radio-group) { flex-wrap: nowrap; }
+.is-compact .workbench-toolbar-content :deep(.el-radio-button__inner) { padding: 7px 10px; }
+.is-compact .workbench-toolbar-content :deep(.el-select__wrapper) { min-height: 28px; }
+.is-compact .workbench-layout-actions { flex: none; flex-wrap: nowrap; }
 
 .workbench-toolbar-content {
   flex: 1 1 auto;

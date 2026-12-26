@@ -2,6 +2,8 @@
 
 ## 恢复检查点
 
+- RACK-10 · 2026-12-26 · fix/spp-v3。机柜工具栏合并为一行，DTU 定位移至详情。前端 189 项、生产构建、三视口机柜回归 60 项和 60 秒实时更新回归通过。仅前端，无迁移。现场按[机柜回归](regression/rack-and-port-link.md#rack-10-机柜工具栏)复验，CI 用户离线确认。
+
 - MQTT-PORT-02 / SSE-01 · 2026-12-25 · fix/spp-v3 本地修复和回归完成，无迁移。[现场回放与断连验收](changes/2026-12-25-u2-sse.md)。后端 128 类 744 项全通过，前端 189 项和构建、转换器 35 项通过。部署后核对 U2 多轮上报、机柜及端口概览断连日志，CI 用户离线确认。
 
 - CAD-10 · 2026-12-25 · 已快进合入 `fix/spp-v3` 并推送，开发分支 `feat/cad-batch-review` 基于 `f4dfd46`。按 [ADR-037](decisions/ADR-037-cad-batch-review-and-tiered-confirmation.md)完成复核批量操作与分级确认，无迁移，详见[变更记录](changes/2026-12-25-cad-batch-review.md)。本地临时 PostgreSQL 启用全部集成用例，后端 127 类、740 项零失败、零错误、零跳过，基线由 734 提高到 740；前端 189 项、构建和 CAD 浏览器三视口 33 项通过；转换器 35 项通过。真实图纸上的图层同义词、图框偏移配准和“建议确认”待部署后核对。推送 `fix/spp-v3` 不触发 CI，需对 `main` 开 PR 后由用户离线确认。
@@ -104,6 +106,7 @@
 - SCREEN-01 · 2026-12-12 · 基于 `12876ea` 完成双主题与楼层图纸适配。[本地回归](regression/operations-screen-digital-twin.md#图纸专项) 后仍需目标云端实图和长时间值守验证。
 
 - MON-01 · 2026-12-13 · 基于 `12876ea` 的设备监控与主动运维。[阶段记录](#mon-01)和[验收范围](regression/spp-network-operations.md#monitor-evidence)。本地通过，现场阻塞，未准入。恢复时先核对工作区和后续 SPP-TRAP 迁移，再补真实设备及云端验证。
+- RACK-10 本地完成。按[机柜管理](FRONTEND_UI.md#机柜管理)核对单行工具栏、域筛选与详情定位。
 - RACK-09 本地完成。按[链路台账端口状态](FRONTEND_UI.md#链路台账端口状态rack-09)核对现场采集时间和状态组合。
 - RACK-08 本地完成。按[回归清单](regression/rack-and-port-link.md#rack-08-电子配线架五色)验收真机。
 - RACK-07 本地完成。按[链路详情与诊断](FRONTEND_UI.md#链路详情与诊断rack-07)与[回归清单](regression/rack-and-port-link.md#rack-07-链路详情与诊断)复核现场。

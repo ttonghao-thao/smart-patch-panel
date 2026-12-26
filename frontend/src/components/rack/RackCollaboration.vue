@@ -266,72 +266,81 @@ function port(id:number) {
         </template>
       </div>
     </template>
+    <template #more><slot name="more" /></template>
     <template #tools>
-      <span v-if="stale" class="warning" role="alert">{{ stale }}</span>
-      <span v-else-if="disconnected">实时连接中断，正在重连</span>
-      <span v-if="view==='multi'">当前 {{ snapshots.length }} 柜 · DTU {{ devices.filter(d=>d.device.deviceType==='DTU').length }} · 面板 {{ devices.filter(d=>d.device.deviceType==='ELECTRONIC_PATCH_PANEL').length }} · 交换机 {{ devices.filter(d=>d.device.deviceType==='SWITCH').length }} · 跨柜规划 {{ links.filter(l=>l.crossRack).length }}</span>
-      <RfidSummary v-if="view==='multi'" :ports="devices.flatMap(d => d.ports)" />
-      <span v-else>RS-485 单总线 · {{ buses.length }} 台控制器 · 按上报位置排序
+      <slot name="views" />
+      <template v-if="view==='cascade'">
         <el-button-group size="small">
           <el-button @click="scale=Math.max(0.4, scale-0.2)">−</el-button>
           <el-button @click="scale=1">{{ Math.round(scale*100) }}%</el-button>
           <el-button @click="scale=Math.min(3, scale+0.2)">＋</el-button>
         </el-button-group>
-      </span>
+      </template>
       <el-button v-if="link" link type="primary" @click="selected=undefined">取消高亮</el-button>
     </template>
-    <div class="body" v-loading="loading">
-      <MultiRackCanvas ref="canvas" v-if="view==='multi' && snapshots.length" :snapshots="snapshots" :domains="domains" :cascades="cascades" :links="links"
-        :selected="selected" :device="selectedDevice" :port="selectedPort"
-        @port="port" @device="device" @select="select" @locate="id=>emit('locate',id)" />
-      <el-empty v-else-if="view==='multi'" description="请选择协同机柜" />
-      <template v-else>
-        <el-empty v-if="!buses.length" description="暂无可见级联数据" />
-        <section v-if="bus && b" class="bus">
-          <header class="controller">
-            <strong>{{ b.code }}</strong>
-            <span class="status" :class="b.dtuStatus">{{ labels[b.dtuStatus] || '未知' }}</span>
-            <span>{{ controllerRack(b.dtuId,b.controller.rack) }} {{ b.controller.startU ? 'U'+b.controller.startU : '' }}</span>
-            <span>配线架 {{ b.panels.length }} · 在线 {{ stats.online }} · 离线 {{ stats.offline }} · 未知或不可达 {{ stats.unknown }} · 关联柜 {{ stats.racks }}</span>
-            <router-link to="/workbench/dtu-monitor">查看 DTU 监控</router-link>
-            <el-button link type="primary" @click="emit('scope',b.dtuId)">管理范围</el-button>
-          </header>
-          <p v-if="!bus.orderConfirmed || bus.warning" class="warning">{{ bus.warning || '物理相邻关系未确认' }}{{ !bus.orderConfirmed ? ' · 仅展示控制归属' : '' }}</p>
-          <p v-if="boundary" class="warning">疑似故障边界 · {{ boundary.lastOnline || 'DTU' }} → {{ boundary.firstAffected }}
-            （{{ boundary.lastOnline ? panelRack(b,boundary.lastOnline) : controllerRack(b.dtuId,b.controller.rack) }} → {{ panelRack(b,boundary.firstAffected) }}），影响至位置 {{ boundary.end }}</p>
-          <div ref="topology" class="topology" v-on="handlers" @wheel="zoomBus">
-            <div class="graph-space">
-              <div ref="graph" class="graph" :style="{ zoom: scale }">
-                <button class="station host" :disabled="!controller?.rack_id"
-                  @click="controller?.rack_id && emit('locate',controller.rack_id,undefined,b.controller.deviceId || controller.device_id)">
-                  <small>DTU · 控制器</small>
-                  <img src="/device-panels/default-dtu-1u-front.png" alt="DTU" draggable="false" />
-                  <b>{{ b.code }}</b>
-                  <span class="status" :class="b.dtuStatus">{{ labels[b.dtuStatus] || '未知' }}</span>
-                  <span>{{ controllerRack(b.dtuId,b.controller.rack) }} {{ b.controller.startU ? '/ U'+b.controller.startU : '' }}</span>
-                </button>
-                <span v-if="!b.panels.length">暂无面板上报</span>
-                <button v-for="(p,i) in b.panels" :key="p.id || 'gap-'+i" class="station node"
-                  :class="{confirmed:bus.orderConfirmed, fault:boundary && boundary.firstAffected===p.position}"
-                  :disabled="!p.rack_id" @click="p.rack_id && emit('locate',p.rack_id,undefined,p.device_id)">
-                  <small>位置 {{ p.position ?? '未确认' }} · 地址 {{ p.address ?? '未知' }}</small>
-                  <img v-if="p.panel_id || p.device_id" src="/device-panels/default-panel-1u-24-front.png" alt="电子配线架" draggable="false" />
-                  <b>{{ p.panel_id || '面板未知' }}</b>
-                  <span class="status" :class="p.communication">{{ labels[p.communication] || '未知' }}</span>
-                  <small v-if="p.register_missing || p.runtime_missing">{{ p.register_missing?'注册缺报':'运行缺报' }}</small>
-                  <span>{{ p.rack_id ? rackLabel(domains,p.rack_id,p.panel_rack) : p.device_id?'未上架':'位置未知' }} {{ p.start_u ? '/ U'+p.start_u : '' }}</span>
-                </button>
+    <div class="collaboration-canvas">
+      <div class="rack-state-strip">
+        <span v-if="stale" class="warning" role="alert">{{ stale }}</span>
+        <span v-else-if="disconnected">实时连接中断，正在重连</span>
+        <span v-if="view==='multi'">当前 {{ snapshots.length }} 柜 · DTU {{ devices.filter(d=>d.device.deviceType==='DTU').length }} · 面板 {{ devices.filter(d=>d.device.deviceType==='ELECTRONIC_PATCH_PANEL').length }} · 交换机 {{ devices.filter(d=>d.device.deviceType==='SWITCH').length }} · 跨柜规划 {{ links.filter(l=>l.crossRack).length }}</span>
+        <RfidSummary v-if="view==='multi'" :ports="devices.flatMap(d => d.ports)" />
+        <span v-else>RS-485 单总线 · {{ buses.length }} 台控制器 · 按上报位置排序</span>
+      </div>
+      <div class="body" v-loading="loading">
+        <MultiRackCanvas ref="canvas" v-if="view==='multi' && snapshots.length" :snapshots="snapshots" :domains="domains" :cascades="cascades" :links="links"
+          :selected="selected" :device="selectedDevice" :port="selectedPort"
+          @port="port" @device="device" @select="select" @locate="id=>emit('locate',id)" />
+        <el-empty v-else-if="view==='multi'" description="请选择协同机柜" />
+        <template v-else>
+          <el-empty v-if="!buses.length" description="暂无可见级联数据" />
+          <section v-if="bus && b" class="bus">
+            <header class="controller">
+              <strong>{{ b.code }}</strong>
+              <span class="status" :class="b.dtuStatus">{{ labels[b.dtuStatus] || '未知' }}</span>
+              <span>{{ controllerRack(b.dtuId,b.controller.rack) }} {{ b.controller.startU ? 'U'+b.controller.startU : '' }}</span>
+              <span>配线架 {{ b.panels.length }} · 在线 {{ stats.online }} · 离线 {{ stats.offline }} · 未知或不可达 {{ stats.unknown }} · 关联柜 {{ stats.racks }}</span>
+              <router-link to="/workbench/dtu-monitor">查看 DTU 监控</router-link>
+              <el-button link type="primary" @click="emit('scope',b.dtuId)">管理范围</el-button>
+            </header>
+            <p v-if="!bus.orderConfirmed || bus.warning" class="warning">{{ bus.warning || '物理相邻关系未确认' }}{{ !bus.orderConfirmed ? ' · 仅展示控制归属' : '' }}</p>
+            <p v-if="boundary" class="warning">疑似故障边界 · {{ boundary.lastOnline || 'DTU' }} → {{ boundary.firstAffected }}
+              （{{ boundary.lastOnline ? panelRack(b,boundary.lastOnline) : controllerRack(b.dtuId,b.controller.rack) }} → {{ panelRack(b,boundary.firstAffected) }}），影响至位置 {{ boundary.end }}</p>
+            <div ref="topology" class="topology" v-on="handlers" @wheel="zoomBus">
+              <div class="graph-space">
+                <div ref="graph" class="graph" :style="{ zoom: scale }">
+                  <button class="station host" :disabled="!controller?.rack_id"
+                    @click="controller?.rack_id && emit('locate',controller.rack_id,undefined,b.controller.deviceId || controller.device_id)">
+                    <small>DTU · 控制器</small>
+                    <img src="/device-panels/default-dtu-1u-front.png" alt="DTU" draggable="false" />
+                    <b>{{ b.code }}</b>
+                    <span class="status" :class="b.dtuStatus">{{ labels[b.dtuStatus] || '未知' }}</span>
+                    <span>{{ controllerRack(b.dtuId,b.controller.rack) }} {{ b.controller.startU ? '/ U'+b.controller.startU : '' }}</span>
+                  </button>
+                  <span v-if="!b.panels.length">暂无面板上报</span>
+                  <button v-for="(p,i) in b.panels" :key="p.id || 'gap-'+i" class="station node"
+                    :class="{confirmed:bus.orderConfirmed, fault:boundary && boundary.firstAffected===p.position}"
+                    :disabled="!p.rack_id" @click="p.rack_id && emit('locate',p.rack_id,undefined,p.device_id)">
+                    <small>位置 {{ p.position ?? '未确认' }} · 地址 {{ p.address ?? '未知' }}</small>
+                    <img v-if="p.panel_id || p.device_id" src="/device-panels/default-panel-1u-24-front.png" alt="电子配线架" draggable="false" />
+                    <b>{{ p.panel_id || '面板未知' }}</b>
+                    <span class="status" :class="p.communication">{{ labels[p.communication] || '未知' }}</span>
+                    <small v-if="p.register_missing || p.runtime_missing">{{ p.register_missing?'注册缺报':'运行缺报' }}</small>
+                    <span>{{ p.rack_id ? rackLabel(domains,p.rack_id,p.panel_rack) : p.device_id?'未上架':'位置未知' }} {{ p.start_u ? '/ U'+p.start_u : '' }}</span>
+                  </button>
+                </div>
               </div>
             </div>
-          </div>
-        </section>
-      </template>
+          </section>
+        </template>
+      </div>
     </div>
   </WorkbenchLayout>
 </template>
 <style scoped>
 .close-inspector{float:right}
-.body{height:100%;min-height:0;overflow:auto}
+.collaboration-canvas { display: flex; flex-direction: column; height: 100%; }
+.rack-state-strip { max-height: 82px; overflow: auto; }
+.body{flex:1;min-height:0;overflow:auto}
 .nav,.inspect,.body section{padding:12px;font-size:13px}
 .nav,.choice{display:flex;flex-direction:column;gap:8px}
 .choice,.order{padding:6px;border-bottom:1px solid var(--el-border-color-lighter)}
