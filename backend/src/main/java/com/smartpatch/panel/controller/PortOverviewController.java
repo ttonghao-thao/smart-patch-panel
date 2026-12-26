@@ -90,7 +90,7 @@ public class PortOverviewController {
     }
 
     @PostMapping("/ports/{portId}/led")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     public Map<String, Object> setLed(
         @PathVariable Long portId,
         @RequestBody LedRequest request,
@@ -100,7 +100,7 @@ public class PortOverviewController {
     }
 
     @GetMapping("/commands/{commandId}")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     public Map<String, Object> commandStatus(@PathVariable Long commandId) {
         return service.commandStatus(commandId);
     }

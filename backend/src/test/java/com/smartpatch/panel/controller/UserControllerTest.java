@@ -30,6 +30,8 @@ class UserControllerTest {
         User request = new User();
         request.setUsername("operator-admin");
         request.setName("运维管理员");
+        request.setRole("ADMIN");
+        request.setMenuPaths("/ports");
 
         User created = controller.create(request);
 
@@ -109,7 +111,7 @@ class UserControllerTest {
             .map(GrantedAuthority::getAuthority)
             .toList();
 
-        assertThat(authorities).containsExactly("ROLE_SUPER_ADMIN", "ROLE_ADMIN", "ROLE_OPERATOR");
+        assertThat(authorities).containsExactly("ROLE_SUPER_ADMIN", "ROLE_ADMIN");
     }
 
     @Test

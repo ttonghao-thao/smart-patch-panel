@@ -1,3 +1,4 @@
+import { assignableMenus } from '../src/utils/menuAccess';
 import { expect, test } from '@playwright/test';
 
 for (const [key, label, field, value] of [
@@ -5,7 +6,7 @@ for (const [key, label, field, value] of [
   ['info-point-types', '显示颜色', 'color', '#2563eb']
 ]) {
   test(`${key} omits ${field} from the list, forms and edit request`, async ({ page }) => {
-    const user = { id: 1, username: 'admin', name: '管理员', role: 'ADMIN', active: true };
+    const user = { menuPaths: assignableMenus.join(','), id: 1, username: 'admin', name: '管理员', role: 'ADMIN', active: true };
     const row = { id: 1, code: 'TEST', name: '测试类型', enabled: true, [field]: value };
     const path = '/api/system/' + key;
     await page.addInitScript((profile) => {

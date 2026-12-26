@@ -28,7 +28,7 @@ public class NmsMacMonitorController {
     }
 
     @PostMapping("/analyze")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     public Map<String, Object> analyze(Principal principal) {
         return macMonitoringService.analyzeRecentSnapshots(principal == null ? "system" : principal.getName());
     }
@@ -50,7 +50,7 @@ public class NmsMacMonitorController {
     }
 
     @PostMapping("/events/{eventId}/close")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     public Map<String, Object> closeEvent(@PathVariable Long eventId, Principal principal) {
         return macMonitoringService.closeEvent(eventId, principal == null ? "system" : principal.getName());
     }
@@ -76,13 +76,13 @@ public class NmsMacMonitorController {
     }
 
     @PostMapping("/policies/{id}/status")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     public Map<String, Object> policyStatus(@PathVariable Long id, @RequestBody Map<String, String> request, Principal principal) {
         return macMonitoringService.setPolicyStatus(id, request.get("status"), principal.getName());
     }
 
     @PostMapping("/policies")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     public Map<String, Object> upsertPolicy(@RequestBody Map<String, Object> request, Principal principal) {
         return macMonitoringService.upsertPolicy(request, principal == null ? "system" : principal.getName());
     }

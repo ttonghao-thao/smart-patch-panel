@@ -6,6 +6,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.smartpatch.panel.mapper.UserMapper;
 import com.smartpatch.panel.model.entity.User;
 import com.smartpatch.panel.security.CustomUserDetailsService;
+import com.smartpatch.panel.security.MenuAccess;
 import jakarta.validation.Valid;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
@@ -36,7 +37,7 @@ public class UserController {
     private final CustomUserDetailsService userDetailsService;
 
     @GetMapping
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
     public IPage<User> page(
         @RequestParam(defaultValue = "1") long current,
         @RequestParam(defaultValue = "10") long size
@@ -45,7 +46,7 @@ public class UserController {
     }
 
     @GetMapping("/{id}")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
     public User findById(@PathVariable Long id) {
         User user = userMapper.selectById(id);
         if (user == null) {
@@ -67,6 +68,8 @@ public class UserController {
             user.setPassword("123456");
         }
         user.setRole(managedRole(user.getRole()));
+        user.setMenuPaths(MenuAccess.validate(user.getMenuPaths()));
+        user.setId(null);
         if (user.getActive() == null) {
             user.setActive(true);
         }
@@ -82,10 +85,10 @@ public class UserController {
     }
 
     private String managedRole(String role) {
-        if ("OPERATOR".equals(role) || "VIEWER".equals(role)) {
+        if ("ADMIN".equals(role) || "VIEWER".equals(role)) {
             return role;
         }
-        return "ADMIN";
+        throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "角色仅允许普通管理员或只读用户");
     }
 
     @PutMapping("/{id}")
@@ -99,7 +102,7 @@ public class UserController {
             if ("admin".equalsIgnoreCase(request.getUsername().trim())) {
                 throw new ResponseStatusException(HttpStatus.CONFLICT, "用户名 admin 仅用于超级管理员");
             }
-            existing.setUsername(request.getUsername());
+            existing.setUsername(request.getUsername().trim());
         }
         if (StringUtils.hasText(request.getName())) {
             existing.setName(request.getName());
@@ -114,6 +117,9 @@ public class UserController {
             existing.setRole("SUPER_ADMIN");
         } else if (StringUtils.hasText(request.getRole())) {
             existing.setRole(managedRole(request.getRole()));
+        }
+        if (!superAdmin && request.getMenuPaths() != null) {
+            existing.setMenuPaths(MenuAccess.validate(request.getMenuPaths()));
         }
         if (!superAdmin && request.getActive() != null) {
             existing.setActive(request.getActive());

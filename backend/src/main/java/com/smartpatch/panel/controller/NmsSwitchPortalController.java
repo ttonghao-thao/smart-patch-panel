@@ -112,13 +112,13 @@ public class NmsSwitchPortalController {
     }
 
     @PostMapping("/api/switches/{id}/discover")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     public Map<String, Object> discover(@PathVariable Long id, Principal principal) {
         return pollAndAudit(id, "SWITCH_SNMP_DISCOVER", "交换机发现", principal);
     }
 
     @PostMapping("/api/switches/{id}/poll")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     public Map<String, Object> poll(@PathVariable Long id, Principal principal) {
         return pollAndAudit(id, "SWITCH_SNMP_POLL", "交换机 SNMP 采集", principal);
     }
@@ -263,7 +263,7 @@ public class NmsSwitchPortalController {
     }
 
     @PostMapping("/api/switch-ports/{id}/vct-test")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     public Map<String, Object> vctTest(
         @PathVariable Long id,
         @RequestParam(defaultValue = "false") boolean impactConfirmed,

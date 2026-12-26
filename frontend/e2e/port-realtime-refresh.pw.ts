@@ -1,7 +1,8 @@
+import { assignableMenus } from '../src/utils/menuAccess';
 import { expect, test } from '@playwright/test';
 
 test('updates port cards and the selected detail without mounting any refresh mask', async ({ page }) => {
-  const user = { id: 1, username: 'port-review', name: '端口验收', role: 'ADMIN', active: true };
+  const user = { menuPaths: assignableMenus.join(','), id: 1, username: 'port-review', name: '端口验收', role: 'ADMIN', active: true };
   await page.addInitScript((profile) => {
     localStorage.setItem('smart_patch_token', 'port-review-token');
     localStorage.setItem('smart_patch_user', JSON.stringify(profile));

@@ -1,3 +1,4 @@
+import { assignableMenus } from '../src/utils/menuAccess';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 
 function cadJob(id: number, title: string) {
@@ -20,7 +21,7 @@ function cadJob(id: number, title: string) {
 
 async function installCadApi(page: Page, role = 'ADMIN') {
   const jobs = [cadJob(21, '二层'), cadJob(41, '四层')];
-  const user = { id: 21, username: 'cad-review', name: 'CAD 验收', role, active: true };
+  const user = { menuPaths: assignableMenus.join(','), id: 21, username: 'cad-review', name: 'CAD 验收', role, active: true };
   const writes: { jobId: number; payload: Record<string, unknown> }[] = [];
   await page.addInitScript((profile) => {
     localStorage.setItem('smart_patch_token', 'cad-floor-review-test');

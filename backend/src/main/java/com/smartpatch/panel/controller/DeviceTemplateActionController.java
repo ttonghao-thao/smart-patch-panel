@@ -235,7 +235,7 @@ public class DeviceTemplateActionController {
     }
 
     @PostMapping("/panel-image")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     public Map<String, Object> uploadPanelImage(
         @RequestParam Long modelId,
         @RequestParam(required = false) Integer uHeight,
@@ -311,7 +311,7 @@ public class DeviceTemplateActionController {
     }
 
     @PostMapping(value = "/{id}/ports/detect", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     @Transactional
     public Map<String, Object> detectPanelPorts(
         @PathVariable Long id,
@@ -326,7 +326,7 @@ public class DeviceTemplateActionController {
     }
 
     @PostMapping(value = "/{id}/ports/detect", consumes = MediaType.APPLICATION_JSON_VALUE)
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     @Transactional
     public Map<String, Object> detectStoredPanelPorts(
         @PathVariable Long id,

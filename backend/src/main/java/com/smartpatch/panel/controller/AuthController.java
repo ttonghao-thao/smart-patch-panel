@@ -62,7 +62,12 @@ public class AuthController {
         }
         user.setPassword(passwordEncoder.encode(request.getNewPassword()));
         user.setPasswordChangeRequired(false);
-        userMapper.updateById(user);
+        // A concurrent menu or role change must survive a self-service password change.
+        User credentials = new User();
+        credentials.setId(user.getId());
+        credentials.setPassword(user.getPassword());
+        credentials.setPasswordChangeRequired(false);
+        userMapper.updateById(credentials);
         userDetailsService.evict(user.getUsername());
         return user;
     }

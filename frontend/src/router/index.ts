@@ -1,4 +1,5 @@
 import { createRouter, createWebHistory } from 'vue-router';
+import { canView } from '../utils/menuAccess';
 import { useAuthStore } from '../stores/auth';
 
 const AdminLayout = () => import('../layout/AdminLayout.vue');
@@ -34,7 +35,7 @@ const SystemConfigPage = () => import('../pages/SystemConfigPage.vue');
 const WorkOrderPage = () => import('../pages/WorkOrderPage.vue');
 
 const configurationRoles = ['SUPER_ADMIN', 'ADMIN'];
-const testRoles = [...configurationRoles, 'OPERATOR'];
+const testRoles = configurationRoles;
 
 const router = createRouter({
   history: createWebHistory(),
@@ -66,7 +67,7 @@ const router = createRouter({
         {
           path: 'service/commands',
           component: ServiceCommandPage,
-          meta: { title: '指令管理', roles: ['SUPER_ADMIN', 'ADMIN', 'OPERATOR'] }
+          meta: { title: '指令管理', roles: ['SUPER_ADMIN', 'ADMIN', 'VIEWER'] }
         },
         { path: 'search', redirect: '/phase2/search' },
         { path: 'nms/health', redirect: '/nms/switch-ops' },
@@ -92,13 +93,13 @@ const router = createRouter({
         { path: 'phase2/dynamic-patch', redirect: '/racks' },
         { path: 'system/config', redirect: (to) => {
           const role = useAuthStore().user?.role?.toUpperCase() || '';
-          const page = configurationRoles.includes(role) ? 'mqtt' : testRoles.includes(role) ? 'control-test' : 'notifications';
+          const page = configurationRoles.includes(role) ? 'mqtt' : 'notifications';
           return { path: '/system/config/' + page, query: to.query };
         } },
-        { path: 'system/config/mqtt', component: SystemConfigPage, meta: { title: 'MQTT配置', roles: configurationRoles } },
+        { path: 'system/config/mqtt', component: SystemConfigPage, meta: { title: 'MQTT配置' } },
         { path: 'system/config/dtu', component: DtuConfigPage, meta: { title: 'DTU参数配置', roles: configurationRoles } },
         { path: 'system/config/dtu/history/:id(\\d+)?', component: DtuConfigPage, meta: { title: 'DTU下发历史', roles: configurationRoles } },
-        { path: 'system/config/mail', component: SystemConfigPage, meta: { title: '邮件配置', roles: configurationRoles, resourceKey: 'notificationConfigs' } },
+        { path: 'system/config/mail', component: SystemConfigPage, meta: { title: '邮件配置', resourceKey: 'notificationConfigs' } },
         { path: 'system/config/notifications', component: NotificationRecordsPage, meta: { title: '通知记录' } },
         { path: 'system/config/control-test', component: ControlInterfaceTestPage, meta: { title: '控制接口测试', roles: testRoles } },
         { path: 'system/config/test-commands', component: CommandManagePage, meta: { title: '测试指令记录', roles: testRoles } },
@@ -159,7 +160,7 @@ if (import.meta.env.DEV) {
   });
 }
 
-router.beforeEach((to) => {
+router.beforeEach(async (to) => {
   const auth = useAuthStore();
   if (!['/login', '/change-password'].includes(to.path) && !to.meta.public && !auth.isLoggedIn) {
     return '/login';
@@ -176,11 +177,29 @@ router.beforeEach((to) => {
   if (auth.isLoggedIn && auth.user?.passwordChangeRequired && to.path !== '/change-password') {
     return '/change-password';
   }
+  if (to.meta.public || to.path === '/change-password' || !auth.isLoggedIn) return true;
+  if (!auth.profileLoaded) {
+    try {
+      await auth.fetchMe();
+    } catch {
+      auth.logout();
+      return '/login';
+    }
+    if (auth.user?.passwordChangeRequired) return '/change-password';
+  }
+  const grants = auth.user?.menuPaths?.split(',') || [];
+  const home = grants.find(menu => menu !== '/screen') || grants[0];
+  if (!canView(auth.user, to.path)) {
+    if (home && home !== to.path && canView(auth.user, home)) return home;
+    auth.logout();
+    return '/login';
+  }
   const allowedRoles = to.meta.roles as string[] | undefined;
   if (auth.isLoggedIn && allowedRoles?.length) {
     const currentRole = String(auth.user?.role || '').toUpperCase();
     if (!allowedRoles.includes(currentRole)) {
-      return '/workbench/dtu-monitor';
+      if (to.path.startsWith('/system/config/')) return '/system/config/notifications';
+      return home || '/workbench/dtu-monitor';
     }
   }
   return true;

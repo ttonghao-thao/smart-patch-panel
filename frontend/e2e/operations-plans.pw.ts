@@ -40,6 +40,7 @@ async function setup(page: Page) {
     const path = url.pathname;
     const id = Number(url.searchParams.get('floorId') || path.split('/')[path.split('/').length - 2]);
     const send = (json: unknown) => route.fulfill({ json });
+    if (path === '/api/auth/me') return send({ id: 1, role: 'ADMIN', menuPaths: '/screen' });
     if (path.endsWith('/overview')) return send({
       buildings, assets: { buildings: 2, floors: 5, rooms: 10, racks: 10, infoPoints: 15, dtus: 10, patchPanels: 10, switches: 10 },
       dtuUsage: { total: 10, online: 9 }, patchPanelPortUsage: { total: 480, used: 312, free: 168, abnormal: 1 },

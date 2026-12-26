@@ -21,6 +21,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } 
 import { useRoute, useRouter } from 'vue-router';
 import http, { listResource } from '../api/http';
 import WorkbenchLayout from '../components/WorkbenchLayout.vue';
+import { canView } from '../utils/menuAccess';
 import { useAuthStore } from '../stores/auth';
 import FloorPlan from '../components/FloorPlan.vue';
 import {
@@ -122,6 +123,7 @@ interface InfoPointOperationDetail {
 const router = useRouter();
 const route = useRoute();
 const auth = useAuthStore();
+const canEditPoint = computed(() => auth.canWrite && canView(auth.user, '/info-points'));
 const canOperate = computed(() => ['SUPER_ADMIN', 'ADMIN'].includes(String(auth.user?.role || '').toUpperCase()));
 const buildings = ref<Building[]>([]);
 const floors = ref<Floor[]>([]);
@@ -1894,7 +1896,7 @@ onBeforeUnmount(() => {
           <el-button
             :icon="Delete"
             :loading="actionSaving"
-            v-if="canOperate"
+            v-if="canOperate && (!selectedInfoPoint || canEditPoint)"
             :disabled="(!selectedMarker && !selectedInfoPoint) || actionSaving"
             @click="deleteSelectedMarker"
           >
@@ -2153,7 +2155,7 @@ onBeforeUnmount(() => {
             <span v-if="activeInfoPointTopology.verificationReasonCode">原因：{{ activeInfoPointTopology.verificationReasonCode }}</span>
           </div>
 
-          <section class="info-point-form-grid">
+          <el-form class="info-point-form-grid" :disabled="!canEditPoint">
             <label>信息点ID</label>
             <el-input v-model="infoPointDialogForm.code" />
             <label>位置信息</label>
@@ -2180,13 +2182,13 @@ onBeforeUnmount(() => {
               <template #prefix><TypeIcon point :code="infoPointDialogForm.serviceType" /></template>
               <el-option v-for="item in pointCatalog.options(infoPointDialogForm.serviceType)" :key="item.code" :label="item.name" :value="item.code" :disabled="!item.enabled" />
             </el-select>
-          </section>
+          </el-form>
         </template>
       </div>
       <template #footer>
         <el-button :disabled="infoPointDialogSaving" @click="infoPointDialogVisible = false">取消</el-button>
         <AccessDevices v-if="activeDialogInfoPoint?.id" :key="activeDialogInfoPoint.id" :point-id="Number(activeDialogInfoPoint.id)" />
-          <el-button v-if="canOperate" type="primary" :loading="infoPointDialogSaving" :disabled="!activeDialogInfoPoint?.id" @click="saveInfoPointDialog">保存</el-button>
+          <el-button v-if="canEditPoint" type="primary" :loading="infoPointDialogSaving" :disabled="!activeDialogInfoPoint?.id" @click="saveInfoPointDialog">保存</el-button>
       </template>
     </el-dialog>
   </div>

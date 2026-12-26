@@ -4,6 +4,7 @@ import { ElMessage, ElMessageBox } from 'element-plus';
 import type { UploadRequestOptions } from 'element-plus';
 import { computed, onMounted, reactive, ref } from 'vue';
 import http from '../api/http';
+import { canView } from '../utils/menuAccess';
 import { useAuthStore } from '../stores/auth';
 import {
   firmwareStats,
@@ -70,7 +71,8 @@ const form = reactive({
 });
 
 const selectedDtu = computed(() => dtus.value.find((item) => Number(item.id) === selectedDtuId.value));
-const canOperate = computed(() => ['SUPER_ADMIN', 'ADMIN', 'OPERATOR'].includes(String(auth.user?.role || '').toUpperCase()));
+const canOperate = computed(() => auth.canWrite);
+const canUpgrade = computed(() => canOperate.value && canView(auth.user, '/system/firmware-upgrade'));
 const firmwareRows = computed<FirmwareTableRow[]>(() =>
   dtus.value.map((row) => {
     const uiStatus = otaUiStatus(row, firmwarePackage.value);
@@ -472,7 +474,7 @@ onMounted(async () => {
 
     <section class="firmware-upload-panel">
       <div class="firmware-upload-left">
-        <el-upload v-if="canOperate" :show-file-list="false" accept=".tar.gz,.gz,application/gzip" :http-request="uploadFirmware">
+        <el-upload v-if="canUpgrade" :show-file-list="false" accept=".tar.gz,.gz,application/gzip" :http-request="uploadFirmware">
           <el-button type="primary" :icon="Upload" :loading="firmwareUploading">上传固件包</el-button>
         </el-upload>
         <div class="firmware-package-info">
@@ -494,12 +496,12 @@ onMounted(async () => {
         </el-select>
         <el-button v-if="canOperate" :icon="Share" :loading="actionLoading === 'discover'" :disabled="!discoverCustomerId" @click="discoverDtus">发现 DTU</el-button>
         <el-switch
-          v-if="canOperate && firmwarePackage"
+          v-if="canUpgrade && firmwarePackage"
           v-model="firmwarePackage.forceUpgrade"
           active-text="强制升级"
           inactive-text="同版本跳过"
         />
-        <el-button v-if="canOperate" type="success" :icon="Upload" :disabled="!firmwarePackage" :loading="firmwareActionLoading === 'batch'" @click="batchUpgrade">批量升级</el-button>
+        <el-button v-if="canUpgrade" type="success" :icon="Upload" :disabled="!firmwarePackage" :loading="firmwareActionLoading === 'batch'" @click="batchUpgrade">批量升级</el-button>
       </div>
     </section>
 
@@ -588,7 +590,7 @@ onMounted(async () => {
             <el-button v-if="canOperate" size="small" :icon="Edit" @click.stop="openEditDialog(row)">编辑</el-button>
             <el-button v-if="canOperate" size="small" :icon="Monitor" :loading="actionLoading === 'status' && selectedDtuId === Number(row.id)" @click.stop="sendDtuCommand('status', row)">查状态</el-button>
             <el-button
-              v-if="canOperate"
+              v-if="canUpgrade"
               size="small"
               type="primary"
               :icon="Upload"

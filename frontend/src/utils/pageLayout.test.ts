@@ -110,7 +110,7 @@ describe('second-level page layout', () => {
     expect(adminLayoutSource).toContain("{ path: '/nms/switch-ops', label: '交换机运维' }");
     expect(adminLayoutSource).toContain("{ path: '/phase2/snmp-scan', label: 'SNMP MAC 扫描' }");
     expect(adminLayoutSource).toContain("{ path: '/phase3/work-orders', label: '工单管理' }");
-    expect(adminLayoutSource).toContain("{ path: '/service/commands', label: '指令管理', roles: ['SUPER_ADMIN', 'ADMIN', 'OPERATOR'] }");
+    expect(adminLayoutSource).toContain("{ path: '/service/commands', label: '指令管理', roles: ['SUPER_ADMIN', 'ADMIN', 'VIEWER'] }");
     expect(adminLayoutSource.indexOf("label: '指令管理'")).toBeLessThan(adminLayoutSource.indexOf("label: '告警处理'"));
     expect(adminLayoutSource.indexOf("label: '告警处理'")).toBeLessThan(adminLayoutSource.indexOf("label: '工单管理'"));
     expect(adminLayoutSource).not.toContain("{ path: '/phase3/integrations', label: '系统集成' }");

@@ -15,7 +15,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 @RestController
 @RequestMapping("/api/system/control-interface-test")
-@PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')")
+@PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
 @RequiredArgsConstructor
 public class ControlInterfaceTestController {
 

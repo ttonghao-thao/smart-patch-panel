@@ -75,7 +75,7 @@ const panelTotal = computed(() => Number(device.value.panelCount || 0));
 const panelOnline = computed(() => Number(device.value.panelOnline || 0));
 const panelOffline = computed(() => Number(device.value.panelOffline || 0));
 const deviceOnlineStatus = computed(() => String(device.value.onlineStatus || '').toLowerCase());
-const canOperate = computed(() => ['SUPER_ADMIN', 'ADMIN', 'OPERATOR'].includes(String(auth.user?.role || '').toUpperCase()));
+const canOperate = computed(() => ['SUPER_ADMIN', 'ADMIN'].includes(String(auth.user?.role || '').toUpperCase()));
 
 // 趋势窗口导航：7 天不支持滚动；回看历史时 trendEnd 不为 null。
 const canScrollTrend = computed(() => stepMillis(currentRange.value) !== null);

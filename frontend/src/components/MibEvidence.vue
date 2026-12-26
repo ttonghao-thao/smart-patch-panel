@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch, onUnmounted } from 'vue'
 import { ElMessage } from 'element-plus'
+import { canView } from '../utils/menuAccess';
 import { useAuthStore } from '../stores/auth'
 import { errorText, readJson } from '../utils/operations'
 import type { Observation } from '../utils/mib'
@@ -73,7 +74,7 @@ onUnmounted(()=>request?.abort())
       <details v-if="port.coverage"><summary>冲突与缺失检查</summary>
         <p v-for="(item,key) in JSON.parse(port.coverage)" :key="key">{{ key }} · {{ item.status }} {{ item.reason }}</p>
       </details>
-      <el-button v-if="port.switch_id && ['ADMIN','SUPER_ADMIN','OPERATOR'].includes(auth.user?.role||'')" :disabled="busy" link type="primary" @click="load(true)">刷新交换机观测</el-button>
+      <el-button v-if="port.switch_id && auth.canWrite && canView(auth.user, '/nms/topology')" :disabled="busy" link type="primary" @click="load(true)">刷新交换机观测</el-button>
       <router-link v-if="port.planned_link_id" :to="{path:'/nms/link-health',query:{linkId:port.planned_link_id}}">复核规划</router-link>
     </template>
     <div class="tools"><strong>终端证据 · {{ total }}</strong>

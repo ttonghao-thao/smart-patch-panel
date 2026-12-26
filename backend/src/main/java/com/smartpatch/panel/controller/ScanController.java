@@ -28,19 +28,19 @@ public class ScanController {
     private final SnmpMacScanWorker scanWorker;
 
     @PostMapping
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     public Map<String, Object> create(@RequestBody ScanRequest request, Principal principal) {
         return dispatch(scanService.createJob(request.startIp(), request.endIp(), request.deviceIds(), principal.getName()));
     }
 
     @PostMapping("/preview")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     public Map<String, Object> preview(@RequestBody ScanRequest request) {
         return scanService.preview(request.startIp(), request.endIp(), request.deviceIds());
     }
 
     @PostMapping("/{id}/retry")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     public Map<String, Object> retry(@PathVariable Long id, @RequestBody(required = false) RetryRequest request, Principal principal) {
         return dispatch(scanService.retry(id, request == null ? null : request.targetIds(), principal.getName()));
     }

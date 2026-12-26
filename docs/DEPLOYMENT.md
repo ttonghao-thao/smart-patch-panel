@@ -238,6 +238,8 @@ curl --fail --silent --show-error "$APP_URL/build-info.json"
 
 ## Schema 与 SPP 运维升级
 
+升级 V37 前核对 app_user 的用户名、角色和启用状态，确保固定账号为小写 admin 且已启用，排除大小写或空格冲突。**旧运维员会获得普通管理员操作权限**，已有非超级管理员将获得本次全部业务菜单。限制访问后升级，恢复访问前由 admin 逐个收紧授权，核对停用账号，前后端同步切换。回退需恢复升级前同一时间点的库及应用版本。
+
 选择已核准的应用版本及其 [运行迁移链](DOMAIN_MODEL.md#schema)，同链已部署库只追加尚未执行的版本。升级前对数据库和上传目录做同点备份并先在隔离副本验证。V9 保存扫描逐台状态及采集事实，V10 对齐 OPERATOR 与 VIEWER 角色。核对旧扫描和 VCT 记录、登录权限、既有 DTU 下发及新任务恢复。回退到 V8 应用需配套相应备份；保留升级后新增的任务和账号变更以便对账。 [SPP 升级证据](changes/2026-12-09-spp-network-operations.md#验收证据) · [现场门槛](TASK_BOARD.md#platform)
 
 ## CAD V2 升级

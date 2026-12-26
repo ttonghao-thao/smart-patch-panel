@@ -153,7 +153,7 @@ const createForm = reactive({
 
 const currentRole = computed(() => String(auth.user?.role || '').toUpperCase());
 const canManageModel = computed(() => ['SUPER_ADMIN', 'ADMIN'].includes(currentRole.value));
-const canConfigurePanel = computed(() => ['SUPER_ADMIN', 'ADMIN', 'OPERATOR'].includes(currentRole.value));
+const canConfigurePanel = canManageModel;
 const canOperate = canConfigurePanel;
 const panelBusy = computed(() => uploading.value || rearUploading.value || detecting.value || portsSaving.value || editorLoading.value);
 const portEditDisabled = computed(() => !canOperate.value || panelBusy.value);
@@ -788,10 +788,7 @@ async function savePorts() {
   stopDrawing();
   portsSaving.value = true;
   try {
-    const endpoint = canManageModel.value
-      ? `/device-model-management/models/${form.id}/configuration`
-      : `/device-model-management/models/${form.id}/panel-configuration`;
-    await http.put(endpoint, {
+    await http.put(`/device-model-management/models/${form.id}/configuration`, {
       expectedVersion: Number(form.version || 0),
       brand_id: form.brand_id,
       model_code: form.model_code,

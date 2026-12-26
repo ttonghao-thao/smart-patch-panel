@@ -5,6 +5,7 @@ import { policyOf, readPolicy } from '../utils/mib'
 import { computed, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import http from '../api/http';
+import { canView } from '../utils/menuAccess';
 import { useAuthStore } from '../stores/auth';
 import { useBasicData } from '../composables/useBasicData';
 import { errorText } from '../utils/operations';
@@ -14,8 +15,8 @@ import OpsTime from './operations/OpsTime.vue';
 const props = defineProps<{pointId?:number; historyOnly?:boolean}>();
 const emit=defineEmits<{saved:[]}>();
 const auth = useAuthStore();
-const admin = computed(()=>['ADMIN','SUPER_ADMIN'].includes(auth.user?.role || ''));
-const operate = computed(()=>admin.value || auth.user?.role==='OPERATOR');
+const admin = computed(() => auth.canWrite && canView(auth.user, '/devices'));
+const operate = computed(()=>admin.value);
 const catalog = useBasicData('device-types');
 const api = '/nms/access';
 const modes:Record<string,string> = {UNKNOWN:'未知',TERMINAL:'普通终端',PHONE:'IP 电话',BRIDGE:'桥接',TUNNEL:'隧道',NAT:'NAT',SWITCH:'下级交换机',AC:'AC',AP:'AP'};

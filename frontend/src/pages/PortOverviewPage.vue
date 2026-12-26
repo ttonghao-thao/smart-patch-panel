@@ -136,7 +136,7 @@ async function savePurpose() {
 }
 
 const canControlLed = computed(() =>
-  ['SUPER_ADMIN', 'ADMIN', 'OPERATOR'].includes(String(auth.user?.role || '').toUpperCase())
+  ['SUPER_ADMIN', 'ADMIN'].includes(String(auth.user?.role || '').toUpperCase())
 );
 const availableFloors = computed(() => options.floors.filter((item) => !filters.buildingId || Number(item.buildingId) === filters.buildingId));
 const availableRooms = computed(() => options.rooms.filter((item) => !filters.floorId || Number(item.floorId) === filters.floorId));

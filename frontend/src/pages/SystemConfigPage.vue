@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useAuthStore } from '../stores/auth';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { computed, ref } from 'vue';
 import { useRoute } from 'vue-router';
@@ -6,6 +7,8 @@ import http from '../api/http';
 import CrudPage from '../components/CrudPage.vue';
 import { readApiErrorMessage } from '../utils/apiError';
 import { resourceConfigs } from './resourceConfigs';
+
+const auth = useAuthStore();
 
 const route = useRoute();
 const mode = computed(() => route.meta.resourceKey === 'notificationConfigs' ? 'mail' : 'mqtt');
@@ -53,7 +56,7 @@ async function testConnection(row: Record<string, unknown>, reload: () => Promis
   <section>
     <el-alert v-if="mode === 'mqtt'" title="启用的配置连接失败或断线后，每 30 秒重试，最多 10 次。点击“测试连接”可恢复启用配置的连接和订阅。停用配置仅测试连通性。" :closable="false" type="info" />
     <CrudPage :key="config.apiPath" :config="config" hide-page-heading>
-      <template #row-actions="{ row, reload }">
+      <template v-if="auth.canWrite" #row-actions="{ row, reload }">
         <el-button size="small" :loading="testingId === Number(row.id)" :disabled="Boolean(testingId)" @click="testConnection(row, reload)">
           {{ mode === 'mail' ? '测试邮件' : '测试连接' }}
         </el-button>

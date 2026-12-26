@@ -1,7 +1,8 @@
+import { assignableMenus } from '../src/utils/menuAccess';
 import { expect, test } from '@playwright/test';
 
 test('creates and clears optional switch SNMP settings from device management', async ({ page }) => {
-  const user = { id: 1, username: 'admin', name: '设备验收', role: 'ADMIN', active: true };
+  const user = { menuPaths: assignableMenus.join(','), id: 1, username: 'admin', name: '设备验收', role: 'ADMIN', active: true };
   let asset: Record<string, unknown> | undefined;
   await page.addInitScript((profile) => {
     localStorage.setItem('smart_patch_token', 'device-snmp-test');

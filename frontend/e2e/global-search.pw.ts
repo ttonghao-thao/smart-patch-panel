@@ -1,3 +1,4 @@
+import { assignableMenus } from '../src/utils/menuAccess';
 import { expect, test } from '@playwright/test';
 
 test('顶部全局搜索按信息点 ID 展开链路，切换孤立点并恢复原视图', async ({ page }) => {
@@ -8,6 +9,7 @@ test('顶部全局搜索按信息点 ID 展开链路，切换孤立点并恢复�
   await page.route('**/api/**', async route => {
     const path = new URL(route.request().url()).pathname;
     if (!path.startsWith('/api/')) return route.continue();
+    if (path === '/api/auth/me') return route.fulfill({ json: { id: 1, role: 'VIEWER', menuPaths: assignableMenus.join(',') } });
     if (path === '/api/search/global') {
       const { keyword } = route.request().postDataJSON();
       const id = keyword === '6802' ? 1 : 2;

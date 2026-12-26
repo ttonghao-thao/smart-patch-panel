@@ -37,7 +37,7 @@ public class NmsVctController {
 
     @PostMapping("/manual")
     @ResponseStatus(HttpStatus.ACCEPTED)
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     public Map<String, Object> manualTest(
         @RequestParam(required = false) Long devicePortId,
         @RequestParam(required = false) Long switchPortId,
@@ -56,7 +56,7 @@ public class NmsVctController {
 
     @PostMapping("/from-alert/{alertId}")
     @ResponseStatus(HttpStatus.ACCEPTED)
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     public Map<String, Object> fromAlert(
         @PathVariable Long alertId,
         @RequestParam Long switchPortId,
@@ -128,7 +128,7 @@ public class NmsVctController {
         return vctService.job(jobId);
     }
     @GetMapping("/jobs/{jobId}/output")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     public Map<String, Object> output(@PathVariable Long jobId) {
         return vctService.output(jobId);
     }

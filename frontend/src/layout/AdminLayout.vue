@@ -17,6 +17,7 @@ import {
   Upload,
   User
 } from '@element-plus/icons-vue';
+import { assignableMenus, canView, menuOptionsKey } from '../utils/menuAccess';
 import GlobalSearch from '../components/GlobalSearch.vue';
 import { searchKey, type SearchState } from '../utils/globalSearch';
 import { provide, reactive, computed, onMounted, onUnmounted, ref, watch } from 'vue';
@@ -164,7 +165,7 @@ const moduleNavigations: ModuleNavigation[] = [
   {
     paths: ['/service/commands', '/alarms', '/phase2/alerts', '/phase3/work-orders'],
     items: [
-      { path: '/service/commands', label: '指令管理', roles: ['SUPER_ADMIN', 'ADMIN', 'OPERATOR'] },
+      { path: '/service/commands', label: '指令管理', roles: ['SUPER_ADMIN', 'ADMIN', 'VIEWER'] },
       { path: '/phase2/alerts', label: '告警处理' },
       { path: '/phase3/work-orders', label: '工单管理' }
     ]
@@ -172,12 +173,12 @@ const moduleNavigations: ModuleNavigation[] = [
   {
     paths: ['/system/config'],
     items: [
-      { path: '/system/config/mqtt', label: 'MQTT配置', roles: ['SUPER_ADMIN', 'ADMIN'] },
+      { path: '/system/config/mqtt', label: 'MQTT配置' },
       { path: '/system/config/dtu', label: 'DTU参数配置', roles: ['SUPER_ADMIN', 'ADMIN'] },
-      { path: '/system/config/mail', label: '邮件配置', roles: ['SUPER_ADMIN', 'ADMIN'] },
+      { path: '/system/config/mail', label: '邮件配置' },
       { path: '/system/config/notifications', label: '通知记录' },
-      { path: '/system/config/control-test', label: '控制接口测试', roles: ['SUPER_ADMIN', 'ADMIN', 'OPERATOR'] },
-      { path: '/system/config/test-commands', label: '测试指令记录', roles: ['SUPER_ADMIN', 'ADMIN', 'OPERATOR'] }
+      { path: '/system/config/control-test', label: '控制接口测试', roles: ['SUPER_ADMIN', 'ADMIN'] },
+      { path: '/system/config/test-commands', label: '测试指令记录', roles: ['SUPER_ADMIN', 'ADMIN'] }
     ]
   },
   {
@@ -189,7 +190,15 @@ const moduleNavigations: ModuleNavigation[] = [
   }
 ];
 
-function canSeeNavigationItem(item: { roles?: string[] }) {
+provide(menuOptionsKey, menuGroups.flatMap(group => group.items)
+  .filter(item => assignableMenus.includes(item.path))
+  .map(({ path, label }) => ({ value: path, label })));
+
+const visibleGroups = computed(() => menuGroups.filter(group => group.items.some(canSeeNavigationItem)));
+const showAlerts = computed(() => canView(auth.user, '/phase2/alerts'));
+
+function canSeeNavigationItem(item: NavigationItem) {
+  if (!canView(auth.user, item.path)) return false;
   const role = String(auth.user?.role || '').toUpperCase();
   return !item.roles?.length || item.roles.includes(role);
 }
@@ -249,6 +258,7 @@ onMounted(async () => {
   compactViewportQuery = window.matchMedia('(max-width: 760px)');
   syncViewport();
   compactViewportQuery.addEventListener('change', syncViewport);
+  if (!showAlerts.value) return;
   loadAlertSummary();
   try {
     const connected = await openAuthenticatedWebSocket('/ws/alerts');
@@ -293,7 +303,7 @@ onUnmounted(() => {
         class="side-menu"
         data-scroll-region="navigation-menu"
       >
-        <el-menu-item-group v-for="group in menuGroups" :key="group.title" :title="group.title">
+        <el-menu-item-group v-for="group in visibleGroups" :key="group.title" :title="group.title">
           <template v-for="item in group.items" :key="item.path">
             <el-menu-item
               v-if="canSeeNavigationItem(item)"
@@ -331,10 +341,10 @@ onUnmounted(() => {
           />
           <h1>{{ currentMenuTitle }}</h1>
         </div>
-        <GlobalSearch />
+        <GlobalSearch v-if="canView(auth.user, '/phase2/search')" />
         <div class="topbar-user">
           <el-tag v-if="auth.user?.passwordChangeRequired" type="warning">需修改密码</el-tag>
-          <el-badge :value="unhandledAlerts" :hidden="unhandledAlerts === 0" class="alert-badge">
+          <el-badge v-if="showAlerts" :value="unhandledAlerts" :hidden="unhandledAlerts === 0" class="alert-badge">
             <el-button :icon="Bell" text aria-label="查看告警" title="查看告警" @click="router.push('/phase2/alerts')" />
           </el-badge>
           <span class="topbar-username">{{ auth.user?.name || auth.user?.username }}</span>

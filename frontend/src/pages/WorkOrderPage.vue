@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useAuthStore } from '../stores/auth';
 import { Connection, Finished, UserFilled } from '@element-plus/icons-vue';
 import { ElMessage } from 'element-plus';
 import { reactive, ref, watch } from 'vue';
@@ -8,6 +9,8 @@ import OpsError from '../components/operations/OpsError.vue';
 import http from '../api/http';
 import CrudPage from '../components/CrudPage.vue';
 import { resourceConfigs } from './resourceConfigs';
+
+const auth = useAuthStore();
 
 const loading = ref(false);
 const actionForm = reactive({ alertId: 1, workOrderId: 1, assignee: 'admin', message: '现场处理中' });
@@ -63,7 +66,7 @@ async function close() {
       <el-descriptions-item label="关闭说明">{{ linkedOrder.data.value.close_result || '—' }}</el-descriptions-item>
     </el-descriptions>
   </section>
-  <section class="page-block">
+  <section v-if="auth.canWrite" class="page-block">
     <div class="page-toolbar">
       <div aria-hidden="true"></div>
       <div class="toolbar-actions">

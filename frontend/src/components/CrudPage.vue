@@ -1,11 +1,12 @@
 <script setup lang="ts">
+import { menuOptionsKey } from '../utils/menuAccess';
 import SppIcon from '../icons/SppIcon.vue'
 import SppIconPicker from '../icons/SppIconPicker.vue'
 import { refreshCatalog } from '../composables/useBasicData'
 import { Delete, Edit, Plus, Refresh, Search } from '@element-plus/icons-vue';
 import type { FormInstance, FormRules } from 'element-plus';
 import { ElMessage, ElMessageBox } from 'element-plus';
-import { computed, reactive, ref, watch } from 'vue';
+import { computed, inject, reactive, ref, watch } from 'vue';
 import http from '../api/http';
 import { useAuthStore } from '../stores/auth';
 import type { CrudColumn, CrudConfig, CrudField } from '../types/resource';
@@ -21,8 +22,11 @@ const props = defineProps<{
 
 const context = computed(() => props.config.apiPath.endsWith('/info-point-types') ? 'point' : 'device')
 const auth = useAuthStore();
+const menuOptions = inject(menuOptionsKey, []);
+const fixedAdmin = computed(() => props.config.apiPath === '/users' && form.role === 'SUPER_ADMIN');
+const visibleFields = computed(() => props.config.fields.filter(field => !fixedAdmin.value || field.prop !== 'menuPaths'));
 const canWrite = computed(() => {
-  if (props.config.readOnly) {
+  if (!auth.canWrite || props.config.readOnly) {
     return false;
   }
   const roles = props.config.writeRoles;
@@ -49,7 +53,7 @@ const maskedPasswordFields = new Set<string>();
 
 const rules = computed<FormRules>(() => {
   const nextRules: FormRules = {};
-  props.config.fields.forEach((field) => {
+  visibleFields.value.forEach((field) => {
     if (field.required) {
       nextRules[field.prop] = [
         { required: true, message: `请选择或输入${field.label}`, trigger: field.type === 'select' ? 'change' : 'blur' }
@@ -131,6 +135,7 @@ function buildSubmitPayload() {
   props.config.fields.filter((field) => field.multipleCsv).forEach((field) => {
     payload[field.prop] = (form[field.prop] || []).join(',');
   });
+  if (fixedAdmin.value) delete payload.menuPaths;
   maskedPasswordFields.forEach((prop) => {
     payload[prop] = '';
   });
@@ -261,10 +266,12 @@ function fieldComponent(field: CrudField) {
 }
 
 function selectOptions(field: CrudField) {
+  if (field.prop === 'role' && fixedAdmin.value) return [{ label: '超级管理员', value: 'SUPER_ADMIN' }];
   return field.options || remoteOptions.value[field.prop] || [];
 }
 
 function isFieldDisabled(field: CrudField) {
+  if (fixedAdmin.value && ['username', 'active', 'role'].includes(field.prop)) return true;
   if (field.readonly) {
     return true;
   }
@@ -363,7 +370,7 @@ async function loadLookupOptions() {
             <slot name="row-actions" :row="row" :reload="loadData"></slot>
             <el-button v-if="canWrite" size="small" :icon="Edit" :disabled="saving || deletingId !== null" @click="openEdit(row)">编辑</el-button>
             <el-button
-              v-if="canWrite"
+              v-if="canWrite && !(config.apiPath === '/users' && row.username === 'admin')"
               size="small"
               type="danger"
               :icon="Delete"
@@ -395,8 +402,11 @@ async function loadLookupOptions() {
 
     <el-dialog v-model="dialogVisible" :title="editingId ? `编辑${config.title}` : `新增${config.title}`" width="min(720px, calc(100vw - 32px))">
       <el-form ref="formRef" :model="form" :rules="rules" label-width="120px" class="crud-form">
-        <el-form-item v-for="field in config.fields" :key="field.prop" :label="field.label" :prop="field.prop">
-          <SppIconPicker v-if="field.prop==='iconKey'" v-model="form.iconKey" :context="context" :code="form.code" :color="form.color" :disabled="isFieldDisabled(field)" />
+        <el-form-item v-for="field in visibleFields" :key="field.prop" :label="field.label" :prop="field.prop">
+          <el-checkbox-group class="menu-grants" v-if="field.prop === 'menuPaths'" v-model="form.menuPaths">
+            <el-checkbox v-for="option in menuOptions" :key="String(option.value)" :value="option.value">{{ option.label }}</el-checkbox>
+          </el-checkbox-group>
+          <SppIconPicker v-else-if="field.prop==='iconKey'" v-model="form.iconKey" :context="context" :code="form.code" :color="form.color" :disabled="isFieldDisabled(field)" />
           <el-input-number
             v-else-if="field.type === 'number'"
             v-model="form[field.prop]"

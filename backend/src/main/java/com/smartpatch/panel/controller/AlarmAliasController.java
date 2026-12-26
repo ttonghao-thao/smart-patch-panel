@@ -36,19 +36,19 @@ public class AlarmAliasController {
     }
 
     @PostMapping("/{id}/ack")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     public Map<String, Object> ack(@PathVariable Long id, Principal principal) {
         return alertCenterController.ack(id, principal);
     }
 
     @PostMapping("/{id}/ignore")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     public Map<String, Object> ignore(@PathVariable Long id, Principal principal) {
         return alertCenterController.ignore(id, principal);
     }
 
     @PostMapping("/{id}/recover")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     public Map<String, Object> recover(@PathVariable Long id, Principal principal) {
         return alertCenterController.recover(id, principal);
     }

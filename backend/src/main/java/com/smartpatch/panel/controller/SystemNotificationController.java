@@ -57,7 +57,7 @@ public class SystemNotificationController {
     }
 
     @GetMapping("/test-commands")
-    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','OPERATOR')")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN')")
     public Map<String, Object> testCommands(@RequestParam(defaultValue = "1") int current,
                                              @RequestParam(defaultValue = "10") int size,
                                              @RequestParam(defaultValue = "") String keyword) {
@@ -66,7 +66,7 @@ public class SystemNotificationController {
     }
 
     @GetMapping("/test-command-logs")
-    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','OPERATOR')")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN')")
     public Map<String, Object> testCommandLogs(@RequestParam(defaultValue = "1") int current,
                                                 @RequestParam(defaultValue = "10") int size,
                                                 @RequestParam(defaultValue = "") String keyword) {

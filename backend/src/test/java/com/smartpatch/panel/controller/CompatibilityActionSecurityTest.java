@@ -8,7 +8,7 @@ import org.springframework.security.access.prepost.PreAuthorize;
 
 class CompatibilityActionSecurityTest {
 
-    private static final String OPERATIONS_ROLES = "hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')";
+    private static final String OPERATIONS_ROLES = "hasAnyRole('SUPER_ADMIN','ADMIN')";
 
     @Test
     void retiredCommandAndHeartbeatActionsRequireOperationsRole() {

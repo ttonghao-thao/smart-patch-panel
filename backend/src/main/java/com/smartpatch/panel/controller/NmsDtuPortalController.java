@@ -96,25 +96,25 @@ public class NmsDtuPortalController {
     }
 
     @PostMapping
-    @PreAuthorize("hasAnyRole('ADMIN','OPERATOR')")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     public Map<String, Object> create(@RequestBody Map<String, Object> body) {
         throw new ResponseStatusException(HttpStatus.CONFLICT, "DTU 只能通过 MQTT REGISTER 同步，不能手动创建");
     }
 
     @PutMapping("/{id}")
-    @PreAuthorize("hasAnyRole('ADMIN','OPERATOR')")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     public Map<String, Object> update(@PathVariable Long id, @RequestBody Map<String, Object> body) {
         throw new ResponseStatusException(HttpStatus.CONFLICT, "DTU 身份只能通过 MQTT 同步；型号、IP和安装位置请在设备管理中维护");
     }
 
     @DeleteMapping("/{id}")
-    @PreAuthorize("hasAnyRole('ADMIN','OPERATOR')")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     public Map<String, Object> delete(@PathVariable Long id) {
         throw new ResponseStatusException(HttpStatus.CONFLICT, "MQTT 同步的 DTU 不允许删除");
     }
 
     @PostMapping("/{id}/location")
-    @PreAuthorize("hasAnyRole('ADMIN','OPERATOR')")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     public Map<String, Object> bindLocation(@PathVariable Long id, @RequestBody Map<String, Object> body) {
         Long rackId = requiredLong(body, "rackId", "请选择机柜");
         Integer uPosition = requiredInt(body, "uPosition", "请输入 U 位");
@@ -143,7 +143,7 @@ public class NmsDtuPortalController {
     }
 
     @DeleteMapping("/{id}/location")
-    @PreAuthorize("hasAnyRole('ADMIN','OPERATOR')")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     public Map<String, Object> clearLocation(@PathVariable Long id) {
         int updated = jdbcTemplate.update("update dtu_controllers set rack_id = null, u_position = null, updated_at = now() where id = ?", id);
         if (updated == 0) {
@@ -236,19 +236,19 @@ public class NmsDtuPortalController {
     }
 
     @PostMapping("/{id}/query-status")
-    @PreAuthorize("hasAnyRole('ADMIN','OPERATOR')")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     public Map<String, Object> queryStatus(@PathVariable Long id, Principal principal) {
         return commandDispatchService.dispatchDtuCommand(id, "QUERY_DTU_STATUS", "dtu", objectMapper.createObjectNode(), operator(principal));
     }
 
     @PostMapping("/{id}/query-env-sensor")
-    @PreAuthorize("hasAnyRole('ADMIN','OPERATOR')")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     public Map<String, Object> queryEnvSensor(@PathVariable Long id, Principal principal) {
         return commandDispatchService.dispatchDtuCommand(id, "QUERY_ENV_SENSOR", "all", objectMapper.createObjectNode(), operator(principal));
     }
 
     @PostMapping("/{id}/query-jumpers")
-    @PreAuthorize("hasAnyRole('ADMIN','OPERATOR')")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     public Map<String, Object> queryJumpers(@PathVariable Long id, Principal principal) {
         return commandDispatchService.dispatchDtuCommand(id, "QUERY_JUMPER_STATUS", "all", objectMapper.createObjectNode(), operator(principal));
     }

@@ -117,7 +117,7 @@ export function useOpsPermissions() {
   const auth = useAuthStore();
   const role = computed(() => String(auth.user?.role || '').toUpperCase());
   return {
-    canOperate: computed(() => ['SUPER_ADMIN', 'ADMIN', 'OPERATOR'].includes(role.value)),
+    canOperate: computed(() => ['SUPER_ADMIN', 'ADMIN'].includes(role.value)),
     canConfigure: computed(() => ['SUPER_ADMIN', 'ADMIN'].includes(role.value))
   };
 }

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useAuthStore } from '../stores/auth';
 import LinkHealth from '../components/operations/LinkHealth.vue';
 import { formatDateTime, rs485Label } from '../utils/opsMonitor';
 import { Bell, Download } from '@element-plus/icons-vue';
@@ -7,6 +8,8 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import http, { downloadBlob, listResource } from '../api/http';
 import { openAuthenticatedWebSocket } from '../utils/realtime';
+
+const auth = useAuthStore();
 
 const alerts = ref<Record<string, any>[]>([]);
 const selectedAlert = ref<Record<string, any>>();
@@ -156,7 +159,7 @@ onUnmounted(() => {
       <div v-else aria-hidden="true"></div>
       <div class="toolbar-actions">
         <el-button :icon="Bell" @click="loadAlerts">刷新</el-button>
-        <el-button :icon="Download" @click="downloadBlob('/alerts/export', 'alerts-export.csv')">导出</el-button>
+        <el-button v-if="auth.canWrite" :icon="Download" @click="downloadBlob('/alerts/export', 'alerts-export.csv')">导出</el-button>
       </div>
     </div>
     <div class="alert-summary-grid">
@@ -180,13 +183,15 @@ onUnmounted(() => {
       <el-table-column label="操作" width="360">
         <template #default="{ row }">
           <el-button size="small" @click="openDetail(row.id)">详情</el-button>
-          <el-button size="small" type="primary" @click="createWorkOrder(row.id)">转工单</el-button>
-          <el-button size="small" @click="lifecycle(row.id, 'ack')">确认</el-button>
-          <el-button size="small" type="warning" @click="lifecycle(row.id, 'process')">处理</el-button>
-          <el-button v-if="row.source_type !== 'PLANNED_LINK'" size="small" type="success" @click="lifecycle(row.id, 'recover')">恢复</el-button>
-          <span v-else>自动验证恢复</span>
-          <el-button size="small" type="info" @click="lifecycle(row.id, 'ignore')">忽略</el-button>
-          <el-button size="small" type="primary" @click="lifecycle(row.id, 'close')">关闭</el-button>
+          <template v-if="auth.canWrite">
+            <el-button size="small" type="primary" @click="createWorkOrder(row.id)">转工单</el-button>
+            <el-button size="small" @click="lifecycle(row.id, 'ack')">确认</el-button>
+            <el-button size="small" type="warning" @click="lifecycle(row.id, 'process')">处理</el-button>
+            <el-button v-if="row.source_type !== 'PLANNED_LINK'" size="small" type="success" @click="lifecycle(row.id, 'recover')">恢复</el-button>
+            <span v-else>自动验证恢复</span>
+            <el-button size="small" type="info" @click="lifecycle(row.id, 'ignore')">忽略</el-button>
+            <el-button size="small" type="primary" @click="lifecycle(row.id, 'close')">关闭</el-button>
+          </template>
         </template>
       </el-table-column>
       <template #empty>

@@ -525,31 +525,29 @@ watch([roomId, linkedPointId, () => route.query.locate], () => {
 
 <template>
   <section class="page-block">
-    <div class="page-toolbar">
-      <div aria-hidden="true"></div>
+    <div class="page-toolbar point-toolbar">
+      <div v-if="canOperate" class="toolbar-actions point-qr">
+        <el-select v-model="selectedPointId" filterable clearable placeholder="选择信息点下载二维码">
+          <el-option v-for="point in points" :key="point.id" :label="point.code" :value="point.id" />
+        </el-select>
+        <el-button type="primary" plain :icon="Download" :disabled="!selectedPointId" @click="downloadQr">下载二维码</el-button>
+      </div>
       <div class="toolbar-actions">
         <el-button v-if="roomId || linkedPointId" @click="$router.replace('/info-points')">清除定位</el-button>
         <el-input v-model="keyword" placeholder="筛选本页 · 编号 / 电话 / 房间 / IP / MAC" clearable class="table-search" @keyup.enter="current = 1; loadPoints()" @clear="current = 1; loadPoints()">
           <template #prefix><el-icon><Search /></el-icon></template>
         </el-input>
-        <el-select v-model="serviceTypeFilter" placeholder="信息点用途" clearable style="width: 150px" @change="current = 1; loadPoints()">
+        <el-select v-model="serviceTypeFilter" placeholder="信息点用途" clearable class="point-usage" @change="current = 1; loadPoints()">
           <el-option v-for="item in pointCatalog.entries.value" :key="item.code" :label="item.name" :value="item.code" />
         </el-select>
         <el-button :icon="Refresh" :loading="loading" @click="loadPoints">刷新</el-button>
-        <el-button :icon="Download" @click="downloadTemplate">模板</el-button>
+        <el-button v-if="canOperate" :icon="Download" @click="downloadTemplate">模板</el-button>
         <el-upload v-if="canOperate" :show-file-list="false" :http-request="importFile" accept=".xlsx,.xls">
           <el-button :icon="UploadFilled" :loading="importing">导入</el-button>
         </el-upload>
-        <el-button :icon="Download" @click="exportPoints">导出</el-button>
+        <el-button v-if="canOperate" :icon="Download" @click="exportPoints">导出</el-button>
         <el-button v-if="canOperate" type="primary" :icon="Plus" @click="openCreate">新增信息点</el-button>
       </div>
-    </div>
-
-    <div class="point-list-header">
-      <el-select v-model="selectedPointId" filterable clearable placeholder="选择信息点下载二维码" style="width: 320px">
-        <el-option v-for="point in points" :key="point.id" :label="point.code" :value="point.id" />
-      </el-select>
-      <el-button type="primary" plain :icon="Download" :disabled="!selectedPointId" @click="downloadQr">下载二维码</el-button>
     </div>
 
     <el-table v-loading="loading" :data="points" border stripe table-layout="fixed">
@@ -724,6 +722,44 @@ watch([roomId, linkedPointId, () => route.query.locate], () => {
 </template>
 
 <style scoped>
+.point-toolbar,
+.point-toolbar .toolbar-actions {
+  flex-flow: row wrap;
+  align-items: center;
+}
+
+.point-toolbar .el-button + .el-button {
+  margin-left: 0;
+}
+
+.point-qr {
+  flex: 1 1 265px;
+  max-width: 450px;
+}
+
+.point-qr .el-select {
+  flex: 1;
+  min-width: 150px;
+}
+
+.point-usage {
+  width: 150px;
+}
+
+@media (min-width: 981px) and (max-width: 1500px) {
+  .point-toolbar .el-button {
+    padding-inline: 8px;
+  }
+
+  .point-toolbar .table-search {
+    width: 180px;
+  }
+
+  .point-usage {
+    width: 128px;
+  }
+}
+
 .import-dialog-summary {
   display: flex;
   align-items: center;

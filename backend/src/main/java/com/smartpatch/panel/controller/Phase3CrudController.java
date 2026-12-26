@@ -38,19 +38,19 @@ public class Phase3CrudController {
     }
 
     @PostMapping("/{resource}")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     public Map<String, Object> create(@PathVariable String resource, @RequestBody Map<String, Object> payload) {
         return crudService.create("phase3", resource, payload);
     }
 
     @PutMapping("/{resource}/{id}")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     public Map<String, Object> update(@PathVariable String resource, @PathVariable Long id, @RequestBody Map<String, Object> payload) {
         return crudService.update("phase3", resource, id, payload);
     }
 
     @DeleteMapping("/{resource}/{id}")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     public Map<String, Object> delete(@PathVariable String resource, @PathVariable Long id) {
         return crudService.delete("phase3", resource, id);
     }

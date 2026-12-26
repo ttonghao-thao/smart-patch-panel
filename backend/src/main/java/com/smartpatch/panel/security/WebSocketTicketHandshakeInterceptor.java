@@ -29,6 +29,12 @@ public class WebSocketTicketHandshakeInterceptor implements HandshakeInterceptor
     ) {
         String ticket = UriComponentsBuilder.fromUri(request.getURI()).build().getQueryParams().getFirst("ticket");
         Principal principal = ticketService.consume(ticket);
+        if (principal instanceof org.springframework.security.core.Authentication authentication
+            && authentication.getPrincipal() instanceof UserPrincipal account
+            && !MenuAccess.allows(account.getUser(), "GET", request.getURI().getPath().endsWith("/alerts") ? "/alerts" : "/racks")) {
+            response.setStatusCode(HttpStatus.FORBIDDEN);
+            return false;
+        }
         if (principal == null) {
             if (response instanceof ServletServerHttpResponse servletResponse) {
                 servletResponse.getServletResponse().setStatus(HttpStatus.UNAUTHORIZED.value());

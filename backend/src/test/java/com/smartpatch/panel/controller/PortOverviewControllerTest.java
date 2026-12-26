@@ -24,8 +24,8 @@ class PortOverviewControllerTest {
         Method commandStatus = PortOverviewController.class.getMethod("commandStatus", Long.class);
 
         assertThat(readPermission.value()).isEqualTo("isAuthenticated()");
-        assertThat(led.getAnnotation(PreAuthorize.class).value()).isEqualTo("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')");
-        assertThat(commandStatus.getAnnotation(PreAuthorize.class).value()).isEqualTo("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')");
+        assertThat(led.getAnnotation(PreAuthorize.class).value()).isEqualTo("hasAnyRole('SUPER_ADMIN','ADMIN')");
+        assertThat(commandStatus.getAnnotation(PreAuthorize.class).value()).isEqualTo("hasAnyRole('SUPER_ADMIN','ADMIN')");
     }
 
     @Test

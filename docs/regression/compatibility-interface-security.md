@@ -2,7 +2,7 @@
 
 ## 前置数据与账号
 
-- 准备SUPER_ADMIN、ADMIN、OPERATOR及无运维角色账号；准备MQTT与SMTP配置、DTU、命令、告警和工单记录。
+- 准备SUPER_ADMIN、ADMIN、VIEWER 及菜单未授权账号；准备MQTT与SMTP配置、DTU、命令、告警和工单记录。
 - 使用真实Backend与PostgreSQL；需要验证实时通道时通过与生产一致的Nginx或Vite代理访问。
 
 ## 通用资源与凭据
@@ -10,7 +10,7 @@
 - [ ] 读取phase2 mqtt-configs、notification-configs列表和详情，响应不含`password`、`smtp_password`，仅含对应`*_configured`布尔值。
 - [ ] 以空值、null或`********`更新SMTP密码，原密码保持；提交新密码后仍不回显明文。
 - [ ] 对DTU、心跳、命令、MQTT消息、配线架状态、告警、通知事件、工单及日志执行通用POST/PUT/DELETE，服务端返回405且数据库不变。
-- [ ] 使用错误phase访问资源键，请求被拒绝；OPERATOR不能写phase2可写资源，ADMIN可按白名单写入。
+- [ ] 使用错误phase访问资源键，请求被拒绝；VIEWER不能写phase2可写资源，ADMIN可按白名单写入。
 
 ## 关闭的兼容动作
 

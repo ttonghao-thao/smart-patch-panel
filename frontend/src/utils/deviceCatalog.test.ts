@@ -52,7 +52,7 @@ describe('current system management requirements', () => {
     expect(routerSource).toContain("meta: { title: '控制接口测试', roles: testRoles }");
     expect(routerSource).toContain("path: 'phase2/commands'");
     expect(routerSource).toContain("meta: { title: '测试指令记录', roles: testRoles }");
-    expect(adminLayoutSource).toContain("{ path: '/system/config/test-commands', label: '测试指令记录', roles: ['SUPER_ADMIN', 'ADMIN', 'OPERATOR'] }");
+    expect(adminLayoutSource).toContain("{ path: '/system/config/test-commands', label: '测试指令记录', roles: ['SUPER_ADMIN', 'ADMIN'] }");
     expect(routerSource).toContain('allowedRoles.includes(currentRole)');
     expect(routerSource).toContain("path: 'phase2/device-templates', redirect: '/system/device-info'");
     expect(routerSource).toContain("path: 'phase2/device-models', redirect: '/system/device-info'");
@@ -62,7 +62,7 @@ describe('current system management requirements', () => {
     expect(controlInterfaceTestSource).toContain("http.get('/system/control-interface-test/options')");
     expect(controlInterfaceTestSource).toContain('/system/control-interface-test/dtus/${dtuId}/topology');
     expect(controlInterfaceTestSource).toContain("http.post<DispatchResult>('/system/control-interface-test/commands'");
-    expect(controlInterfaceTestSource).toContain("['SUPER_ADMIN', 'ADMIN', 'OPERATOR']");
+    expect(controlInterfaceTestSource).toContain("['SUPER_ADMIN', 'ADMIN']");
     expect(controlInterfaceTestSource).toContain("form.command === 'SYNC_ALL_MAPPING'");
     expect(controlInterfaceTestSource).toContain("'REBOOT', 'SET_PORT_LED', 'SYNC_PORT_MAPPING', 'SYNC_ALL_MAPPING'");
     expect(controlInterfaceTestSource).toContain('下发成功不代表 DTU 已执行成功');
@@ -99,8 +99,8 @@ describe('current system management requirements', () => {
     expect(devicePortSource).toContain('不限制识别数量');
     expect(devicePortSource).toContain('最终数量以“保存并完成型号”时确认的端口列表为准');
     expect(devicePortSource).toContain('保存并完成型号');
-    expect(devicePortSource).toContain("['SUPER_ADMIN', 'ADMIN', 'OPERATOR']");
-    expect(devicePortSource).toContain('/panel-configuration`');
+    expect(devicePortSource).toContain("['SUPER_ADMIN', 'ADMIN']");
+    expect(devicePortSource).toContain('const canConfigurePanel = canManageModel;');
     expect(devicePortSource).toContain("http.get('/device-models/supported-types')");
     expect(devicePortSource).toContain('sample.deviceType === form.device_category');
     expect(devicePortSource).toContain('sample.uHeight === Number(form.u_height || 1)');

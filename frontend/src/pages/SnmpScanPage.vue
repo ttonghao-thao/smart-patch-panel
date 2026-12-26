@@ -334,7 +334,7 @@ void loadJobs().then(schedule);
             <el-input v-model="resultFilter.vlan" placeholder="VLAN" clearable />
             <el-button @click="applyDetail()">查询</el-button>
           </div>
-          <el-button :disabled="results.loading.value || !!results.error.value || !results.data.value?.records?.length" @click="exportResults">导出本页 CSV</el-button>
+          <el-button v-if="canOperate" :disabled="results.loading.value || !!results.error.value || !results.data.value?.records?.length" @click="exportResults">导出本页 CSV</el-button>
           <OpsError :error="results.error.value" @retry="loadSubtable()" />
           <OpsTable name="scan-results" :rows="results.data.value?.records || []" :columns="resultColumns" :loading="results.loading.value">
             <template #endpoint_ips="{row}">{{ row.endpoint_ips || '未获取' }}{{ row.ip_conflict?' · 存在冲突':'' }}</template>

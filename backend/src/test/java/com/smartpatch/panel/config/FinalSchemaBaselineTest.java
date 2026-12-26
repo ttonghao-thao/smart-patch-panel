@@ -93,7 +93,8 @@ class FinalSchemaBaselineTest {
                     "V27__register_gaps.sql", "V28__runtime_panel_offline.sql", "V29__dtu_last_online.sql",
                     "V30__sparse_panel_census.sql",
                     "V31__physical_panel_inventory.sql", "V32__rack_domains.sql", "V33__cross_rack.sql", "V34__mib_evidence.sql", "V35__rack_mapping_reviews.sql",
-                    "V36__cad_floor_review.sql");
+                    "V36__cad_floor_review.sql",
+                    "V37__account_menus.sql");
         }
     }
 

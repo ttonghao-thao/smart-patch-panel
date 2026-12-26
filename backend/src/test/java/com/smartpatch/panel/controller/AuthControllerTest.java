@@ -45,7 +45,10 @@ class AuthControllerTest {
 
         assertThat(changed.getPassword()).isEqualTo("new-hash");
         assertThat(changed.getPasswordChangeRequired()).isFalse();
-        verify(userMapper).updateById(user);
+        verify(userMapper).updateById(org.mockito.ArgumentMatchers.<User>argThat(update ->
+            update.getId().equals(1L) && update.getPassword().equals("new-hash")
+                && Boolean.FALSE.equals(update.getPasswordChangeRequired())
+                && update.getMenuPaths() == null && update.getRole() == null));
         verify(userDetailsService).evict("admin");
     }
 }

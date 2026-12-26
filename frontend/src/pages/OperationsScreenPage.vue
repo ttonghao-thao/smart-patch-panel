@@ -154,7 +154,7 @@ function eventTitle(event: ScreenEvent) {
 function eventTarget(event: ScreenEvent) {
   if (event.category === 'PORT') return { path: '/ports', query: { deviceType: 'ELECTRONIC_PATCH_PANEL' } };
   if (event.category === 'MAC') return '/nms/mac-monitor';
-  if (event.category === 'DEVICE' && ['SUPER_ADMIN', 'ADMIN', 'OPERATOR'].includes(String(auth.user?.role || '').toUpperCase())) {
+  if (event.category === 'DEVICE' && ['SUPER_ADMIN', 'ADMIN'].includes(String(auth.user?.role || '').toUpperCase())) {
     return { path: '/service/commands', query: { keyword: event.title } };
   }
   return undefined;
@@ -328,7 +328,8 @@ onUnmounted(() => {
         </button>
         <button class="screen-button" type="button" :disabled="overviewLoading" @click="refresh(); twin?.refreshPlans()"><Refresh aria-hidden="true" />刷新</button>
         <button class="screen-button" type="button" @click="toggleFullscreen"><FullScreen aria-hidden="true" />{{ isFullscreen ? '退出全屏' : '全屏' }}</button>
-        <RouterLink class="screen-button" to="/workbench/dtu-monitor"><ArrowLeft aria-hidden="true" />返回系统</RouterLink>
+        <button v-if="auth.user?.menuPaths === '/screen'" class="screen-button" type="button" @click="auth.logout(); router.replace('/login')">退出登录</button>
+        <RouterLink v-else class="screen-button" to="/workbench/dtu-monitor"><ArrowLeft aria-hidden="true" />返回系统</RouterLink>
       </div>
       <p v-if="fullscreenFailed" class="fullscreen-message" role="status">当前浏览器无法切换全屏。</p>
     </header>

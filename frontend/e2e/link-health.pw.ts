@@ -1,7 +1,8 @@
+import { assignableMenus } from '../src/utils/menuAccess';
 import { expect, test } from '@playwright/test';
 
 test('只读诊断保留端口歧义、证据与失败重试', async ({ page }) => {
-  const user = { id: 7, role: 'OPERATOR', name: '运维', username: 'ops', active: true };
+  const user = { menuPaths: assignableMenus.join(','), id: 7, role: 'ADMIN', name: '运维', username: 'ops', active: true };
   await page.addInitScript(profile => {
     localStorage.setItem('smart_patch_token', 'link-test');
     localStorage.setItem('smart_patch_user', JSON.stringify(profile));

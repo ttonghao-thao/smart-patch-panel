@@ -189,7 +189,7 @@ public class AccessController {
     }
 
     @PostMapping("/{id}/poll")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     public Map<String,Object> poll(@PathVariable long id, Principal user) {
         var jobs=jdbc.queryForList("""
             insert into access_jobs(device_id,revision,actor)

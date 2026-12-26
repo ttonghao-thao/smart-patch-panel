@@ -34,7 +34,7 @@ const otherDevices = computed(() => allAssets.value.filter(({ deviceType }) =>
 const otherAssets = computed(() => otherDevices.value.filter(({ deviceType }) =>
   !otherTypeFilter.value || deviceType === otherTypeFilter.value));
 const canOperate = computed(() => ['SUPER_ADMIN', 'ADMIN'].includes(String(auth.user?.role || '').toUpperCase()));
-const canRemoveOffline = computed(() => canOperate.value || auth.user?.role === 'OPERATOR');
+const canRemoveOffline = computed(() => canOperate.value);
 const loading = ref(false);
 const hasOverview = ref(false);
 const saving = ref(false);

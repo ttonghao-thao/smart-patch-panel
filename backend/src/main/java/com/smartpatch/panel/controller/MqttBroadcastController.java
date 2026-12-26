@@ -24,7 +24,7 @@ public class MqttBroadcastController {
     private final DtuConfigTaskService tasks;
 
     @PostMapping("/discover")
-    @PreAuthorize("hasAnyRole('ADMIN','OPERATOR')")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     public Map<String, Object> discover(@RequestBody(required = false) Map<String, Object> payload) {
         Object customerId = payload == null ? null : payload.get("customerId");
         if (customerId == null && payload != null) {
@@ -34,7 +34,7 @@ public class MqttBroadcastController {
     }
 
     @GetMapping("/discover/{requestId}")
-    @PreAuthorize("hasAnyRole('ADMIN','OPERATOR')")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     public Map<String, Object> discoveryStatus(@PathVariable String requestId) {
         return broadcastService.discoveryStatus(requestId);
     }

@@ -1,3 +1,4 @@
+import { assignableMenus } from '../src/utils/menuAccess';
 import { expect, test, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 
@@ -13,7 +14,7 @@ function storedPort(id: number, order: number, name: string, box: Box, imageHeig
 }
 
 async function openModel(page: Page, file: string, height: number, initialPorts: Port[], uploaded = false) {
-  const user = { id: 1, username: 'panel-review', name: '样张测试', role: 'OPERATOR', active: true };
+  const user = { menuPaths: assignableMenus.join(','), id: 1, username: 'panel-review', name: '样张测试', role: 'ADMIN', active: true };
   const model = { id: 7, brand_id: 1, model_code: 'TEST-SW', device_category: 'SWITCH', brand_name: '系统默认',
     panel_image_url: `${uploaded ? '/uploads' : ''}/device-panels/${file}`, u_height: height, configuration_status: 'READY', version: 5,
     port_count: initialPorts.length, standard_width: 1000, standard_height: 120 * height };
@@ -48,7 +49,7 @@ async function openModel(page: Page, file: string, height: number, initialPorts:
       else expect(request.postDataJSON().imageData).toMatch(/^data:image\/png;base64,/);
       return route.fulfill({ json: { imageWidth: reference.width, imageHeight: reference.height, calibrated: !uploaded, ports: reference.ports } });
     }
-    if (path === '/api/device-model-management/models/7/panel-configuration') {
+    if (path === '/api/device-model-management/models/7/configuration') {
       expect(request.method()).toBe('PUT');
       const save: Save = request.postDataJSON();
       submitted.push(save);

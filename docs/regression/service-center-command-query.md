@@ -2,13 +2,13 @@
 
 ## 前置数据
 
-- 使用 `SUPER_ADMIN`、`ADMIN` 或 `OPERATOR` 账号登录。
+- 使用 `SUPER_ADMIN`、`ADMIN` 或获服务中心授权的 `VIEWER` 账号登录。
 - 至少准备一条 DTU 下行命令、一个 5.2 广播或发现请求，以及一条交换机发现、采集或 VCT 审计记录；DTU/交换机分别可绑定机柜位置。
 
 ## 菜单与权限
 
 - [ ] 打开【服务中心】默认进入【指令管理】，模块导航顺序为“指令管理、告警管理、工单管理”。
-- [ ] 无 `SUPER_ADMIN/ADMIN/OPERATOR` 角色时，不显示“指令管理”，直接访问 `/service/commands` 或 `/api/service/commands` 被拒绝。
+- [ ] 无服务中心菜单时，不显示“指令管理”，直接访问 `/service/commands` 或 `/api/service/commands` 被拒绝。
 - [ ] 【系统 > 控制接口测试】仍可进入“测试指令记录”，页面明确仅用于测试和协议联调；它没有替代服务中心页面。
 
 ## 查询数据

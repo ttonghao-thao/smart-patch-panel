@@ -150,8 +150,8 @@ class MonitoringPostgresTest {
     }
 
     @Test
-    @WithMockUser(roles="OPERATOR")
-    void operatorCannotReadPacketValues() {
+    @WithMockUser(roles="VIEWER")
+    void viewerCannotReadPacketValues() {
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> observations.packets(1,null))
             .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
     }
@@ -170,7 +170,7 @@ class MonitoringPostgresTest {
             .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
     }
 
-    @Test @WithMockUser(roles="OPERATOR")
+    @Test @WithMockUser(roles="ADMIN")
     void monitorRemovalAndHeartbeatReuseIdentityAndPlacement() {
         Long id=jdbc.queryForObject("""
             insert into dtu_controllers(code,name,customer_id,online_status)
@@ -272,7 +272,7 @@ class MonitoringPostgresTest {
         return id;
     }
 
-    @Test @WithMockUser(roles="OPERATOR")
+    @Test @WithMockUser(roles="ADMIN")
     void freshThirdHeartbeatRecoversAndPreventsDeletion() {
         long t=System.currentTimeMillis()-10000;
         long id=silentThird(t);
@@ -291,7 +291,7 @@ class MonitoringPostgresTest {
             .isInstanceOf(org.springframework.web.server.ResponseStatusException.class);
     }
 
-    @Test @WithMockUser(roles="OPERATOR")
+    @Test @WithMockUser(roles="ADMIN")
     void removalRecoversWithoutReopeningInventoryAndAllowsRediscovery() {
         long t=System.currentTimeMillis()-10000;
         long id=silentThird(t);
@@ -569,7 +569,7 @@ class MonitoringPostgresTest {
             """,Long.class)).containsExactly(6L,null,null,4L);
     }
 
-    @Test @WithMockUser(roles="OPERATOR")
+    @Test @WithMockUser(roles="ADMIN")
     void cascadesKeepOneControllerAndItsOwnLastOnline() {
         long t=System.currentTimeMillis()-5000;
         long id=registerPanels(t,2,2,1);
@@ -667,7 +667,7 @@ class MonitoringPostgresTest {
 
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.CsvSource({"3,5","5,3"})
-    @WithMockUser(roles="OPERATOR")
+    @WithMockUser(roles="ADMIN")
     void sparseCensusLocatesOneSilentMemberAndRecovers(int online,int offline) {
         long t=System.currentTimeMillis()-10000;
         long id=registerOrder(t,1,2);
@@ -698,7 +698,7 @@ class MonitoringPostgresTest {
             .isInstanceOf(org.springframework.web.server.ResponseStatusException.class);
     }
 
-    @Test @WithMockUser(roles="OPERATOR")
+    @Test @WithMockUser(roles="ADMIN")
     void sparseAllOfflineRequiresFreshTotalsAndSupportsDeletion() {
         long t=System.currentTimeMillis()-10000;
         long id=registerOrder(t,1,2);
@@ -1122,8 +1122,8 @@ class MonitoringPostgresTest {
 
     @Autowired com.smartpatch.panel.topology.MibController mib;
 
-    @Test @WithMockUser(roles="OPERATOR")
-    void operatorCannotChangeMibScopeOrReadCustomerDirectory() {
+    @Test @WithMockUser(roles="VIEWER")
+    void viewerCannotChangeMibScopeOrReadCustomerDirectory() {
         org.assertj.core.api.Assertions.assertThatThrownBy(()->mib.configure(1L,null,()->"operator"))
             .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
         org.assertj.core.api.Assertions.assertThatThrownBy(()->mib.customers())

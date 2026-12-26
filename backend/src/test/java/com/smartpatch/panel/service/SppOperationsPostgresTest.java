@@ -181,6 +181,47 @@ class SppOperationsPostgresTest {
         return row;
     }
 
+    @Test
+    @org.springframework.security.test.context.support.WithMockUser(roles = "SUPER_ADMIN")
+    void realBearerTokenFollowsCurrentPermissionsAndCannotTransferToRecreatedAccount() throws Exception {
+        var user = new com.smartpatch.panel.model.entity.User();
+        user.setUsername("qa-menu");
+        user.setRole("ADMIN");
+        String insert = """
+            insert into app_user(username,password,name,role,menu_paths)
+            values (?, 'disabled', 'QA', 'ADMIN', '/info-points') returning id
+            """;
+        user.setId(jdbc.queryForObject(insert, Long.class, user.getUsername()));
+        String token = jwt.generateToken(user);
+        try {
+            assertThat(menuStatus(token, "GET", "/info-points")).isEqualTo(200);
+            assertThat(menuStatus(token, "GET", "/users")).isEqualTo(403);
+            assertThat(menuStatus(token, "POST", "/users")).isEqualTo(403);
+            assertThat(menuStatus(token, "GET", "/devices")).isEqualTo(403);
+            var change = new com.smartpatch.panel.model.entity.User();
+            change.setRole("VIEWER");
+            accounts.update(user.getId(), change);
+            assertThat(menuStatus(token, "GET", "/info-points")).isEqualTo(200);
+            for (String method : List.of("POST", "PUT", "PATCH", "DELETE")) {
+                assertThat(menuStatus(token, method, "/info-points/1")).isEqualTo(403);
+            }
+            accounts.delete(user.getId());
+            jdbc.queryForObject(insert, Long.class, user.getUsername());
+            assertThat(menuStatus(token, "GET", "/auth/me")).isEqualTo(401);
+        } finally {
+            jdbc.update("delete from app_user where username = ?", user.getUsername());
+        }
+    }
+
+    @Autowired com.smartpatch.panel.controller.UserController accounts;
+
+    private int menuStatus(String token, String method, String path) throws Exception {
+        var request = java.net.http.HttpRequest.newBuilder(java.net.URI.create("http://localhost:" + port + "/api" + path))
+            .header("Authorization", "Bearer " + token)
+            .method(method, java.net.http.HttpRequest.BodyPublishers.noBody()).build();
+        return java.net.http.HttpClient.newHttpClient().send(request, java.net.http.HttpResponse.BodyHandlers.discarding()).statusCode();
+    }
+
     @org.springframework.boot.test.web.server.LocalServerPort int port;
     @Autowired PortOverviewEventBroadcaster broadcaster;
     @Autowired com.smartpatch.panel.security.JwtService jwt;
@@ -192,7 +233,7 @@ class SppOperationsPostgresTest {
         user.setUsername("qa-sse");
         user.setRole("ADMIN");
         user.setId(jdbc.queryForObject("""
-            insert into app_user(username,password,name,role) values (?, 'disabled', 'QA', ?) returning id
+            insert into app_user(username,password,name,role,menu_paths) values (?, 'disabled', 'QA', ?, '/ports') returning id
             """, Long.class, user.getUsername(), user.getRole()));
         try (var client = new java.net.Socket("localhost", port)) {
             client.setSoTimeout(5000);

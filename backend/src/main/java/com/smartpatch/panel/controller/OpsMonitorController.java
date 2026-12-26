@@ -31,7 +31,7 @@ public class OpsMonitorController {
     private final ObjectMapper objectMapper;
 
     @DeleteMapping("/dtus/{id}")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     public void removeFromMonitor(@PathVariable long id) {
         int changed = jdbcTemplate.update("""
             update dtu_controllers set monitor_hidden=true
@@ -294,7 +294,7 @@ public class OpsMonitorController {
     }
 
     @PostMapping("/dtus/{id}/refresh")
-    @PreAuthorize("hasAnyRole('ADMIN','OPERATOR')")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     public Map<String, Object> refresh(@PathVariable Long id, Principal principal) {
         String operator = principal == null ? "system" : principal.getName();
         Map<String, Object> statusCommand = commandDispatchService.dispatchDtuCommand(

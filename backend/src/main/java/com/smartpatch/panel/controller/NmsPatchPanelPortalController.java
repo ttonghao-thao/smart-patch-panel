@@ -34,7 +34,7 @@ public class NmsPatchPanelPortalController {
     }
 
     @PostMapping("/api/patch-panels/{id}/ports/{portId}/led")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     public Map<String, Object> setLed(
         @PathVariable Long id,
         @PathVariable Long portId,

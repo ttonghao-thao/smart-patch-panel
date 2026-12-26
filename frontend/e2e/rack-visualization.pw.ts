@@ -1,3 +1,4 @@
+import { assignableMenus } from '../src/utils/menuAccess';
 import { expect, test, type Page, type TestInfo } from '@playwright/test';
 import { resolve } from 'node:path';
 import type { DeviceDetail, RackRecord, RackVisualizationSnapshot } from '../src/types/rackVisualization';
@@ -33,7 +34,7 @@ function device(id: number, rackId: number, startU: number, modelIndex: number, 
 }
 
 async function installRackApi(page: Page, role = 'ADMIN', live = false, direct = false) {
-  const user = { id: 1, username: 'rack-review', name: '机柜验收', role, active: true };
+  const user = { menuPaths: assignableMenus.join(','), id: 1, username: 'rack-review', name: '机柜验收', role, active: true };
   const racks: RackRecord[] = [
     { id: 22, code: 'EMPTY-22', name: '空机柜', capacityU: 22 },
     { id: 37, code: 'EMPTY-37', name: '空机柜', capacityU: 37 },

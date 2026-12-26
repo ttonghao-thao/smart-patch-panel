@@ -24,8 +24,7 @@ public class UserPrincipal implements UserDetails {
         if ("SUPER_ADMIN".equalsIgnoreCase(user.getRole())) {
             return List.of(
                 new SimpleGrantedAuthority("ROLE_SUPER_ADMIN"),
-                new SimpleGrantedAuthority("ROLE_ADMIN"),
-                new SimpleGrantedAuthority("ROLE_OPERATOR")
+                new SimpleGrantedAuthority("ROLE_ADMIN")
             );
         }
         return List.of(new SimpleGrantedAuthority("ROLE_" + user.getRole()));

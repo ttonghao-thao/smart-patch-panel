@@ -49,7 +49,7 @@ public class DeviceModelManagementController {
     }
 
     @PutMapping("/models/{id}/panel-configuration")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     @CacheEvict(value = "dashboard", allEntries = true)
     public Map<String, Object> savePanelConfiguration(
         @PathVariable Long id,
@@ -59,7 +59,7 @@ public class DeviceModelManagementController {
     }
 
     @PutMapping(value = "/models/{id}/rear-image", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     public Map<String, Object> replaceRearImage(
         @PathVariable Long id,
         @RequestParam int expectedVersion,

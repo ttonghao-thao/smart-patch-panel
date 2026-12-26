@@ -37,7 +37,7 @@ class MqttBroadcastControllerTest {
         PreAuthorize permission = method.getAnnotation(PreAuthorize.class);
 
         assertThat(permission).isNotNull();
-        assertThat(permission.value()).contains("ADMIN", "OPERATOR");
+        assertThat(permission.value()).contains("ADMIN", "SUPER_ADMIN");
     }
 
     @Test

@@ -13,6 +13,7 @@ import { withRackCodes, rackLabel, sourceLabel, type Domains } from '../types/ra
 import { readUiPreference, writeUiPreference } from '../utils/uiPreferences';
 import RackWorkbench from '../components/rack/RackWorkbench.vue';
 import RackLinkPlanningPanel from '../components/rack/RackLinkPlanningPanel.vue';
+import { canView } from '../utils/menuAccess';
 import { useAuthStore } from '../stores/auth';
 import { useRackVisualizationStore } from '../stores/rackVisualization';
 import { isRackRangeAvailable, occupiedRackUnits, rackUnitRange } from '../utils/rackWorkbench';
@@ -926,7 +927,11 @@ async function saveSwitch() {
       status: 'ACTIVE'
     };
     const targetId = switchDialogMode.value === 'edit' ? editingDeviceId.value : selectedAvailableDeviceId.value;
-    const { data } = await http.put<SnapshotRackDevice>(`/devices/${targetId}`, payload);
+    const { data } = canView(auth.user, '/devices')
+      ? await http.put<SnapshotRackDevice>(`/devices/${targetId}`, payload)
+      : await http.put<SnapshotRackDevice>(`/devices/${targetId}/rack-placement`, {
+          rackId: payload.rackId, startU: payload.startU, dtuControllerId: payload.dtuControllerId
+        });
     switchDialogVisible.value = false;
     rackStore.selectDevice(data.id);
     ElMessage.success(switchDialogMode.value === 'edit' ? '设备安装位置已保存' : '设备已上架');
@@ -1161,7 +1166,7 @@ function readError(error: unknown) {
         <span v-else-if="view==='single'">请从左侧选择机柜</span>
       </div>
       <div class="rack-toolbar-actions ui-action-row">
-        <el-button :icon="Download" @click="downloadStaticLinkTemplate">静态链路模板</el-button>
+        <el-button v-if="canOperate" :icon="Download" @click="downloadStaticLinkTemplate">静态链路模板</el-button>
         <el-upload v-if="canOperate" :show-file-list="false" accept=".xlsx" :http-request="importStaticLinks">
           <el-button :icon="Upload" :loading="importingStaticLinks">静态链路导入</el-button>
         </el-upload>
@@ -1195,7 +1200,7 @@ function readError(error: unknown) {
         <el-button v-if="view==='cascade'" size="small" @click="openScope">管理范围{{ canOperate?'配置':'' }}</el-button>
       </template>
       <template #more>
-        <el-dropdown-item @click="exportPlans">导出规划</el-dropdown-item>
+        <el-dropdown-item v-if="canOperate" @click="exportPlans">导出规划</el-dropdown-item>
         <el-dropdown-item v-if="view!=='cascade'" @click="openScope">管理范围{{ canOperate?'配置':'' }}</el-dropdown-item>
       </template>
     </RackCollaboration>
@@ -1222,7 +1227,7 @@ function readError(error: unknown) {
         <RackViewControls v-model:view="view" v-model:dtu="dtu" :controllers="domains.controllers" @change="setDomain" />
       </template>
       <template #more>
-        <el-dropdown-item @click="exportPlans">导出规划</el-dropdown-item>
+        <el-dropdown-item v-if="canOperate" @click="exportPlans">导出规划</el-dropdown-item>
         <el-dropdown-item @click="openScope">管理范围{{ canOperate?'配置':'' }}</el-dropdown-item>
       </template>
       <template #controllers>

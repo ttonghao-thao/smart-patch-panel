@@ -1,7 +1,8 @@
+import { assignableMenus } from '../src/utils/menuAccess';
 import { expect, test } from '@playwright/test';
 
 test('H3C 整体、开路线对和最近 Trap 拒收来源', async ({ page }) => {
-  const user = { id: 7, role: 'OPERATOR', name: '运维', username: 'ops', active: true };
+  const user = { menuPaths: assignableMenus.join(','), id: 7, role: 'ADMIN', name: '运维', username: 'ops', active: true };
   await page.addInitScript(profile => {
     localStorage.setItem('smart_patch_token', 'vct-test');
     localStorage.setItem('smart_patch_user', JSON.stringify(profile));

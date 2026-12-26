@@ -53,7 +53,7 @@ async function apply(action:'save'|'inherit'|'poll') {
       <strong>{{ data.sys_name }} · {{ data.mgmt_ip }}</strong>
       <p>{{ data.sys_descr }} · {{ data.sys_object_id }}</p>
       <p>最近采样 <OpsTime :value="data.sampled_at" /> · {{ data.collection_status }} {{ data.last_poll_diagnostic }}</p>
-      <el-button v-if="admin||auth.user?.role==='OPERATOR'" :disabled="busy" @click="apply('poll')">重新探测</el-button>
+      <el-button v-if="admin" :disabled="busy" @click="apply('poll')">重新探测</el-button>
       <el-alert v-if="data.agent_reset||data.agent_changed" type="warning" title="设备标识或运行时钟变化，需复核接口绑定" />
       <p v-if="!data.coverage">暂无分域采集证据</p>
       <details v-for="(item,key) in coverage" :key="key">

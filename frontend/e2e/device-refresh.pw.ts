@@ -1,3 +1,4 @@
+import { assignableMenus } from '../src/utils/menuAccess';
 import { expect, test } from '@playwright/test';
 
 test('refreshes device runtime status every ten seconds and prioritizes a manual refresh', async ({ page }) => {
@@ -7,7 +8,7 @@ test('refreshes device runtime status every ten seconds and prioritizes a manual
   const slowOverview = new Promise<void>((resolve) => { releaseSlowOverview = resolve; });
   const requests: URL[] = [];
   let referenceRequests = 0;
-  const user = { id: 1, username: 'admin', name: '管理员', role: 'ADMIN', active: true };
+  const user = { menuPaths: assignableMenus.join(','), id: 1, username: 'admin', name: '管理员', role: 'ADMIN', active: true };
   await page.addInitScript((profile) => {
     localStorage.setItem('smart_patch_token', 'device-refresh-test');
     localStorage.setItem('smart_patch_user', JSON.stringify(profile));

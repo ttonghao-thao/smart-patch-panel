@@ -11,7 +11,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 @RestController
 @RequestMapping("/api/service/commands")
-@PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')")
+@PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','VIEWER')")
 @RequiredArgsConstructor
 public class ServiceCommandQueryController {
 

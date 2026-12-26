@@ -1,11 +1,12 @@
+import { assignableMenus } from '../src/utils/menuAccess';
 import { expect, test } from '@playwright/test';
 
 test.skip(!!process.env.UI_E2E_PRODUCTION, '仅本地接口隔离测试');
 
-for (const role of ['OPERATOR', 'VIEWER']) {
+for (const role of ['ADMIN', 'VIEWER']) {
   test(`多 DTU 级联折叠、只读位置和离线删除 · ${role}`, async ({ page, baseURL }) => {
     expect(new URL(baseURL!).hostname).toBe('127.0.0.1');
-    const user = { role, username: 'lab', active: true };
+    const user = { menuPaths: assignableMenus.join(','), role, username: 'lab', active: true };
     await page.addInitScript(profile => {
       localStorage.smart_patch_token = 'local-test';
       localStorage.smart_patch_user = JSON.stringify(profile);
@@ -110,7 +111,7 @@ for (const role of ['OPERATOR', 'VIEWER']) {
 
 test('级联告警详情区分首个异常、下游影响及缺报来源', async ({ page, baseURL }) => {
   expect(new URL(baseURL!).hostname).toBe('127.0.0.1');
-  const user = { role: 'VIEWER', username: 'lab', active: true };
+  const user = { menuPaths: assignableMenus.join(','), role: 'VIEWER', username: 'lab', active: true };
   await page.addInitScript(profile => {
     localStorage.smart_patch_token = 'local-test';
     localStorage.smart_patch_user = JSON.stringify(profile);
@@ -141,7 +142,7 @@ test('级联告警详情区分首个异常、下游影响及缺报来源', async
 
 test('首段中断展示告警时总线状态及排查步骤，未确认位置时无定位标签', async ({ page, baseURL }) => {
   expect(new URL(baseURL!).hostname).toBe('127.0.0.1');
-  const user = { role: 'VIEWER', username: 'lab', active: true };
+  const user = { menuPaths: assignableMenus.join(','), role: 'VIEWER', username: 'lab', active: true };
   await page.addInitScript(profile => {
     localStorage.smart_patch_token = 'local-test';
     localStorage.smart_patch_user = JSON.stringify(profile);

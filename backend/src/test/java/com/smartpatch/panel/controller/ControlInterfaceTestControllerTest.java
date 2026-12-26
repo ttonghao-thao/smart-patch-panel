@@ -39,7 +39,7 @@ class ControlInterfaceTestControllerTest {
         PreAuthorize permission = ControlInterfaceTestController.class.getAnnotation(PreAuthorize.class);
 
         assertThat(permission).isNotNull();
-        assertThat(permission.value()).isEqualTo("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')");
+        assertThat(permission.value()).isEqualTo("hasAnyRole('SUPER_ADMIN','ADMIN')");
     }
 
     @Test

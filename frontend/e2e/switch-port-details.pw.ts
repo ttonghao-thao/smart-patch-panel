@@ -1,9 +1,10 @@
+import { assignableMenus } from '../src/utils/menuAccess';
 import { expect, test } from '@playwright/test';
 
 test('交换机规划、链路和配线架证据分离，运维定位并保护只读操作', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
-  const user = { id: 1, username: 'review', role: 'VIEWER', active: true };
+  const user = { menuPaths: assignableMenus.join(','), id: 1, username: 'review', role: 'VIEWER', active: true };
   await page.addInitScript(profile => {
     localStorage.setItem('smart_patch_token', 'review');
     localStorage.setItem('smart_patch_user', JSON.stringify(profile));
@@ -64,7 +65,7 @@ test('交换机规划、链路和配线架证据分离，运维定位并保护�
 });
 
 test('电子配线架保留 MQTT 时间线和 LED 定位，直连交换机只显示台账用途与链路', async ({ page }) => {
-  const user = { id: 1, username: 'review', role: 'ADMIN', active: true };
+  const user = { menuPaths: assignableMenus.join(','), id: 1, username: 'review', role: 'ADMIN', active: true };
   await page.addInitScript(profile => {
     localStorage.setItem('smart_patch_token', 'review');
     localStorage.setItem('smart_patch_user', JSON.stringify(profile));

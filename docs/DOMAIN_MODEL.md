@@ -7,6 +7,8 @@ V26 在 dtu_controllers 增加 monitor_hidden，默认 false。仅影响监控�
 
 ## 运行 Schema
 
+[V37](../backend/src/main/resources/db/final-schema/V37__account_menus.sql) 在 app_user 增加非空 menu_paths。已有 OPERATOR 转为 ADMIN，已有非超级管理员初始获得当前 16 个业务菜单。数据库约束固定 admin 为唯一且启用的 SUPER_ADMIN。新建非超级管理员必须通过用户管理显式分配菜单。
+
 V31 在 dtu_controllers 保存与 register_addresses 同序的 register_positions，历史快照按同一 DTU 的有效资产回填。删除资产后按快照排除对应位置，无法确定已删除位置时等待重新注册。registered_monitor_panels 按 1～panel_count 核对物理位置。有效正数快照只展示本次成员、更新的逐台观测及可信缺报位置，历史资产仍保留。位置重复、越界或未上报时不补离线行。缺报位置仅在历史资产唯一时关联其身份。dtu_monitor_panels 保留 V30 运行证据。
 
 V30 更新 dtu_monitor_panels。panel_count 只用于核对数量，运行缺报允许 1～127 内的唯一地址；该地址条件只存在于 V30 的定义，V31 重定义视图后不再有地址上限，地址范围以协议 v3 的 1～247 为准。存在注册快照时，成员必须出现在最近注册明细中，或有更新的逐台状态。保留 V28 的汇总时效、逐台成功轮询、删除及恢复约束。不修改资产身份和历史报文。

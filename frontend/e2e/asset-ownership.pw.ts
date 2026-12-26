@@ -1,7 +1,8 @@
+import { assignableMenus } from '../src/utils/menuAccess';
 import { expect, test } from '@playwright/test';
 
 test('offline assets, catalog names and MAC event location across the three portals', async ({ page }) => {
-  const user = { id: 7, role: 'OPERATOR', name: '运维', username: 'ops', active: true };
+  const user = { menuPaths: assignableMenus.join(','), id: 7, role: 'ADMIN', name: '运维', username: 'ops', active: true };
   const dtu = { id: 1, deviceId: 'LAB-DTU', deviceType: 'DTU', runtimeStatus: 'ONLINE' };
   const panel = { id: 2, deviceDbId: 2, deviceId: 'LAB-PANEL', deviceType: 'ELECTRONIC_PATCH_PANEL',
     chainPosition: 2, modbusAddress: 3, panelPosition: 2, panelAddress: 3,

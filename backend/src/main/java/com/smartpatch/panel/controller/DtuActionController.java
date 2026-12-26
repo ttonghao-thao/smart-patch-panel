@@ -12,7 +12,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 @RestController
 @RequestMapping("/api/dtus")
-@PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')")
+@PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
 public class DtuActionController {
 
     @PostMapping("/{id}/heartbeat")

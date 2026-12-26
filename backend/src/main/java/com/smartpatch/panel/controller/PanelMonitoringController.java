@@ -36,7 +36,7 @@ public class PanelMonitoringController {
     public record Placement(Integer port, Integer position) {}
 
     @PutMapping("/{id}/panels/{rowId}")
-    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','OPERATOR')")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN')")
     @Transactional
     public void place(@PathVariable long id, @PathVariable long rowId, @RequestBody Placement input) {
         save(id,input.port(),new Confirmation(rowId,input.position()));

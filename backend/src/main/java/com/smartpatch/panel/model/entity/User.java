@@ -22,6 +22,8 @@ public class User extends BaseEntity {
 
     private String role;
 
+    private String menuPaths;
+
     private String email;
 
     private String phone;

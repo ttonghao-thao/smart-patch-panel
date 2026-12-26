@@ -45,6 +45,20 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                 SecurityContextHolder.clearContext();
             }
         }
+        var auth = SecurityContextHolder.getContext().getAuthentication();
+        String path = request.getServletPath();
+        if (path.isEmpty()) path = request.getRequestURI().substring(request.getContextPath().length());
+        if (auth != null && auth.getPrincipal() instanceof UserPrincipal principal
+            && path.startsWith("/api/") && !path.startsWith("/api/mobile/")
+            && !path.equals("/api/health") && !path.startsWith("/api/auth/")
+            && !path.equals("/api/realtime/tickets") && !"OPTIONS".equals(request.getMethod())
+            && !Boolean.TRUE.equals(principal.getUser().getPasswordChangeRequired())
+            && !MenuAccess.allows(principal.getUser(), request.getMethod(), path.substring(4))) {
+            response.setStatus(HttpServletResponse.SC_FORBIDDEN);
+            response.setContentType("application/json;charset=UTF-8");
+            response.getWriter().write("{\"message\":\"当前账号无此菜单或操作权限\"}");
+            return;
+        }
         filterChain.doFilter(request, response);
     }
 

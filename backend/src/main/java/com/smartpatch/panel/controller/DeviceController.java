@@ -200,7 +200,7 @@ public class DeviceController extends BaseCrudController<Device> {
     }
 
     @DeleteMapping("/{id}/offline")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     @Transactional
     @CacheEvict(value = "dashboard", allEntries = true)
     public Map<String, Object> deleteOffline(@PathVariable Long id) {

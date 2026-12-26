@@ -26,7 +26,7 @@ public class WebSocketTicketService {
         long now = System.nanoTime();
         tickets.entrySet().removeIf(entry -> entry.getValue().expiresAtNanos() - now <= 0);
         String value = UUID.randomUUID().toString();
-        tickets.put(value, new Ticket(principal.getName(), now + ttlNanos));
+        tickets.put(value, new Ticket(principal, now + ttlNanos));
         return new IssuedTicket(value, Duration.ofNanos(ttlNanos).toSeconds());
     }
 
@@ -38,12 +38,12 @@ public class WebSocketTicketService {
         if (ticket == null || ticket.expiresAtNanos() - System.nanoTime() <= 0) {
             return null;
         }
-        return ticket::username;
+        return ticket.principal();
     }
 
     public record IssuedTicket(String ticket, long expiresInSeconds) {
     }
 
-    private record Ticket(String username, long expiresAtNanos) {
+    private record Ticket(Principal principal, long expiresAtNanos) {
     }
 }

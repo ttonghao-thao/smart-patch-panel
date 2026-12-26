@@ -1,8 +1,9 @@
+import { assignableMenus } from '../src/utils/menuAccess';
 import { expect, test } from '@playwright/test';
 import { resolve } from 'node:path';
 
 test('shows rear defaults by device type and replaces the rear image without changing front ports', async ({ page }) => {
-  const user = { id: 1, username: 'model-review', name: '型号验收', role: 'ADMIN', active: true };
+  const user = { menuPaths: assignableMenus.join(','), id: 1, username: 'model-review', name: '型号验收', role: 'ADMIN', active: true };
   const models = [
     { id: 1, model_code: 'TEST-DTU', device_category: 'DTU', panel_image_url: '/device-panels/default-dtu-1u-front.png', port_count: 1 },
     { id: 2, model_code: 'TEST-SW', device_category: 'SWITCH', panel_image_url: '/device-panels/default-sw-1u-24-front.png', port_count: 1 },

@@ -50,7 +50,9 @@ public class CustomUserDetailsService implements UserDetailsService {
 
     public void evict(String username) {
         if (username != null && !username.isBlank()) {
-            cache.remove(username);
+            synchronized (cache) {
+                cache.remove(username);
+            }
         }
     }
 

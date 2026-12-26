@@ -122,7 +122,7 @@ const form = reactive({
 });
 
 const canOperate = computed(() =>
-  ['SUPER_ADMIN', 'ADMIN', 'OPERATOR'].includes(String(auth.user?.role || '').toUpperCase())
+  ['SUPER_ADMIN', 'ADMIN'].includes(String(auth.user?.role || '').toUpperCase())
 );
 const selectedDtu = computed(() => dtus.value.find((item) => Number(item.id) === form.dtuId));
 const selectedPanel = computed(() => panels.value.find((item) => item.panel_id === form.panelId));

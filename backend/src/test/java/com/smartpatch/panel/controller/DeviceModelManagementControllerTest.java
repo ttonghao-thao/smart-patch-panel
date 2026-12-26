@@ -24,11 +24,11 @@ class DeviceModelManagementControllerTest {
         assertThat(DeviceModelManagementController.class
             .getMethod("savePanelConfiguration", Long.class, Map.class)
             .getAnnotation(PreAuthorize.class).value())
-            .isEqualTo("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')");
+            .isEqualTo("hasAnyRole('SUPER_ADMIN','ADMIN')");
         assertThat(DeviceModelManagementController.class
             .getMethod("replaceRearImage", Long.class, int.class, MultipartFile.class)
             .getAnnotation(PreAuthorize.class).value())
-            .isEqualTo("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')");
+            .isEqualTo("hasAnyRole('SUPER_ADMIN','ADMIN')");
         assertThat(DeviceModelManagementController.class
             .getMethod("delete", Long.class)
             .getAnnotation(PreAuthorize.class).value())

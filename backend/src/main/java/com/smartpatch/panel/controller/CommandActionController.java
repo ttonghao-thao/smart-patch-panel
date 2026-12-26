@@ -11,7 +11,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 @RestController
 @RequestMapping("/api/commands")
-@PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')")
+@PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
 public class CommandActionController {
 
     @PostMapping("/{id}/run")

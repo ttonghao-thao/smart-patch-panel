@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useAuthStore } from '../stores/auth';
 import { Download, TrendCharts } from '@element-plus/icons-vue';
 import * as echarts from 'echarts';
 import { ElMessage } from 'element-plus';
@@ -6,6 +7,8 @@ import { computed, nextTick, onUnmounted, reactive, ref } from 'vue';
 import http, { downloadBlob } from '../api/http';
 import { readApiErrorMessage } from '../utils/apiError';
 import { createLatestRequestGuard, sameReportRequest, type ReportRequestSnapshot } from '../utils/reportRequestState';
+
+const auth = useAuthStore();
 
 const reportType = ref('info-point-usage');
 const rows = ref<Record<string, any>[]>([]);
@@ -167,7 +170,7 @@ onUnmounted(() => chart?.dispose());
           <el-option v-for="item in reports" :key="item.value" :label="item.label" :value="item.value" />
         </el-select>
         <el-button :icon="TrendCharts" :loading="loading" @click="loadReport">生成</el-button>
-        <el-button :icon="Download" :disabled="!hasGeneratedResult || resultDirty || loading" @click="exportReport">导出</el-button>
+        <el-button v-if="auth.canWrite" :icon="Download" :disabled="!hasGeneratedResult || resultDirty || loading" @click="exportReport">导出</el-button>
       </div>
     </div>
     <el-alert :title="selectedReport.semantics" type="info" :closable="false" show-icon />

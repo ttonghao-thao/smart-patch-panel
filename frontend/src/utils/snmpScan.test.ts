@@ -28,7 +28,7 @@ describe('SPP operations entry points', () => {
       expect(source).toContain('useOpsPermissions');
       expect(source).toContain('v-if="canOperate"');
     }
-    expect(operationsSource).toContain("['SUPER_ADMIN', 'ADMIN', 'OPERATOR']");
+    expect(operationsSource).toContain("['SUPER_ADMIN', 'ADMIN']");
     expect(scanPageSource).toContain("http.post('/scan-jobs/preview'");
     expect(scanPageSource).toContain("http.post('/scan-jobs', payload())");
     expect(scanPageSource).toContain("'/targets' : '/results'");

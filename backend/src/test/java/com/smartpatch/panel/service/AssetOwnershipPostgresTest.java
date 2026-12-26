@@ -50,7 +50,7 @@ class AssetOwnershipPostgresTest {
     }
 
     @Test
-    @WithMockUser(roles = "OPERATOR")
+    @WithMockUser(roles = "ADMIN")
     @SuppressWarnings("unchecked")
     void legacyOfflineAssetIsVisibleAndRemovableWithoutDeletingItsOnlineOwner() {
         long parent = device("LAB-DTU", "DTU");
@@ -76,7 +76,7 @@ class AssetOwnershipPostgresTest {
     }
 
     @Test
-    @WithMockUser(roles = "OPERATOR")
+    @WithMockUser(roles = "ADMIN")
     void cascadeSkipsTransferredAssetsAndIncludesUnreachableChildren() {
         long parent = device("LAB-A", "DTU");
         long first = owner(parent);
@@ -98,7 +98,7 @@ class AssetOwnershipPostgresTest {
     }
 
     @Test
-    @WithMockUser(roles = "OPERATOR")
+    @WithMockUser(roles = "ADMIN")
     void refusesOnlineDtuAndUnconfirmedPanel() {
         long parent = device("LAB-DTU", "DTU");
         long asset = device("LAB-PANEL", "ELECTRONIC_PATCH_PANEL");
@@ -108,7 +108,7 @@ class AssetOwnershipPostgresTest {
     }
 
     @Test
-    @WithMockUser(roles = "OPERATOR")
+    @WithMockUser(roles = "ADMIN")
     void conflictingOwnersBlockCascadeEvenWhenOneRecordLacksAddress() {
         long parent = device("LAB-A", "DTU");
         long first = owner(parent);

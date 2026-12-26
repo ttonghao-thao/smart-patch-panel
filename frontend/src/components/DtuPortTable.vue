@@ -24,7 +24,7 @@ type Cascade = { summary: Bus; warning?: string };
 const props = defineProps<{ offlineOnly: boolean }>();
 const emit = defineEmits<{ deleted: [] }>();
 const auth = useAuthStore();
-const canDelete = computed(() => ['ADMIN', 'SUPER_ADMIN', 'OPERATOR'].includes(auth.user?.role || ''));
+const canDelete = computed(() => ['ADMIN', 'SUPER_ADMIN'].includes(auth.user?.role || ''));
 const labels: Record<string, string> = { ONLINE: '在线', OFFLINE: '离线', UNKNOWN: '未知', UNREACHABLE: '上级不可达' };
 const filter = ref('');
 const domains=ref<import('../types/rackDomains').Domains>();

@@ -35,6 +35,6 @@ class SppOperationSecurityTest {
     private void assertWriteRole(java.lang.reflect.Method method) {
         PreAuthorize annotation = method.getAnnotation(PreAuthorize.class);
         assertThat(annotation).isNotNull();
-        assertThat(annotation.value()).isEqualTo("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')");
+        assertThat(annotation.value()).isEqualTo("hasAnyRole('SUPER_ADMIN','ADMIN')");
     }
 }

@@ -19,7 +19,7 @@ public class WorkOrderActionController {
     private final WorkOrderActionService service;
 
     @PostMapping("/api/alerts/{id}/to-work-order")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     public Map<String, Object> alertToWorkOrder(@PathVariable Long id, Principal principal) {
         return service.fromAlert(id, operator(principal));
     }
@@ -31,13 +31,13 @@ public class WorkOrderActionController {
     }
 
     @PostMapping("/api/work-orders/{id}/process")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     public Map<String, Object> process(@PathVariable Long id, @RequestBody Map<String, Object> payload, Principal principal) {
         return service.process(id, text(payload.get("message")), operator(principal));
     }
 
     @PostMapping("/api/work-orders/{id}/close")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','OPERATOR')")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     public Map<String, Object> close(@PathVariable Long id, @RequestBody Map<String, Object> payload, Principal principal) {
         return service.close(id, text(payload.get("close_result")), operator(principal));
     }

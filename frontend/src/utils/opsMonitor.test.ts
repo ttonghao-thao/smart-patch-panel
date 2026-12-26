@@ -34,7 +34,7 @@ describe('operations monitor page contract', () => {
     expect(opsMonitorPageSource).toContain('statusCommand');
     expect(opsMonitorPageSource).toContain('envCommand');
     expect(opsMonitorPageSource).toContain('canOperate');
-    expect(opsMonitorPageSource).toContain("['SUPER_ADMIN', 'ADMIN', 'OPERATOR']");
+    expect(opsMonitorPageSource).toContain("['SUPER_ADMIN', 'ADMIN']");
   });
 
   it('refreshes the live snapshot every five seconds and the trend every minute', () => {

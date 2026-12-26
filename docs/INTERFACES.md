@@ -6,11 +6,13 @@
 ## REST通用规则与认证
 
 - 默认API前缀/api，浏览器使用同站路径及Bearer JWT。登录POST `/api/auth/login`，当前用户GET `/api/auth/me`，改密POST `/api/auth/change-password`；请求字段见[AuthController.java](../backend/src/main/java/com/smartpatch/panel/controller/AuthController.java)。401为未认证，403为角色拒绝，428为必须改密；参数、缺失对象和并发冲突另走具体处理器。
-- JWT无状态；BCrypt存密码；用户详情默认15秒进程内缓存，用户写入后失效。SUPER_ADMIN继承ADMIN/OPERATOR权限；超级管理员可维护 ADMIN、OPERATOR 和 VIEWER，固定 admin 保留 SUPER_ADMIN。
+- JWT 校验用户名、账号 ID 和启用状态。BCrypt 存储密码。用户详情默认缓存 15 秒，写入时清理本进程缓存。删除后同名重建不能复用旧令牌。
+- 仅固定 `admin`（SUPER_ADMIN）能访问 `/api/users` 全部方法。创建必须提交 `role`（ADMIN 或 VIEWER）和非空 `menuPaths`（以逗号分隔的一级菜单路径，例如 `/racks,/ports`）。更新可省略未修改项。非法角色、空授权、未知菜单和 `/users` 返回 400。固定账号不允许删除、改名、停用和降级。登录响应中的 user、本人信息和用户列表均返回 menuPaths。
+- [菜单授权](../backend/src/main/java/com/smartpatch/panel/security/MenuAccess.java)先校验菜单，再执行既有操作权限。普通管理员可操作授权菜单，只读用户不能写业务、下发、测试、采集、导出和下载二维码。本人改密、申请实时票据及只读的 POST 全局检索独立处理，检索须获全部业务菜单。机柜与告警 WebSocket 握手核对对应菜单。共享的选择项、关联诊断和概览按页面依赖放行读取，不提供行级隔离。
 - 当前由一个运维团队统一管理，customer_id用于MQTT路由和设备归属筛选，不是登录用户的数据隔离边界；REST不承诺按客户行级隔离。
 - `/api/auth/login`、`/api/health`、`/api/mobile/**`、`/uploads/**`、`/ws/**`在HTTP过滤链放行，另放行OPTIONS及ASYNC/ERROR分派；WebSocket握手另由一次性票据认证，其他请求至少登录。逐操作角色仍以方法/类注解为准，不能把页面按钮权限当作后端保护。[SecurityConfig.java](../backend/src/main/java/com/smartpatch/panel/config/SecurityConfig.java)、[WebSocketTicketHandshakeInterceptor.java](../backend/src/main/java/com/smartpatch/panel/security/WebSocketTicketHandshakeInterceptor.java)。
 - `GET /api/health` 在 Spring Boot 完成启动任务后返回 HTTP 200、`status=UP` 和 `buildVersion`。就绪前或停止接收流量时返回 HTTP 503、`status=DOWN` 及同一版本字段。[HealthController.java](../backend/src/main/java/com/smartpatch/panel/controller/HealthController.java)
-- A表示SUPER_ADMIN/ADMIN，O表示A加OPERATOR；该缩写仅用于本文件。通用phase2/phase3读要求登录，phase2可写资源只允许A；phase3当前注册资源只读。资源键只能从其注册的phase路由访问。
+- A 和 O 均表示 SUPER_ADMIN 或获相应菜单的 ADMIN，原运维员已并入普通管理员；该缩写仅用于本文件。通用phase2/phase3读要求登录，phase2可写资源只允许A；phase3当前注册资源只读。资源键只能从其注册的phase路由访问。
 - MyBatis分页IPage与通用Map均有records/total/current/size；还有List、聚合Map、文件响应，无统一data包装。通用分页size限制1～200；专用接口各自定义筛选。[BaseCrudController.java](../backend/src/main/java/com/smartpatch/panel/common/BaseCrudController.java)、[GenericCrudService.java](../backend/src/main/java/com/smartpatch/panel/resource/GenericCrudService.java)。
 - 实体常用camelCase，JdbcTemplate Map和部分DTO使用snake_case；前端有显式转换。字段可缺失与JSON null不同，机柜视图的SQL外连接可空字段已在TS声明为`| null`并由消费点归一化。不要全局改名或按视图ID猜数据库主键。
 
@@ -21,7 +23,7 @@
 
 | 入口族 | 当前用途/边界 | 处理器与字段来源 |
 |---|---|---|
-| `/api/auth、/api/users、/api/health` | 登录/本人信息/改密、管理员用户管理、健康检查 | [AuthController.java](../backend/src/main/java/com/smartpatch/panel/controller/AuthController.java)、[UserController.java](../backend/src/main/java/com/smartpatch/panel/controller/UserController.java)、[HealthController.java](../backend/src/main/java/com/smartpatch/panel/controller/HealthController.java) |
+| `/api/auth、/api/users、/api/health` | 登录/本人信息/改密、仅 admin 管理用户、健康检查 | [AuthController.java](../backend/src/main/java/com/smartpatch/panel/controller/AuthController.java)、[UserController.java](../backend/src/main/java/com/smartpatch/panel/controller/UserController.java)、[HealthController.java](../backend/src/main/java/com/smartpatch/panel/controller/HealthController.java) |
 | `/api/buildings、/api/floors、/api/rooms` | 空间CRUD及楼层options/markers/房间详情；写入A | [BuildingController.java](../backend/src/main/java/com/smartpatch/panel/controller/BuildingController.java)、[FloorController.java](../backend/src/main/java/com/smartpatch/panel/controller/FloorController.java)、[RoomController.java](../backend/src/main/java/com/smartpatch/panel/controller/RoomController.java) |
 | `/api/maps` | GET列表/详情、POST upload multipart、DELETE底图；专用楼层资源校验 | [MapController.java](../backend/src/main/java/com/smartpatch/panel/controller/MapController.java) |
 | `/api/racks` | 机柜CRUD、overview、visualization、delete-impact；写入A | [RackController.java](../backend/src/main/java/com/smartpatch/panel/controller/RackController.java) |
@@ -44,7 +46,7 @@
 | `/api/scan-jobs、/api/nms-mac` | 真实SNMP任务与结果、MAC分析/事件/策略 | [ScanController.java](../backend/src/main/java/com/smartpatch/panel/controller/ScanController.java)、[NmsMacMonitorController.java](../backend/src/main/java/com/smartpatch/panel/controller/NmsMacMonitorController.java) |
 | `/api/nms-vct` | options、manual/from-alert、CLI配置/探测/测试、history/jobs | [NmsVctController.java](../backend/src/main/java/com/smartpatch/panel/controller/NmsVctController.java) |
 | `/api/alerts、/api/alarms` | 告警列表、处置、详情、timeline/导出；alarms是别名分支 | [AlertCenterController.java](../backend/src/main/java/com/smartpatch/panel/controller/AlertCenterController.java)、[AlarmAliasController.java](../backend/src/main/java/com/smartpatch/panel/controller/AlarmAliasController.java) |
-| `/api/service/commands、/api/commands` | 生产命令只读聚合/O；遗留通用run/cancel返回410 | [ServiceCommandQueryController.java](../backend/src/main/java/com/smartpatch/panel/controller/ServiceCommandQueryController.java)、[CommandActionController.java](../backend/src/main/java/com/smartpatch/panel/controller/CommandActionController.java) |
+| `/api/service/commands、/api/commands` | 生产命令只读聚合含获授权的 VIEWER；遗留通用run/cancel返回410 | [ServiceCommandQueryController.java](../backend/src/main/java/com/smartpatch/panel/controller/ServiceCommandQueryController.java)、[CommandActionController.java](../backend/src/main/java/com/smartpatch/panel/controller/CommandActionController.java) |
 | `/api/work-orders及alerts/{id}/to-work-order` | 转工单、process/close为O，assign为A，logs要求登录；审计操作者取Principal，状态与日志同事务 | [WorkOrderActionController.java](../backend/src/main/java/com/smartpatch/panel/controller/WorkOrderActionController.java)、[WorkOrderActionService.java](../backend/src/main/java/com/smartpatch/panel/service/WorkOrderActionService.java) |
 | `/api/realtime/tickets` | 认证用户申请30秒一次性WebSocket票据；返回ticket、expiresInSeconds | [RealtimeTicketController.java](../backend/src/main/java/com/smartpatch/panel/controller/RealtimeTicketController.java) |
 | `/api/reports、/api/exports` | 当前存量/期间事件聚合、导出及受控下钻；筛选契约见本页Import节 | [ReportController.java](../backend/src/main/java/com/smartpatch/panel/controller/ReportController.java)、[ImportExportController.java](../backend/src/main/java/com/smartpatch/panel/controller/ImportExportController.java) |
@@ -383,8 +385,8 @@ DTU_PORT_OFFLINE 在 last_payload 中提供 firstHop，含 status（normal、err
 | GET /api/dtu-ports?dtuId= | 可省略 ID。同一控制器一组，管理口固定为 1。返回 state、online、offline、unknown 和 panels。监控查询及 snapshot 按 V31 统计。address_registered 表示当前有效注册快照包含该地址，不代表当前在线。warning 提示数量、物理位置缺失、重复、越界或上游离线而下游在线。合法通信地址无需连续。removed_positions 为本轮已删除的已知位置，逗号分隔。runtime_missing 表示汇总及逐台观测确认的运行缺报，awaiting_status 表示等待新样本。last_online_at 取有效成功轮询和最近一次包含该地址的注册时间中较新者，无证据为空。can_delete 表示可显示资产删除入口，仍需运维权限及服务端复核。removedAddresses 为本次注册周期内已删除地址。register_missing 标识注册缺报离线，register_online 标识注册上报在线。缺报且无法唯一定位资产的行仅有位置和监控信息，address、id、device_id、panel_id 为空，禁止编辑或跳转资产。通信为 ONLINE、OFFLINE、UNKNOWN、UNREACHABLE，口另有 EMPTY、PARTIAL。 |
 | GET /api/dtu-ports/cascades | 登录后返回所有可见控制器的 {summary, warning} 数组，按控制器主键升序。summary.code 为 dtu_id，dtuStatus 为控制器通信状态。controller 包含 customerId、deviceId（资产主键）、rack、startU、lastOnlineAt、canDelete、rs485Status。rs485Status 为有效在线汇总对应的 RS-485 状态，证据失效时为空。大屏以资产主键调用离线资产删除。 |
 | GET /api/dtu-ports/{id}/cascade | 登录后读取单台 DTU 的 summary 和 warning。summary.expected 为配置数，panels 按 position 升序排列，空值排最后，management_port 为 1，position 为只读物理顺序。单台及批量级联均不再返回历史人工字段 confirmed_position。已移除返回 404。 |
-| PUT /api/dtu-ports/{id}/panels/{rowId} | ADMIN、SUPER_ADMIN、OPERATOR 仅维护管理口 port，接受 1 或空，逻辑管理口始终为 1。rowId 为 dtu_panels.id。提交非空 position 或归属变化返回 409，省略或 null 不改变位置。 |
-| DELETE /api/ops-monitor/dtus/{id} | ADMIN、SUPER_ADMIN、OPERATOR 从监控列表移除 OFFLINE 控制器，在线或重复移除返回 409。GET /api/ops-monitor/dtus 通过 monitor_hidden 标记，固件页仍可查。成功无响应体。 |
+| PUT /api/dtu-ports/{id}/panels/{rowId} | ADMIN、SUPER_ADMIN 仅维护管理口 port，接受 1 或空，逻辑管理口始终为 1。rowId 为 dtu_panels.id。提交非空 position 或归属变化返回 409，省略或 null 不改变位置。 |
+| DELETE /api/ops-monitor/dtus/{id} | ADMIN、SUPER_ADMIN 从监控列表移除 OFFLINE 控制器，在线或重复移除返回 409。GET /api/ops-monitor/dtus 通过 monitor_hidden 标记，固件页仍可查。成功无响应体。 |
 | PUT /api/dtu-ports/{id}/{port} | ADMIN 或 SUPER_ADMIN。空对象登记实际管理口。管理口仅接受 1。可提交 panelRowId（dtu_panels.id）。提交非空 position 返回 409，省略或 null 不改变位置。 |
 | GET /api/nms/observations | 全局数量与接收状态。可选 switchId 限定健康明细。COMPLETE、PARTIAL、FAILED、UNKNOWN 与查询时计算的 STALE 区分。未支持或无效指标不补零。 |
 | PUT /api/nms/observations/{id}/interval?seconds= | ADMIN 或 SUPER_ADMIN。交换机采集投影 ID，30 到 86400 秒，0 恢复全局。 |
@@ -441,7 +443,7 @@ Trap 汇总行增加最近一条 trap_id 和 port_check（UP、DOWN、UNKNOWN、
 
 ## MIB-01 标准 MIB
 
-读取沿用 SPP 登录权限，策略写入及客户目录限 ADMIN、SUPER_ADMIN。设备采集沿用现有管理员、OPERATOR 权限。客户用于关联隔离，现有账号角色没有新增租户行级授权。
+读取沿用 SPP 登录权限，策略写入及客户目录限 ADMIN、SUPER_ADMIN。设备采集沿用现有管理员 权限。客户用于关联隔离，现有账号角色没有新增租户行级授权。
 
 | 接口 | 契约 |
 |---|---|

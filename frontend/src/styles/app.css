@@ -476,6 +476,7 @@ body {
   min-width: 0;
 }
 
+.crud-form .el-form-item:has(.menu-grants),
 .crud-form .el-form-item:has(textarea) {
   grid-column: 1 / -1;
 }
@@ -1284,18 +1285,6 @@ body {
 
 .context-strip.vertical {
   display: grid;
-}
-
-.point-list-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  margin-bottom: 10px;
-}
-
-.point-list-header h3 {
-  margin: 0;
 }
 
 .map-floating-meta {
