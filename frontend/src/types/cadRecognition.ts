@@ -6,7 +6,7 @@ export type CadLayer = {
   id: number; layerName: string; category: string; visible: boolean; selected: boolean; evidence?: string; entityCount: number;
 };
 export type CadEvidence = {
-  evidence?: Record<string, unknown> & { identifierConflict?: boolean; identifierEvidence?: CadIdentifierEvidence[] };
+  evidence?: Record<string, unknown> & { anchorName?: string; alternativeNames?: string[]; anchorDistanceMm?: number; wallCrossings?: number; identifierConflict?: boolean; identifierEvidence?: CadIdentifierEvidence[] };
   sourceHandles?: string[]; warnings?: string[]; mergeSuggestions?: unknown[];
   sourceEntities?: { entityId: string; blockName?: string; layer: string }[];
 };

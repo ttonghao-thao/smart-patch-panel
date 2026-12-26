@@ -26,10 +26,10 @@ ID_TYPES = {
 PATTERNS = [(re.compile(re.escape(key) + r"[-_]?\d+", re.I), value, key + "#") for key, value in ID_TYPES.items()]
 LABEL_SEPARATOR = re.compile(r"\s*[/、,，;；\n]+\s*")
 ASSET_TYPES = {
-    "网络信息点|信息插座|网络插座|DATA[ _-]?(?:SOCKET|OUTLET)|PDS[ _-]?SOCKET": ("INFORMATION_POINT", "DATA"),
+    "单网口|双网口|一个数据点|两个数据点|网络信息点|信息插座|网络插座|DATA[ _-]?(?:SOCKET|OUTLET)|PDS[ _-]?SOCKET": ("INFORMATION_POINT", "DATA"),
     "电话插座|语音插座|VOICE[ _-]?(?:SOCKET|OUTLET)|TEL[ _-]?SOCKET": ("INFORMATION_POINT", "VOICE"),
-    "无线信息点|AP[ _-]?SOCKET": ("INFORMATION_POINT", "AP"),
-    "摄像头信息点|CAMERA[ _-]?OUTLET": ("INFORMATION_POINT", "SURVEILLANCE"),
+    "^AP$|AP点|无线信息点|AP[ _-]?SOCKET": ("INFORMATION_POINT", "AP"),
+    "摄像机|变焦镜头|摄像头信息点|CAMERA[ _-]?OUTLET": ("INFORMATION_POINT", "SURVEILLANCE"),
     "门禁信息点|ACCESS[ _-]?OUTLET": ("INFORMATION_POINT", "ACCESS_CONTROL"),
     "打印机信息点|PRINTER[ _-]?OUTLET": ("INFORMATION_POINT", "PRINTER"),
     "壁挂机柜|WALL[ _-]?(?:RACK|CABINET)": ("WALL_CABINET", "OTHER"),
@@ -57,7 +57,7 @@ def classification(text):
         if pattern.search(text):
             count = re.search(r"([1-9]|1[0-6])\s*(?:口|PORT)|([单双二四])口", text, re.I)
             ports = int(count[1]) if count and count[1] else {"单": 1, "双": 2, "二": 2, "四": 4}.get(count[2], 1) if count else 1
-            return kind, service, ports
+            return kind, service, 2 if re.search("双网口|两个数据点", text) else ports
     return None
 
 
@@ -257,6 +257,8 @@ def block_template(glyph, templates, cloud):
     if detected:
         kind, service, ports = detected
         template = {"category": kind, "serviceType": service, "portCount": ports, "blockAliases": [name]}
+        if service == "SURVEILLANCE" and re.search("摄像机|变焦镜头", name):
+            template["allowMirror"] = True
         if allows_native_transform(glyph, template, False):
             return template
 
@@ -299,7 +301,11 @@ def gather(entities, layer, diagonal, block_cache):
             coordinates = [p for line in paths for p in line]
             if math.dist(tuple(map(min, zip(*coordinates))), tuple(map(max, zip(*coordinates)))) > diagonal * .055:
                 continue
-        glyphs.append(Glyph(ent, paths, [ent]))
+        glyph = Glyph(ent, paths, [ent])
+        if layer(ent) == "ACCESS_CONTROL" and paths and any(c.text.strip().upper() == "EL" for c in local):
+            glyph.template = {"category": "INFORMATION_POINT", "serviceType": "ACCESS_CONTROL", "portCount": 1}
+            glyph.method = "BLOCK_MARK"
+        glyphs.append(glyph)
         if len(glyphs) > CANDIDATE_LIMIT:
             raise ValueError("单图符号候选超出限制")
     # Assemble exploded glyphs from connected strokes on symbol/legend layers.
@@ -364,21 +370,40 @@ def exclusions(entities, glyphs, bounds, layer, enabled):
         if texts and glyphs:
             tree = cKDTree([g.point for g in glyphs])
             used = set()
-            for label in texts:
+            for label in sorted(texts, key=lambda e: e.parent_id is not None):
+                if e.parent_id and e.text.strip().upper() in {"AP", "D", "2D", "C", "EL", "KP"}:
+                    continue
                 nearby = tree.query_ball_point(label.point, diagonal * .035)
                 candidates = [glyphs[i] for i in nearby if glyphs[i].key not in used
                               and (layer(glyphs[i].entity) == "LEGEND" or any(covers(b, glyphs[i].point) for b in sections))]
                 if not candidates:
                     continue
-                glyph = min(candidates, key=lambda g: math.dist(g.point, label.point))
-                used.add(glyph.key)
                 kind, service, ports = classification(label.text)
+                compatible = [g for g in candidates if not g.entity.block or
+                              classification(g.entity.block) in (None, (kind, service, ports))]
+                if not compatible:
+                    continue
+                glyph = min(compatible, key=lambda g: (not g.entity.block, math.dist(g.point, label.point)))
+                used.add(glyph.key)
                 legends.append({
                     "key": glyph.key, "label": label.text[:255], "category": kind, "serviceType": service,
                     "portCount": ports, "blockAliases": [glyph.entity.block] if glyph.entity.block else [],
                     "layerAliases": [], "geometry": normal_paths(glyph.paths, keep_size=True), "confirmationRequired": True,
                     "sourceHandles": [glyph.entity.handle, label.handle], **position(glyph.point, bounds),
                 })
+    # A legend is local evidence, never a persisted template. Ambiguous
+    # aliases and explicit user templates must not be overridden.
+    aliases = defaultdict(set)
+    for legend in legends:
+        if legend["category"] == "INFORMATION_POINT":
+            for name in legend["blockAliases"]:
+                aliases[name].add((legend["serviceType"], legend["portCount"]))
+    for glyph in glyphs:
+        choices = aliases.get(glyph.entity.block)
+        if choices and len(choices) == 1 and not classification(glyph.entity.block) and not glyph.template:
+            service, capacity = next(iter(choices))
+            glyph.template = {"category": "INFORMATION_POINT", "serviceType": service, "portCount": capacity}
+            glyph.method = "LEGEND_ALIAS"
     return sections, legends
 
 
@@ -389,8 +414,11 @@ def match_glyphs(glyphs, templates, image_enabled, issues):
     vector_budget = 24_000
     prepared = {}
     matching_cache = {}
+    explicit_aliases = {a.casefold() for ts in templates if ts.get("templateId") for a in ts.get("blockAliases", [])}
     for glyph in glyphs:
         cloud = sample(glyph.paths)
+        if glyph.entity.block.casefold() in explicit_aliases:
+            glyph.template, glyph.method = None, ""
         template = block_template(glyph, templates, cloud)
         if template:
             glyph.template, glyph.method = template, "BLOCK_TEMPLATE" if template.get("templateId") else "NAMED_BLOCK"
@@ -626,13 +654,23 @@ def associate_labels(glyphs, children, entities, rules, bounds, issues, trace=No
                     if distance <= radius:
                         cost[a, b] = distance / radius
         matches = defaultdict(list)
-        assignment = [(a, b) for a, b in zip(*linear_sum_assignment(cost)) if b < len(ls)]
+        optimum = linear_sum_assignment(cost)
+        minimum = cost[optimum].sum()
+        assignment = [(a, b) for a, b in zip(*optimum) if b < len(ls)]
         for a, b in assignment:
             owner = slots[a]
             peers = [col for row, col in assignment if slots[row] == owner]
             alternatives = np.delete(cost[a, :len(ls)], peers)
             competitors = cost[np.asarray(slots) != owner, b]
-            if cost[a, b] >= .92 or min(alternatives.min(initial=1.), competitors.min(initial=1.)) < cost[a, b] + .10:
+            ambiguous = min(alternatives.min(initial=1.), competitors.min(initial=1.)) < cost[a, b] + .10
+            # Compare complete assignments instead of rejecting a close neighbour
+            # already needed by another label. Interchangeable slots share an owner.
+            if ambiguous and len(slots) <= 48 and pending[owner].method == "NAMED_BLOCK":
+                trial = cost.copy()
+                trial[np.asarray(slots) == owner, b] = 2.
+                gap = trial[linear_sum_assignment(trial)].sum() - minimum
+                ambiguous = gap < .06
+            if cost[a, b] >= .92 or ambiguous:
                 reject("ambiguous_alternative", pending[owner], external[ls[b]][0])
                 continue
             entity, numbers = external[ls[b]]
@@ -674,7 +712,9 @@ def symbol_results(glyphs, children, entities, rules, bounds, room_index, sheet,
         row = glyph.entity
         source = list({e.entity_id: e for e in glyph.evidence_entities}.values())
         template = glyph.template
-        if glyph.method == "LAYER_GLYPH" and not glyph.linked_labels:
+        # Generic equipment and legend-derived sockets require an actual identifier.
+        if not glyph.linked_labels and (glyph.method == "LAYER_GLYPH" or glyph.method in {"BLOCK_MARK", "LEGEND_ALIAS"}
+                or (glyph.method == "NAMED_BLOCK" and re.search(r"单网口|双网口|^AP$|摄像机|变焦镜头", row.block, re.I))):
             template = None
         if template is None and glyph.linked_labels:
             kind = glyph.linked_labels[0][1]
@@ -706,7 +746,10 @@ def symbol_results(glyphs, children, entities, rules, bounds, room_index, sheet,
             row.attributes.get("FACING") in ("FORWARD", "OUT") or template.get("orientationEvidence")
         ) else None
         room, room_method = room_index.locate(glyph.point, direction=direction, leader=glyph.leader_probe)
-        if glyph.method == "LAYER_GLYPH":
+        if glyph.method == "LEGEND_ALIAS":
+            level = "LOW"
+            warnings = ["依据本图图例推断，需核对符号"]
+        elif glyph.method == "LAYER_GLYPH":
             level = "LOW"
             warnings = ["图层几何和编号位置吻合，需复核符号类别"]
         else:
@@ -726,14 +769,19 @@ def symbol_results(glyphs, children, entities, rules, bounds, room_index, sheet,
             "blockName": row.block, "handle": row.handle, "layer": row.layer, "roomKey": room,
             "geometry": normal_paths(glyph.paths), **position(glyph.point, bounds),
             **proof(level, {"symbol": glyph.method, "identifier": glyph.label_method or "MISSING",
-                            "position": "INSERT_ORIGIN" if row.block else "GLYPH_GEOMETRY", "room": room_method,
+                            "position": "INSERT_ORIGIN" if row.block and not row.centered else "GLYPH_GEOMETRY", "room": room_method,
                             "identifierEvidence": glyph.identifier_evidence, "identifierConflict": glyph.identifier_conflict},
                     source, warnings, template),
         }
+        if direction:
+            instance["evidence"]["facing"] = [math.cos(rotation), math.sin(rotation)]
         instances.append(instance)
         if category == "INFORMATION_POINT" and options.detectInformationPoints and sheet.professional not in ("DETAIL", "SYSTEM_DIAGRAM"):
             identifiers_ = glyph.linked_labels[:16]
             count = max(len(identifiers_), min(int(template.get("portCount", 1)), 16))
+            if glyph.method == "NAMED_BLOCK" and "双网口" in row.block and len(identifiers_) == 1:
+                count = 1
+                warnings.append("双口面板仅找到一个编号，核对另一口")
             for i in range(count):
                 label = identifiers_[i] if i < len(identifiers_) else None
                 point_warnings = [*warnings, *([] if label else ["缺少编号，须人工填写"])]

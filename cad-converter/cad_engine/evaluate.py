@@ -66,6 +66,10 @@ def endpoints(row):
 
 
 def paired_quality(family, truth, predicted, profile):
+    if family == "rooms" and profile.get("roomMode") == "anchor":
+        if not truth.get("label") or truth["label"] != predicted.get("label"):
+            return None
+        return paired_quality("locations", truth, predicted, profile)
     if family in {"rooms", "routes"}:
         kind = "Polygon" if family == "rooms" else "LineString"
         actual, found = geometry(truth, kind), geometry(predicted, kind)
@@ -183,10 +187,11 @@ def evaluate(annotations, prediction, profile):
                                        matchedCodes=len(numbered), correctCodes=correct,
                                        codeAccuracy=correct / len(numbered) if numbered else None)
             if family == "rooms":
-                results[family].update(partition_errors(truth, detections, minimum_iou))
+                if profile.get("roomMode") != "anchor":
+                    results[family].update(partition_errors(truth, detections, minimum_iou))
                 overlaps = [paired_quality(family, a, b, profile) for a, b in pairs[family]]
                 named = [(a["label"], b.get("label")) for a, b in pairs[family] if a.get("label")]
-                results[family].update(meanMatchedIoU=sum(overlaps) / len(overlaps) if overlaps else None,
+                results[family].update(meanMatchedIoU=sum(overlaps) / len(overlaps) if overlaps and profile.get("roomMode") != "anchor" else None,
                                        matchedNames=len(named), correctNames=sum(a == b for a, b in named),
                                        nameAccuracy=sum(a == b for a, b in named) / len(named) if named else None)
             aggregate[family] = [a+b for a, b in zip(aggregate[family], values)]

@@ -123,7 +123,10 @@ const floorReviewIssue = computed(() => {
 });
 const selectedCandidateKey = ref('');
 const candidateFilter = ref('ALL');
-const filteredPoints = computed(() => visiblePoints.value.filter(p => candidateFilter.value === 'ALL' || (candidateFilter.value === 'UNCONFIRMED' && !p.confirmed) || (candidateFilter.value === 'ROOM' && !p.roomCandidateId) || (candidateFilter.value === 'COORDINATE' && p.coordinateSheetId !== currentFloor.value?.primarySheetId) || (candidateFilter.value === 'DUPLICATE' && currentFloor.value!.points.filter(q => q.proposedCode === p.proposedCode && q.selected && q.action === 'CREATE').length > 1)));
+function anchorReview(point: PointCandidate) {
+  return !point.confirmed && ['CHECK_ANCHOR', 'REVIEW_ANCHOR'].includes(String(point.evidence?.evidence?.room));
+}
+const filteredPoints = computed(() => visiblePoints.value.filter(p => candidateFilter.value === 'ALL' || (candidateFilter.value === 'ANCHOR' && anchorReview(p)) || (candidateFilter.value === 'UNCONFIRMED' && !p.confirmed) || (candidateFilter.value === 'ROOM' && !p.roomCandidateId) || (candidateFilter.value === 'COORDINATE' && p.coordinateSheetId !== currentFloor.value?.primarySheetId) || (candidateFilter.value === 'DUPLICATE' && currentFloor.value!.points.filter(q => q.proposedCode === p.proposedCode && q.selected && q.action === 'CREATE').length > 1)));
 const BATCH_LIMIT = 500;
 const showSkipped = ref(false);
 // Withdrawn candidates stay in the review but are hidden once the withdrawal has been saved,
@@ -171,6 +174,7 @@ const pendingIssues = computed(() => {
     { name: '未分配房间', kind: 'P', rows: points.filter(p => !p.roomCandidateId) },
     { name: '缺少系统 ID', kind: 'P', rows: points.filter(p => !p.proposedCode) },
     { name: '重复编号', kind: 'P', rows: points.filter(p => duplicate.has(p.proposedCode)) },
+    { name: '房名归属待核对', kind: 'P', rows: points.filter(anchorReview) },
     { name: '仅有编号文字', kind: 'P', rows: points.filter(p => p.evidence?.evidence?.identifier === 'LABEL_ONLY') }
   ].filter(group => group.rows.length).sort((a,b) => b.rows.length - a.rows.length);
 });
@@ -1556,7 +1560,7 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
               </el-tab-pane>
               <el-tab-pane :label="`信息点候选（${currentFloor.points.length}）`">
                 <div class="review-tools">
-                  <el-select v-model="candidateFilter" style="width: 160px" @change="clearPointSelection"><el-option label="全部点位" value="ALL" /><el-option label="待确认" value="UNCONFIRMED" /><el-option label="未分配房间" value="ROOM" /><el-option label="未配准主图" value="COORDINATE" /><el-option label="重复编号" value="DUPLICATE" /></el-select>
+                  <el-select v-model="candidateFilter" style="width: 160px" @change="clearPointSelection"><el-option label="全部点位" value="ALL" /><el-option label="房名归属待核对" value="ANCHOR" /><el-option label="待确认" value="UNCONFIRMED" /><el-option label="未分配房间" value="ROOM" /><el-option label="未配准主图" value="COORDINATE" /><el-option label="重复编号" value="DUPLICATE" /></el-select>
                   <el-button v-if="editable" :loading="assisting" @click="previewAssistance('CONFIRM_POINTS')">确认筛选中符合条件的点位</el-button>
                   <el-checkbox v-model="showSkipped">显示已不采用（{{ withdrawnPoints }}）</el-checkbox>
                 </div>
@@ -1576,7 +1580,7 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
                   <el-table-column label="纳入" width="60"><template #default="{ row }"><el-checkbox v-model="row.selected" aria-label="纳入发布" :disabled="!editable" @change="row.confirmed = false" /></template></el-table-column>
                   <el-table-column label="确认" width="60"><template #default="{ row }"><el-checkbox v-model="row.confirmed" aria-label="信息点已确认" :disabled="!editable || !row.selected || row.action === 'SKIP' || !row.roomCandidateId || !row.proposedCode || row.coordinateSheetId !== currentFloor.primarySheetId" /></template></el-table-column>
                   <el-table-column label="信息点" min-width="180"><template #default="{ row }"><div>{{ row.cadLocalId || '待编号' }} · <TypeIcon v-if="row.serviceType" point :code="row.serviceType" /> {{ pointCatalog.label(row.serviceType) }}</div><div class="candidate-code">{{ row.proposedCode }}</div></template></el-table-column>
-                  <el-table-column label="所属房间" min-width="140"><template #default="{ row }">{{ currentFloor.rooms.find(r => r.id === row.roomCandidateId)?.proposedName || '未分配' }}<div v-if="row.coordinateSheetId !== currentFloor.primarySheetId" class="muted">待配准主图</div></template></el-table-column>
+                  <el-table-column label="所属房间" min-width="140"><template #default="{ row }">{{ currentFloor.rooms.find(r => r.id === row.roomCandidateId)?.proposedName || '未分配' }}<div v-if="anchorReview(row)" class="muted">待核对 · 图纸建议 {{ row.evidence?.evidence?.anchorName }}</div><div v-if="row.coordinateSheetId !== currentFloor.primarySheetId" class="muted">待配准主图</div></template></el-table-column>
                   <el-table-column label="处理" width="80"><template #default="{ row }">{{ row.mergedIntoId ? '合并' : row.action === 'SKIP' ? '跳过' : '新建' }}</template></el-table-column>
                   <el-table-column label="操作" :width="editable ? 162 : 124" fixed="right">
                     <template #default="{ row }">
@@ -1617,6 +1621,12 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
           <section v-if="selectedEvidence" class="candidate-evidence">
             <strong>{{ selectedEvidence.proposedCode || '待编号' }} · {{ selectedEvidence.confidenceLevel || '历史候选' }}</strong>
             <p v-if="selectedEvidence.issueMessage">{{ selectedEvidence.issueMessage }}</p>
+            <div v-if="selectedEvidence.evidence?.evidence?.anchorName" class="muted">
+              房名定位 · {{ selectedEvidence.evidence.evidence.anchorName }} · 图内距离 {{ selectedEvidence.evidence.evidence.anchorDistanceMm }} mm
+              <div>相交墙线 {{ selectedEvidence.evidence.evidence.wallCrossings }} 条</div>
+              <div v-if="selectedEvidence.evidence.evidence.alternativeNames?.length">备选 {{ selectedEvidence.evidence.evidence.alternativeNames.join('、') }}</div>
+              仅供复核，不代表房间实际范围
+            </div>
             <template v-for="(value, field) in selectedEvidence.evidence?.evidence" :key="field"><div v-if="typeof value === 'string'">{{ field }} · {{ value }}</div></template>
             <p v-if="selectedEvidence.evidence?.sourceHandles?.length">图元 {{ selectedEvidence.evidence.sourceHandles.join('、') }}</p>
             <el-button v-if="selectedEvidence.evidence?.mergeSuggestions?.length" link @click="tab = 'report'">查看融合报告</el-button>

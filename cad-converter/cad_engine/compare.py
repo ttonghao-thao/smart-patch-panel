@@ -27,6 +27,9 @@ def summarize(directory):
             "points": len(points), "symbols": len(rows["symbols"]),
             "linked": sum(bool(p.get("symbolKey")) for p in points),
             "missingCode": sum(not p.get("localId") for p in points),
+            "anchorCandidates": sum(r.get("evidence", {}).get("name") == "ROOM_ANCHOR" for r in rooms),
+            "anchorSuggestions": sum(p.get("evidence", {}).get("room") in {"ROOM_ANCHOR", "CHECK_ANCHOR"} for p in points),
+            "anchorReview": sum(p.get("evidence", {}).get("room") == "REVIEW_ANCHOR" for p in points),
             "roomSuggestions": sum(bool(p.get("roomKey")) for p in points),
         }
     return report["summary"]["checksumSha256"], sheets, report["performance"]

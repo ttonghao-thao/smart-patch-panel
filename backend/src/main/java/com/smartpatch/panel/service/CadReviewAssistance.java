@@ -22,7 +22,7 @@ final class CadReviewAssistance {
     private static final Set<String> POINT_FIELDS = Set.of("proposedCode", "serviceType", "roomCandidateId", "action", "selected", "confirmed", "xPercent", "yPercent", "coordinateSheetId", "mergedIntoId");
     /** Methods proving that a recognized symbol stands behind a point identifier. */
     private static final Set<String> SYMBOL_METHODS = Set.of("BLOCK_TEMPLATE", "NAMED_BLOCK", "VECTOR_TEMPLATE",
-        "IMAGE_TEMPLATE", "LAYER_GLYPH", "BLOCK_IDENTIFIER");
+        "IMAGE_TEMPLATE", "BLOCK_MARK", "LAYER_GLYPH", "BLOCK_IDENTIFIER");
 
     /** The code lets a reviewer select every candidate held back for the same reason. */
     private record Issue(String code, String message) { }
@@ -85,6 +85,28 @@ final class CadReviewAssistance {
         }
     }
 
+    private static Map<String, Object> proofOf(Map<String, Object> row) {
+        return row.get("evidence") instanceof Map<?, ?> outer && outer.get("evidence") instanceof Map<?, ?> proof
+            ? cast(proof) : Map.of();
+    }
+
+    private static boolean atOriginalPosition(Map<String, Object> row, Object position) {
+        if (!(position instanceof List<?> xy) || xy.size() != 2) return false;
+        for (int i = 0; i < 2; i++) {
+            if (!(xy.get(i) instanceof Number source) || !(row.get(i == 0 ? "xPercent" : "yPercent") instanceof Number current)
+                || !(Math.abs(source.doubleValue() - current.doubleValue()) <= .0001)) return false;
+        }
+        return true;
+    }
+
+    private static Issue anchorIssue(Map<String, Object> point) {
+        var placement = proofOf(point);
+        if ("CHECK_ANCHOR".equals(placement.get("room")) || "REVIEW_ANCHOR".equals(placement.get("room"))) {
+            return new Issue("ANCHOR_REVIEW", "房名或路径存在歧义，需人工核对");
+        }
+        return null;
+    }
+
     private static Issue assignByBoundary(Map<String, Object> point, Map<String, Object> floor,
                                           List<Map<String, Object>> rooms, Long focus) {
         Issue invalid = coordinateIssue(point, floor);
@@ -101,6 +123,11 @@ final class CadReviewAssistance {
             hit = id(room.get("id"));
         }
         Long prior = id(point.get("roomCandidateId"));
+        Issue ambiguity = anchorIssue(point);
+        if (ambiguity != null) return ambiguity;
+        if (hit == null && prior != null && "ROOM_ANCHOR".equals(proofOf(point).get("room"))) {
+            hit = prior; // pointIssue revalidates identity and both positions after overlay
+        }
         if (hit == null) return new Issue("POINT_WITHOUT_BOUNDARY", "未落入有效房间边界，请核对原图或框选分配");
         if (prior != null && !prior.equals(hit)) return new Issue("POINT_ROOM_CHANGED", "归属与边界不符，保留原归属待核对");
         if (focus != null && !focus.equals(hit)) return new Issue("OTHER_ROOM", "属于其他房间");
@@ -313,13 +340,24 @@ final class CadReviewAssistance {
         if (points.stream().anyMatch(p -> active(p) && "CREATE".equals(p.get("action")) && !Objects.equals(p.get("id"), point.get("id")) && code.equals(p.get("proposedCode")) && floors.stream().anyMatch(f -> active(f) && Objects.equals(f.get("id"), p.get("floorCandidateId"))) ) ) return new Issue("POINT_CODE_DUPLICATE", "信息点ID重复，请合并或分别编号");
         var room = rooms.stream().filter(r -> Objects.equals(id(r.get("id")), id(point.get("roomCandidateId")))).findFirst().orElse(null);
         if (room == null || !active(room)) return new Issue("POINT_WITHOUT_ROOM", "尚未分配有效的同楼层房间");
+        var placement = proofOf(point);
+        Issue ambiguity = anchorIssue(point);
+        if (ambiguity != null) return ambiguity;
+        if ("ROOM_ANCHOR".equals(placement.get("room")) &&
+            (!Objects.equals(placement.get("anchorName"), room.get("proposedName"))
+            || !Objects.equals(room.get("coordinateSheetId"), point.get("coordinateSheetId"))
+            || !atOriginalPosition(room, placement.get("anchorPosition"))
+            || !atOriginalPosition(point, placement.get("pointPosition"))
+            || Boolean.TRUE.equals(point.get("reviewProtected")))) {
+            return new Issue("ANCHOR_CHANGED", "归属或位置已调整，请核对当前房间");
+        }
         if (!Boolean.TRUE.equals(room.get("confirmed")) || roomIssue(room, floor, rooms, existingRooms) != null) return new Issue("POINT_ROOM_UNCONFIRMED", "所属房间尚未完成有效复核");
         return null;
     }
 
     /**
      * Evidence below the highest level. A point needs a recognized symbol behind its identifier, so text-only
-     * candidates never enter batch confirmation; a room needs a named closed boundary. Accepted rows are suggested.
+     * candidates never enter batch confirmation; a room needs a named boundary or validated label anchor. Accepted rows are suggested.
      */
     private static Issue evidenceIssue(Map<String, Object> row, boolean room) {
         if (!row.containsKey("confidenceLevel") && !row.containsKey("evidence")) return null;
@@ -327,6 +365,9 @@ final class CadReviewAssistance {
             ? cast(details) : null;
         if (proof == null) return new Issue("LOW_EVIDENCE", "识别证据须逐项核对");
         if (room) {
+            if ("LABEL_ONLY".equals(proof.get("boundary")) && "ROOM_ANCHOR".equals(proof.get("name"))
+                && Objects.equals(row.get("sourceText"), row.get("proposedName"))
+                && atOriginalPosition(row, proof.get("anchorPosition"))) return null;
             if ("LABEL_ONLY".equals(proof.get("boundary"))) return new Issue("ROOM_LABEL_ONLY", "只有房间名称，没有可校验的闭合边界，请对照原图逐项确认");
             if (!"ENCLOSED_LABEL".equals(proof.get("name"))) return new Issue("ROOM_UNNAMED", "房间边界内没有房间名称，可能是墙体碎片或无名空间");
             List<?> warnings = ((Map<?, ?>) row.get("evidence")).get("warnings") instanceof List<?> values ? values : List.of();

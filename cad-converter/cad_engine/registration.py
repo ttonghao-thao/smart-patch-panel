@@ -109,6 +109,18 @@ def align(results, refs, issues):
             if 0 <= px <= 100 and 0 <= py <= 100:
                 item.update(floorX=float(x), floorY=float(y), floorXPercent=px, floorYPercent=py,
                             coordinateSheetKey=primary["key"], transformVersion=1)
+        by_room = {r["key"]: r for r in row["rooms"]}
+        for item in (*row["rooms"], *row["points"]):
+            proof = item.get("evidence", {})
+            if "anchorPosition" not in proof or "floorXPercent" not in item:
+                continue
+            if "pointPosition" in proof:
+                proof["pointPosition"] = [item["floorXPercent"], item["floorYPercent"]]
+                source = by_room.get(item.get("roomKey"))
+                if source and "floorXPercent" in source:
+                    proof["anchorPosition"] = [source["floorXPercent"], source["floorYPercent"]]
+            else:
+                proof["anchorPosition"] = [item["floorXPercent"], item["floorYPercent"]]
         for group in (row["points"], row["rooms"]):
             for item in group:
                 if item.get("floorX") is None:

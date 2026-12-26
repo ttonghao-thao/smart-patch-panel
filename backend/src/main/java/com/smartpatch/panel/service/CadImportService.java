@@ -642,6 +642,25 @@ public class CadImportService {
             }
             recognitionData.storeExtras(sheetId, sheet);
         }
+        // Fresh imports only. Never redirect an edited draft. Require a unique
+        // co-located name on the registered primary sheet, not just equal text.
+        jdbcTemplate.update("""
+            with matches as (
+                select r.id, min(m.id) as main_id
+                from cad_room_candidates r join cad_floor_candidates f on f.id = r.floor_candidate_id
+                join cad_room_candidates m on m.floor_candidate_id = f.id and m.source_sheet_id = f.primary_sheet_id
+                    and m.source_text = r.source_text and m.selected
+                    and abs(m.x_percent-r.x_percent) < 0.05 and abs(m.y_percent-r.y_percent) < 0.05
+                where r.job_id = ? and r.source_sheet_id <> f.primary_sheet_id
+                    and r.coordinate_sheet_id = f.primary_sheet_id and trim(r.source_text) <> ''
+                group by r.id having count(*) = 1
+            ), duplicates as (
+                update cad_room_candidates r set selected=false, action='SKIP'
+                from matches x where r.id=x.id returning r.id, x.main_id
+            )
+            update cad_info_point_candidates p set room_candidate_id=d.main_id
+            from duplicates d where p.room_candidate_id=d.id and p.job_id=?
+            """, id, id);
         for (Map<String, Object> mapping : list(parsed.get("symbolMappings"))) {
             jdbcTemplate.update("""
                 insert into cad_symbol_mappings(job_id, source_pattern, service_type) values (?, ?, ?) on conflict do nothing

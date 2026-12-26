@@ -202,7 +202,7 @@ async function installBatchApi(page: Page, reply: (path: string, body: Record<st
         evidence: { evidence: { symbol: 'LAYER_GLYPH', identifier: 'LOCAL_OPTIMAL_MATCH' }, warnings: [] }, xPercent: 30, yPercent: 30 },
       { ...shared, id: 9, proposedCode: 'D9', cadLocalId: 'D9', serviceType: 'DATA', roomCandidateId: null, confidenceLevel: 'LOW',
         evidence: { evidence: { identifier: 'LABEL_ONLY', room: 'REVIEW_REQUIRED' }, warnings: [] }, xPercent: 40, yPercent: 40 },
-      { ...shared, id: 10, proposedCode: 'D10', cadLocalId: 'D10', serviceType: 'DATA', roomCandidateId: null, xPercent: 85, yPercent: 85 }
+      { ...shared, id: 10, proposedCode: 'D10', cadLocalId: 'D10', serviceType: 'DATA', roomCandidateId: null, evidence: { evidence: { room: 'REVIEW_ANCHOR', anchorName: '仪器室', alternativeNames: ['分析室'], anchorDistanceMm: 1200, wallCrossings: 1 } }, xPercent: 85, yPercent: 85 }
     ]
   };
   const calls: Call[] = [];
@@ -381,4 +381,16 @@ test('retry rejects duplicate floors and submits the chosen order without editin
   await submit.click();
   await expect.poll(() => scopes).toEqual(['2,-1,1']);
   expect(calls.filter(c => c.path === 'review')).toHaveLength(0);
+});
+
+test('filters ambiguous room anchors and displays competing evidence', async ({ page }) => {
+  await installBatchApi(page);
+  await page.getByRole('tab', { name: /信息点候选/ }).click();
+  await page.getByRole('tabpanel', { name: /信息点候选/ }).getByText('全部点位', { exact: true }).click();
+  await page.getByRole('option', { name: '房名归属待核对' }).click();
+  await expect(roomRow(page, 'D7')).toHaveCount(0);
+  const point = roomRow(page, 'D10');
+  await expect(point).toContainText('仪器室');
+  await point.getByRole('button', { name: '定位' }).click();
+  await expect(page.locator('.candidate-evidence')).toContainText('备选 分析室');
 });

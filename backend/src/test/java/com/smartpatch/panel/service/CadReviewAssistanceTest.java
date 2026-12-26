@@ -277,4 +277,23 @@ class CadReviewAssistanceTest {
         floor.put("proposedFloorNo", 2);
         assertFalse(CadReviewAssistance.mappingKey(job, floor, 2).isEmpty());
     }
+
+    @Test void anchorPreviewChecksOriginalNameAndPositionsAndRefusesAmbiguousPlacement() {
+        var r = room(2L, "仪器室");
+        evidence(r, "LOW", Map.of("boundary", "LABEL_ONLY", "name", "ROOM_ANCHOR", "anchorPosition", List.of(20,30)));
+        var p = point(3L, "D1", 2L);
+        var proof = row("symbol", "NAMED_BLOCK", "identifier", "LOCAL_OPTIMAL_MATCH", "room", "ROOM_ANCHOR",
+            "anchorName", "仪器室", "anchorPosition", List.of(20,30), "pointPosition", List.of(25,35));
+        evidence(p, "MEDIUM", proof);
+        var data = job(List.of(r), List.of(p));
+        assertTrue(rows(preview(data, request("CONFIRM_FLOOR")), "skipped").isEmpty());
+        p.put("xPercent", 26);
+        assertEquals("ANCHOR_CHANGED", rows(preview(data, request("CONFIRM_ALL")), "skipped").get(0).get("code"));
+        proof.put("room", "CHECK_ANCHOR");
+        assertEquals("ANCHOR_REVIEW", rows(preview(data, request("CONFIRM_ALL")), "skipped").get(0).get("code"));
+        assertEquals("ANCHOR_REVIEW", rows(preview(data, request("CONFIRM_FLOOR")), "skipped").get(0).get("code"));
+        proof.put("room", "REVIEW_ANCHOR");
+        p.put("roomCandidateId", null);
+        assertEquals("ANCHOR_REVIEW", rows(preview(data, request("CONFIRM_FLOOR")), "skipped").get(0).get("code"));
+    }
 }

@@ -15,10 +15,11 @@ from .entities import Entity
 from .sheets import TITLE_RE, percent, size, title_text
 
 ROOM_LABELS = re.compile(
-    r"办公室|会议室|机房|值班室|配电间|弱电间|配线间|设备间|库房|储藏|档案|财务|主任|院长|护士|病房|诊室|"
+    r"^(?:[一-龥A-Za-z0-9]{1,12}(?:室|间|仓库|通道|厅|库)\d{0,2}|男卫|女卫|更衣)$|办公室|会议室|机房|值班室|配电间|弱电间|配线间|设备间|库房|储藏|档案|财务|主任|院长|护士|病房|诊室|"
     r"治疗室|卫生间|大厅|走廊|电梯|楼梯|前室|休息室|接待室|教室|实验室|控制室|监控室|"
     r"(?i:office|meeting|server room|wiring room|corridor|classroom|lobby)|\d{2,4}[A-Z]?室"
 )
+SHORT_SPACES = {"垫料", "饲料", "缓冲", "一更", "二更", "医废", "样品", "供试品"}
 SPACE_TYPES = (
     ("SERVER_ROOM", r"服务器|数据机房|数据中心|SERVER"),
     ("WIRING_ROOM", r"弱电间|配线|WIRING|弱电机房"),
@@ -99,7 +100,7 @@ def door_bridges(segments, doors, tolerance, diagonal):
 
 # Distinguish references to other spaces from actual names, even on a room-label layer.
 INSTRUCTION = re.compile(r"引至|引自|详见|示意|设权限|说明|接至|电梯头|需专业|注[:：]|(?:排风|送风|回风)(?!井|机房)")
-SPACE_NAME = re.compile(r"大堂|洽谈室|仓库|报告厅|备餐间|厨房|包间|活动区|母婴室|茶水间|休闲区|开放办公区|"
+SPACE_NAME = re.compile(r"^(?:[一-龥]{2,8}中心|电生理|液相色谱|水分分析|液体\d+|固体\d+|饲养\d+|文印|行政|人事|休闲阅读|茶水区|[一-龥]{2,8}部|露台)$|大堂|洽谈室|仓库|报告厅|备餐间|厨房|包间|活动区|母婴室|茶水间|休闲区|开放办公区|"
                         r"会议区|库区|接待区|休息区|库房|排风井|送风井|电井|管井|冷库|^\d+人会议$")
 
 
@@ -194,6 +195,12 @@ def detect_rooms(entities: list[Entity], bounds, layer, issues, trace=None, unit
         e for e in entities if e.point and e.text and len(e.text.strip()) <= 80 and not TITLE_RE.search(title_text(e.text))
         and (ROOM_LABELS.search(e.text) or SPACE_NAME.search(e.text.strip()) or (layer(e) == "ROOM_LABEL" and re.search(r"[\w\u4e00-\u9fff]", e.text)))
     ]
+    # Short functional labels are ambiguous outside a layer already used
+    # repeatedly for room names. Keep them review-only even in context.
+    name_layers = Counter(e.layer for e in labels)
+    known = {e.entity_id for e in labels}
+    labels.extend(e for e in entities if e.point and e.entity_id not in known and name_layers[e.layer] >= 4
+                  and e.text.strip() in SHORT_SPACES)
     instructions = [e for e in labels if INSTRUCTION.search(e.text)]
     if instructions:
         issues.append({"code": "ROOM_INSTRUCTION_TEXT", "message": f"{len(instructions)} 条疑似施工说明未用作房名",
@@ -310,7 +317,14 @@ def detect_rooms(entities: list[Entity], bounds, layer, issues, trace=None, unit
         trace.update(wallSegments=segments, doorBridges=bridges, rejectedPolygons=dict(excluded),
                      polygonize={"cells": len(cells.geoms), "cuts": len(cuts.geoms),
                                  "dangles": len(dangles.geoms), "invalidRings": len(invalid.geoms)})
-    return rooms, RoomIndex(geometry, diagonal)
+    index = RoomIndex(geometry, diagonal)
+    # Some architectural drawings place partitions on a stair layer. Long
+    # strokes are barriers only, never new polygons or room entities.
+    extra = [(a, b) for e in entities if re.search(r"(?:^|-)STAIR$|楼梯", e.layer, re.I)
+             and e.kind in {"LINE", "LWPOLYLINE", "POLYLINE"}
+             for path in e.paths for a, b in pairwise(path) if math.dist(a, b) > diagonal * .015]
+    index.walls = [*segments, *extra[:max(0, MAX_SEGMENTS-len(segments))]]
+    return rooms, index
 
 
 def stable_key(identity):
@@ -336,6 +350,7 @@ class RoomIndex:
     def __init__(self, pairs, diagonal):
         self.tree = STRtree([pair[0] for pair in pairs])
         self.pairs = pairs
+        self.walls = []
         self.near = diagonal * .00045
 
     def locate(self, xy, direction=None, leader=None):
@@ -351,3 +366,145 @@ class RoomIndex:
             if len(inside) == 1:
                 return None, "REVIEW_" + evidence
         return None, "AMBIGUOUS_BOUNDARY" if near else "NO_CONTAINING_ROOM"
+
+
+def partition_clues(rows, diagonal):
+    """Recognise repeated parallel stroke pairs on mislabelled background layers.
+    They can veto a shortcut but never generate candidates or change CAD visibility.
+    """
+    groups = {}
+    for e in rows:
+        if e.kind != "LINE" or not e.parent_id or not e.paths:
+            continue
+        a, b = e.paths[0]
+        if math.dist(a, b) < diagonal*.025:
+            continue
+        for axis in (0, 1):
+            if abs(a[axis]-b[axis]) < diagonal*.00001:
+                low, high = sorted((a[1-axis], b[1-axis]))
+                group = groups.setdefault((e.layer, e.parent_id, axis), [])
+                group.append((a[axis], low, high))
+    barriers = []
+    for (_, _, axis), strokes in groups.items():
+        centers = []
+        strokes.sort()
+        for (x, y, end), (xx, yy, stop) in pairwise(strokes):
+            if not diagonal*.00025 < xx-x < diagonal*.003:
+                continue
+            if min(end, stop)-max(y, yy) < .8*max(end-y, stop-yy):
+                continue
+            mid = (x+xx)/2
+            centers.append(tuple((mid, v) if axis == 0 else (v, mid) for v in (max(y, yy), min(end, stop))))
+        if len(centers) >= 4:
+            barriers.extend(centers)
+    return barriers[:MAX_SEGMENTS]
+
+
+def suggest_anchors(rooms, points, walls, diagonal, unit_code):
+    """Local, same-sheet suggestions only. Never manufacture room geometry."""
+    mm = {1: 25.4, 2: 304.8, 4: 1., 5: 10., 6: 1000.}.get(unit_code)
+    if not mm:
+        return
+    anchors = []
+    for room in rooms:
+        name = room["text"]
+        if not name or re.search(r"井$|电梯|楼梯| / |排风|引至", name) or "房间边界重叠" in room["warnings"]:
+            continue
+        if name not in SHORT_SPACES and room["evidence"]["boundary"] == "LABEL_ONLY":
+            room["evidence"].update(name="ROOM_ANCHOR", anchorPosition=[room["xPercent"], room["yPercent"]])
+            room["issueMessage"] = "房名定位，未推断房间范围"
+        anchors.append(room)
+    if not anchors or not points:
+        return
+    coords = [(r["sourceX"], r["sourceY"]) for r in anchors]
+    index = cKDTree(coords)
+    obstacles = STRtree([LineString(segment) for segment in walls])
+    radius = min(12000 / mm, diagonal * .18)
+    walking = walking_distances(coords, points, walls, mm)
+    for n, point in enumerate(points):
+        proof = point["evidence"] = point["evidence"].copy()
+        if not point.get("symbolKey") or point.get("roomKey") or proof.get("room") != "NO_CONTAINING_ROOM":
+            continue
+        xy = (point["sourceX"], point["sourceY"])
+        choices = []
+        for dist, i in zip(*index.query(xy, k=6, distance_upper_bound=radius)):
+            if not math.isfinite(dist):
+                continue
+            line = LineString([xy, coords[i]])
+            # Ignore the mounting surface immediately under the symbol.
+            start = line.interpolate(min(180/mm, dist*.25))
+            hits = obstacles.query(LineString([start, coords[i]]), predicate="crosses")
+            travel = walking[i][n] if i in walking else math.inf
+            score = dist * mm + min(4, len(hits))*2400
+            if math.isfinite(travel):
+                score = .4*dist*mm + .6*travel + min(2, len(hits))*450
+            # Use only a template/attribute-backed facing, never generic INSERT rotation.
+            facing = proof.get("facing")
+            if facing and dist:
+                cosine = sum((q-p)*v for p, q, v in zip(xy, coords[i], facing)) / dist
+                score += max(0., -cosine) * 1800
+            choices.append((float(score), int(i), len(hits), float(dist*mm)))
+        if not choices:
+            continue
+        choices.sort()
+        score, i, crossings, distance = choices[0]
+        margin = choices[1][0]-score if len(choices)>1 else radius*mm-score
+        owner = anchors[i]
+        proof.update(anchorName=owner["text"], anchorDistanceMm=round(distance), wallCrossings=crossings,
+                     alternativeNames=[anchors[j]["text"] for _, j, _, _ in choices[1:3]])
+        walk = walking[i][n] if i in walking else math.inf
+        if math.isfinite(walk):
+            proof["walkMm"] = round(walk)
+        # Ceiling APs often serve an unnamed corridor. A distant room label
+        # across a doorway is not sufficient evidence of installation there.
+        remote_ap = (point.get("serviceType") == "AP" and
+                     (crossings or (distance > 3000 and owner["spaceType"] not in {"PUBLIC_AREA", "CORRIDOR"})))
+        if (remote_ap or (crossings and (walk > 10000 or margin < 900)) or margin < 400 or distance > 8500
+                or (not math.isfinite(walk) and distance > 5000)):
+            proof["room"] = "REVIEW_ANCHOR"
+            point["issueMessage"] = "；".join([*point["warnings"], "路径或候选有歧义，请核对房名"])
+            continue
+        strong = (owner["text"] not in SHORT_SPACES and not crossings and margin >= 1800 and distance <= 4500 and len(walls) > 0
+                  and (point.get("serviceType") == "DATA" or distance <= 2700)
+                  and math.isfinite(walk) and walk <= distance*1.6 + 200
+                  and not proof.get("identifierConflict") and point.get("localId")
+                  and proof.get("symbol") in {"NAMED_BLOCK", "BLOCK_TEMPLATE"})
+        proof.update(room="ROOM_ANCHOR" if strong else "CHECK_ANCHOR",
+                     anchorPosition=[owner["xPercent"], owner["yPercent"]],
+                     pointPosition=[point["xPercent"], point["yPercent"]])
+        point["roomKey"] = owner["key"]
+        point["warnings"] = [w for w in point["warnings"] if w != "房间归属待确认"]
+        point["issueMessage"] = "；".join([*point["warnings"], "房名定位建议：" + owner["text"]])
+
+
+def walking_distances(coords, points, walls, mm):
+    """Bounded four-neighbour visibility grid. Never cross rasterized walls."""
+    from scipy.sparse import csr_matrix
+    from scipy.sparse.csgraph import dijkstra
+
+    if not walls or not coords or not points or len(coords) > 128 or len(points) > 5000:
+        return {}
+    locations = np.array([*coords, *((p["sourceX"], p["sourceY"]) for p in points)])
+    pitch = 160 / mm
+    low = locations.min(axis=0) - 3*pitch
+    size = (locations.max(axis=0)-low)/pitch
+    if size.max() > 550:
+        return {}
+    width, height = np.ceil(size).astype(int)+4
+    mask = np.zeros((height, width), np.uint8)
+    lines = np.rint((np.array(walls)-low)/pitch).clip(-1e6, 1e6).astype(np.int32)
+    cv2.polylines(mask, list(lines), False, 1, 1)
+    ids = np.arange(mask.size).reshape(mask.shape)
+    a = np.r_[ids[:-1].ravel(), ids[:, :-1].ravel()]
+    b = np.r_[ids[1:].ravel(), ids[:, 1:].ravel()]
+    keep = (mask.flat[a] | mask.flat[b]) == 0
+    graph = csr_matrix((np.ones(keep.sum()), (a[keep], b[keep])), shape=(mask.size,)*2)
+    graph = graph + graph.T
+    x, y = np.rint((locations-low)/pitch).astype(int).T
+    cells = ids[y, x]
+    result = {}
+    for i, cell in enumerate(cells[:len(coords)]):
+        if not mask.flat[cell]:
+            distances = dijkstra(graph, indices=cell, limit=75)
+            result[i] = distances[cells[len(coords):]]*160
+    return result

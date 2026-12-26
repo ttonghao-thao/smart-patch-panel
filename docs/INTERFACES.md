@@ -253,6 +253,8 @@ GET `/api/reports/{type}`、`/{type}/export`和`/{type}/drilldown`使用相同�
 
 ### CAD
 
+[CAD-12](changes/2026-12-26-cad12.md) 沿用 V2 和 V36，以下均为候选 `evidence.evidence` 的可选证据。房间 `name=ROOM_ANCHOR` 配合 `boundary=LABEL_ONLY` 表示房名定位。点位 `room` 可为 `ROOM_ANCHOR`（强建议，复核通过才可批量确认）、`CHECK_ANCHOR`（预填待核）、`REVIEW_ANCHOR`（保留线索，不预填）。`anchorName`、`alternativeNames`、`anchorDistanceMm`、`wallCrossings`、`walkMm`、`facing` 分别为原房名、备选名称、图内直线距离、相交墙线数、网格路径长度及方向。距离单位毫米。已配准的 `pointPosition` 和 `anchorPosition` 使用主图百分比坐标对。符号证据增加 `BLOCK_MARK` 和 `LEGEND_ALIAS`。复核可返回 `ANCHOR_REVIEW`（待核）及 `ANCHOR_CHANGED`（原建议需复验）。原图证据与用户当前选择分开保留。
+
 [CAD-11](changes/2026-12-26-cad11.md) 在 V2 上增加以下可选字段。需同步升级转换器、后端及前端。
 
 - `POST /api/cad/imports` 可附 multipart `floorNumbers`，`POST /api/cad/imports/{id}/parse` 可附同名 query。使用逗号分隔的有序非零整数，最多 80 个，不可重复。上传省略时选全部，重试省略则沿用上次非局部范围，显式空值 `?floorNumbers=` 恢复整图。指定楼层无主图时明确失败。结果主图楼层集合与指定范围不一致则不入库，范围外图框不列为移除。局部 `recognize-region` 可传布尔 `pointsOnly`，不生成房间、设备和管线的新增或移除建议。
@@ -287,7 +289,7 @@ CAD 任务上传使用 `POST /api/cad/imports`，multipart 参数为已有 `buil
 
 批量删除与单项删除共用同一套依赖规则。候选已不存在、存在跨任务引用、房间已用于新建机柜时列为阻断项，不尝试删除。执行时没有可删项则不改动数据、不递增版本；有可删项时只递增一次复核版本并写一条 `CAD_CANDIDATE_DELETE` 审计，记录删除清单和阻断项。阻断原因处理并保存后可再次选择。
 
-`/assistance` 预览的 `changes` 每项带 `tier`：`HIGH` 为识别置信度最高档且证据完整；`SUGGESTED` 为置信度低于最高档，但符号与编号证据齐全。响应的 `suggested` 是建议确认的数量。`skipped` 每项带稳定原因码 `code`，以 [CadReviewAssistance.java](../backend/src/main/java/com/smartpatch/panel/service/CadReviewAssistance.java) 为准，前端据此按原因成组选中。文字类疑点、编号冲突、缺编号证据和缺房间边界继续留在人工处理。建议确认与原有一键确认走同一个 `review` 保存，发布校验不变。
+`/assistance` 预览的 `changes` 每项带 `tier`：`HIGH` 为识别置信度最高档且证据完整；`SUGGESTED` 为置信度低于最高档，但符号与编号证据齐全。响应的 `suggested` 是建议确认的数量。`skipped` 每项带稳定原因码 `code`，以 [CadReviewAssistance.java](../backend/src/main/java/com/smartpatch/panel/service/CadReviewAssistance.java) 为准，前端据此按原因成组选中。文字类疑点、编号冲突、缺编号证据和缺可靠归属依据继续留在人工处理。建议确认与原有一键确认走同一个 `review` 保存，发布校验不变。
 
 既有 `review`、`candidates`、`registration`、`regions`、`assistance`、`floor-capacity`、`publish` 保留。已保存的 `reviewVersion` 控制写入，`publish` 使用 query 传版本。复核可以附带 `roomGeometries` 和 `decisions`，分别保存房间边界和资产/规划对象的动作。新建交换机时，发布请求可在 JSON 中按设备候选 ID 提供 `version/community/ipAddress`，这些值随现有设备管理流程使用。DTU 和电子配线架继续按已登记资产关联。显式两端端口证据可经现有规划校验建立规划连接。发布和业务绑定在同一个数据库事务。失败由该事务回滚。已发布数据的版本回退按 [部署恢复](DEPLOYMENT.md#cad-v2-升级) 核验。所有读操作需登录，写操作限 ADMIN 或 SUPER_ADMIN。 [Controller 和权限](../backend/src/main/java/com/smartpatch/panel/controller/CadImportController.java)
 

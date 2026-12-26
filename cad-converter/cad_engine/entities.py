@@ -43,6 +43,8 @@ class Entity:
     rotation: float = 0.
     scale: tuple[float, float, float] = (1., 1., 1.)
 
+    centered: bool = False
+
     def reference(self) -> dict:
         return {
             "entityId": self.entity_id, "sourceHandle": self.handle, "entityType": self.kind,
@@ -180,6 +182,7 @@ class Drawing:
                 block_path = (*blocks, key)
                 attrs = {a.dxf.tag.upper(): plain(a) for a in insert.attribs if a.is_alive}
                 refs = {a.dxf.tag.upper(): source_handle(a, f"attribute-{i}") for i, a in enumerate(insert.attribs) if a.is_alive}
+                start = len(result)
                 if instance_clip is None or instance_clip.covers(Point(point)):
                     result.append(Entity(insert, kind, handle, insert_id, layer, layout, point,
                                          bounds=(*point, *point), block=name, block_path=block_path,
@@ -192,6 +195,23 @@ class Drawing:
                         self.expand(child, layout, result, block_path, (insert_id,), point, layer, f"attribute-{i}", instance_clip)
                 for i, child in enumerate(insert.virtual_entities(skipped_entity_callback=self.skipped)):
                     self.expand(child, layout, result, block_path, (insert_id,), point, layer, str(i), instance_clip)
+                # A library block may have a base point far outside its visible symbol.
+                # Re-anchor only compact, marked symbols, never a whole background or an attribute block.
+                if not attrs and 2 <= len(result)-start <= 48 and result[start].entity_id == insert_id:
+                    parts = result[start+1:]
+                    marks = [e for e in parts if e.text.strip().upper() in {"AP", "D", "2D", "C", "EL", "KP"}]
+                    strokes = [e.bounds for e in parts if e.paths and e.bounds]
+                    if len(marks) == 1 and strokes and all(e.parent_id == insert_id for e in parts):
+                        xs, ys, xe, ye = zip(*strokes)
+                        lo, hi = (min(xs), min(ys)), (max(xe), max(ye))
+                        center = ((lo[0]+hi[0])/2, (lo[1]+hi[1])/2)
+                        span = math.dist(lo, hi)
+                        if span and math.dist(center, marks[0].point) <= span and math.dist(center, point) > 3*span:
+                            result[start].centered = True
+                            result[start].point = center
+                            result[start].bounds = (*lo, *hi)
+                            for child in parts:
+                                child.owner_point = center
             return
         try:
             paths = geometry(raw)
@@ -212,7 +232,7 @@ class Drawing:
             rotation = raw.dxf.get("rotation", 0.0) if kind in {"TEXT", "ATTRIB"} else raw.get_rotation() if kind == "MTEXT" else 0.
             result.append(Entity(raw, kind, handle, entity_id, layer, layout, point, paths,
                                  bounds, text, block_path=blocks, parent_id="/".join(parents) or None,
-                                 owner_point=owner_point, rotation=rotation))
+                                 owner_point=owner_point if kind == "ATTRIB" else None, rotation=rotation))
             self.coverage[kind] += 1
         except (ezdxf.DXFError, TypeError, AttributeError, ZeroDivisionError, ValueError):
             self.unsupported[kind] += 1

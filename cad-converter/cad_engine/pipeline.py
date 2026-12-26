@@ -20,7 +20,7 @@ from .ingestion import load
 from .registration import align, anchors, review_diagnostics
 from .rendering import render
 from .sheets import NON_PLANS, Sheet, SpatialSheetIndex, as_sheet, covers, discover, layer_inventory, size
-from .spaces import RoomIndex, detect_rooms
+from .spaces import RoomIndex, detect_rooms, partition_clues, suggest_anchors
 from .symbols import (
     builtin_templates, capture_selection, exclusions, gather, identifier_rules, match_glyphs, symbol_results,
 )
@@ -197,6 +197,10 @@ def run(request: ConvertRequest, output: Path, diagnostics=None):
             match_glyphs(glyphs, templates, option.enableImageMatching, sheet_issues)
             symbols, points, assets, groups = symbol_results(glyphs, children, recognition_rows, rules, sheet.bounds,
                                                              room_index, sheet, option, layer, sheet_issues, identifier_trace)
+            if rooms:
+                supplemental = partition_clues((e for e in sheet_rows if layer(e) == "IGNORE"
+                                                and metadata[e.layer]["evidence"] != "PROFILE" and metadata[e.layer]["visible"]), size(sheet.bounds))
+                suggest_anchors(rooms, points, room_index.walls + supplemental, size(sheet.bounds), unit_code)
             selection = request.selection
             selection_box = box(*selection.bounds) if selection and selection.bounds else None
             route_bounds = None
