@@ -3,6 +3,7 @@ package com.smartpatch.panel.service;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.smartpatch.panel.config.CadImportProperties;
@@ -329,12 +330,78 @@ class CadUploadPostgresTest {
         return run.jobId();
     }
 
+    @Test void mapOnlyKeepsPendingCandidatesOutOfAssetsAndPlans() {
+        long job = prepareTwoFloors();
+        long floor = jdbc.queryForObject("select min(id) from cad_floor_candidates", Long.class);
+        jdbc.update("update cad_room_candidates set confirmed=false, proposed_name='待命名空间'");
+        jdbc.update("update cad_info_point_candidates set confirmed=false, room_candidate_id=null, proposed_code='OLD'");
+        jdbc.update("insert into info_points(code,name) values ('OLD','原有点位')");
+        jdbc.update("""
+            insert into cad_route_candidates(sheet_id,engine_key,payload,decision)
+            select primary_sheet_id,'path','{}','{"action":"PLAN"}' from cad_floor_candidates where id=?
+            """, floor);
+        var preview = imports.previewPublish(job, floor);
+        assertEquals(List.of(), preview.get("issues"));
+        var changes = (Map<?, ?>) preview.get("changes");
+        assertEquals(List.of(Map.of("action","PENDING","count",1L)), changes.get("cad_info_point_candidates"));
+        assertEquals(List.of(Map.of("action","SKIP","count",1L)), changes.get("ROUTE"));
+        transactions.execute(status -> imports.publish(job, 1L, "qa", Map.of(), floor));
+        assertEquals(1, jdbc.queryForObject("select count(*) from map_assets where is_active", Integer.class));
+        assertEquals(0, jdbc.queryForObject("select count(*) from rooms", Integer.class));
+        assertEquals("OLD", jdbc.queryForObject("select code from info_points", String.class));
+        assertEquals(0, jdbc.queryForObject("select count(*) from cad_floor_plan_features", Integer.class));
+        assertEquals(2, jdbc.queryForObject("select count(*) from cad_info_point_candidates where selected and not confirmed", Integer.class));
+    }
+
+    @Test void onlyConfirmedRowsParticipateInDuplicateAndOwnershipChecks() {
+        long job = prepareTwoFloors();
+        long floor = jdbc.queryForObject("select min(id) from cad_floor_candidates", Long.class);
+        jdbc.update("update cad_room_candidates set confirmed=false where floor_candidate_id=?",floor);
+        var blocked = imports.previewPublish(job, floor);
+        assertTrue(blocked.get("issues").toString().contains("已确认房间"));
+        assertEquals(jdbc.queryForList("select id from cad_info_point_candidates where confirmed", Long.class),
+            blocked.get("blockingPointIds"));
+        jdbc.update("update cad_room_candidates set confirmed=true");
+        jdbc.update("""
+            insert into cad_info_point_candidates(job_id,floor_candidate_id,proposed_code)
+            select job_id,floor_candidate_id,proposed_code from cad_info_point_candidates where floor_candidate_id=?
+            """, floor);
+        assertEquals(List.of(), imports.previewPublish(job, floor).get("issues"));
+        transactions.execute(status -> imports.publish(job, 1L, "qa", Map.of(), floor));
+        assertEquals("P1", jdbc.queryForObject("select code from info_points", String.class));
+        assertEquals(1, jdbc.queryForObject("select count(*) from rooms", Integer.class));
+    }
+
+    @Test void generatedIdsFollowFinalFloorAcrossEditsAndPreserveManualCodes() {
+        long job = prepareTwoFloors();
+        var floor = CadRecognitionData.rows(imports.detail(job).get("floors")).get(0);
+        jdbc.update("""
+            update cad_info_point_candidates set source_sheet_id=coordinate_sheet_id, cad_local_id='D31',
+                service_type='DATA', proposed_code='QA-F1-DATA-D31',confirmed=false where floor_candidate_id=?
+            """, floor.get("id"));
+        jdbc.update("""
+            insert into cad_info_point_candidates(job_id,floor_candidate_id,source_sheet_id,cad_local_id,proposed_code)
+            select job_id,id,primary_sheet_id,'D32','MANUAL-F1-D32' from cad_floor_candidates where id=?
+            """, floor.get("id"));
+        floor.put("proposedFloorNo", 2);
+        transactions.execute(status -> imports.review(job, Map.of("reviewVersion",1,"floors",List.of(floor)), "qa"));
+        assertEquals("QA-F2-DATA-D31", jdbc.queryForObject("select proposed_code from cad_info_point_candidates where cad_local_id='D31'",String.class));
+        jdbc.update("update cad_info_point_candidates set proposed_code='QA-F1-DATA-D31', confirmed=true where cad_local_id='D31'");
+        var legacy = CadRecognitionData.rows(imports.detail(job).get("floors")).get(0);
+        assertEquals("QA-F2-DATA-D31", CadRecognitionData.rows(legacy.get("points")).get(0).get("floorAdjustedCode"));
+        assertTrue(imports.previewPublish(job, (Long) floor.get("id")).get("issues").toString().contains("原楼层"));
+        floor.put("proposedFloorNo", -1);
+        transactions.execute(status -> imports.review(job, Map.of("reviewVersion",2,"floors",List.of(floor)), "qa"));
+        assertEquals("QA-B1-DATA-D31", jdbc.queryForObject("select proposed_code from cad_info_point_candidates where cad_local_id='D31'",String.class));
+        assertEquals("MANUAL-F1-D32", jdbc.queryForObject("select proposed_code from cad_info_point_candidates where cad_local_id='D32'",String.class));
+    }
+
     @Test void publishesOneFloorImmediatelyThenReviewsAndPublishesTheOther() {
         long job = prepareTwoFloors();
         var ids = jdbc.queryForList("select id from cad_floor_candidates order by proposed_floor_no", Long.class);
         assertEquals("[]", imports.previewPublish(job, ids.get(0)).get("issues").toString());
         var partial = transactions.execute(status -> imports.publish(job, 1L, "qa", Map.of(), ids.get(0)));
-        assertEquals("NEEDS_REVIEW", partial.get("status"));
+        assertEquals("READY_TO_PUBLISH", partial.get("status"));
         assertEquals(1, jdbc.queryForObject("select count(*) from floors", Integer.class));
         assertEquals("P1", jdbc.queryForObject("""
             select p.code from info_points p join rooms r on r.id=p.room_id join floors f on f.id=r.floor_id

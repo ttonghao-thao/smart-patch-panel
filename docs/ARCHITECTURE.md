@@ -4,7 +4,7 @@
 
 ## 园区总图
 
-CAD 菜单子页 → CampusController → CampusImport 调用共享目录的转换器。总图只占用一次转换器互斥锁，忙时返回 503，不写楼层队列。Python 复用现有校验、DXF 审计和 Drawing；园区 DWG 在独立 Node 进程内展开为普通模型数据。总图进程组受内存、磁盘和最多 90 秒超时约束。解析完成后由 CampusService 事务写入图纸及首版草稿。失败清理上传文件，已提交原图按版本保留。CampusRouting 在后端生成候选，保存和发布按服务端图元重新验证。读取版本时返回持久化折线，浏览器不自行推算连接。见[实施与验收](changes/2026-12-27-gis01.md)。
+独立 GIS园区地图菜单 → CampusController → CampusImport 调用共享目录的转换器。总图只占用一次转换器互斥锁，忙时返回 503，不写楼层队列。Python 复用现有校验、DXF 审计和 Drawing；园区 DWG 在独立 Node 进程内展开为普通模型数据。总图进程组受内存、磁盘和最多 90 秒超时约束。解析完成后由 CampusService 事务写入图纸及首版草稿。失败清理上传文件，已提交原图按版本保留。CampusRouting 在后端生成候选，保存和发布按服务端图元重新验证。读取版本时返回持久化折线，浏览器不自行推算连接。见[实施与验收](changes/2026-12-27-gis01.md)。
 
 ## 运行模块
 
@@ -57,7 +57,7 @@ flowchart LR
 3. 正式控制：业务服务 → 命令/等待集合/映射目标准备 → Gateway → 协议完成主题 → 状态或超时。旧通用commands/run、cancel已返回410，不能作为控制入口。[NmsCommandDispatchService.java](../backend/src/main/java/com/smartpatch/panel/service/NmsCommandDispatchService.java)、[CommandActionController.java](../backend/src/main/java/com/smartpatch/panel/controller/CommandActionController.java)。
 4. SNMP：已配置资产 → 采集接口/MAC → 唯一物理绑定 → MAC分析和交换机端口变化诊断。VCT另走 CLI worker，不用SNMP模拟检测。[NmsSnmpPollingService.java](../backend/src/main/java/com/smartpatch/panel/service/NmsSnmpPollingService.java)、[NmsVctWorker.java](../backend/src/main/java/com/smartpatch/panel/service/vct/NmsVctWorker.java)。
 5. 规划：保存规划及PENDING → 提交后读取在线配线架观测 → 比对实测与期望 UID → 保存核验 → 推送变化。采集失败不回滚已保存的规划。[PlannedLinkVerificationWorker.java](../backend/src/main/java/com/smartpatch/panel/rack/PlannedLinkVerificationWorker.java)。
-6. Excel：预校验保存为有TTL和容量上限的进程内预览；提交先原子占用importId，再按行事务执行，整批可部分成功。CAD：Backend 在 PostgreSQL 事务内保存任务和规则快照，按 FIFO 原子领取一个执行记录。FastAPI 以共享目录文件锁约束单任务进程组，并通过执行令牌隔离进度、心跳、原图和派生文件。识别只生成候选。同一任务按楼层范围处理图框，转换器按源文件和处理版本复用展开索引及已完成图框。图框预览只读。首次多层识别可按已配准的完整楼层分批入库和复核，最终汇总只追加未入库图框。已有工作区重新识别走差异采纳。楼层匹配、点位归属、编号和分级确认在 Backend 的同一版本草稿中预演。管理员在 Spring 复核事务中按任务锁和版本删除单项、清理依赖并审计，保留原始识别批次。正式发布另行校验并在一个数据库事务中完成。[候选生命周期](decisions/ADR-035-cad-candidate-lifecycle.md)。[TemplateExcelImportService.java](../backend/src/main/java/com/smartpatch/panel/service/TemplateExcelImportService.java)、[CadImportService.java](../backend/src/main/java/com/smartpatch/panel/service/CadImportService.java)。
+6. Excel：预校验保存为有TTL和容量上限的进程内预览；提交先原子占用importId，再按行事务执行，整批可部分成功。CAD：Backend 在 PostgreSQL 事务内保存任务和规则快照，按 FIFO 原子领取一个执行记录。FastAPI 以共享目录文件锁约束单任务进程组，并通过执行令牌隔离进度、心跳、原图和派生文件。识别只生成候选。复核保存按最终楼层更新自动编号。发布事务只写入所选楼层的已确认房间和点位，允许只更新底图。同一任务按楼层范围处理图框，转换器按源文件和处理版本复用展开索引及已完成图框。图框预览只读。首次多层识别可按已配准的完整楼层分批入库和复核，最终汇总只追加未入库图框。已有工作区重新识别走差异采纳。楼层匹配、点位归属、编号和分级确认在 Backend 的同一版本草稿中预演。管理员在 Spring 复核事务中按任务锁和版本删除单项、清理依赖并审计，保留原始识别批次。正式发布另行校验并在一个数据库事务中完成。[候选生命周期](decisions/ADR-035-cad-candidate-lifecycle.md)。[TemplateExcelImportService.java](../backend/src/main/java/com/smartpatch/panel/service/TemplateExcelImportService.java)、[CadImportService.java](../backend/src/main/java/com/smartpatch/panel/service/CadImportService.java)。
 7. 报表：ReportController区分当前存量或期间事件语义；页面冻结最近成功请求的类型与筛选供展示、XLSX导出和分页下钻复用，并拒绝用已变更的输入解释旧结果。当前存量不接受日期；命令和端口告警使用各自事件时间。[ReportController.java](../backend/src/main/java/com/smartpatch/panel/controller/ReportController.java)、[ReportCenterPage.vue](../frontend/src/pages/ReportCenterPage.vue)。
 
 工单分配、处理、关闭及告警转工单由WorkOrderActionService在事务内更新状态与日志；告警转工单锁定告警行以避免并发重复。MQTT/CLI外部副作用不能靠数据库回滚撤回；正式控制入口分别定义失败与超时边界。完整缺口与处置入口见[TASK_BOARD](TASK_BOARD.md)。

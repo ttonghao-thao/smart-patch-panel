@@ -344,9 +344,8 @@ public class InfoPointController extends BaseCrudController<InfoPoint> {
         point.setName(trim(hostName));
         point.setHostName(point.getName());
         validateAndFillLocation(point);
-        if (StringUtils.hasText(point.getPointType())) {
-            point.setPointType(point.getPointType().trim());
-        }
+        // Omit an unspecified category so inserts use the catalog default and updates retain the stored value.
+        point.setPointType(StringUtils.hasText(point.getPointType()) ? point.getPointType().trim() : null);
         point.setImportanceLevel(normalizeEnum(point.getImportanceLevel(), ""));
         point.setServiceType(normalizeServiceType(point.getServiceType(), existingServiceType));
         point.setStatus(normalizeEnum(point.getStatus(), "ACTIVE"));

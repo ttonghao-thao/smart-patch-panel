@@ -275,9 +275,11 @@ GET `/api/reports/{type}`、`/{type}/export`和`/{type}/drilldown`使用相同�
 
 - 进度的 `stage.readyFloors` 表示转换器完成楼层数，`storedFloors` 为工作区已存数量。首次多层处理在运行目录原子写入 `ready-NNN.json`，Backend 校验本轮身份和主图后逐层入库。详情 `earlyReview` 表示同一轮 PARSING、FAILED 或 CANCELLED 的完成层可提前保存。review 仍需 `reviewVersion`，提前保存另原样回传 `floors[].floorVersion`。过期返回 409。重试已有图纸先生成差异。
 - 人工确认在 review 中提交候选的 `confirmed` 和可选范围 `confirmation={floorId,rooms:number[],points:number[]}`，后端校验范围、记录审计。低置信度、未分配和缺号可先人工确认，独立校验发布条件。删除使用 SKIP，房间退出时解除相关点归属。永久删除沿用下列 DELETE 和 batch-delete。房间分配复用 assistance 的 ASSIGN_ROOM，校验后直接用 review 保存。
+- CAD-18 单层和整批均只写入已选中、未跳过且 confirmed 的房间和点位。预览 changes 中未确认项计 PENDING，主动排除项计 SKIP。批次结果保留 changes。已确认点必须引用本层已确认房间，编号唯一性按本批及正式表复查。预览 blockingPointIds 返回最多 20 个归属或编号冲突点位的候选 ID，供定位。无已确认房间的楼层不写入所属规划、不收集交换机参数。楼层冲突、容量、底图版本和坐标保护仍然生效。
+- 复核保存按最终 proposedFloorNo 重算来源明确且完整匹配原自动格式的 ID，地上 F、地下 B。旧草稿可选字段 points[].floorAdjustedCode 提供校正建议，保存后生效。已发布楼层不参与，正式点位 ID 不变。手动新增信息点标记时，省略或留空 pointType 沿用数据库默认分类，编辑时保留原分类。
 - 详情 `existingPointCodes` 仅返回任务候选编号与正式信息点编号的去重交集，已发布任务为空。按保存版本展示，提交时重新检查唯一性。publish-preview 的 changes 将未选中、已跳过及随楼层跳过的房间和点位计入 SKIP，图纸未选中的资产和规划候选也计为 SKIP。
 - 同源更新后，引用该楼层原活动版本的点位随事务改指新版本，保留坐标、房间及点位身份。已有正式房间轮廓不重复写入。
-- MATCH 楼层的 review 草稿传 `mapPolicy`（默认 KEEP 或显式 UPDATE）和 `expectedMapId`（既有活动图 ID）。方案存入任务 `summary_json.mapPlans`，详情提供 `existingFloors` 与楼层 `mapPlan`。publish-preview 的 `maps` 返回新旧图地址、策略、版本变化 stale、同源 aligned 和已有定位 positioned。发布事务重验。同源要求校验值、图框键、布局、完整边界一致。原图保留或已有定位时不能采用未经证实的坐标。成功后 `summary.publishResult.floorIds` 供楼栋工作台跳转。
+- MATCH 楼层的 review 草稿传 `mapPolicy`（接口省略时为 KEEP，复核页新关联已有底图时预选 UPDATE，可切换并保留已保存策略）和 `expectedMapId`（既有活动图 ID）。方案存入任务 `summary_json.mapPlans`，详情提供 `existingFloors` 与楼层 `mapPlan`。publish-preview 的 `maps` 返回新旧图地址、策略、版本变化 stale、同源 aligned 和已有定位 positioned。发布事务重验。同源要求校验值、图框键、布局、完整边界一致。原图保留或已有定位时不能采用未经证实的坐标。成功后 `summary.publishResult.floorIds` 供楼栋工作台跳转。
 
 [CAD-12](changes/2026-12-26-cad12.md) 沿用 V2 和 V36，以下均为候选 `evidence.evidence` 的可选证据。房间 `name=ROOM_ANCHOR` 配合 `boundary=LABEL_ONLY` 表示房名定位。点位 `room` 可为 `ROOM_ANCHOR`（强建议，复核通过才可批量确认）、`CHECK_ANCHOR`（预填待核）、`REVIEW_ANCHOR`（保留线索，不预填）。`anchorName`、`alternativeNames`、`anchorDistanceMm`、`wallCrossings`、`walkMm`、`facing` 分别为原房名、备选名称、图内直线距离、相交墙线数、网格路径长度及方向。距离单位毫米。已配准的 `pointPosition` 和 `anchorPosition` 使用主图百分比坐标对。符号证据增加 `BLOCK_MARK` 和 `LEGEND_ALIAS`。复核可返回 `ANCHOR_REVIEW`（待核）及 `ANCHOR_CHANGED`（原建议需复验）。原图证据与用户当前选择分开保留。
 

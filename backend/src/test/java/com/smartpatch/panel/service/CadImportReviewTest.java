@@ -95,7 +95,7 @@ class CadImportReviewTest {
         verify(jdbc, never()).update(anyString(), any(Object[].class));
     }
 
-    @Test void unconfirmedOrUnregisteredCandidatesBlockPublication() {
+    @Test void confirmedButUnregisteredCandidatesBlockPublication() {
         when(jdbc.queryForList(anyString(), any(Object[].class))).thenAnswer(invocation -> {
             String sql = invocation.getArgument(0);
             if (sql.contains("from cad_floor_candidates f join cad_import_jobs j")) return List.of(Map.of("id", 1L, "proposed_name", "一层", "proposed_floor_no", 1, "action", "CREATE", "primary_sheet_id", 10L, "detected_label", "1层"));
@@ -103,11 +103,11 @@ class CadImportReviewTest {
         });
         when(jdbc.queryForObject(anyString(), eq(Integer.class), any(Object[].class))).thenAnswer(invocation -> {
             String sql = invocation.getArgument(0);
-            return sql.contains("confirmed = false") || sql.contains("sheet.id =") ? 1 : 0;
+            return sql.contains("selected and confirmed and action") && sql.contains("coordinate_sheet_id is distinct") || sql.contains("sheet.id =") ? 1 : 0;
         });
         List<String> issues = ReflectionTestUtils.invokeMethod(service, "validatePublishReadiness", 1L, 1L);
         assertNotNull(issues);
-        assertTrue(issues.stream().anyMatch(issue -> issue.contains("未确认或未配准")));
+        assertTrue(issues.stream().anyMatch(issue -> issue.contains("已确认但未配准")));
     }
 
     @Test void obsoleteAttemptCannotSaveCandidates() {

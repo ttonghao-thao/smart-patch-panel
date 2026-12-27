@@ -216,6 +216,7 @@ class InfoPointControllerTest {
         assertEquals(new BigDecimal("48.75"), result.getYPercent());
         verify(mapper).insert(org.mockito.ArgumentMatchers.<InfoPoint>argThat(point ->
             "PPP-001".equals(point.getCode())
+                && point.getPointType() == null
                 && Long.valueOf(1L).equals(point.getFloorId())
                 && Long.valueOf(2L).equals(point.getRoomId())
         ));

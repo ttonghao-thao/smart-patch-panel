@@ -269,6 +269,14 @@ public class CadImportService {
                 }
             }
         }
+        if (JOB_REVIEWABLE.contains(result.get("status"))) {
+            Map<Long, String> corrections = new LinkedHashMap<>();
+            for (var change : floorCodeChanges(id, List.of())) corrections.put(change.pointId(), change.code());
+            for (var floor : floors) for (var point : list(floor.get("points"))) {
+                String corrected = corrections.get(number(point.get("id")));
+                if (corrected != null) point.put("floorAdjustedCode", corrected);
+            }
+        }
         for (var plan : mapPlans(id)) {
             plan.put("issue", mapIssue(plan));
             if (bool(plan.get("stale"))) plan.put("policy", "KEEP");
@@ -522,6 +530,10 @@ public class CadImportService {
         updateSheets(id, list(payload.get("sheets")));
         updateRooms(id, list(payload.get("rooms")));
         updatePoints(id, list(payload.get("points")));
+        var changes = floorCodeChanges(id, list(payload.get("floors")));
+        if (!changes.isEmpty()) jdbcTemplate.batchUpdate(
+            "update cad_info_point_candidates set proposed_code=?, updated_at=now() where id=?",
+            changes.stream().map(change -> new Object[]{change.code(), change.pointId()}).toList());
         updateFloors(id, list(payload.get("floors")));
         saveMapPlans(id, list(payload.get("floors")));
         for (var row : list(payload.get("floors"))) {
@@ -751,7 +763,7 @@ public class CadImportService {
                 select rc.*, fc.action as floor_action
                 from cad_room_candidates rc
                 join cad_floor_candidates fc on fc.id = rc.floor_candidate_id
-                where rc.job_id = ? and rc.selected = true and rc.action <> 'SKIP'
+                where rc.job_id = ? and rc.selected and rc.confirmed and rc.action <> 'SKIP'
                   and fc.id=any(?::bigint[])
                 order by rc.id
                 """, id, ids
@@ -805,7 +817,7 @@ public class CadImportService {
             """
                 select pc.* from cad_info_point_candidates pc
                 join cad_floor_candidates fc on fc.id = pc.floor_candidate_id
-                where pc.job_id = ? and pc.selected = true and pc.action = 'CREATE'
+                where pc.job_id = ? and pc.selected and pc.confirmed and pc.action = 'CREATE'
                   and fc.id=any(?::bigint[])
                 order by pc.id
                 """, id, ids
@@ -849,6 +861,7 @@ public class CadImportService {
             "roomsCreated", roomsCreated,
             "infoPointsCreated", pointsCreated,
             "mapsCreated", mapsCreated,
+            "changes", planPublication.preview(id, floorCandidateId),
             "planningFeatures", planPublication.publish(id, floorBindings, roomBindings, credentials, complete)
         );
         jdbcTemplate.update(
@@ -1089,7 +1102,7 @@ public class CadImportService {
             if (!SERVICE_TYPES.contains(type)) {
                 type = "OTHER";
             }
-            String code = localId.isBlank() ? "" : normalizeCode(buildingCode + "-" + floorCode + "-" + typeCode(type) + "-" + localId);
+            String code = localId.isBlank() ? "" : generatedPointCode(buildingCode, floorCode, type, localId);
             String issue = safe(point.get("issueMessage"));
             Long coordinateSheet = sheetIds.getOrDefault(safe(point.get("coordinateSheetKey")), sheetId);
             long candidate = jdbcTemplate.queryForObject("""
@@ -1477,7 +1490,7 @@ public class CadImportService {
             String type = safe(proposed.get("serviceType"));
             if (!SERVICE_TYPES.contains(type)) type = "OTHER";
             String label = safe(proposed.get("localId"));
-            String code = label.isBlank() ? "" : normalizeCode(safe(job.get("buildingCode")) + "-" + sheet.get("floorKey") + "-" + typeCode(type) + "-" + label);
+            String code = label.isBlank() ? "" : generatedPointCode(safe(job.get("buildingCode")), safe(sheet.get("floorKey")), type, label);
             jdbcTemplate.update("""
                 update cad_info_point_candidates set cad_local_id = ?, proposed_code = ?, service_type = ?, symbol_key = ?,
                     room_candidate_id = case when ? then room_candidate_id else (select id from cad_room_candidates where floor_candidate_id = ? and source_sheet_id = ?
@@ -1821,10 +1834,12 @@ public class CadImportService {
         Map<String, Object> job = findJob(id);
         requireStatus(job, JOB_REVIEWABLE, "当前任务不能预览发布");
         var scope = publicationScope(id, floorCandidateId);
+        var blockingPoints = new ArrayList<Long>();
         return Map.of("reviewVersion", job.get("reviewVersion"), "floorCandidateIds", scope,
             "maps", mapPlans(id).stream().filter(plan -> scope.contains(number(plan.get("id")))).toList(),
             "changes", planPublication.preview(id, floorCandidateId), "switches", planPublication.switches(id, floorCandidateId),
-            "issues", validatePublishReadiness(id, number(job.get("buildingId")), scope));
+            "issues", validatePublishReadiness(id, number(job.get("buildingId")), scope, blockingPoints),
+            "blockingPointIds", blockingPoints);
     }
 
     @Transactional
@@ -2166,6 +2181,10 @@ public class CadImportService {
     }
 
     private List<String> validatePublishReadiness(Long jobId, Long buildingId, List<Long> scope) {
+        return validatePublishReadiness(jobId, buildingId, scope, new ArrayList<>());
+    }
+
+    private List<String> validatePublishReadiness(Long jobId, Long buildingId, List<Long> scope, List<Long> blockingPoints) {
         Long[] ids = scope.toArray(Long[]::new);
         List<String> issues = new ArrayList<>();
         List<Map<String, Object>> floors = jdbcTemplate.queryForList(
@@ -2182,6 +2201,9 @@ public class CadImportService {
             issues.add("至少选择一个楼层");
             return issues;
         }
+        if (floorCodeChanges(jobId, List.of()).stream().anyMatch(c -> c.included() && scope.contains(c.floorId()))) {
+            issues.add("已确认信息点的系统编号仍使用原楼层，请保存复核草稿后重新预览");
+        }
         for (var plan : mapPlans(jobId)) {
             if (!scope.contains(number(plan.get("id")))) continue;
             String reason = mapIssue(plan);
@@ -2197,23 +2219,23 @@ public class CadImportService {
             if (!mapping.isEmpty() && !mapping.equals(floor.get("reviewed_mapping"))) {
                 issues.add(floor.get("proposed_name") + " 文件名、识别楼层或发布楼层不一致，请核对目标楼层");
             }
-            if (count("select count(*) from cad_room_candidates where floor_candidate_id=? and selected and action='CREATE' and btrim(proposed_name)='待命名空间'", floorCandidateId) > 0) {
-                issues.add(floor.get("proposed_name") + " 请为纳入的新房间命名或不采用");
+            if (count("select count(*) from cad_room_candidates where floor_candidate_id=? and selected and confirmed and action='CREATE' and btrim(proposed_name) in ('', '待命名空间')", floorCandidateId) > 0) {
+                issues.add(floor.get("proposed_name") + " 请为已确认的新房间命名或取消确认");
             }
             for (String table : List.of("cad_room_candidates", "cad_info_point_candidates")) {
-                int unresolved = count("select count(*) from " + table + " where floor_candidate_id = ? and selected = true and action <> 'SKIP' and (confirmed = false or btrim(proposed_code) = '' or coordinate_sheet_id is distinct from ? or x_percent is null or y_percent is null)", floorCandidateId, floor.get("primary_sheet_id"));
+                int unresolved = count("select count(*) from " + table + " where floor_candidate_id = ? and selected and confirmed and action <> 'SKIP' and (btrim(proposed_code) = '' or coordinate_sheet_id is distinct from ? or x_percent is null or y_percent is null)", floorCandidateId, floor.get("primary_sheet_id"));
                 if (unresolved > 0) {
-                    issues.add(floor.get("proposed_name") + " 有 " + unresolved + " 个" + (table.equals("cad_room_candidates") ? "房间" : "信息点") + "未确认或未配准到主图，或缺少编号");
+                    issues.add(floor.get("proposed_name") + " 有 " + unresolved + " 个" + (table.equals("cad_room_candidates") ? "房间" : "信息点") + "已确认但未配准到主图，或缺少编号");
                 }
             }
             if (count("""
                 select count(*) from cad_room_geometries g join cad_room_candidates r on r.id = g.room_candidate_id
-                  where r.floor_candidate_id = ? and r.selected and r.action <> 'SKIP' and g.geometry is not null
+                  where r.floor_candidate_id = ? and r.selected and r.confirmed and r.action <> 'SKIP' and g.geometry is not null
                     and g.coordinate_sheet_id is distinct from ?
                 """, floorCandidateId, floor.get("primary_sheet_id")) > 0) {
                 issues.add(floor.get("proposed_name") + " 有未配准到主图的房间边界");
             }
-            if (count("select count(*) from cad_info_point_candidates p left join cad_info_point_candidates t on t.id = p.merged_into_id where p.floor_candidate_id = ? and p.merged_into_id is not null and (p.id = t.id or p.action <> 'SKIP' or t.floor_candidate_id <> p.floor_candidate_id or t.action <> 'CREATE' or t.selected = false or t.merged_into_id is not null)", floorCandidateId) > 0) {
+            if (count("select count(*) from cad_info_point_candidates p left join cad_info_point_candidates t on t.id = p.merged_into_id where p.floor_candidate_id = ? and p.merged_into_id is not null and t.confirmed and (p.id = t.id or p.action <> 'SKIP' or t.floor_candidate_id <> p.floor_candidate_id or t.action <> 'CREATE' or t.selected = false or t.merged_into_id is not null)", floorCandidateId) > 0) {
                 issues.add("合并目标必须是同楼层保留的新建点位，合并来源必须跳过");
             }
             Long effectiveFloorId = "MATCH".equals(floor.get("action")) ? number(floor.get("target_floor_id")) : null;
@@ -2259,7 +2281,7 @@ public class CadImportService {
                 """
                     select count(*) from (
                         select lower(proposed_code) from cad_room_candidates
-                        where floor_candidate_id = ? and selected = true and action = 'CREATE'
+                        where floor_candidate_id = ? and selected and confirmed and action = 'CREATE'
                         group by lower(proposed_code) having count(*) > 1
                     ) duplicates
                     """,
@@ -2271,7 +2293,7 @@ public class CadImportService {
             int unresolvedRooms = count(
                 """
                     select count(*) from cad_room_candidates
-                    where floor_candidate_id = ? and selected = true and action = 'MATCH' and target_room_id is null
+                    where floor_candidate_id = ? and selected and confirmed and action = 'MATCH' and target_room_id is null
                     """, floorCandidateId
             );
             if (unresolvedRooms > 0) {
@@ -2279,7 +2301,7 @@ public class CadImportService {
             }
             List<Map<String, Object>> selectedRooms = jdbcTemplate.queryForList(
                 "select id, proposed_code, proposed_name, proposed_room_type, action, target_room_id from cad_room_candidates "
-                    + "where floor_candidate_id = ? and selected = true and action <> 'SKIP'",
+                    + "where floor_candidate_id = ? and selected and confirmed and action <> 'SKIP'",
                 floorCandidateId
             );
             for (Map<String, Object> room : selectedRooms) {
@@ -2299,60 +2321,33 @@ public class CadImportService {
                     issues.add(floor.get("proposed_name") + " / 房间编号 " + room.get("proposed_code") + " 已存在");
                 }
             }
-            int unresolvedPoints = count(
-                """
-                    select count(*) from cad_info_point_candidates pc
-                    left join cad_room_candidates rc on rc.id = pc.room_candidate_id
-                    where pc.floor_candidate_id = ? and pc.selected = true and pc.action = 'CREATE'
-                      and (pc.room_candidate_id is null or rc.selected = false or rc.action = 'SKIP')
-                    """, floorCandidateId
-            );
-            if (unresolvedPoints > 0) {
-                issues.add(floor.get("proposed_name") + " 有 " + unresolvedPoints + " 个信息点未关联房间");
-            }
-            int crossFloorPoints = count(
-                """
-                    select count(*) from cad_info_point_candidates pc
-                    join cad_room_candidates rc on rc.id = pc.room_candidate_id
-                    where pc.floor_candidate_id = ? and pc.selected = true and pc.action = 'CREATE'
-                      and rc.floor_candidate_id <> pc.floor_candidate_id
-                    """,
-                floorCandidateId
-            );
-            if (crossFloorPoints > 0) {
-                issues.add(floor.get("proposed_name") + " 有信息点错误关联到其他楼层房间");
-            }
         }
-        int duplicateCandidateCodes = count(
-            """
-                select count(*) from (
-                    select proposed_code from cad_info_point_candidates pc
-                    where job_id = ? and floor_candidate_id=any(?::bigint[]) and selected = true and action = 'CREATE'
-                      and exists (select 1 from cad_floor_candidates fc where fc.id = pc.floor_candidate_id and fc.selected = true and fc.action <> 'SKIP')
-                    group by proposed_code having count(*) > 1
-                ) duplicates
-                """, jobId, ids
-        );
-        if (duplicateCandidateCodes > 0) {
-            issues.add("存在重复的信息点ID候选");
-        }
-        int existingCodes = count(
-            """
-                select count(*) from cad_info_point_candidates pc
-                join info_points ip on ip.code = pc.proposed_code
-                where pc.job_id = ? and pc.floor_candidate_id=any(?::bigint[]) and pc.selected = true and pc.action = 'CREATE'
-                  and exists (select 1 from cad_floor_candidates fc where fc.id = pc.floor_candidate_id and fc.selected = true and fc.action <> 'SKIP')
-                """, jobId, ids
-        );
-        if (existingCodes > 0) {
-            var conflicts = jdbcTemplate.queryForList("""
-                select fc.proposed_name || ' / ' || pc.proposed_code
-                from cad_info_point_candidates pc join info_points ip on ip.code=pc.proposed_code
-                join cad_floor_candidates fc on fc.id=pc.floor_candidate_id
-                where pc.job_id=? and pc.floor_candidate_id=any(?::bigint[]) and pc.selected and pc.action='CREATE' and fc.selected and fc.action<>'SKIP'
-                order by fc.display_order, pc.id limit 20
-                """, String.class, jobId, ids);
-            issues.add("有 " + existingCodes + " 个候选的系统 ID 已存在，请按「台账 ID 已存在」筛选，核对后跳过或修正编号（最多展示 20 个）" + String.join("、", conflicts));
+        // Count duplicate IDs only within the confirmed write set, even on a multi-floor preview.
+        var conflicts = jdbcTemplate.queryForList("""
+            with points as (
+                select p.*, f.proposed_name as floor_name, f.display_order,
+                       count(*) over (partition by p.proposed_code) as occurrences
+                from cad_info_point_candidates p join cad_floor_candidates f on f.id=p.floor_candidate_id
+                where p.job_id=? and f.id=any(?::bigint[]) and f.selected and f.action<>'SKIP'
+                  and p.selected and p.confirmed and p.action='CREATE'
+            )
+            select p.id, p.floor_name, p.proposed_code,
+                case when r.id is null or not r.confirmed or not r.selected or r.action='SKIP' then '未关联已确认房间'
+                     when r.floor_candidate_id<>p.floor_candidate_id then '错误关联到其他楼层房间'
+                     when p.occurrences>1 then '本次入账编号重复'
+                     when ip.id is not null then '台账 ID 已存在' end as reason
+            from points p left join cad_room_candidates r on r.id=p.room_candidate_id
+            left join info_points ip on ip.code=p.proposed_code
+            where r.id is null or not r.confirmed or not r.selected or r.action='SKIP'
+               or r.floor_candidate_id<>p.floor_candidate_id or p.occurrences>1 or ip.id is not null
+            order by p.display_order, p.id
+            """, jobId, ids);
+        if (!conflicts.isEmpty()) {
+            issues.add("有 " + conflicts.size() + " 个已确认信息点需要处理，请核对房间、修改编号或取消确认（最多展示 20 个）");
+            for (var point : conflicts.stream().limit(20).toList()) {
+                blockingPoints.add(number(point.get("id")));
+                issues.add(point.get("floor_name") + " / " + point.get("proposed_code") + " · " + point.get("reason"));
+            }
         }
         return issues;
     }
@@ -2560,22 +2555,60 @@ public class CadImportService {
         return json(value);
     }
 
+    // Compare the entire generated ID, never replace a substring of a manually entered ID.
+    private String floorToken(Long no) {
+        return no == null || no == 0 ? "" : no < 0 ? "B" + -no : "F" + no;
+    }
+
+    private String generatedPointCode(String building, String floor, String type, String local) {
+        return normalizeCode(building + "-" + floor + "-" + typeCode(type) + "-" + local);
+    }
+
+    private record FloorCodeChange(long floorId, long pointId, String code, boolean included) {}
+
+    private List<FloorCodeChange> floorCodeChanges(long jobId, List<Map<String, Object>> edits) {
+        Map<Long, String> targets = new LinkedHashMap<>();
+        for (var edit : edits) targets.put(number(edit.get("id")), floorToken(number(edit.get("proposedFloorNo"))));
+        var changes = new ArrayList<FloorCodeChange>();
+        jdbcTemplate.query("""
+            select p.id, p.proposed_code, p.service_type, p.cad_local_id, b.code, f.floor_key, f.proposed_floor_no, f.id,
+                   p.confirmed and p.selected and p.action='CREATE'
+            from cad_info_point_candidates p join cad_floor_candidates f on f.id=p.floor_candidate_id
+            join cad_import_jobs j on j.id=p.job_id join buildings b on b.id=j.building_id
+            where p.job_id=? and p.source_sheet_id is not null and nullif(p.cad_local_id,'') is not null
+              and not exists (select 1 from cad_entity_bindings e where e.job_id=p.job_id
+                  and e.candidate_type='FLOOR' and e.candidate_id=f.id)
+            """, (org.springframework.jdbc.core.RowCallbackHandler) rs -> {
+                String previous = floorToken(number(rs.getObject(7)));
+                String target = targets.getOrDefault(rs.getLong(8), previous);
+                if (target.isEmpty()) return;
+                String building = rs.getString(5), type = rs.getString(3), local = rs.getString(4);
+                String current = rs.getString(2);
+                String next = generatedPointCode(building, target, type, local);
+                if (!next.equals(current) && (current.equals(generatedPointCode(building, rs.getString(6), type, local))
+                        || !previous.isEmpty() && current.equals(generatedPointCode(building, previous, type, local)))) {
+                    changes.add(new FloorCodeChange(rs.getLong(8), rs.getLong(1), next, rs.getBoolean(9)));
+                }
+            }, jobId);
+        return changes;
+    }
+
     private void prepareFloorCodes(Map<String, Object> job, List<Map<String, Object>> edits, Long scope, Set<String> codes) {
         for (var floor : list(job.get("floors"))) {
             if (!Objects.equals(number(floor.get("id")), scope)) continue;
             var edited = edits.stream().filter(f -> Objects.equals(number(f.get("id")), scope)).findFirst().orElse(floor);
             Long no = number(edited.getOrDefault("proposedFloorNo", floor.get("proposedFloorNo")));
             if (no == null || no == 0) return;
-            String target = no < 0 ? "B" + -no : "F" + no;
+            String target = floorToken(no);
             String source = safe(floor.get("floorKey"));
             if (target.equals(source)) return;
-            String prefix = safe(job.get("buildingCode")) + "-";
+            String building = safe(job.get("buildingCode"));
             for (var point : list(floor.get("points"))) {
                 String local = safe(point.get("cadLocalId"));
                 if (local.isBlank() || Boolean.TRUE.equals(point.get("confirmed")) || Boolean.TRUE.equals(point.get("reviewProtected"))) continue;
-                String suffix = "-" + typeCode(safe(point.get("serviceType"))) + "-" + local;
-                String original = normalizeCode(prefix + source + suffix);
-                String next = normalizeCode(prefix + target + suffix);
+                String type = safe(point.get("serviceType"));
+                String original = generatedPointCode(building, source, type, local);
+                String next = generatedPointCode(building, target, type, local);
                 if (!original.equals(next) && original.equals(point.get("proposedCode"))) {
                     point.put("generatedCode", original);
                     point.put("targetCode", next);

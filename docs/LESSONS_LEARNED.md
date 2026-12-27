@@ -4,6 +4,7 @@
 
 | 过去的问题 | 原因及今后应核查的证据 |
 |---|---|
+| CAD 改层后仍显示原楼层系统 ID，底图发布后手动新增信息点报分类错误 | 仅高级辅助重算编号，常规保存遗漏。手工接口把缺省 pointType 转成空字符串，数据库触发器拒绝。应覆盖改层保存、真实 DXF 零确认入账和正式房间及点位补录回读。 |
 | CAD 预览跳过数少于复核列表 | 仅统计 selected 会漏掉默认排除候选。按楼层、候选和图纸的实际发布范围复算，更新旧图须核对原点位引用、坐标和轮廓数量。[实图联调](changes/2026-12-26-cad13.md) |
 | 整架偶发未知但入站记录为 PROCESSED | 对齐设备时间、成功读卡时间和实际物理采样。空时间不能覆盖旧观测。SSE 发送端捕获异常后仍须验证容器异步派发。[现场回放与断连验收](changes/2026-12-25-u2-sse.md) |
 | 开启系统 SOCKS 代理后，本机后端的 PostgreSQL 用例全部报 `UnknownHostException: 127.0.0.1` | JDK 在 macOS 启动时读入系统代理。pgjdbc 对不在 `socksNonProxyHosts` 的主机不解析地址，JDK 17 又拒绝未解析地址。先用 JDBC 探针区分连接层与用例；本地运行以 `JAVA_TOOL_OPTIONS=-DsocksNonProxyHosts=localhost|127.*|[::1]` 补回环例外，不改项目配置，也不跳过集成用例。[CAD-10](changes/2026-12-25-cad-batch-review.md) |

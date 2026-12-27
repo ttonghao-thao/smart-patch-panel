@@ -104,6 +104,12 @@ class CadPlanPublication {
              where f.job_id=s.job_id and f.detected_label=s.floor_label and f.selected and f.action<>'SKIP'))
         """;
 
+    // A floor with no confirmed rooms is map-only. Keep unresolved owners for the final integrity check.
+    private static final String INCLUDE_PLAN = """
+        (%1$s is null or exists(select 1 from cad_room_candidates r
+            where r.floor_candidate_id=%1$s and r.selected and r.confirmed and r.action<>'SKIP'))
+        """.formatted(OWNER);
+
     Map<String, Object> preview(long jobId) {
         return preview(jobId, null);
     }
@@ -116,17 +122,18 @@ class CadPlanPublication {
             """, jobId, floor, floor));
         for (String table : List.of("cad_room_candidates", "cad_info_point_candidates")) {
             result.put(table, jdbc.queryForList("""
-                select case when f.selected and f.action <> 'SKIP' and c.selected then c.action else 'SKIP' end as action,
+                select case when not f.selected or f.action='SKIP' or not c.selected or c.action='SKIP' then 'SKIP'
+                            when not c.confirmed then 'PENDING' else c.action end as action,
                        count(*) as count
                 from %s c join cad_floor_candidates f on f.id = c.floor_candidate_id
                 where c.job_id = ? and (?::bigint is null or f.id=?) group by 1 order by 1
                 """.formatted(table), jobId, floor, floor));
         }
         CANDIDATE_TABLES.forEach((kind, table) -> result.put(kind, jdbc.queryForList("""
-            select case when s.selected then coalesce(c.decision->>'action', 'PENDING') else 'SKIP' end as action, count(*) as count
+            select case when s.selected and %s then coalesce(c.decision->>'action', 'PENDING') else 'SKIP' end as action, count(*) as count
             from %s c join cad_import_sheets s on s.id = c.sheet_id where s.job_id = ?
             and (?::bigint is null or %s=?) group by 1 order by 1
-            """.formatted(table, OWNER), jobId, floor, floor)));
+            """.formatted(INCLUDE_PLAN, table, OWNER), jobId, floor, floor)));
         return result;
     }
 
@@ -135,8 +142,8 @@ class CadPlanPublication {
             select c.id, coalesce(nullif(c.decision->>'code', ''), c.payload->>'label', '交换机') as label
             from cad_device_candidates c join cad_import_sheets s on s.id = c.sheet_id
             where s.job_id = ? and s.selected and c.payload->>'category' = 'SWITCH'
-                and c.decision->>'action' = 'CREATE' and (?::bigint is null or %s=?) order by c.id
-            """.formatted(OWNER), jobId, floor, floor);
+                and c.decision->>'action' = 'CREATE' and %s and (?::bigint is null or %s=?) order by c.id
+            """.formatted(INCLUDE_PLAN, OWNER), jobId, floor, floor);
     }
 
     void roomGeometry(long jobId, long candidate, long floor, long target) {
@@ -170,8 +177,8 @@ class CadPlanPublication {
                 select c.id, s.id, c.payload::text, c.decision::text, s.floor_label,
                     s.recognition_metadata->'calibration' as calibration, %s as owner
                 from %s c join cad_import_sheets s on s.id = c.sheet_id
-                where s.job_id = ? and s.selected and c.decision is not null and c.decision->>'action' <> 'SKIP' order by c.id
-                """.formatted(OWNER, table), (rs, index) -> new PublicationRow(
+                where s.job_id = ? and s.selected and c.decision is not null and c.decision->>'action' <> 'SKIP' and %s order by c.id
+                """.formatted(OWNER, table, INCLUDE_PLAN), (rs, index) -> new PublicationRow(
                     rs.getLong(1), rs.getLong(2), data.object(rs.getString(3)), data.object(rs.getString(4)),
                     rs.getObject(7, Long.class), rs.getString(6) == null ? Map.of() : data.object(rs.getString(6))), jobId);
             for (var row : rows) {

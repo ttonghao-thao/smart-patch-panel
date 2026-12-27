@@ -240,7 +240,7 @@ onBeforeUnmount(() => { generation++; map?.setTarget(undefined); });
 </script>
 
 <template>
-  <div class="cad-viewer">
+  <div class="cad-viewer" :class="{ boxing: props.interaction === 'box' }">
     <div ref="target" class="cad-viewer__canvas" />
     <DrawingScaleBar class="cad-scale" :meters="widthMeters" :pixels="drawingPixels" />
     <span v-if="imageError" class="cad-scale">图纸加载失败，请检查底图</span>
@@ -253,6 +253,8 @@ onBeforeUnmount(() => { generation++; map?.setTarget(undefined); });
 </template>
 
 <style scoped>
+.boxing { cursor: crosshair; }
+.boxing :deep(.ol-dragbox) { border: 2px solid var(--el-color-primary); background: rgb(37 99 235 / 14%); }
 .cad-scale { position:absolute; left:14px; bottom:14px; z-index:2; }
 .cad-viewer { position: relative; min-height: 430px; overflow: hidden; border: 1px solid var(--el-border-color); border-radius: 6px; background: #f4f7fb; }
 .cad-viewer__canvas { width: 100%; height: clamp(430px, 55vh, 800px); }
