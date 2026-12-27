@@ -20,6 +20,12 @@ from cad_engine.symbols import Glyph, associate_labels, identifiers, identifier_
 
 
 class RecognitionTest(unittest.TestCase):
+    def test_truncated_header_reports_premature_end(self):
+        from cad_engine.ingestion import load
+        self.source.write_bytes(b"0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1021\n9\n$INSBASE\n10\n0.0\n")
+        with self.assertRaisesRegex(ValueError, "DXF 文件头读取提前结束"):
+            load(self.source, self.directory, 1024, lambda *_: None)
+
     def test_recovery_requires_known_units_stable_label_and_preserves_holes(self):
         from cad_engine.spaces import enclosed_spaces
         from shapely import Point

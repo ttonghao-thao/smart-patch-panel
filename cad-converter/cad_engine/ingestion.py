@@ -66,14 +66,18 @@ def load(source: Path, output: Path, max_bytes: int, stage):
                     src.seek(3)
                     shutil.copyfileobj(src, dst)
                 path = output / "normalized.dxf"
-        doc = ezdxf.readfile(path)
+        try:
+            doc = ezdxf.readfile(path)
+        except StopIteration as error:
+            # The DXF header reader may exhaust its tag stream mid-variable.
+            raise ValueError("DXF 文件头读取提前结束，请核对文件完整性或重新导出 DXF") from error
         auditor = doc.audit()
     except (ezdxf.DXFError, UnicodeError, EOFError) as error:
         if source_format == "BINARY_DXF":
             raise ValueError("无法读取二进制 DXF，请核对版本或导出 ASCII DXF") from error
         try:
             doc, auditor = recover.readfile(path)
-        except (ezdxf.DXFError, UnicodeError, EOFError) as recovery_error:
+        except (ezdxf.DXFError, UnicodeError, EOFError, StopIteration) as recovery_error:
             raise ValueError("DXF 结构受损，ezdxf 无法恢复图纸") from recovery_error
         issues.append({"code": "DXF_RECOVERED", "message": "原始 DXF 结构异常，已尝试恢复，请核对完整性"})
         doc.saveas(output / "recovered.dxf")
