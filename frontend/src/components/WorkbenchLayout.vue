@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Close, Fold, FullScreen, MoreFilled, Operation, RefreshLeft } from '@element-plus/icons-vue';
-import { computed, onBeforeUnmount, onMounted, ref, useId, useSlots, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, useSlots, watch } from 'vue';
 import { useAuthStore } from '../stores/auth';
 import { readUiPreference, writeUiPreference } from '../utils/uiPreferences';
 
@@ -78,7 +78,14 @@ function savePreference() {
 function togglePane(pane: Pane) {
   const key = `${pane}Hidden` as const;
   preference.value[key] = !preference.value[key];
+  if (pane === 'inspector') void nextTick(scrollToInspector);
   savePreference();
+}
+
+function scrollToInspector() {
+  if (stacked.value && showInspector.value) {
+    grid.value?.querySelector('.workbench-inspector')?.scrollIntoView({ block: 'start' });
+  }
 }
 
 function revealInspector(keepFullscreen = false) {
@@ -88,6 +95,7 @@ function revealInspector(keepFullscreen = false) {
     preference.value.inspectorHidden = false;
     savePreference();
   }
+  void nextTick(scrollToInspector);
 }
 
 function collapseInspector() {
@@ -365,6 +373,8 @@ defineExpose({ revealInspector, collapseInspector });
   grid-template: none / minmax(0, 1fr);
   gap: var(--spp-gap);
 }
+
+.is-stacked > .workbench-inspector { overflow-anchor: none; }
 
 .is-stacked > .workbench-pane {
   grid-area: auto;

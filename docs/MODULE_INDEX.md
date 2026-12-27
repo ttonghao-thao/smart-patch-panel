@@ -4,6 +4,7 @@
 
 | 任务域 | 页面 → 后端入口与关键接口 | 规则、设计及核验入口 |
 |---|---|---|
+| DETAIL-01 跨页详情 | 楼栋、机柜、设备、端口与运维详情 → DeviceManagementService、NmsMappingSyncService、NmsDtuPortalController | [展示规范](FRONTEND_UI.md#详情与操作)、[浏览器走查](changes/2026-12-28-detail.md) · MonitoringPostgresTest、detail-actions、switch-port-details |
 | AUTH 账号与菜单 | [导航](../frontend/src/layout/AdminLayout.vue) → [路由](../frontend/src/router/index.ts) → [menuAccess](../frontend/src/utils/menuAccess.ts)；/auth、/users → JwtAuthenticationFilter、[MenuAccess](../backend/src/main/java/com/smartpatch/panel/security/MenuAccess.java)、UserController | [认证和共享读取](INTERFACES.md#auth)、[V37](DOMAIN_MODEL.md#schema) · MenuAccessTest、menu-access |
 | SCREEN / SEARCH | OperationsScreen、GlobalSearch → /screen、/search/global → ScreenController、SearchController | [大屏](INTERFACES.md#realtime)、[检索](INTERFACES.md#search) · operations-screen、global-search |
 | 空间和信息点 | BuildingWorkbench、InfoPointManage、MobileInfoPoint → /buildings、/maps、/info-points、/mobile → BuildingController、MapController、InfoPointController、MobileInfoPointController | [安装](DOMAIN_MODEL.md#space)、[点位和导入](DOMAIN_MODEL.md#point) · BuildingControllerTest、InfoPointControllerTest |

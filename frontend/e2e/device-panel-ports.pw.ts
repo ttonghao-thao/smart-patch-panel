@@ -61,6 +61,8 @@ async function openModel(page: Page, file: string, height: number, initialPorts:
     return route.fulfill({ json: { records: [] } });
   });
   await page.goto('/system/device-info');
+  await expect(page.getByRole('button', { name: '识别端口' })).toHaveCount(0);
+  await page.getByRole('button', { name: '编辑型号' }).click();
   await expect(page.locator('.port-overlay')).toBeVisible();
   return submitted;
 }

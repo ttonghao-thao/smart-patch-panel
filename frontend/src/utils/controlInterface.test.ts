@@ -42,8 +42,8 @@ describe('control interface page status wiring', () => {
   it('renders every returned topic and JSON payload with the result summary and timeline', () => {
     expect(controlPageSource).toContain('DTU 执行结果');
     expect(controlPageSource).toContain('commandStatus.errorCode');
-    expect(controlPageSource).toContain('response in commandStatus.responses');
-    expect(controlPageSource).toContain('<code>{{ response.topic }}</code>');
+    expect(controlPageSource).toContain('(response, index) in commandStatus.responses');
+    expect(controlPageSource).toContain('<summary>{{ response.topic }}</summary>');
     expect(controlPageSource).toContain('<pre>{{ response.payloadText }}</pre>');
     expect(controlPageSource).toContain('响应时间线');
   });

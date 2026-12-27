@@ -1825,8 +1825,8 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
         <div class="detail-toolbar">
           <div>
             <el-tag :type="statusType(detail.status)">{{ statusLabels[detail.status] || detail.status }}</el-tag>
-            <strong>{{ detail.jobNo }}</strong>
-            <span>{{ detail.buildingName }} / {{ detail.originalFileName }}{{ tab === 'workbench' && currentFloor ? ' / ' + currentFloor.proposedName : '' }}</span>
+            <strong>{{ detail.originalFileName }}</strong>
+            <span>{{ detail.buildingName }} / {{ detail.jobNo }}{{ tab === 'workbench' && currentFloor ? ' / ' + currentFloor.proposedName : '' }}</span>
             <small v-if="detail.floors?.length">已识别 {{ detail.floors.length }} 层 · 已更新台账 {{ detail.floors.filter(f => f.publishedFloorId).length }}/{{ detail.floors.length }} 层</small>
           </div>
           <div class="detail-actions">
@@ -1845,6 +1845,8 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
             <el-button link type="primary" @click="panel = 'report'">识别报告</el-button>
           </div>
         </div>
+        <el-alert v-if="jobProgress?.errorMessage || detail.errorMessage" type="warning" :closable="false"
+          :title="cadDiagnosis('', jobProgress?.errorMessage || detail.errorMessage || '')" />
         <div v-if="tab === 'tasks'">
           <p v-if="jobProgress?.stage?.totalFloors">已暂存 {{ jobProgress.stage.completedFloors }}/{{ jobProgress.stage.totalFloors }} 层 · {{ jobProgress.stage.currentFloor }}</p>
           <div v-for="floor in detail.floors" :key="floor.id" class="review-tools cad-wrap">
@@ -1854,8 +1856,6 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
             <el-button link type="primary" class="review-entry" :disabled="currentReviewBlocked" @click="selectFloor(floor); tab = 'workbench'">查看图纸</el-button>
           </div>
         </div>
-        <el-alert v-if="jobProgress?.errorMessage || detail.errorMessage" type="warning" :closable="false"
-          :title="cadDiagnosis('', jobProgress?.errorMessage || detail.errorMessage || '')" />
         <div v-if="jobProgress && ['QUEUED', 'PARSING'].includes(jobProgress.status)" class="cad-progress">
           <span>{{ jobProgress.status === 'QUEUED' ? `队列位置 ${jobProgress.queuePosition ?? '—'}` : jobProgress.stage?.message || '正在领取任务' }}</span>
           <el-progress :percentage="jobProgress.progress" />
@@ -1867,7 +1867,6 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
             {{ item.title }} · {{ item.rooms }} 房间 / {{ item.points }} 点位 {{ item.reused ? '· 已复用' : '' }}
           </el-button>
         </div>
-        <el-alert v-if="detail.errorMessage" :title="detail.errorMessage" type="error" :closable="false" show-icon />
 
         <el-collapse v-if="tab === 'tasks'" v-model="issueOpen">
           <el-collapse-item v-if="reviewIssues.length" name="blockers" :title="`上次保存：${reviewIssues.length} 项发布阻断，点击查看`">
@@ -1933,7 +1932,7 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
               <el-button v-if="nextPending" type="primary" @click="selectFloor(nextPending)">继续复核 · {{ nextPending.proposedName }}</el-button>
             </div>
             <div v-else class="review-tools cad-wrap">
-              <strong>{{ floorDestination(currentFloor) }}</strong>
+              <strong>{{ currentFloor.detectedLabel }} → {{ floorDestination(currentFloor) }}</strong>
               <span>房间 {{ currentFloor.rooms.filter(r => !isWithdrawn(r) && r.confirmed).length }}/{{ currentFloor.rooms.length - withdrawnRooms }} · 信息点 {{ currentFloor.points.filter(p => !isWithdrawn(p) && p.confirmed).length }}/{{ currentFloor.points.length - withdrawnPoints }} 已确认</span>
               <el-select v-if="editable && floorsForBuilding().some(f => f.id === targetFloorId(currentFloor) && f.mapId)"
                 v-model="currentFloor.mapPolicy" aria-label="底图处理" style="width: 200px">
@@ -2276,7 +2275,7 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
       <template v-if="assignmentConflict && currentFloor" #mapping>
         <el-alert type="warning" :closable="false" :title="assignmentConflict.reason" />
         <p>文件 {{ detail?.originalFileName }} · 图名 {{ mainSheetTitle(currentFloor) }} · 识别楼层 {{ currentFloor.detectedLabel }}</p>
-        <p>目标楼层　<strong>{{ floorDestination(currentFloor) }}</strong></p>
+        <p>目标楼层　<strong>{{ currentFloor.detectedLabel }} → {{ floorDestination(currentFloor) }}</strong></p>
         <p>拟分配到 {{ assignmentRoom?.proposedName }} 的 {{ assignableSelection.length }} 个信息点尚未变更。请核对原图，楼层有误时先编辑楼层。</p>
       </template>
       <template v-if="assignmentConflict" #mappingActions>
@@ -2346,7 +2345,7 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
 .review-readonly :deep(.el-table .el-input), .review-readonly :deep(.el-table .el-select), .review-readonly :deep(.el-table .el-checkbox) { pointer-events: none; opacity: 0.65; }
 .upload-card, .detail-card { flex: none; }
 .upload-row, .detail-toolbar, .detail-toolbar > div, .detail-actions, .sheet-tabs { display: flex; align-items: center; gap: 12px; }
-.upload-row { min-height: 44px; flex-wrap: nowrap; }
+.upload-row { min-height: 44px; flex-wrap: wrap; }
 .cad-help-link { margin-left: auto; flex-shrink: 0; }
 .upload-row > .el-button, .upload-tip { flex-shrink: 0; }
 .review-tools, .capacity-row { display: flex; align-items: center; gap: 10px; margin: 12px 0; }

@@ -1856,3 +1856,69 @@ body {
     display: none;
   }
 }
+
+/* Detail surfaces share a fixed heading and one scrollable body. */
+.el-drawer,
+.el-dialog {
+  max-width: 100vw;
+  overflow-wrap: anywhere;
+}
+.el-drawer .el-drawer__header {
+  margin-bottom: 0;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--spp-border-subtle);
+  color: var(--el-text-color-primary);
+}
+.el-drawer .el-drawer__title, .el-dialog .el-dialog__title {
+  font-size: 18px;
+  font-weight: 600;
+}
+.el-drawer .el-drawer__body {
+  min-width: 0;
+  font-size: 14px;
+}
+.el-drawer h3, .el-dialog h3 { font-size: 15px; }
+.detail-fold {
+  margin-block: 16px;
+  border-top: 1px solid var(--spp-border-subtle);
+  overflow-wrap: anywhere;
+}
+.detail-fold > summary {
+  cursor: pointer;
+  padding-block: 12px;
+  color: var(--el-text-color-primary);
+  font-size: 15px;
+  font-weight: 600;
+}
+.detail-fold pre { white-space: pre-wrap; }
+@media (max-width: 600px) {
+  .el-overlay .el-dialog { width: 96vw; margin-block: 3vh; }
+  .el-drawer .el-descriptions__table, .el-dialog .el-descriptions__table { table-layout: fixed; }
+  .el-descriptions .el-descriptions__cell { word-break: break-word; }
+  .detail-fields .el-descriptions__table,
+  .detail-fields .el-descriptions__table tbody { display: block; }
+  .detail-fields .el-descriptions__table tr {
+    display: grid;
+    grid-template-columns: 6.5em minmax(0, 1fr);
+  }
+  .el-dialog__footer .el-button { margin-block: 3px; }
+}
+
+@media (max-width: 760px) {
+  /* Keep object columns visible when the action group fills the viewport. */
+  .workspace .el-table .el-table__cell.el-table-fixed-column--right,
+  .workspace .el-table .el-table__cell.el-table-fixed-column--left {
+    position: static !important;
+  }
+  .workspace .el-table .el-table__cell[class*="el-table-fixed-column"]::before {
+    box-shadow: none;
+  }
+  .workspace > [data-workbench-page]:has(.workbench-grid.is-stacked),
+  .workbench-layout:has(.workbench-grid.is-stacked) {
+    flex: none;
+    min-height: auto;
+  }
+  .rack-workbench .rack-state-strip { overflow-x: auto; }
+  .workspace .el-range-editor.el-input__wrapper { min-width: 0; max-width: 100%; }
+  .el-message-box { max-width: 94vw; }
+}

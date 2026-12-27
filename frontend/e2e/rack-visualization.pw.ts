@@ -848,6 +848,8 @@ test('requires operator approval and separate clearance before sending the revie
     await page.getByText(/DTU 期望映射下发/).click();
     await page.getByText(/采集 DTU-QA/).click();
     await page.getByText(/全选配线架/).click();
+    await expect(page.getByRole('dialog')).not.toContainText('8877665544332211');
+    await page.getByText(/显示一致项/).click();
     await expect(page.getByRole('dialog')).toContainText('8877665544332211');
     await page.locator('.el-checkbox__label').filter({hasText:'PANEL_QA_2'}).click();
     await expect(page.getByRole('dialog')).not.toContainText('8877665544332211');

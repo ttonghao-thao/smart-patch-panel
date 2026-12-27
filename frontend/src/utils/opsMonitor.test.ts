@@ -16,7 +16,8 @@ import {
 
 describe('operations monitor page contract', () => {
   it('uses DTU ID as the device identifier without SN wording', () => {
-    expect(opsMonitorPageSource).toContain('DTU ID');
+    expect(opsMonitorPageSource).toContain('device.deviceId || selectedDtu.code')
+    expect(opsMonitorPageSource).toContain('查看设备台账');
     expect(opsMonitorPageSource).not.toContain('SN:');
     expect(opsMonitorPageSource).not.toContain('serial_no');
   });

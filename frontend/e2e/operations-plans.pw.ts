@@ -212,7 +212,7 @@ test('real page themes, layers, navigation, fallback and refresh', async ({ page
   await button('3D 整栋').click();
   await button('2D 平面图').click();
   await expect(page.getByLabel('信息点', { exact: true })).not.toBeChecked();
-  await button('5F 机柜 2').click();
+  await button('5F 机柜 2 · R-51').click();
   await expect(page.locator('.floor-view footer')).toContainText('所选机柜无可靠坐标');
   await nav.nth(3).click();
   await expect(page.locator('.plan-message')).toContainText('无图纸');

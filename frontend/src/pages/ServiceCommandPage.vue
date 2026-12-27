@@ -164,16 +164,24 @@ onMounted(async () => { await loadOptions(); await load(); });
     <div class="command-pagination"><span>共 {{ total }} 条</span><el-pagination v-model:current-page="current" v-model:page-size="size" :total="total" :page-sizes="[20, 50, 100]" layout="sizes, prev, pager, next" @current-change="load" @size-change="search" /></div>
   </section>
 
-  <el-drawer v-model="detailVisible" title="指令详情" size="560px">
-    <el-descriptions v-if="selected" :column="1" border>
-      <el-descriptions-item label="指令号">{{ selected.command_no }}</el-descriptions-item><el-descriptions-item label="指令类型">{{ selected.command_type }}</el-descriptions-item>
-      <el-descriptions-item label="指令对象">{{ selected.target_name || '-' }}</el-descriptions-item><el-descriptions-item label="位置">{{ locationLabel(selected) }}</el-descriptions-item>
-      <el-descriptions-item label="租户 ID">{{ selected.customer_id || '-' }}</el-descriptions-item><el-descriptions-item label="执行状态"><el-tag :type="commandStatusType(selected)">{{ selected.status || '-' }}</el-tag></el-descriptions-item>
-      <el-descriptions-item label="操作人">{{ selected.issued_by || '-' }}</el-descriptions-item>
-      <el-descriptions-item label="时间记录"><div class="command-times"><span v-for="item in timeEntries(selected)" :key="item.label"><b>{{ item.label }}</b>{{ item.value }}</span></div></el-descriptions-item>
-      <el-descriptions-item :label="resultLabel(selected)"><div>{{ resultText(selected) }}</div><small v-if="resultNote(selected)" class="result-note">{{ resultNote(selected) }}</small></el-descriptions-item><el-descriptions-item label="错误信息">{{ selected.error_code ? `${selected.error_code}：` : '' }}{{ selected.error_message || '-' }}</el-descriptions-item>
-      <el-descriptions-item label="请求内容"><pre class="command-payload">{{ detailPayload(selected) }}</pre></el-descriptions-item>
-    </el-descriptions>
+  <el-drawer v-model="detailVisible" destroy-on-close title="指令详情" size="min(560px, 100vw)">
+    <template #header><strong v-if="selected">{{ selected.target_name || selected.target_type }} · {{ selected.command_type }}</strong></template>
+    <template v-if="selected">
+      <el-tag :type="commandStatusType(selected)">{{ selected.status || '未知' }}</el-tag> {{ locationLabel(selected) }}
+      <h3>{{ resultLabel(selected) }}</h3>
+      <p>{{ resultText(selected) }}</p>
+      <small v-if="resultNote(selected)" class="result-note">{{ resultNote(selected) }}</small>
+      <p v-if="selected.error_message || selected.error_code" role="alert">{{ [selected.error_code, selected.error_message].filter(Boolean).join(' · ') }}</p>
+      <el-timeline>
+        <el-timeline-item v-for="item in timeEntries(selected)" :key="item.label" :timestamp="item.value">{{ item.label }}</el-timeline-item>
+      </el-timeline>
+      <details class="detail-fold">
+        <summary>请求内容与追踪</summary>
+        <p>指令号 {{ selected.command_no }} · 操作人 {{ selected.issued_by || '—' }}</p>
+        <p v-if="selected.customer_id">租户 {{ selected.customer_id }}</p>
+        <pre class="command-payload">{{ detailPayload(selected) }}</pre>
+      </details>
+    </template>
   </el-drawer>
 </template>
 
@@ -186,4 +194,9 @@ onMounted(async () => { await loadOptions(); await load(); });
 .command-times { display: flex; flex-wrap: wrap; gap: 8px 18px; }.command-times span { display: inline-flex; gap: 6px; white-space: nowrap; }.command-times b { color: var(--el-text-color-secondary); }.result-note { display: block; margin-top: 5px; color: var(--el-text-color-secondary); line-height: 1.5; }
 @media (max-width: 1280px) { .command-filter-grid { grid-template-columns: repeat(3, minmax(150px, 1fr)); } }
 @media (max-width: 900px) { .command-filter-grid { grid-template-columns: repeat(2, minmax(140px, 1fr)); } .time-range, .command-filter-actions { grid-column: span 2; } }
+@media (max-width: 600px) {
+  .command-filter-grid { grid-template-columns: minmax(0, 1fr); }
+  .time-range, .command-filter-actions { grid-column: auto; }
+  .command-pagination, .command-filter-actions { flex-wrap: wrap; }
+}
 </style>

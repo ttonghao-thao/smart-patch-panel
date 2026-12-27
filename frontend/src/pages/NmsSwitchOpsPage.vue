@@ -356,9 +356,11 @@ watch(macPage, () => void loadMac());
       :title="[switchRow?.switch_name, detail?.port_name || detail?.if_name || '端口详情'].filter(Boolean).join(' / ')">
       <div v-if="detail" :key="detail.id" class="switch-inspector">
         <div class="ops-muted">{{ [switchRow?.mgmt_ip, detail.if_name].filter(Boolean).join(' · ') }}</div>
+        <el-alert v-if="!detail.device_port_id || detail.collection_status === 'STALE'" :title="!detail.device_port_id ? '未匹配配置端口' : '绑定已失效，请重新采集核对'" type="warning" :closable="false" />
+        <p>最近成功 <OpsTime :value="switchRow?.last_successful_poll_at" /></p>
+        <el-alert v-if="switchRow?.last_poll_diagnostic" :title="switchRow.last_poll_diagnostic" type="warning" :closable="false" />
         <SwitchLinkSummary :view="portView(detail)" :time="detail.last_poll_time" />
         <section>
-          <h3>接口与网络</h3>
           <dl class="ops-detail">
             <div><dt>接口介质</dt><dd>{{ [detail.asset_port_type, detail.medium_type === 'COPPER' ? '铜缆' : detail.medium_type].filter(Boolean).join(' · ') || '未获取' }}</dd></div>
             <div><dt>设备报告速率</dt><dd>{{ detail.speed_mbps == null ? '未获取' : detail.speed_mbps + ' Mbps' }}</dd></div>

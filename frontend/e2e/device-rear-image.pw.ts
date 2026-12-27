@@ -44,6 +44,8 @@ test('shows rear defaults by device type and replaces the rear image without cha
   });
 
   await page.goto('/system/device-info');
+  await expect(page.getByRole('button', { name: '识别端口' })).toHaveCount(0);
+  await page.getByRole('button', { name: '编辑型号' }).click();
   await expect(page.getByRole('button', { name: '识别端口' })).toBeVisible();
   await page.getByText('背面', { exact: true }).click();
   const rear = page.getByAltText('设备背面样张');
@@ -59,6 +61,7 @@ test('shows rear defaults by device type and replaces the rear image without cha
     await expect(page.getByRole('button', { name: '识别端口' })).toHaveCount(0);
     await expect(page.getByRole('button', { name: '新增端口' })).toHaveCount(0);
   }
+  await page.getByRole('button', { name: '编辑型号' }).click();
   await page.locator('input[type="file"]').filter({ visible: false }).last().setInputFiles(photo);
   await expect(rear).toHaveAttribute('src', replacement);
   await page.getByText('正面', { exact: true }).click();

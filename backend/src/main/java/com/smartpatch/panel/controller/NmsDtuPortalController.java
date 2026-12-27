@@ -10,6 +10,9 @@ import jakarta.servlet.http.HttpServletRequest;
 import java.io.IOException;
 import java.net.URI;
 import java.security.Principal;
+import java.sql.Array;
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -18,6 +21,7 @@ import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.dao.EmptyResultDataAccessException;
+import org.springframework.jdbc.core.ColumnMapRowMapper;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -40,6 +44,20 @@ import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 @RequestMapping("/api/dtus")
 @RequiredArgsConstructor
 public class NmsDtuPortalController {
+
+    // Materialize PostgreSQL inventory arrays while the result set is still open.
+    private static final ColumnMapRowMapper DTU_ROW = new ColumnMapRowMapper() {
+        @Override
+        protected Object getColumnValue(ResultSet rs, int index) throws SQLException {
+            Object value = super.getColumnValue(rs, index);
+            if (!(value instanceof Array array)) return value;
+            try {
+                return array.getArray();
+            } finally {
+                array.free();
+            }
+        }
+    };
 
     private final JdbcTemplate jdbcTemplate;
     private final NmsTopologyService topologyService;
@@ -80,7 +98,7 @@ public class NmsDtuPortalController {
             : queryArgs(keyword, safeSize, offset);
         return Map.of(
             "records",
-            jdbcTemplate.queryForList(dtuLocationSelectSql() + where + " order by d.id desc limit ? offset ?", queryArgs),
+            jdbcTemplate.query(dtuLocationSelectSql() + where + " order by d.id desc limit ? offset ?", DTU_ROW, queryArgs),
             "total",
             total == null ? 0 : total,
             "current",
@@ -442,7 +460,7 @@ public class NmsDtuPortalController {
     }
 
     private Map<String, Object> dtuDetail(Long id) {
-        return jdbcTemplate.queryForMap(dtuLocationSelectSql() + " where d.id = ?", id);
+        return jdbcTemplate.queryForObject(dtuLocationSelectSql() + " where d.id = ?", DTU_ROW, id);
     }
 
     private String dtuLocationSelectSql() {

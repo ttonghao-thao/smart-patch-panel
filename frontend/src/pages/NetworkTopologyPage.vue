@@ -218,9 +218,8 @@ function collapse() {
       </div>
       <template #inspector>
         <aside>
-          <h3>{{ asset ? kinds[asset.kind] : '路径详情' }}</h3>
+          <h3 v-if="asset">{{ asset.name }} · {{ kinds[asset.kind] }}</h3>
           <template v-if="asset">
-            <strong>{{ asset.name }}</strong>
             <p v-if="focus && !paths.length">暂无关联路径</p>
             <p>{{ location(asset) }} {{ asset.start_u ? asset.start_u+'U':'' }}</p>
             <p v-if="asset.status">设备状态 · {{ linkLabel(asset.status) }} <OpsTime :value="asset.observed_at" /></p>
@@ -233,7 +232,7 @@ function collapse() {
             <MenuLink v-if="asset.kind==='DTU'" to="/workbench/dtu-monitor">DTU 监控</MenuLink>
             <MenuLink v-if="asset.switch_id" :to="{path:'/nms/switch-ops',query:{switchId:asset.switch_id}}">交换机运维</MenuLink>
           </template>
-          <p v-if="!asset && !paths.length">点击设备展开下级，点击连线查看端口和证据。搜索可展开完整匹配路径。</p>
+          <p v-if="!asset && !paths.length">请选择节点或连线</p>
           <template v-if="paths.length">
             <h3>关联路径 · {{ paths.length }}</h3>
             <p v-if="view!=='management'">涉及 {{ impact.points }} 个信息点、{{ impact.terminals }} 个终端标识，{{ impact.alerts }} 条规划有关联告警。</p>
@@ -243,16 +242,16 @@ function collapse() {
             </el-select>
           </template>
           <template v-if="path && detail">
+            <p>来源 · {{ path.evidence }} <OpsTime :value="detail.association_time || detail.observed_at" /></p>
             <div v-for="id in path.nodes" :key="id" class="step">
               <button @click="pick(id)">{{ data.byId.get(id)?.name }}</button>
-              <small>{{ location(data.byId.get(id)!) }}</small>
+              <small>{{ data.byId.has(id) ? location(data.byId.get(id)!) : '范围外对端' }}</small>
             </div>
             <p v-if="path.evidence==='MANUAL'">人工登记路径，尚需核对实测证据</p>
             <el-alert v-if="detail.conflict" type="warning" :closable="false" :title="detail.conflict" />
             <p v-if="detail.registered_device">同路径唯一登记匹配 · {{ data.byId.get(detail.registered_device)?.name }}</p>
             <p v-if="detail.interface_name">接口 · {{ detail.interface_name }}</p>
             <p v-if="detail.candidates">冲突来源 · {{ detail.candidates.join(' / ') }}</p>
-            <p>来源 · {{ path.evidence }} <OpsTime :value="detail.association_time || detail.observed_at" /></p>
             <p v-if="path.evidence==='WIRELESS'">CAPWAP 关联 · {{ detail.ap_identity }}{{ detail.manual_uplink ? ' · 人工登记上联' : detail.source_port ? '' : ' · 有线上联待确认' }}</p>
             <p v-if="path.evidence==='FDB'">仅确认端口学习到 MAC，无法据此确认终端类型、实际跳线或无线归属。</p>
             <p v-if="path.evidence==='FDB'">{{ detail.attachment }} · FDB #{{ detail.evidence_id }}<br>终端 IP {{ detail.endpoint_ips || '未获取' }}<br>网络域 {{ detail.scope || '未知' }} · VLAN {{ detail.vlan || detail.vlan_candidates && '候选 '+detail.vlan_candidates || '未知' }}</p>

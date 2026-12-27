@@ -58,7 +58,7 @@ for (const role of ['ADMIN', 'VIEWER']) {
     const table = page.locator('.bus-panel');
     const summaries = table.locator('.summary');
     await expect(summaries).toHaveCount(3);
-    await expect(summaries.first()).toContainText('A01 · 6U');
+    await expect(summaries.first()).toContainText('A01 / U6');
     await expect(summaries.first()).toContainText('2026-12-19 10:03:04');
     await expect(summaries.first()).toContainText('在线 2 · 离线 1 · 未知 0');
     await expect(summaries.first().locator('.delete')).toHaveCount(0);
@@ -68,9 +68,9 @@ for (const role of ['ADMIN', 'VIEWER']) {
     await sparse.click();
     await expect(table.locator('.details .el-alert')).toHaveCount(0);
     await expect(table.locator('.details tbody tr')).toHaveCount(2);
-    await expect(table.locator('.details tbody tr').first().locator('td').nth(2)).toHaveText('5');
-    await expect(table.locator('.details tbody tr').last().locator('td').nth(2)).toHaveText('3');
-    await expect(table.locator('.details tbody tr td:nth-child(2)')).toHaveText(['1', '2']);
+    await expect(table.locator('.details tbody tr').first().locator('td').nth(1)).toHaveText('5');
+    await expect(table.locator('.details tbody tr').last().locator('td').nth(1)).toHaveText('3');
+    await expect(table.locator('.details tbody tr td:nth-child(1)')).toHaveText(['1', '2']);
     await expect(table.locator('.details tbody button')).toHaveCount(0);
     await expect(table.locator('.details tbody tr').first()).toContainText('在线');
     await expect(table.locator('.details tbody tr').last()).toContainText('离线 · 运行缺报');

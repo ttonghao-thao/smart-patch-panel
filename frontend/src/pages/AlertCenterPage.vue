@@ -4,7 +4,8 @@ import { useAuthStore } from '../stores/auth';
 import LinkHealth from '../components/operations/LinkHealth.vue';
 import { formatDateTime, rs485Label } from '../utils/opsMonitor';
 import { Bell, Download } from '@element-plus/icons-vue';
-import { ElMessage } from 'element-plus';
+import { readApiErrorMessage } from '../utils/apiError';
+import { ElMessage, ElMessageBox } from 'element-plus';
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import http, { downloadBlob, listResource } from '../api/http';
@@ -68,11 +69,28 @@ async function loadAlerts() {
   }
 }
 
-async function lifecycle(id: number, action: 'ack' | 'process' | 'recover' | 'ignore' | 'close') {
-  await http.post(`/alerts/${id}/${action}`);
-  await loadAlerts();
-  if (selectedAlert.value?.id === id) {
-    await openDetail(id);
+const actionLabels = { ack: '确认', process: '处理', recover: '恢复', ignore: '忽略', close: '关闭', convert: '转工单' };
+const submitting = ref(false);
+
+async function lifecycle(row: Record<string, any>, action: keyof typeof actionLabels) {
+  if (submitting.value) return;
+  const label = actionLabels[action];
+  const confirmed = await ElMessageBox.confirm(
+    [row.alert_no || '#' + row.id, row.title, row.location_summary].filter(Boolean).join(' · '),
+    '告警' + label, { confirmButtonText: label, cancelButtonText: '取消', type: 'warning' }
+  ).then(() => true, () => false);
+  if (!confirmed || disposed) return;
+  submitting.value = true;
+  try {
+    const converting = action === 'convert';
+    const { data } = await http.post(`/alerts/${row.id}/${converting ? 'to-work-order' : action}`);
+    ElMessage.success(converting ? '已关联工单 ' + data.order_no : '告警' + label + '成功');
+    await loadAlerts();
+    if (converting || (detailVisible.value && selectedAlert.value?.id === row.id)) await openDetail(row.id);
+  } catch (error) {
+    ElMessage.error(readApiErrorMessage(error, '告警' + label + '失败'));
+  } finally {
+    submitting.value = false;
   }
 }
 
@@ -92,12 +110,6 @@ async function openDetail(id: number) {
   } catch {
     if (!disposed && request === detailRequest) ElMessage.error('告警详情加载失败');
   }
-}
-
-async function createWorkOrder(id: number) {
-  const { data } = await http.post(`/alerts/${id}/to-work-order`);
-  ElMessage.success(`工单已关联：${data.order_no}`);
-  await openDetail(id);
 }
 
 function lifecycleTag(row: Record<string, any>) {
@@ -170,10 +182,10 @@ onUnmounted(() => {
       <div v-if="!activeOnly" class="summary-tile success"><span>已闭环</span><strong>{{ alertStats.closed }}</strong></div>
     </div>
     <el-table v-loading="loading" :data="alerts" border stripe>
-      <el-table-column prop="alert_no" label="编号" />
-      <el-table-column prop="alert_type" label="类型" />
+      <el-table-column prop="alert_no" label="编号" min-width="158" show-overflow-tooltip />
+      <el-table-column prop="alert_type" label="类型" min-width="140" show-overflow-tooltip />
       <el-table-column prop="severity" label="级别" />
-      <el-table-column prop="title" label="标题" />
+      <el-table-column prop="title" label="标题" min-width="210" />
       <el-table-column prop="lifecycle_status" label="闭环状态">
         <template #default="{ row }">
           <el-tag :type="lifecycleTag(row)">{{ row.lifecycle_status || 'ACTIVE' }}</el-tag>
@@ -181,17 +193,19 @@ onUnmounted(() => {
       </el-table-column>
       <el-table-column prop="occurrence_count" label="次数" width="80" />
       <el-table-column prop="last_seen_at" label="最后出现" min-width="160" />
-      <el-table-column label="操作" width="360">
+      <el-table-column label="操作" :width="auth.canWrite ? 410 : 84">
         <template #default="{ row }">
           <el-button size="small" @click="openDetail(row.id)">详情</el-button>
-          <template v-if="auth.canWrite">
-            <el-button size="small" type="primary" @click="createWorkOrder(row.id)">转工单</el-button>
-            <el-button size="small" @click="lifecycle(row.id, 'ack')">确认</el-button>
-            <el-button size="small" type="warning" @click="lifecycle(row.id, 'process')">处理</el-button>
-            <el-button v-if="row.source_type !== 'PLANNED_LINK'" size="small" type="success" @click="lifecycle(row.id, 'recover')">恢复</el-button>
-            <span v-else>自动验证恢复</span>
-            <el-button size="small" type="info" @click="lifecycle(row.id, 'ignore')">忽略</el-button>
-            <el-button size="small" type="primary" @click="lifecycle(row.id, 'close')">关闭</el-button>
+          <template v-if="auth.canWrite && !['IGNORED', 'CLOSED'].includes(row.lifecycle_status)">
+            <el-button size="small" type="primary" :disabled="submitting" @click="lifecycle(row, 'convert')">转工单</el-button>
+            <template v-if="row.lifecycle_status !== 'RECOVERED'">
+              <el-button v-if="!row.lifecycle_status || row.lifecycle_status === 'ACTIVE'" size="small" :disabled="submitting" @click="lifecycle(row, 'ack')">确认</el-button>
+              <el-button v-if="row.lifecycle_status !== 'PROCESSING'" size="small" type="warning" :disabled="submitting" @click="lifecycle(row, 'process')">处理</el-button>
+              <el-button v-if="row.source_type !== 'PLANNED_LINK'" size="small" type="success" :disabled="submitting" @click="lifecycle(row, 'recover')">恢复</el-button>
+              <span v-else>自动验证恢复</span>
+              <el-button size="small" type="info" :disabled="submitting" @click="lifecycle(row, 'ignore')">忽略</el-button>
+            </template>
+            <el-button size="small" type="primary" :disabled="submitting" @click="lifecycle(row, 'close')">关闭</el-button>
           </template>
         </template>
       </el-table-column>
@@ -202,17 +216,14 @@ onUnmounted(() => {
     <el-pagination v-if="activeOnly && activeTotal > pageSize" v-model:current-page="currentPage"
       :page-size="pageSize" :total="activeTotal" layout="total, prev, pager, next" @current-change="loadAlerts" />
 
-    <el-drawer v-model="detailVisible" title="告警详情" :size="boundary || firstHop ? 'min(880px, 96vw)' : '520px'">
+    <el-drawer destroy-on-close v-model="detailVisible" title="告警详情" :size="boundary || firstHop ? 'min(880px, 96vw)' : 'min(520px, 100vw)'">
       <template v-if="selectedAlert">
-        <LinkHealth v-if="detailVisible" :filter="{alertId:Number(selectedAlert.id)}" />
-        <el-descriptions :column="1" border>
-          <el-descriptions-item label="编号">{{ selectedAlert.alert_no }}</el-descriptions-item>
-          <el-descriptions-item label="类型">{{ selectedAlert.alert_type }}</el-descriptions-item>
-          <el-descriptions-item label="级别">{{ selectedAlert.severity }}</el-descriptions-item>
-          <el-descriptions-item label="状态">{{ selectedAlert.lifecycle_status || 'ACTIVE' }}</el-descriptions-item>
-          <el-descriptions-item label="定位">{{ selectedAlert.location_summary || '-' }}</el-descriptions-item>
-          <el-descriptions-item label="标题">{{ selectedAlert.title }}</el-descriptions-item>
-          <el-descriptions-item label="首次异常">{{ selectedAlert.first_seen_at }} · 持续 {{ Math.max(0, Math.floor(((Date.parse(selectedAlert.recovered_at) || Date.now()) - Date.parse(selectedAlert.first_seen_at)) / 60000)) }} 分钟</el-descriptions-item>
+        <h3>{{ selectedAlert.title }}</h3>
+        <p>{{ selectedAlert.severity }} · <el-tag :type="lifecycleTag(selectedAlert)">{{ selectedAlert.lifecycle_status || 'ACTIVE' }}</el-tag> · {{ selectedAlert.alert_no }}</p>
+        <p>{{ selectedAlert.location_summary || selectedAlert.source_type || '位置未确认' }} · {{ selectedAlert.alert_type }}</p>
+        <p>首次异常 {{ formatDateTime(selectedAlert.first_seen_at) }} · 最近发生 {{ formatDateTime(selectedAlert.last_seen_at) }}</p>
+        <p v-if="boundary"><template v-if="boundary.lastOnline != null">最后正常 位置 {{ boundary.lastOnline }} → </template>首个异常 位置 {{ boundary.firstAffected }} · 影响至位置 {{ boundary.end }}</p>
+        <el-descriptions v-if="firstHop || selectedAlert.content" :column="1" border>
           <el-descriptions-item v-if="firstHop" label="告警时 RS-485">
             {{ firstHop.status === 'unknown' ? '未知或已过期' : rs485Label(firstHop.status) }}
           </el-descriptions-item>
@@ -257,7 +268,11 @@ onUnmounted(() => {
             <el-table-column label="最后成功心跳" min-width="150"><template #default="{row}">{{row.last_success_at ? formatDateTime(row.last_success_at) : '暂无心跳记录'}}</template></el-table-column>
           </el-table>
         </section>
-        <h3 class="drawer-subtitle">处理记录</h3>
+        <details v-if="!boundary && !firstHop" class="detail-fold">
+          <summary>链路诊断与事发快照</summary>
+          <LinkHealth v-if="detailVisible" :filter="{alertId:Number(selectedAlert.id)}" />
+        </details>
+        <details class="detail-fold"><summary>处理记录 · {{ alertActions.length }}</summary>
         <el-timeline>
           <el-timeline-item v-for="item in alertActions" :key="`${item.action}-${item.created_at}`" :timestamp="item.created_at">
             <strong>{{ item.action }}</strong>
@@ -265,7 +280,8 @@ onUnmounted(() => {
           </el-timeline-item>
         </el-timeline>
         <el-empty v-if="!alertActions.length" description="暂无处理记录" />
-        <h3 class="drawer-subtitle">事件与证据时间线</h3>
+        </details>
+        <details class="detail-fold"><summary>事件与证据时间线 · {{ alertTimeline.length }}</summary>
         <el-timeline>
           <el-timeline-item v-for="item in alertTimeline" :key="`${item.event_type}-${item.event_at}-${item.id}`" :timestamp="item.event_at">
             <strong>{{ item.event_type }}</strong>
@@ -273,6 +289,7 @@ onUnmounted(() => {
           </el-timeline-item>
         </el-timeline>
         <el-empty v-if="!alertTimeline.length" description="暂无平台时间线记录" />
+        </details>
       </template>
     </el-drawer>
   </section>

@@ -60,17 +60,17 @@ export const baseResourceConfigs: ResourceConfigMap = {
       title: '用户管理',
       apiPath: '/users',
       columns: [
-        { prop: 'id', label: 'ID', width: 80 },
         { prop: 'username', label: '用户名' },
         { prop: 'name', label: '姓名' },
-        { prop: 'email', label: '邮箱' },
-        { prop: 'phone', label: '电话' },
         { prop: 'role', label: '角色', options: [
           { label: '超级管理员', value: 'SUPER_ADMIN' },
           { label: '普通管理员', value: 'ADMIN' },
           { label: '只读用户', value: 'VIEWER' }
         ] },
-        { prop: 'active', label: '状态', type: 'boolean', width: 100 }
+        { prop: 'active', label: '状态', type: 'boolean', width: 100 },
+        { prop: 'menuPaths', label: '授权范围', width: 260 },
+        { prop: 'email', label: '邮箱' },
+        { prop: 'phone', label: '电话' }
       ],
       fields: [
         { prop: 'username', label: '用户名', required: true },

@@ -466,7 +466,7 @@ function roomTypeText(value?: string) {
 
 function combinedLocation(point: InfoPoint) {
   return [point.buildingName, point.floorName, point.floorNo != null ? `${point.floorNo}F` : '', point.roomName, point.roomCode, roomTypeText(point.roomType)]
-    .filter(Boolean)
+    .filter((part, index, parts) => part && parts.indexOf(part) === index)
     .join('｜') || '-';
 }
 
@@ -555,10 +555,14 @@ watch([linkedFloorId, roomId, linkedPointId, () => route.query.locate], () => {
     </div>
 
     <el-table v-loading="loading" :data="points" border stripe table-layout="fixed">
-      <el-table-column type="expand"><template #default="{row}"><AccessDevices :point-id="Number(row.id)" @saved="loadAccess" />
+      <el-table-column type="expand"><template #default="{row}"><p>{{ row.code }} · {{ combinedLocation(row) }}</p>
+          <AccessDevices :point-id="Number(row.id)" :point-code="row.code" @saved="loadAccess" />
           <span>直挂设备 IP · {{ summaries[row.id]?.direct_ip || '未登记' }}　登记 MAC · {{ summaries[row.id]?.direct_macs || '未登记' }}</span>
           <span>本次端口学习 MAC · {{ summaries[row.id]?.observed_macs || '暂无有效记录' }}</span>
-          <LinkHealth :filter="{pointId:Number(row.id)}" /></template></el-table-column>
+          <details v-if="row.personName || row.department || row.phone" class="detail-fold">
+            <summary>联系资料</summary>{{ [row.personName, row.department, row.phone].filter(Boolean).join(' · ') }}
+          </details>
+          <details class="detail-fold"><summary>链路诊断</summary><LinkHealth :filter="{pointId:Number(row.id)}" /></details></template></el-table-column>
       <el-table-column prop="code" label="信息点ID" width="130" fixed />
       <el-table-column label="登记直挂 / 下挂终端" min-width="170" show-overflow-tooltip>
         <template #default="{row}">{{ summaries[row.id]?.direct || '—' }} / {{ summaries[row.id]?.downstream ?? '—' }}</template>
@@ -567,9 +571,6 @@ watch([linkedFloorId, roomId, linkedPointId, () => route.query.locate], () => {
       <el-table-column prop="ipAddress" label="台账 IP" min-width="130" />
       <el-table-column prop="macAddress" label="台账 MAC" min-width="150" />
       <el-table-column prop="hostName" label="主机名称" min-width="140" />
-      <el-table-column prop="department" label="部门" width="120" />
-      <el-table-column prop="personName" label="联系人" width="110" />
-      <el-table-column prop="phone" label="电话" width="130" />
       <el-table-column prop="serviceType" label="用途" min-width="134">
         <template #default="{ row }"><TypeIcon point :code="row.serviceType" /> {{ serviceTypeText(row.serviceType) }}</template>
       </el-table-column>
@@ -689,7 +690,7 @@ watch([linkedFloorId, roomId, linkedPointId, () => route.query.locate], () => {
       </div>
       <el-table
         v-if="importPreview"
-        :data="importPreview.rows"
+        :data="[...importPreview.rows].sort((a, b) => Number(a.valid) - Number(b.valid))"
         border
         stripe
         height="520"

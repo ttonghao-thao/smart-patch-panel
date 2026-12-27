@@ -1470,7 +1470,7 @@ function readError(error: unknown) {
     />
     <el-table
       v-if="staticLinkImportPreview"
-      :data="staticLinkImportPreview.rows"
+      :data="[...staticLinkImportPreview.rows].sort((a, b) => Number(a.valid) - Number(b.valid))"
       border
       stripe
       height="520"

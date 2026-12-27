@@ -72,6 +72,7 @@ interface MappingCommandStatus {
 }
 
 interface MappingSyncPreview {
+  queryPublishedAt?: string;
   rackId: number;
   dtuId: number;
   dtuCode?: string;
@@ -612,6 +613,7 @@ async function syncPlannedLinkMapping(link: PortLink, mode: 'CURRENT' | 'CLEAR')
 const review = ref<MappingSyncPreview>();
 const panels = computed(() => [...new Set(review.value?.ports.map(p => p.panel_id))]);
 const chosen = ref<string[]>([]);
+const showUnchanged = ref(false);
 const selectedRows = computed(() => review.value?.ports.filter(p => review.value?.linkId || chosen.value.includes(p.panel_id)) || []);
 watch([review, chosen], () => {
   approvals.value = [];
@@ -632,6 +634,7 @@ const clearCount = computed(() => selectedRows.value.filter(p => !p.observed_uid
 let readVersion = 0;
 
 function closeReview() {
+  showUnchanged.value = false;
   ++readVersion;
   reading.value = false;
   review.value = undefined;
@@ -983,7 +986,7 @@ async function removeLink(link: PortLink) {
       :model-value="!!diagnosticId && diagnosticId === selectedLink?.id" @close="diagnosticId=undefined">
       <LinkHealth v-if="selectedLink && diagnosticId === selectedLink.id" :key="selectedLink.id"
         :filter="{linkId:Number(selectedLink.id)}" v-slot="{ result, failure, refresh }">
-        <RackLinkDetail :link="selectedLink" :sample="panelSample" :rack="snapshot.rack" :domains="domains"
+        <RackLinkDetail :key="selectedLink.id" :link="selectedLink" :sample="panelSample" :rack="snapshot.rack" :domains="domains"
           :result="result" :failure="failure" :mapping-label="mappingStatusLabel(selectedLink.mapping_sync_status)"
           @refresh="refresh" />
       </LinkHealth>
@@ -1020,7 +1023,7 @@ async function removeLink(link: PortLink) {
       :close-on-press-escape="!sending" @close="closeReview">
       <el-alert v-if="reading" :title="progress" :closable="false" />
       <template v-if="review">
-        <p>DTU {{ review.dtuCode }} · 查询 #{{ review.queryId }} · 按查询后 {{ panels.length }} 个在线面板最新上报核对，共 {{ review.ports.length }} 个端口，涉及其他机柜或未上架 {{ review.outsideCurrentRackPortCount }} 个。</p>
+        <p>DTU {{ review.dtuCode }} · 查询 #{{ review.queryId }} · {{ displayTime(review.queryPublishedAt) }} · 按查询后 {{ panels.length }} 个在线面板最新上报核对，共 {{ review.ports.length }} 个端口，涉及其他机柜或未上架 {{ review.outsideCurrentRackPortCount }} 个。</p>
         <template v-if="!review.linkId">
           <el-checkbox :model-value="chosen.length === panels.length" :indeterminate="!!chosen.length && chosen.length < panels.length"
             @change="chosen = $event ? [...panels] : []">全选配线架（已选 {{ chosen.length }}/{{ panels.length }}）</el-checkbox>
@@ -1030,7 +1033,8 @@ async function removeLink(link: PortLink) {
           <p>整台 DTU 全量下发，仅选中配线架采用实测状态。未选配线架保留已确认期望值，无法确认时禁止下发。</p>
         </template>
         <p>选中范围内保持 {{ selectedRows.length - changes.length }} 项，变更 {{ changes.length }} 项，已批准 {{ approvals.length }} 项，空端口 {{ clearCount }} 个。请逐项确认，未全部批准不会下发。</p>
-        <el-table :data="selectedRows" max-height="400" size="small" border>
+        <el-checkbox v-if="selectedRows.length > changes.length" v-model="showUnchanged">显示一致项（{{ selectedRows.length - changes.length }}）</el-checkbox>
+        <el-table :data="showUnchanged ? selectedRows : selectedRows.filter(row => row.changed || row.blocked)" empty-text="无差异项" max-height="400" size="small" border>
           <el-table-column label="采用" width="104" fixed>
             <template #default="{row}">
               <span v-if="row.blocked">未规划，禁止</span>
@@ -1040,7 +1044,7 @@ async function removeLink(link: PortLink) {
               <span v-else>已核对一致</span>
             </template>
           </el-table-column>
-          <el-table-column label="所在机柜" min-width="108"><template #default="{row}">{{ row.rack_name || '未上架' }} {{ row.rack_id ? '#' + row.rack_id : '' }}</template></el-table-column>
+          <el-table-column label="所在机柜" min-width="108"><template #default="{row}">{{ rackLabel(domains, row.rack_id, row.rack_name) || '未上架' }}</template></el-table-column>
           <el-table-column prop="panel_id" label="配线架" min-width="142" />
           <el-table-column prop="port_no" label="端口" width="58" />
           <el-table-column prop="raw_dtu_status" label="物理状态" width="128" />

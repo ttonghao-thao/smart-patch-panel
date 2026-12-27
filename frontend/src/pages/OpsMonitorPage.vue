@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import MenuLink from '../components/MenuLink.vue';
 import DtuPortTable from '../components/DtuPortTable.vue';
-import { ArrowLeft, ArrowRight, Connection, Cpu, Monitor, Refresh, Share, TrendCharts } from '@element-plus/icons-vue';
+import { ArrowLeft, ArrowRight, Monitor, Refresh, Share, TrendCharts } from '@element-plus/icons-vue';
 import * as echarts from 'echarts';
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { ElMessage } from 'element-plus';
@@ -43,6 +43,7 @@ const discovering = ref(false);
 const auth = useAuthStore();
 const route = useRoute();
 const offlineOnly = computed(() => route.query.onlineStatus === 'OFFLINE');
+const locations = ref<Record<number, string>>({});
 const dtus = ref<DtuOption[]>([]);
 const discoverCustomerIds = ref<string[]>([]);
 const hasEnabledMqttConfig = ref(false);
@@ -86,12 +87,16 @@ const canStepBack = computed(() => canScrollTrend.value && selectedDtuId.value !
 const canStepForward = computed(() => canScrollTrend.value && !isLatestWindow.value);
 const hasTrend = computed(() => Boolean(trend.value.hardware?.length || trend.value.environment?.length));
 
+function metric(value: unknown, normalize: (value: unknown) => number) {
+  return value == null || value === '' || !Number.isFinite(Number(value)) ? '—' : normalize(value);
+}
+
 const metricCards = computed(() => [
-  { key: 'cpu', label: 'CPU 使用率', value: normalizePercent(latest.value.cpuUsage), unit: '%', tone: 'blue' },
-  { key: 'memory', label: '内存使用率', value: normalizePercent(latest.value.memoryUsage), unit: '%', tone: 'amber' },
-  { key: 'hardwareTemperature', label: '硬件温度', value: normalizeMetric(latest.value.hardwareTemperature), unit: '°C', tone: 'red' },
-  { key: 'environmentTemperature', label: '环境温度', value: normalizeMetric(latest.value.environmentTemperature), unit: '°C', tone: 'orange' },
-  { key: 'humidity', label: '环境湿度', value: normalizePercent(latest.value.humidity), unit: '%', tone: 'cyan' }
+  { key: 'cpu', label: 'CPU 使用率', value: metric(latest.value.cpuUsage, normalizePercent), unit: '%', tone: 'blue' },
+  { key: 'memory', label: '内存使用率', value: metric(latest.value.memoryUsage, normalizePercent), unit: '%', tone: 'amber' },
+  { key: 'hardwareTemperature', label: '硬件温度', value: metric(latest.value.hardwareTemperature, normalizeMetric), unit: '°C', tone: 'red' },
+  { key: 'environmentTemperature', label: '环境温度', value: metric(latest.value.environmentTemperature, normalizeMetric), unit: '°C', tone: 'orange' },
+  { key: 'humidity', label: '环境湿度', value: metric(latest.value.humidity, normalizePercent), unit: '%', tone: 'cyan' }
 ]);
 
 async function loadDtus() {
@@ -423,7 +428,7 @@ onUnmounted(() => {
       <div class="ui-metric-grid">
         <div v-for="card in metricCards" :key="card.key" class="ui-metric" :class="`tone-${card.tone}`">
           <span>{{ card.label }}</span>
-          <strong>{{ card.value }}<em>{{ card.unit }}</em></strong>
+          <strong>{{ card.value }}<em v-if="card.value !== '—'">{{ card.unit }}</em></strong>
         </div>
       </div>
 
@@ -451,17 +456,13 @@ onUnmounted(() => {
             <div ref="chartEl" class="trend-chart" role="img" aria-label="DTU 硬件与环境指标趋势"></div>
             <el-empty v-if="!hasTrend && !trendLoading && !trendError" class="trend-empty" :image-size="62" description="所选时间范围内暂无指标样本" />
           </div>
-          <div class="trend-legend-note">
-            <span><el-icon><Cpu /></el-icon> 实线为硬件指标</span>
-            <span><el-icon><Connection /></el-icon> 虚线/点线为环境指标</span>
-          </div>
         </div>
         <div class="ops-device-panel ui-surface">
           <div class="device-title-row">
             <div>
               <h3>
                 <el-icon><Monitor /></el-icon>
-                <MenuLink :to="{ path: '/devices', query: { dtuId: selectedDtuId } }">设备详情</MenuLink>
+                {{ device.deviceId || selectedDtu.code }}
               </h3>
               <p>最后心跳：{{ formatDateTime(device.heartbeatTime) }}</p>
             </div>
@@ -469,7 +470,20 @@ onUnmounted(() => {
           </div>
 
           <div class="device-grid">
-            <div class="device-info-item device-info-item--wide"><span>DTU ID</span><strong>{{ device.deviceId || selectedDtu.code }}</strong></div>
+            <div class="device-info-item device-info-item--wide"><span>安装位置</span><strong>{{ locations[selectedDtu.id] || '位置未获取' }}</strong></div>
+            <strong v-if="device.offlineReason" class="device-info-item--wide">{{ device.offlineReason }}</strong>
+            <template v-if="device.id">
+            <div class="device-info-item device-info-item--wide">
+              <span>配线架数量</span>
+              <strong>{{ panelTotal }} 台 · 在线 {{ panelOnline }} · 离线 {{ panelOffline }} · {{ device.onlineStatus === 'OFFLINE' ? '不可达' : '未知' }} {{ device.panelUnknown ?? '—' }}</strong>
+            </div>
+            <div class="device-info-item device-info-item--wide"><span>RS-485 状态</span><strong>{{ rs485Label(device.rs485Status) }}</strong></div>
+            </template>
+          </div>
+          <MenuLink :to="{ path: '/devices', query: { dtuId: selectedDtuId } }">查看设备台账</MenuLink>
+          <details :key="selectedDtu.id" class="detail-fold">
+            <summary>设备参数</summary>
+            <div class="device-grid">
             <div class="device-info-item"><span>固件版本</span><strong>{{ device.firmwareVersion || '-' }}</strong></div>
             <div class="device-info-item"><span>硬件版本</span><strong>{{ device.hardwareVersion || '-' }}</strong></div>
             <div class="device-info-item"><span>网络类型</span><strong>{{ networkLabel(device.networkType) }}</strong></div>
@@ -480,17 +494,13 @@ onUnmounted(() => {
                 {{ device.signalStrength ?? 'N/A' }}<em v-if="device.signalStrength"> dBm</em>
               </strong>
             </div>
-            <div class="device-info-item">
-              <span>配线架数量</span>
-              <strong>{{ panelTotal }} 台 · 在线 {{ panelOnline }} · 离线 {{ panelOffline }} · {{ device.onlineStatus === 'OFFLINE' ? '不可达' : '未知' }} {{ device.panelUnknown ?? '—' }}</strong>
-            </div>
-            <div class="device-info-item"><span>RS-485 状态</span><strong>{{ rs485Label(device.rs485Status) }}</strong></div>
             <div class="device-info-item device-info-item--wide"><span>设备运行时间</span><strong>{{ device.uptimeInvalid ? '运行时间数据异常' : formatMonitorUptime(device.uptimeMs) }}</strong></div>
             <div class="device-info-item"><span>租户 ID</span><strong>{{ device.customerId || '-' }}</strong></div>
-          </div>
+            </div>
+          </details>
         </div>
       </div>
-      <DtuPortTable :offline-only="offlineOnly" @deleted="loadPage" />
+      <DtuPortTable @locations="locations = $event" :offline-only="offlineOnly" @deleted="loadPage" />
     </template>
 
   </section>
@@ -533,6 +543,7 @@ onUnmounted(() => {
   gap: var(--spp-section-gap);
 }
 
+.ops-device-panel { overflow-wrap: anywhere; }
 .ops-device-panel,
 .trend-panel {
   min-width: 0;
@@ -632,8 +643,7 @@ onUnmounted(() => {
 
 .trend-header,
 .trend-header__left,
-.trend-nav,
-.trend-legend-note {
+.trend-nav {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -665,18 +675,6 @@ onUnmounted(() => {
   position: absolute;
   inset: 30px 0 0;
   pointer-events: none;
-}
-
-.trend-legend-note {
-  justify-content: flex-end;
-  color: var(--spp-text-muted);
-  font-size: var(--spp-caption-size);
-}
-
-.trend-legend-note span {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
 }
 
 .is-online { --device-status: var(--spp-positive); }

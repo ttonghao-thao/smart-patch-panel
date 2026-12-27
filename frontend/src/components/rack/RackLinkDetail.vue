@@ -52,14 +52,15 @@ const samePort = computed(() => !!evidence.value?.business && evidence.value.bus
 <template>
   <article class="selected-link-detail">
     <header>
-      <strong>链路 #{{ link.id }}</strong>
+      <strong>{{ link.switch_device_id }} / {{ link.switch_port_name }} → {{ link.info_point_code || link.panel_device_id || '未绑定信息点' }}</strong>
+      <el-tag v-if="link.status" size="small">{{ link.status === 'ACTIVE' ? '规划生效' : link.status }}</el-tag>
       <span>{{ location || row?.location }}</span>
       <el-button link type="primary" @click="$emit('refresh')">{{ failure ? '重试' : '刷新诊断' }}</el-button>
     </header>
     <div class="states">
       <span>业务链路 <b :class="evidence?.business">{{ linkLabel(evidence?.business) }}</b></span>
-      <span>RFID 核验 <b><RfidStatus v-if="link.port_b_id" :state="sample?.displayStatus ?? row?.rfid?.displayStatus ?? evidence?.rfid" /><template v-else>不适用</template></b></span>
-      <span>DTU 管理通信 <b :class="evidence?.management">{{ link.port_b_id ? linkLabel(evidence?.management) : '不适用' }}</b></span>
+      <span v-if="link.port_b_id">RFID 核验 <b><RfidStatus :state="sample?.displayStatus ?? row?.rfid?.displayStatus ?? evidence?.rfid" /></b></span>
+      <span v-if="link.port_b_id">DTU 管理通信 <b :class="evidence?.management">{{ linkLabel(evidence?.management) }}</b></span>
     </div>
     <div class="conclusion" :class="row?.status" aria-live="polite">
       <template v-if="row">
@@ -77,7 +78,8 @@ const samePort = computed(() => !!evidence.value?.business && evidence.value.bus
 
     <details>
       <summary>规划路径 <span>{{ link.source === 'STATIC' ? '静态导入' : link.source === 'MANUAL' ? '手动创建' : '' }} · 查看端口与位置</span></summary>
-      <p>交换机端口 ID {{ link.switch_port_id ?? '—' }} <template v-if="link.port_b_id"> · 配线架端口 ID {{ link.panel_port_id ?? '—' }}</template></p>
+      <p v-if="evidence?.switch_port_id">SNMP 端口 #{{ evidence.switch_port_id }}</p>
+      <p>链路 #{{ link.id }} · 交换机端口 ID {{ link.switch_port_id ?? '—' }} <template v-if="link.port_b_id"> · 配线架端口 ID {{ link.panel_port_id ?? '—' }}</template></p>
       <p v-if="row?.link_domain">{{ link.port_b_id ? '实控 DTU' : '直连默认域' }} {{ row.link_domain }}</p>
       <MenuLink v-if="row?.cross_rack" :to="{path:'/racks',query:{rackId:row.panel_rack_id,portId:row.port_b_id}}">定位配线架</MenuLink>
     </details>
@@ -88,7 +90,7 @@ const samePort = computed(() => !!evidence.value?.business && evidence.value.bus
         <small>{{ units(link.switch_start_u, link.switch_u_height) }}</small>
         <small v-if="link.crossRack || row?.cross_rack">{{ rackLabel(domains,link.switchRackId,link.switchRackName) || row?.switch_path }}</small>
       </div>
-      <span :class="{unbound: !link.port_b_id && !link.info_point_id}">{{ link.port_b_id ? '跳线' : '直连' }}</span>
+      <span :class="{unbound: !link.port_b_id && !link.info_point_id}">{{ link.port_b_id ? '跳线' : '直连信息点' }}</span>
       <template v-if="link.port_b_id">
         <div>
           <el-icon><SetUp /></el-icon>电子配线架
@@ -106,13 +108,11 @@ const samePort = computed(() => !!evidence.value?.business && evidence.value.bus
     </div>
 
     <el-tabs v-model="tab">
-      <el-tab-pane label="RFID 核验" name="rfid">
-        <p v-if="!link.port_b_id">直连信息点，RFID 核验与 DTU 映射不适用。</p>
-        <template v-else>
+      <el-tab-pane v-if="link.port_b_id" label="RFID 核验" name="rfid">
           <dl>
             <dt>台账核验结论</dt><dd :title="link.verification_reason_code">{{ verificationReasonText(link.verification_reason_code) }} <OpsTime v-if="link.verified_at" :value="link.verified_at" /></dd>
             <template v-if="sample">
-              <dt>端口实测 UID</dt><dd>{{ sample.uid || '—' }} <small>{{ sample.evidenceFresh ? '' : '时效不足' }} <OpsTime :value="sampledAt" /></small></dd>
+              <dt>端口实测 UID</dt><dd>{{ sample.physicalStatus === 'UNKNOWN' && sample.sampledAt ? '读取失败' : sample.uid || '—' }} <small>{{ sample.evidenceFresh ? '' : '时效不足' }} <OpsTime :value="sampledAt" /></small></dd>
             </template>
             <template v-if="!sample || sample.uid !== link.mapping_actual_jumper_uid">
               <dt>映射快照实测 UID</dt><dd>{{ link.mapping_actual_jumper_uid || '—' }} <small>采样时间未知</small></dd>
@@ -138,11 +138,10 @@ const samePort = computed(() => !!evidence.value?.business && evidence.value.bus
             </template>
           </dl>
           <small>UID 匹配仅表示配线架侧核验通过。<template v-if="link.dtu_id">采用当前 UID 时将重新采集硬件数据并复核变更。</template></small>
-        </template>
       </el-tab-pane>
       <el-tab-pane label="交换机诊断" name="switch">
         <dl>
-          <dt>端口观测</dt><dd>{{ link.switch_diagnostic_status ? switchLabels[link.switch_diagnostic_status] : '未知' }} <small v-if="evidence?.switch_port_id">SNMP 端口 #{{ evidence.switch_port_id }}</small></dd>
+          <dt>端口观测</dt><dd>{{ link.switch_diagnostic_status ? switchLabels[link.switch_diagnostic_status] : '未知' }}</dd>
           <template v-if="!samePort">
             <dt>统一诊断 · 轮询</dt><dd>业务 {{ linkLabel(evidence?.business) }} <OpsTime :value="evidence?.last_poll_time" /></dd>
           </template>

@@ -193,7 +193,6 @@ function selectLink(link: import('../../types/rackVisualization').PortLink) {
 
     <template #inspector>
       <div v-if="rack && snapshot" class="rack-right-panel">
-        <h3>当前对象</h3>
         <slot name="controllers" />
         <DeviceDetailPanel
           :rack="rack"

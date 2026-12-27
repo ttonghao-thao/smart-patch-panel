@@ -11,7 +11,7 @@ describe('service command presentation', () => {
   });
 
   it('merges lifecycle timestamps visually without collapsing their source fields', () => {
-    expect(pageSource).toContain('label="时间记录"');
+    expect(pageSource).toContain('v-for="item in timeEntries(selected)"');
     expect(pageSource).toContain("{ label: '创建', value: row.created_at }");
     expect(pageSource).toContain("{ label: '发布', value: row.published_at }");
     expect(pageSource).toContain("value: row.responded_at");

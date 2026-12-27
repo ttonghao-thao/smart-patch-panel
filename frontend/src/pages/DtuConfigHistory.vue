@@ -258,8 +258,10 @@ function evidence(attempt: Attempt) {
         <el-descriptions-item label="本轮结束">{{ task.current_round_completed_at || '—' }}</el-descriptions-item>
         <el-descriptions-item label="最近重试">{{ task.last_retry_at || '—' }}</el-descriptions-item>
         <el-descriptions-item label="目标 / 成功 / 失败 / 未知 / 等待" :span="3">{{ task.target_count }} / {{ task.success_count }} / {{ task.failed_count }} / {{ task.unknown_count }} / {{ task.waiting_count }}</el-descriptions-item>
-        <el-descriptions-item label="原始参数快照" :span="3"><pre>{{ JSON.stringify({ force_apply: task.force_apply, items: task.items }, null, 2) }}</pre></el-descriptions-item>
       </el-descriptions>
+      <details :key="task.task_no" class="detail-fold"><summary>原始参数快照</summary>
+        <pre>{{ JSON.stringify({ force_apply: task.force_apply, items: task.items }, null, 2) }}</pre>
+      </details>
       <div class="history-tools">
         <el-select v-model="targetStatus" placeholder="设备状态" clearable @change="reloadFirst">
           <el-option v-for="(label, value) in targetStates" :key="value" :label="label" :value="value" />

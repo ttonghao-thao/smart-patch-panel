@@ -59,6 +59,8 @@
 
 注册表中的每个resource键、表、可写字段和搜索列集中在[ResourceRegistry.java](../backend/src/main/java/com/smartpatch/panel/resource/ResourceRegistry.java)；调用端必须查该定义，不臆造资源名。SNMP观测ID、统一设备/端口ID和MQTT业务ID的区别见[领域身份](DOMAIN_MODEL.md#ports)。
 
+[DETAIL-01](changes/2026-12-28-detail.md) 增补只读字段。设备总览中的交换机按设备主键关联 nms_switches，返回可空的 `collectionStatus` 和 `lastSuccessfulPollAt`，上次成功不代表本次成功。机柜 `GET /api/racks/{rackId}/mapping-sync/dtus/{dtuId}/live-preview/{queryId}` 的复核结果中 `queryPublishedAt` 为查询发布时间，端口采样和应用响应各自计时。DTU 列表和单条查询将 PostgreSQL 数组字段按 JSON 数组返回，包括 `removed_panel_addresses`。未改权限、写入或 MQTT 协议。
+
 `GET /api/devices/management-overview` 对同一 DTU、同一资产主键、同一 `panel_id` 的有地址与无地址关系使用有地址行，台账、筛选及汇总采用同一口径。离线归属按 [V18 规则](DOMAIN_MODEL.md#schema) 展示，原始关系可通过只读资源 `dtu-panels` 查询。筛选仅匹配子项时保留上级标识。dtuGroups[].positionAbnormal 为布尔值，按筛选前同一 DTU 的有效活动资产检查位置是否从 1 连续、唯一且完整，仅供页面提示。chainPosition 为设备上报的级联位置，modbusAddress 为总线地址。端口概览 panelPosition 与 DTU 链路 chain_position 使用同一上报值。位置为空时不按地址、数组次序、历史人工值或机柜 U 位补齐。
 
 `DELETE /api/devices/{id}/offline` 允许 O 角色删除离线 MQTT 资产，id 为 devices 主键，无请求体。服务端在同一事务锁定控制器和关系，复核归属及状态。单删配线架须为 OFFLINE，包括 V28 可唯一定位的运行缺报。仅凭注册缺号不授权删除。删除后同事务复核该组和级联告警，保留其他故障。未知和上级不可达均不允许单删。删除 OFFLINE 的 DTU 时包含其全部归属配线架，保留已迁走的资产。同步清理相关端口、静态及规划链路、运行投影与控制器级联记录。成功返回 deleted、id、deletedPanels（实际删除配线架数）。无权限返回 403，资产不存在返回 404，状态或归属冲突返回 409。原通用删除权限不变。

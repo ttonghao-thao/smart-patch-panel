@@ -169,11 +169,11 @@ test('port detail and filter survive a refresh on the connected page', async ({ 
   const detail = page.locator('.port-detail');
   await expect(detail).toBeVisible();
   await expect(port).toHaveAttribute('aria-pressed', 'true');
-  const name = await detail.locator('.detail-title strong').innerText();
+  const name = await detail.locator('.port-detail-heading h3').innerText();
   await page.getByRole('button', { name: '刷新数据' }).click();
   await expect(page.locator('.el-loading-mask:visible')).toHaveCount(0);
   await expect(filter).toHaveValue(device);
-  await expect(detail.locator('.detail-title strong')).toHaveText(name);
+  await expect(detail.locator('.port-detail-heading h3')).toHaveText(name);
   await expect(port).toHaveAttribute('aria-pressed', 'true');
   await expectNoPageOverflow(page);
 });

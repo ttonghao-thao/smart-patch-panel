@@ -19,6 +19,12 @@ const extra = computed(() => ({ status: status.value, from: dates.value?.[0], to
       </el-select>
       <el-date-picker v-model="dates" type="daterange" value-format="YYYY-MM-DD" start-placeholder="开始日期" end-placeholder="结束日期" />
     </div>
-    <CrudPage :key="JSON.stringify(extra)" :config="resourceConfigs.notificationEvents" :extra-params="extra" hide-page-heading />
+    <CrudPage :key="JSON.stringify(extra)" :config="resourceConfigs.notificationEvents" :extra-params="extra" hide-page-heading>
+      <template #expanded="{ row }">
+        <p>{{ row.title }} · {{ row.event_type }} · {{ row.issued_by || '—' }}</p>
+        <p v-if="row.alert_id">关联告警 #{{ row.alert_id }}</p>
+        <pre style="white-space: pre-wrap; overflow-wrap: anywhere">{{ row.content || '无正文' }}</pre>
+      </template>
+    </CrudPage>
   </section>
 </template>

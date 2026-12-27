@@ -32,7 +32,9 @@ test('只读诊断保留端口歧义、证据与失败重试', async ({ page }) 
   await expect(panel).toContainText('链路诊断读取失败');
   await expect(panel).toContainText('请检查服务状态');
   await panel.getByRole('button', {name:'重试',exact:true}).click();
-  await panel.locator('summary').click();
+  await panel.locator('details > summary').first().click();
+  await panel.getByText('质量基线、候选端口与 VCT').click();
+  await panel.getByText('诊断时间线 · 1').click();
   await expect(panel).toContainText('跨柜规划 · LAB / A08 → LAB / B11');
   await expect(panel).toContainText('实控 DTU QA01');
   await expect(panel.getByText('定位配线架')).toHaveAttribute('href', /racks.*rackId=11.*portId=15/);

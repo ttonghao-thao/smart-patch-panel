@@ -13,7 +13,7 @@ import { errorText } from '../utils/operations';
 import TypeIcon from '../icons/TypeIcon.vue'
 import OpsTime from './operations/OpsTime.vue';
 
-const props = defineProps<{pointId?:number; historyOnly?:boolean}>();
+const props = defineProps<{pointCode?: string; pointId?:number; historyOnly?:boolean}>();
 const emit=defineEmits<{saved:[]}>();
 const auth = useAuthStore();
 const admin = computed(() => auth.canWrite && canView(auth.user, '/devices'));
@@ -147,9 +147,8 @@ async function poll(r:Row) {
 
 <template>
   <el-button @click="open">{{ historyOnly?'接入变化':pointId?'查看接入':'接入设备' }}</el-button>
-  <el-drawer v-model="visible" append-to-body size="min(1160px, 96vw)" :title="pointId?'信息点接入':'接入设备与变化'">
+  <el-drawer v-model="visible" append-to-body size="min(880px, 96vw)" :title="pointId ? '信息点接入' + (pointCode ? ' · ' + pointCode : '') : '接入设备与变化'">
     <el-alert v-if="failure" type="error" :title="failure" />
-    <MibEvidence v-if="pointId && visible" :point-id="pointId" />
     <el-tabs v-if="!historyOnly" v-model="tab" @tab-change="keyword='';perform(()=>refresh())">
       <el-tab-pane name="devices" label="接入设备" />
       <el-tab-pane name="events" :label="pointId?'该点变化历史':'全局变化历史'" />
@@ -160,7 +159,7 @@ async function poll(r:Row) {
       <el-button v-if="admin && tab==='devices'" type="primary" @click="edit()">登记设备</el-button>
     </el-space>
     <template v-if="tab==='devices'">
-      <p>登记路径仅代表人工确认。展开查看采集结果，未取得证据时下挂数量未知。</p>
+      <MibEvidence v-if="pointId && visible" :point-id="pointId" />
       <el-table :data="rows" stripe max-height="65vh" row-key="id">
         <el-table-column type="expand"><template #default="{row}">
           <p v-if="row.job_id">手动任务 #{{ row.job_id }} · {{ states[row.job_state] || row.job_state }}</p>

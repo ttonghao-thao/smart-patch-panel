@@ -69,7 +69,7 @@ watch([() => JSON.stringify(props.filter), status, current, size, query, retry],
         <span v-if="entry.port_check_diagnostic"> · {{ entry.port_check_diagnostic }}</span>
       </p>
       <p v-if="!result.rows.length">暂无匹配的当前规划链路</p>
-      <details v-for="row in result.rows" :key="row.planned_link_id" :open="!!filter && result.rows.length === 1">
+      <details v-for="row in result.rows" :key="row.planned_link_id" :open="!!filter && !filter.alertId && result.rows.length === 1">
         <summary>
           <el-tag :type="({FAULT:'danger', WARNING:'warning', NORMAL:'success', UNKNOWN:'info'} as const)[row.status]">{{ linkLabel(row.status) }}</el-tag>
           <span v-if="row.registered_count">登记接入 {{ row.registered_count }} 台</span>
@@ -86,24 +86,31 @@ watch([() => JSON.stringify(props.filter), status, current, size, query, retry],
         </div>
         <div class="metrics">
           <MenuLink v-if="row.info_point_id" :to="{path:'/info-points',query:{infoPointId:row.info_point_id}}">信息点接入详情</MenuLink>
-          <div>RFID · <RfidStatus :state="row.rfid?.displayStatus ?? row.evidence.rfid" />
+          <div v-if="row.port_b_id">RFID · <RfidStatus :state="row.rfid?.displayStatus ?? row.evidence.rfid" />
             <template v-if="row.rfid">{{ row.rfid.uid }} <OpsTime v-if="row.rfid.sampledAt" :value="new Date(row.rfid.sampledAt).toISOString()" /></template>
             <template v-else>{{ row.evidence.uid }} <OpsTime :value="row.evidence.panel_observed_at" /></template></div>
+          <div v-else>直连信息点</div>
           <div>交换机端口 #{{ row.evidence.switch_port_id ?? '—' }} · {{ linkLabel(row.evidence.business) }} <OpsTime :value="row.evidence.last_poll_time" /></div>
           <div>登记 MAC · {{ row.evidence.expected_mac || '—' }} · {{ linkLabel(row.evidence.terminal) }}
             <span v-if="row.evidence.lost_event_id">事件 #{{ row.evidence.lost_event_id }}</span>
           </div>
           <div>质量 · {{ linkLabel(row.evidence.quality) }}</div>
+        </div>
+        <details>
+          <summary>质量基线、候选端口与 VCT</summary>
           <div>协商 / 基线 {{ row.evidence.speed_mbps ?? '—' }} / {{ row.evidence.baseline_mbps ?? '—' }} Mbps · CRC 增量 {{ row.evidence.crc_delta ?? '—' }}</div>
           <div>最近 VCT · {{ row.evidence.vct || '无记录' }} <OpsTime v-if="row.evidence.test_time" :value="row.evidence.test_time" /></div>
-        </div>
         <p v-if="row.evidence.candidates?.length">候选交换机端口 · {{ (row.evidence.candidate_names || row.evidence.candidates).join('、') }}，仅供人工核对</p>
+        </details>
+        <details v-if="row.timeline?.length" :open="!!filter?.alertId">
+          <summary>诊断时间线 · {{ row.timeline.length }}</summary>
         <div v-for="e in row.timeline" :key="e.id" class="line evidence">
           <OpsTime :value="e.observed_at" /> {{ linkLabel(e.diagnosis) }}
           <span v-if="e.fact_id">RFID #{{ e.fact_id }} {{ e.uid }}</span>
           <span v-if="e.trap_id">Trap #{{ e.trap_id }} · 定向复查 {{ e.port_check_diagnostic || (e.port_check ? linkLabel(e.port_check) : '暂无结果') }} <OpsTime v-if="e.checked_at" :value="e.checked_at" /></span>
           <span v-if="e.mac_event_id">MAC #{{ e.mac_event_id }} {{ e.mac }} · 候选 {{ e.candidates.join('、') }}</span>
         </div>
+        </details>
       </details>
       <OpsPagination v-if="result.total > 10" v-model:current="current" v-model:size="size" :total="result.total" />
     </template>

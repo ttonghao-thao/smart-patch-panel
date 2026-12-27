@@ -201,7 +201,7 @@ test.describe('screen with spatial data', () => {
     await expect(floors.getByRole('button', { name: /研发楼一层/ })).toBeVisible();
     await buildings.getByRole('button', { name: /演示办公楼/ }).click();
     await floors.getByRole('button', { name: /办公楼三层/ }).click();
-    await page.getByRole('button', { name: '演示机柜', exact: true }).click();
+    await page.getByRole('button', { name: '演示机柜 · CI-SCREEN-RACK', exact: true }).click();
     await expect(page.locator('.selection-metrics').getByText('1 / 2')).toBeVisible();
     await page.getByRole('button', { name: '查看机柜' }).click();
     // RackPage adds the selected device to the URL after resolving the rack.

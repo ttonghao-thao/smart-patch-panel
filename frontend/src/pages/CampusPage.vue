@@ -40,6 +40,7 @@ const cables = computed(() => plan.value?.state.cables || []);
 const segments = computed(() => [...(plan.value?.geometry.segments || []), ...(plan.value?.state.additions || [])]);
 const query = computed(() => draft.value.query);
 const drawing = ref<''|'outline'|'pipe'>(''), sketch = ref<XY[]>([]), outlineName = ref('');
+const selectedCore = ref(0);
 const coreDialog = ref(false), endpoint = ref<'a'|'z'>('a'), source = ref<'via'|'start'|'end'>('via');
 const coreNames = { UNKNOWN: '未登记', USED: '在用', FREE: '空闲', RESERVED: '备用' };
 const bound = computed(() => buildings.value.filter(b => b.buildingId != null).length);
@@ -389,8 +390,9 @@ onBeforeUnmount(() => window.clearInterval(poll));
             </template>
           </template>
           <template v-if="cables[chosen]">
-            <h3>{{ title(cables[chosen]) }}</h3>
-            <div class="cores"><button v-for="(core,i) in cables[chosen].cores" :key="i" @click="coreDialog=true">
+            <h3>{{ cables[chosen].code }} · {{ title(cables[chosen]) }}</h3>
+            <p><span v-for="(label, state) in coreNames" :key="state">{{ label }} {{ cables[chosen].cores.filter(core => core.status === state).length }}　</span></p>
+            <div class="cores"><button v-for="(core,i) in cables[chosen].cores" :key="i" @click="selectedCore = i; coreDialog = true">
               {{ String(i+1).padStart(2,'0') }}<small>{{ coreNames[core.status] }}</small></button></div>
             <div class="actions" v-if="canEdit"><el-button @click="startCable(chosen)">编辑路由与纤芯</el-button>
               <el-button type="danger" plain @click="removeCable">删除光缆</el-button></div>
@@ -414,8 +416,14 @@ onBeforeUnmount(() => window.clearInterval(poll));
       <p>{{ replacing ? '仅接受关联建筑名称唯一且位置吻合的总图。未发布前不影响现有展示。' : '创建独立园区草稿。' }}仅提取常规图元，专用代理对象、外部参照等可能缺失。</p>
       <template #footer><el-button type="primary" :loading="busy" @click="upload">上传并识别总图</el-button></template>
     </el-dialog>
-    <el-dialog v-model="coreDialog" title="纤芯登记" width="min(820px,96vw)">
-      <template v-if="reviewCore">
+    <el-dialog v-model="coreDialog" :title="tab === 'route' ? '纤芯登记' : reviewCore?.code + ' · 第 ' + (selectedCore + 1) + ' 芯'" width="min(820px,96vw)">
+      <template v-if="reviewCore && tab !== 'route'">
+        <p>{{ title(reviewCore) }} · {{ coreNames[reviewCore.cores[selectedCore].status] }}</p>
+        <p>A 端 {{ reviewCore.cores[selectedCore].aPort || '未登记' }}</p>
+        <p>Z 端 {{ reviewCore.cores[selectedCore].zPort || '未登记' }}</p>
+        <p v-if="reviewCore.cores[selectedCore].remark">{{ reviewCore.cores[selectedCore].remark }}</p>
+      </template>
+      <template v-else-if="reviewCore">
         <p>{{ title(reviewCore) }} · 修改后需保存光缆草稿</p>
         <div v-for="(c,i) in reviewCore.cores" :key="i" class="core">
           <span>{{ i+1 }}</span>

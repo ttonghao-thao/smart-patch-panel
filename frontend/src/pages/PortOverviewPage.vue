@@ -72,6 +72,9 @@ const deviceCatalog = useBasicData('device-types');
 const navigationType = ref<NavigationType>('ALL');
 const expandedNavigation = ref(new Set<string>());
 const selectedPort = ref<DataRow>();
+const pastAlert = (row: DataRow) => ['CLOSED', 'RECOVERED', 'IGNORED'].includes(String(row.lifecycleStatus || row.status).toUpperCase());
+const activeAlerts = computed(() => selectedPort.value?.alarms?.filter((a: DataRow) => !pastAlert(a)) || []);
+const pastAlerts = computed(() => selectedPort.value?.alarms?.filter(pastAlert) || []);
 const ledMode = ref('BLINK_BLUE');
 const dispatchResult = ref<CommandResult>();
 const commandStatus = ref<DataRow>();
@@ -337,7 +340,16 @@ async function syncDeviceQuery() {
   await router.replace({ query });
 }
 
-async function openPort(port: DataRow) {
+let portTrigger: HTMLElement | null = null;
+
+function dismissPort() {
+  closePort();
+  portTrigger?.focus();
+  portTrigger = null;
+}
+
+async function openPort(port: DataRow, event: MouseEvent) {
+  portTrigger = event.currentTarget as HTMLElement;
   if (selectedPort.value?.id === port.id) {
     workbench.value?.revealInspector();
     return;
@@ -775,7 +787,7 @@ onUnmounted(() => {
           <div ref="portViewport" class="port-grid-scroll" data-scroll-region="port-grid">
             <el-empty v-if="!selectedDevice.portCount" description="该设备暂无配置端口" />
             <div v-else class="port-grid" :style="portGridStyle(selectedDevice)">
-              <button v-for="(port, index) in selectedDevice.ports" :key="port.id" type="button" class="port-card" :class="[stateClass(port.state), { 'is-selected': selectedPort?.id === port.id }]" :aria-pressed="selectedPort?.id === port.id" :style="portPosition(port, index, selectedDevice)" @click="openPort(port)">
+              <button v-for="(port, index) in selectedDevice.ports" :key="port.id" type="button" class="port-card" :class="[stateClass(port.state), { 'is-selected': selectedPort?.id === port.id }]" :aria-pressed="selectedPort?.id === port.id" :style="portPosition(port, index, selectedDevice)" @click="openPort(port, $event)">
                 <div class="port-card__title"><strong>{{ port.businessPortId }}</strong><span>{{ port.portName }}</span></div>
                 <template v-if="selectedDevice.deviceType === 'ELECTRONIC_PATCH_PANEL'">
                   <span :title="port.infoPointCode">信息点：{{ port.infoPointCode || '—' }}</span>
@@ -805,14 +817,15 @@ onUnmounted(() => {
         <el-empty v-else description="请从左侧选择设备" />
       </section>
       <template #inspector>
-        <section v-if="selectedPort" class="port-detail" v-loading="detailLoading">
+        <section v-if="selectedPort" class="port-detail" @keydown.esc="!$event.defaultPrevented && dismissPort()" :key="selectedPort.id" v-loading="detailLoading">
           <header class="port-detail-heading">
-            <h3 ref="detailHeading" tabindex="-1">端口详情</h3>
-            <el-button text size="small" :icon="Close" aria-label="关闭端口详情" @click="closePort" />
+            <h3 ref="detailHeading" tabindex="-1">{{ selectedPort.deviceId }} / {{ selectedPort.portName }}</h3>
+            <el-button text size="small" :icon="Close" aria-label="关闭端口详情" @click="dismissPort" />
           </header>
+          <el-alert v-for="alarm in activeAlerts" :key="alarm.id" :title="alarm.title" :description="formatDateTime(alarm.lastSeenAt)" type="error" :closable="false" />
           <template v-if="selectedPort.deviceType === 'SWITCH'">
             <div class="detail-title">
-              <div><strong>{{ selectedPort.deviceId }} / {{ selectedPort.portName }}</strong>
+              <div>
                 <span>{{ locationLabel(selectedPort) }}</span>
                 <span>{{ [selectedPort.modelCode, selectedPort.portType, selectedPort.ifName].filter(Boolean).join(' · ') }}</span>
               </div>
@@ -823,26 +836,35 @@ onUnmounted(() => {
           </template>
           <template v-else>
             <div class="detail-title">
-              <div><strong>{{ selectedPort.deviceId }} / {{ selectedPort.portName }}</strong><span>端口号 {{ selectedPort.businessPortId }}</span></div>
+              <div><span>端口号 {{ selectedPort.businessPortId }}</span></div>
               <RfidStatus :state="selectedPort.state" />
             </div>
-            <section class="detail-section">
-              <h3>基本信息</h3>
+            <p>{{ locationLabel(selectedPort) }}</p>
+            <section v-if="selectedPort.deviceType === 'ELECTRONIC_PATCH_PANEL'" class="detail-section">
+              <strong>规划对端 {{ peerLabel(selectedPort) }}</strong>
+              <p>期望 UID {{ selectedPort.expectedJumperUid ?? '未配置' }}</p>
+              <p v-if="selectedPort.physicalStatus === 'UNKNOWN' && selectedPort.physicalSample">读取失败，请检查 RFID 读卡及上报状态</p>
+              <p v-else>{{ selectedPort.state === 'UNKNOWN' ? '最后记录（时效不足或离线）' : '实测 UID' }} {{ selectedPort.jumperUid || '—' }}</p>
+              <p>采样 {{ selectedPort.physicalSample ? new Date(Number(selectedPort.physicalSample)).toLocaleString() : '暂无采样' }} · 核验 {{ formatDateTime(selectedPort.verifiedAt) }}</p>
+              <p v-if="selectedPort.verificationReasonCode">{{ verificationReasonText(selectedPort.verificationReasonCode) }}</p>
+              <p v-if="selectedPort.mappingLastErrorMessage">{{ selectedPort.mappingLastErrorMessage }}</p>
+            </section>
+            <details class="detail-fold">
+              <summary>基本信息</summary>
               <dl class="detail-list">
                 <div><dt>设备类型</dt><dd>{{ deviceCatalog.label(selectedPort.deviceType) }}</dd></div>
                 <div><dt>设备型号</dt><dd>{{ selectedPort.modelCode || '—' }}</dd></div>
                 <div><dt>端口类型 / 速率</dt><dd>{{ selectedPort.portType || '—' }} / {{ selectedPort.speed || selectedPort.speedMbps || '—' }}</dd></div>
-                <div><dt>完整位置</dt><dd>{{ locationLabel(selectedPort) }}</dd></div>
                 <div><dt>模板位置</dt><dd>第 {{ selectedPort.rowNo || '—' }} 行 / 第 {{ selectedPort.colNo || '—' }} 列</dd></div>
               </dl>
-              <p class="section-note">端口位置由设备型号管理维护。</p>
-            </section>
+            </details>
           </template>
 
           <section v-if="selectedPort.deviceType === 'SWITCH'" class="detail-section">
             <h3>端口用途</h3>
             <p>{{ portPurposeLabel(selectedPort.portPurpose) }} · {{ selectedPort.purposeOverridden ? '单独设置' : selectedPort.modelPortPurpose ? '跟随型号' : '未关联型号端口' }}</p>
-            <template v-if="canSetPurpose">
+            <details v-if="canSetPurpose" class="detail-fold">
+              <summary>编辑用途</summary>
               <div class="purpose-actions">
                 <el-select v-model="purposeChoice" aria-label="端口用途" placeholder="选择新用途" :disabled="savingPurpose">
                   <el-option v-for="option in portPurposes" :key="option.value" v-bind="option" />
@@ -851,24 +873,23 @@ onUnmounted(() => {
                 <el-button type="primary" :disabled="!purposeChoice" :loading="savingPurpose" @click="savePurpose">保存用途</el-button>
               </div>
               <p class="section-note">仅修改当前交换机此端口的台账用途，不下发设备配置。单独设置后，同型号同步会保留该用途。</p>
-            </template>
+            </details>
           </section>
 
-          <section v-if="selectedPort.deviceType !== 'SWITCH'" class="detail-section"><h3>规划与核验证据</h3><div class="relation-grid"><div><strong>规划关系 · {{ selectedPort.plannedStatus }}</strong><span>来源：{{ selectedPort.plannedSource || '—' }}</span><span>本柜 {{ selectedPort.rackName || '未上架' }} · 管理域 {{ selectedPort.linkDomain || '—' }}</span><span>对端 {{ peerLabel(selectedPort) }}</span><MenuLink keep-text v-if="selectedPort.crossRack" :to="{path:'/racks',query:{rackId:selectedPort.peerRackId,portId:selectedPort.plannedPeerPortId}}">跨柜 · {{ selectedPort.peerRackName }}</MenuLink><span>信息点：{{ selectedPort.infoPointCode || '—' }}</span></div><div v-if="selectedPort.state === 'DIRECT'">直连信息点，无配线架 RFID 核验。</div><div v-else><strong>配线架 RFID 核验 · {{ portStateMeta(selectedPort.state).label }}</strong><span>原因：{{ verificationReasonText(selectedPort.verificationReasonCode) }}</span><span>原因码：{{ selectedPort.verificationReasonCode || '—' }}</span><span>证据级别：{{ selectedPort.verificationLevel || '—' }}</span><span>jumper_uid：{{ selectedPort.jumperUid || '—' }}</span><span>核验时间：{{ formatDateTime(selectedPort.verifiedAt) }}</span></div></div><p v-if="selectedPort.state !== 'DIRECT'" class="section-note">正确连接表示该端口的新鲜读数符合平台期望。交换机对端按规划展示，端口运行状态见 SNMP 诊断。</p></section>
+          <details v-if="selectedPort.deviceType !== 'SWITCH'" class="detail-fold"><summary>规划与核验证据</summary><div class="relation-grid"><div><strong>规划关系 · {{ selectedPort.plannedStatus }}</strong><span>来源：{{ selectedPort.plannedSource || '—' }}</span><span>本柜 {{ selectedPort.rackName || '未上架' }} · 管理域 {{ selectedPort.linkDomain || '—' }}</span><span>对端 {{ peerLabel(selectedPort) }}</span><MenuLink keep-text v-if="selectedPort.crossRack" :to="{path:'/racks',query:{rackId:selectedPort.peerRackId,portId:selectedPort.plannedPeerPortId}}">跨柜 · {{ selectedPort.peerRackName }}</MenuLink><span>信息点：{{ selectedPort.infoPointCode || '—' }}</span></div></div><p>原因码 {{ selectedPort.verificationReasonCode || '—' }} · 证据级别 {{ selectedPort.verificationLevel || '—' }}</p></details>
 
-          <section v-if="selectedPort.deviceType === 'ELECTRONIC_PATCH_PANEL'" class="detail-section"><h3>原始状态</h3><dl class="detail-list"><div><dt>MQTT 原始状态</dt><dd>{{ selectedPort.mqttStatus || '—' }}</dd></div><div><dt>物理状态</dt><dd>{{ selectedPort.physicalStatus || '—' }}</dd></div><div><dt>合规状态</dt><dd>{{ selectedPort.complianceStatus || '—' }}</dd></div><div><dt>活动端口告警</dt><dd>{{ selectedPort.activeAlarmType || '—' }}</dd></div><div><dt>最后 MQTT</dt><dd>{{ formatDateTime(selectedPort.mqttLastSeenAt) }}</dd></div></dl></section>
+          <details v-if="selectedPort.deviceType === 'ELECTRONIC_PATCH_PANEL'" class="detail-fold"><summary>原始状态</summary><dl class="detail-list"><div><dt>MQTT 原始状态</dt><dd>{{ selectedPort.mqttStatus || '—' }}</dd></div><div><dt>物理状态</dt><dd>{{ selectedPort.physicalStatus || '—' }}</dd></div><div><dt>合规状态</dt><dd>{{ selectedPort.complianceStatus || '—' }}</dd></div><div><dt>活动端口告警</dt><dd>{{ selectedPort.activeAlarmType || '—' }}</dd></div><div><dt>最后 MQTT</dt><dd>{{ formatDateTime(selectedPort.mqttLastSeenAt) }}</dd></div></dl></details>
 
-          <section v-if="selectedPort.deviceType === 'ELECTRONIC_PATCH_PANEL'" class="detail-section"><h3>期望映射下发状态</h3><dl class="detail-list"><div><dt>规划期望 UID</dt><dd>{{ selectedPort.expectedJumperUid ?? 'null' }}</dd></div><div><dt>同步状态 / 版本</dt><dd><el-tag :type="mappingSyncMeta(selectedPort).type" size="small">{{ mappingSyncMeta(selectedPort).label }}{{ mappingVersionSuffix(selectedPort) }}</el-tag></dd></div><div><dt>待下发 UID</dt><dd>{{ selectedPort.pendingExpectedJumperUid ?? 'null' }}</dd></div><div><dt>DTU 已确认 UID</dt><dd>{{ selectedPort.appliedExpectedJumperUid ?? '未确认' }}</dd></div><div><dt>DTU 已确认版本</dt><dd>{{ selectedPort.appliedMappingVersion ?? '未确认' }}</dd></div><div><dt>最近下发</dt><dd>{{ formatDateTime(selectedPort.mappingLastPublishedAt) }}</dd></div><div><dt>确认时间</dt><dd>{{ formatDateTime(selectedPort.mappingAppliedAt) }}</dd></div><div><dt>最近失败</dt><dd>{{ selectedPort.mappingLastErrorCode != null ? `${selectedPort.mappingLastErrorCode} · ${selectedPort.mappingLastErrorMessage || '—'}` : '—' }}</dd></div></dl><p class="section-note">发布成功只表示 MQTT 已发送；仅匹配 DTU、租户、命令和 original_msg_id 的 3.8 response 才能将映射标记为已确认。</p></section>
+          <details v-if="selectedPort.deviceType === 'ELECTRONIC_PATCH_PANEL'" class="detail-fold"><summary>期望映射下发状态</summary><dl class="detail-list"><div><dt>规划期望 UID</dt><dd>{{ selectedPort.expectedJumperUid ?? 'null' }}</dd></div><div><dt>同步状态 / 版本</dt><dd><el-tag :type="mappingSyncMeta(selectedPort).type" size="small">{{ mappingSyncMeta(selectedPort).label }}{{ mappingVersionSuffix(selectedPort) }}</el-tag></dd></div><div><dt>待下发 UID</dt><dd>{{ selectedPort.pendingExpectedJumperUid ?? 'null' }}</dd></div><div><dt>DTU 已确认 UID</dt><dd>{{ selectedPort.appliedExpectedJumperUid ?? '未确认' }}</dd></div><div><dt>DTU 已确认版本</dt><dd>{{ selectedPort.appliedMappingVersion ?? '未确认' }}</dd></div><div><dt>最近下发</dt><dd>{{ formatDateTime(selectedPort.mappingLastPublishedAt) }}</dd></div><div><dt>确认时间</dt><dd>{{ formatDateTime(selectedPort.mappingAppliedAt) }}</dd></div><div><dt>最近失败</dt><dd>{{ selectedPort.mappingLastErrorCode != null ? `${selectedPort.mappingLastErrorCode} · ${selectedPort.mappingLastErrorMessage || '—'}` : '—' }}</dd></div></dl><p class="section-note">发布成功只表示 MQTT 已发送；仅匹配 DTU、租户、命令和 original_msg_id 的 3.8 response 才能将映射标记为已确认。</p></details>
 
-          <section v-if="selectedPort.deviceType === 'ELECTRONIC_PATCH_PANEL'" class="detail-section led-section"><h3>LED 定位</h3><p class="section-note">只控制当前真实配线架端口。发布成功不等于设备执行成功，最终以 3.8 response 为准。</p><div v-if="canControlLed" class="led-actions ui-action-row"><el-select v-model="ledMode"><el-option label="蓝灯闪烁" value="BLINK_BLUE" /><el-option label="红灯闪烁" value="BLINK_RED" /><el-option label="绿灯闪烁" value="BLINK_GREEN" /><el-option label="关闭" value="OFF" /></el-select><el-button type="primary" :icon="Aim" :loading="ledSubmitting" :disabled="!selectedPort.ledAvailable" @click="submitLed">下发 LED 定位</el-button></div><el-alert v-if="canControlLed && !selectedPort.ledAvailable" type="warning" :closable="false" title="DTU 或配线架离线，当前不能下发 LED 指令" /><el-alert v-else-if="!canControlLed" type="warning" :closable="false" title="当前账号只可查看，没有 LED 定位权限" />
+          <section v-if="canControlLed && selectedPort.deviceType === 'ELECTRONIC_PATCH_PANEL'" class="detail-section led-section"><h3>LED 定位</h3><p class="section-note">只控制当前真实配线架端口。发布成功不等于设备执行成功，最终以 3.8 response 为准。</p><div v-if="canControlLed" class="led-actions ui-action-row"><el-select v-model="ledMode"><el-option label="蓝灯闪烁" value="BLINK_BLUE" /><el-option label="红灯闪烁" value="BLINK_RED" /><el-option label="绿灯闪烁" value="BLINK_GREEN" /><el-option label="关闭" value="OFF" /></el-select><el-button type="primary" :icon="Aim" :loading="ledSubmitting" :disabled="!selectedPort.ledAvailable" @click="submitLed">下发 LED 定位</el-button></div><el-alert v-if="canControlLed && !selectedPort.ledAvailable" type="warning" :closable="false" title="DTU 或配线架离线，当前不能下发 LED 指令" />
             <div v-if="dispatchResult" class="command-result"><div><strong>{{ dispatchResult.commandNo }}</strong><el-tag :type="currentCommandBadge.type">{{ currentCommandBadge.label }}</el-tag></div><span>MQTT Msg ID：{{ dispatchResult.publish.mqttMsgId }}</span><span>Topic：{{ dispatchResult.publish.mqttTopic }}</span><span v-if="commandStatus">结果：{{ commandStatus.resultMessage || commandStatus.errorMessage || '等待响应' }}</span><span v-if="commandStatus?.errorCode != null">错误码：{{ commandStatus.errorCode }}</span><span v-if="commandStatus?.publishedAt">发布时间：{{ formatDateTime(commandStatus.publishedAt) }}</span><span v-if="commandStatus?.respondedAt">响应时间：{{ formatDateTime(commandStatus.respondedAt) }}</span><span v-if="commandStatus?.finishedAt">完成时间：{{ formatDateTime(commandStatus.finishedAt) }}</span><span v-if="pollTimedOut">前端等待已满 60 秒，可继续手动查询后端命令记录。</span><ol v-if="commandStatus?.logs?.length" class="command-logs"><li v-for="(log, index) in commandStatus.logs" :key="index"><el-tag size="small" :type="commandStatusBadge(log.status).type">{{ commandStatusBadge(log.status).label }}</el-tag><span>{{ log.message || '—' }} · {{ formatDateTime(log.created_at) }}</span></li></ol><el-button size="small" @click="loadCommandStatus">查询结果</el-button></div>
             <el-table v-if="selectedPort.ledCommands?.length" :data="selectedPort.ledCommands" size="small" empty-text="暂无 LED 命令"><el-table-column prop="commandNo" label="最近命令" min-width="170" /><el-table-column prop="issuedBy" label="操作人" width="100" /><el-table-column prop="status" label="状态" width="90" /><el-table-column label="时间" min-width="150"><template #default="scope">{{ formatDateTime(scope.row.createdAt) }}</template></el-table-column></el-table>
           </section>
 
-          <section v-if="selectedPort.deviceType === 'ELECTRONIC_PATCH_PANEL'" class="detail-section"><h3>真实 MQTT 事件时间线</h3><el-table :data="selectedPort.timeline || []" size="small" empty-text="暂无 MQTT EVENT / ALARM / STATUS 事实"><el-table-column prop="source" label="来源" width="90" /><el-table-column prop="eventType" label="类型" width="150" /><el-table-column prop="expectedJumperUid" label="期望 UID" min-width="145" /><el-table-column prop="actualJumperUid" label="实际 UID" min-width="145" /><el-table-column label="时间" min-width="160"><template #default="scope">{{ formatDateTime(scope.row.eventAt) }}</template></el-table-column></el-table></section>
-          <section class="detail-section"><h3>告警</h3>
-            <p v-if="selectedPort.deviceType === 'SWITCH' && !selectedPort.alarms?.length" class="section-note">暂无端口级告警</p>
-            <el-table v-else :data="selectedPort.alarms || []" size="small" empty-text="暂无端口级告警"><el-table-column prop="severity" label="级别" width="90" /><el-table-column prop="title" label="告警" min-width="160" /><el-table-column prop="status" label="状态" width="100" /><el-table-column label="最近发生" min-width="160"><template #default="scope">{{ formatDateTime(scope.row.lastSeenAt) }}</template></el-table-column></el-table></section>
+          <details v-if="selectedPort.deviceType === 'ELECTRONIC_PATCH_PANEL'" class="detail-fold"><summary>真实 MQTT 事件时间线 · {{ selectedPort.timeline?.length || 0 }}</summary><el-table :data="selectedPort.timeline || []" size="small" empty-text="暂无 MQTT EVENT / ALARM / STATUS 事实"><el-table-column prop="source" label="来源" width="90" /><el-table-column prop="eventType" label="类型" width="150" /><el-table-column prop="expectedJumperUid" label="期望 UID" min-width="145" /><el-table-column prop="actualJumperUid" label="实际 UID" min-width="145" /><el-table-column label="时间" min-width="160"><template #default="scope">{{ formatDateTime(scope.row.eventAt) }}</template></el-table-column></el-table></details>
+          <details v-if="pastAlerts.length" class="detail-fold"><summary>已结束告警 · {{ pastAlerts.length }}</summary>
+            <el-table :data="pastAlerts" size="small" empty-text="暂无端口级告警"><el-table-column prop="severity" label="级别" width="90" /><el-table-column prop="title" label="告警" min-width="160" /><el-table-column prop="status" label="状态" width="100" /><el-table-column label="最近发生" min-width="160"><template #default="scope">{{ formatDateTime(scope.row.lastSeenAt) }}</template></el-table-column></el-table></details>
           <footer v-if="selectedPort.deviceType === 'SWITCH'" class="switch-actions">
             <MenuLink v-if="selectedPort.peerRackId && panelPeer(selectedPort)"
               :to="{ path: '/racks', query: { rackId: selectedPort.peerRackId, portId: selectedPort.plannedPeerPortId } }">查看关联配线架</MenuLink>

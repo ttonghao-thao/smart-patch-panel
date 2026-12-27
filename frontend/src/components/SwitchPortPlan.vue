@@ -56,7 +56,7 @@ watch([port, expanded], async ([source, open], _, cleanup) => {
   <section class="switch-plan">
     <h3>规划与核验</h3>
     <template v-if="port">
-      <p v-if="port.state === 'DIRECT'">直连信息点 {{ port.infoPointCode }}，无配线架 RFID 核验。</p>
+      <p v-if="port.state === 'DIRECT'">直连信息点 {{ port.infoPointCode }}</p>
       <template v-else-if="port.plannedPeerPortId">
         <p>规划对端　{{ peerLabel(port) }}</p>
         <p v-if="port.infoPointCode">信息点　{{ port.infoPointCode }}</p>
@@ -75,7 +75,8 @@ watch([port, expanded], async ([source, open], _, cleanup) => {
             <template v-if="panel">
               <p>期望 UID　{{ panel.expectedJumperUid || '未配置' }}</p>
               <p v-if="panel.sampleOnline === false || panel.state === 'UNKNOWN'">当前采样不可用，以下为上次记录。</p>
-              <p>实测 UID　{{ panel.jumperUid || '暂无读数' }}</p>
+              <p v-if="panel.physicalStatus === 'UNKNOWN' && panel.physicalSample">读取失败</p>
+              <p v-else>实测 UID　{{ panel.jumperUid || '暂无读数' }}</p>
               <p>采样时间　<OpsTime v-if="sampleTime" :value="sampleTime" /><span v-else>暂无有效采样</span></p>
               <p>核验依据　{{ verificationReasonText(port.verificationReasonCode) }}</p>
               <MenuLink v-if="panel.rackId && portId" :to="{path:'/racks',query:{rackId:panel.rackId,portId:panel.id,deviceId:panel.deviceDbId}}">在机柜中查看关联配线架</MenuLink>

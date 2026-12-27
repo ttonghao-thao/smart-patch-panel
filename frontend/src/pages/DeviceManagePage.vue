@@ -77,6 +77,7 @@ function emptyForm() {
 }
 
 const customers = computed(() => [...new Set(allAssets.value.map((asset) => asset.customerId).filter(Boolean))].sort());
+const detailGroup = computed(() => dtuGroups.value.find(group => group.dtu?.id === detailAssetId.value));
 const detailAsset = computed(() => detailAssetId.value === undefined ? undefined : allAssets.value.find((asset) => asset.id === detailAssetId.value));
 const advancedFilterCount = computed(() => Number(Boolean(profileFilter.value)) + Number(Boolean(onlineFilter.value)));
 const selectedModel = computed(() => models.value.find((item) => Number(item.id) === Number(form.value.modelId)));
@@ -110,7 +111,7 @@ const rackGroups = computed(() => {
     if (!byRack.has(key)) byRack.set(key, {
       key,
       rackId: asset.rackId,
-      label: asset.rackId ? [asset.buildingName, asset.floorName, asset.roomName, [asset.rackCode, asset.rackName].filter(Boolean).join(' / ')].filter(Boolean).join('｜') : '未上架设备',
+      label: asset.rackId ? [asset.buildingName, asset.floorName, asset.roomName, [asset.rackName, asset.rackCode].filter(Boolean).join(' · ')].filter(Boolean).join('｜') : '未上架设备',
       assets: []
     });
     byRack.get(key)!.assets.push(asset);
@@ -192,9 +193,15 @@ function typeLabel(type?: string) {
 
 function modelOf(asset?: DeviceAsset) { return models.value.find((item) => Number(item.id) === Number(asset?.modelId)); }
 function brandName(asset?: DeviceAsset) { return brands.value.find((item) => Number(item.id) === Number(modelOf(asset)?.brand_id))?.name || '-'; }
-function rackLabel(rack: any) { return [rack.buildingName, rack.floorName, rack.roomName, [rack.code, rack.name].filter(Boolean).join(' / ')].filter(Boolean).join('｜'); }
+function rackLabel(rack: any) { return [rack.buildingName, rack.floorName, rack.roomName, [rack.name, rack.code].filter(Boolean).join(' · ')].filter(Boolean).join('｜'); }
 function profileType(status?: string) { return status === 'READY' ? 'success' : 'warning'; }
 function runtimeType(status?: string) { return status === 'ONLINE' ? 'success' : status === 'OFFLINE' ? 'info' : 'warning'; }
+function installation(asset: DeviceAsset) {
+  if (!asset.rackId || !asset.rackName || !asset.startU) return asset.locationLabel || '未上架';
+  const rack = [asset.rackName, asset.rackCode].filter(Boolean).join(' · ');
+  return [asset.buildingName, asset.floorName, asset.roomName, rack, uRange(asset)].filter(Boolean).join(' / ');
+}
+
 function uRange(asset: DeviceAsset) {
   if (!asset.rackId || !asset.startU) return '未上架';
   const end = Number(asset.startU) + Math.max(1, Number(asset.uHeight || 1)) - 1;
@@ -379,7 +386,7 @@ onUnmounted(() => {
                   <template v-else>级联位置 {{ row.chainPosition ?? '未上报' }} · 地址 {{ row.modbusAddress ?? '-' }}</template>
                 </template>
               </el-table-column>
-              <el-table-column label="安装位置" min-width="194" show-overflow-tooltip><template #default="{ row }">{{ row.locationLabel }}</template></el-table-column>
+              <el-table-column label="安装位置" min-width="194" show-overflow-tooltip><template #default="{ row }">{{ installation(row) }}</template></el-table-column>
               <el-table-column label="配置" width="82"><template #default="{ row }"><el-tag :type="profileType(row.profileStatus)" size="small">{{ row.profileStatus === 'READY' ? '已完善' : '待完善' }}</el-tag></template></el-table-column>
               <el-table-column label="运行" width="68"><template #default="{ row }"><el-tag :type="runtimeType(row.runtimeStatus)" size="small">{{ row.runtimeStatus === 'ONLINE' ? '在线' : row.runtimeStatus === 'OFFLINE' ? '离线' : row.runtimeStatus === 'UNREACHABLE' ? '不可达' : '未知' }}</el-tag></template></el-table-column>
               <el-table-column v-if="canRemoveOffline" label="操作" width="320" fixed="right">
@@ -413,7 +420,7 @@ onUnmounted(() => {
               <el-table-column label="厂商 / 型号" min-width="190" show-overflow-tooltip><template #default="{ row }">{{ brandName(row) }} / {{ row.modelCode || '待完善' }}</template></el-table-column>
               <el-table-column v-if="tab.name === 'SWITCH'" label="端口数" width="90" show-overflow-tooltip><template #default="{ row }">{{ row.portCount ?? '-' }}</template></el-table-column>
               <el-table-column v-if="tab.name === 'SWITCH'" prop="ipAddress" label="管理IP" min-width="140" show-overflow-tooltip><template #default="{ row }">{{ row.ipAddress || '-' }}</template></el-table-column>
-              <el-table-column label="安装位置" min-width="194" show-overflow-tooltip><template #default="{ row }">{{ row.locationLabel }}</template></el-table-column>
+              <el-table-column label="安装位置" min-width="194" show-overflow-tooltip><template #default="{ row }">{{ installation(row) }}</template></el-table-column>
               <el-table-column label="高度" width="90" show-overflow-tooltip><template #default="{ row }">{{ row.uHeight }}U</template></el-table-column>
               <el-table-column label="配置" width="82"><template #default="{ row }"><el-tag :type="profileType(row.profileStatus)" size="small">{{ row.profileStatus === 'READY' ? '已完善' : '待完善' }}</el-tag></template></el-table-column>
               <el-table-column v-if="canOperate" label="操作" width="240" fixed="right"><template #default="{ row }"><div class="operation-cell"><el-button link type="primary" :icon="Edit" @click="openEdit(row)">编辑</el-button><el-button v-if="canOpenRack && row.rackId" link @click="goRack(row)">查看机柜</el-button><el-button link type="danger" :icon="Delete" @click="remove(row)">删除</el-button></div></template></el-table-column>
@@ -447,26 +454,41 @@ onUnmounted(() => {
     <el-drawer
       :model-value="Boolean(detailAsset)"
       title="设备详情"
-      size="min(420px, 100vw)"
+      size="min(520px, 100vw)"
       @update:model-value="detailAssetId = undefined"
     >
-      <template v-if="detailAsset">
-        <div class="asset-detail-title">
+      <template #header>
+        <div v-if="detailAsset" class="asset-detail-title">
           <strong>{{ detailAsset.deviceId }}</strong>
           <el-tag v-if="detailAsset.runtimeStatus" :type="runtimeType(detailAsset.runtimeStatus)" effect="plain">
             {{ detailAsset.runtimeStatus === 'ONLINE' ? '在线' : detailAsset.runtimeStatus === 'OFFLINE' ? '离线' : detailAsset.runtimeStatus === 'UNREACHABLE' ? '上级不可达' : '未知' }}
           </el-tag>
         </div>
-        <el-descriptions :column="1" border>
-          <el-descriptions-item label="设备类型"><TypeIcon :code="detailAsset.deviceType" /> {{ typeLabel(detailAsset.deviceType) }}</el-descriptions-item>
-          <el-descriptions-item label="设备型号">{{ detailAsset.modelCode || '待完善' }}</el-descriptions-item>
-          <el-descriptions-item label="厂商">{{ brandName(detailAsset) }}</el-descriptions-item>
-          <el-descriptions-item label="管理 IP">{{ detailAsset.ipAddress || '—' }}</el-descriptions-item>
-          <el-descriptions-item label="安装位置">{{ detailAsset.locationLabel || '未上架' }}</el-descriptions-item>
-          <el-descriptions-item label="U 位">{{ uRange(detailAsset) }}</el-descriptions-item>
-        </el-descriptions>
-        <p>物理安装 {{ detailAsset.rackName || '未上架' }} {{ detailAsset.startU ? 'U'+detailAsset.startU : '' }} · 机柜管理域 {{ detailAsset.managementDomains || '未关联' }} · 默认 {{ detailAsset.defaultDomain || '未关联' }}</p>
-        <p v-if="detailAsset.deviceType==='ELECTRONIC_PATCH_PANEL'">实际控制 DTU {{ detailAsset.controllingDtuCode || '归属未确认' }}</p>
+      </template>
+      <template v-if="detailAsset">
+        <TypeIcon :code="detailAsset.deviceType" /> {{ typeLabel(detailAsset.deviceType) }}
+        <p><strong>安装位置</strong> {{ installation(detailAsset) }}</p>
+        <template v-if="detailAsset.deviceType === 'ELECTRONIC_PATCH_PANEL'">
+          <p>实际控制 DTU {{ detailAsset.controllingDtuCode || '归属未确认' }}</p>
+          <p>级联位置 {{ detailAsset.chainPosition ?? '未上报' }} · 通信地址 {{ detailAsset.modbusAddress ?? '未上报' }}</p>
+        </template>
+        <template v-else-if="detailAsset.deviceType === 'SWITCH'">
+          <p>管理 IP {{ detailAsset.ipAddress || '未配置' }}</p>
+          <p v-if="!detailAsset.ipAddress || !supportedSnmpVersions.includes(detailAsset.snmpVersion) || !detailAsset.snmpCommunity">
+            采集配置待完善 {{ [!detailAsset.ipAddress && '管理 IP', !supportedSnmpVersions.includes(detailAsset.snmpVersion) && 'SNMP 版本', !detailAsset.snmpCommunity && 'SNMP 团体字'].filter(Boolean).join('、') }}
+          </p>
+          <p>采集状态 {{ detailAsset.collectionStatus === 'FAILED' ? '最近采集失败' : detailAsset.collectionStatus === 'PARTIAL' ? '不完整' : detailAsset.lastSuccessfulPollAt ? '已采集' : '暂无成功记录' }}</p>
+          <p v-if="detailAsset.lastSuccessfulPollAt">最近成功 {{ new Date(detailAsset.lastSuccessfulPollAt).toLocaleString() }}</p>
+        </template>
+        <section v-else-if="detailGroup">
+          <strong>所管配线架 {{ detailGroup.panels.length }}</strong>
+          <p v-for="panel in detailGroup.panels" :key="panel.id">{{ panel.deviceId }} · 位置 {{ panel.chainPosition ?? '未上报' }} · 地址 {{ panel.modbusAddress ?? '未上报' }}</p>
+        </section>
+        <p v-if="detailAsset.rackId">机柜管理域 {{ detailAsset.managementDomains || '未关联' }}<span v-if="detailAsset.managementDomains"> · 默认 {{ detailAsset.defaultDomain || '待指定' }}</span></p>
+        <details class="detail-fold" :key="detailAsset.id">
+          <summary>型号与厂商</summary>
+          {{ detailAsset.modelCode || '型号待完善' }} · {{ brandName(detailAsset) }}
+        </details>
         <MenuLink v-if="detailAsset.dtuControllerId" :to="{path:'/racks',query:{view:'cascade',scope:'1',dtuId:detailAsset.dtuControllerId}}">查看管理范围</MenuLink>
         <el-button v-if="canOpenRack && detailAsset.rackId" class="asset-detail-link" type="primary" plain @click="goRack(detailAsset)">查看机柜</el-button>
       </template>

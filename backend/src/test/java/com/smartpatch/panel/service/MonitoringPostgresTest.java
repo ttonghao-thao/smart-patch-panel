@@ -52,6 +52,24 @@ class MonitoringPostgresTest {
     }
 
     @Autowired JdbcTemplate jdbc;
+    @Autowired com.smartpatch.panel.controller.NmsDtuPortalController portal;
+    @Autowired com.fasterxml.jackson.databind.ObjectMapper json;
+
+    @Test
+    @WithMockUser(roles="ADMIN")
+    void dtuListAndDetailSerializeInventoryArrays() throws Exception {
+        long id = jdbc.queryForObject("""
+            insert into dtu_controllers(code,name,customer_id,register_addresses,register_positions)
+            values ('DETAIL-DTU','DTU','QA',array[5,9],array[1,2]) returning id
+            """, Long.class);
+        var rows = json.readTree(json.writeValueAsBytes(portal.page(1, 10, "DETAIL-DTU"))).path("records");
+        assertThat(rows.size()).isOne();
+        var detail = json.readTree(json.writeValueAsBytes(portal.detail(id)));
+        assertThat(rows.get(0)).isEqualTo(detail);
+        assertThat(detail.path("register_addresses").toString()).isEqualTo("[5,9]");
+        assertThat(detail.path("register_positions").toString()).isEqualTo("[1,2]");
+        assertThat(detail.path("removed_panel_addresses").toString()).isEqualTo("[]");
+    }
     @Autowired PanelMonitoring monitoring;
     @Autowired com.smartpatch.panel.controller.LinkHealthController links;
 

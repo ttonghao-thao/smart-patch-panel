@@ -32,16 +32,9 @@ export const phase2ResourceConfigs: ResourceConfigMap = {
       description: '维护 smart-patch-panel MQTT 客户端；同时只能启用一条运行配置，启用新配置会自动停用原配置',
       columns: [
         { prop: 'broker_uri', label: 'Broker URI', width: 190 },
-        { prop: 'client_id', label: '客户端 ID', width: 190 },
-        { prop: 'username', label: '用户', width: 120 },
-        { prop: 'password_configured', label: '密码', width: 90, options: [
-          { label: '已配置', value: true },
-          { label: '未配置', value: false }
-        ] },
-        { prop: 'root_topic', label: '根 Topic', width: 120 },
         { prop: 'customer_id', label: '租户ID', width: 150 },
         { prop: 'enabled', label: '是否启用', width: 100, type: 'boolean' },
-        { prop: 'mqtt_status', label: '连接状态', width: 110, options: [
+        { prop: 'mqtt_status', label: '连接 / 探测', width: 130, options: [
           { label: '正常', value: 'NORMAL' },
           { label: '异常', value: 'ABNORMAL' },
           { label: '未测试', value: 'UNKNOWN' }
@@ -274,16 +267,15 @@ export const phase2ResourceConfigs: ResourceConfigMap = {
       apiPath: '/system/notifications',
       readOnly: true,
       columns: [
-        { prop: 'id', label: 'ID', width: 80 },
-        { prop: 'event_type', label: '事件' },
-        { prop: 'target_email', label: '邮箱' },
-        { prop: 'title', label: '标题' },
-        { prop: 'status', label: '状态' },
-        { prop: 'error_message', label: '失败原因' },
-        { prop: 'issued_by', label: '操作人' },
-        { prop: 'alert_id', label: '关联告警' },
-        { prop: 'sent_at', label: 'SMTP 接受时间', type: 'datetime' },
-        { prop: 'created_at', label: '记录时间', type: 'datetime' }
+        { prop: 'created_at', label: '记录时间', width: 175, type: 'datetime' },
+        { prop: 'target_email', label: '目标邮箱', width: 190 },
+        { prop: 'status', label: '投递阶段', width: 130, options: [
+          { value: 'pending', label: '待发送' }, { value: 'success', label: 'SMTP 已接受' },
+          { value: 'failed', label: '失败' }, { value: 'skipped', label: '已跳过' }
+        ] },
+        { prop: 'error_message', label: '失败原因', width: 210 },
+        { prop: 'title', label: '标题', width: 170 },
+        { prop: 'sent_at', label: 'SMTP 接受时间', width: 175, type: 'datetime' }
       ],
       fields: [
         { prop: 'event_type', label: '事件', required: true },

@@ -59,6 +59,14 @@ const generatedTitle = computed(() => generatedRequest.value
   ? `${generatedRequest.value.label}（已生成结果）`
   : '尚未生成报表');
 
+function returnToSummary() {
+  drillRequestGuard.start();
+  drillContext.value = undefined;
+  drillLoading.value = false;
+  drillRows.value = [];
+  chartEl.value?.scrollIntoView({ block: 'nearest' });
+}
+
 function reportChanged() {
   filters.startDate = '';
   filters.endDate = '';
@@ -173,7 +181,7 @@ onUnmounted(() => chart?.dispose());
         <el-button v-if="auth.canWrite" :icon="Download" :disabled="!hasGeneratedResult || resultDirty || loading" @click="exportReport">导出</el-button>
       </div>
     </div>
-    <el-alert :title="selectedReport.semantics" type="info" :closable="false" show-icon />
+
     <div class="report-filters">
       <el-input v-if="selectedReport.keyword" v-model="filters.keyword" placeholder="关键词筛选" clearable @keyup.enter="loadReport" />
       <el-date-picker v-if="selectedReport.date" v-model="filters.startDate" type="date" value-format="YYYY-MM-DD" placeholder="开始日期" />
@@ -187,10 +195,13 @@ onUnmounted(() => chart?.dispose());
       show-icon
     />
     <h3>{{ generatedTitle }}</h3>
+    <p v-if="generatedRequest">筛选范围 {{ Object.values(generatedRequest.params).filter(Boolean).join(' · ') || '全部' }}</p>
+    <details class="detail-fold"><summary>统计口径</summary>{{ generatedRequest?.semantics || selectedReport.semantics }}</details>
     <div v-show="showChart" ref="chartEl" class="report-chart"></div>
     <el-table :data="rows" border stripe class="data-table">
       <el-table-column v-for="key in Object.keys(rows[0] || {})" :key="key" :prop="key" :label="key" />
     </el-table>
+    <h3 v-if="drillContext">{{ drillContext.value }} · 明细 <el-button link type="primary" @click="returnToSummary">返回汇总</el-button></h3>
     <el-table v-if="drillContext" v-loading="drillLoading" :data="drillRows" border stripe class="data-table phase2-table">
       <el-table-column v-for="key in Object.keys(drillRows[0] || {})" :key="key" :prop="key" :label="key" />
     </el-table>

@@ -50,7 +50,7 @@ class NmsDtuPortalControllerTest {
         ));
         when(jdbcTemplate.update("update dtu_controllers set rack_id = ?, u_position = ?, updated_at = now() where id = ?", 3L, 12, 9L))
             .thenReturn(1);
-        when(jdbcTemplate.queryForMap(any(String.class), eq(9L))).thenReturn(Map.of(
+        when(jdbcTemplate.queryForObject(any(String.class), any(org.springframework.jdbc.core.ColumnMapRowMapper.class), eq(9L))).thenReturn(Map.of(
             "id", 9L,
             "code", "DTU-001",
             "building_name", "研发楼",

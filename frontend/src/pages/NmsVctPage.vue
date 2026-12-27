@@ -376,9 +376,10 @@ void capabilities.run(signal => http.get('/nms-vct/capabilities',{signal}).then(
           <div><dt>独立检测结果</dt><dd><OpsStatus v-if="detail.result_status" :value="detail.result_status" /><span v-else>—</span></dd></div>
           <div><dt>提交时间 / 操作人</dt><dd><OpsTime :value="detail.requested_at" /> · {{ displayValue(detail.requested_by) }}</dd></div>
           <div><dt>开始 / 结束</dt><dd><OpsTime :value="detail.started_at" /> / <OpsTime :value="detail.finished_at" /></dd></div>
-          <div><dt>估计线缆长度</dt><dd>{{ meters(detail.cable_length_m) }}</dd></div>
-          <div><dt>故障距离</dt><dd>{{ meters(detail.fault_distance_m) }}</dd></div>
+          <div v-if="detail.cable_length_m != null"><dt>估计线缆长度</dt><dd>{{ meters(detail.cable_length_m) }}</dd></div>
+          <div v-if="detail.fault_distance_m != null"><dt>故障距离</dt><dd>{{ meters(detail.fault_distance_m) }}</dd></div>
         </dl>
+        <template v-if="pairRows.length || detail.status === 'SUCCESS'">
         <h3>线对结果</h3>
         <el-table :data="pairRows" empty-text="设备未返回可显示的线对结果">
           <el-table-column label="线对" prop="name" width="75" />
@@ -387,6 +388,7 @@ void capabilities.run(signal => http.get('/nms-vct/capabilities',{signal}).then(
           <el-table-column label="故障距离" min-width="100"><template #default="{row}">{{ meters(row.distance) }}</template></el-table-column>
           <el-table-column label="说明" min-width="120"><template #default="{row}">{{ displayValue(row.error) }}</template></el-table-column>
         </el-table>
+        </template>
         <h3>业务关联</h3>
         <OpsPortLinks :switch-id="detail.switch_id || undefined" :device-port-id="detail.device_port_id || undefined" />
         <div class="ops-evidence">

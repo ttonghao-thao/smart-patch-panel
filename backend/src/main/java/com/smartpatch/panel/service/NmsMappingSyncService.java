@@ -182,6 +182,7 @@ public class NmsMappingSyncService {
         var result = new LinkedHashMap<String, Object>();
         result.put("queryId", queryId);
         result.put("reviewId", token);
+        result.put("queryPublishedAt", review.get("published_at"));
         result.put("linkId", review.get("link_id"));
         result.put("status", "success");
         result.put("dtuCode", review.get("dtu_code"));

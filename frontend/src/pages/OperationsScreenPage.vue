@@ -425,8 +425,8 @@ onUnmounted(() => {
 
         <div v-if="currentScene?.floors.length" class="scene-selection">
           <div class="selection-header">
-            <strong>{{ selectedRack?.name || selectedFloor?.name || selectedBuilding?.name }}</strong>
-            <span v-if="selectedRack">{{ selectedRack.room_name || '未关联房间' }}</span>
+            <strong>{{ [selectedBuilding?.name, selectedFloor?.name, selectedRack?.room_name, [selectedRack?.name, selectedRack?.code].filter(Boolean).join(' · ')].filter(Boolean).join(' / ') }}</strong>
+            <span v-if="!selectedFloor && lastSuccess">更新于 {{ formatTime(lastSuccess) }}</span>
             <button v-if="canOpenRack && selectedRack" class="screen-button selection-link" type="button" @click="openRack(selectedRack)">查看机柜<ArrowRight aria-hidden="true" /></button>
           </div>
           <dl class="selection-metrics">
@@ -438,7 +438,7 @@ onUnmounted(() => {
           </dl>
           <div v-if="selectedFloor?.racks.length" class="rack-options" aria-label="当前楼层机柜">
             <button v-for="rack in selectedFloor.racks" :key="rack.id" class="screen-button" type="button"
-              :aria-pressed="rack.id === selectedRackId" @click="selectRack(rack)">{{ rack.name || rack.code }}</button>
+              :aria-pressed="rack.id === selectedRackId" @click="selectRack(rack)">{{ [rack.name, rack.code].filter(Boolean).join(' · ') }}</button>
           </div>
         </div>
       </section>
@@ -462,7 +462,7 @@ onUnmounted(() => {
           <p v-else class="panel-empty">{{ overview ? '当前无活跃告警' : '等待告警数据' }}</p>
           <div v-if="selectedAlert" class="alert-inspector" aria-label="所选告警">
             <strong>{{ selectedAlert.title || selectedAlert.alert_type }}</strong>
-            <p>{{ lifecycleLabel(selectedAlert.lifecycle_status) }} · {{ selectedAlert.alert_no || '—' }}</p>
+            <p>{{ severityLabel(selectedAlert.severity) }} · {{ lifecycleLabel(selectedAlert.lifecycle_status) }} · {{ alertLocation(selectedAlert) }} · 最近发生 {{ formatTime(selectedAlert.last_seen_at) }}</p>
             <div class="inspector-actions">
               <button v-if="selectedAlert.building_id && selectedAlert.floor_id && selectedAlert.rack_id" class="screen-button" type="button" @click="locateAlert(selectedAlert)">定位机柜</button>
               <MenuLink class="screen-button" :to="{ path: '/phase2/alerts', query: { alertId: selectedAlert.id } }">告警详情<ArrowRight aria-hidden="true" /></MenuLink>

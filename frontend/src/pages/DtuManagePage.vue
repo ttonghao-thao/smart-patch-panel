@@ -1,15 +1,17 @@
 <script setup lang="ts">
 import MenuLink from '../components/MenuLink.vue';
-import { Delete, Edit, Monitor, Plus, Refresh, Search, Share, Upload, View } from '@element-plus/icons-vue';
+import { Monitor, Refresh, Search, Share, Upload, View } from '@element-plus/icons-vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import type { UploadRequestOptions } from 'element-plus';
 import { computed, onMounted, reactive, ref } from 'vue';
 import http from '../api/http';
+import { readApiErrorMessage } from '../utils/apiError';
 import { canView } from '../utils/menuAccess';
 import { useAuthStore } from '../stores/auth';
 import {
   firmwareStats,
   formatFirmwareSize,
+  otaPhaseLabel,
   otaUiStatus,
   shortChecksum,
   type FirmwarePackageInfo,
@@ -18,6 +20,7 @@ import {
 
 type DtuRow = Record<string, any> & {
   id: number;
+  archived?: boolean;
   code: string;
   name: string;
   ip_address?: string;
@@ -44,14 +47,11 @@ type FirmwareTableRow = DtuRow & {
 
 const loading = ref(false);
 const sideLoading = ref(false);
-const saving = ref(false);
 const auth = useAuthStore();
 const firmwareUploading = ref(false);
 const actionLoading = ref('');
 const firmwareActionLoading = ref('');
-const dialogVisible = ref(false);
 const detailVisible = ref(false);
-const editingDtuId = ref<number>();
 const dtus = ref<DtuRow[]>([]);
 const selectedDtuId = ref<number>();
 const registers = ref<Record<string, any>[]>([]);
@@ -63,14 +63,6 @@ const discoverCustomerId = ref('');
 const firmwarePackage = ref<FirmwarePackageInfo>();
 const firmwareFilter = ref<'all' | 'pending' | 'upgrading' | 'done' | 'failed'>('all');
 const query = reactive({ keyword: '' });
-const form = reactive({
-  code: '',
-  name: '',
-  ipAddress: '',
-  customerId: '',
-  remark: ''
-});
-
 const selectedDtu = computed(() => dtus.value.find((item) => Number(item.id) === selectedDtuId.value));
 const canOperate = computed(() => auth.canWrite);
 const canUpgrade = computed(() => canOperate.value && canView(auth.user, '/system/firmware-upgrade'));
@@ -85,9 +77,9 @@ const firmwareRows = computed<FirmwareTableRow[]>(() =>
   })
 );
 const filteredFirmwareRows = computed(() =>
-  firmwareFilter.value === 'all' ? firmwareRows.value : firmwareRows.value.filter((row) => row.uiStatus === firmwareFilter.value)
+  firmwareFilter.value === 'all' ? firmwareRows.value : firmwareRows.value.filter((row) => !row.archived && row.uiStatus === firmwareFilter.value)
 );
-const stats = computed(() => firmwareStats(dtus.value, firmwarePackage.value));
+const stats = computed(() => firmwareStats(dtus.value.filter(row => !row.archived), firmwarePackage.value));
 
 async function loadDtus() {
   loading.value = true;
@@ -98,6 +90,8 @@ async function loadDtus() {
       selectedDtuId.value = dtus.value[0] ? Number(dtus.value[0].id) : undefined;
     }
     await loadSelectedDtuData();
+  } catch {
+    ElMessage.error('读取 DTU 列表失败，请刷新重试');
   } finally {
     loading.value = false;
   }
@@ -117,19 +111,17 @@ async function loadCustomers() {
   if (!discoverCustomerId.value && customers.value[0]) {
     discoverCustomerId.value = customers.value[0].customer_code;
   }
-  if (!form.customerId && customers.value[0]) {
-    form.customerId = customers.value[0].customer_code;
-  }
 }
 
+let historyRequest = 0;
 async function loadSelectedDtuData() {
-  if (!selectedDtuId.value) {
-    registers.value = [];
-    statusRecords.value = [];
-    envReadings.value = [];
-    rs485Nodes.value = [];
-    return;
-  }
+  const request = ++historyRequest;
+  registers.value = [];
+  statusRecords.value = [];
+  envReadings.value = [];
+  rs485Nodes.value = [];
+  sideLoading.value = false;
+  if (!selectedDtuId.value) return;
   sideLoading.value = true;
   try {
     const [registerResult, statusResult, envResult, rs485Result] = await Promise.all([
@@ -138,92 +130,21 @@ async function loadSelectedDtuData() {
       http.get(`/dtus/${selectedDtuId.value}/env-readings`, { params: { size: 50 } }),
       http.get(`/dtus/${selectedDtuId.value}/rs485-chain`)
     ]);
+    if (request !== historyRequest) return;
     registers.value = registerResult.data.records || [];
     statusRecords.value = statusResult.data.records || [];
     envReadings.value = envResult.data.records || [];
     rs485Nodes.value = rs485Result.data.records || [];
+  } catch {
+    if (request === historyRequest) ElMessage.error('读取设备记录失败，请刷新重试');
   } finally {
-    sideLoading.value = false;
+    if (request === historyRequest) sideLoading.value = false;
   }
 }
 
 async function selectDtu(row: DtuRow) {
   selectedDtuId.value = Number(row.id);
   await loadSelectedDtuData();
-}
-
-function openCreateDialog() {
-  editingDtuId.value = undefined;
-  Object.assign(form, {
-    code: '',
-    name: '',
-    ipAddress: '',
-    customerId: discoverCustomerId.value || customers.value[0]?.customer_code || '',
-    remark: ''
-  });
-  dialogVisible.value = true;
-}
-
-function openEditDialog(row: DtuRow) {
-  editingDtuId.value = Number(row.id);
-  Object.assign(form, {
-    code: row.code || '',
-    name: row.name || '',
-    ipAddress: row.ip_address || '',
-    customerId: row.customer_id || discoverCustomerId.value || customers.value[0]?.customer_code || '',
-    remark: row.remark || ''
-  });
-  dialogVisible.value = true;
-}
-
-async function saveDtu() {
-  if (saving.value) {
-    return;
-  }
-  if (!form.code.trim() || !form.name.trim() || !form.customerId.trim()) {
-    ElMessage.warning('请填写 DTU 编码、DTU 名称并选择租户 ID');
-    return;
-  }
-  saving.value = true;
-  try {
-    const payload = {
-      code: form.code.trim(),
-      name: form.name.trim(),
-      ipAddress: form.ipAddress.trim(),
-      customerId: form.customerId.trim(),
-      remark: form.remark.trim()
-    };
-    const { data } = editingDtuId.value
-      ? await http.put(`/dtus/${editingDtuId.value}`, payload)
-      : await http.post('/dtus', payload);
-    dialogVisible.value = false;
-    selectedDtuId.value = Number(data.id);
-    ElMessage.success(editingDtuId.value ? 'DTU 信息已更新' : 'DTU 信息已新增');
-    await loadDtus();
-  } finally {
-    saving.value = false;
-  }
-}
-
-async function deleteSelectedDtu() {
-  if (!selectedDtu.value) {
-    ElMessage.warning('请先选择一个 DTU');
-    return;
-  }
-  await ElMessageBox.confirm(`确认删除 ${selectedDtu.value.code}？相关面板、端口状态和环境记录会随 DTU 一并清理。`, '删除 DTU', {
-    type: 'warning',
-    confirmButtonText: '删除',
-    cancelButtonText: '取消'
-  });
-  actionLoading.value = 'delete';
-  try {
-    await http.delete(`/dtus/${selectedDtu.value.id}`);
-    ElMessage.success('DTU 已删除');
-    selectedDtuId.value = undefined;
-    await loadDtus();
-  } finally {
-    actionLoading.value = '';
-  }
 }
 
 async function discoverDtus() {
@@ -367,12 +288,12 @@ async function batchUpgrade() {
     ElMessage.warning('请先上传并解析固件包');
     return;
   }
-  const targets = firmwareRows.value.filter((row) => row.uiStatus === 'pending' || row.uiStatus === 'failed');
+  const targets = firmwareRows.value.filter(row => !row.archived && (row.uiStatus === 'pending' || row.uiStatus === 'failed'));
   if (!targets.length) {
     ElMessage.warning('没有需要升级的 DTU');
     return;
   }
-  await ElMessageBox.confirm(`确认向 ${targets.length} 台 DTU 批量下发 OTA_UPGRADE？`, '批量固件升级', {
+  await ElMessageBox.confirm(`确认向 ${targets.length} 台 DTU 下发 ${firmwarePackage.value.firmwareVersion}？${targets.map(row => row.code).join('、')}`, '批量固件升级', {
     type: 'warning',
     confirmButtonText: '批量下发',
     cancelButtonText: '取消'
@@ -380,17 +301,26 @@ async function batchUpgrade() {
   firmwareActionLoading.value = 'batch';
   try {
     const commandNos: string[] = [];
+    let sent = 0;
     for (const row of targets) {
-      const { data } = await http.post(`/dtus/${row.id}/ota-upgrade`, {
-        firmwareUrl: firmwarePackage.value.firmwareUrl,
-        firmwareVersion: firmwarePackage.value.firmwareVersion,
-        fileSize: firmwarePackage.value.fileSize,
-        checksum: firmwarePackage.value.checksum,
-        checksumType: firmwarePackage.value.checksumType,
-        forceUpgrade: firmwarePackage.value.forceUpgrade
-      });
-      if (data.commandNo) {
-        commandNos.push(data.commandNo);
+      try {
+        const { data } = await http.post(`/dtus/${row.id}/ota-upgrade`, {
+          firmwareUrl: firmwarePackage.value.firmwareUrl,
+          firmwareVersion: firmwarePackage.value.firmwareVersion,
+          fileSize: firmwarePackage.value.fileSize,
+          checksum: firmwarePackage.value.checksum,
+          checksumType: firmwarePackage.value.checksumType,
+          forceUpgrade: firmwarePackage.value.forceUpgrade
+        });
+        if (data.commandNo) {
+          commandNos.push(data.commandNo);
+        }
+        sent++;
+      } catch (error) {
+        const reason = readApiErrorMessage(error, '未能确认下发结果');
+        ElMessage.error(`已下发 ${sent} 台，${row.code} 下发异常，${reason}。剩余 ${targets.length - sent - 1} 台未发送`);
+        await loadDtus();
+        return;
       }
     }
     ElMessage.success(`已下发 ${targets.length} 条固件升级指令${commandNos.length ? `：${commandNos.join('，')}` : ''}`);
@@ -415,7 +345,7 @@ function otaProgress(row: DtuRow, uiStatus: OtaUiStatus) {
 }
 
 function targetFirmware(row?: DtuRow) {
-  return firmwarePackage.value?.firmwareVersion || row?.target_firmware_version || '-';
+  return (!row?.archived && firmwarePackage.value?.firmwareVersion) || row?.target_firmware_version || '-';
 }
 
 function statusTag(status?: string) {
@@ -448,7 +378,7 @@ function otaLabel(status: OtaUiStatus) {
 }
 
 onMounted(async () => {
-  await loadCustomers();
+  if (canOperate.value) void loadCustomers().catch(() => ElMessage.warning('未能读取发现范围'));
   await loadDtus();
 });
 </script>
@@ -457,8 +387,6 @@ onMounted(async () => {
   <section class="page-block dtu-page" v-loading="loading">
     <div class="page-toolbar">
       <div>
-        <h2>DTU 管理</h2>
-        <p>展示 DTU 当前硬件和固件版本，并通过 MQTT OTA_UPGRADE 完成固件升级</p>
       </div>
       <div class="toolbar-actions">
         <el-input v-model="query.keyword" class="toolbar-input" placeholder="搜索 DTU 编码 / 名称 / IP / 租户 / 位置" clearable @keyup.enter="loadDtus">
@@ -468,17 +396,15 @@ onMounted(async () => {
         </el-input>
         <el-button :icon="Search" @click="loadDtus">搜索</el-button>
         <el-button :icon="Refresh" @click="loadDtus">刷新</el-button>
-        <el-button v-if="canOperate" type="primary" :icon="Plus" @click="openCreateDialog">新增 DTU</el-button>
-        <el-button v-if="canOperate" type="danger" :icon="Delete" :disabled="!selectedDtu" :loading="actionLoading === 'delete'" @click="deleteSelectedDtu">删除 DTU</el-button>
       </div>
     </div>
 
-    <section class="firmware-upload-panel">
+    <section v-if="canOperate" class="firmware-upload-panel">
       <div class="firmware-upload-left">
         <el-upload v-if="canUpgrade" :show-file-list="false" accept=".tar.gz,.gz,application/gzip" :http-request="uploadFirmware">
           <el-button type="primary" :icon="Upload" :loading="firmwareUploading">上传固件包</el-button>
         </el-upload>
-        <div class="firmware-package-info">
+        <div v-if="canUpgrade" class="firmware-package-info">
           <strong>{{ firmwarePackage?.firmwareVersion || '未选择固件包' }}</strong>
           <span v-if="firmwarePackage">
             {{ formatFirmwareSize(firmwarePackage.fileSize) }} · {{ firmwarePackage.checksumType }} · {{ firmwarePackage.forceUpgrade ? '强制升级' : '同版本跳过' }}
@@ -491,7 +417,7 @@ onMounted(async () => {
           <el-option
             v-for="customer in customers"
             :key="customer.customer_code"
-            :label="`${customer.customer_code} · ${customer.customer_name}`"
+            :label="customer.customer_name && customer.customer_name !== customer.customer_code ? `${customer.customer_code} · ${customer.customer_name}` : customer.customer_code"
             :value="customer.customer_code"
           />
         </el-select>
@@ -508,7 +434,7 @@ onMounted(async () => {
 
     <section class="firmware-stats">
       <div class="firmware-stat">
-        <span>总设备</span>
+        <span>在册设备</span>
         <strong>{{ stats.total }}</strong>
       </div>
       <div class="firmware-stat warning">
@@ -545,7 +471,7 @@ onMounted(async () => {
           <template #default="{ row }">
             <div class="dtu-name-cell">
               <strong>{{ row.code }}</strong>
-              <span>{{ row.name || '-' }}</span>
+              <span v-if="row.name && row.name !== row.code">{{ row.name }}</span>
             </div>
           </template>
         </el-table-column>
@@ -573,7 +499,8 @@ onMounted(async () => {
         </el-table-column>
         <el-table-column label="OTA 状态" min-width="170">
           <template #default="{ row }">
-            <div class="ota-status-cell">
+            <el-tag v-if="row.archived" type="info">已归档</el-tag>
+            <div v-else class="ota-status-cell">
               <el-tag :type="otaTag(row.uiStatus)">{{ otaLabel(row.uiStatus) }}</el-tag>
               <el-progress :percentage="row.uiProgress" :stroke-width="7" :show-text="false" />
             </div>
@@ -585,13 +512,12 @@ onMounted(async () => {
           </template>
         </el-table-column>
         <el-table-column prop="heartbeat_time" label="心跳时间" min-width="170" />
-        <el-table-column label="操作" width="390" fixed="right">
+        <el-table-column label="操作" :width="canUpgrade ? 260 : canOperate ? 178 : 92" fixed="right">
           <template #default="{ row }">
             <el-button size="small" :icon="View" @click.stop="openDetail(row)">详情</el-button>
-            <el-button v-if="canOperate" size="small" :icon="Edit" @click.stop="openEditDialog(row)">编辑</el-button>
-            <el-button v-if="canOperate" size="small" :icon="Monitor" :loading="actionLoading === 'status' && selectedDtuId === Number(row.id)" @click.stop="sendDtuCommand('status', row)">查状态</el-button>
+            <el-button v-if="canOperate && !row.archived" size="small" :icon="Monitor" :loading="actionLoading === 'status' && selectedDtuId === Number(row.id)" @click.stop="sendDtuCommand('status', row)">查状态</el-button>
             <el-button
-              v-if="canUpgrade"
+              v-if="canUpgrade && !row.archived"
               size="small"
               type="primary"
               :icon="Upload"
@@ -606,7 +532,8 @@ onMounted(async () => {
       </el-table>
     </section>
 
-    <section class="plain-panel" v-loading="sideLoading">
+    <details v-if="selectedDtu" :key="selectedDtu.id" class="plain-panel detail-fold" v-loading="sideLoading">
+      <summary>{{ selectedDtu.code }} · 注册、状态与采样记录</summary>
       <el-tabs>
         <el-tab-pane label="DTU 注册版本">
           <el-table :data="registers" border stripe table-layout="fixed" max-height="320">
@@ -665,53 +592,26 @@ onMounted(async () => {
           </el-table>
         </el-tab-pane>
       </el-tabs>
-    </section>
+    </details>
   </section>
 
-  <el-dialog v-model="detailVisible" title="DTU 固件详情" width="720px" destroy-on-close>
-    <el-descriptions v-if="selectedDtu" :column="2" border>
-      <el-descriptions-item label="DTU ID">{{ selectedDtu.code }}
-        <MenuLink :to="{path:'/racks',query:{view:'cascade',scope:'1',dtuId:selectedDtu.id}}">管理范围</MenuLink></el-descriptions-item>
-      <el-descriptions-item label="DTU 名称">{{ selectedDtu.name || '-' }}</el-descriptions-item>
-      <el-descriptions-item label="硬件版本">{{ selectedDtu.hardware_version || '-' }}</el-descriptions-item>
-      <el-descriptions-item label="当前固件">{{ selectedDtu.firmware_version || '-' }}</el-descriptions-item>
-      <el-descriptions-item label="目标固件">{{ targetFirmware(selectedDtu) }}</el-descriptions-item>
-      <el-descriptions-item label="文件大小">{{ formatFirmwareSize(firmwarePackage?.fileSize) }}</el-descriptions-item>
-      <el-descriptions-item label="校验算法">{{ firmwarePackage?.checksumType || '-' }}</el-descriptions-item>
-      <el-descriptions-item label="强制升级">{{ firmwarePackage?.forceUpgrade ? '是' : '否' }}</el-descriptions-item>
-      <el-descriptions-item label="下载地址" :span="2">{{ firmwarePackage?.firmwareUrl || '-' }}</el-descriptions-item>
-      <el-descriptions-item label="校验值" :span="2">{{ firmwarePackage?.checksum || '-' }}</el-descriptions-item>
-    </el-descriptions>
-  </el-dialog>
-
-  <el-dialog v-model="dialogVisible" :title="editingDtuId ? '编辑 DTU' : '新增 DTU'" width="560px" destroy-on-close>
-    <el-form label-width="112px" @submit.prevent>
-      <el-form-item label="DTU 编码" required>
-        <el-input v-model="form.code" placeholder="即接口文档里的 dtu_id" :disabled="Boolean(editingDtuId)" />
-      </el-form-item>
-      <el-form-item label="DTU 名称" required>
-        <el-input v-model="form.name" placeholder="例如 研发楼弱电间 DTU" />
-      </el-form-item>
-      <el-form-item label="DTU IP 地址">
-        <el-input v-model="form.ipAddress" placeholder="例如 192.168.1.200" />
-      </el-form-item>
-      <el-form-item label="租户 ID">
-        <el-select v-model="form.customerId" placeholder="选择系统配置中的 customer_id" filterable>
-          <el-option
-            v-for="customer in customers"
-            :key="customer.customer_code"
-            :label="`${customer.customer_code} · ${customer.customer_name}`"
-            :value="customer.customer_code"
-          />
-        </el-select>
-      </el-form-item>
-      <el-form-item label="备注">
-        <el-input v-model="form.remark" type="textarea" :rows="3" />
-      </el-form-item>
-    </el-form>
-    <template #footer>
-      <el-button @click="dialogVisible = false">取消</el-button>
-      <el-button type="primary" :loading="saving" @click="saveDtu">保存</el-button>
+  <el-dialog v-model="detailVisible" title="DTU 固件详情" width="min(560px, 96vw)" destroy-on-close>
+    <template v-if="selectedDtu">
+      <h3>{{ selectedDtu.code }} · {{ selectedDtu.archived ? '已归档' : otaPhaseLabel(selectedDtu.ota_status) }}</h3>
+      <p>{{ selectedDtu.display_location || '位置未登记' }}</p>
+      <p>当前固件 {{ selectedDtu.firmware_version || '未知' }} → 目标固件 {{ targetFirmware(selectedDtu) }}</p>
+      <p>最后心跳 {{ selectedDtu.heartbeat_time ? new Date(selectedDtu.heartbeat_time).toLocaleString() : '暂无记录' }}</p>
+      <MenuLink v-if="!selectedDtu.archived" :to="{path:'/racks',query:{view:'cascade',scope:'1',dtuId:selectedDtu.id}}">管理范围</MenuLink>
+      <details class="detail-fold">
+        <summary>注册与网络参数</summary>
+        <p>{{ selectedDtu.name }} · 租户 {{ selectedDtu.customer_id || '未知' }}</p>
+        <p>硬件 {{ selectedDtu.hardware_version || '未知' }} · IP {{ selectedDtu.ip_address || '未登记' }} · {{ selectedDtu.network_type || '网络类型未知' }}</p>
+      </details>
+      <details v-if="firmwarePackage" class="detail-fold">
+        <summary>已选固件包 · {{ firmwarePackage.firmwareVersion }}</summary>
+        <p>{{ formatFirmwareSize(firmwarePackage.fileSize) }} · {{ firmwarePackage.forceUpgrade ? '强制升级' : '同版本跳过' }}</p>
+        <p>{{ firmwarePackage.checksumType }} {{ firmwarePackage.checksum }}</p>
+      </details>
     </template>
   </el-dialog>
 </template>
@@ -719,16 +619,19 @@ onMounted(async () => {
 <style scoped>
 .dtu-page {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 16px;
 }
 
 .toolbar-input {
-  width: 300px;
+  width: min(100%, 300px);
 }
 
 .plain-panel,
 .firmware-upload-panel {
   display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
 }
 
@@ -815,7 +718,7 @@ onMounted(async () => {
 }
 
 .customer-select {
-  width: 240px;
+  width: min(100%, 240px);
 }
 
 .dtu-name-cell,
@@ -839,7 +742,7 @@ onMounted(async () => {
 @media (max-width: 1100px) {
   .firmware-upload-panel,
   .firmware-stats {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .firmware-upload-actions,

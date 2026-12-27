@@ -40,6 +40,7 @@ type DtuFirmwareRow = Record<string, any> & {
 };
 
 type FirmwareViewRow = DtuFirmwareRow & {
+  awaitingReport: boolean;
   uiStatus: OtaUiStatus;
   uiProgress: number;
   targetVersion: string;
@@ -59,7 +60,8 @@ const packageFileName = ref('');
 const keyword = ref('');
 const statusFilter = ref<'all' | OtaUiStatus>('all');
 const selectedRows = ref<FirmwareViewRow[]>([]);
-const detailRow = ref<FirmwareViewRow>();
+const detailId = ref<number>();
+const detailRow = computed(() => firmwareRows.value.find(row => row.id === detailId.value));
 const detailVisible = ref(false);
 const packageVisible = ref(false);
 const commandNos = ref<Record<number, string>>({});
@@ -87,12 +89,9 @@ const firmwareRows = computed<FirmwareViewRow[]>(() => dtus.value.map((row) => {
     otaRestartRequired = undefined;
     otaResponseSuccess = undefined;
   }
-  if (localTarget && !['SUCCESS', 'FAILED'].includes(otaStatus) && row.firmware_version !== localTarget) {
-    otaStatus = ['DOWNLOADING', 'VERIFYING', 'FLASHING'].includes(otaStatus) ? otaStatus : 'DOWNLOADING';
-    otaProgress = Number(otaProgress || 0);
-  }
-
-  const targetVersion = uploadedTarget || localTarget || reportedTarget || '-';
+  const awaitingReport = Boolean(localTarget && row.firmware_version !== localTarget
+    && (reportedTarget !== localTarget || !['DOWNLOADING', 'VERIFYING', 'FLASHING', 'SUCCESS', 'FAILED'].includes(otaStatus)));
+  const targetVersion = localTarget || uploadedTarget || reportedTarget;
   const normalized = {
     ...row,
     ota_status: otaStatus,
@@ -103,12 +102,13 @@ const firmwareRows = computed<FirmwareViewRow[]>(() => dtus.value.map((row) => {
     ota_response_success: otaResponseSuccess,
     target_firmware_version: targetVersion
   };
-  const uiStatus = otaUiStatus(normalized, firmwarePackage.value);
+  const uiStatus = awaitingReport ? 'upgrading' : otaUiStatus(normalized);
   return {
-    ...normalized,
+    ...row,
+    awaitingReport,
     uiStatus,
     uiProgress: progressValue(normalized, uiStatus),
-    targetVersion,
+    targetVersion: targetVersion || '-',
     commandNo: commandNos.value[Number(row.id)] || row.ota_command_no || row.ota_original_msg_id
   };
 }));
@@ -234,7 +234,7 @@ async function confirmBatchUpgrade() {
     return;
   }
   await ElMessageBox.confirm(
-    `确认向 ${targets.length} 台 DTU 批量下发 OTA_UPGRADE，目标版本 ${firmwarePackage.value.firmwareVersion}？`,
+    `确认向 ${targets.length} 台 DTU 批量下发 OTA_UPGRADE，目标版本 ${firmwarePackage.value.firmwareVersion}，${forceUpgrade.value ? '强制升级' : '同版本跳过'}？${targets.map(row => row.code).join('、')}`,
     '批量固件升级',
     { type: 'warning', confirmButtonText: '批量下发', cancelButtonText: '取消' }
   );
@@ -244,8 +244,9 @@ async function confirmBatchUpgrade() {
     const succeeded = results.filter((result) => result.status === 'fulfilled').length;
     const failed = results.length - succeeded;
     if (failed) {
-      const firstFailure = results.find((result) => result.status === 'rejected') as PromiseRejectedResult | undefined;
-      ElMessage.warning(`批量下发完成：成功 ${succeeded} 台，失败 ${failed} 台。${firstFailure ? readError(firstFailure.reason, '') : ''}`);
+      const reasons = results.flatMap((result, index) => result.status === 'rejected'
+        ? [`${targets[index].code} · ${readError(result.reason, '未能确认下发结果')}`] : []);
+      await ElMessageBox.alert(reasons.join('；'), `下发成功 ${succeeded} 台，失败 ${failed} 台`, { type: 'warning' });
     } else {
       ElMessage.success(`已向 ${succeeded} 台 DTU 下发升级任务`);
     }
@@ -299,7 +300,7 @@ function selectionChanged(rows: FirmwareViewRow[]) {
 }
 
 function openDetail(row: FirmwareViewRow) {
-  detailRow.value = row;
+  detailId.value = row.id;
   detailVisible.value = true;
 }
 
@@ -463,8 +464,8 @@ onUnmounted(() => {
         <el-table-column label="状态" min-width="190">
           <template #default="{ row }">
             <div class="ota-state-cell">
-              <span><el-tag :type="otaTag(row.uiStatus)" size="small">{{ otaLabel(row.uiStatus) }}</el-tag></span>
-              <el-progress :percentage="row.uiProgress" :status="progressStatus(row.uiStatus)" :stroke-width="6" />
+              <span><el-tag :type="otaTag(row.uiStatus)" size="small">{{ row.awaitingReport ? '已下发，等待设备上报' : otaLabel(row.uiStatus) }}</el-tag></span>
+              <el-progress v-if="!row.awaitingReport" :percentage="row.uiProgress" :status="progressStatus(row.uiStatus)" :stroke-width="6" />
             </div>
           </template>
         </el-table-column>
@@ -484,43 +485,49 @@ onUnmounted(() => {
           </template>
         </el-table-column>
       </el-table>
-      <footer>共 {{ filteredRows.length }} 台设备 · 数据身份与“DTU监控大屏”保持一致 · 状态每 5 秒自动刷新</footer>
+      <footer>共 {{ filteredRows.length }} 台设备 · 状态每 5 秒自动刷新</footer>
     </section>
   </section>
 
   <el-dialog v-model="packageVisible" title="固件包详情" width="620px">
-    <el-descriptions :column="2" border>
+    <el-descriptions class="detail-fields" :column="2" border>
       <el-descriptions-item label="文件名">{{ packageFileName || '-' }}</el-descriptions-item>
       <el-descriptions-item label="目标版本">{{ firmwarePackage?.firmwareVersion || '-' }}</el-descriptions-item>
       <el-descriptions-item label="文件大小">{{ formatFirmwareSize(firmwarePackage?.fileSize) }}</el-descriptions-item>
       <el-descriptions-item label="校验算法">{{ firmwarePackage?.checksumType || '-' }}</el-descriptions-item>
       <el-descriptions-item label="强制升级">{{ forceUpgrade ? '是' : '否' }}</el-descriptions-item>
-      <el-descriptions-item label="下载协议">HTTP / HTTPS</el-descriptions-item>
-      <el-descriptions-item label="下载地址" :span="2">{{ firmwarePackage?.firmwareUrl || '-' }}</el-descriptions-item>
       <el-descriptions-item label="校验值" :span="2"><code class="break-code">{{ firmwarePackage?.checksum || '-' }}</code></el-descriptions-item>
     </el-descriptions>
+    <details v-if="firmwarePackage?.firmwareUrl" class="detail-fold"><summary>下载地址</summary>{{ firmwarePackage.firmwareUrl }}</details>
   </el-dialog>
 
-  <el-dialog v-model="detailVisible" title="DTU 升级详情" width="680px">
-    <el-descriptions v-if="detailRow" :column="2" border>
+  <el-dialog destroy-on-close v-model="detailVisible" title="DTU 升级详情" width="680px">
+    <el-empty v-if="!detailRow" description="设备已不在当前监控列表中" />
+    <el-descriptions v-else class="detail-fields" :column="2" border>
       <el-descriptions-item label="DTU ID">{{ detailRow.code }}</el-descriptions-item>
-      <el-descriptions-item label="customer_id">{{ detailRow.customer_id || '-' }}</el-descriptions-item>
+
       <el-descriptions-item label="当前版本">{{ detailRow.firmware_version || '-' }}</el-descriptions-item>
-      <el-descriptions-item label="目标版本">{{ detailRow.targetVersion }}</el-descriptions-item>
-      <el-descriptions-item label="OTA 阶段">{{ otaPhaseLabel(detailRow.ota_status) }}</el-descriptions-item>
-      <el-descriptions-item label="升级进度">{{ detailRow.uiProgress }}%</el-descriptions-item>
-      <el-descriptions-item label="命令号">{{ detailRow.commandNo || '-' }}</el-descriptions-item>
-      <el-descriptions-item label="需要重启">{{ String(detailRow.ota_restart_required || '').toLowerCase() === 'true' ? '是' : '否' }}</el-descriptions-item>
+      <el-descriptions-item label="目标版本">{{ localTargets[detailRow.id] || detailRow.target_firmware_version || '未上报' }}</el-descriptions-item>
+      <el-descriptions-item label="OTA 阶段">{{ detailRow.awaitingReport ? '已下发，等待设备上报' : otaPhaseLabel(detailRow.ota_status) }}</el-descriptions-item>
+      <el-descriptions-item label="升级进度">{{ detailRow.awaitingReport || detailRow.ota_progress == null ? '未上报' : detailRow.uiProgress + '%' }}</el-descriptions-item>
+
+      <el-descriptions-item label="需要重启">{{ detailRow.ota_restart_required == null ? '未上报' : String(detailRow.ota_restart_required).toLowerCase() === 'true' ? '是' : '否' }}</el-descriptions-item>
       <el-descriptions-item label="状态时间">{{ formatDate(detailRow.ota_status_at) }}</el-descriptions-item>
-      <el-descriptions-item label="响应时间">{{ formatDate(detailRow.ota_response_at) }}</el-descriptions-item>
-      <el-descriptions-item label="最近结果" :span="2">{{ otaErrorLabel(detailRow.ota_error_code, detailRow.ota_error_message, detailRow.ota_status) }}</el-descriptions-item>
+
+      <el-descriptions-item label="最近上报结果" :span="2">{{ otaErrorLabel(detailRow.ota_error_code, detailRow.ota_error_message, detailRow.ota_status) }}</el-descriptions-item>
     </el-descriptions>
+    <details v-if="detailRow" class="detail-fold">
+      <summary>命令与响应</summary>
+      <p>租户 {{ detailRow.customer_id || '—' }} · 命令号 {{ detailRow.commandNo || '—' }}</p>
+      <p>响应时间 {{ formatDate(detailRow.ota_response_at) }}</p>
+    </details>
   </el-dialog>
 </template>
 
 <style scoped>
 .firmware-upgrade-page {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 16px;
   color: #1e293b;
 }
@@ -574,7 +581,7 @@ onUnmounted(() => {
 }
 
 .firmware-search {
-  width: 280px;
+  width: min(280px, 100%);
 }
 
 .firmware-table-wrapper {
@@ -648,5 +655,8 @@ code {
     width: 100%;
     flex-wrap: wrap;
   }
+}
+@media (max-width: 600px) {
+  .upload-main { flex-direction: column; align-items: flex-start; overflow-wrap: anywhere; }
 }
 </style>

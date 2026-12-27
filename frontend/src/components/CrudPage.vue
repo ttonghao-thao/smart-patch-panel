@@ -217,6 +217,11 @@ async function remove(row: EntityRow) {
 
 function renderValue(row: EntityRow, column: CrudColumn) {
   const value = row[column.prop];
+  if (column.prop === 'menuPaths') {
+    if (row.role === 'SUPER_ADMIN') return '全部菜单';
+    const paths = String(value || '').split(',');
+    return menuOptions.filter(option => paths.includes(String(option.value))).map(option => option.label).join('、') || '未授权';
+  }
   if (column.lookupApiPath) {
     return lookupOptions.value[column.prop]?.get(value) || value || '-';
   }
@@ -344,6 +349,9 @@ async function loadLookupOptions() {
     </div>
 
     <el-table v-loading="loading" :data="rows" border stripe :fit="true" class="data-table" table-layout="fixed">
+      <el-table-column v-if="$slots.expanded" type="expand">
+        <template #default="{ row }"><slot name="expanded" :row="row" /></template>
+      </el-table-column>
       <el-table-column
         v-for="column in config.columns"
         :key="column.prop"

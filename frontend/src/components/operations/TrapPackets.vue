@@ -70,8 +70,11 @@ watch([group,before,retry], async (_,__,cleanup) => {
         </el-table-column>
         <el-table-column label="原始值 / 标准释义" min-width="210">
           <template #default="{row}">
-            <code>{{row.value ?? '二进制'}}</code> {{row.meaning}}
+            {{ row.meaning }}
+            <details><summary>原始参数</summary>
+              <code>{{row.value ?? '二进制'}}</code>
             <div v-if="row.hex != null">HEX · <code>{{row.hex || '空字节串'}}</code></div>
+            </details>
           </template>
         </el-table-column>
       </el-table>

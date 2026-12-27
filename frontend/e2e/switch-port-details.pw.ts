@@ -94,6 +94,17 @@ test('电子配线架保留 MQTT 时间线和 LED 定位，直连交换机只显
   await page.locator('.port-card').first().click();
   await expect(detail).toContainText('直连信息点 TP1');
   await expect(detail).toContainText('当前链路未知');
+  await expect(detail.getByText('保存用途')).toBeHidden();
+  await detail.getByText('编辑用途').click();
+  await expect(detail.getByText('保存用途')).toBeVisible();
   await expect(detail).toContainText('保存用途');
   await expect(detail).not.toContainText(/MQTT|LED 定位|配线架核验证据/);
+  await page.keyboard.press('Escape');
+  await expect(detail).toHaveCount(0);
+  await expect(page.locator('.port-card').first()).toBeFocused();
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/ports?deviceId=8');
+  await page.locator('.port-card').first().click();
+  await expect(detail.locator('h3').first()).toBeInViewport({ ratio: 1 });
 });

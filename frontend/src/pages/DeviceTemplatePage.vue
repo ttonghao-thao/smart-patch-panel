@@ -153,7 +153,8 @@ const createForm = reactive({
 
 const currentRole = computed(() => String(auth.user?.role || '').toUpperCase());
 const canManageModel = computed(() => ['SUPER_ADMIN', 'ADMIN'].includes(currentRole.value));
-const canConfigurePanel = canManageModel;
+const editingModel = ref(false);
+const canConfigurePanel = computed(() => canManageModel.value && editingModel.value);
 const canOperate = canConfigurePanel;
 const panelBusy = computed(() => uploading.value || rearUploading.value || detecting.value || portsSaving.value || editorLoading.value);
 const portEditDisabled = computed(() => !canOperate.value || panelBusy.value);
@@ -272,7 +273,7 @@ async function loadEditor() {
     templatePorts.value = (data.ports || []).map((port: TemplatePort) => ({ ...port, needsPosition: isLegacyPlaceholder(port) }));
     if (panelReady.value) resizePortDrafts(loadedPanel.value!);
     removedPortIds.value = [];
-    selectedTemplatePortKey.value = templatePorts.value[0] && portKey(templatePorts.value[0]);
+    selectedTemplatePortKey.value = undefined;
   } catch (error) {
     selectedModelId.value = form.id;
     ElMessage.error(resolveOperationError(error, '设备型号加载失败'));
@@ -282,6 +283,7 @@ async function loadEditor() {
 }
 
 function selectModel(model: DeviceModel) {
+  if (!panelBusy.value && model.id !== selectedModelId.value) editingModel.value = false;
   if (panelBusy.value || model.id === selectedModelId.value) return;
   selectedModelId.value = model.id;
   void loadEditor();
@@ -356,6 +358,7 @@ async function createModel() {
   try {
     const { data } = await http.post('/device-model-management/models', createForm);
     createDialogVisible.value = false;
+    editingModel.value = true;
     selectedModelId.value = Number(data.id);
     await loadModels(true);
     ElMessage.success(createForm.device_category === 'CABLE_MANAGER' ? '型号基础资料已创建，请选择或上传样张后保存完成' : '型号基础资料已创建，请继续上传样张、识别并保存端口');
@@ -722,7 +725,7 @@ function removeTemplatePort(port: TemplatePort, rowIndex: number) {
   }
   if (selectedTemplatePortKey.value === key) {
     stopDrawing();
-    selectedTemplatePortKey.value = templatePorts.value[0] && portKey(templatePorts.value[0]);
+    selectedTemplatePortKey.value = undefined;
   }
 }
 
@@ -886,7 +889,6 @@ onMounted(async () => {
     <div class="page-toolbar">
       <div>
         <h2>设备型号列表</h2>
-        <p>维护设备型号、正背面样张和正面端口</p>
       </div>
       <div class="toolbar-actions">
         <el-button :icon="Refresh" :disabled="panelBusy" @click="loadModels()">刷新</el-button>
@@ -922,7 +924,14 @@ onMounted(async () => {
       </aside>
 
       <main class="device-template-detail">
-        <el-form label-width="96px" class="device-template-form">
+        <template v-if="!canConfigurePanel">
+          <h3>{{ form.model_code || '请选择设备型号' }}</h3>
+          <p v-if="form.id">{{ selectedType?.name }} · {{ selectedModel?.brand_name }} · {{ form.u_height }}U
+            <span v-if="canConfigurePorts"> · 正面端口 {{ templatePorts.length }}</span>
+          </p>
+          <el-button v-if="form.id && canManageModel" type="primary" :disabled="panelBusy" @click="editingModel = true">编辑型号</el-button>
+        </template>
+        <el-form v-else label-width="96px" class="device-template-form">
           <el-row :gutter="16">
             <el-col :span="8">
               <el-form-item label="设备型号" required>
@@ -985,7 +994,8 @@ onMounted(async () => {
           </el-row>
         </el-form>
 
-        <div class="toolbar-actions template-actions">
+        <div v-if="canConfigurePanel" class="toolbar-actions template-actions">
+          <el-button :disabled="panelBusy" @click="editingModel = false; loadEditor()">退出编辑</el-button>
           <span v-if="selectedType" class="muted-text">
             当前类型：{{ selectedType.name }}；{{ isCableManager ? '理线架仅占U位，保存样张即可完成型号，无需端口识别' : '只有完成端口确认的型号才可分配给设备' }}
           </span>
@@ -1014,15 +1024,15 @@ onMounted(async () => {
       </el-upload>
     </div>
     <div v-if="panelSide === 'rear'" class="rear-panel-preview">
+      <p v-if="form.id && !form.system_default && !form.panel_rear_image_url && rearImageUrl">未上传背面样张，沿用正面</p>
       <img v-if="form.id && rearImageUrl" :src="rearImageUrl" alt="设备背面样张" :style="{ aspectRatio: String(panelAspect) }" />
       <el-empty v-else :description="form.id ? '请上传设备背面样张' : '请选择设备型号'" />
     </div>
     <div v-show="panelSide === 'front'" class="page-toolbar">
       <div>
         <h2 v-if="isCableManager">理线架样张</h2>
-        <h2 v-else>端口识别</h2>
-        <p v-if="isCableManager">理线架按型号高度占用机柜 U 位，2U 和 4U 可上传实物样张。</p>
-        <p v-else>核对端口编号、类型和位置，双击端口名称可修改。型号用途为默认值，单台交换机请在端口管理中设置。</p>
+        <h2 v-else>{{ canOperate ? '端口识别' : '正面样张' }}</h2>
+        <p v-if="selectedTemplatePort && canConfigurePorts">{{ selectedTemplatePort.port_name }} · {{ selectedTemplatePort.needsPosition ? '待定位' : [selectedTemplatePort.x, selectedTemplatePort.y].join(', ') }}</p>
       </div>
       <div class="toolbar-actions">
         <el-button v-if="panelReady" :icon="zoomed ? ZoomOut : ZoomIn" :disabled="!!drawingMode" @click="zoomed = !zoomed">{{ zoomed ? '适合宽度' : '放大样张' }}</el-button>
@@ -1034,7 +1044,7 @@ onMounted(async () => {
     </div>
 
     <div v-show="panelSide === 'front'" class="template-editor-layout" @keydown.esc="stopDrawing">
-      <p v-if="drawingMode || pendingPosition.length" class="panel-draw-help" role="status">
+      <p v-if="canOperate && (drawingMode || pendingPosition.length)" class="panel-draw-help" role="status">
         <template v-if="drawingMode === 'add'">在样张中拖出端口框。可以连续框选多个端口，完成后点击「结束新增」。</template>
         <template v-else-if="drawingMode === 'redraw'">在样张中为 {{ selectedTemplatePort?.port_name }} 拖出新的端口框。</template>
         <template v-else>{{ pendingPosition.length }} 个端口待定位。选中表格中的端口并重画。</template>
@@ -1052,10 +1062,10 @@ onMounted(async () => {
         show-labels
         @image-load="setPanelImageSize"
         @port-click="(port) => selectTemplatePort(port as TemplatePort)"
-        @port-dblclick="(port) => beginPortNameEdit(port as TemplatePort)"
+        @port-dblclick="(port) => canOperate && beginPortNameEdit(port as TemplatePort)"
         @port-draw="finishPortDraw"
       />
-      <div v-if="canConfigurePorts" class="port-coordinate-table-card">
+      <div v-if="canConfigurePorts && canOperate" class="port-coordinate-table-card">
         <div class="port-coordinate-table-scroll">
           <el-table
             class="port-coordinate-table"

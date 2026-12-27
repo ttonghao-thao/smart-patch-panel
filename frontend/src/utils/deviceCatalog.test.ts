@@ -21,7 +21,7 @@ describe('current system management requirements', () => {
     expect(devicePortSource).toContain("CABLE_MANAGER: { layout: 'CABLE_MANAGER', portCount: 0 }");
     expect(devicePortSource).toContain('v-if="canOperate && canConfigurePorts && isSpecialized" :icon="MagicStick"');
     expect(devicePortSource).toContain('v-if="canOperate && canConfigurePorts" :icon="Plus"');
-    expect(devicePortSource).toContain('v-if="canConfigurePorts" class="port-coordinate-table-card"');
+    expect(devicePortSource).toContain('v-if="canConfigurePorts && canOperate" class="port-coordinate-table-card"');
     expect(devicePortSource).toContain('理线架仅占U位');
   });
 
@@ -86,7 +86,7 @@ describe('current system management requirements', () => {
 
   it('supports one model workbench with protected port recognition and atomic completion', () => {
     expect(devicePortSource).toContain('<h2>设备型号列表</h2>');
-    expect(devicePortSource).toContain('<h2 v-else>端口识别</h2>');
+    expect(devicePortSource).toContain("canOperate ? '端口识别' : '正面样张'");
     expect(devicePortSource).toContain("http.get('/device-model-management/models')");
     expect(devicePortSource).toContain("http.post('/device-model-management/models', createForm)");
     expect(devicePortSource).toContain('/device-model-management/models/${form.id}/configuration');
@@ -100,7 +100,7 @@ describe('current system management requirements', () => {
     expect(devicePortSource).toContain('最终数量以“保存并完成型号”时确认的端口列表为准');
     expect(devicePortSource).toContain('保存并完成型号');
     expect(devicePortSource).toContain("['SUPER_ADMIN', 'ADMIN']");
-    expect(devicePortSource).toContain('const canConfigurePanel = canManageModel;');
+    expect(devicePortSource).toContain('const canConfigurePanel = computed(() => canManageModel.value && editingModel.value);');
     expect(devicePortSource).toContain("http.get('/device-models/supported-types')");
     expect(devicePortSource).toContain('sample.deviceType === form.device_category');
     expect(devicePortSource).toContain('sample.uHeight === Number(form.u_height || 1)');
@@ -165,15 +165,15 @@ describe('current system management requirements', () => {
 
   it('shows editable MQTT credentials, connectivity status and test action without tenant type', () => {
     expect(phase2ConfigSource).toContain("{ prop: 'username', label: '用户'");
-    expect(phase2ConfigSource).toContain("{ prop: 'password_configured', label: '密码'");
+    expect(phase2ConfigSource).not.toContain("{ prop: 'password_configured', label: '密码'");
     expect(phase2ConfigSource).toContain("{ prop: 'password', label: '密码', type: 'password'");
     expect(phase2ConfigSource).toContain("editMaskFrom: 'password_configured'");
     expect(crudPageSource).toContain("const editPasswordMask = '********'");
     expect(crudPageSource).toContain("payload[prop] = ''");
     expect(crudPageSource).toContain('@focus="beginPasswordEdit(field)"');
-    expect(phase2ConfigSource).toContain("{ prop: 'mqtt_status', label: '连接状态'");
+    expect(phase2ConfigSource).toContain("{ prop: 'mqtt_status', label: '连接 / 探测'");
     expect(phase2ConfigSource).toContain("{ prop: 'last_test_message', label: '连接说明'");
-    expect(systemConfigSource).toContain('停用配置仅测试连通性');
+    expect(systemConfigSource).toContain("row.enabled ? '恢复连接与订阅' : '仅探测连通性'");
     expect(phase2ConfigSource).not.toContain("label: '租户类型'");
     expect(phase2ConfigSource).toContain("prop: 'customer_id', label: '租户ID', placeholder: '选填；留空表示不绑定租户");
     expect(phase2ConfigSource).not.toContain("prop: 'customer_id', label: '租户ID', required: true");

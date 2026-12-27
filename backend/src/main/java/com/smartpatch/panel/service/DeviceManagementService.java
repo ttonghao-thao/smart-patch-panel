@@ -37,6 +37,7 @@ public class DeviceManagementService {
                    d.profile_status as \"profileStatus\", d.model_id as \"modelId\", d.model as \"model\",
                    d.ip_address as \"ipAddress\", d.snmp_version as \"snmpVersion\",
                    d.snmp_community as \"snmpCommunity\",
+                   sw.collection_status as "collectionStatus", sw.last_successful_poll_at as "lastSuccessfulPollAt",
                    scope.domain_label as "defaultDomain",scope.default_dtu_id as "defaultManagementDomainId",
                    scope.domains as "managementDomains",parent_dtu.code as "controllingDtuCode",
                    d.start_u as \"startU\", coalesce(dm.u_height, d.u_height) as \"uHeight\",
@@ -56,6 +57,7 @@ public class DeviceManagementService {
                    coalesce(seq.abnormal,false) as \"positionAbnormal\",
                    panel.active as \"panelActive\", panel.last_seen_at as \"lastSeenAt\"
             from devices d
+            left join nms_switches sw on sw.device_id = d.id and d.device_type = 'SWITCH'
             left join device_models dm on dm.id = d.model_id
             left join device_brands brand on brand.id = dm.brand_id
             left join racks rack on rack.id = d.rack_id

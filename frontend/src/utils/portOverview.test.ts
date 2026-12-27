@@ -79,7 +79,7 @@ describe('port overview', () => {
     expect(pageSource).toContain('/port-overview/ports/${portId}/led');
     expect(pageSource).not.toContain('新增端口');
     expect(pageSource).not.toContain('删除端口');
-    expect(pageSource).toContain('交换机对端按规划展示');
+    expect(pageSource).toContain('规划对端 {{ peerLabel(selectedPort) }}');
   });
 
   it('uses location cascade and device instance model filters without a template filter', () => {

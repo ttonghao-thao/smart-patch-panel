@@ -55,6 +55,10 @@ const jobId = computed(() => queryId(route.query.scanJobId));
 const summary = computed(() => jobs.data.value?.summary);
 const detail = computed(() => job.data.value);
 const done = computed(() => (detail.value?.success_count || 0) + (detail.value?.failure_count || 0) + (detail.value?.unknown_count || 0));
+const targetRows = computed(() => {
+  const rank = (row: OpsRow) => ['FAILED', 'UNKNOWN'].includes(row.status) ? 0 : 1;
+  return [...(targets.data.value?.records || [])].sort((a, b) => rank(a) - rank(b));
+});
 const retryable = (row: OpsRow) => row.device_id != null && ['FAILED','UNKNOWN'].includes(row.status);
 const canRetry = computed(() => canOperate.value && detail.value?.has_target_details && !activeTask(detail.value?.status)
   && ((detail.value?.failure_count || 0) + (detail.value?.unknown_count || 0) > 0));
@@ -286,7 +290,7 @@ void loadJobs().then(schedule);
         <el-button type="primary" :loading="submitted" :disabled="!preview.data.value || preview.loading.value" @click="create">提交扫描</el-button>
       </template>
     </el-drawer>
-    <el-drawer v-model="showDetail" class="ops-drawer" :title="jobId ? '扫描任务 #' + jobId : '扫描任务'" size="min(1100px, 100vw)" destroy-on-close>
+    <el-drawer v-model="showDetail" class="ops-drawer" :title="jobId ? '扫描任务 #' + jobId : '扫描任务'" size="min(880px, 100vw)" destroy-on-close>
       <OpsError :error="job.error.value" @retry="refresh" />
       <template v-if="detail">
         <div class="ops-actions"><strong>{{ detail.target_range }}</strong><OpsStatus :value="detail.status" />
@@ -314,7 +318,7 @@ void loadJobs().then(schedule);
             <el-button v-if="canRetry" :disabled="!selected.length" :loading="submitted" @click="retry(selected.map(row => row.id))">重试所选</el-button>
           </div>
           <OpsError :error="targets.error.value" @retry="loadSubtable()" />
-          <OpsTable name="scan-targets" :rows="targets.data.value?.records || []" :columns="targetColumns"
+          <OpsTable name="scan-targets" :rows="targetRows" :columns="targetColumns"
             :selectable="canRetry ? retryable : undefined" :loading="targets.loading.value" @selection="rows => selected = rows">
             <template #duration="{row}">{{ timeSpent(row) }}</template>
             <template #actions="{row}">

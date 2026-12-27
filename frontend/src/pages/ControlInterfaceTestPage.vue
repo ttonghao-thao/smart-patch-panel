@@ -543,9 +543,10 @@ onUnmounted(resetCommandResult);
           <section v-if="commandStatus?.responses?.length" class="preview-block">
             <span id="control-test-responses-title">MQTT 回包（{{ commandStatus.responses.length }} 条）</span>
             <div class="response-list" aria-labelledby="control-test-responses-title" role="region" tabindex="0">
-              <div v-for="response in commandStatus.responses" :key="response.topic" class="response-list__item">
-                <code>{{ response.topic }}</code>
-                <pre>{{ response.payloadText }}</pre>
+              <div v-for="(response, index) in commandStatus.responses" :key="index" class="response-list__item">
+                <details><summary>{{ response.topic }}</summary>
+                  <pre>{{ response.payloadText }}</pre>
+                </details>
               </div>
             </div>
           </section>
@@ -553,7 +554,7 @@ onUnmounted(resetCommandResult);
           <div v-if="commandStatus?.logs?.length" class="dispatch-logs">
             <span class="dispatch-logs__title">响应时间线</span>
             <ol class="dispatch-logs__list">
-              <li v-for="(log, index) in commandStatus.logs" :key="index">
+              <li v-for="(log, index) in [...commandStatus.logs].reverse()" :key="index">
                 <el-tag :type="commandStatusBadge(log.status).type" size="small" effect="plain">{{ commandStatusBadge(log.status).label }}</el-tag>
                 <span class="dispatch-logs__message">{{ log.message || '—' }}</span>
                 <span v-if="log.created_at" class="dispatch-logs__time">{{ log.created_at }}</span>

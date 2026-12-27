@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { rackLabel } from '../types/rackDomains';
 import MenuLink from './MenuLink.vue';
 import { computed, onUnmounted, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
@@ -23,12 +24,17 @@ type Bus = {
 };
 type Cascade = { summary: Bus; warning?: string };
 const props = defineProps<{ offlineOnly: boolean }>();
-const emit = defineEmits<{ deleted: [] }>();
+const emit = defineEmits<{ deleted: []; locations: [Record<number, string>] }>();
 const auth = useAuthStore();
 const canDelete = computed(() => ['ADMIN', 'SUPER_ADMIN'].includes(auth.user?.role || ''));
 const labels: Record<string, string> = { ONLINE: '在线', OFFLINE: '离线', UNKNOWN: '未知', UNREACHABLE: '上级不可达' };
 const filter = ref('');
 const domains=ref<import('../types/rackDomains').Domains>();
+function location(bus: Bus) {
+  const host = domains.value?.controllers.find(c => c.id === bus.dtuId);
+  return [rackLabel(domains.value, host?.rack_id, bus.controller.rack),
+    bus.controller.startU ? 'U' + bus.controller.startU : ''].filter(Boolean).join(' / ') || '未上架';
+}
 function scope(bus:Bus) {
   const members=domains.value?.members?.filter(m=>m.dtu_id===bus.dtuId);
   if(!members) return '';
@@ -55,9 +61,13 @@ async function refresh(force = false) {
     cascades.value = data;
     try {
       const inventory=await http.get('/dtu-management-domains',{signal:current.signal});
-      if(!current.signal.aborted) domains.value=inventory.data;
-    } catch { domains.value=undefined; }
+      if (!current.signal.aborted) {
+        const { controllers, racks, members } = inventory.data;
+        domains.value = [controllers, racks, members].every(Array.isArray) ? inventory.data : undefined;
+      }
+    } catch { if (!current.signal.aborted) domains.value = undefined; }
     if(current.signal.aborted) return;
+    emit('locations', Object.fromEntries(data.map(({ summary }) => [summary.dtuId, location(summary)])));
     stale.value = false;
   } catch {
     if (!current.signal.aborted) stale.value = true;
@@ -113,38 +123,40 @@ async function deleteOffline(bus: Bus, panel?: Panel) {
     </header>
     <div class="bus-scroll">
       <table>
-        <thead><tr><th>序号</th><th>DTU_ID</th><th>安装位置</th><th>配线架信息</th><th>通信状态</th><th>最后在线</th><th v-if="canDelete">操作</th></tr></thead>
-        <tbody v-for="({ summary: bus, warning }, index) in rows" :key="bus.dtuId">
+        <thead><tr><th>DTU_ID</th><th>安装位置</th><th>配线架信息</th><th>通信状态</th><th>最后在线</th><th v-if="canDelete">操作</th></tr></thead>
+        <tbody v-for="{ summary: bus, warning } in rows" :key="bus.dtuId">
           <tr class="summary">
-            <td>{{ index + 1 }}</td>
             <td><button :aria-expanded="expanded.has(bus.dtuId)" :title="bus.controller.customerId" @click="toggle(bus.dtuId)">
               <span aria-hidden="true">{{ expanded.has(bus.dtuId) ? '▾' : '▸' }}</span> {{ bus.code }}
             </button></td>
-            <td>{{ bus.controller.rack || '—' }}{{ bus.controller.startU ? ' · ' + bus.controller.startU + 'U' : '' }}</td>
-            <td>在线 {{ bus.online }} · 离线 {{ bus.offline }} · 未知 {{ bus.unknown }}<br><small>{{ scope(bus) }}</small></td>
+            <td>{{ location(bus) }}</td>
+            <td>在线 {{ bus.online }} · 离线 {{ bus.offline }} · 未知 {{ bus.unknown }}<small v-if="bus.panels.some(p => p.register_missing)"> · 注册缺报</small>
+              <small v-if="bus.panels.some(p => p.runtime_missing)"> · 运行缺报</small></td>
             <td :class="bus.dtuStatus">{{ labels[bus.dtuStatus] || '未知' }}</td>
             <td>{{ bus.controller.lastOnlineAt ? formatDateTime(bus.controller.lastOnlineAt) : '—' }}</td>
             <td v-if="canDelete"><button v-if="bus.dtuStatus === 'OFFLINE' && bus.controller.canDelete && bus.controller.deviceId"
               class="delete" :disabled="deleting || stale" @click="deleteOffline(bus)">删除</button></td>
           </tr>
           <tr v-if="expanded.has(bus.dtuId)">
-            <td class="details" :colspan="canDelete ? 7 : 6">
+            <td class="details" :colspan="canDelete ? 6 : 5">
+              <p v-if="scope(bus)">{{ scope(bus) }}</p>
               <el-alert v-if="warning" type="warning" :closable="false" :title="warning" />
               <table>
-                <thead><tr><th>配线架编号 / 安装位置</th><th title="DTU 上报的 position">级联位置</th><th>通信地址</th><th>通信状态</th><th>最后在线</th><th v-if="canDelete">操作</th></tr></thead>
+                <thead><tr><th title="DTU 上报的 position">级联位置</th><th>通信地址</th><th>配线架编号</th><th>安装位置</th><th>通信状态</th><th>最后在线</th><th v-if="canDelete">操作</th></tr></thead>
                 <tbody>
                   <tr v-for="p in visiblePanels(bus)" :key="p.id ?? 'gap-' + p.position">
+                    <td>{{ p.position ?? '未上报' }}</td>
+                    <td>{{ p.address ?? '—' }}</td>
                     <td><MenuLink keep-text v-if="p.device_id" :to="{ path:'/devices', query:{ dtuId:bus.dtuId, panelId:p.device_id } }">{{ p.panel_id }}</MenuLink>
                       <span v-else>{{ p.panel_id || '位置 ' + p.position + '（注册缺报）' }}</span>
-                      <br><MenuLink keep-text v-if="p.rack_id" :to="{path:'/racks',query:{rackId:p.rack_id,deviceId:p.device_id}}">{{ p.panel_rack }} / U{{ p.start_u }}</MenuLink><span v-else>{{ p.device_id?'未上架':'—' }}</span></td>
-                    <td>{{ p.position ?? '—' }}</td>
-                    <td>{{ p.address ?? '—' }}</td>
+                      </td>
+                    <td><MenuLink keep-text v-if="p.rack_id" :to="{path:'/racks',query:{rackId:p.rack_id,deviceId:p.device_id}}">{{ rackLabel(domains, p.rack_id, p.panel_rack) }}{{ p.start_u ? ' / U' + p.start_u : '' }}</MenuLink><span v-else>{{ p.device_id?'未上架':'—' }}</span></td>
                     <td :class="p.communication">{{ labels[p.communication] || '未知' }}<small v-if="p.runtime_missing"> · 运行缺报</small></td>
                     <td>{{ p.last_online_at ? formatDateTime(p.last_online_at) : '—' }}</td>
                     <td v-if="canDelete"><button v-if="p.can_delete && p.device_id && p.communication === 'OFFLINE'"
                       class="delete" :disabled="deleting || stale" @click="deleteOffline(bus, p)">删除</button></td>
                   </tr>
-                  <tr v-if="!visiblePanels(bus).length"><td :colspan="canDelete ? 6 : 5">{{ filter ? '无匹配配线架' : '暂无配线架' }}</td></tr>
+                  <tr v-if="!visiblePanels(bus).length"><td :colspan="canDelete ? 7 : 6">{{ filter ? '无匹配配线架' : '暂无配线架' }}</td></tr>
                 </tbody>
               </table>
             </td>

@@ -289,7 +289,7 @@ const currentTreeKey = computed(() => {
 });
 const currentLocationText = computed(() => {
   const buildingName = selectedBuilding.value?.name || '未选择楼栋';
-  const floorName = selectedFloor.value ? `${selectedFloor.value.name} / ${selectedFloor.value.floorNo}F` : '未选择楼层';
+  const floorName = selectedFloor.value ? Array.from(new Set([selectedFloor.value.name, selectedFloor.value.floorNo + 'F'])).join(' / ') : '未选择楼层';
   const roomName = selectedMarkerRoom.value ? ` / ${selectedMarkerRoom.value.code || '未编号'} ${selectedMarkerRoom.value.name}` : '';
   return `${buildingName} / ${floorName}${roomName}`;
 });
@@ -529,7 +529,30 @@ function markerTypeDisabled(type: MarkerType) {
   return !markerRoomCompatible(type, room);
 }
 
+function pointLabel(point: { code?: string; name?: string }) {
+  return Array.from(new Set([point.code, point.name].filter(Boolean))).join(' · ');
+}
+
+const editingPoint = ref(false);
+async function closePointDialog(done: () => void) {
+  if (infoPointDialogSaving.value) return;
+  if (editingPoint.value) {
+    try {
+      await ElMessageBox.confirm('关闭后将放弃本次信息点编辑，确认关闭？', '放弃编辑', { type: 'warning' });
+    } catch { return; }
+  }
+  done();
+}
+let roomRequest = 0;
+let pointRequest = 0;
+
 async function loadInfoPointDetail() {
+  const request = ++roomRequest;
+  ++pointRequest;
+  infoPointOperationDetail.value = undefined;
+  infoPointTopologyLoading.value = false;
+  infoPointDetailLoading.value = false;
+  infoPointSummary.value = { count: 0, names: [], records: [] };
   const room = detailRoom.value;
   if (!selectedFloorId.value || !room) {
     infoPointDetail.value = undefined;
@@ -543,16 +566,18 @@ async function loadInfoPointDetail() {
     const { data } = await http.get<InfoPointSummary>('/info-points/room-summary', {
       params: { floorId: selectedFloorId.value, roomId: room.id }
     });
+    if (request !== roomRequest) return;
     infoPointSummary.value = {
       count: Number(data.count || 0),
       names: data.names || [],
       records: data.records || []
     };
-    infoPointDetail.value = infoPointSummary.value.records[0];
+    infoPointDetail.value = infoPointSummary.value.records.find(p => p.id === selectedInfoPointId.value) || infoPointSummary.value.records[0];
     selectedDialogInfoPointId.value = infoPointDetail.value?.id;
     syncInfoPointDialogForm(infoPointDetail.value);
     await loadInfoPointOperationDetail(selectedDialogInfoPointId.value);
   } catch (error) {
+    if (request !== roomRequest) return;
     infoPointDetail.value = undefined;
     infoPointSummary.value = { count: 0, names: [], records: [] };
     infoPointOperationDetail.value = undefined;
@@ -560,11 +585,14 @@ async function loadInfoPointDetail() {
     syncInfoPointDialogForm(undefined);
     ElMessage.error(readError(error));
   } finally {
-    infoPointDetailLoading.value = false;
+    if (request === roomRequest) infoPointDetailLoading.value = false;
   }
 }
 
 async function loadInfoPointOperationDetail(pointId?: number) {
+  const request = ++pointRequest;
+  infoPointOperationDetail.value = undefined;
+  infoPointTopologyLoading.value = false;
   if (!pointId) {
     infoPointOperationDetail.value = undefined;
     return;
@@ -572,20 +600,23 @@ async function loadInfoPointOperationDetail(pointId?: number) {
   infoPointTopologyLoading.value = true;
   try {
     const { data } = await http.get<InfoPointOperationDetail>(`/info-points/${pointId}/operation-detail`);
+    if (request !== pointRequest) return;
     infoPointOperationDetail.value = data;
     syncInfoPointDialogForm(data.point);
   } catch (error) {
+    if (request !== pointRequest) return;
     infoPointOperationDetail.value = undefined;
     ElMessage.error(readError(error));
   } finally {
-    infoPointTopologyLoading.value = false;
+    if (request === pointRequest) infoPointTopologyLoading.value = false;
   }
 }
 
 function selectDialogInfoPoint(point: InfoPointDetail) {
-  if (!point.id || selectedDialogInfoPointId.value === point.id) {
+  if (!point.id || editingPoint.value) {
     return;
   }
+  selectedInfoPointId.value = point.id;
   selectedDialogInfoPointId.value = point.id;
   infoPointDetail.value = point;
   syncInfoPointDialogForm(point);
@@ -632,6 +663,7 @@ async function saveInfoPointDialog() {
       serviceType: infoPointDialogForm.serviceType,
       status: point.status || 'ACTIVE'
     });
+    editingPoint.value = false;
     ElMessage.success('信息点已保存');
     await loadInfoPoints();
     await loadInfoPointOperationDetail(point.id);
@@ -1545,7 +1577,7 @@ function openInfoPointTarget(point: InfoPointDetail) {
   selectedInfoPointId.value = point.id;
   selectedMarkerRoomId.value = point.roomId;
   infoPointDetail.value = point;
-  infoPointSummary.value = { count: 1, names: [point.name || point.code || '信息点'], records: [point] };
+  if (!infoPointSummary.value.records.some(p => p.id === point.id)) infoPointSummary.value = { count: 1, names: [point.name || point.code || '信息点'], records: [point] };
   selectedDialogInfoPointId.value = point.id;
   syncInfoPointDialogForm(point);
   infoPointDialogVisible.value = true;
@@ -1750,7 +1782,7 @@ function uploadError(message: string) {
 }
 
 watch(
-  () => [detailRoom.value?.id, selectedFloorId.value],
+  [() => detailRoom.value?.id, selectedFloorId],
   () => {
     void loadInfoPointDetail();
   }
@@ -1972,12 +2004,9 @@ onBeforeUnmount(() => {
 
       <template #inspector>
         <section class="floor-inspector">
-          <h3>楼层详情</h3>
-          <dl v-if="selectedFloor" class="floor-properties">
-            <div><dt>楼栋</dt><dd>{{ selectedBuilding?.name || '—' }}</dd></div>
-            <div><dt>楼层</dt><dd>{{ selectedFloor.name }} · {{ selectedFloor.floorNo }}F</dd></div>
-            <div><dt>底图</dt><dd>{{ selectedMap?.fileName || '未上传' }}</dd></div>
-          </dl>
+          <template v-if="!selectedMarker && !selectedInfoPoint && !selectedMarkerRoom">
+            <h3>{{ selectedFloor?.name || selectedBuilding?.name || '请选择楼层' }}</h3>
+            <p v-if="selectedFloor">底图 {{ selectedMap?.fileName || '未上传' }} · 房间 {{ rooms.length }} 间</p>
           <div class="marker-summary">
             <span v-for="item in markerTypes" :key="item.type">
               <i :class="['legend-marker', item.type.toLowerCase().replace('_', '-')]">
@@ -1987,11 +2016,12 @@ onBeforeUnmount(() => {
               {{ item.label }} {{ markerCount(item.type) }}
             </span>
           </div>
-          <div class="floor-selection">
-            <h3>当前对象</h3>
+          </template>
+          <div v-else class="floor-selection">
             <template v-if="selectedInfoPoint">
-              <strong>{{ selectedInfoPoint.code }} · {{ selectedInfoPoint.name }}</strong>
-              <span>{{ selectedMarkerRoom?.name || '未关联房间' }}</span>
+              <strong>{{ pointLabel(selectedInfoPoint) }}</strong>
+              <span>{{ serviceTypeText(selectedInfoPoint.serviceType) }} · {{ selectedMarkerRoom?.name || '未关联房间' }}</span>
+              <el-button v-if="selectedMarkerRoom" text @click="selectedInfoPointId = undefined">返回房间</el-button>
               <el-button text type="primary" @click="openInfoPointTarget(selectedInfoPoint)">查看信息点</el-button>
             </template>
             <template v-else-if="selectedMarker">
@@ -2001,9 +2031,11 @@ onBeforeUnmount(() => {
             </template>
             <template v-else-if="selectedMarkerRoom">
               <strong>{{ selectedMarkerRoom.code }} · {{ selectedMarkerRoom.name }}</strong>
-              <span>{{ roomTypeText(selectedMarkerRoom) }}</span>
+              <span>{{ roomTypeText(selectedMarkerRoom) }} · 信息点 {{ infoPointSummary.count }}</span>
+              <el-button v-for="point in infoPointSummary.records" :key="point.id" text type="primary" @click="openInfoPointTarget(point)">
+                {{ point.code }} {{ point.name === point.code ? '' : point.name }}
+              </el-button>
             </template>
-            <span v-else>选择左侧房间或图纸标记</span>
           </div>
         </section>
       </template>
@@ -2142,13 +2174,13 @@ onBeforeUnmount(() => {
       </template>
     </el-dialog>
 
-    <el-dialog v-model="infoPointDialogVisible" :title="infoPointDialogTitle" width="960px" class="info-point-dialog">
+    <el-dialog v-model="infoPointDialogVisible" :before-close="closePointDialog" :close-on-click-modal="!editingPoint" :title="infoPointDialogTitle" width="min(880px, 96vw)" class="info-point-dialog" @closed="editingPoint = false">
       <div v-loading="infoPointDetailLoading || infoPointTopologyLoading" class="info-point-dialog-body">
         <el-empty v-if="!infoPointSummary.records.length" description="该房间暂无信息点" :image-size="80" />
         <template v-else>
           <div v-if="infoPointSummary.records.length > 1" class="info-point-switcher">
             <span>信息点</span>
-            <el-radio-group v-model="selectedDialogInfoPointId" size="small">
+            <el-radio-group :disabled="editingPoint" :model-value="selectedDialogInfoPointId" size="small">
               <el-radio-button
                 v-for="point in infoPointSummary.records"
                 :key="point.id"
@@ -2160,11 +2192,12 @@ onBeforeUnmount(() => {
             </el-radio-group>
           </div>
 
+          <h3 v-if="activeDialogInfoPoint">{{ pointLabel(activeDialogInfoPoint) }} · {{ serviceTypeText(activeDialogInfoPoint.serviceType) }}</h3>
           <section v-if="topologyComparisonStatus === 'DIRECT'" class="info-point-status-row">
             <strong>{{ activeInfoPointTopology.switchName }} / {{ activeInfoPointTopology.switchPort }}</strong>
             → <TypeIcon point :code="activeDialogInfoPoint?.serviceType" /> {{ activeInfoPointTopology.infoPointName }}
           </section>
-          <section v-else class="info-point-topology">
+          <section v-else-if="activeInfoPointTopology.hasTopology" class="info-point-topology">
             <div class="topology-node" :class="{ missing: !hasTopologySwitch }">
               <strong>{{ hasTopologySwitch ? activeInfoPointTopology.switchName : '交换机' }}</strong>
               <span>{{ activeInfoPointTopology.switchPort || '' }}</span>
@@ -2200,7 +2233,12 @@ onBeforeUnmount(() => {
             <span v-if="activeInfoPointTopology.verificationReasonCode">原因：{{ activeInfoPointTopology.verificationReasonCode }}</span>
           </div>
 
-          <el-form class="info-point-form-grid" :disabled="!canEditPoint">
+          <details v-if="!editingPoint" class="detail-fold" :key="activeDialogInfoPoint?.id">
+            <summary>联系资料与登记终端</summary>
+            <p>{{ [infoPointDialogForm.personName, infoPointDialogForm.department, infoPointDialogForm.phone].filter(Boolean).join(' · ') || '未登记联系人' }}</p>
+            <p>{{ [infoPointDialogForm.hostName, infoPointDialogForm.ipAddress, infoPointDialogForm.macAddress, infoPointDialogForm.importanceLevel].filter(Boolean).join(' · ') || '未登记终端' }}</p>
+          </details>
+          <el-form v-else-if="canEditPoint" class="info-point-form-grid">
             <label>信息点ID</label>
             <el-input v-model="infoPointDialogForm.code" />
             <label>位置信息</label>
@@ -2231,9 +2269,14 @@ onBeforeUnmount(() => {
         </template>
       </div>
       <template #footer>
-        <el-button :disabled="infoPointDialogSaving" @click="infoPointDialogVisible = false">取消</el-button>
-        <AccessDevices v-if="activeDialogInfoPoint?.id" :key="activeDialogInfoPoint.id" :point-id="Number(activeDialogInfoPoint.id)" />
-          <el-button v-if="canEditPoint" type="primary" :loading="infoPointDialogSaving" :disabled="!activeDialogInfoPoint?.id" @click="saveInfoPointDialog">保存</el-button>
+        <template v-if="editingPoint">
+          <el-button :disabled="infoPointDialogSaving" @click="editingPoint = false; syncInfoPointDialogForm(activeDialogInfoPoint)">取消编辑</el-button>
+          <el-button type="primary" :loading="infoPointDialogSaving" @click="saveInfoPointDialog">保存</el-button>
+        </template>
+        <template v-else-if="activeDialogInfoPoint?.id">
+          <AccessDevices :point-code="activeDialogInfoPoint.code" :key="activeDialogInfoPoint.id" :point-id="Number(activeDialogInfoPoint.id)" />
+          <el-button v-if="canEditPoint" type="primary" :disabled="infoPointDetailLoading || infoPointTopologyLoading" @click="editingPoint = true">编辑信息点</el-button>
+        </template>
       </template>
     </el-dialog>
   </div>
