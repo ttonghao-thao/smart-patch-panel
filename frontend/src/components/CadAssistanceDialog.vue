@@ -18,7 +18,8 @@ watch(() => props.result, () => { acknowledged.value = false; tab.value = 'chang
 
 <template>
   <el-dialog v-model="open" title="复核辅助处理清单" width="880px" :modal="false" modal-penetrable draggable>
-    <template v-if="result">
+    <slot v-if="$slots.mapping" name="mapping" />
+    <template v-else-if="result">
       <p>可处理 {{ result.changes.length }} 项<template v-if="suggested">，其中 {{ suggested }} 项为「建议确认」，请抽查</template>；需人工处理 {{ result.skipped.length }} 项；未变更 {{ result.unchanged }} 项。</p>
       <el-tabs v-model="tab">
         <el-tab-pane :label="`可处理（${result.changes.length}）`" name="changes">
@@ -61,8 +62,11 @@ watch(() => props.result, () => { acknowledged.value = false; tab.value = 'chang
     </template>
     <template #footer>
       <el-button @click="open = false">取消</el-button>
-      <el-button :disabled="!editable || !result?.changes.length || (['CONFIRM_FLOOR', 'CONFIRM_SPACE'].includes(result.operation) && !acknowledged)" @click="emit('apply', false)">仅应用到草稿</el-button>
-      <el-button type="primary" :loading="busy" :disabled="!editable || !result?.changes.length || (confirming && !acknowledged)" @click="emit('apply', true)">应用并保存复核</el-button>
+      <slot v-if="$slots.mapping" name="mappingActions" />
+      <template v-else>
+        <el-button :disabled="!editable || !result?.changes.length || (['CONFIRM_FLOOR', 'CONFIRM_SPACE'].includes(result.operation) && !acknowledged)" @click="emit('apply', false)">仅应用到草稿</el-button>
+        <el-button type="primary" :loading="busy" :disabled="!editable || !result?.changes.length || (confirming && !acknowledged)" @click="emit('apply', true)">{{ result?.operation === 'ASSIGN_ROOM' ? '确认分配并保存复核' : '应用并保存复核' }}</el-button>
+      </template>
     </template>
   </el-dialog>
 </template>

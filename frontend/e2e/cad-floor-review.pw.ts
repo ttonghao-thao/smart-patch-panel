@@ -362,11 +362,42 @@ test('assigns points inside a room boundary through the assignment preview', asy
   await expect(dialog).toContainText('可处理 2 项');
   const request = calls.find(call => call.path === 'assistance')!;
   expect(request.body).toMatchObject({ operation: 'ASSIGN_ROOM', roomCandidateId: 7, floorCandidateId: 21, pointIds: [7, 9] });
-  await dialog.getByRole('button', { name: '应用并保存复核' }).click();
+  await dialog.getByRole('button', { name: '确认分配并保存复核' }).click();
   await expect.poll(() => calls.filter(call => call.path === 'review').length).toBe(1);
   const points = calls.find(call => call.path === 'review')!.body.points;
   expect(points.find((row: { id: number }) => row.id === 9)).toMatchObject({ roomCandidateId: 7, confirmed: false });
   expect(points.find((row: { id: number }) => row.id === 10).roomCandidateId).toBeFalsy();
+});
+
+test('room assignment resolves floor mismatch before preview and explicit save', async ({ page }) => {
+  const { calls } = await installBatchApi(page, (path, body) => {
+    if (path !== 'assistance') return;
+    const acknowledged = body.draft.floors[0].mappingAcknowledged;
+    return { reviewVersion: 1, operation: body.operation, suggested: 0, unchanged: 1,
+      changes: acknowledged ? [{ kind: 'POINT', id: 9, label: 'D9', reason: '未分配 → 弱电间',
+        values: { roomCandidateId: 7, confirmed: false } }] : [],
+      skipped: acknowledged ? [] : [{ kind: 'FLOOR', id: 21, label: '1层', code: 'FLOOR_MAPPING_CONFLICT', reason: '请先确认目标楼层' }] };
+  });
+  await roomRow(page, '弱电间').locator('.label').click();
+  await page.getByText('分配信息点', { exact: true }).click();
+  await page.getByText('选中边界内点位').click();
+  const dialog = page.getByRole('dialog', { name: '复核辅助处理清单' });
+  await page.getByText('预览分配').click();
+  await expect(dialog).toContainText('二层.dxf');
+  await expect(dialog).toContainText('新建 1层（楼层号 1）');
+  await dialog.getByText('取消', { exact: true }).click();
+  await page.getByText('预览分配').click();
+  await dialog.getByText('确认目标楼层并重新预览').click();
+  await expect(dialog).toContainText('未分配 → 弱电间');
+  expect(calls.filter(c => c.path === 'review')).toHaveLength(0);
+  const previews = calls.filter(c => c.path === 'assistance');
+  expect(previews.map(c => !!c.body.draft.floors[0].mappingAcknowledged)).toEqual([false, false, true]);
+  expect(previews[2]!.body).toMatchObject({ floorCandidateId: 21, roomCandidateId: 7, pointIds: [7, 9] });
+  await dialog.getByText('确认分配并保存复核').click();
+  await expect.poll(() => calls.find(c => c.path === 'review')?.body).toMatchObject({
+    floors: [{ id: 21, mappingAcknowledged: true }],
+    points: expect.arrayContaining([expect.objectContaining({ id: 9, roomCandidateId: 7, confirmed: false })])
+  });
 });
 
 test('floor assignment is a versioned preview and requires acknowledgement even for draft', async ({ page }) => {

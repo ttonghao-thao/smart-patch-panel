@@ -680,6 +680,19 @@ function applyFloorReview() {
   }
   floorReviewOpen.value = false;
 }
+const assignmentConflict = computed(() => {
+  const result = assistance.value;
+  const floor = currentFloor.value;
+  if (!floor || result?.operation !== 'ASSIGN_ROOM' || result.changes.length) return;
+  return result.skipped.find(item => item.kind === 'FLOOR' && item.id === floor.id && item.code === 'FLOOR_MAPPING_CONFLICT');
+});
+
+function confirmAssignmentFloor() {
+  if (!assignmentConflict.value || !currentFloor.value || !editable.value || assisting.value) return;
+  currentFloor.value.mappingAcknowledged = true;
+  return previewAssistance('ASSIGN_ROOM');
+}
+
 async function previewAssistance(operation: CadAssistanceOperation) {
   if (!detail.value || !editable.value) return;
   assisting.value = true;
@@ -2029,7 +2042,19 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
       <template #footer><el-button type="primary" :loading="assisting" :disabled="!numbering.prefix" @click="previewAssistance('NUMBER_POINTS')">预览编号</el-button></template>
     </el-dialog>
     <CadAssistanceDialog v-model="assistanceOpen" :result="assistance" :groups="reasonGroups" :editable="editable" :busy="saving"
-      @apply="applyAssistance" @locate="locateAssistance" @select="selectReason" />
+      @apply="applyAssistance" @locate="locateAssistance" @select="selectReason">
+      <template v-if="assignmentConflict && currentFloor" #mapping>
+        <el-alert type="warning" :closable="false" :title="assignmentConflict.reason" />
+        <p>文件 {{ detail?.originalFileName }} · 图名 {{ mainSheetTitle(currentFloor) }} · 识别楼层 {{ currentFloor.detectedLabel }}</p>
+        <p>目标楼层　<strong>{{ floorDestination(currentFloor) }}</strong></p>
+        <p>拟分配到 {{ assignmentRoom?.proposedName }} 的 {{ assignableSelection.length }} 个信息点尚未变更。请核对原图，楼层有误时先编辑楼层。</p>
+      </template>
+      <template v-if="assignmentConflict" #mappingActions>
+        <el-button :disabled="!editable || assisting" @click="assistanceOpen = false; openFloorReview()">编辑楼层</el-button>
+        <el-button type="primary" :loading="assisting" :disabled="!editable || !assignmentRoom || !assignableSelection.length"
+          @click="confirmAssignmentFloor">确认目标楼层并重新预览</el-button>
+      </template>
+    </CadAssistanceDialog>
     <CadBatchDeleteDialog v-model="deleteOpen" :plan="deletePlan" :busy="deleting" @confirm="confirmBatchDelete" @closed="deletePlan = undefined" />
     <el-dialog v-model="capacityOpen" title="明确调整楼栋层数" width="540px">
       <p>当前设置 {{ capacity?.configured }} 层；已有 {{ capacity?.existing }} 层，本次新建 {{ capacity?.creating }} 层，发布后需要 {{ capacity?.required }} 层。</p>
