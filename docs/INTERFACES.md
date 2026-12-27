@@ -258,10 +258,17 @@ GET `/api/reports/{type}`、`/{type}/export`和`/{type}/drilldown`使用相同�
 
 ### CAD
 
+[CAD-15](SPP-cad-review-design.md) 沿用 V37、原有路径和权限。以下差异优先于 CAD-13。
+
+- `PUT /cad/imports/{id}/review` 的 confirmation 可附带 roomCandidateId 表示人工分配。rooms 传空数组，points 传本次所选 ID，草稿点位同时提交目标房间和 confirmed=true。事务检查目标楼层、房间、点位范围与实际保存结果。失败整次回滚。assistance 的 ASSIGN_ROOM 仍为只读核对。
+- `GET /cad/imports/{id}/publish-preview` 与 `POST /cad/imports/{id}/publish` 增加可选 query 参数 floorCandidateId（候选 ID）。预览返回 floorCandidateIds，页面核对单一目标后提交同一范围及 reviewVersion。服务端锁任务、楼栋、目标层及底图，重验范围、容量、归属、编号和图纸。NEEDS_REVIEW 或 READY_TO_PUBLISH 均可提交合格单层。未传范围时保留原整批流程，已有单层发布后拒绝整批重发。
+- 每次提交成功递增 reviewVersion。详情 floors[].publishedFloorId 为正式楼层 ID，后续草稿排除已发布楼层、图纸和候选。重复提交和旧版本返回 409。summary.publishResult 为最近批次，reviewIssues 反映剩余范围。所有纳入层完成后状态为 PUBLISHED，之前按剩余校验结果返回 NEEDS_REVIEW 或 READY_TO_PUBLISH。正式点位页面复用 GET /info-points 的 floorId 筛选。
+- 规划和资产按显式 floorCandidateId 或唯一匹配的图纸楼层归属写入，最后一批仍未明确归属的已采用成果阻止提交。已更新楼层不可重写。已有发布记录时禁止重跑识别或采纳整图差异，需新建任务。
+
 [CAD-13](changes/2026-12-26-cad13.md) 沿用现有路径和角色权限，V37 无新增迁移。以下规则优先于此前的全量暂存和分级建议说明。
 
 - 进度的 `stage.readyFloors` 表示转换器完成楼层数，`storedFloors` 为工作区已存数量。首次多层处理在运行目录原子写入 `ready-NNN.json`，Backend 校验本轮身份和主图后逐层入库。详情 `earlyReview` 表示同一轮 PARSING、FAILED 或 CANCELLED 的完成层可提前保存。review 仍需 `reviewVersion`，提前保存另原样回传 `floors[].floorVersion`。过期返回 409。重试已有图纸先生成差异。
-- 人工确认在 review 中提交候选的 `confirmed` 和可选范围 `confirmation={floorId,rooms:number[],points:number[]}`，后端校验范围、记录审计。低置信度、未分配和缺号可先人工确认，独立校验发布条件。删除使用 SKIP，房间退出时解除相关点归属。永久删除沿用下列 DELETE 和 batch-delete。房间分配复用 assistance 的 ASSIGN_ROOM，预览后用 review 保存。
+- 人工确认在 review 中提交候选的 `confirmed` 和可选范围 `confirmation={floorId,rooms:number[],points:number[]}`，后端校验范围、记录审计。低置信度、未分配和缺号可先人工确认，独立校验发布条件。删除使用 SKIP，房间退出时解除相关点归属。永久删除沿用下列 DELETE 和 batch-delete。房间分配复用 assistance 的 ASSIGN_ROOM，校验后直接用 review 保存。
 - 详情 `existingPointCodes` 仅返回任务候选编号与正式信息点编号的去重交集，已发布任务为空。按保存版本展示，提交时重新检查唯一性。publish-preview 的 changes 将未选中、已跳过及随楼层跳过的房间和点位计入 SKIP，图纸未选中的资产和规划候选也计为 SKIP。
 - 同源更新后，引用该楼层原活动版本的点位随事务改指新版本，保留坐标、房间及点位身份。已有正式房间轮廓不重复写入。
 - MATCH 楼层的 review 草稿传 `mapPolicy`（默认 KEEP 或显式 UPDATE）和 `expectedMapId`（既有活动图 ID）。方案存入任务 `summary_json.mapPlans`，详情提供 `existingFloors` 与楼层 `mapPlan`。publish-preview 的 `maps` 返回新旧图地址、策略、版本变化 stale、同源 aligned 和已有定位 positioned。发布事务重验。同源要求校验值、图框键、布局、完整边界一致。原图保留或已有定位时不能采用未经证实的坐标。成功后 `summary.publishResult.floorIds` 供楼栋工作台跳转。

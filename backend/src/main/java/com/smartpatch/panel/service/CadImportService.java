@@ -195,7 +195,8 @@ public class CadImportService {
         }
         List<Map<String, Object>> floors = jdbcTemplate.queryForList(
             """
-                select fc.id, fc.floor_key as "floorKey", fc.detected_label as "detectedLabel",
+                select fc.id, (select target_id from cad_entity_bindings b where b.job_id=fc.job_id
+                           and b.candidate_type='FLOOR' and b.candidate_id=fc.id) as "publishedFloorId", fc.floor_key as "floorKey", fc.detected_label as "detectedLabel",
                        fc.proposed_name as "proposedName", fc.proposed_floor_no as "proposedFloorNo",
                        fc.floor_type as "floorType", fc.display_order as "displayOrder", fc.action,
                        fc.target_floor_id as "targetFloorId", f.name as "targetFloorName",
@@ -264,7 +265,9 @@ public class CadImportService {
             jdbcTemplate.queryForList("""
                 select distinct pc.proposed_code from cad_info_point_candidates pc
                 join info_points ip on ip.code = pc.proposed_code
-                where pc.job_id = ? order by pc.proposed_code
+                where pc.job_id = ? and not exists (select 1 from cad_entity_bindings b
+                    where b.job_id=pc.job_id and b.candidate_type='FLOOR' and b.candidate_id=pc.floor_candidate_id)
+                order by pc.proposed_code
                 """, String.class, id));
         result.put("existingFloors", existingFloors(number(result.get("buildingId"))));
         result.put("existingRooms", existingRooms(number(result.get("buildingId"))));
@@ -400,6 +403,8 @@ public class CadImportService {
             left join lateral (select * from map_assets where floor_id=f.target_floor_id and is_active order by id desc limit 1) m on true
             left join cad_import_sheets old on old.id=m.source_sheet_id
             where f.job_id=? and f.selected and f.action='MATCH'
+                and not exists (select 1 from cad_entity_bindings b where b.job_id=f.job_id
+                    and b.candidate_type='FLOOR' and b.candidate_id=f.id)
             """, jobId);
     }
 
@@ -418,10 +423,54 @@ public class CadImportService {
         return jdbcTemplate.queryForList("select r.id, r.floor_id as \"floorId\", r.code, r.name, case when r.wiring_room then 'WIRING' else 'NORMAL' end as \"candidateRoomType\" from rooms r join floors f on f.id = r.floor_id where f.building_id = ? order by f.floor_no, r.id", buildingId);
     }
 
+    // Bindings are created in the ledger transaction, so a rollback leaves the floor editable.
+    private List<Long> pendingFloors(long jobId) {
+        return jdbcTemplate.queryForList("""
+            select f.id from cad_floor_candidates f where f.job_id=? and f.selected and f.action<>'SKIP'
+              and not exists (select 1 from cad_entity_bindings b where b.job_id=f.job_id
+                  and b.candidate_type='FLOOR' and b.candidate_id=f.id)
+            order by f.display_order,f.id
+            """, Long.class, jobId);
+    }
+
+    boolean partiallyPublished(long jobId) {
+        return count("select count(*) from cad_entity_bindings where job_id=? and candidate_type='FLOOR'", jobId) > 0;
+    }
+
+    private void requireEditable(long jobId, String kind, List<Long> candidates) {
+        if (candidates.isEmpty()) return;
+        String source = switch (kind) {
+            case "ROOM" -> "cad_room_candidates c on c.floor_candidate_id=b.candidate_id";
+            case "POINT" -> "cad_info_point_candidates c on c.floor_candidate_id=b.candidate_id";
+            case "SHEET" -> "cad_floor_candidates f on f.id=b.candidate_id join cad_import_sheets c on c.job_id=f.job_id and c.floor_label=f.detected_label";
+            case "FLOOR" -> "cad_floor_candidates c on c.id=b.candidate_id";
+            default -> throw new IllegalArgumentException(kind);
+        };
+        if (count("select count(*) from cad_entity_bindings b join " + source
+            + " where b.job_id=? and b.candidate_type='FLOOR' and c.id=any(?::bigint[])",
+            jobId, candidates.toArray(Long[]::new)) > 0) {
+            throw CadRecognitionData.conflict("该楼层已更新到台账，不能继续修改");
+        }
+    }
+
+    private List<Long> publicationScope(long jobId, Long floorId) {
+        var pending = pendingFloors(jobId);
+        if (floorId == null) {
+            if (partiallyPublished(jobId)) throw CadRecognitionData.conflict("已有楼层更新，请逐层确认剩余楼层");
+            return pending;
+        }
+        if (!pending.contains(floorId)) throw CadRecognitionData.conflict("楼层已更新、已跳过或不属于本任务，请刷新");
+        return List.of(floorId);
+    }
+
     private Map<String, Integer> floorCapacity(Long jobId, Long buildingId) {
+        return floorCapacity(jobId, buildingId, pendingFloors(jobId));
+    }
+
+    private Map<String, Integer> floorCapacity(Long jobId, Long buildingId, List<Long> scope) {
         int configured = count("select floor_count from buildings where id = ?", buildingId);
         int existing = count("select count(*) from floors where building_id = ?", buildingId);
-        int creating = count("select count(*) from cad_floor_candidates where job_id = ? and selected = true and action = 'CREATE'", jobId);
+        int creating = count("select count(*) from cad_floor_candidates where job_id = ? and id=any(?::bigint[]) and action='CREATE'", jobId, scope.toArray(Long[]::new));
         return Map.of("configured", configured, "existing", existing, "creating", creating, "required", existing + creating);
     }
 
@@ -443,6 +492,17 @@ public class CadImportService {
         }
         if (!java.util.Objects.equals(number(payload.get("reviewVersion")), number(job.get("reviewVersion")))) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "其他用户已更新复核，请刷新后再保存");
+        }
+        if (partiallyPublished(id)) {
+            for (String key : List.of("floors", "rooms", "roomGeometries", "points", "sheets")) {
+                String kind = switch (key) {
+                    case "floors" -> "FLOOR";
+                    case "points" -> "POINT";
+                    case "sheets" -> "SHEET";
+                    default -> "ROOM";
+                };
+                requireEditable(id, kind, list(payload.get(key)).stream().map(row -> number(row.get("id"))).toList());
+            }
         }
         updateSheets(id, list(payload.get("sheets")));
         updateRooms(id, list(payload.get("rooms")));
@@ -502,6 +562,7 @@ public class CadImportService {
             .filter(f -> number(scope.get("floorId")).equals(number(f.get("id")))).findFirst()
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT, "楼层已变化"));
         Map<String, Object> summary = new LinkedHashMap<>();
+        if (floor.get("publishedFloorId") != null) throw CadRecognitionData.conflict("该楼层已更新到台账");
         summary.put("floorId", floor.get("id"));
         Set<String> codes = new HashSet<>(), duplicates = new HashSet<>();
         if (job.get("existingPointCodes") instanceof List<?> existing) {
@@ -513,6 +574,16 @@ public class CadImportService {
                 String code = safe(point.get("proposedCode"));
                 if (bool(point.get("selected")) && "CREATE".equals(point.get("action")) && !codes.add(code)) duplicates.add(code);
             }
+        }
+        Long assignment = number(scope.get("roomCandidateId"));
+        if (assignment != null) {
+            if (!bool(floor.get("selected")) || "SKIP".equals(floor.get("action"))
+                || (bool(floor.get("mappingConflict")) && !bool(floor.get("mappingAcknowledged")))
+                || list(floor.get("rooms")).stream().noneMatch(room -> assignment.equals(number(room.get("id")))
+                    && bool(room.get("selected")) && !"SKIP".equals(room.get("action")))) {
+                throw CadRecognitionData.conflict("请核对目标楼层和房间");
+            }
+            summary.put("roomCandidateId", assignment);
         }
         int total = 0, risks = 0;
         for (String kind : List.of("rooms", "points")) {
@@ -528,6 +599,10 @@ public class CadImportService {
             for (var row : list(floor.get(kind))) {
                 if (!bool(row.get("selected")) || "SKIP".equals(row.get("action")) || !bool(row.get("confirmed"))
                     || !remaining.remove(number(row.get("id")))) continue;
+                if (assignment != null && (!"points".equals(kind) || !"CREATE".equals(row.get("action"))
+                    || row.get("mergedIntoId") != null || !assignment.equals(number(row.get("roomCandidateId"))))) {
+                    throw CadRecognitionData.conflict("分配范围或房间已变化，请重新选择");
+                }
                 total++;
                 if (!safe(row.get("issueMessage")).isBlank() || "LOW".equals(row.get("confidenceLevel"))
                     || safe(row.get("proposedCode")).isBlank() || "待命名空间".equals(row.get("proposedName"))
@@ -547,24 +622,32 @@ public class CadImportService {
     @Transactional
     @CacheEvict(value = "dashboard", allEntries = true)
     public Map<String, Object> publish(Long id, Long reviewVersion, String operator, Map<String, Object> credentials) {
+        return publish(id, reviewVersion, operator, credentials, null);
+    }
+
+    @Transactional
+    @CacheEvict(value = "dashboard", allEntries = true)
+    public Map<String, Object> publish(Long id, Long reviewVersion, String operator, Map<String, Object> credentials, Long floorCandidateId) {
         Map<String, Object> job = lockJob(id);
         if (!java.util.Objects.equals(number(job.get("reviewVersion")), reviewVersion)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "复核版本已变化，请刷新后确认发布");
         }
-        requireStatus(job, Set.of("READY_TO_PUBLISH"), "任务尚未达到可发布状态，请先完成复核");
+        requireStatus(job, floorCandidateId == null ? Set.of("READY_TO_PUBLISH") : JOB_REVIEWABLE, "当前任务不能更新台账");
+        var scope = publicationScope(id, floorCandidateId);
+        Long[] ids = scope.toArray(Long[]::new);
         Long buildingId = number(job.get("buildingId"));
         jdbcTemplate.queryForList("select id from buildings where id = ? for update", buildingId);
         jdbcTemplate.queryForList("""
             select id from floors where building_id=? and id in (
-                select target_floor_id from cad_floor_candidates where job_id=? and selected and action='MATCH'
+                select target_floor_id from cad_floor_candidates where job_id=? and id=any(?::bigint[]) and action='MATCH'
             ) order by id for update
-            """, buildingId, id);
+            """, buildingId, id, ids);
         jdbcTemplate.queryForList("""
             select id from map_assets where floor_id in (
-                select target_floor_id from cad_floor_candidates where job_id=? and selected and action='MATCH'
+                select target_floor_id from cad_floor_candidates where job_id=? and id=any(?::bigint[]) and action='MATCH'
             ) order by id for update
-            """, id);
-        List<String> issues = validatePublishReadiness(id, buildingId);
+            """, id, ids);
+        List<String> issues = validatePublishReadiness(id, buildingId, scope);
         var plans = mapPlans(id);
         if (!issues.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, String.join("；", issues));
@@ -587,9 +670,9 @@ public class CadImportService {
         List<Map<String, Object>> floors = jdbcTemplate.queryForList(
             """
                 select * from cad_floor_candidates
-                where job_id = ? and selected = true and action <> 'SKIP'
+                where job_id = ? and id=any(?::bigint[])
                 order by display_order, id
-                """, id
+                """, id, ids
         );
         for (Map<String, Object> floor : floors) {
             Long candidateId = number(floor.get("id"));
@@ -649,9 +732,9 @@ public class CadImportService {
                 from cad_room_candidates rc
                 join cad_floor_candidates fc on fc.id = rc.floor_candidate_id
                 where rc.job_id = ? and rc.selected = true and rc.action <> 'SKIP'
-                  and fc.selected = true and fc.action <> 'SKIP'
+                  and fc.id=any(?::bigint[])
                 order by rc.id
-                """, id
+                """, id, ids
         );
         for (Map<String, Object> room : rooms) {
             Long candidateId = number(room.get("id"));
@@ -703,9 +786,9 @@ public class CadImportService {
                 select pc.* from cad_info_point_candidates pc
                 join cad_floor_candidates fc on fc.id = pc.floor_candidate_id
                 where pc.job_id = ? and pc.selected = true and pc.action = 'CREATE'
-                  and fc.selected = true and fc.action <> 'SKIP'
+                  and fc.id=any(?::bigint[])
                 order by pc.id
-                """, id
+                """, id, ids
         );
         for (Map<String, Object> point : points) {
             Long floorId = floorBindings.get(number(point.get("floor_candidate_id")));
@@ -735,9 +818,10 @@ public class CadImportService {
             select p.job_id, 'INFO_POINT', p.id, 'INFO_POINT', b.target_id, p.source_entity_handle
             from cad_info_point_candidates p join cad_entity_bindings b
               on b.job_id = p.job_id and b.candidate_type = 'INFO_POINT' and b.candidate_id = p.merged_into_id
-            where p.job_id = ? and p.action = 'SKIP'
+            where p.job_id = ? and p.action = 'SKIP' and p.floor_candidate_id=any(?::bigint[])
             on conflict do nothing
-            """, id);
+            """, id, ids);
+        boolean complete = pendingFloors(id).isEmpty();
 
         Map<String, Object> resultSummary = Map.of(
             "floorIds", floorBindings.values(),
@@ -745,21 +829,27 @@ public class CadImportService {
             "roomsCreated", roomsCreated,
             "infoPointsCreated", pointsCreated,
             "mapsCreated", mapsCreated,
-            "planningFeatures", planPublication.publish(id, floorBindings, roomBindings, credentials)
+            "planningFeatures", planPublication.publish(id, floorBindings, roomBindings, credentials, complete)
         );
         jdbcTemplate.update(
             "update cad_publish_batches set status = 'PUBLISHED', result_json = ?::jsonb, updated_at = now() where id = ?",
             json(resultSummary), batchId
         );
-        jdbcTemplate.update(
-            """
-                update cad_import_jobs set status = 'PUBLISHED', progress = 100,
+        if (!complete) {
+            var remaining = validatePublishReadiness(id, buildingId);
+            jdbcTemplate.update("""
+                update cad_import_jobs set status=?, progress=?, review_version=review_version+1,
+                    summary_json=summary_json || ?::jsonb, updated_at=now() where id=?
+                """, remaining.isEmpty() ? "READY_TO_PUBLISH" : "NEEDS_REVIEW", remaining.isEmpty() ? 80 : 70,
+                json(Map.of("publishResult", resultSummary, "reviewIssues", remaining)), id);
+        } else {
+            jdbcTemplate.update("""
+                update cad_import_jobs set status = 'PUBLISHED', progress = 100, review_version=review_version+1,
                     published_by = ?, published_at = now(), error_message = null,
                     summary_json = summary_json || ?::jsonb, updated_at = now()
                 where id = ?
-                """,
-            safe(operator), json(Map.of("publishResult", resultSummary)), id
-        );
+                """, safe(operator), json(Map.of("publishResult", resultSummary, "reviewIssues", List.of())), id);
+        }
         auditService.log(operator, "CAD_IMPORT_PUBLISH", "CAD_IMPORT_JOB", id, resultSummary,
             "SUCCESS", "DXF 识别成果已发布到楼栋资源台账");
         return detail(id);
@@ -1200,6 +1290,7 @@ public class CadImportService {
     @Transactional(rollbackFor = IOException.class)
     public Map<String, Object> adoptRecognition(Long id, CadRecognitionAdoption request, String operator) throws IOException {
         var job = lockJob(id);
+        if (partiallyPublished(id)) throw CadRecognitionData.conflict("已有楼层更新，请新建任务重新识别");
         requireStatus(job, JOB_REVIEWABLE, "当前任务不能采纳识别差异");
         checkReviewVersion(job, Map.of("reviewVersion", request.reviewVersion()));
         String token = request.parseToken().toString();
@@ -1402,6 +1493,7 @@ public class CadImportService {
                 where s.job_id = ? and s.sheet_key = ? and s.plan_sheet
             """, id, key);
         long sheetId = number(sheet.get("id"));
+        requireEditable(id, "SHEET", List.of(sheetId));
         var geometry = recognitionData.geometryFile(recognitionData.runDirectory(id, token),
             Map.of("key", key, "geometryFileName", file.get("fileName")));
         List<String> roomKeys = recognitionData.strings(payload.get("roomKeys"), 200);
@@ -1510,6 +1602,7 @@ public class CadImportService {
         checkReviewVersion(job, payload);
         Long source = number(payload.get("sourceSheetId"));
         Long floorId = number(payload.get("floorCandidateId"));
+        if (floorId != null) requireEditable(id, "FLOOR", List.of(floorId));
         var floor = one("select * from cad_floor_candidates where id = ? and job_id = ?", floorId, id);
         Long target = number(floor.get("primary_sheet_id"));
         if (target == null || java.util.Objects.equals(source, target) || count("select count(*) from cad_import_sheets where id = ? and job_id = ? and floor_label = ? and selected = true", source, id, floor.get("detected_label")) != 1) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请选择同楼层已启用的来源专业图和主图");
@@ -1539,6 +1632,7 @@ public class CadImportService {
         requireStatus(job, JOB_REVIEWABLE, "当前任务不能补录");
         checkReviewVersion(job, payload);
         Long floorId = number(payload.get("floorCandidateId"));
+        if (floorId != null) requireEditable(id, "FLOOR", List.of(floorId));
         var floor = one("select * from cad_floor_candidates where id = ? and job_id = ?", floorId, id);
         String code = required(payload.get("code"), "编号不能为空");
         Object x = coordinate(payload.get("xPercent")), y = coordinate(payload.get("yPercent"));
@@ -1622,6 +1716,9 @@ public class CadImportService {
             }
             targets.add(new CadCandidateRemoval.Target(item.kind().name(), item.id()));
         }
+        for (var kind : CadCandidateDeletion.Kind.values()) {
+            requireEditable(id, kind.name(), items.stream().filter(item -> item.kind() == kind).map(CadCandidateDeletion.Item::id).toList());
+        }
         return CadCandidateRemoval.plan(jdbcTemplate, planPublication, id, targets);
     }
 
@@ -1696,10 +1793,18 @@ public class CadImportService {
 
     @Transactional(readOnly = true)
     public Map<String, Object> previewPublish(Long id) {
+        return previewPublish(id, null);
+    }
+
+    @Transactional(readOnly = true, isolation = org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
+    public Map<String, Object> previewPublish(Long id, Long floorCandidateId) {
         Map<String, Object> job = findJob(id);
         requireStatus(job, JOB_REVIEWABLE, "当前任务不能预览发布");
-        return Map.of("reviewVersion", job.get("reviewVersion"), "maps", mapPlans(id), "changes", planPublication.preview(id), "switches", planPublication.switches(id),
-            "issues", validatePublishReadiness(id, number(job.get("buildingId"))));
+        var scope = publicationScope(id, floorCandidateId);
+        return Map.of("reviewVersion", job.get("reviewVersion"), "floorCandidateIds", scope,
+            "maps", mapPlans(id).stream().filter(plan -> scope.contains(number(plan.get("id")))).toList(),
+            "changes", planPublication.preview(id, floorCandidateId), "switches", planPublication.switches(id, floorCandidateId),
+            "issues", validatePublishReadiness(id, number(job.get("buildingId")), scope));
     }
 
     @Transactional
@@ -1708,6 +1813,7 @@ public class CadImportService {
         requireStatus(job, JOB_REVIEWABLE, "当前任务不能校准图纸");
         checkReviewVersion(job, payload);
         Long sheetId = number(payload.get("sheetId"));
+        if (sheetId != null) requireEditable(jobId, "SHEET", List.of(sheetId));
         var sheet = one("select bounds_json from cad_import_sheets where id = ? and job_id = ?", sheetId, jobId);
         var bounds = parseBounds(sheet.get("bounds_json"));
         for (String field : List.of("x1", "y1", "x2", "y2", "knownMeters")) {
@@ -1773,7 +1879,8 @@ public class CadImportService {
         var floors = jdbcTemplate.queryForList("""
             select f.id, f.detected_label, f.primary_sheet_id from cad_floor_candidates f join cad_import_sheets s
                 on s.id = f.primary_sheet_id and s.job_id = f.job_id and s.floor_label = f.detected_label
-                where f.job_id = ? and s.selected
+                where f.job_id = ? and s.selected and not exists (select 1 from cad_entity_bindings b
+                    where b.job_id=f.job_id and b.candidate_type='FLOOR' and b.candidate_id=f.id)
             """, jobId);
         for (var floor : floors) {
             long floorId = number(floor.get("id"));
@@ -2010,6 +2117,11 @@ public class CadImportService {
     }
 
     private List<String> validatePublishReadiness(Long jobId, Long buildingId) {
+        return validatePublishReadiness(jobId, buildingId, pendingFloors(jobId));
+    }
+
+    private List<String> validatePublishReadiness(Long jobId, Long buildingId, List<Long> scope) {
+        Long[] ids = scope.toArray(Long[]::new);
         List<String> issues = new ArrayList<>();
         List<Map<String, Object>> floors = jdbcTemplate.queryForList(
             """
@@ -2018,18 +2130,19 @@ public class CadImportService {
                     j.original_file_name as "originalFileName",
                     (select count(*) from cad_floor_candidates where job_id=j.id) as total
                 from cad_floor_candidates f join cad_import_jobs j on j.id=f.job_id
-                where f.job_id=? and f.selected and f.action <> 'SKIP'
-                """, jobId
+                where f.job_id=? and f.id=any(?::bigint[])
+                """, jobId, ids
         );
         if (floors.isEmpty()) {
             issues.add("至少选择一个楼层");
             return issues;
         }
         for (var plan : mapPlans(jobId)) {
+            if (!scope.contains(number(plan.get("id")))) continue;
             String reason = mapIssue(plan);
             if (!reason.isBlank()) issues.add(plan.get("name") + " " + reason);
         }
-        var capacity = floorCapacity(jobId, buildingId);
+        var capacity = floorCapacity(jobId, buildingId, scope);
         if (capacity.get("required") > capacity.get("configured")) {
             issues.add("楼栋设置 " + capacity.get("configured") + " 层，发布后将有 " + capacity.get("required") + " 层；请明确调整楼栋层数或跳过多余楼层");
         }
@@ -2091,11 +2204,11 @@ public class CadImportService {
                 """
                     select count(*) from cad_import_sheets sheet
                     where sheet.id = ? and sheet.job_id = ? and sheet.selected = true and sheet.plan_sheet
-                      and sheet.floor_label = ?
+                      and sheet.floor_label = ? and nullif(btrim(sheet.preview_url),'') is not null
                     """,
                 floor.get("primary_sheet_id"), jobId, floor.get("detected_label")
             ) == 0) {
-                issues.add(floor.get("proposed_name") + " 未选择主户型图");
+                issues.add(floor.get("proposed_name") + " 未选择主户型图或缺少平面图文件");
             }
             int duplicateRoomCodes = count(
                 """
@@ -2169,11 +2282,11 @@ public class CadImportService {
             """
                 select count(*) from (
                     select proposed_code from cad_info_point_candidates pc
-                    where job_id = ? and selected = true and action = 'CREATE'
+                    where job_id = ? and floor_candidate_id=any(?::bigint[]) and selected = true and action = 'CREATE'
                       and exists (select 1 from cad_floor_candidates fc where fc.id = pc.floor_candidate_id and fc.selected = true and fc.action <> 'SKIP')
                     group by proposed_code having count(*) > 1
                 ) duplicates
-                """, jobId
+                """, jobId, ids
         );
         if (duplicateCandidateCodes > 0) {
             issues.add("存在重复的信息点ID候选");
@@ -2182,18 +2295,18 @@ public class CadImportService {
             """
                 select count(*) from cad_info_point_candidates pc
                 join info_points ip on ip.code = pc.proposed_code
-                where pc.job_id = ? and pc.selected = true and pc.action = 'CREATE'
+                where pc.job_id = ? and pc.floor_candidate_id=any(?::bigint[]) and pc.selected = true and pc.action = 'CREATE'
                   and exists (select 1 from cad_floor_candidates fc where fc.id = pc.floor_candidate_id and fc.selected = true and fc.action <> 'SKIP')
-                """, jobId
+                """, jobId, ids
         );
         if (existingCodes > 0) {
             var conflicts = jdbcTemplate.queryForList("""
                 select fc.proposed_name || ' / ' || pc.proposed_code
                 from cad_info_point_candidates pc join info_points ip on ip.code=pc.proposed_code
                 join cad_floor_candidates fc on fc.id=pc.floor_candidate_id
-                where pc.job_id=? and pc.selected and pc.action='CREATE' and fc.selected and fc.action<>'SKIP'
+                where pc.job_id=? and pc.floor_candidate_id=any(?::bigint[]) and pc.selected and pc.action='CREATE' and fc.selected and fc.action<>'SKIP'
                 order by fc.display_order, pc.id limit 20
-                """, String.class, jobId);
+                """, String.class, jobId, ids);
             issues.add("有 " + existingCodes + " 个候选的系统 ID 已存在，请按「台账 ID 已存在」筛选，核对后跳过或修正编号（最多展示 20 个）" + String.join("、", conflicts));
         }
         return issues;

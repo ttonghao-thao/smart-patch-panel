@@ -172,6 +172,7 @@ final class CadReviewAssistance {
         if ("CONFIRM_SPACE".equals(operation) && (assignedRoom == null || !active(assignedRoom))) throw bad("请选择本层有效房间");
         int unchanged = 0;
         for (var floor : floors) {
+            if (floor.get("publishedFloorId") != null) continue;
             if (scope != null && !Objects.equals(id(floor.get("id")), scope) && !Set.of("MATCH_FLOORS", "CONFIRM_ALL").contains(operation)) continue;
             boolean whole = "CONFIRM_FLOOR".equals(operation);
             if ("MATCH_FLOORS".equals(operation) || (whole && active(floor) && "CREATE".equals(floor.get("action"))

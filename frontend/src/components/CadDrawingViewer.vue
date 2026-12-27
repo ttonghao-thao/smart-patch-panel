@@ -107,7 +107,7 @@ function drawMarkers() {
       const bounded = props.shapes?.some(shape => shape.key === marker.key);
       const active = selected || marker.highlight;
       feature.setStyle(new Style({ zIndex: active ? 3 : 0, text: new Text({
-        text: marker.textOnly ? '待核 · ' + marker.label : marker.label,
+        text: marker.textOnly ? (marker.confirmed ? '已确认 · ' : '待核 · ') + marker.label : marker.label,
         font: active ? 'bold 13px sans-serif' : '12px sans-serif',
         fill: new Fill({ color: active ? '#164fc6' : '#163d5a' }),
         backgroundFill: new Fill({ color: active ? '#deebff' : '#ffffffeb' }),

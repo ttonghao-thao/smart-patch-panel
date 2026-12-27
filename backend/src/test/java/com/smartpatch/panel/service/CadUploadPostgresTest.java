@@ -1,6 +1,7 @@
 package com.smartpatch.panel.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -243,6 +244,105 @@ class CadUploadPostgresTest {
         assertEquals("/new.svg", jdbc.queryForObject("select file_url from map_assets where is_active", String.class));
         assertThrows(ResponseStatusException.class, () -> transactions.execute(status -> imports.publish(job, 3L, "qa", Map.of())));
         assertEquals(1, jdbc.queryForObject("select count(*) from cad_publish_batches", Integer.class));
+    }
+
+    private long prepareTwoFloors() {
+        transactions.execute(status -> upload(queue, building));
+        var run = transactions.execute(status -> queue.claimOrResume());
+        transactions.executeWithoutResult(status -> imports.saveParseResult(run.jobId(), run.token(),
+            Map.of("sheets", List.of(floorSheet(1), floorSheet(2)), "sourceFormat", "ASCII_DXF", "dxfVersion", "AC1021")));
+        jdbc.update("update buildings set floor_count=2");
+        jdbc.update("update cad_import_jobs set review_version=1");
+        jdbc.update("update cad_import_sheets set preview_url='/map.svg'");
+        jdbc.update("""
+            insert into cad_room_candidates(job_id,floor_candidate_id,source_text,proposed_code,proposed_name,
+                coordinate_sheet_id,x_percent,y_percent,confirmed)
+            select job_id,id,'R','R'||id,'房间'||id,primary_sheet_id,20,30,true from cad_floor_candidates
+            """);
+        jdbc.update("""
+            insert into cad_info_point_candidates(job_id,floor_candidate_id,room_candidate_id,proposed_code,
+                coordinate_sheet_id,x_percent,y_percent,confirmed)
+            select r.job_id,r.floor_candidate_id,r.id,'P'||f.proposed_floor_no,r.coordinate_sheet_id,25,35,f.proposed_floor_no=1
+            from cad_room_candidates r join cad_floor_candidates f on f.id=r.floor_candidate_id
+            """);
+        return run.jobId();
+    }
+
+    @Test void publishesOneFloorImmediatelyThenReviewsAndPublishesTheOther() {
+        long job = prepareTwoFloors();
+        var ids = jdbc.queryForList("select id from cad_floor_candidates order by proposed_floor_no", Long.class);
+        assertEquals("[]", imports.previewPublish(job, ids.get(0)).get("issues").toString());
+        var partial = transactions.execute(status -> imports.publish(job, 1L, "qa", Map.of(), ids.get(0)));
+        assertEquals("NEEDS_REVIEW", partial.get("status"));
+        assertEquals(1, jdbc.queryForObject("select count(*) from floors", Integer.class));
+        assertEquals("P1", jdbc.queryForObject("""
+            select p.code from info_points p join rooms r on r.id=p.room_id join floors f on f.id=r.floor_id
+            join map_assets m on m.floor_id=f.id and m.id=p.map_asset_id and m.is_active
+            where f.floor_no=1 and p.floor_id=f.id and p.x_percent=25
+            """, String.class));
+        assertNotNull(CadRecognitionData.rows(partial.get("floors")).get(0).get("publishedFloorId"));
+        assertThrows(ResponseStatusException.class, () -> transactions.execute(status -> imports.publish(job, 2L, "qa", Map.of(), ids.get(0))));
+        assertThrows(ResponseStatusException.class, () -> transactions.execute(status -> imports.publish(job, 1L, "qa", Map.of(), ids.get(1))));
+        assertThrows(ResponseStatusException.class, () -> transactions.execute(status -> imports.review(job,
+            Map.of("reviewVersion", 2, "floors", List.of(Map.of("id", ids.get(0)))), "qa")));
+        var second = CadRecognitionData.rows(partial.get("floors")).get(1);
+        var point = CadRecognitionData.rows(second.get("points")).get(0);
+        jdbc.update("update cad_info_point_candidates set room_candidate_id=null where id=?", point.get("id"));
+        point.put("confirmed", true);
+        assertThrows(ResponseStatusException.class, () -> transactions.execute(status -> imports.review(job, Map.of(
+            "reviewVersion", 2, "points", List.of(point), "confirmation", Map.of("floorId", ids.get(1),
+                "roomCandidateId", 999L, "points", List.of(point.get("id")), "rooms", List.of())), "qa")));
+        assertEquals(0, jdbc.queryForObject("select count(*) from cad_info_point_candidates where id=? and confirmed", Integer.class, point.get("id")));
+        transactions.execute(status -> imports.review(job, Map.of("reviewVersion", 2, "points", List.of(point),
+            "confirmation", Map.of("floorId", ids.get(1), "roomCandidateId", point.get("roomCandidateId"), "points", List.of(point.get("id")), "rooms", List.of())), "qa"));
+        var result = transactions.execute(status -> imports.publish(job, 3L, "qa", Map.of(), ids.get(1)));
+        assertEquals("PUBLISHED", result.get("status"));
+        for (String table : List.of("floors", "rooms", "info_points", "map_assets", "cad_publish_batches")) {
+            assertEquals(2, jdbc.queryForObject("select count(*) from " + table, Integer.class));
+        }
+    }
+
+    @Test void isolatesPlanningFeaturesAndCapacityAcrossFloorBatches() {
+        long job = prepareTwoFloors();
+        var ids = jdbc.queryForList("select id from cad_floor_candidates order by proposed_floor_no", Long.class);
+        jdbc.update("update buildings set floor_count=1");
+        jdbc.update("update cad_info_point_candidates set confirmed=true");
+        jdbc.update("""
+            insert into cad_route_candidates(sheet_id,engine_key,payload,decision)
+            select primary_sheet_id,'path','{}', case when proposed_floor_no=1 then '{"action":"PLAN"}'::jsonb
+                else jsonb_build_object('action','PLAN','floorCandidateId',id) end from cad_floor_candidates
+            """);
+        var preview = imports.previewPublish(job, ids.get(0));
+        assertEquals(List.of(ids.get(0)), preview.get("floorCandidateIds"));
+        assertEquals(List.of(Map.of("action", "PLAN", "count", 1L)), ((Map<?, ?>) preview.get("changes")).get("ROUTE"));
+        transactions.execute(status -> imports.publish(job, 1L, "qa", Map.of(), ids.get(0)));
+        assertEquals(1, jdbc.queryForObject("select count(*) from cad_floor_plan_features", Integer.class));
+        assertThrows(ResponseStatusException.class, () -> transactions.execute(status -> imports.publish(job, 2L, "qa", Map.of(), ids.get(1))));
+        assertThrows(ResponseStatusException.class, () -> transactions.execute(status -> imports.publish(job, 2L, "qa", Map.of())));
+        assertThrows(ResponseStatusException.class, () -> transactions.execute(status -> imports.deleteCandidate(job, "ROOM",
+            jdbc.queryForObject("select id from cad_room_candidates where floor_candidate_id=?", Long.class, ids.get(0)), 2L, "qa")));
+        transactions.execute(status -> imports.adjustFloorCapacity(job, Map.of("reviewVersion", 2,
+            "expectedFloorCount", 1, "floorCount", 2), "qa"));
+        transactions.execute(status -> imports.publish(job, 3L, "qa", Map.of(), ids.get(1)));
+        assertEquals(List.of(1, 2), jdbc.queryForList("""
+            select f.floor_no from cad_floor_plan_features p join floors f on f.id=p.floor_id
+            join cad_floor_candidates c on c.primary_sheet_id=p.sheet_id where f.floor_no=c.proposed_floor_no order by 1
+            """, Integer.class));
+    }
+
+    @Test void lateFailureRollsBackOnlyTheSelectedFloor() {
+        long job = prepareTwoFloors();
+        var ids = jdbc.queryForList("select id from cad_floor_candidates order by proposed_floor_no", Long.class);
+        transactions.execute(status -> imports.publish(job, 1L, "qa", Map.of(), ids.get(0)));
+        jdbc.update("update cad_info_point_candidates set confirmed=true where proposed_code='P2'");
+        jdbc.execute("alter table info_points add constraint simulate_conflict check (code <> 'P2')");
+        assertThrows(org.springframework.dao.DataIntegrityViolationException.class, () -> transactions.execute(status ->
+            imports.publish(job, 2L, "qa", Map.of(), ids.get(1))));
+        for (String table : List.of("floors", "rooms", "info_points", "map_assets", "cad_publish_batches")) {
+            assertEquals(1, jdbc.queryForObject("select count(*) from " + table, Integer.class));
+        }
+        assertEquals(2, jdbc.queryForObject("select review_version from cad_import_jobs", Integer.class));
+        assertEquals("P1", jdbc.queryForObject("select code from info_points", String.class));
     }
 
     @Test void registeredFloorCanBeReviewedWhileLaterFloorsAppendWithoutOverwritingIt() {

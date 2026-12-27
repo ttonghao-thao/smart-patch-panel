@@ -84,12 +84,12 @@ test('corrects two jobs with the same detected floor and previews the saved floo
   await openTask(page, '二层.dxf');
   await page.getByRole('button', { name: '关联与发布' }).click();
   await page.getByRole('button', { name: '发布预览' }).click();
-  const preview = page.getByRole('dialog', { name: '发布差异预览' });
+  const preview = page.getByRole('dialog', { name: '核对更新内容' });
   await expect(preview).toContainText('新建 2层（楼层号 2）');
   await expect(preview).toContainText('建筑户型平面图');
-  await expect(preview.getByRole('button', { name: '确认事务发布' })).toBeDisabled();
+  await expect(preview.getByRole('button', { name: '确认更新台账' })).toBeDisabled();
   await preview.getByText('已逐层核对，确认以上类别无需导入').click();
-  await expect(preview.getByRole('button', { name: '确认事务发布' })).toBeEnabled();
+  await expect(preview.getByRole('button', { name: '确认更新台账' })).toBeEnabled();
   await preview.getByRole('button', { name: '返回复核' }).click();
 
   await page.keyboard.press('Escape');
@@ -163,18 +163,18 @@ test('candidate deletion confirms effects, preserves rows on conflict and refres
   await expect(page.getByText('复核版本已变化，请刷新')).toBeVisible();
   await remove.click();
   await confirm.click();
-  await expect(page.getByRole('tab', { name: '房间候选（0）' })).toBeVisible();
-  await page.getByRole('tab', { name: '信息点候选（1）' }).click();
+  await expect(page.getByRole('tab', { name: '房间清单（0）' })).toBeVisible();
+  await page.getByRole('tab', { name: '信息点清单（1）' }).click();
   await expect(page.getByRole('row').filter({ hasText: 'D7' })).toContainText('未分配');
   await page.locator('.label:visible').filter({ hasText: 'D7' }).click();
   await remove.click();
   await confirm.click();
-  await expect(page.getByRole('tab', { name: '信息点候选（0）' })).toBeVisible();
+  await expect(page.getByRole('tab', { name: '信息点清单（0）' })).toBeVisible();
   expect(calls).toEqual(['ROOM/7?reviewVersion=1', 'ROOM/7?reviewVersion=1', 'POINT/7?reviewVersion=2']);
   await page.reload();
   await openTask(page, '二层.dxf');
-  await expect(page.getByRole('tab', { name: '房间候选（0）' })).toBeVisible();
-  await expect(page.getByRole('tab', { name: '信息点候选（0）' })).toBeVisible();
+  await expect(page.getByRole('tab', { name: '房间清单（0）' })).toBeVisible();
+  await expect(page.getByRole('tab', { name: '信息点清单（0）' })).toBeVisible();
 });
 
 test('unsaved candidate edits block deletion', async ({ page }) => {
@@ -194,7 +194,7 @@ for (const [role, status] of [['VIEWER', 'NEEDS_REVIEW'], ['ADMIN', 'PUBLISHED']
     await installCandidateApi(page, role, status);
     const remove = page.getByRole('button', { name: '删除', exact: true });
     await expect(remove).toHaveCount(0);
-    await page.getByRole('tab', { name: '信息点候选（1）' }).click();
+    await page.getByRole('tab', { name: '信息点清单（1）' }).click();
     await expect(remove).toHaveCount(0);
   });
 }
@@ -272,7 +272,7 @@ test('batch deletion previews blocked candidates and removes the rest in one req
   await page.getByRole('button', { name: '永久删除所选…' }).click();
   await dialog.getByRole('button', { name: '确认删除' }).click();
   await expect(page.getByText('已删除 1 项候选。1 项保留未删。')).toBeVisible();
-  await expect(page.getByRole('tab', { name: '房间候选（1）' })).toBeVisible();
+  await expect(page.getByRole('tab', { name: '房间清单（1）' })).toBeVisible();
   await expect(roomRow(page, '待命名空间')).toHaveCount(0);
   const preview = calls.find(call => call.path.endsWith('/preview'))!;
   expect(preview.body).toMatchObject({ reviewVersion: 1, items: [{ kind: 'ROOM', id: 7 }, { kind: 'ROOM', id: 8 }] });
@@ -288,7 +288,7 @@ test('withdrawn candidates are saved at once, hidden and can be restored', async
   await expect(page.getByText('已删除 1 项；复核已保存，仍有阻断项')).toBeVisible();
   await expect(roomRow(page, '待命名空间')).toHaveCount(0);
   await expect(page.getByText('未纳入 / 已删除（1）')).toBeVisible();
-  await expect(page.getByRole('tab', { name: '房间候选（1）' })).toBeVisible();
+  await expect(page.getByRole('tab', { name: '房间清单（1）' })).toBeVisible();
   const withdrawn = calls.filter(call => call.path === 'review').at(-1)!;
   expect(withdrawn.body.rooms.find((row: { id: number }) => row.id === 8)).toMatchObject({ action: 'SKIP', confirmed: false });
   expect(withdrawn.body.rooms.find((row: { id: number }) => row.id === 7)).toMatchObject({ action: 'CREATE', confirmed: true });
@@ -346,26 +346,27 @@ test('batch confirmation separates suggestions and saves in one step', async ({ 
   await expect(dialog.getByRole('row').filter({ hasText: '只有编号文字' }).first()).toContainText('1');
   await dialog.getByRole('button', { name: '选中这些候选' }).click();
   await expect(page.getByText('已选中 1 项，可在候选表下方的批量操作栏处理')).toBeVisible();
-  await page.getByRole('tab', { name: /信息点候选/ }).click();
+  await page.getByRole('tab', { name: /信息点清单/ }).click();
   await expect(page.getByText('已选 1 项')).toBeVisible();
 });
 
-test('assigns points inside a room boundary through the assignment preview', async ({ page }) => {
+test('assigns points inside a room boundary and confirms them without a preview', async ({ page }) => {
   const { calls } = await installBatchApi(page, path => path === 'assistance' ? {
     reviewVersion: 1, operation: 'ASSIGN_ROOM', suggested: 0, unchanged: 0, changes: [7, 9].map(id => ({ kind: 'POINT', id, label: `D${id}`,
       reason: '所属房间改为：弱电间', values: { roomCandidateId: 7, confirmed: false } })), skipped: [] } : undefined);
   await roomRow(page, '弱电间').locator('.label').click();
   await page.getByText('分配信息点', { exact: true }).click();
   await page.getByText('选中边界内点位').click();
-  await page.getByText('预览分配').click();
+  await page.getByText('确认分配 2 个信息点').click();
   const dialog = page.getByRole('dialog', { name: '复核辅助处理清单' });
-  await expect(dialog).toContainText('可处理 2 项');
+  await expect(dialog).toHaveCount(0);
   const request = calls.find(call => call.path === 'assistance')!;
   expect(request.body).toMatchObject({ operation: 'ASSIGN_ROOM', roomCandidateId: 7, floorCandidateId: 21, pointIds: [7, 9] });
-  await dialog.getByRole('button', { name: '确认分配并保存复核' }).click();
+
   await expect.poll(() => calls.filter(call => call.path === 'review').length).toBe(1);
   const points = calls.find(call => call.path === 'review')!.body.points;
-  expect(points.find((row: { id: number }) => row.id === 9)).toMatchObject({ roomCandidateId: 7, confirmed: false });
+  expect(calls.find(c => c.path === 'review')!.body.confirmation).toEqual({ floorId: 21, roomCandidateId: 7, rooms: [], points: [7, 9] });
+  for (const id of [7, 9]) expect(points.find((row: { id: number }) => row.id === id)).toMatchObject({ roomCandidateId: 7, confirmed: true });
   expect(points.find((row: { id: number }) => row.id === 10).roomCandidateId).toBeFalsy();
 });
 
@@ -382,21 +383,20 @@ test('room assignment resolves floor mismatch before preview and explicit save',
   await page.getByText('分配信息点', { exact: true }).click();
   await page.getByText('选中边界内点位').click();
   const dialog = page.getByRole('dialog', { name: '复核辅助处理清单' });
-  await page.getByText('预览分配').click();
+  await page.getByText('确认分配 2 个信息点').click();
   await expect(dialog).toContainText('二层.dxf');
   await expect(dialog).toContainText('新建 1层（楼层号 1）');
   await dialog.getByText('取消', { exact: true }).click();
-  await page.getByText('预览分配').click();
-  await dialog.getByText('确认目标楼层并重新预览').click();
-  await expect(dialog).toContainText('未分配 → 弱电间');
+  await page.getByText('确认分配 2 个信息点').click();
   expect(calls.filter(c => c.path === 'review')).toHaveLength(0);
+  await dialog.getByText('确认目标楼层并分配').click();
+  await expect(dialog).toBeHidden();
   const previews = calls.filter(c => c.path === 'assistance');
   expect(previews.map(c => !!c.body.draft.floors[0].mappingAcknowledged)).toEqual([false, false, true]);
   expect(previews[2]!.body).toMatchObject({ floorCandidateId: 21, roomCandidateId: 7, pointIds: [7, 9] });
-  await dialog.getByText('确认分配并保存复核').click();
   await expect.poll(() => calls.find(c => c.path === 'review')?.body).toMatchObject({
     floors: [{ id: 21, mappingAcknowledged: true }],
-    points: expect.arrayContaining([expect.objectContaining({ id: 9, roomCandidateId: 7, confirmed: false })])
+    points: expect.arrayContaining([expect.objectContaining({ id: 9, roomCandidateId: 7, confirmed: true })])
   });
 });
 
@@ -442,8 +442,8 @@ test('retry rejects duplicate floors and submits the chosen order without editin
 
 test('filters ambiguous room anchors and displays competing evidence', async ({ page }) => {
   await installBatchApi(page);
-  await page.getByRole('tab', { name: /信息点候选/ }).click();
-  await page.getByRole('tabpanel', { name: /信息点候选/ }).getByText('全部点位', { exact: true }).click();
+  await page.getByRole('tab', { name: /信息点清单/ }).click();
+  await page.getByRole('tabpanel', { name: /信息点清单/ }).getByText('全部点位', { exact: true }).click();
   await page.getByRole('option', { name: '房名归属待核对' }).click();
   await expect(roomRow(page, 'D7')).toHaveCount(0);
   const point = roomRow(page, 'D10');
@@ -455,7 +455,7 @@ test('filters ambiguous room anchors and displays competing evidence', async ({ 
 test('confirms low confidence candidates on the current floor without prior edits', async ({ page }) => {
   const { calls } = await installBatchApi(page);
   await expect(page.locator('.cad-nav [role=tab]')).toHaveCount(2);
-  await page.getByText('确认本层', { exact: true }).click();
+  await page.getByText('批量确认本层候选', { exact: true }).click();
   await expect(page.locator('.el-message-box')).toContainText('低置信度');
   await page.getByText('确认并保存', { exact: true }).click();
   await expect.poll(() => calls.find(c => c.path === 'review')?.body.confirmation)
@@ -479,12 +479,12 @@ test('collapses details and warns about selections outside the current search', 
 
 test('keeps publication conflicts visible after confirmation and filters existing system IDs', async ({ page }) => {
   await installBatchApi(page, undefined, ['D9']);
-  await page.getByRole('button', { name: '确认本层' }).click();
+  await page.getByRole('button', { name: '批量确认本层候选' }).click();
   await expect(page.locator('.el-message-box')).toContainText('台账 ID 已存在');
   await page.getByText('确认并保存', { exact: true }).click();
   await expect(page.getByText('未分配房间 · 2', { exact: true })).toBeVisible();
-  await page.getByRole('tab', { name: /信息点候选/ }).click();
-  await page.getByRole('tabpanel', { name: /信息点候选/ }).getByText('全部点位', { exact: true }).click();
+  await page.getByRole('tab', { name: /信息点清单/ }).click();
+  await page.getByRole('tabpanel', { name: /信息点清单/ }).getByText('全部点位', { exact: true }).click();
   await page.getByRole('option', { name: '台账 ID 已存在' }).click();
   await expect(page.locator('.candidate:visible')).toHaveCount(1);
   await expect(page.locator('.candidate:visible')).toContainText('D9');
@@ -494,9 +494,106 @@ test('detaches a point through the room and persists the cleared assignment', as
   const { calls } = await installBatchApi(page);
   await roomRow(page, '弱电间').locator('.label').click();
   await page.getByText('分配信息点', { exact: true }).click();
+  await page.getByText('全部', { exact: true }).click();
   await pick(roomRow(page, 'D7'));
   await page.getByRole('button', { name: '解除归属' }).click();
   await page.getByRole('button', { name: '解除并保存' }).click();
   await expect.poll(() => calls.find(call => call.path === 'review')?.body.points[0])
     .toMatchObject({ id: 7, roomCandidateId: null, confirmed: false });
+});
+
+test('floor marker controls are independent and assignment restores the original selection', async ({ page }) => {
+  const { calls } = await installBatchApi(page);
+  const rooms = page.getByRole('checkbox', { name: '房间', exact: true });
+  const points = page.getByRole('checkbox', { name: '信息点', exact: true });
+  await expect(rooms).toBeChecked();
+  await expect(points).not.toBeChecked();
+  await rooms.locator('../..').click();
+  await expect(points).not.toBeChecked();
+  await points.locator('../..').click();
+  await expect(rooms).not.toBeChecked();
+  await page.getByRole('button', { name: '全部显示' }).click();
+  await expect(rooms).toBeChecked();
+  await expect(points).toBeChecked();
+  await points.locator('../..').click();
+  await roomRow(page, '弱电间').locator('.label').click();
+  await page.getByText('分配信息点', { exact: true }).click();
+  await page.getByText('全选筛选结果', { exact: true }).click();
+  await expect(page.getByText('确认分配 2 个信息点')).toBeEnabled();
+  await page.getByText('取消分配', { exact: true }).click();
+  await expect(rooms).toBeChecked();
+  await expect(points).not.toBeChecked();
+  await expect(page.getByText('有未保存修改')).toHaveCount(0);
+  expect(calls.filter(c => c.path === 'review')).toHaveLength(0);
+});
+
+test('publishes only the current floor and keeps the next floor editable', async ({ page }) => {
+  await installCadApi(page);
+  const job = cadJob(21, '二层');
+  const row = { selected: true, confirmed: true, action: 'CREATE', coordinateSheetId: 210 };
+  const first = { ...job.floors[0], publishedFloorId: undefined as number | undefined,
+    rooms: [{ ...row, id: 11, proposedName: '办公室', proposedCode: 'R11', proposedRoomType: 'NORMAL' }],
+    points: [{ ...row, id: 12, roomCandidateId: 11, proposedCode: 'D12', serviceType: 'DATA' }] };
+  const second = { ...job.floors[0], id: 22, detectedLabel: '2层', proposedName: '2层', proposedFloorNo: 2, primarySheetId: 220,
+    rooms: [{ ...first.rooms[0], id: 13, coordinateSheetId: 220, confirmed: false }] };
+  const detail = { ...job, floors: [first, second], sheets: [...job.sheets, { ...job.sheets[0], id: 220, floorLabel: '2层' }] };
+  const requests: string[] = [];
+  await page.route(/\/api\/cad\/imports\/21(?:\/publish(?:-preview)?(?:\?.*)?)?$/, route => {
+    const url = new URL(route.request().url());
+    if (url.pathname.endsWith('/publish-preview')) {
+      requests.push(url.search);
+      return route.fulfill({ json: { reviewVersion: 1, floorCandidateIds: [21], issues: [], changes: {}, switches: [] } });
+    }
+    if (url.pathname.endsWith('/publish')) {
+      requests.push(url.search);
+      first.publishedFloorId = 201;
+      detail.reviewVersion++;
+    }
+    return route.fulfill({ json: detail });
+  });
+  await page.goto('/cad-imports');
+  await openTask(page, '二层.dxf');
+  await page.getByText('确认本层并更新台账').click();
+  await expect(page.getByText('1层 已更新台账', { exact: true })).toBeVisible();
+  expect(requests).toEqual(['?floorCandidateId=21', '?reviewVersion=1&floorCandidateId=21']);
+  await expect(page.getByText('编辑楼层', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('查看楼栋管理')).toBeVisible();
+  await page.getByRole('button', { name: '继续复核 · 2层' }).click();
+  await expect(page.getByText('编辑楼层', { exact: true })).toBeVisible();
+  await expect(page.getByText('确认本层并更新台账')).toBeDisabled();
+  await page.locator('.floor-list-card').getByText('1层', { exact: true }).first().click();
+  const list = page.waitForRequest(req => new URL(req.url()).pathname === '/api/info-points');
+  await page.getByText('查看信息点管理').click();
+  expect(new URL((await list).url()).searchParams.get('floorId')).toBe('201');
+});
+
+test('failed assignment keeps selection and requires an explicit transfer from another room', async ({ page }) => {
+  const { floor } = await installBatchApi(page, (_path, body) => ({
+    reviewVersion: 1, operation: body.operation, skipped: [],
+    changes: [{ id: 9, kind: 'POINT', values: { roomCandidateId: 7, confirmed: false } }]
+  }));
+  floor.points[1]!.roomCandidateId = 8;
+  await page.reload();
+  await expect(page.locator('.floor-review-summary')).toContainText('识别楼层');
+  await roomRow(page, '弱电间').locator('.label').click();
+  await page.getByText('分配信息点', { exact: true }).click();
+  await page.getByText('全部', { exact: true }).click();
+  await pick(roomRow(page, 'D9'));
+  let saves = 0;
+  await page.route('**/api/cad/imports/21/review', route => {
+    saves++;
+    return route.fulfill({ status: 409, json: { message: '复核版本已变化' } });
+  });
+  const button = page.getByRole('button', { name: '确认分配 1 个信息点' });
+  await button.click();
+  const confirm = page.locator('.el-message-box');
+  await expect(confirm).toContainText('待命名空间 → 弱电间');
+  await confirm.getByText('取消').click();
+  expect(saves).toBe(0);
+  await button.click();
+  await confirm.getByText('确认改派', { exact: true }).click();
+  await expect.poll(() => saves).toBe(1);
+  await expect(button).toBeEnabled();
+  await expect(roomRow(page, 'D9')).toContainText('待命名空间');
+  await expect(roomRow(page, 'D9')).toContainText('待确认');
 });

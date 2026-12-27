@@ -160,7 +160,7 @@ class CadImportReviewTest {
             String sql = invocation.getArgument(0);
             if (sql.startsWith("select floor_count")) return configured;
             if (sql.equals("select count(*) from floors where building_id = ?")) return existing;
-            if (sql.equals("select count(*) from cad_floor_candidates where job_id = ? and selected = true and action = 'CREATE'")) return creating;
+            if (sql.equals("select count(*) from cad_floor_candidates where job_id = ? and id=any(?::bigint[]) and action='CREATE'")) return creating;
             if (sql.contains("sheet.id =")) return 1;
             return 0;
         });

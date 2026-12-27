@@ -41,6 +41,13 @@ class CadPlanPublication {
             if (table == null || candidate == null || !actions.contains(action)) {
                 throw bad("CAD 资产或规划复核操作无效");
             }
+            if (Boolean.TRUE.equals(jdbc.queryForObject("""
+                select exists(select 1 from %s c join cad_import_sheets s on s.id=c.sheet_id
+                    join cad_entity_bindings b on b.job_id=s.job_id and b.candidate_type='FLOOR'
+                    where s.job_id=? and c.id=? and (b.candidate_id=%s or b.candidate_id=?))
+                """.formatted(table, OWNER), Boolean.class, jobId, candidate, id(row.get("floorCandidateId"))))) {
+                throw conflict("不能更改已更新楼层的规划归属");
+            }
             Map<String, Object> decision = new LinkedHashMap<>();
             decision.put("action", action);
             for (String key : List.of("floorCandidateId", "roomCandidateId", "targetId", "rackId", "modelId")) {
@@ -90,35 +97,46 @@ class CadPlanPublication {
         }
     }
 
+    // Use the same explicit owner / unique drawing label resolution for preview and writes.
+    private static final String OWNER = """
+        coalesce((c.decision->>'floorCandidateId')::bigint,
+            (select case when count(*)=1 then min(f.id) end from cad_floor_candidates f
+             where f.job_id=s.job_id and f.detected_label=s.floor_label and f.selected and f.action<>'SKIP'))
+        """;
+
     Map<String, Object> preview(long jobId) {
+        return preview(jobId, null);
+    }
+
+    Map<String, Object> preview(long jobId, Long floor) {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("cad_floor_candidates", jdbc.queryForList("""
             select case when selected then action else 'SKIP' end as action, count(*) as count
-            from cad_floor_candidates where job_id = ? group by 1 order by 1
-            """, jobId));
+            from cad_floor_candidates where job_id = ? and (?::bigint is null or id=?) group by 1 order by 1
+            """, jobId, floor, floor));
         for (String table : List.of("cad_room_candidates", "cad_info_point_candidates")) {
             result.put(table, jdbc.queryForList("""
                 select case when f.selected and f.action <> 'SKIP' and c.selected then c.action else 'SKIP' end as action,
                        count(*) as count
                 from %s c join cad_floor_candidates f on f.id = c.floor_candidate_id
-                where c.job_id = ? group by 1 order by 1
-                """.formatted(table), jobId));
+                where c.job_id = ? and (?::bigint is null or f.id=?) group by 1 order by 1
+                """.formatted(table), jobId, floor, floor));
         }
         CANDIDATE_TABLES.forEach((kind, table) -> result.put(kind, jdbc.queryForList("""
             select case when s.selected then coalesce(c.decision->>'action', 'PENDING') else 'SKIP' end as action, count(*) as count
             from %s c join cad_import_sheets s on s.id = c.sheet_id where s.job_id = ?
-            group by 1 order by 1
-            """.formatted(table), jobId)));
+            and (?::bigint is null or %s=?) group by 1 order by 1
+            """.formatted(table, OWNER), jobId, floor, floor)));
         return result;
     }
 
-    List<Map<String, Object>> switches(long jobId) {
+    List<Map<String, Object>> switches(long jobId, Long floor) {
         return jdbc.queryForList("""
             select c.id, coalesce(nullif(c.decision->>'code', ''), c.payload->>'label', '交换机') as label
             from cad_device_candidates c join cad_import_sheets s on s.id = c.sheet_id
             where s.job_id = ? and s.selected and c.payload->>'category' = 'SWITCH'
-                and c.decision->>'action' = 'CREATE' order by c.id
-            """, jobId);
+                and c.decision->>'action' = 'CREATE' and (?::bigint is null or %s=?) order by c.id
+            """.formatted(OWNER), jobId, floor, floor);
     }
 
     void roomGeometry(long jobId, long candidate, long floor, long target) {
@@ -143,29 +161,27 @@ class CadPlanPublication {
         }
     }
 
-    Map<String, Integer> publish(long jobId, Map<Long, Long> floors, Map<Long, Long> rooms, Map<String, Object> credentials) {
+    Map<String, Integer> publish(long jobId, Map<Long, Long> floors, Map<Long, Long> rooms, Map<String, Object> credentials, boolean complete) {
         Map<String, Integer> totals = new LinkedHashMap<>();
         Map<Long, PlanCoordinates> geometryFrames = new LinkedHashMap<>();
         for (String kind : List.of("CABINET", "DEVICE", "ROUTE", "TOPOLOGY")) {
             String table = CANDIDATE_TABLES.get(kind);
             var rows = jdbc.query("""
                 select c.id, s.id, c.payload::text, c.decision::text, s.floor_label,
-                    s.recognition_metadata->'calibration' as calibration
+                    s.recognition_metadata->'calibration' as calibration, %s as owner
                 from %s c join cad_import_sheets s on s.id = c.sheet_id
                 where s.job_id = ? and s.selected and c.decision is not null and c.decision->>'action' <> 'SKIP' order by c.id
-                """.formatted(table), (rs, index) -> new PublicationRow(
+                """.formatted(OWNER, table), (rs, index) -> new PublicationRow(
                     rs.getLong(1), rs.getLong(2), data.object(rs.getString(3)), data.object(rs.getString(4)),
-                    rs.getString(5), rs.getString(6) == null ? Map.of() : data.object(rs.getString(6))), jobId);
+                    rs.getObject(7, Long.class), rs.getString(6) == null ? Map.of() : data.object(rs.getString(6))), jobId);
             for (var row : rows) {
-                Long fc = id(row.decision().get("floorCandidateId"));
-                if (fc == null && row.floorLabel() != null) {
-                    var candidates = jdbc.queryForList("""
-                        select id from cad_floor_candidates where job_id = ? and detected_label = ? and selected and action <> 'SKIP'
-                        """, Long.class, jobId, row.floorLabel());
-                    fc = candidates.size() == 1 ? candidates.get(0) : null;
-                }
+                Long fc = row.owner();
                 Long floor = floors.get(fc);
                 if (floor == null) {
+                    if (!complete || (fc != null && Boolean.TRUE.equals(jdbc.queryForObject("""
+                        select exists(select 1 from cad_entity_bindings where job_id=?
+                            and candidate_type='FLOOR' and candidate_id=?)
+                        """, Boolean.class, jobId, fc)))) continue;
                     throw conflict("已复核的" + kind + "成果缺少本次发布的目标楼层");
                 }
                 String action = text(row.decision().get("action"));
@@ -392,5 +408,5 @@ class CadPlanPublication {
     }
 
     private record PublicationRow(long id, long sheet, Map<String, Object> payload, Map<String, Object> decision,
-                                  String floorLabel, Map<String, Object> calibration) {}
+                                  Long owner, Map<String, Object> calibration) {}
 }

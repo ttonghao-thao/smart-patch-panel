@@ -78,6 +78,9 @@ public class CadParseQueue {
     private void enqueueReserved(Long id, Map<String, Object> regions, Map<String, Object> selection, String operator,
                                  List<Integer> floors) {
         Map<String, Object> job = imports.lockJob(id);
+        if (imports.partiallyPublished(id)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "已有楼层更新到台账，请新建任务重新识别");
+        }
         String previousStatus = job.get("status").toString();
         if (!REPARSEABLE.contains(previousStatus) || (selection != null && !REVIEWABLE.contains(previousStatus))) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "当前任务状态不能重新识别");

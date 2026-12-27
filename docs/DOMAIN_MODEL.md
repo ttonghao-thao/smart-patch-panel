@@ -143,7 +143,7 @@ info_points及一对一info_point_profiles为同一信息点台账；code是全�
 
 类型使用DATA/VOICE/ACCESS_CONTROL/SURVEILLANCE/AP/PRINTER/OTHER。登记MAC是人工基线，SNMP不会自动覆盖。底图不是创建台账前提；地图上的信息点标记删除会删除同一台账，不是仅清坐标。二维码详情不等于巡检。
 
-cad_import_jobs/sheets和cad_*_candidates保存未发布候选；cad_publish_batches/cad_entity_bindings保存发布及来源。parseToken区分解析批次，reviewVersion控制复核并发。通过版本、确认、坐标、归属和重复校验的候选可发布为楼层、房间、底图、信息点、授权资产和规划图层。原始坐标、配准后的楼层坐标和展示百分比独立保存。
+CAD-15 继续使用 V37。cad_import_jobs、cad_import_sheets 和各候选表保留复核记录。每次更新独立写 cad_publish_batches。cad_entity_bindings 中 (job_id, FLOOR, candidate_id) 对应正式 floors.id，是单层已入账的判断依据。未完任务允许已入账层与待复核层共存，已入账层不再计入待新建数量。parseToken区分解析批次，reviewVersion控制复核并发。通过版本、确认、坐标、归属和重复校验的候选可发布为楼层、房间、底图、信息点、授权资产和规划图层。原始坐标、配准后的楼层坐标和展示百分比独立保存。
 
 楼栋 floor_count 是维护楼层数量上限，填写层数不会创建 floors。CAD 发布同样要求“已有楼层数 + 本次新建数”不超过设置；管理员可通过版本校验的专用操作明确调整楼栋层数，发布不再自动扩容。楼层按同楼栋同号、房间按同楼层唯一编号或唯一名称且同类型提供关联建议；歧义与重复保留人工处理。人工批量确认通过 review 直接保存。分级建议须经采纳后保存。正式资源写入仍以发布校验为准。一键确认按证据分层：最高置信度且证据完整的候选为 `HIGH`；置信度较低但符号与编号证据齐全的候选列为“建议确认”，由运维对照原图后接受。文字类疑点、编号冲突和缺编号证据继续人工处理，并带稳定原因码。
 

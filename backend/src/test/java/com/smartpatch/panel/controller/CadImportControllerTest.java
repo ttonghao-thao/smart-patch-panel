@@ -89,12 +89,12 @@ class CadImportControllerTest {
     void publishDelegatesToTransactionalBusinessServiceWithOperator() {
         CadImportService service = mock(CadImportService.class);
         var controller = new CadImportController(service, mock(CadParseQueue.class), mock(CadRecognitionData.class));
-        when(service.publish(9L, 2L, "admin", Map.of())).thenReturn(Map.of("id", 9L, "status", "PUBLISHED"));
+        when(service.publish(9L, 2L, "admin", Map.of(), 21L)).thenReturn(Map.of("id", 9L, "status", "PUBLISHED"));
 
-        Map<String, Object> result = controller.publish(9L, 2L, null, () -> "admin");
+        Map<String, Object> result = controller.publish(9L, 2L, 21L, null, () -> "admin");
 
         assertEquals("PUBLISHED", result.get("status"));
-        verify(service).publish(9L, 2L, "admin", Map.of());
+        verify(service).publish(9L, 2L, "admin", Map.of(), 21L);
     }
 
     @Test
@@ -107,7 +107,7 @@ class CadImportControllerTest {
             .getMethod("review", Long.class, Map.class, Principal.class)
             .getAnnotation(PreAuthorize.class);
         PreAuthorize publishRule = CadImportController.class
-            .getMethod("publish", Long.class, Long.class, Map.class, Principal.class)
+            .getMethod("publish", Long.class, Long.class, Long.class, Map.class, Principal.class)
             .getAnnotation(PreAuthorize.class);
         PreAuthorize addRule = CadImportController.class
             .getMethod("addCandidate", Long.class, Map.class, Principal.class)

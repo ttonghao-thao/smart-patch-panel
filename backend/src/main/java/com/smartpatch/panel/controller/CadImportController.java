@@ -126,14 +126,14 @@ public class CadImportController {
 
     @PostMapping("/{id}/publish")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
-    public Map<String, Object> publish(@PathVariable Long id, @RequestParam Long reviewVersion,
+    public Map<String, Object> publish(@PathVariable Long id, @RequestParam Long reviewVersion, @RequestParam(required = false) Long floorCandidateId,
                                        @RequestBody(required = false) Map<String, Object> credentials, Principal principal) {
-        return service.publish(id, reviewVersion, operator(principal), credentials == null ? Map.of() : credentials);
+        return service.publish(id, reviewVersion, operator(principal), credentials == null ? Map.of() : credentials, floorCandidateId);
     }
 
     @GetMapping("/{id}/publish-preview")
-    public Map<String, Object> publishPreview(@PathVariable Long id) {
-        return service.previewPublish(id);
+    public Map<String, Object> publishPreview(@PathVariable Long id, @RequestParam(required = false) Long floorCandidateId) {
+        return service.previewPublish(id, floorCandidateId);
     }
 
     @PostMapping("/{id}/cancel")

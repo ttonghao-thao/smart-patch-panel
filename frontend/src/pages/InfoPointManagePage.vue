@@ -70,6 +70,8 @@ const floors = ref<OptionRecord[]>([]);
 const rooms = ref<OptionRecord[]>([]);
 const importPreview = ref<ImportPreview>();
 const duplicateStrategy = ref<'overwrite' | 'skip' | 'error'>('overwrite');
+const linkedFloorId = computed(() => numericQuery(route.query.floorId));
+const linkedFloor = computed(() => floors.value.find(row => row.id === linkedFloorId.value));
 const roomId = computed(() => numericQuery(route.query.roomId));
 const linkedPointId = computed(() => numericQuery(route.query.infoPointId));
 const dialogTitle = computed(() => (editingId.value ? '编辑信息点' : '新增信息点'));
@@ -163,6 +165,7 @@ async function loadPoints() {
         current: current.value,
         size: size.value,
         serviceType: serviceTypeFilter.value || undefined, keyword: keyword.value || undefined,
+        floorId: linkedFloorId.value || undefined,
         roomId: roomId.value || undefined,
         infoPointId: linkedPointId.value || undefined
       }
@@ -505,7 +508,7 @@ onMounted(async () => {
 });
 
 let priorFilters: { keyword:string; serviceType:string; page:number } | undefined;
-watch([roomId, linkedPointId, () => route.query.locate], () => {
+watch([linkedFloorId, roomId, linkedPointId, () => route.query.locate], () => {
   if (route.query.locate && (roomId.value || linkedPointId.value)) {
     priorFilters ??= {keyword:keyword.value, serviceType:serviceTypeFilter.value, page:current.value};
     keyword.value = serviceTypeFilter.value = '';
@@ -525,6 +528,7 @@ watch([roomId, linkedPointId, () => route.query.locate], () => {
 
 <template>
   <section class="page-block">
+    <el-tag v-if="linkedFloorId" type="info">当前楼层 · {{ linkedFloor?.buildingName }} {{ linkedFloor?.name || linkedFloorId }}</el-tag>
     <div class="page-toolbar point-toolbar">
       <div v-if="canOperate" class="toolbar-actions point-qr">
         <el-select v-model="selectedPointId" filterable clearable placeholder="选择信息点下载二维码">
@@ -533,7 +537,7 @@ watch([roomId, linkedPointId, () => route.query.locate], () => {
         <el-button type="primary" plain :icon="Download" :disabled="!selectedPointId" @click="downloadQr">下载二维码</el-button>
       </div>
       <div class="toolbar-actions">
-        <el-button v-if="roomId || linkedPointId" @click="$router.replace('/info-points')">清除定位</el-button>
+        <el-button v-if="linkedFloorId || roomId || linkedPointId" @click="$router.replace('/info-points')">清除定位</el-button>
         <el-input v-model="keyword" placeholder="筛选本页 · 编号 / 电话 / 房间 / IP / MAC" clearable class="table-search" @keyup.enter="current = 1; loadPoints()" @clear="current = 1; loadPoints()">
           <template #prefix><el-icon><Search /></el-icon></template>
         </el-input>

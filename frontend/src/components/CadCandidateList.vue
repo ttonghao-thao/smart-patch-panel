@@ -36,8 +36,8 @@ watch(() => props.activeKey, async key => {
     <el-input v-model="search" clearable :placeholder="kind === 'R' ? '搜索房间名称 / 编号' : '搜索信息点编号'" />
     <div class="stats">当前 {{ matches.length }} 项 · 本层待确认 {{ scope.filter(r => !r.confirmed).length }} / 已确认 {{ scope.filter(r => r.confirmed).length }}</div>
     <div v-if="editable" class="batch">
-      <el-button link type="primary" @click="ids = scope.map(r => r.id)">全选本层</el-button>
-      <el-button v-if="matches.length !== scope.length" link @click="ids = matches.map(r => r.id)">全选筛选结果</el-button>
+      <el-button v-if="!assigning" link type="primary" @click="ids = scope.map(r => r.id)">全选本层</el-button>
+      <el-button v-if="assigning || matches.length !== scope.length" link @click="ids = matches.map(r => r.id)">全选筛选结果</el-button>
       <el-button link @click="ids = []">清空</el-button>
       <span>已选 {{ chosen.length }} 项</span>
       <span class="pending" v-if="hiddenCount">含筛选外 {{ hiddenCount }} 项</span>
