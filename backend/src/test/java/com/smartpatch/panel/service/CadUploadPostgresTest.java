@@ -246,6 +246,49 @@ class CadUploadPostgresTest {
         assertEquals(1, jdbc.queryForObject("select count(*) from cad_publish_batches", Integer.class));
     }
 
+    @Test void scaleIsCopiedAtPublicationAndRecalibrationOnlyChangesTheActiveMap() {
+        long job = prepareTwoFloors();
+        jdbc.update("update cad_import_jobs set summary_json=summary_json || '{\"units\":\"MILLIMETER\"}'::jsonb");
+        jdbc.update("update cad_import_sheets set layout_name='Model'");
+        long sheet = jdbc.queryForObject("select min(id) from cad_import_sheets", Long.class);
+        long floor = jdbc.queryForObject("select id from cad_floor_candidates where primary_sheet_id=?", Long.class, sheet);
+        var input = Map.<String,Object>of("reviewVersion", 1, "sheetId", sheet, "knownMeters", 12,
+            "x1", 10, "y1", 30, "x2", 70, "y2", 30);
+        var draft = transactions.execute(status -> imports.calibrateSheet(job, input, "qa"));
+        var sheets = CadRecognitionData.rows(draft.get("sheets"));
+        assertEquals(20., ((Map<?,?>) sheets.get(0).get("scale")).get("widthMeters"));
+        assertEquals(.01, ((Map<?,?>) sheets.get(1).get("scale")).get("widthMeters"));
+        assertThrows(ResponseStatusException.class, () -> imports.calibrateSheet(job, input, "qa"));
+        transactions.execute(status -> imports.publish(job, 2L, "qa", Map.of(), floor));
+        long map = jdbc.queryForObject("select id from map_assets", Long.class);
+        assertEquals(20., imports.mapScale(map).get("widthMeters"));
+        var request = Map.<String,Object>of("method","UNIT","unit","METER","revision",0,"versionNo",1);
+        transactions.execute(status -> imports.calibrateMap(map, request, "qa"));
+        assertEquals(10., imports.mapScale(map).get("widthMeters"));
+        assertThrows(ResponseStatusException.class, () -> imports.calibrateMap(map, request, "qa"));
+        var restore = Map.<String,Object>of("method","AUTO","revision",1,"versionNo",1);
+        transactions.execute(status -> imports.calibrateMap(map, restore, "qa"));
+        assertEquals(.01, imports.mapScale(map).get("widthMeters"));
+        assertEquals(20., ((Map<?,?>) CadRecognitionData.rows(imports.detail(job).get("sheets")).get(0).get("scale")).get("widthMeters"));
+        assertEquals(1, jdbc.queryForObject("select count(*) from info_points where x_percent=25 and y_percent=35 and map_asset_id=?",Integer.class,map));
+        jdbc.update("update map_assets set is_active=false");
+        assertThrows(ResponseStatusException.class, () -> imports.calibrateMap(map, Map.of("revision",2,"versionNo",1,"method","AUTO"), "qa"));
+    }
+
+    @Test void uploadedRasterRequiresImageDimensionsAndDoesNotInheritPriorScale() {
+        long map = jdbc.queryForObject("insert into map_assets(file_name,file_url) values ('plan','/test.png') returning id", Long.class);
+        assertEquals(false, imports.mapScale(map).containsKey("widthMeters"));
+        var input = new java.util.HashMap<String,Object>(Map.of("versionNo",1,"revision",0,
+            "x1",0,"y1",0,"x2",100,"y2",0,"knownMeters",6));
+        assertThrows(ResponseStatusException.class, () -> imports.calibrateMap(map,input,"qa"));
+        input.put("imageWidth",1200);
+        input.put("imageHeight",600);
+        transactions.execute(status -> imports.calibrateMap(map,input,"qa"));
+        assertEquals(3., imports.mapScale(map).get("heightMeters"));
+        long replacement = jdbc.queryForObject("insert into map_assets(file_name,file_url) values ('new','/new.png') returning id", Long.class);
+        assertEquals(false, imports.mapScale(replacement).containsKey("heightMeters"));
+    }
+
     private long prepareTwoFloors() {
         transactions.execute(status -> upload(queue, building));
         var run = transactions.execute(status -> queue.claimOrResume());

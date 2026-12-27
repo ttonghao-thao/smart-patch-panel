@@ -258,6 +258,11 @@ GET `/api/reports/{type}`、`/{type}/export`和`/{type}/drilldown`使用相同�
 
 ### CAD
 
+[CAD-16](changes/2026-12-27-cad16.md) 在任务详情 `sheets[].scale` 返回 `originalUnit, unit, method, canUseUnits, raster, calibration`。换算有效时附 `widthMeters, heightMeters, metersPerDrawingUnit`。模型空间支持 MILLIMETER、CENTIMETER、METER、INCH、FOOT 自动换算。旧校准保留原有换算系数。
+
+- 草稿 PUT 继续传 `reviewVersion, sheetId`，成功返回新任务详情。正式底图 GET / PUT `/api/maps/{id}/calibration` 返回同结构并增加 `versionNo, revision, active`。PUT 需楼栋权限和 ADMIN 或 SUPER_ADMIN，回传两个版本字段。非活动底图或版本过期返回 409。
+- 两处 PUT 共用 `method`。省略或 TWO_POINT 需 `x1,y1,x2,y2`（整图左上角为原点，0–100）及正数 `knownMeters`，图片另需原始像素 `imageWidth,imageHeight`。UNIT 指定 `unit`，限有效 CAD 范围。AUTO 清除人工设置。无效参数返回 400。人工记录含 `reviewedBy, reviewedAt`，两点模式另存端点、长度及换算因子。
+
 [CAD-15](SPP-cad-review-design.md) 沿用 V37、原有路径和权限。以下差异优先于 CAD-13。
 
 - `PUT /cad/imports/{id}/review` 的 confirmation 可附带 roomCandidateId 表示人工分配。rooms 传空数组，points 传本次所选 ID，草稿点位同时提交目标房间和 confirmed=true。事务检查目标楼层、房间、点位范围与实际保存结果。失败整次回滚。assistance 的 ASSIGN_ROOM 仍为只读核对。
@@ -298,7 +303,7 @@ CAD 任务上传使用 `POST /api/cad/imports`，multipart 参数为已有 `buil
 | `/api/cad/imports/{id}/recognize-region` | POST。提供 `reviewVersion`、`sheetKey` 和可选 `layers`、`bounds=[左,上,右,下]` 百分比范围 |
 | `/api/cad/imports/{id}/recognize-region/apply` | POST。提供 `reviewVersion`、`parseToken`、已选择的 `roomKeys`、`pointKeys` 和 `applyOther`，只纳入新增项 |
 | `/api/cad/imports/{id}/recognition-diff/apply` | POST。实体 `{reviewVersion, parseToken, choices:[{sheetKey,kind,key,decision}]}`。最多 500 项，`kind` 为 `SHEET/ROOM/POINT`，`decision` 为 `ADD/UPDATE/REMOVE/KEEP`。只处理最新成功批次，事务中重核差异与人工保护。移除标记跳过并保留来源，冲突可记为保留人工结果 |
-| `/api/cad/imports/{id}/calibration` | PUT。提供 `reviewVersion`、`sheetId`、`x1/y1/x2/y2` 百分比和 `knownMeters` |
+| `/api/cad/imports/{id}/calibration` | PUT。提供 `reviewVersion`、`sheetId` 与 CAD-16 校准参数 |
 | `/api/cad/imports/{id}/publish-preview` | GET。返回当前版本、变更统计、阻断项与待创建交换机身份 |
 | `/api/cad/symbol-templates`、`/symbol-templates/{id}` | GET、POST、PUT、DELETE。按 `buildingId` 查询适用模板。写入已有模板需要 `version`，DELETE 以 query 传版本 |
 | `/api/cad/layer-profiles` | GET、POST。保存 `buildingId`、`name`、`layers`。更新时提供 `id` 和 `version` |

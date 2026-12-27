@@ -27,7 +27,7 @@ class MapControllerTest {
         StorageService storageService = mock(StorageService.class);
         UploadValidationService uploadValidationService = mock(UploadValidationService.class);
         JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
-        MapController controller = new MapController(mapAssetMapper, storageService, uploadValidationService, jdbcTemplate);
+        MapController controller = new MapController(mapAssetMapper, storageService, uploadValidationService, jdbcTemplate, mock(com.smartpatch.panel.service.CadImportService.class));
         MapAsset asset = new MapAsset();
         asset.setId(7L);
         asset.setFloorId(3L);
@@ -48,7 +48,7 @@ class MapControllerTest {
         StorageService storageService = mock(StorageService.class);
         UploadValidationService uploadValidationService = mock(UploadValidationService.class);
         JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
-        MapController controller = new MapController(mapAssetMapper, storageService, uploadValidationService, jdbcTemplate);
+        MapController controller = new MapController(mapAssetMapper, storageService, uploadValidationService, jdbcTemplate, mock(com.smartpatch.panel.service.CadImportService.class));
         MockMultipartFile file = new MockMultipartFile("file", "floor.png", "image/png", "x".getBytes());
         when(jdbcTemplate.queryForObject("select count(*) from floors where id = ?", Integer.class, 3L)).thenReturn(1);
         when(storageService.store(file, "maps")).thenReturn(new StoredFile("floor.png", "/uploads/maps/floor.png", "image/png", 1));

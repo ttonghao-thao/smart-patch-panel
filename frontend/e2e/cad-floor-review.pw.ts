@@ -597,3 +597,115 @@ test('failed assignment keeps selection and requires an explicit transfer from a
   await expect(roomRow(page, 'D9')).toContainText('待命名空间');
   await expect(roomRow(page, 'D9')).toContainText('待确认');
 });
+
+const unknownScale = { method: 'AUTO', originalUnit: 'UNKNOWN', unit: 'UNKNOWN', raster: false,
+  canUseUnits: true, calibration: {} };
+
+async function scaleFixture(page: Page, role = 'ADMIN') {
+  await installCadApi(page, role);
+  await page.route('**/cad16.svg', route => route.fulfill({ contentType: 'image/svg+xml',
+    body: '<svg xmlns="http://www.w3.org/2000/svg" width="800" height="400" viewBox="0 0 800 400"><rect width="800" height="400" fill="white"/></svg>' }));
+}
+
+async function pickReference(dialog: Locator) {
+  const canvas = dialog.locator('.cad-viewer__canvas');
+  await expect(canvas.locator('.ol-viewport')).toBeVisible();
+  const box = (await canvas.boundingBox())!;
+  await canvas.click({ position: { x: box.width / 2 - 100, y: box.height / 2 } });
+  await expect(dialog).toContainText('点击图纸选择终点');
+  await canvas.click({ position: { x: box.width / 2 + 100, y: box.height / 2 } });
+}
+
+test('CAD-16 未知单位两点校准、缩放和测距', async ({ page }) => {
+  await scaleFixture(page);
+  const job = cadJob(21, '二层');
+  const sheet = Object.assign(job.sheets[0]!, { scale: unknownScale, previewUrl: '/cad16.svg' });
+  await page.route('**/api/cad/imports/21', route => route.fulfill({ json: job }));
+  const writes: Record<string, unknown>[] = [];
+  await page.route('**/api/cad/imports/21/calibration', route => {
+    const data = route.request().postDataJSON();
+    writes.push(data);
+    const widthMeters = data.knownMeters * 100 / (data.x2 - data.x1);
+    Object.assign(sheet.scale = { ...unknownScale }, { method: data.method, widthMeters,
+      heightMeters: widthMeters / 2, calibration: data });
+    job.reviewVersion++;
+    return route.fulfill({ json: job });
+  });
+  await page.goto('/cad-imports');
+  await openTask(page, '二层.dxf');
+  const measure = page.getByRole('button', { name: '测量距离' });
+  await expect(measure).toBeDisabled();
+  await page.getByRole('button', { name: '校准比例' }).click();
+  const dialog = page.getByRole('dialog', { name: '校准图纸比例' });
+  await pickReference(dialog);
+  await expect(dialog).toContainText('填写两点间的实际长度');
+  await dialog.getByPlaceholder('输入已知长度').fill('6000');
+  await dialog.locator('.el-select').click();
+  await page.getByRole('option', { name: '毫米' }).click();
+  await dialog.getByText('保存校准').click();
+  await expect(page.locator('.scale-tools')).toContainText('已人工校准');
+  expect(writes[0]).toMatchObject({ reviewVersion: 1, sheetId: 210, method: 'TWO_POINT', knownMeters: 6 });
+  const bar = page.locator('.drawing-scale-bar');
+  await expect(bar).toBeVisible();
+  const pixelsPerMeter = () => bar.evaluate(element => {
+    const [value, unit] = element.querySelectorAll('span')[1]!.textContent!.split(' ');
+    return element.querySelector('i')!.getBoundingClientRect().width / (Number(value) * (unit === 'cm' ? .01 : 1));
+  });
+  const before = await pixelsPerMeter();
+  await expect(dialog).toBeHidden();
+  await page.locator('#app').getByLabel('放大CAD图').click();
+  await expect.poll(pixelsPerMeter).toBeCloseTo(before * 2, 0);
+  await measure.click();
+  const reading = page.getByRole('dialog', { name: '测量距离' });
+  await pickReference(reading);
+  await expect(reading.locator('.measurement')).toBeVisible();
+  expect(parseFloat(await reading.locator('.measurement').innerText())).toBeCloseTo(6, 1);
+  expect(writes).toHaveLength(1);
+});
+
+for (const role of ['ADMIN', 'VIEWER']) {
+  test('CAD-16 楼栋底图单位、恢复自动与权限 ' + role, async ({ page }) => {
+    await scaleFixture(page, role);
+    const floors = [{ id: 2, floorNo: 2, buildingId: 1, name: '二层' }];
+    const buildings = [{ id: 1, name: '测试楼栋', floors }];
+    const maps = [{ id: 3, floorId: 2, fileName: 'plan.svg', fileUrl: '/cad16.svg', sourceType: 'CAD_IMPORT',
+      sourceSheetId: 210, assetType: 'CAD_SVG', versionNo: 2, isActive: true }];
+    const responses: Record<string, unknown> = {
+      '/api/buildings': { records: buildings }, '/api/buildings/workbench-tree': { records: buildings },
+      '/api/buildings/1/floors': { records: floors }, '/api/maps': { records: maps },
+      '/api/floors/2/markers': [], '/api/info-points/map-markers': [], '/api/cad/floors/2/geometry': []
+    };
+    await page.route(url => url.pathname in responses, route => route.fulfill({ json: responses[new URL(route.request().url()).pathname] }));
+    const writes: Record<string, unknown>[] = [];
+    await page.route('**/api/maps/3/calibration', route => {
+      if (route.request().method() === 'PUT') writes.push(route.request().postDataJSON());
+      const manual = writes.length === 1;
+      return route.fulfill({ json: { ...unknownScale, revision: writes.length, active: true, versionNo: 2,
+        originalUnit: 'METER', unit: manual ? 'FOOT' : 'METER', method: manual ? 'UNIT' : 'AUTO',
+        widthMeters: manual ? 30.48 : 100, heightMeters: manual ? 15.24 : 50 } });
+    });
+    await page.goto('/building-workbench');
+    const tools = page.locator('.scale-tools');
+    await expect(tools).toContainText('图纸声明 · 米');
+    const edit = tools.getByText('校准比例');
+    if (role === 'VIEWER') {
+      await expect(edit).toHaveCount(0);
+      await expect(tools.getByText('测量距离')).toBeEnabled();
+      return;
+    }
+    await edit.click();
+    const dialog = page.getByRole('dialog', { name: '校准图纸比例' });
+    await dialog.getByText('指定绘图单位').click();
+    await dialog.locator('.el-select').click();
+    await page.getByRole('option', { name: '英尺' }).click();
+    await dialog.getByText('保存校准').click();
+    await expect(tools).toContainText('已指定单位 · 英尺');
+    await expect(dialog).toBeHidden();
+    await edit.click();
+    await dialog.getByText('恢复自动识别').click();
+    await dialog.getByText('保存校准').click();
+    await expect(tools).toContainText('图纸声明 · 米');
+    expect(writes).toEqual([{ method: 'UNIT', unit: 'FOOT', revision: 0, versionNo: 2 },
+      { method: 'AUTO', revision: 1, versionNo: 2 }]);
+  });
+}

@@ -8,7 +8,11 @@ import com.smartpatch.panel.model.dto.StoredFile;
 import com.smartpatch.panel.model.entity.MapAsset;
 import com.smartpatch.panel.service.StorageService;
 import com.smartpatch.panel.service.UploadValidationService;
+import com.smartpatch.panel.service.CadImportService;
 import java.io.IOException;
+import java.security.Principal;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -37,6 +41,18 @@ public class MapController {
     private final StorageService storageService;
     private final UploadValidationService uploadValidationService;
     private final JdbcTemplate jdbcTemplate;
+    private final CadImportService imports;
+
+    @GetMapping("/{id}/calibration")
+    public Map<String, Object> calibration(@PathVariable long id) {
+        return imports.mapScale(id);
+    }
+
+    @PutMapping("/{id}/calibration")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
+    public Map<String, Object> calibrate(@PathVariable long id, @RequestBody Map<String, Object> payload, Principal principal) {
+        return imports.calibrateMap(id, payload, principal.getName());
+    }
 
     @GetMapping
     public IPage<MapAsset> page(

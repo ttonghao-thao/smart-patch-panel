@@ -190,8 +190,11 @@ public class CadImportService {
             if (sheet.get("registration") != null) {
                 sheet.put("registration", recognitionData.object(jsonValue(sheet.get("registration"))));
             }
-            try { sheet.put("bounds", objectMapper.readValue(jsonValue(sheet.get("bounds")), Map.class)); }
-            catch (JsonProcessingException error) { throw new IllegalStateException("图框范围格式错误", error); }
+            var bounds = parseBounds(sheet.get("bounds"));
+            sheet.put("bounds", bounds);
+            sheet.put("scale", DrawingScale.of(bounds, ((Map<?, ?>) result.get("summary")).get("units"),
+                sheet.get("layout"), false).describe(((Map<?, ?>) sheet.get("metadata")).get("calibration")));
+
         }
         List<Map<String, Object>> floors = jdbcTemplate.queryForList(
             """
@@ -692,7 +695,12 @@ public class CadImportService {
                 && plan.get("mapId") != null && !"UPDATE".equals(plan.get("policy")));
             if (sheetId != null && !keep) {
                 Map<String, Object> sheet = one(
-                    "select preview_url, sheet_title, bounds_json from cad_import_sheets where id = ? and job_id = ?",
+                    """
+                    select s.preview_url, s.sheet_title, s.bounds_json,
+                        jsonb_strip_nulls(jsonb_build_object('originalUnit', j.summary_json->>'units',
+                            'layout', s.layout_name, 'calibration', s.recognition_metadata->'calibration'))::text as scale
+                    from cad_import_sheets s join cad_import_jobs j on j.id=s.job_id where s.id=? and j.id=?
+                    """,
                     sheetId, id
                 );
                 if (StringUtils.hasText((String) sheet.get("preview_url"))) {
@@ -706,11 +714,11 @@ public class CadImportService {
                             insert into map_assets(
                                 floor_id, file_name, file_url, content_type, file_size,
                                 asset_type, source_type, source_job_id, source_sheet_id,
-                                version_no, is_active, bounds_json, render_url, checksum_sha256
-                            ) values (?, ?, ?, 'image/svg+xml', 0, 'CAD_SVG', 'CAD_IMPORT', ?, ?, ?, true, ?::jsonb, ?, ?) returning id
+                                version_no, is_active, bounds_json, render_url, checksum_sha256, scale_json
+                            ) values (?, ?, ?, 'image/svg+xml', 0, 'CAD_SVG', 'CAD_IMPORT', ?, ?, ?, true, ?::jsonb, ?, ?, ?::jsonb) returning id
                             """,
                         Long.class, floorId, safe(sheet.get("sheet_title")) + ".svg", sheet.get("preview_url"), id, sheetId,
-                        version, jsonValue(sheet.get("bounds_json")), sheet.get("preview_url"), job.get("checksumSha256")
+                        version, jsonValue(sheet.get("bounds_json")), sheet.get("preview_url"), job.get("checksumSha256"), sheet.get("scale")
                     );
                     // Only move references to the active version checked by the publication plan.
                     for (var plan : plans) {
@@ -1814,24 +1822,12 @@ public class CadImportService {
         checkReviewVersion(job, payload);
         Long sheetId = number(payload.get("sheetId"));
         if (sheetId != null) requireEditable(jobId, "SHEET", List.of(sheetId));
-        var sheet = one("select bounds_json from cad_import_sheets where id = ? and job_id = ?", sheetId, jobId);
-        var bounds = parseBounds(sheet.get("bounds_json"));
-        for (String field : List.of("x1", "y1", "x2", "y2", "knownMeters")) {
-            if (!(payload.get(field) instanceof Number n) || !Double.isFinite(n.doubleValue())) {
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请输入校准点坐标和已知长度");
-            }
-        }
-        double dx = Math.abs(coordinate(payload.get("x1")).doubleValue() - coordinate(payload.get("x2")).doubleValue())
-            * (decimal(bounds.get("maxX")).doubleValue() - decimal(bounds.get("minX")).doubleValue()) / 100;
-        double dy = Math.abs(coordinate(payload.get("y1")).doubleValue() - coordinate(payload.get("y2")).doubleValue())
-            * (decimal(bounds.get("maxY")).doubleValue() - decimal(bounds.get("minY")).doubleValue()) / 100;
-        double distance = Math.hypot(dx, dy);
-        double meters = decimal(payload.get("knownMeters")).doubleValue();
-        if (!(distance > 0 && meters > 0 && meters < 1_000_000 && Double.isFinite(meters / distance))) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "已知尺寸和图纸参考点无效");
-        }
-        Map<String, Object> calibration = Map.of(
-            "metersPerDrawingUnit", meters / distance, "knownMeters", meters, "drawingUnits", distance, "reviewedBy", operator);
+        var sheet = one("""
+            select s.bounds_json, s.layout_name, j.summary_json->>'units' as units
+            from cad_import_sheets s join cad_import_jobs j on j.id=s.job_id where s.id=? and j.id=?
+            """, sheetId, jobId);
+        var calibration = DrawingScale.of(parseBounds(sheet.get("bounds_json")), sheet.get("units"),
+            sheet.get("layout_name"), false).calibrate(payload, operator);
         jdbcTemplate.update("""
             update cad_import_sheets set recognition_metadata = jsonb_set(recognition_metadata, '{calibration}', ?::jsonb)
                 where id = ?
@@ -1839,6 +1835,43 @@ public class CadImportService {
         jdbcTemplate.update("update cad_import_jobs set review_version = review_version + 1, updated_at = now() where id = ?", jobId);
         auditService.log(operator, "CAD_CALIBRATION", "CAD_IMPORT_JOB", jobId, calibration, "SUCCESS", "已保存规划长度校准");
         return detail(jobId);
+    }
+
+    public Map<String, Object> mapScale(long id) {
+        return mapScale(id, null, null);
+    }
+
+    @Transactional
+    public Map<String, Object> calibrateMap(long id, Map<String, Object> payload, String operator) {
+        return mapScale(id, payload, operator);
+    }
+
+    private Map<String, Object> mapScale(long id, Map<String, Object> payload, String operator) {
+        var row = one("""
+            select bounds_json, scale_json::text as scale, source_type, version_no, is_active
+            from map_assets where id=?
+            """ + (payload == null ? "" : " for update"), id);
+        var snapshot = recognitionData.object(safe(row.get("scale")));
+        int revision = integer(snapshot.getOrDefault("revision", 0));
+        var scale = DrawingScale.of(parseBounds(row.get("bounds_json")), snapshot.get("originalUnit"),
+            snapshot.get("layout"), "MANUAL_UPLOAD".equals(row.get("source_type")));
+        if (payload != null) {
+            if (!bool(row.get("is_active")) || !(payload.get("revision") instanceof Number expected)
+                || expected.doubleValue() != revision || !(payload.get("versionNo") instanceof Number version)
+                || version.doubleValue() != integer(row.get("version_no"))) {
+                throw CadRecognitionData.conflict("底图或比例已变化，请刷新后重新校准");
+            }
+            var saved = scale.calibrate(payload, operator);
+            snapshot.put("calibration", saved);
+            snapshot.put("revision", ++revision);
+            jdbcTemplate.update("update map_assets set scale_json=?::jsonb, updated_at=now() where id=?", json(snapshot), id);
+            auditService.log(operator, "MAP_CALIBRATION", "MAP_ASSET", id, snapshot, "SUCCESS", "已保存楼层图比例");
+        }
+        var result = scale.describe(snapshot.get("calibration"));
+        result.put("revision", revision);
+        result.put("versionNo", row.get("version_no"));
+        result.put("active", row.get("is_active"));
+        return result;
     }
 
     private void updateSheets(Long jobId, List<Map<String, Object>> rows) {

@@ -1,5 +1,7 @@
 
 <script setup lang="ts">
+import DrawingScaleTools from '../components/DrawingScaleTools.vue';
+import type { Calibration, DrawingScale } from '../utils/drawingScale';
 import MenuLink from '../components/MenuLink.vue';
 import { cadDiagnosis } from '../utils/cadDiagnosis';
 import CadCandidateList from '../components/CadCandidateList.vue';
@@ -32,6 +34,7 @@ interface FloorOption {
   id: number; buildingId: number; name: string; floorNo: number }
 interface RoomOption { id: number; floorId: number; code: string; name: string; candidateRoomType: string }
 interface CadSheet {
+  scale?: DrawingScale;
   bounds: { minX: number; minY: number; maxX: number; maxY: number };
   sheetKey: string; layout?: string; hasGeometry?: boolean; planSheet?: boolean; registration?: CadRegistration;
   id: number; sheetTitle: string; floorLabel: string; professionalType: string; previewUrl?: string;
@@ -579,7 +582,6 @@ const capacitySaving = ref(false);
 const requestedFloorCount = ref(1);
 const issueOpen = ref<string[]>([]);
 const capacity = computed(() => detail.value?.floorCapacity);
-const drawingUnits = computed(() => String(detail.value?.summary?.units || 'UNITLESS'));
 const draftCreatingFloors = computed(() => detail.value?.floors?.filter(f => !f.publishedFloorId && f.selected && f.action === 'CREATE').length || 0);
 const draftRequiredFloors = computed(() => (capacity.value?.existing || 0) + draftCreatingFloors.value);
 function openHelp() { window.open(router.resolve('/cad-imports/help').href, '_blank', 'noopener'); }
@@ -942,8 +944,6 @@ const localDialog = ref(false);
 const localLayers = ref<string[]>([]);
 const templateSelection = ref<Partial<CadTemplate>>();
 const templateSelectionRevision = ref(0);
-const calibrationOpen = ref(false);
-const calibration = ref({ x1: 0, y1: 0, x2: 100, y2: 100, knownMeters: 0 });
 const publishPreviewOpen = ref(false);
 const publishingFloor = ref<number>();
 const checkingFloor = ref(false);
@@ -1181,17 +1181,14 @@ async function saveProfile() {
   } catch (error) { ElMessage.error(readApiErrorMessage(error, '图层模板保存失败')); }
 }
 
-async function saveCalibration() {
+async function saveCalibration(input: Calibration) {
   const job = detail.value;
-  if (!job || !selectedSheetId.value || dirty.value || !editable.value) return;
-  try {
-    const { data } = await http.put<CadJob>(`/cad/imports/${job.id}/calibration`, {
-      ...calibration.value, reviewVersion: job.reviewVersion, sheetId: selectedSheetId.value
-    });
-    useJob(data);
-    calibrationOpen.value = false;
-    ElMessage.success('已保存规划长度校准');
-  } catch (error) { ElMessage.error(readApiErrorMessage(error, '图纸长度校准失败')); }
+  const sheetId = selectedSheetId.value;
+  if (!job || !sheetId || dirty.value || !editable.value) throw new Error('请刷新后重新校准');
+  const { data } = await http.put<CadJob>(`/cad/imports/${job.id}/calibration`, {
+    ...input, reviewVersion: job.reviewVersion, sheetId
+  });
+  if (detail.value === job) useJob(data);
 }
 
 watch(() => [detail.value?.id, detail.value?.reviewVersion, selectedSheetId.value], () => void updateGeometry());
@@ -1876,6 +1873,9 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
             </div>
             <div v-if="currentFloor" class="review-tools cad-wrap">
               <strong>楼层平面图</strong>
+              <DrawingScaleTools v-if="selectedSheet?.scale && selectedSheet.previewUrl && !assignmentRoom"
+                :key="selectedSheet.id" :scale="selectedSheet.scale" :url="selectedSheet.previewUrl"
+                :title="selectedSheet.sheetTitle" :editable="editable && !earlyReview" :dirty="dirty" :save="saveCalibration" />
               <el-checkbox-group v-if="!assignmentRoom" v-model="visibleFeatures" aria-label="显示标记">
                 <el-checkbox value="room">房间</el-checkbox><el-checkbox value="point">信息点</el-checkbox>
               </el-checkbox-group>
@@ -1892,7 +1892,7 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
               <el-button v-if="editable" @click="chooseBox('select')">框选候选</el-button>
               <el-button v-if="interaction === 'box'" link @click="interaction = undefined">取消框选</el-button>
             </div>
-            <CadDrawingViewer :picking="!!adding || moving || !!pendingAnchor" :url="sourceDiagramUrl" :markers="markers" :shapes="shapeLayers" :selected-key="selectedCandidateKey"
+            <CadDrawingViewer :width-meters="selectedSheet?.scale?.widthMeters" :picking="!!adding || moving || !!pendingAnchor" :url="sourceDiagramUrl" :markers="markers" :shapes="shapeLayers" :selected-key="selectedCandidateKey"
               :interaction="interaction" :interaction-key="selectedCandidateKey" @select="selectMarker"
               @pick="pickPosition" @box="handleBox" @polygon="savePolygon" @move="moveMarker" />
             <small class="muted">蓝色圈选 · 橙色待核对 · 绿色已确认 · 滚轮缩放，拖动画布。图内位置仅供参考。</small>
@@ -1902,7 +1902,6 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
               <el-button @click="previewAssistance('CONFIRM_ALL')">一键确认符合条件项</el-button>
               <el-button @click="previewAssistance('CONFIRM_ROOMS')">确认本层符合条件的房间</el-button>
               <el-button @click="previewAssistance('CONFIRM_POINTS')">确认筛选中符合条件的点位</el-button>
-              <span>{{ drawingUnits }} · 图内相对位置不能作为现场测量长度</span>
             </div>
             <div v-if="editable && !assignmentRoom && (advancedTools || !currentFloor || pendingAnchor)" class="detail-actions cad-wrap">
               <template v-if="currentFloor">
@@ -1920,7 +1919,6 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
               <el-button @click="chooseBox('template')">框选学习符号</el-button>
               <el-button v-if="/^R\d+$/.test(selectedCandidateKey)" @click="interaction = shapeLayers.some(row => row.key === selectedCandidateKey) ? 'edit-room' : 'draw-room'">编辑房间边界</el-button>
               <el-button v-if="/^[RP]\d+$/.test(selectedCandidateKey)" @click="interaction = 'move-marker'">拖动选中标记</el-button>
-              <el-button :disabled="dirty" @click="calibrationOpen = true">规划长度校准</el-button>
               <el-button v-if="interaction && interaction !== 'box'" link @click="interaction = undefined">取消画布操作</el-button>
             </div>
           </el-card>
@@ -2106,14 +2104,6 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
         <el-option v-for="layer in layerDraft.filter(row => row.selected)" :key="layer.id" :value="layer.layerName" :label="layer.layerName" />
       </el-select>
       <template #footer><el-button type="primary" :loading="toolLoading" :disabled="!editable || dirty" @click="submitLocal">提交识别</el-button></template>
-    </el-dialog>
-    <el-dialog v-model="calibrationOpen" title="规划长度校准" width="560px">
-      <p>填写同一已知线段的两个图纸百分比坐标及其实际设计尺寸。</p>
-      <el-form inline>
-        <el-form-item v-for="key in (['x1','y1','x2','y2'] as const)" :key="key" :label="key.toUpperCase()"><el-input-number v-model="calibration[key]" :min="0" :max="100" :controls="false" /></el-form-item>
-        <el-form-item label="已知长度（米）"><el-input-number v-model="calibration.knownMeters" :min="0" :controls="false" /></el-form-item>
-      </el-form>
-      <template #footer><el-button type="primary" :disabled="!calibration.knownMeters || dirty" @click="saveCalibration">保存校准</el-button></template>
     </el-dialog>
     <el-dialog v-model="publishPreviewOpen" title="核对更新内容" width="650px" @closed="switchSetup = []">
       <template v-if="emptyFloors.length">

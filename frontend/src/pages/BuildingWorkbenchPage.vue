@@ -23,6 +23,9 @@ import http, { listResource } from '../api/http';
 import WorkbenchLayout from '../components/WorkbenchLayout.vue';
 import { canView } from '../utils/menuAccess';
 import { useAuthStore } from '../stores/auth';
+import DrawingScaleTools from '../components/DrawingScaleTools.vue';
+import type { Calibration, DrawingScale } from '../utils/drawingScale';
+import DrawingScaleBar from '../components/DrawingScaleBar.vue';
 import FloorPlan from '../components/FloorPlan.vue';
 import {
   type MapAsset, type FloorMarker, type MarkerType, type InfoPointDetail, type PublishedDrawingFeature,
@@ -318,6 +321,36 @@ const canUsePlanImage = computed(() => {
   const type = asset.contentType || '';
   return ['image/png', 'image/jpeg', 'image/svg+xml'].includes(type.toLowerCase()) || /\.(png|jpe?g|svg)$/i.test(asset.fileName);
 });
+
+const mapScale = ref<DrawingScale>();
+const scaleError = ref(false);
+const planPixels = ref(0);
+watch(planStage, (stage, _, cleanup) => {
+  if (!stage) return;
+  const observer = new ResizeObserver(() => { planPixels.value = stage.clientWidth; });
+  observer.observe(stage);
+  cleanup(() => observer.disconnect());
+}, { flush: 'post' });
+watch(selectedMap, async (asset, _, cleanup) => {
+  mapScale.value = undefined;
+  scaleError.value = false;
+  if (!asset || !canUsePlanImage.value) return;
+  let stale = false;
+  cleanup(() => { stale = true; });
+  try {
+    const { data } = await http.get<DrawingScale>(`/maps/${asset.id}/calibration`);
+    if (!stale && data?.calibration) mapScale.value = data;
+  } catch { if (!stale) scaleError.value = true; }
+});
+async function saveMapScale(input: Calibration) {
+  const asset = selectedMap.value;
+  const scale = mapScale.value;
+  if (!asset || !scale || !scale.active) throw new Error('请刷新当前底图');
+  const { data } = await http.put<DrawingScale>(`/maps/${asset.id}/calibration`, {
+    ...input, revision: scale.revision, versionNo: scale.versionNo
+  });
+  if (asset === selectedMap.value) mapScale.value = data;
+}
 
 function changePlanZoom(delta: number) {
   planZoom.value = Math.max(0.5, Math.min(4, Number((planZoom.value + delta).toFixed(2))));
@@ -1909,8 +1942,12 @@ onBeforeUnmount(() => {
             删除选中标记
           </el-button>
         </div>
-        <div v-if="selectedMap?.sourceSheetId" class="ui-action-row">
-          <el-checkbox v-model="showPlanning">显示已发布的 CAD 空间和规划</el-checkbox>
+        <div v-if="selectedMap && (mapScale || scaleError || selectedMap.sourceSheetId)" class="ui-action-row">
+          <DrawingScaleTools v-if="mapScale" :key="selectedMap.id" :scale="mapScale" :url="selectedMap.fileUrl"
+            :title="selectedMap.fileName" :editable="canOperate && !!mapScale.active" :save="saveMapScale" />
+          <span v-else-if="scaleError" role="status">比例读取失败，请刷新底图</span>
+          <DrawingScaleBar :meters="mapScale?.widthMeters" :pixels="planPixels" />
+          <el-checkbox v-if="selectedMap.sourceSheetId" v-model="showPlanning">显示已发布的 CAD 空间和规划</el-checkbox>
           <span v-if="planningWarning" role="status">{{ planningWarning }}</span>
         </div>
         <div class="plan-viewport" data-scroll-region="floor-plan">

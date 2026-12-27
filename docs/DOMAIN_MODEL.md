@@ -7,6 +7,8 @@ V26 在 dtu_controllers 增加 monitor_hidden，默认 false。仅影响监控�
 
 ## 运行 Schema
 
+[V38](../backend/src/main/resources/db/final-schema/V38__floor_drawing_scale.sql) 为 map_assets 增加 scale_json。按来源任务和图框同时匹配回填声明单位、布局和已有校准。创建正式底图时冻结同样的快照，后续调整只改变该版本的校准记录与 revision。沿用原底图时保留原比例。手动上传的图片默认无比例。图纸与底图均使用整图百分比坐标，校准不改变点位。
+
 [V37](../backend/src/main/resources/db/final-schema/V37__account_menus.sql) 在 app_user 增加非空 menu_paths。已有 OPERATOR 转为 ADMIN，已有非超级管理员初始获得当前 16 个业务菜单。数据库约束固定 admin 为唯一且启用的 SUPER_ADMIN。新建非超级管理员必须通过用户管理显式分配菜单。
 
 V31 在 dtu_controllers 保存与 register_addresses 同序的 register_positions，历史快照按同一 DTU 的有效资产回填。删除资产后按快照排除对应位置，无法确定已删除位置时等待重新注册。registered_monitor_panels 按 1～panel_count 核对物理位置。有效正数快照只展示本次成员、更新的逐台观测及可信缺报位置，历史资产仍保留。位置重复、越界或未上报时不补离线行。缺报位置仅在历史资产唯一时关联其身份。dtu_monitor_panels 保留 V30 运行证据。
