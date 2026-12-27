@@ -7,6 +7,8 @@ V26 在 dtu_controllers 增加 monitor_hidden，默认 false。仅影响监控�
 
 ## 运行 Schema
 
+[V40](../backend/src/main/resources/db/final-schema/V40__cad_record_delete.sql) 仅为 cad_import_jobs 增加 deleted_at。逻辑删除限制任务访问，保留原图、复核历史与已发布台账。阻断条件见[接口](INTERFACES.md#cad)。
+
 [V39](../backend/src/main/resources/db/final-schema/V39__campus.sql) 追加 campus_plans、campus_drawings、campus_revisions、campus_building_refs。园区独立维护最新版本和发布版指针。每次写入增加版本，保存快照、整缆折线、操作人及时间。草稿与发布版楼栋引用取并集，按 buildings.id 限制删除，历史快照不阻止删除但恢复时重新校验。楼栋顺序号、管段序号只在对应快照内有效。光缆以园区内不重复编号区分，芯号为 1～12，UNKNOWN、USED、RESERVED、FREE 分别为未登记、在用、备用、空闲，端接为人工文字。不得推导实际通断。
 
 [V38](../backend/src/main/resources/db/final-schema/V38__floor_drawing_scale.sql) 为 map_assets 增加 scale_json。按来源任务和图框同时匹配回填声明单位、布局和已有校准。创建正式底图时冻结同样的快照，后续调整只改变该版本的校准记录与 revision。沿用原底图时保留原比例。手动上传的图片默认无比例。图纸与底图均使用整图百分比坐标，校准不改变点位。

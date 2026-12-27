@@ -35,8 +35,8 @@
 | DTU-34 首段故障 | DTU 在线且整链离线时按总线发严重告警。有效 rs485_status 仅决定排查顺序。位置 1 为首个受影响位置，管理口、首段线缆及首台设备均待现场验证。 | [实现与验证](changes/2026-12-19-first-hop-diagnosis.md) |
 | DTU-33 级联中断 | 位置完整且在线前段之后连续至少两台离线至末端时，按总线产生一条严重告警。含注册缺报时标明证据来源。首个异常及其上联是优先排查范围，硬件损坏需要现场确认。 | [实现与验证](changes/2026-12-19-cascade-interruption.md) |
 | DTU-35 级联位置 | 替代 DTU-31、32 仅取 REGISTER 的限制。有效 Panel STATUS 也更新 position。保留上报值，禁止按序号、地址补写。仅编号不连续或重复时提示运维，不阻断操作、不生成故障告警。v3 中 REGISTER 的 position 为列表顺序、Panel STATUS 默认等于 address，口径不同时维持较新样本覆盖，不换算。 | [实现与验证](changes/2026-12-19-status-position.md) |
-| DTU-32 级联核对 | 替代 DTU-26、27、29、30 中按地址排序、推算缺报或提示连续配置的规则。按 REGISTER 的 position 核对 1～N，通信地址仅作协议校验、身份关联及通信定位。 | [实现与验证](changes/2026-12-19-position-inventory.md) |
-| DTU-31 物理顺序 | 替代 DTU-26、DTU-29 的人工位置调整。position 由 DTU 分配并持久化，平台只读 REGISTER 中的值。address 用于通信，机柜及 U 位独立维护。失去可靠顺序时不推断上下游。 | [实现与验证](changes/2026-12-19-panel-position.md) |
+| DTU-32 级联核对（位置来源已由 DTU-35 替代） | 替代 DTU-26、27、29、30 中按地址排序、推算缺报或提示连续配置的规则。按 REGISTER 的 position 核对 1～N，通信地址仅作协议校验、身份关联及通信定位。 | [实现与验证](changes/2026-12-19-position-inventory.md) |
+| DTU-31 物理顺序（位置来源已由 DTU-35 替代） | 替代 DTU-26、DTU-29 的人工位置调整。position 由 DTU 分配并持久化，平台只读 REGISTER 中的值。address 用于通信，机柜及 U 位独立维护。失去可靠顺序时不推断上下游。 | [实现与验证](changes/2026-12-19-panel-position.md) |
 | DTU-30 非连续地址 | 保留运行缺报识别。地址配置提醒已取消。 | [实施与验证](changes/2026-12-19-sparse-addresses.md) |
 | DTU-29 多 DTU 级联 | 同客户同 dtu_id 一行，单管理口、地址 1～247，DTU 或地址变化新建资产。上架不迁移身份。大屏改用离线资产删除，替代 DTU-26 列表移除入口。 | [实施与验证](changes/2026-12-19-dtu-overview.md) |
 | DTU-28 运行缺报 | 对照新鲜 DTU 汇总和变化后逐台成功轮询。唯一可定位的静默配线架判离线，显示最后在线，恢复或删除后复核告警。仅汇总数量不能指定地址。 | [实施与验证](changes/2026-12-19-runtime-offline.md) |

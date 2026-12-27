@@ -31,7 +31,7 @@ flowchart LR
 | PostgreSQL | 配置、设备投影、观测、任务和业务记录；Flyway 执行 final-schema V1 和后续增量迁移 |
 | Redis | Spring 业务缓存，例如 Dashboard 摘要；鉴权用户短缓存、Excel 预览及实时票据由 Backend 进程持有 |
 | 文件目录 | LocalStorageService承接上传与公开下载；HTTP转换模式与Backend共享同一路径 |
-| Compose | 上述服务加可选Broker；[docker-compose.yml](../docker-compose.yml) |
+| Compose | [主栈](../docker-compose.yml)包含 frontend、backend、postgres、redis、cad-converter。自建 [Mosquitto](../mosquitto/compose.yml) 独立部署 |
 
 浏览器使用 Vue 3、TypeScript、Vite、Element Plus、Pinia、Vue Router 和 Axios，专题视图使用 ECharts、OpenLayers 和 Three.js。Backend 以 Java 17 为编译目标，使用 Spring Boot 3.3.5、MyBatis-Plus/JdbcTemplate、Spring Security/JWT、Paho、SNMP4J 和 SSHJ。CAD 使用 Python 3.12、FastAPI、ezdxf、LibreDWG、Shapely、NumPy、SciPy、OpenCV Headless 和 NetworkX。服务镜像与基础设施版本见 [Compose](../docker-compose.yml)。
 
@@ -62,7 +62,7 @@ flowchart LR
 
 工单分配、处理、关闭及告警转工单由WorkOrderActionService在事务内更新状态与日志；告警转工单锁定告警行以避免并发重复。MQTT/CLI外部副作用不能靠数据库回滚撤回；正式控制入口分别定义失败与超时边界。完整缺口与处置入口见[TASK_BOARD](TASK_BOARD.md)。
 
-DTU 参数下发只按租户广播（v3没有对单台DTU下发配置的指令），统一使用独立任务事务。先提交任务、目标、尝试及底层广播操作，再由 Backend 调用 MQTT Gateway。入站处理在同一事务记录报文及关联结果，BROADCAST_CONFIG回包由V8触发器投影到尝试，`success=true`且`error_code=1011`的幂等跳过记为未知并保留错误码。后台依据持久化截止时间处理等待和重启遗留，不重放不确定发布。任务创建使用租户级事务锁，设备并发由数据库唯一索引保护；定向下发与重试的实现保留，接口不再提供。 [接口与执行判据](INTERFACES.md#dtu-config-tasks)
+DTU 参数下发只按租户广播（v3没有对单台DTU下发配置的指令），统一使用独立任务事务。先提交任务、目标、尝试及底层广播操作，再由 Backend 调用 MQTT Gateway。入站处理在同一事务记录报文及关联结果，BROADCAST_CONFIG回包由V8触发器投影到尝试，`success=true`且`error_code=1011`的幂等跳过记为未知并保留错误码。后台依据持久化截止时间处理等待和重启遗留，不重放不确定发布。任务创建使用租户级事务锁，设备并发由数据库唯一索引保护；现行任务只允许租户广播。定向重试路由保留并返回 409。 [接口与执行判据](INTERFACES.md#dtu-config-tasks)
 
 <a id="mqtt-v3"></a>
 ## MQTT 协议 v3 适配

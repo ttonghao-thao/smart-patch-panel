@@ -4,6 +4,8 @@
 
 ## 首次部署
 
+下方 clone 使用历史示例分支。执行前将分支替换为本次批准版本，核对 git rev-parse HEAD 与交付 SHA，避免把示例当作最新发布。
+
 支持 Linux x86-64（amd64）和 64 位 ARM（arm64/aarch64）。两者共用 Compose、环境配置和命令。需要 Git、Bash、Python 3、Docker Engine、BuildKit 和 Compose 2.20 或更新版本。如需自行控制构建和启停，编辑完 .env 后跳过下方最后一条命令，转到[完全分步操作](#step-by-step)。离线现场见[离线部署](#offline)。
 
 ```bash
@@ -193,7 +195,7 @@ git pull --ff-only
 ./scripts/build-and-redeploy.sh
 ```
 
-先确认当前分支及其跟踪分支是本次获准部署的版本，再更新。首次部署示例使用 `fix/cad-recognition-audit`；分支预验收应选择获准的分支。沿用当前 Compose 项目、`.env` 和宿主持久化目录。脚本接受位置参数指定环境文件，例如 `./scripts/build-and-redeploy.sh /etc/smart-patch-panel/.env`。同名 shell 环境变量优先于文件中的值。
+先确认当前分支及其跟踪分支是本次获准部署的版本，再更新。沿用当前 Compose 项目、`.env` 和宿主持久化目录。脚本接受位置参数指定环境文件，例如 `./scripts/build-and-redeploy.sh /etc/smart-patch-panel/.env`。同名 shell 环境变量优先于文件中的值。
 
 - 沿用已部署的数据库口令和 JWT 密钥。历史 Compose 自带默认值的部署须先落实自己的配置。已初始化 PostgreSQL 的登录口令由数据库角色决定，改 `.env` 不会改库内口令。切换 JWT 密钥后需要重新登录。
 - PostgreSQL、Redis 和 Backend 的宿主端口默认仅绑定 `127.0.0.1`。确有远程客户端时，在 `.env` 设置相应的 `*_BIND_ADDRESS` 并配置访问范围。Nginx 继续作为浏览器入口。
@@ -232,7 +234,7 @@ curl --fail --silent --show-error "$APP_URL/build-info.json"
 
 ## 基础资料与 DTU 配置升级
 
-升级前备份 PostgreSQL 和共享上传目录，并在隔离实例复现备份恢复。使用同一版本更新 Backend 与 Frontend，Flyway 在已有 V5 基础上执行 V6–V8。确认各表的设备、型号、端口、链路与 CAD 数据数量及关键身份与备份一致。对历史未识别编码核对实际接口和用途后再修改。下发中的任务等待回包或超时，现场按任务与设备级回包验收。
+升级前备份 PostgreSQL 和共享上传目录，并在隔离实例复现备份恢复。使用同一版本更新 Backend 与 Frontend，V5 升至 V8 是当时的迁移区间。当前按[完整迁移链](DOMAIN_MODEL.md#schema)和已应用版本核对，不能停在 V8。确认各表的设备、型号、端口、链路与 CAD 数据数量及关键身份与备份一致。对历史未识别编码核对实际接口和用途后再修改。下发中的任务等待回包或超时，现场按任务与设备级回包验收。
 
 需要回退时，使用旧版本服务与对应数据库及上传目录备份恢复到隔离实例，先核对资源和 MQTT 订阅再切换入口。升级后已执行的设备配置须以原始命令和回包对账。 [验证记录](changes/2026-12-09-basic-data-system-config.md)
 
