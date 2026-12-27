@@ -92,14 +92,22 @@ class CadPlanPublication {
 
     Map<String, Object> preview(long jobId) {
         Map<String, Object> result = new LinkedHashMap<>();
-        for (String table : List.of("cad_floor_candidates", "cad_room_candidates", "cad_info_point_candidates")) {
-            result.put(table, jdbc.queryForList("select action, count(*) as count from " + table
-                + " where job_id = ? and selected group by action order by action", jobId));
+        result.put("cad_floor_candidates", jdbc.queryForList("""
+            select case when selected then action else 'SKIP' end as action, count(*) as count
+            from cad_floor_candidates where job_id = ? group by 1 order by 1
+            """, jobId));
+        for (String table : List.of("cad_room_candidates", "cad_info_point_candidates")) {
+            result.put(table, jdbc.queryForList("""
+                select case when f.selected and f.action <> 'SKIP' and c.selected then c.action else 'SKIP' end as action,
+                       count(*) as count
+                from %s c join cad_floor_candidates f on f.id = c.floor_candidate_id
+                where c.job_id = ? group by 1 order by 1
+                """.formatted(table), jobId));
         }
         CANDIDATE_TABLES.forEach((kind, table) -> result.put(kind, jdbc.queryForList("""
-            select coalesce(c.decision->>'action', 'PENDING') as action, count(*) as count
+            select case when s.selected then coalesce(c.decision->>'action', 'PENDING') else 'SKIP' end as action, count(*) as count
             from %s c join cad_import_sheets s on s.id = c.sheet_id where s.job_id = ?
-            group by c.decision->>'action' order by action
+            group by 1 order by 1
             """.formatted(table), jobId)));
         return result;
     }
@@ -117,6 +125,8 @@ class CadPlanPublication {
         var rows = jdbc.query("""
             select g.coordinate_sheet_id, g.geometry::text, g.space_type, g.source_geometry::text, g.transform_version from cad_room_geometries g
                 where g.room_candidate_id = ? and g.geometry is not null
+                  and not exists (select 1 from cad_floor_plan_features f
+                      where f.floor_id=? and f.feature_type='ROOM' and f.target_id=?)
             """, (rs, index) -> {
                 Map<String, Object> entry = new LinkedHashMap<>();
                 entry.put("sheet", rs.getLong(1));
@@ -125,7 +135,7 @@ class CadPlanPublication {
                 if (rs.getString(4) != null) entry.put("sourceGeometry", data.object(rs.getString(4)));
                 entry.put("transformVersion", rs.getInt(5));
                 return entry;
-            }, candidate);
+            }, candidate, floor, target);
         for (var row : rows) {
             data.validateRoomPolygon(row.get("geometry"));
             long sheet = id(row.remove("sheet"));

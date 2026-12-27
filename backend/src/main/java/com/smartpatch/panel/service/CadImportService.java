@@ -260,6 +260,12 @@ public class CadImportService {
                 .ifPresent(f -> f.put("mapPlan", plan));
         }
         result.put("floors", floors);
+        result.put("existingPointCodes", "PUBLISHED".equals(result.get("status")) ? List.of() :
+            jdbcTemplate.queryForList("""
+                select distinct pc.proposed_code from cad_info_point_candidates pc
+                join info_points ip on ip.code = pc.proposed_code
+                where pc.job_id = ? order by pc.proposed_code
+                """, String.class, id));
         result.put("existingFloors", existingFloors(number(result.get("buildingId"))));
         result.put("existingRooms", existingRooms(number(result.get("buildingId"))));
         result.put("floorCapacity", floorCapacity(id, number(result.get("buildingId"))));
@@ -498,9 +504,15 @@ public class CadImportService {
         Map<String, Object> summary = new LinkedHashMap<>();
         summary.put("floorId", floor.get("id"));
         Set<String> codes = new HashSet<>(), duplicates = new HashSet<>();
-        for (var point : list(floor.get("points"))) {
-            String code = safe(point.get("proposedCode"));
-            if (bool(point.get("selected")) && "CREATE".equals(point.get("action")) && !codes.add(code)) duplicates.add(code);
+        if (job.get("existingPointCodes") instanceof List<?> existing) {
+            existing.forEach(code -> codes.add(safe(code)));
+        }
+        for (var included : list(job.get("floors"))) {
+            if (!bool(included.get("selected")) || "SKIP".equals(included.get("action"))) continue;
+            for (var point : list(included.get("points"))) {
+                String code = safe(point.get("proposedCode"));
+                if (bool(point.get("selected")) && "CREATE".equals(point.get("action")) && !codes.add(code)) duplicates.add(code);
+            }
         }
         int total = 0, risks = 0;
         for (String kind : List.of("rooms", "points")) {
@@ -606,17 +618,26 @@ public class CadImportService {
                         "update map_assets set is_active = false, updated_at = now() where floor_id = ? and is_active",
                         floorId
                     );
-                    jdbcTemplate.update(
+                    Long newMap = jdbcTemplate.queryForObject(
                         """
                             insert into map_assets(
                                 floor_id, file_name, file_url, content_type, file_size,
                                 asset_type, source_type, source_job_id, source_sheet_id,
                                 version_no, is_active, bounds_json, render_url, checksum_sha256
-                            ) values (?, ?, ?, 'image/svg+xml', 0, 'CAD_SVG', 'CAD_IMPORT', ?, ?, ?, true, ?::jsonb, ?, ?)
+                            ) values (?, ?, ?, 'image/svg+xml', 0, 'CAD_SVG', 'CAD_IMPORT', ?, ?, ?, true, ?::jsonb, ?, ?) returning id
                             """,
-                        floorId, safe(sheet.get("sheet_title")) + ".svg", sheet.get("preview_url"), id, sheetId,
+                        Long.class, floorId, safe(sheet.get("sheet_title")) + ".svg", sheet.get("preview_url"), id, sheetId,
                         version, jsonValue(sheet.get("bounds_json")), sheet.get("preview_url"), job.get("checksumSha256")
                     );
+                    // Only move references to the active version checked by the publication plan.
+                    for (var plan : plans) {
+                        if (candidateId.equals(plan.get("id")) && plan.get("mapId") != null) {
+                            jdbcTemplate.update("""
+                                update info_points set map_asset_id=?, updated_at=now()
+                                where floor_id=? and map_asset_id=?
+                                """, newMap, floorId, plan.get("mapId"));
+                        }
+                    }
                     mapsCreated++;
                 }
             }
@@ -2173,7 +2194,7 @@ public class CadImportService {
                 where pc.job_id=? and pc.selected and pc.action='CREATE' and fc.selected and fc.action<>'SKIP'
                 order by fc.display_order, pc.id limit 20
                 """, String.class, jobId);
-            issues.add("有 " + existingCodes + " 个信息点ID已存在，请核对后跳过或修正编号（最多展示 20 个）" + String.join("、", conflicts));
+            issues.add("有 " + existingCodes + " 个候选的系统 ID 已存在，请按「台账 ID 已存在」筛选，核对后跳过或修正编号（最多展示 20 个）" + String.join("、", conflicts));
         }
         return issues;
     }

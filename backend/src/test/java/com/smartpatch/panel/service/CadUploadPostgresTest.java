@@ -123,6 +123,32 @@ class CadUploadPostgresTest {
         verifyAnchoredGeometry(jdbc, imports);
     }
 
+    @Test void publicationPreviewCountsExcludedCandidatesAndRespectsSkippedFloors() {
+        transactions.execute(status -> upload(queue, building));
+        verifyWorkingCoordinates(jdbc, imports);
+        long job = jdbc.queryForObject("select id from cad_import_jobs", Long.class);
+        var publication = new CadPlanPublication(jdbc, null, null, null, null, null, null);
+        jdbc.update("update cad_info_point_candidates set selected=false");
+        var skipped = List.of(Map.of("action", "SKIP", "count", 1L));
+        assertEquals(skipped, publication.preview(job).get("cad_info_point_candidates"));
+        jdbc.update("update cad_info_point_candidates set selected=true, action='CREATE'");
+        jdbc.update("update cad_floor_candidates set action='SKIP'");
+        var preview = publication.preview(job);
+        assertEquals(skipped, preview.get("cad_floor_candidates"));
+        assertEquals(skipped, preview.get("cad_info_point_candidates"));
+    }
+
+    @Test void reviewListsOnlyExistingCodesFromThisDrawingUntilPublished() {
+        transactions.execute(status -> upload(queue, building));
+        verifyWorkingCoordinates(jdbc, imports);
+        long job = jdbc.queryForObject("select id from cad_import_jobs", Long.class);
+        jdbc.update("update cad_info_point_candidates set proposed_code='CAD-01'");
+        jdbc.update("insert into info_points(code, name) values ('CAD-01', '点位'), ('OTHER-01', '其他点位')");
+        assertEquals(List.of("CAD-01"), imports.detail(job).get("existingPointCodes"));
+        jdbc.update("update cad_import_jobs set status='PUBLISHED'");
+        assertEquals(List.of(), imports.detail(job).get("existingPointCodes"));
+    }
+
     @Test void confirmsIncompleteDraftButBlocksPublicationAndRollsBackWrongScope() {
         transactions.execute(status -> upload(queue, building));
         verifyWorkingCoordinates(jdbc, imports);
@@ -147,6 +173,14 @@ class CadUploadPostgresTest {
     }
 
     @Test void matchingFrameKeepsExistingMapAndReusesItsIdentityByDefault() {
+        verifySameFramePublication(false);
+    }
+
+    @Test void updatedFrameRebindsPointsWithoutChangingIdentityOrCoordinates() {
+        verifySameFramePublication(true);
+    }
+
+    private void verifySameFramePublication(boolean update) {
         transactions.execute(status -> upload(queue, building));
         verifyWorkingCoordinates(jdbc, imports);
         long job = jdbc.queryForObject("select id from cad_import_jobs", Long.class);
@@ -159,16 +193,25 @@ class CadUploadPostgresTest {
             select ?, 'old', '/old.svg', s.id, j.checksum_sha256, s.bounds_json
             from cad_import_sheets s join cad_import_jobs j on j.id=s.job_id returning id
             """, Long.class, target);
+        long point = jdbc.queryForObject("""
+            insert into info_points(floor_id, map_asset_id, code, name, x_percent, y_percent)
+            values (?, ?, 'OLD-1', '现有点', 24, 68) returning id
+            """, Long.class, target, old);
         jdbc.update("update cad_import_jobs set status='NEEDS_REVIEW', review_version=1");
         jdbc.update("update cad_info_point_candidates set selected=false, action='SKIP'");
-        var mapping = Map.of("id", floor, "action", "MATCH", "targetFloorId", target,
+        var mapping = new java.util.HashMap<String, Object>(Map.of("id", floor, "action", "MATCH", "targetFloorId", target,
             "proposedName", "一层", "proposedFloorNo", 1, "primarySheetId", sheet, "selected", true,
-            "mappingAcknowledged", true, "expectedMapId", old);
+            "mappingAcknowledged", true, "expectedMapId", old));
+        if (update) mapping.put("mapPolicy", "UPDATE");
         transactions.execute(status -> imports.review(job, Map.of("reviewVersion", 1, "floors", List.of(mapping)), "qa"));
         assertEquals("[]", imports.previewPublish(job).get("issues").toString());
         transactions.execute(status -> imports.publish(job, 2L, "qa", Map.of()));
-        assertEquals(List.of(old), jdbc.queryForList("select id from map_assets", Long.class));
-        assertEquals(true, jdbc.queryForObject("select is_active from map_assets", Boolean.class));
+        assertEquals(update ? 2 : 1, jdbc.queryForObject("select count(*) from map_assets", Integer.class));
+        assertEquals(!update, jdbc.queryForObject("select is_active from map_assets where id=?", Boolean.class, old));
+        assertEquals(true, jdbc.queryForObject("""
+            select m.is_active and p.x_percent=24 and p.y_percent=68 and p.code='OLD-1'
+            from info_points p join map_assets m on m.id=p.map_asset_id where p.id=?
+            """, Boolean.class, point));
     }
 
     @Test void mapPlanBindsExistingVersionBlocksUnknownCoordinatesAndProtectsPublish() {
