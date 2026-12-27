@@ -357,3 +357,9 @@ where conrelid='planned_port_links'::regclass and contype='f';
 先在生产等效副本备份并演练 V34，记录 nms_mac_snapshots 行数、索引构建锁等待、磁盘增长、采集窗口、历史 scan_results 和既有链路 ID。前后端同步升级，旧版本退场后再启用 IP 采集源。保留旧镜像、数据库及密钥备份。回退前停采集、关闭新增 IP 源并核对新增数据，禁止直接删除观测或重写已发布迁移。
 
 沿用原轮询开关、超时、任务队列及 APP_ACCESS_CREDENTIAL_KEY。设备先默认探测，再按[配置契约](INTERFACES.md#mib-01-标准-mib)授权网关和必要的 VLAN 上下文。没有已核准网络客户时不启用跨设备 IP 关联。SNMP v1/v2c 仅用于受控管理网。依照[现场清单](changes/2026-12-21-mib.md#现场准入)核对覆盖和负载。
+
+## GIS-01 园区总图升级
+
+V39 首次交付须按上文“首次构建或 CAD 有更新”同时重建 cad-converter、backend、frontend。备份 PostgreSQL 与 HOST_UPLOAD_DIR，保留共享目录下的隐藏文件。后端和转换器必须共用 APP_UPLOAD_DIR 对应挂载，禁止对外暴露转换器及 .cad-runs。园区源图位于 .cad-runs/campus-sources，不可按临时缓存删除。新 Nginx 配置对总图上传等待 110 秒，外层网关需匹配文件大小与超时。
+
+转换器 Docker 构建增加 node:22-bookworm-slim 阶段及 npm ci，按 [lock](../cad-converter/dwg/package-lock.json) 获取 @mlightcad/libredwg-web 0.10.1（GPL-3.0）。构建时加载 WASM，自建环境提前准备对应镜像、npm 包及原有依赖。本地非 Docker 启动时使用 Node 22，在 cad-converter/dwg 下执行 `npm ci --ignore-scripts`，再按原流程启动 Python 服务。运行期不依赖外部地图服务。升级后以授权 DWG 与 DXF 验证 [GIS 回归](regression/campus.md)，单独检查容器资源限制及现场图元覆盖率。

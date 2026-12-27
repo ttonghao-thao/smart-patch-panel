@@ -83,6 +83,8 @@ public final class MenuAccess {
         if (path.matches("/dtus/(firmware/upload|[0-9]+/ota-.*)")) return menus.contains(FIRMWARE);
         if (path.matches("/devices/([0-9]+/rack-(placement|position)|available-for-rack|dtu-options-for-rack)"))
             return menus.contains("/racks");
+        if ("VIEWER".equals(user.getRole()) && path.startsWith("/cad/campuses"))
+            return read && menus.contains(CAD) && path.matches("/cad/campuses(/[0-9]+)?");
         if (path.startsWith("/cad/floors/") && read && menus.contains(BUILDING)) return true;
         if (path.startsWith("/mqtt/broadcast/config")) return menus.contains(SETTINGS);
         if (path.equals("/exports/info-points")) return read && menus.contains(POINTS);

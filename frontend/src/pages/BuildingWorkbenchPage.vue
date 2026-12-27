@@ -658,6 +658,8 @@ async function reloadAll() {
 }
 
 async function initializeWorkbench() {
+  const requestedBuilding = Number(route.query.buildingId || 0);
+  if (requestedBuilding > 0) selectedBuildingId.value = requestedBuilding;
   const requestedFloorId = Number(route.query.floorId || 0);
   if (requestedFloorId > 0) {
     const { data } = await http.get<{ records: Record<string, unknown>[] }>('/floors/options');

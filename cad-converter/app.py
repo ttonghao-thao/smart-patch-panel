@@ -11,6 +11,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -286,6 +287,51 @@ async def convert(request: Request):
     if outcome["status"] == 200:
         return FileResponse(output / "result.json", media_type="application/json")
     return JSONResponse({"message": outcome.get("message", "CAD 识别失败")}, outcome["status"])
+
+
+def campus_job(source: Path):
+    runs = root_path() / ".cad-runs"
+    runs.mkdir(mode=0o700, exist_ok=True)
+    with (runs / "converter.lock").open("a+b") as lease:
+        try:
+            fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return JSONResponse({"message": "转换器忙"}, 503)
+        memory_limit = memory_budget(setting("CAD_MAX_PROCESS_MEMORY_MB", 3584, 4096) * 1024**2)
+        work_limit = setting("CAD_MAX_WORK_DIR_MB", 2048, 2048) * 1024**2
+        deadline = time.monotonic() + min(90, setting("CAD_PARSE_TIMEOUT_SECONDS", 600, 600))
+        with tempfile.TemporaryDirectory(dir=runs) as folder:
+            proc = subprocess.Popen([sys.executable, "-m", "cad_engine.campus", str(source), folder,
+                                     source.with_suffix(".layer").read_text(encoding="utf8")],
+                                    cwd=APP_ROOT, start_new_session=True, stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.DEVNULL)
+            try:
+                while proc.poll() is None:
+                    if time.monotonic() >= deadline:
+                        return JSONResponse({"message": "总图解析超时"}, 504)
+                    if (group_rss(proc.pid) > memory_limit or working_size(Path(folder)) > work_limit
+                            or shutil.disk_usage(folder).free < MIN_FREE_WORK_BYTES):
+                        return JSONResponse({"message": "总图超出转换资源预算"}, 422)
+                    time.sleep(.15)
+                code = proc.returncode
+            finally:
+                if proc.poll() is None:
+                    stop_group(proc)
+            result = Path(folder, "campus.json")
+            if code or not result.is_file():
+                error = Path(folder, "error.txt")
+                return JSONResponse({"message": error.read_text() if error.is_file() else "无法解析总图，请导出标准 DXF"}, 422)
+            return JSONResponse(json.loads(result.read_bytes()))
+
+
+@app.post("/convert/campus/{filename}")
+async def convert_campus(filename: str):
+    if not re.fullmatch(r"[a-f0-9]{32}\.(dwg|dxf)", filename):
+        return JSONResponse({"message": "总图标识错误"}, 400)
+    source = root_path() / ".cad-runs" / "campus-sources" / filename
+    if source.resolve() != source or not source.is_file() or not source.with_suffix(".layer").is_file():
+        return JSONResponse({"message": "总图文件不存在"}, 404)
+    return await asyncio.to_thread(campus_job, source)
 
 
 if __name__ == "__main__":

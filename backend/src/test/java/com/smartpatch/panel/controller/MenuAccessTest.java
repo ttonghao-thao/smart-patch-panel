@@ -10,6 +10,20 @@ class MenuAccessTest {
     private final User user = new User();
 
     @Test
+    void campusDraftsRequireCadEditor() {
+        user.setRole("VIEWER");
+        user.setMenuPaths("/cad-imports");
+        assertThat(MenuAccess.allows(user, "GET", "/cad/campuses/8")).isTrue();
+        assertThat(MenuAccess.allows(user, "GET", "/cad/campuses/8/draft")).isFalse();
+        assertThat(MenuAccess.allows(user, "GET", "/cad/campuses/drafts")).isFalse();
+        assertThat(MenuAccess.allows(user, "POST", "/cad/campuses/8/publish")).isFalse();
+        user.setRole("ADMIN");
+        assertThat(MenuAccess.allows(user, "PUT", "/cad/campuses/8/draft")).isTrue();
+        user.setMenuPaths("/building-workbench");
+        assertThat(MenuAccess.allows(user, "GET", "/cad/campuses")).isFalse();
+    }
+
+    @Test
     void onlyFixedAdminManagesUsers() {
         user.setRole("SUPER_ADMIN");
         user.setUsername("other");

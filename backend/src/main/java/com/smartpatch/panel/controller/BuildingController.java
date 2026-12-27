@@ -95,6 +95,15 @@ public class BuildingController extends BaseCrudController<Building> {
         if (buildingMapper.selectById(id) == null) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Resource not found");
         }
+        jdbcTemplate.queryForList("select id from buildings where id=? for update", Long.class, id);
+        var plans = jdbcTemplate.queryForList("""
+            select p.name from campus_building_refs r join campus_plans p on p.id=r.plan_id
+            where r.building_id=? order by p.id limit 5
+            """, String.class, id);
+        if (!plans.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                "楼栋仍被园区草稿或发布版引用，请先解除关联并发布：" + String.join("、", plans));
+        }
         cleanBuildingResources(id);
         int deleted = buildingMapper.deleteById(id);
         if (deleted == 0) {

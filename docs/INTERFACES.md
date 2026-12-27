@@ -504,3 +504,17 @@ ADMIN / SUPER_ADMIN 以 `/api/racks/{rackId}/mapping-sync/dtus/{dtuId}/live-prev
 - 登录用户 POST `/api/search/global` 为只读。JSON 请求 keyword 去首尾空白后 1～128 字符，page 从 1 开始，size 为 1～100。type 省略、空串或 null 为预览，每类最多 3 条，整体最多 8 条。ALL、INFO_POINT、ROOM、RACK、DEVICE、SCAN_RESULT 为分页模式。非法范围返回 400。原 GET `/api/search` 和 GET `/api/search/global` 保持兼容。
 - 返回 records 与布尔 hasMore。记录含 type、id、code、label、location、reason、floor_id、room_id、job_id、observed_at、point_count，非适用字段可空。score、预览 pos 与 group_size 仅用于排序和分组。id 为对应类型的数据库主键。扫描时间取 snapshot_time，历史观测单列。新入口不将关键词写入跳转 URL。
 - 信息点分页 keyword 保留原位置和备注条件，增加档案、用途和空间检索。GET `/api/scan-jobs/{id}/results` 新增可选 resultId，与任务 ID 和已有筛选条件取交集，未提供时行为不变。
+
+## 园区总图 REST
+
+[CampusController](../backend/src/main/java/com/smartpatch/panel/controller/CampusController.java) 路径以 `/api/cad/campuses` 为根。继承 CAD 菜单。只读角色仅可 GET 根列表、GET `/{id}` 发布快照。楼栋选项沿用 `GET /api/buildings/options`。以下操作仅授权管理员可用。
+
+| 操作 | 输入与结果 |
+|---|---|
+| GET /drafts、/{id}/draft、/{id}/history | 草稿列表、最新快照、最近 100 条版本摘要 |
+| POST 根路径 | multipart name、file、可选 layer 指定通信图层。换图额外提供 planId 与 version。返回园区 ID |
+| POST /{id}/routes?version= | JSON a、z 为楼栋对象下标，start、end 为可空入楼段下标，via 为必经段下标集合，tolerance 为图幅千分比。返回至多八条候选，含 points、segments、gap、joins、crossings |
+| PUT /{id}/draft | version 与完整 state，保存草稿。楼栋绑定指向真实 buildingId。各缆恰好 12 芯，每芯含 status、aPort、zPort、remark |
+| POST /{id}/publish?version=、/{id}/restore/{target}?version= | 发布或恢复到新草稿，返回新版本号 |
+
+[数据类型](../frontend/src/types/campus.ts)和[后端复验](../backend/src/main/java/com/smartpatch/panel/service/CampusService.java)。管线索引按原图后接手绘管段，从 0 起。候选搜索有预算限制，最多 2000 段、12 个必经段、单路径 512 段，容差 0～20。无候选时应调整选段和图层。400 参数或复核缺失，409 名称、版本、楼栋引用或换图冲突，422 提取失败，502/503 转换器不可用或忙。转换器内部 POST `/convert/campus/{filename}` 只接收受限共享文件名。

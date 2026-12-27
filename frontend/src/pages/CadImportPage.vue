@@ -1662,6 +1662,7 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
         <el-button @click="panel = 'rules'">高级设置</el-button>
         <span class="upload-tip">DWG / DXF · 最大 256 MiB</span>
         </template>
+        <el-button type="primary" plain @click="router.push('/cad-imports/campus')">园区光缆</el-button>
         <el-button class="cad-help-link" link type="primary" @click="openHelp">CAD识别使用帮助</el-button>
       </div>
     </el-card>

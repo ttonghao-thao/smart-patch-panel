@@ -2421,7 +2421,7 @@ public class CadImportService {
         }
     }
 
-    private String validateDxf(MultipartFile file) throws IOException {
+    String validateDxf(MultipartFile file) throws IOException {
         if (file == null || file.isEmpty() || file.getSize() > properties.getMaxFileSizeBytes()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "CAD 文件为空或超过上传大小限制");
         }

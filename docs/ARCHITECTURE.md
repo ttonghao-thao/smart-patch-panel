@@ -2,6 +2,10 @@
 
 本文记录当前组件职责、运行拓扑和事务边界。对象语义见 [DOMAIN_MODEL](DOMAIN_MODEL.md)，接口见 [INTERFACES](INTERFACES.md)，版本演进见 [历史基线](archive/baseline-2026-09-12/reports/CURRENT_STATE.md)。
 
+## 园区总图
+
+CAD 菜单子页 → CampusController → CampusImport 调用共享目录的转换器。总图只占用一次转换器互斥锁，忙时返回 503，不写楼层队列。Python 复用现有校验、DXF 审计和 Drawing；园区 DWG 在独立 Node 进程内展开为普通模型数据。总图进程组受内存、磁盘和最多 90 秒超时约束。解析完成后由 CampusService 事务写入图纸及首版草稿。失败清理上传文件，已提交原图按版本保留。CampusRouting 在后端生成候选，保存和发布按服务端图元重新验证。读取版本时返回持久化折线，浏览器不自行推算连接。见[实施与验收](changes/2026-12-27-gis01.md)。
+
 ## 运行模块
 
 ```mermaid

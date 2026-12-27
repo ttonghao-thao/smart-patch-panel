@@ -405,6 +405,7 @@ onUnmounted(() => {
         <header class="panel-header twin-header">
           <div><h2 id="screen-twin">楼宇数字孪生</h2><p v-if="selectedBuilding">{{ selectedBuilding.name }} · {{ count(selectedBuilding.floor_count) }} 层 · {{ count(selectedBuilding.rack_count) }} 机柜</p></div>
           <div class="twin-header-status">
+            <MenuLink to="/cad-imports/campus?published=1" class="screen-button">园区光缆</MenuLink>
             <span v-if="sceneStale" class="tone-warning" role="status">{{ currentScene ? '楼栋数据过期' : '楼栋加载失败' }}</span>
           </div>
         </header>
