@@ -121,8 +121,8 @@ function drawMarkers() {
       ? new Icon({src:markerImage(catalog.lookup(marker.serviceType),marker.confirmed), declutterMode:'none', scale:selected ? .44 : .32, anchor:[.5,.5]})
       : new CircleStyle({ radius: selected ? 9 : 5, fill: new Fill({ color: marker.confirmed ? '#16804a' : '#df6b16' }), stroke: new Stroke({ color: '#fff', width: 2 }) });
     // Batch proposals wear a ring so the reviewer can spot every candidate a list would change.
-    const ring = marker.highlight ? new Style({ image: new CircleStyle({ radius: 15, fill: undefined, stroke: new Stroke({ color: '#2563eb', width: 3 }) }) }) : undefined;
-    const caption = selected || marker.highlight ? new Style({ text: new Text({ text: marker.label, offsetY: -18, fill: new Fill({ color: '#111' }), stroke: new Stroke({ color: '#fff', width: 3 }) }) }) : undefined;
+    const ring = marker.highlight || selected ? new Style({ image: new CircleStyle({ radius: 15, declutterMode: 'none', fill: undefined, stroke: new Stroke({ color: '#2563eb', width: 3 }) }) }) : undefined;
+    const caption = selected || marker.highlight ? new Style({ text: new Text({ text: marker.label, declutterMode: selected ? 'none' : 'declutter', offsetY: -18, fill: new Fill({ color: '#111' }), stroke: new Stroke({ color: '#fff', width: 3 }) }) }) : undefined;
     const styles = [new Style({ image, zIndex: 2 })];
     if (ring) styles.push(ring);
     if (caption) styles.push(caption);

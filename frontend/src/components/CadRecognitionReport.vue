@@ -135,7 +135,7 @@ watch(() => report.value?.adoptions, () => { choices.value = choices.value.filte
       <el-button v-if="report?.reparseDiff && adoptable" class="metrics" type="primary" :disabled="!choices.length || choices.length > maxChoices"
         @click="emit('adopt', token, choices)">采纳选中的 {{ choices.length }} 项差异</el-button>
       <span v-if="choices.length > maxChoices" class="metric-item">每次最多提交 {{ maxChoices }} 项，请分批采纳。</span>
-      <p>当前候选成果 · {{ issues.length }} 条诊断</p>
+      <p>当前候选成果 · {{ issues.length }} 条诊断 · 以下为复核提示，发布阻断见关联与发布</p>
       <details v-for="group in issueGroups" :key="group.name" class="metrics">
         <summary>{{ group.name }} · {{ group.rows.length }} 条</summary>
         <el-table :data="group.rows" max-height="450">
