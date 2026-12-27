@@ -124,11 +124,23 @@ public class CadImportService {
         });
     }
 
+    @Transactional
+    public void deleteRecord(Long id, String operator) {
+        var job = lockJob(id);
+        if (java.util.Set.of("QUEUED", "PARSING", "PUBLISHING").contains(job.get("status"))
+            || count("select count(*) from cad_parse_runs where job_id = ? and status in ('QUEUED','RUNNING')", id) > 0) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "任务处理中，请等待完成或取消识别后再删除");
+        }
+        jdbcTemplate.update("update cad_import_jobs set deleted_at = now(), updated_at = now() where id = ?", id);
+        auditService.log(operator, "CAD_IMPORT_DELETE", "CAD_IMPORT_JOB", id,
+            Map.of("jobNo", job.get("jobNo"), "status", job.get("status")), "SUCCESS", "已删除图纸识别记录，保留原图和发布成果");
+    }
+
     public List<Map<String, Object>> list(Long buildingId) {
         List<Object> args = new ArrayList<>();
-        String where = "";
+        String where = " where job.deleted_at is null";
         if (buildingId != null) {
-            where = " where job.building_id = ?";
+            where += " and job.building_id = ?";
             args.add(buildingId);
         }
         return jdbcTemplate.queryForList(
@@ -153,7 +165,7 @@ public class CadImportService {
             select rule.source_pattern as "sourcePattern", rule.service_type as "serviceType"
             from cad_recognition_rules rule
             join cad_import_jobs job on job.building_id = rule.building_id
-            where job.id = ? and rule.enabled = true
+            where job.deleted_at is null and job.id = ? and rule.enabled = true
             order by rule.id
             """,
             jobId
@@ -2390,7 +2402,7 @@ public class CadImportService {
                        job.published_by as "publishedBy", job.published_at as "publishedAt",
                        job.created_at as "createdAt", job.updated_at as "updatedAt"
                 from cad_import_jobs job join buildings b on b.id = job.building_id
-                where job.id = ?
+                where job.deleted_at is null and job.id = ?
                 """, id
         );
         if (rows.isEmpty()) {
@@ -2406,7 +2418,7 @@ public class CadImportService {
                        b.code as "buildingCode", job.checksum_sha256 as "checksumSha256",
                        job.source_file_url as "sourceFileUrl", job.status, job.parse_token as "parseToken", job.v2_result_token::text as "resultToken", job.progress, job.review_version as "reviewVersion"
                 from cad_import_jobs job join buildings b on b.id = job.building_id
-                where job.id = ? for update of job
+                where job.deleted_at is null and job.id = ? for update of job
                 """, id
         );
         if (rows.isEmpty()) {

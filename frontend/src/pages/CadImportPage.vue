@@ -1299,6 +1299,30 @@ async function toggleJob(row: CadJob) {
     try { await ElMessageBox.confirm('当前复核修改尚未保存，是否放弃修改并收起任务？', '未保存修改', { type: 'warning' }); }
     catch { return; }
   }
+  closeRecord();
+}
+
+const removingRecord = ref<number>();
+async function removeRecord(row: CadJob) {
+  if (removingRecord.value != null) return;
+  removingRecord.value = row.id;
+  try {
+    const warning = detail.value?.id === row.id && dirty.value ? '未保存的复核修改将丢失。' : '';
+    await ElMessageBox.confirm(
+      `确定删除「${row.originalFileName}」的识别记录（${row.jobNo}）？${warning}删除后无法再复核，原图和已发布的台账、底图保留。`,
+      '删除识别记录', { type: 'warning', confirmButtonText: '确认删除', cancelButtonText: '取消' });
+    await http.delete(`/cad/imports/${row.id}`);
+    jobs.value = jobs.value.filter(job => job.id !== row.id);
+    if (detail.value?.id === row.id) closeRecord();
+    ElMessage.success('识别记录已删除');
+  } catch (error) {
+    if (error !== 'cancel' && error !== 'close') ElMessage.error(readApiErrorMessage(error, '删除识别记录失败'));
+  } finally {
+    removingRecord.value = undefined;
+  }
+}
+
+function closeRecord() {
   if (pollTimer) window.clearTimeout(pollTimer);
   pollTimer = undefined;
   jobGeneration++;
@@ -1675,8 +1699,11 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
         <el-table-column label="大小" width="98"><template #default="{ row }">{{ formatSize(row.fileSize) }}</template></el-table-column>
         <el-table-column label="状态" width="98"><template #default="{ row }"><el-tag :type="statusType(row.status)">{{ statusLabels[row.status] || row.status }}</el-tag></template></el-table-column>
         <el-table-column label="进度" width="132"><template #default="{ row }"><span v-if="['NEEDS_REVIEW','READY_TO_PUBLISH','PUBLISHED'].includes(row.status)">识别完成</span><el-progress v-else :percentage="row.progress" /></template></el-table-column>
-        <el-table-column label="操作" width="238" fixed="right"><template #default="{ row }"><el-button link type="primary" @click="toggleJob(row)">{{ detail?.id === row.id ? '收起' : '查看' }}</el-button><el-button link type="primary" @click="showJob(row, true)">查看识别报告</el-button>
-          <el-button link type="primary" @click="showJob(row, false)">进入复核</el-button></template></el-table-column>
+        <el-table-column label="操作" width="300" fixed="right"><template #default="{ row }"><el-button link type="primary" @click="toggleJob(row)">{{ detail?.id === row.id ? '收起' : '查看' }}</el-button><el-button link type="primary" @click="showJob(row, true)">查看识别报告</el-button>
+          <el-button link type="primary" @click="showJob(row, false)">进入复核</el-button>
+          <el-button v-if="canOperate" link type="danger" :loading="removingRecord === row.id"
+            :disabled="loading || saving || publishing || ['QUEUED', 'PARSING', 'PUBLISHING'].includes(row.status)"
+            @dblclick.stop @click.stop="removeRecord(row)">删除</el-button></template></el-table-column>
       </el-table>
     </el-card>
 

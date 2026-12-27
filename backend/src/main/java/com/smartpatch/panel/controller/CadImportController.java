@@ -40,6 +40,12 @@ public class CadImportController {
         return service.list(buildingId);
     }
 
+    @DeleteMapping("/{id}")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
+    public void deleteRecord(@PathVariable Long id, Principal principal) {
+        service.deleteRecord(id, operator(principal));
+    }
+
     @GetMapping("/{id}")
     public Map<String, Object> detail(@PathVariable Long id) {
         return service.detail(id);
@@ -184,6 +190,7 @@ public class CadImportController {
 
     @GetMapping("/{id}/geometry")
     public Map<String, Object> geometry(@PathVariable Long id, @RequestParam Long sheetId) {
+        service.jobMetadata(id);
         return recognition.geometry(id, sheetId);
     }
 

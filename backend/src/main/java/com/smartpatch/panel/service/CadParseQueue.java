@@ -287,7 +287,7 @@ public class CadParseQueue {
                 case when r.status = 'QUEUED' then (select count(*) from cad_parse_runs q where q.status = 'QUEUED'
                     and (q.queued_at, q.id) <= (r.queued_at, r.id)) end as "queuePosition"
             from cad_import_jobs j left join cad_parse_runs r on r.job_id = j.id and r.parse_token::text = j.parse_token
-            where j.id = ?
+            where j.id = ? and j.deleted_at is null
             """, id);
         if (result.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "CAD 任务不存在");

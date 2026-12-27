@@ -81,6 +81,24 @@ class CadUploadPostgresTest {
         }
     }
 
+    @Test void deleteRecordProtectsQueueAndRetainsSource() {
+        transactions.execute(status -> upload(queue, building));
+        long job = jdbc.queryForObject("select id from cad_import_jobs", Long.class);
+        assertEquals(409, assertThrows(ResponseStatusException.class, () ->
+            transactions.executeWithoutResult(status -> imports.deleteRecord(job, "admin"))).getStatusCode().value());
+        transactions.executeWithoutResult(status -> queue.cancel(job, "admin"));
+        Path source = imports.sourcePath(job);
+        transactions.executeWithoutResult(status -> imports.deleteRecord(job, "admin"));
+        assertEquals(0, imports.list(null).size());
+        assertEquals(0, imports.list(building).size());
+        assertEquals(404, assertThrows(ResponseStatusException.class, () -> imports.detail(job)).getStatusCode().value());
+        assertThrows(ResponseStatusException.class, () -> queue.progress(job));
+        assertThrows(ResponseStatusException.class, () -> imports.lockJob(job));
+        assertThrows(ResponseStatusException.class, () -> imports.jobMetadata(job));
+        assertThrows(ResponseStatusException.class, () -> imports.sourcePath(job));
+        assertEquals(true, java.nio.file.Files.exists(source));
+    }
+
     @Test void concurrentQueueRejectionAndRollbackLeaveNoUntrackedUpload() throws Exception {
         var start = new CountDownLatch(1);
         var workers = Executors.newFixedThreadPool(4);

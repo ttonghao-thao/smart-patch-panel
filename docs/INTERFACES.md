@@ -265,6 +265,7 @@ GET `/api/reports/{type}`、`/{type}/export`和`/{type}/drilldown`使用相同�
 
 [CAD-15](SPP-cad-review-design.md) 沿用 V37、原有路径和权限。以下差异优先于 CAD-13。
 
+- `DELETE /api/cad/imports/{id}` 需 CAD 菜单及 ADMIN 或 SUPER_ADMIN。成功返回 200 空响应。V40 以 cad_import_jobs.deleted_at 标记删除并写 CAD_IMPORT_DELETE 审计，保留文件、发布资产及外键。处理中返回 409，不存在或已删除返回 404。
 - `PUT /cad/imports/{id}/review` 的 confirmation 可附带 roomCandidateId 表示人工分配。rooms 传空数组，points 传本次所选 ID，草稿点位同时提交目标房间和 confirmed=true。事务检查目标楼层、房间、点位范围与实际保存结果。失败整次回滚。assistance 的 ASSIGN_ROOM 仍为只读核对。
 - `GET /cad/imports/{id}/publish-preview` 与 `POST /cad/imports/{id}/publish` 增加可选 query 参数 floorCandidateId（候选 ID）。预览返回 floorCandidateIds，页面核对单一目标后提交同一范围及 reviewVersion。服务端锁任务、楼栋、目标层及底图，重验范围、容量、归属、编号和图纸。NEEDS_REVIEW 或 READY_TO_PUBLISH 均可提交合格单层。未传范围时保留原整批流程，已有单层发布后拒绝整批重发。
 - 每次提交成功递增 reviewVersion。详情 floors[].publishedFloorId 为正式楼层 ID，后续草稿排除已发布楼层、图纸和候选。重复提交和旧版本返回 409。summary.publishResult 为最近批次，reviewIssues 反映剩余范围。所有纳入层完成后状态为 PUBLISHED，之前按剩余校验结果返回 NEEDS_REVIEW 或 READY_TO_PUBLISH。正式点位页面复用 GET /info-points 的 floorId 筛选。

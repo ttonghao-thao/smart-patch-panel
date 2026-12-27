@@ -486,7 +486,7 @@ public class CadRecognitionData {
         String table = groups ? "cad_unknown_symbol_groups" : "cad_recognition_issues";
         return jdbc.query("""
             select x.payload::text from %s x join cad_parse_runs r on r.id = x.run_id
-                join cad_import_jobs j on j.id = r.job_id
+                join cad_import_jobs j on j.id = r.job_id and j.deleted_at is null
                 where r.job_id = ? and r.parse_token = j.v2_result_token order by x.id
             """.formatted(table), (rs, index) -> object(rs.getString(1)), jobId);
     }

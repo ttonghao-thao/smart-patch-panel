@@ -7,6 +7,7 @@ import {
   Expand,
   Fold,
   Location,
+  MapLocation,
   Memo,
   Monitor,
   OfficeBuilding,
@@ -88,6 +89,7 @@ const menuGroups: Array<{ title: string; items: MenuItem[] }> = [
     title: '资源台账',
     items: [
       { path: '/building-workbench', label: '楼栋管理', icon: OfficeBuilding },
+      { path: '/cad-imports/campus', label: 'GIS园区地图', icon: MapLocation },
       { path: '/cad-imports', label: 'CAD图纸识别', icon: Upload },
       { path: '/racks', label: '机柜管理', icon: Operation },
       { path: '/devices', label: '设备管理', icon: Cpu },

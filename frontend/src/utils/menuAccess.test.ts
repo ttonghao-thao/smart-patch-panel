@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { assignableMenus, canView } from './menuAccess';
+import { assignableMenus, canView, menuOwner } from './menuAccess';
 import layout from '../layout/AdminLayout.vue?raw';
 
 describe('account menus', () => {
   it('offers every business menu once and never offers user management', () => {
     const primary = layout.slice(layout.indexOf('const menuGroups'), layout.indexOf('const basicDataNavigation'));
     const paths = Array.from(primary.matchAll(/path: '([^']+)'/g), match => match[1]);
-    expect(assignableMenus).toEqual(paths.filter(path => path !== '/users'));
+    expect(paths.slice(2, 5)).toEqual(["/building-workbench", "/cad-imports/campus", "/cad-imports"]);
+    expect(assignableMenus).toEqual([...new Set(paths.filter(path => path !== '/users').map(menuOwner))]);
     expect(canView({ username: 'admin', role: 'SUPER_ADMIN' }, '/users')).toBe(true);
     expect(canView({ username: 'other', role: 'SUPER_ADMIN' }, '/users')).toBe(false);
   });

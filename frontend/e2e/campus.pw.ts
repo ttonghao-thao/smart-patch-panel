@@ -68,3 +68,27 @@ test('CAD viewer only reads the published campus', async ({ page }) => {
   await expect(page.getByRole('button', { name: /发布总图|导入园区|换图|编辑路由/ })).toHaveCount(0);
   expect(writes).toHaveLength(0);
 });
+
+test('GIS navigation and CAD record deletion with confirmation and conflict', async ({ page }) => {
+  await setup(page, 'ADMIN');
+  await expect(page.getByRole('menuitem', { name: 'GIS园区地图' })).toHaveAttribute('aria-current', 'page');
+  await page.route('**/api/cad/imports', r => r.fulfill({ json: [
+    { id: 12, jobNo: 'CAD12', originalFileName: 'sample.dwg', status: 'PUBLISHED' }
+  ] }));
+  let calls = 0;
+  await page.route('**/api/cad/imports/12', r => {
+    expect(r.request().method()).toBe('DELETE');
+    return ++calls === 1 ? r.fulfill({ status: 409, json: { message: '任务处理中' } }) : r.fulfill({ status: 204 });
+  });
+  await page.getByRole('menuitem', { name: 'CAD图纸识别' }).click();
+  const row = page.getByRole('row').filter({ hasText: 'CAD12' });
+  for (const action of ['取消', '确认删除', '确认删除']) {
+    await row.getByText('删除', { exact: true }).click();
+    await page.getByRole('button', { name: action, exact: true }).click();
+    if (action === '取消') expect(calls).toBe(0);
+  }
+  await expect(row).toHaveCount(0);
+  expect(calls).toBe(2);
+  await page.getByRole('menuitem', { name: 'GIS园区地图' }).click();
+  await expect(page.locator('.campus-canvas')).toBeVisible();
+});

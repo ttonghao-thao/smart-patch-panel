@@ -110,6 +110,8 @@ test('corrects two jobs with the same detected floor and previews the saved floo
 test('shows CAD floor assignments to read-only users without an adjustment action', async ({ page }) => {
   const writes = await installCadApi(page, 'VIEWER');
   await page.goto('/cad-imports');
+  await expect(page.getByRole("row").filter({ hasText: "二层.dxf" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "删除", exact: true })).toHaveCount(0);
   await openTask(page, '二层.dxf');
   await expect(page.locator('.floor-review-summary')).toContainText('默认弱电平面图');
   await expect(page.getByRole('button', { name: '编辑楼层' })).toHaveCount(0);
