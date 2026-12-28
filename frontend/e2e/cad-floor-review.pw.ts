@@ -6,7 +6,7 @@ function cadJob(id: number, title: string) {
   return {
     id, jobNo: `CAD-${id}`, originalFileName: `${title}.dxf`, buildingId: 1, buildingName: '测试楼栋',
     fileSize: 4096, progress: 70, status: 'NEEDS_REVIEW', reviewVersion: 1, summary: {},
-    existingFloors: [{ id: 1, floorNo: 1, name: '首层' }, { id: 4, floorNo: 4, name: '办公层' }],
+    existingFloors: [{ id: 1, floorNo: 1, name: '首层' }, { id: 4, floorNo: 4, name: '办公层', mapId: 88, mapVersion: 3, roomCount: 1, pointCount: 2, rackCount: 0 }],
     existingRooms: [], floorCapacity: { configured: 5, existing: 2 },
     floors: [{ id, detectedLabel: '1层', proposedName: '1层', proposedFloorNo: 1, action: 'CREATE',
       primarySheetId, selected: true, rooms: [], points: [] }],
@@ -44,7 +44,7 @@ async function installCadApi(page: Page, role = 'ADMIN', jobs = [cadJob(21, '二
       job.reviewVersion++;
       job.status = 'READY_TO_PUBLISH';
     }
-    if (match[2] === 'publish-preview') return route.fulfill({ json: { reviewVersion: job.reviewVersion, issues: [], switches: [], changes: {} } });
+    if (match[2] === 'publish-preview') return route.fulfill({ json: { reviewVersion: job.reviewVersion, floorCandidateIds: [job.id], issues: [], switches: [], changes: {} } });
     if (match[2] === 'report') return route.fulfill({ json: { runs: [] } });
     if (['issues', 'unknown-symbols'].includes(match[2])) return route.fulfill({ json: [] });
     return route.fulfill({ json: job });
@@ -105,8 +105,8 @@ test('corrects two jobs with the same detected floor and previews the saved floo
     sheets: [{ id: 210, primaryFloorPlan: false }, { id: 211, primaryFloorPlan: true }, { id: 212 }, { id: 213 }] } });
   await page.reload();
   await openTask(page, '二层.dxf');
-  await page.getByRole('button', { name: '关联与发布' }).click();
-  await page.getByRole('button', { name: '发布预览' }).click();
+  await expect(page.getByRole('button', { name: '关联与发布' })).toHaveCount(0);
+  await page.getByRole('button', { name: '确认本层并更新台账' }).click();
   const preview = page.getByRole('dialog', { name: '核对更新内容' });
   await expect(preview).toContainText('新建 2层（楼层号 2）');
   await expect(preview).toContainText('建筑户型平面图');
@@ -115,18 +115,19 @@ test('corrects two jobs with the same detected floor and previews the saved floo
   await expect(preview.getByRole('button', { name: '确认更新台账' })).toBeEnabled();
   await preview.getByRole('button', { name: '返回复核' }).click();
 
-  await page.keyboard.press('Escape');
   await openTask(page, '四层.dxf');
-  await page.getByRole('button', { name: '关联与发布' }).click();
-  await page.getByRole('button', { name: '调整楼层与户型' }).click();
+  await page.getByRole('button', { name: '编辑楼层' }).click();
   await dialog.getByText('关联已有楼层', { exact: true }).click();
-  await dialog.locator('.el-form-item').filter({ hasText: '已有楼层' }).locator('.el-select__wrapper').click();
+  await dialog.locator('.el-form-item').filter({ hasText: /^已有楼层/ }).locator('.el-select__wrapper').click();
   await page.getByRole('option', { name: '办公层（楼层号 4）' }).click();
+  await expect(dialog).toContainText('原图 V3');
+  await expect(dialog.getByRole('radio', { name: /更新为右侧主图/ })).toBeChecked();
+  await dialog.getByText('保留原户型图', { exact: true }).click();
   await dialog.getByRole('button', { name: '应用到复核' }).click();
-  await page.getByRole('dialog', { name: '关联与发布' }).getByRole('button', { name: '保存草稿' }).click();
+  await page.getByRole('button', { name: '保存草稿' }).click();
   await expect.poll(() => writes.length).toBe(2);
   expect(writes[1]).toMatchObject({ jobId: 41, payload: { reviewVersion: 1,
-    floors: [{ id: 41, proposedName: '办公层', proposedFloorNo: 4, targetFloorId: 4, primarySheetId: 410, action: 'MATCH' }] } });
+    floors: [{ id: 41, proposedName: '办公层', proposedFloorNo: 4, targetFloorId: 4, expectedMapId: 88, mapPolicy: 'KEEP', primarySheetId: 410, action: 'MATCH' }] } });
   await expect(page.locator('.floor-review-summary')).toContainText('关联 办公层（楼层号 4）');
 });
 
@@ -584,8 +585,13 @@ test('publishes only the current floor and keeps the next floor editable', async
   });
   await page.goto('/cad-imports');
   await openTask(page, '二层.dxf');
+  const tabs = page.locator('.sheet-tabs');
+  await expect(tabs).not.toContainText('（50）');
+  const alternate = tabs.getByRole('button', { name: '建筑户型平面图', exact: true });
+  await alternate.click();
+  await expect(alternate).toHaveClass(/el-button--primary/);
   await page.getByText('确认本层并更新台账').click();
-  await expect(page.getByRole('dialog', { name: '核对更新内容' })).toBeVisible();
+  await expect(page.getByRole('dialog', { name: '核对更新内容' })).toContainText('默认弱电平面图');
   expect(requests).toEqual(['?floorCandidateId=21']);
   await page.getByRole('button', { name: '确认更新台账' }).click();
   await expect(page.getByText('1层 已更新台账', { exact: true })).toBeVisible();
@@ -593,6 +599,7 @@ test('publishes only the current floor and keeps the next floor editable', async
   await expect(page.getByText('编辑楼层', { exact: true })).toHaveCount(0);
   await expect(page.getByText('查看楼栋管理')).toBeVisible();
   await page.getByRole('button', { name: '继续复核 · 2层' }).click();
+  await expect(tabs).toHaveCount(0);
   await expect(page.getByText('编辑楼层', { exact: true })).toBeVisible();
   await expect(page.getByText('确认本层并更新台账')).toBeEnabled();
   await page.locator('.floor-list-card').getByText('1层', { exact: true }).first().click();
@@ -821,4 +828,49 @@ test('partial preview locates the blocking point without writing the floor', asy
   await page.getByRole('button', { name: '定位信息点' }).click();
   await expect(page.locator('.candidate:visible[data-current="true"]')).toContainText('D9');
   await expect(page.getByRole('button', { name: '确认更新台账' })).toHaveCount(0);
+});
+
+test('single drawing hides tabs and restores a skipped floor with capacity and matching tools', async ({ page }) => {
+  const job = cadJob(21, '二层');
+  job.sheets = [{ ...job.sheets[0], professionalType: 'UNKNOWN', entityCount: 8373 }];
+  job.floorCapacity.configured = 2;
+  job.summary = { reviewIssues: ['楼栋容量不足'] };
+  const writes = await installCadApi(page, 'ADMIN', [job]);
+  await page.goto('/cad-imports');
+  await openTask(page, '二层.dxf');
+  await expect(page.locator('.sheet-tabs')).toHaveCount(0);
+  await page.getByText('高级处理', { exact: true }).click();
+  await expect(page.getByRole('button', { name: '楼层匹配建议', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: '本层已有房间匹配建议' })).toBeVisible();
+  await page.getByText(/上次保存时整份图纸/).click();
+  await expect(page.locator('.review-content .issue-list')).toContainText('楼栋容量不足');
+  const capacity = page.getByRole('button', { name: '调整楼栋层数', exact: true });
+  await capacity.click();
+  await page.getByRole('dialog', { name: '明确调整楼栋层数' }).getByText('取消').click();
+  const dialog = page.getByRole('dialog', { name: '调整楼层与户型' });
+  await page.getByRole('button', { name: '编辑楼层' }).click();
+  await dialog.getByText('跳过', { exact: true }).click();
+  await dialog.getByText('应用到复核').click();
+  await expect(capacity).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '确认本层并更新台账' })).toHaveCount(0);
+  await page.getByRole('button', { name: '编辑楼层' }).click();
+  await dialog.getByText('新建楼层', { exact: true }).click();
+  await dialog.getByRole('spinbutton').fill('2');
+  await dialog.getByRole('spinbutton').press('Tab');
+  await dialog.getByText('应用到复核').click();
+  await expect(capacity).toBeDisabled();
+  await expect(page.getByRole('button', { name: '确认本层并更新台账' })).toBeEnabled();
+  expect(writes).toHaveLength(0);
+});
+
+test('rejects a preview covering more than the requested floor', async ({ page }) => {
+  await installCadApi(page);
+  await page.route('**/api/cad/imports/21/publish-preview?floorCandidateId=21', route => route.fulfill({
+    json: { reviewVersion: 1, floorCandidateIds: [21, 22], issues: [], changes: {}, switches: [] }
+  }));
+  await page.goto('/cad-imports');
+  await openTask(page, '二层.dxf');
+  await page.getByRole('button', { name: '确认本层并更新台账' }).click();
+  await expect(page.getByText(/未能核对单层更新范围/)).toBeVisible();
+  await expect(page.getByRole('dialog', { name: '核对更新内容' })).toHaveCount(0);
 });
