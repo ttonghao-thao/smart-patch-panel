@@ -37,12 +37,12 @@ interface CadSheet {
   scale?: DrawingScale;
   bounds: { minX: number; minY: number; maxX: number; maxY: number };
   sheetKey: string; layout?: string; hasGeometry?: boolean; planSheet?: boolean; registration?: CadRegistration;
-  id: number; sheetTitle: string; floorLabel: string; professionalType: string; previewUrl?: string;
+  id: number; sheetTitle: string; floorLabel: string; professionalType: string; previewIssue?: string; previewUrl?: string;
   selected: boolean; primaryFloorPlan: boolean; entityCount: number; confidence: number;
 }
 interface RoomCandidate {
   confidenceLevel?: string; evidence?: CadEvidence;
-  id: number; sourceText: string; proposedCode: string; proposedName: string; proposedRoomType: string; proposedClassification?: string;
+  measurementWarning?: string; id: number; sourceText: string; proposedCode: string; proposedName: string; proposedRoomType: string; proposedClassification?: string;
   action: string; targetRoomId?: number; selected: boolean; confidence: number; issueMessage?: string;
   xPercent?: number; yPercent?: number; sourceSheetId?: number; coordinateSheetId?: number; confirmed: boolean;
 }
@@ -216,9 +216,14 @@ const pendingIssues = computed(() => {
     { name: '仅有编号文字', kind: 'P', rows: points.filter(p => !p.confirmed && p.evidence?.evidence?.identifier === 'LABEL_ONLY') }
   ].filter(group => group.rows.length).sort((a,b) => b.rows.length - a.rows.length);
 });
+function areaText(room: RoomCandidate) {
+  const note = room.evidence?.evidence?.areaAnnotation;
+  return note ? (note.explicit ? '面积标注 ' : '疑似面积 ') + note.text : '';
+}
+
 const markers = computed(() => {
   const current = [
-    ...(visibleFeatures.value.includes('room') ? visibleRooms.value.filter(showRoom) : []).map(r => ({ key: `R${r.id}`, x: r.xPercent, y: r.yPercent, label: r.proposedName, confirmed: r.confirmed, sheet: r.coordinateSheetId })),
+    ...(visibleFeatures.value.includes('room') ? visibleRooms.value.filter(showRoom) : []).map(r => ({ key: `R${r.id}`, x: r.xPercent, y: r.yPercent, label: visibleFeatures.value.includes('area') && areaText(r) ? r.proposedName + '\n' + areaText(r) : r.proposedName, confirmed: r.confirmed, sheet: r.coordinateSheetId })),
     ...(visibleFeatures.value.includes('point') ? visiblePoints.value : []).map(p => ({ textOnly: p.evidence?.evidence?.identifier === 'LABEL_ONLY', key: `P${p.id}`, serviceType:p.serviceType, x: p.xPercent, y: p.yPercent, label: p.cadLocalId || p.proposedCode || '待编号信息点', confirmed: p.confirmed, sheet: p.coordinateSheetId })),
     ...(visibleFeatures.value.includes('asset') ? assets.value.filter(row => row.kind !== 'ROUTE') : []).map(row => ({
       key: assetKey(row), x: row.xPercent ?? row.position?.[0], y: row.yPercent ?? row.position?.[1],
@@ -465,6 +470,7 @@ async function confirmRows(rooms: RoomCandidate[], points: PointCandidate[]) {
   const risks = rows.flatMap(r => {
     const notes = [r.issueMessage, r.confidenceLevel === 'LOW' && '低置信度', !r.proposedCode && '缺号',
       r.coordinateSheetId !== floor.primarySheetId && '未配准', (r.xPercent == null || r.yPercent == null) && '位置缺失', 'cadLocalId' in r && !r.roomCandidateId && '未分配',
+      'proposedName' in r && r.proposedName === r.sourceText && r.measurementWarning,
       'proposedName' in r && unlabelled(r) && '未命名',
       'cadLocalId' in r && existingPointCodes.value.has(r.proposedCode) && '台账 ID 已存在',
       'cadLocalId' in r && r.proposedCode && duplicateCodes.value.has(r.proposedCode) && '重复编号'
@@ -945,6 +951,36 @@ const profileName = ref('');
 const profiles = ref<{ id: number; name: string; version: number; buildingId?: number | null; layers: CadLayer[] }[]>([]);
 const profileId = ref<number>();
 const sourceDiagramUrl = ref<string>();
+const backgroundVisible = ref(true);
+const backgroundStrength = ref(100);
+const filteredEmpty = ref(false);
+const repairing = ref(false);
+
+function restoreDrawing() {
+  hiddenLayers.value = [];
+  backgroundVisible.value = true;
+  backgroundStrength.value = 100;
+}
+
+async function repairDrawing() {
+  const job = detail.value;
+  const sheet = selectedSheet.value;
+  if (!job || !sheet?.previewIssue || !editable.value || earlyReview.value || pollBlocked() || repairing.value) return;
+  try {
+    await ElMessageBox.confirm('从原文件重新生成当前图纸的底图，仅在图框和坐标范围一致时替换。已保存的房间、点位和校准保持不变。',
+      '修复底图', { confirmButtonText: '开始修复', cancelButtonText: '取消' });
+    if (job !== detail.value || sheet !== selectedSheet.value || pollBlocked()) return;
+    repairing.value = true;
+    const { data } = await http.post<CadJob>(`/cad/imports/${job.id}/sheets/${sheet.id}/repair-preview`, null,
+      { params: { reviewVersion: job.reviewVersion } });
+    if (job !== detail.value) return;
+    useJob(data);
+    schedulePolling(data);
+    ElMessage.success('已提交底图修复，完成后自动刷新');
+  } catch (error) {
+    if (error !== 'cancel' && error !== 'close') ElMessage.error(readApiErrorMessage(error, '未能提交底图修复'));
+  } finally { repairing.value = false; }
+}
 const overlayOptions = computed(() => (detail.value?.sheets || []).filter(s => s.registration?.targetSheetKey === selectedSheet.value?.sheetKey));
 const decisions = ref<Record<string, CadDecision>>({});
 const roomGeometries = ref<Record<number, CadRoomGeometry>>({});
@@ -1033,6 +1069,8 @@ function useJob(data: CadJob, resetLayers = false) {
   decisions.value = {};
   roomGeometries.value = {};
   if (resetLayers) {
+    backgroundVisible.value = true;
+    backgroundStrength.value = 100;
     layerDraft.value = (data.layers || []).map(row => ({ ...row }));
     hiddenLayers.value = layerDraft.value.filter(row => !row.visible).map(row => row.layerName);
   }
@@ -1256,13 +1294,18 @@ watch(() => [selectedSheet.value?.previewUrl, ...hiddenLayers.value, '|', ...ove
   const controller = new AbortController();
   let blob: string | undefined;
   onCleanup(() => { controller.abort(); if (blob) URL.revokeObjectURL(blob); });
+  filteredEmpty.value = false;
   sourceDiagramUrl.value = url;
   if (!url || !selectedSheet.value?.hasGeometry || (!hiddenLayers.value.length && !overlaySheets.value.length)) return;
   try {
-    blob = await compositeCadDrawing(url, new Set(hiddenLayers.value), overlayOptions.value.filter(s =>
+    const composed = await compositeCadDrawing(url, new Set(hiddenLayers.value), overlayOptions.value.filter(s =>
       overlaySheets.value.includes(s.id) && s.previewUrl && s.registration).map(s => ({ url: s.previewUrl!, registration: s.registration! })), controller.signal);
+    blob = composed.url;
     if (controller.signal.aborted) URL.revokeObjectURL(blob);
-    else sourceDiagramUrl.value = blob;
+    else {
+      sourceDiagramUrl.value = blob;
+      filteredEmpty.value = composed.empty;
+    }
   } catch (error) {
     if (!controller.signal.aborted) navError.value = readApiErrorMessage(error, '图层叠加失败');
   }
@@ -1836,7 +1879,7 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
           </div>
         </div>
         <el-alert v-if="jobProgress?.errorMessage || detail.errorMessage" type="warning" :closable="false"
-          :title="cadDiagnosis('', jobProgress?.errorMessage || detail.errorMessage || '')" />
+          :title="jobProgress?.errorMessage || detail.errorMessage" :description="cadDiagnosis('', jobProgress?.errorMessage || detail.errorMessage || '')" />
         <div v-if="tab === 'tasks'">
           <p v-if="jobProgress?.stage?.totalFloors">已暂存 {{ jobProgress.stage.completedFloors }}/{{ jobProgress.stage.totalFloors }} 层 · {{ jobProgress.stage.currentFloor }}</p>
           <div v-for="floor in detail.floors" :key="floor.id" class="review-tools cad-wrap">
@@ -1889,6 +1932,9 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
           </details>
           <details class="cad-layer-tree">
             <summary>CAD 图层</summary>
+            <label>底图不透明度 {{ backgroundStrength }}%</label>
+            <el-slider v-model="backgroundStrength" aria-label="底图不透明度" :min="10" :step="10" />
+            <el-button link type="primary" @click="restoreDrawing">恢复底图显示</el-button>
             <el-input v-model="layerFilter" clearable size="small" placeholder="筛选图层" />
             <el-scrollbar max-height="310px">
               <div v-for="layer in displayLayers" :key="layer.id">
@@ -1964,15 +2010,28 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
               </el-select>
               <el-tag v-if="selectedSheet.registration">已配准 <span v-if="selectedSheet.registration.residual !== undefined">· 残差 {{ selectedSheet.registration.residual.toFixed(2) }}</span></el-tag>
             </div>
+            <el-alert v-if="selectedSheet?.previewIssue" type="warning" :closable="false" :title="selectedSheet.previewIssue">
+              <span v-if="detail.status === 'QUEUED' || detail.status === 'PARSING'">正在处理图纸，完成后自动刷新。</span>
+              <template v-else-if="editable && !earlyReview">
+                <span>{{ dirty ? '请先保存草稿。' : '修复不会更改已保存的房间和信息点。' }}</span>
+                <el-button link type="primary" :loading="repairing" :disabled="pollBlocked()" @click="repairDrawing">修复底图</el-button>
+              </template>
+              <span v-else-if="currentFloor?.publishedFloorId">已入账楼层只读，请通过新任务核对并更新底图。</span>
+            </el-alert>
+            <el-alert v-else-if="filteredEmpty || !backgroundVisible" type="info" :closable="false" title="当前显示设置已隐藏底图">
+              <el-button link type="primary" @click="restoreDrawing">恢复底图显示</el-button>
+            </el-alert>
             <div v-if="currentFloor" class="review-tools cad-wrap">
               <strong>楼层平面图</strong>
-              <DrawingScaleTools v-if="selectedSheet?.scale && selectedSheet.previewUrl && !assignmentRoom"
+              <DrawingScaleTools v-if="selectedSheet?.scale && selectedSheet.previewUrl && !selectedSheet.previewIssue && !assignmentRoom"
                 :key="selectedSheet.id" :scale="selectedSheet.scale" :url="selectedSheet.previewUrl"
                 :title="selectedSheet.sheetTitle" :editable="editable && !earlyReview" :dirty="dirty" :save="saveCalibration" />
+              <el-checkbox v-if="!assignmentRoom" v-model="backgroundVisible">CAD底图</el-checkbox>
               <el-checkbox-group v-if="!assignmentRoom" v-model="visibleFeatures" aria-label="显示标记">
                 <el-checkbox value="room">房间</el-checkbox><el-checkbox value="point">信息点</el-checkbox>
+                <el-checkbox v-if="currentFloor.rooms.some(r => areaText(r))" value="area" :disabled="!visibleFeatures.includes('room')">面积标注</el-checkbox>
               </el-checkbox-group>
-              <el-button v-if="!assignmentRoom" link type="primary" @click="visibleFeatures = [...new Set([...visibleFeatures, 'room', 'point'])]">全部显示</el-button>
+              <el-button v-if="!assignmentRoom" link type="primary" @click="backgroundVisible = true; visibleFeatures = [...new Set([...visibleFeatures, 'room', 'point'])]">全部显示</el-button>
               <el-tag v-else>分配到 {{ assignmentRoom.proposedName }}</el-tag>
               <el-button @click="detailsCollapsed = !detailsCollapsed">{{ detailsCollapsed ? '展开详情' : '收起详情' }}</el-button>
               <template v-if="editable && !earlyReview && !assignmentRoom">
@@ -1982,7 +2041,7 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
               <el-button v-if="adding" link type="primary" @click="adding = ''">请点击主图选址 · 取消</el-button>
               <el-button v-if="interaction === 'box'" link @click="interaction = undefined">取消框选</el-button>
             </div>
-            <CadDrawingViewer :width-meters="selectedSheet?.scale?.widthMeters" :picking="!!adding || moving || !!pendingAnchor" :url="sourceDiagramUrl" :markers="markers" :shapes="shapeLayers" :selected-key="selectedCandidateKey"
+            <CadDrawingViewer :background-opacity="backgroundVisible || assignmentRoom ? backgroundStrength / 100 : 0" :width-meters="selectedSheet?.scale?.widthMeters" :picking="!!adding || moving || !!pendingAnchor" :url="sourceDiagramUrl" :markers="markers" :shapes="shapeLayers" :selected-key="selectedCandidateKey"
               :interaction="interaction" :interaction-key="selectedCandidateKey" @select="selectMarker"
               @pick="pickPosition" @box="handleBox" @polygon="savePolygon" @move="moveMarker" />
             <small class="muted">蓝色圈选 · 橙色待核对 · 绿色已确认 · 滚轮缩放，拖动画布。图内位置仅供参考。</small>
@@ -2043,6 +2102,10 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
                     <el-button link @click="interaction = shapeLayers.some(item => item.key === selectedCandidateKey) ? 'edit-room' : 'draw-room'">编辑边界</el-button>
                   </template>
                   <template #default="{ row }">{{ roomCounts.get(row.id) || 0 }} 点</template>
+                  <template #note="{ row }">
+                    <span v-if="row.proposedName === '房间'">待核实名称　</span>{{ areaText(row) }}
+                    <span v-if="row.measurementWarning && row.proposedName === row.sourceText">{{ row.measurementWarning }}</span>
+                  </template>
                 </CadCandidateList>
                 <section v-if="activeRoom" class="room-detail">
                   <strong>{{ activeRoom.proposedName }} · {{ roomCatalog.label(activeRoom.proposedClassification || activeRoom.proposedRoomType) }}</strong>

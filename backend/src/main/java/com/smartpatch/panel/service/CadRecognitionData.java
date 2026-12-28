@@ -103,6 +103,45 @@ public class CadRecognitionData {
         return directory;
     }
 
+    // Converter SVGs contain a transparent page rect even when no geometry was
+    // drawn. Only paths outside definitions count. Never resolve external XML.
+    String previewIssue(String url) {
+        if (!url.startsWith("/uploads/") || !url.endsWith(".svg")) return "缺少有效的 CAD 底图";
+        try {
+            Path root = Path.of(storage.getLocalPath()).toRealPath();
+            Path path = root.resolve(url.substring("/uploads/".length())).normalize();
+            if (!path.startsWith(root) || !path.equals(path.toRealPath()) || !Files.isRegularFile(path)
+                || Files.size(path) > RESULT_LIMIT) return "底图文件无效或过大";
+            var factory = javax.xml.stream.XMLInputFactory.newFactory();
+            factory.setProperty(javax.xml.stream.XMLInputFactory.SUPPORT_DTD, false);
+            factory.setProperty(javax.xml.stream.XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES, false);
+            try (var input = Files.newInputStream(path)) {
+                var xml = factory.createXMLStreamReader(input);
+                try {
+                    if (xml.nextTag() != javax.xml.stream.XMLStreamConstants.START_ELEMENT
+                        || !"svg".equals(xml.getLocalName()) || !"http://www.w3.org/2000/svg".equals(xml.getNamespaceURI())) {
+                        return "底图格式异常";
+                    }
+                    int definitions = 0;
+                    boolean drawn = false;
+                    while (xml.hasNext()) {
+                        xml.next();
+                        if (xml.isStartElement()) {
+                            if ("defs".equals(xml.getLocalName())) definitions++;
+                            if (definitions == 0 && "path".equals(xml.getLocalName())
+                                && !text(xml.getAttributeValue(null, "d")).isBlank()) drawn = true;
+                        } else if (xml.isEndElement() && "defs".equals(xml.getLocalName())) definitions--;
+                    }
+                    return drawn ? "" : "底图无绘图内容，请核对图层及图框";
+                } finally {
+                    xml.close();
+                }
+            }
+        } catch (IOException | javax.xml.stream.XMLStreamException invalid) {
+            return "底图文件缺失或无法读取";
+        }
+    }
+
     Path resultArtifact(Path directory, Object filename, String pattern) throws IOException {
         String name = text(filename);
         if (!name.matches(pattern)) {
@@ -474,7 +513,7 @@ public class CadRecognitionData {
         var items = jdbc.queryForList("""
             select parse_token::text as "parseToken", status, snapshot->'selection' is not null as "local",
                 finished_at as "finishedAt", report::text as report
-                from cad_parse_runs where job_id = ? order by id desc limit 20
+                from cad_parse_runs where job_id = ? and not jsonb_exists(snapshot, 'repairSheetId') order by id desc limit 20
             """, jobId);
         for (var item : items) {
             item.put("report", object(text(item.get("report"))));

@@ -69,6 +69,14 @@ public class CadImportController {
         return service.detail(id);
     }
 
+    @PostMapping("/{id}/sheets/{sheetId}/repair-preview")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
+    public Map<String, Object> repairPreview(@PathVariable Long id, @PathVariable long sheetId,
+                                             @RequestParam long reviewVersion, Principal principal) {
+        queue.repairPreview(id, sheetId, reviewVersion, operator(principal));
+        return service.detail(id);
+    }
+
     @PutMapping("/{id}/review")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     public Map<String, Object> review(

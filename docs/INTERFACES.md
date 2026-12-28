@@ -260,6 +260,10 @@ GET `/api/reports/{type}`、`/{type}/export`和`/{type}/drilldown`使用相同�
 
 ### CAD
 
+[CAD-20](changes/2026-12-28-cad20.md) 在任务详情返回 `sheets[].previewIssue`（正常为空串），旧房间可含 `measurementWarning`。转换结果的图框增加 `drawingPaths`，房间证据可含 `areaAnnotation {text,sourceHandle,explicit}`，前端在房间的 `evidence.evidence` 下读取。无单位数字仅作疑似标注。空图诊断为 EMPTY_PREVIEW 或 HIDDEN_PREVIEW。
+
+管理员 POST `/api/cad/imports/{id}/sheets/{sheetId}/repair-preview?reviewVersion=...` 返回入队后的任务详情，沿用进度查询。限当前版本可复核任务内未入账的异常图框，允许其他楼层已入账。后端校验原文件摘要、图框唯一性、布局、楼层、范围及新 SVG。失败保留原成果。修复不写台账。逐层预览与提交按本层实际选用的底图检查，禁止使用空图或将未改名的疑似面积直接确认为新房间。
+
 [CAD-16](changes/2026-12-27-cad16.md) 在任务详情 `sheets[].scale` 返回 `originalUnit, unit, method, canUseUnits, raster, calibration`。换算有效时附 `widthMeters, heightMeters, metersPerDrawingUnit`。模型空间支持 MILLIMETER、CENTIMETER、METER、INCH、FOOT 自动换算。旧校准保留原有换算系数。
 
 - 草稿 PUT 继续传 `reviewVersion, sheetId`，成功返回新任务详情。正式底图 GET / PUT `/api/maps/{id}/calibration` 返回同结构并增加 `versionNo, revision, active`。PUT 需楼栋权限和 ADMIN 或 SUPER_ADMIN，回传两个版本字段。非活动底图或版本过期返回 409。

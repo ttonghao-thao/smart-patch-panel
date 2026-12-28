@@ -104,6 +104,7 @@ public class CadImportWorker {
             }
             Path source = imports.sourcePath(run.jobId()).toRealPath();
             Map<String, Object> payload = new LinkedHashMap<>(run.snapshot());
+            payload.remove("repairSheetId");
             payload.put("schemaVersion", "2.0");
             payload.put("jobId", Long.toString(run.jobId()));
             payload.put("parseToken", run.token());
@@ -142,7 +143,12 @@ public class CadImportWorker {
             unavailable(run, directory);
         } catch (Exception error) {
             LOG.warn("CAD run failed jobId={} runId={} exception={}", run.jobId(), run.id(), FailureDetails.describe(error));
-            queue.fail(run, error.getMessage() == null ? "读取或保存 CAD 识别结果失败" : error.getMessage());
+            String message = error.getMessage();
+            if (run.repair()) {
+                message = error instanceof org.springframework.web.server.ResponseStatusException status
+                    ? status.getReason() : "底图修复失败，请核对源文件和转换结果，原复核内容已保留";
+            }
+            queue.fail(run, message == null ? "读取或保存 CAD 识别结果失败" : message);
         }
     }
 
@@ -177,7 +183,7 @@ public class CadImportWorker {
     }
 
     private void stageCompleted(CadParseQueue.Run run, Path directory, Map<String, Object> stage) throws IOException {
-        if (run.local() || run.cancelled() || !(stage.get("readyFloors") instanceof Number ready)) return;
+        if (run.local() || run.repair() || run.cancelled() || !(stage.get("readyFloors") instanceof Number ready)) return;
         if (!run.token().equals(stagedToken)) {
             stagedToken = run.token();
             stagedFloors = 0;
@@ -199,7 +205,10 @@ public class CadImportWorker {
         if (!(result.get("summary") instanceof Map<?, ?> summary) || !source.get("checksumSha256").equals(summary.get("checksumSha256"))) {
             throw new IOException("CAD 原始文件校验值已变化");
         }
+        String repairKey = run.repair() ? CadRecognitionData.text(imports.repairableSheet(
+            run.jobId(), ((Number) run.snapshot().get("repairSheetId")).longValue()).get("sheet_key")) : null;
         for (var sheet : CadRecognitionData.rows(result.get("sheets"))) {
+            if (repairKey != null && !repairKey.equals(sheet.get("key"))) continue;
             Map<String, Object> geometry = data.geometryFile(directory, sheet);
             if (run.local()) {
                 result.put("selection", run.snapshot().get("selection"));

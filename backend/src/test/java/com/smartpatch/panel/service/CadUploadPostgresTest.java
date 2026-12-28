@@ -207,7 +207,7 @@ class CadUploadPostgresTest {
         long floor = jdbc.queryForObject("select id from cad_floor_candidates", Long.class);
         long sheet = jdbc.queryForObject("select id from cad_import_sheets", Long.class);
         long target = jdbc.queryForObject("insert into floors(building_id,name,floor_no) values (?,'一层',1) returning id", Long.class, building);
-        jdbc.update("update cad_import_sheets set preview_url='/new.svg'");
+        usePreview("new.svg");
         long old = jdbc.queryForObject("""
             insert into map_assets(floor_id,file_name,file_url,source_sheet_id,checksum_sha256,bounds_json)
             select ?, 'old', '/old.svg', s.id, j.checksum_sha256, s.bounds_json
@@ -242,7 +242,7 @@ class CadUploadPostgresTest {
         long sheet = jdbc.queryForObject("select id from cad_import_sheets", Long.class);
         long target = jdbc.queryForObject("insert into floors(building_id,name,floor_no) values (?,'一层',1) returning id", Long.class, building);
         long old = jdbc.queryForObject("insert into map_assets(floor_id,file_name,file_url) values (?,'old','/old') returning id", Long.class, target);
-        jdbc.update("update cad_import_sheets set preview_url='/new.svg'");
+        usePreview("new.svg");
         jdbc.update("update cad_import_jobs set status='NEEDS_REVIEW', review_version=1");
         jdbc.update("update cad_info_point_candidates set selected=false, action='SKIP'");
         var mapping = new java.util.HashMap<String, Object>(Map.of("id", floor, "action", "MATCH", "targetFloorId", target,
@@ -260,7 +260,7 @@ class CadUploadPostgresTest {
         jdbc.update("delete from map_assets where file_name='changed'");
         transactions.execute(status -> imports.publish(job, 3L, "qa", Map.of()));
         assertEquals(false, jdbc.queryForObject("select is_active from map_assets where id=?", Boolean.class, old));
-        assertEquals("/new.svg", jdbc.queryForObject("select file_url from map_assets where is_active", String.class));
+        assertEquals("/uploads/new.svg", jdbc.queryForObject("select file_url from map_assets where is_active", String.class));
         assertThrows(ResponseStatusException.class, () -> transactions.execute(status -> imports.publish(job, 3L, "qa", Map.of())));
         assertEquals(1, jdbc.queryForObject("select count(*) from cad_publish_batches", Integer.class));
     }
@@ -308,14 +308,68 @@ class CadUploadPostgresTest {
         assertEquals(false, imports.mapScale(replacement).containsKey("heightMeters"));
     }
 
+    private void usePreview(String name) {
+        try {
+            Files.writeString(root.resolve(name), "<svg xmlns=\"http://www.w3.org/2000/svg\"><path d=\"M0 0L1 2\"/></svg>");
+            jdbc.update("update cad_import_sheets set preview_url=?", "/uploads/" + name);
+        } catch (IOException error) {
+            throw new AssertionError(error);
+        }
+    }
+
+    @Test void emptyPreviewBlocksOnlyItsFloorAndRepairKeepsReviewAndPublishedMap() throws IOException {
+        long job = prepareTwoFloors();
+        var floors = jdbc.queryForList("select id from cad_floor_candidates order by id", Long.class);
+        long sheet = jdbc.queryForObject("select max(id) from cad_import_sheets", Long.class);
+        Files.writeString(root.resolve("blank.svg"), "<svg xmlns=\"http://www.w3.org/2000/svg\"><rect fill-opacity=\"0\"/><g/></svg>");
+        jdbc.update("update cad_import_sheets set preview_url='/uploads/blank.svg' where id=?", sheet);
+        assertTrue(imports.previewPublish(job, floors.get(1)).get("issues").toString().contains("底图无绘图内容"));
+        assertThrows(ResponseStatusException.class, () -> transactions.execute(tx -> imports.publish(job, 1L, "qa", Map.of(), floors.get(1))));
+        transactions.execute(tx -> imports.publish(job, 1L, "qa", Map.of(), floors.get(0)));
+        var saved = jdbc.queryForList("select id,proposed_name,confirmed from cad_room_candidates order by id");
+        var points = jdbc.queryForList("select id,room_candidate_id,confirmed,x_percent,y_percent from cad_info_point_candidates order by id");
+        assertThrows(ResponseStatusException.class, () -> transactions.executeWithoutResult(tx -> queue.repairPreview(job, sheet, 1, "qa")));
+        transactions.executeWithoutResult(tx -> queue.repairPreview(job, sheet, 2, "qa"));
+        var run = transactions.execute(tx -> queue.claimOrResume());
+        var fresh = floorSheet(2);
+        fresh.put("previewUrl", "/uploads/map.svg");
+        transactions.executeWithoutResult(tx -> queue.complete(run, Map.of("sheets", List.of(fresh))));
+        assertEquals(saved, jdbc.queryForList("select id,proposed_name,confirmed from cad_room_candidates order by id"));
+        assertEquals(points, jdbc.queryForList("select id,room_candidate_id,confirmed,x_percent,y_percent from cad_info_point_candidates order by id"));
+        assertEquals(1, jdbc.queryForObject("select count(*) from map_assets", Integer.class));
+        assertEquals("[]", imports.previewPublish(job, floors.get(1)).get("issues").toString());
+        transactions.execute(tx -> imports.publish(job, 3L, "qa", Map.of(), floors.get(1)));
+        assertEquals(2, jdbc.queryForObject("select count(*) from map_assets", Integer.class));
+    }
+
+    @Test void previewRepairRejectsChangedBoundsAndRestoresReviewOnFailureOrCancellation() throws IOException {
+        long job = prepareTwoFloors();
+        long sheet = jdbc.queryForObject("select min(id) from cad_import_sheets", Long.class);
+        assertThrows(ResponseStatusException.class, () -> transactions.executeWithoutResult(tx -> queue.repairPreview(job, sheet, 1, "qa")));
+        jdbc.update("update cad_import_sheets set preview_url='/uploads/missing.svg' where id=?", sheet);
+        transactions.executeWithoutResult(tx -> queue.repairPreview(job, sheet, 1, "qa"));
+        transactions.executeWithoutResult(tx -> queue.cancel(job, "qa"));
+        assertEquals("NEEDS_REVIEW", imports.detail(job).get("status"));
+        transactions.executeWithoutResult(tx -> queue.repairPreview(job, sheet, 2, "qa"));
+        var run = transactions.execute(tx -> queue.claimOrResume());
+        var fresh = floorSheet(1);
+        fresh.put("previewUrl", "/uploads/map.svg");
+        fresh.put("bounds", Map.of("minX", 0, "maxX", 11, "minY", 0, "maxY", 10));
+        assertThrows(ResponseStatusException.class, () -> transactions.executeWithoutResult(tx ->
+            queue.complete(run, Map.of("sheets", List.of(fresh)))));
+        transactions.executeWithoutResult(tx -> queue.fail(run, "图框范围发生变化"));
+        assertEquals("NEEDS_REVIEW", imports.detail(job).get("status"));
+        assertEquals("/uploads/missing.svg", jdbc.queryForObject("select preview_url from cad_import_sheets where id=?", String.class, sheet));
+    }
+
     private long prepareTwoFloors() {
         transactions.execute(status -> upload(queue, building));
         var run = transactions.execute(status -> queue.claimOrResume());
-        transactions.executeWithoutResult(status -> imports.saveParseResult(run.jobId(), run.token(),
-            Map.of("sheets", List.of(floorSheet(1), floorSheet(2)), "sourceFormat", "ASCII_DXF", "dxfVersion", "AC1021")));
+        transactions.executeWithoutResult(status -> queue.complete(run,
+            new java.util.HashMap<>(Map.of("sheets", List.of(floorSheet(1), floorSheet(2)), "sourceFormat", "ASCII_DXF", "dxfVersion", "AC1021"))));
         jdbc.update("update buildings set floor_count=2");
         jdbc.update("update cad_import_jobs set review_version=1");
-        jdbc.update("update cad_import_sheets set preview_url='/map.svg'");
+        usePreview("map.svg");
         jdbc.update("""
             insert into cad_room_candidates(job_id,floor_candidate_id,source_text,proposed_code,proposed_name,
                 coordinate_sheet_id,x_percent,y_percent,confirmed)
@@ -328,6 +382,17 @@ class CadUploadPostgresTest {
             from cad_room_candidates r join cad_floor_candidates f on f.id=r.floor_candidate_id
             """);
         return run.jobId();
+    }
+
+    @Test void legacyMeasurementCannotBePublishedAsAConfirmedNameButManualEditsSurvive() {
+        long job = prepareTwoFloors();
+        long floor = jdbc.queryForObject("select min(id) from cad_floor_candidates", Long.class);
+        jdbc.update("update cad_room_candidates set source_text='37.15', proposed_name='37.15' where floor_candidate_id=?", floor);
+        assertTrue(imports.previewPublish(job, floor).get("issues").toString().contains("疑似面积"));
+        assertThrows(ResponseStatusException.class, () -> transactions.execute(tx -> imports.publish(job, 1L, "qa", Map.of(), floor)));
+        jdbc.update("update cad_room_candidates set proposed_name='B201' where floor_candidate_id=?", floor);
+        transactions.execute(tx -> imports.publish(job, 1L, "qa", Map.of(), floor));
+        assertEquals("B201", jdbc.queryForObject("select name from rooms", String.class));
     }
 
     @Test void mapOnlyKeepsPendingCandidatesOutOfAssetsAndPlans() {

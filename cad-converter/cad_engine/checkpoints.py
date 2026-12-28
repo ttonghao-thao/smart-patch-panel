@@ -66,7 +66,7 @@ class Checkpoints:
     def restore(self, sheet, filename):
         for directory in self.locations:
             saved = read(directory / f"floor-{sheet.key}.cache")
-            if saved.get("key") != self.key or saved["row"]["key"] != sheet.key:
+            if saved.get("key") != self.key or saved["row"]["key"] != sheet.key or not saved["row"].get("drawingPaths"):
                 continue
             name = saved["row"]["previewFileName"]
             if not re.fullmatch(r"sheet-[0-9]{3}\.svg", name):

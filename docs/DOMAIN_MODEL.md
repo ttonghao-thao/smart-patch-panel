@@ -151,6 +151,8 @@ info_points及一对一info_point_profiles为同一信息点台账；code是全�
 
 CAD-15 继续使用 V37。cad_import_jobs、cad_import_sheets 和各候选表保留复核记录。每次更新独立写 cad_publish_batches。cad_entity_bindings 中 (job_id, FLOOR, candidate_id) 对应正式 floors.id，是单层已入账的判断依据。未完任务允许已入账层与待复核层共存，已入账层不再计入待新建数量。parseToken区分解析批次，reviewVersion控制复核并发。通过版本、确认、坐标、归属和重复校验的候选可发布为楼层、房间、底图、信息点、授权资产和规划图层。原始坐标、配准后的楼层坐标和展示百分比独立保存。
 
+CAD-20 不新增迁移。cad_parse_runs.snapshot 的 repairSheetId 仅标识内部底图修复。成功后更新 cad_import_sheets.preview_url，原候选身份和复核状态不变。缺失的面积原文可补入 cad_candidate_evidence，不能直接作为台账面积。修复本身不创建发布批次。
+
 CAD-18 沿用 V40。floor_key 保留识别来源，自动点位编号的楼层段随复核目标 proposed_floor_no 校正。已发布层及正式台账编号不回写。发布时未确认的房间和点位计入 PENDING，主动排除的计入 SKIP，两者均不创建正式记录。仅发布底图同样建立楼层绑定，保留既有正式房间和点位。
 
 楼栋 floor_count 是维护楼层数量上限，填写层数不会创建 floors。CAD 发布同样要求“已有楼层数 + 本次新建数”不超过设置；管理员可通过版本校验的专用操作明确调整楼栋层数，发布不再自动扩容。楼层按同楼栋同号、房间按同楼层唯一编号或唯一名称且同类型提供关联建议；歧义与重复保留人工处理。人工批量确认通过 review 直接保存。分级建议须经采纳后保存。正式资源写入仍以发布校验为准。一键确认按证据分层：最高置信度且证据完整的候选为 `HIGH`；置信度较低但符号与编号证据齐全的候选列为“建议确认”，由运维对照原图后接受。文字类疑点、编号冲突和缺编号证据继续人工处理，并带稳定原因码。

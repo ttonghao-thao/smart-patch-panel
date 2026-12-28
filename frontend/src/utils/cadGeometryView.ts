@@ -61,5 +61,6 @@ export async function compositeCadDrawing(
     group.append(image);
     root.append(group);
   }
-  return URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(root)], { type: 'image/svg+xml' }));
+  const empty = !root.querySelector('path[d], image');
+  return { empty, url: URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(root)], { type: 'image/svg+xml' })) };
 }

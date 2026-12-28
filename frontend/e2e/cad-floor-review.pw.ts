@@ -874,3 +874,71 @@ test('rejects a preview covering more than the requested floor', async ({ page }
   await expect(page.getByText(/未能核对单层更新范围/)).toBeVisible();
   await expect(page.getByRole('dialog', { name: '核对更新内容' })).toHaveCount(0);
 });
+
+test('area evidence does not add a room or dirty the draft when changing map visibility', async ({ page }) => {
+  const calls = await installCadApi(page);
+  const job = cadJob(21, '二层');
+  const room = { id: 12, proposedName: '房间', proposedCode: 'R12', selected: true, action: 'CREATE', confirmed: false,
+    evidence: { evidence: { areaAnnotation: { text: '32.65', explicit: false, sourceHandle: 'C1' } } } };
+  await page.route('**/api/cad/imports/21', route => route.fulfill({ json: {
+    ...job, floors: [{ ...job.floors[0], rooms: [room] }]
+  } }));
+  await page.goto('/cad-imports');
+  await openTask(page, '二层.dxf');
+  await expect(page.locator('.candidate:visible')).toHaveCount(1);
+  await expect(page.locator('.candidate-note')).toContainText('疑似面积 32.65');
+  await page.getByText('面积标注', { exact: true }).click();
+  await page.getByText('CAD底图', { exact: true }).click();
+  await expect(page.getByText('当前显示设置已隐藏底图')).toBeVisible();
+  await page.getByRole('button', { name: '恢复底图显示' }).click();
+  await expect(page.getByRole('checkbox', { name: 'CAD底图' })).toBeChecked();
+  await expect(page.getByText('有未保存修改')).toHaveCount(0);
+  expect(calls).toHaveLength(0);
+});
+
+for (const role of ['ADMIN', 'VIEWER']) {
+  test('empty map repair uses current version and sheet with role ' + role, async ({ page }) => {
+    await installCadApi(page, role);
+    const job = cadJob(21, '二层');
+    await page.route('**/api/cad/imports/21', route => route.fulfill({ json: {
+      ...job, sheets: [{ ...job.sheets[0], previewIssue: '底图无绘图内容' }]
+    } }));
+    const writes: string[] = [];
+    await page.route('**/api/cad/imports/21/sheets/**', route => {
+      const req = route.request();
+      const url = new URL(req.url());
+      writes.push(req.method() + ' ' + url.pathname + url.search);
+      return route.fulfill({ status: 409, json: { message: '复核版本已变化，请刷新' } });
+    });
+    await page.goto('/cad-imports');
+    await openTask(page, '二层.dxf');
+    await expect(page.getByText('底图无绘图内容')).toBeVisible();
+    const repair = page.getByRole('button', { name: '修复底图', exact: true });
+    if (role === 'VIEWER') {
+      await expect(repair).toHaveCount(0);
+      return;
+    }
+    await repair.click();
+    await page.getByRole('button', { name: '开始修复' }).click();
+    await expect(page.getByText('复核版本已变化，请刷新', { exact: true })).toBeVisible();
+    expect(writes).toEqual(['POST /api/cad/imports/21/sheets/210/repair-preview?reviewVersion=1']);
+    await expect(repair).toBeEnabled();
+  });
+}
+
+test('selects only unchanged pending measurement names for manual cleanup', async ({ page }) => {
+  await installCadApi(page);
+  const job = cadJob(21, '二层');
+  const rooms = ['12.45', '机房', '12.45'].map((proposedName, id) => ({
+    id: id + 12, proposedName, proposedCode: 'R' + id, sourceText: '12.45', measurementWarning: '疑似面积',
+    selected: true, action: 'CREATE', confirmed: id === 2
+  }));
+  await page.route('**/api/cad/imports/21', route => route.fulfill({ json: {
+    ...job, floors: [{ ...job.floors[0], rooms }]
+  } }));
+  await page.goto('/cad-imports');
+  await openTask(page, '二层.dxf');
+  await page.getByRole('button', { name: '选疑似标注 1' }).click();
+  await expect(page.getByText('已选 1 项', { exact: true })).toBeVisible();
+  await expect(page.locator('.candidate:visible')).toHaveCount(3);
+});

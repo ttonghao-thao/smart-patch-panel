@@ -297,7 +297,12 @@ def run(request: ConvertRequest, output: Path, diagnostics=None):
                 reference[sheet.key] = (anchors(recognition_rows, layer), sheet.bounds)
                 stage("RENDERING_SHEET", pct + 2, f"正在渲染 {i+1}/{len(sheets)} 张图纸")
                 filename = f"sheet-{i+1:03}.svg"
-                render(doc, sheet.layout, sheet_rows, sheet.bounds, output / filename)
+                paths = render(doc, sheet.layout, sheet_rows, sheet.bounds, output / filename)
+                result[-1]["drawingPaths"] = paths
+                if not paths:
+                    sheet_issues.append({"code": "EMPTY_PREVIEW", "message": "底图无绘图内容，请核对图层开关、图框范围和外部参照"})
+                elif not any(metadata[e.layer]["visible"] for e in sheet_rows):
+                    sheet_issues.append({"code": "HIDDEN_PREVIEW", "message": "当前图层设置隐藏了全部内容，可在复核中恢复显示"})
                 result[-1]["previewFileName"] = filename
         row = result[-1]
         for family in ("rooms", "points", "assets", "routes", "topologyCandidates", "symbols"):

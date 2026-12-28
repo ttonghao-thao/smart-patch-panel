@@ -37,6 +37,9 @@ public class CadParseQueue {
 
     public record Run(long id, long jobId, String token, String previousStatus, Map<String, Object> snapshot,
                       boolean cancelled) {
+        public boolean repair() {
+            return snapshot.containsKey("repairSheetId");
+        }
         public boolean local() {
             return snapshot.get("selection") != null;
         }
@@ -77,8 +80,24 @@ public class CadParseQueue {
 
     private void enqueueReserved(Long id, Map<String, Object> regions, Map<String, Object> selection, String operator,
                                  List<Integer> floors) {
-        Map<String, Object> job = imports.lockJob(id);
-        if (imports.partiallyPublished(id)) {
+        enqueueReserved(id, regions, selection, operator, floors, null, imports.lockJob(id));
+    }
+
+    @Transactional
+    public void repairPreview(Long id, long sheetId, long reviewVersion, String operator) {
+        reserveCapacity();
+        var job = imports.lockJob(id);
+        imports.checkReviewVersion(job, Map.of("reviewVersion", reviewVersion));
+        if (!REVIEWABLE.contains(job.get("status"))) throw CadRecognitionData.conflict("当前任务不能修复底图");
+        imports.repairableSheet(id, sheetId);
+        enqueueReserved(id, null, null, operator, List.of(), sheetId, job);
+        audit.log(operator, "CAD_PREVIEW_REPAIR", "CAD_IMPORT_JOB", id, Map.of("sheetId", sheetId),
+            "SUCCESS", "已提交底图修复任务");
+    }
+
+    private void enqueueReserved(Long id, Map<String, Object> regions, Map<String, Object> selection, String operator,
+                                 List<Integer> floors, Long repairSheetId, Map<String, Object> job) {
+        if (repairSheetId == null && imports.partiallyPublished(id)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "已有楼层更新到台账，请新建任务重新识别");
         }
         String previousStatus = job.get("status").toString();
@@ -96,9 +115,11 @@ public class CadParseQueue {
         }
         var previous = jdbc.queryForList("""
             select parse_token::text as token, snapshot->'floorNumbers' as scope from cad_parse_runs
-            where job_id=? and not jsonb_exists(snapshot, 'selection') order by id desc limit 1
+            where job_id=? and not jsonb_exists(snapshot, 'selection') and not jsonb_exists(snapshot, 'repairSheetId') order by id desc limit 1
             """, id);
-        if (!previous.isEmpty()) {
+        if (repairSheetId != null) {
+            snapshot.put("repairSheetId", repairSheetId);
+        } else if (!previous.isEmpty()) {
             var prior = previous.get(0);
             snapshot.put("resumeToken", prior.get("token").toString());
             if (floors == null && regions == null && selection == null && prior.get("scope") != null) {
@@ -186,7 +207,7 @@ public class CadParseQueue {
     public void cancel(Long id, String operator) {
         var job = imports.lockJob(id);
         var current = jdbc.queryForList("""
-            select id, status, previous_status, jsonb_exists(snapshot, 'selection') as local_attempt
+            select id, status, previous_status, (jsonb_exists(snapshot, 'selection') or jsonb_exists(snapshot, 'repairSheetId')) as local_attempt
                 from cad_parse_runs where job_id = ? and status in ('QUEUED', 'RUNNING') for update
             """, id);
         if (current.isEmpty()) {
@@ -232,7 +253,11 @@ public class CadParseQueue {
             finish(active, "CANCELLED", "识别任务已取消");
             return;
         }
-        if (run.local()) {
+        if (active.repair()) {
+            long sheet = ((Number) active.snapshot().get("repairSheetId")).longValue();
+            imports.repairPreview(active.jobId(), sheet, result);
+            recognition.saveRunReport(run.id(), Map.of("summary", Map.of("repairedSheetId", sheet)));
+        } else if (run.local()) {
             recognition.saveRunReport(run.id(), result);
             setEndStatus(run.jobId(), run.previousStatus(), null);
         } else {
@@ -266,7 +291,7 @@ public class CadParseQueue {
         }
         String message = error == null ? null : error.substring(0, Math.min(1800, error.length()));
         jdbc.update("update cad_parse_runs set status = ?, error_message = ?, finished_at = now() where id = ?", status, message, run.id());
-        setEndStatus(run.jobId(), run.local() ? run.previousStatus() : status, message);
+        setEndStatus(run.jobId(), run.local() || run.repair() ? run.previousStatus() : status, message);
     }
 
     private void setEndStatus(long jobId, String status, String message) {

@@ -15,6 +15,7 @@ RUN curl --fail --location --retry 3 "https://ftp.gnu.org/gnu/libredwg/libredwg-
     && tar -xJf libredwg.tar.xz --strip-components=1 \
     && ./configure --disable-shared --disable-bindings --disable-docs \
     && make -j2 \
+    && install -D programs/dwglayers /stage/bin/dwglayers \
     && install -D programs/dwg2dxf /stage/bin/dwg2dxf \
     && install -D COPYING /stage/share/libredwg/COPYING \
     && install -D /src/libredwg.tar.xz /stage/share/libredwg/source.tar.xz

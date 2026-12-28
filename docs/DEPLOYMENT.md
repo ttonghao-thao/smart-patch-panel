@@ -246,6 +246,8 @@ curl --fail --silent --show-error "$APP_URL/build-info.json"
 
 ## CAD V2 升级
 
+CAD-20 首次升级须重建并更新前端、Backend 和 cad-converter，不能使用 `--skip-cad`。LibreDWG 同目录安装同版 `dwg2dxf` 和 `dwglayers`，两者均须可执行。检查 DWG 健康状态和实际图层可见性。已有任务按需修复，升级不批量改写复核成果或已发布底图。
+
 CAD-11 随后端执行 [V36](../backend/src/main/resources/db/final-schema/V36__cad_floor_review.sql)，升级前备份并等待现有识别任务结束。配套升级三个镜像，旧版转换器会拒绝新增请求字段。共享上传目录下 `.cad-runs/<jobId>/<parseToken>/floor-*.cache` 为非权威临时数据，按原有临时文件清理周期清理超过 24 小时的缓存。确认可用空间足够，不删除原图、正式预览、几何和执行记录。缓存缺失时回退重算。目标机复核步骤见[验收记录](changes/2026-12-26-cad11.md)。
 
 升级前完成运行中的 CAD 任务，按现有备份步骤同时保留数据库和共享上传目录。停止接收旧版 CAD 请求后，用 [部署步骤](#云端验收) 中的同一版本重新构建并启动 Backend、Frontend 与 CAD 转换器。Flyway 按版本应用尚未执行的 V2、V3 迁移，保留历史任务、复核和已发布资产。升级时遗留的旧版运行记录标记失败，可从原图重新识别。
@@ -269,7 +271,7 @@ docker compose exec -T cad-converter python -m cad_engine.runtime_check --requir
 
 回滚时使用升级前相同版本的镜像、数据库及上传目录备份启动隔离实例，核对已发布底图和资产，再切换入口。升级后的新增数据库写入需要单独保留供对账，旧版程序无法直接接管 V2 执行记录。
 
-本机开发可从仓库运行同一转换器。以下以已安装 Python 3.12、dwg2dxf，并从 Backend 目录使用默认 `uploads` 为例。
+本机开发可从仓库运行同一转换器。以下以已安装 Python 3.12、dwg2dxf、dwglayers，并从 Backend 目录使用默认 `uploads` 为例。
 
 ```sh
 python3.12 -m venv /tmp/spp-cad-venv

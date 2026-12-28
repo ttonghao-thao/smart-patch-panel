@@ -258,9 +258,11 @@ def supervise(payload: ConvertRequest, root: Path, source: Path, output: Path):
 
 @app.get("/health")
 def health():
+    converter = shutil.which(os.environ.get("CAD_DWG_COMMAND", "dwg2dxf"))
+    dwg = converter and os.access(Path(converter).with_name("dwglayers"), os.X_OK)
     return {
         "status": "ok", "schemaVersion": "2.0", "engineVersion": "2.0.0",
-        "sourceFormats": ["ASCII_DXF", "BINARY_DXF"] + (["DWG"] if shutil.which(os.environ.get("CAD_DWG_COMMAND", "dwg2dxf")) else []),
+        "sourceFormats": ["ASCII_DXF", "BINARY_DXF"] + (["DWG"] if dwg else []),
         "maxConcurrentJobs": 1, "compute": "CPU",
     }
 

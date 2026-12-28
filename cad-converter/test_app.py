@@ -180,6 +180,70 @@ class RecognitionTest(unittest.TestCase):
                 self.assertNotIn("<script", svg)
         return response
 
+    def test_layer_flags_restore_native_visibility_without_enabling_hidden_layers(self):
+        from cad_engine.ingestion import restore_dwg_layers
+        for name in ("墙体", "HIDDEN", "FROZEN", "EXTRA", "CONFLICT"):
+            self.doc.layers.new(name).off()
+        self.doc.layers.get("墙体").freeze()
+        issues = []
+        restore_dwg_layers(self.doc, " + \t墙体\n - \tHIDDEN\nf+l\tFROZEN\n + \tCONFLICT\n - \tCONFLICT\n".encode(), issues)
+        self.assertTrue(self.doc.layers.get("墙体").is_on())
+        self.assertFalse(self.doc.layers.get("墙体").is_frozen())
+        self.assertTrue(self.doc.layers.get("FROZEN").is_frozen())
+        for name in ("EXTRA", "HIDDEN", "CONFLICT"):
+            self.assertTrue(self.doc.layers.get(name).is_off())
+        self.assertEqual(["DWG_LAYER_RESTORED", "DWG_LAYER_UNVERIFIED"], [item["code"] for item in issues])
+
+    def test_room_annotation_priority_preserves_numbers_and_unique_area_evidence(self):
+        self.frame()
+        for index, name in enumerate(["101", "B201", "301室", "办公区", "设备间", "配电间"]):
+            self.text(name, (100+index*115, 430), "SPACE")
+        self.text("36.51", (445, 417), "SPACE").dxf.height = 6
+        self.text("面积：28.0㎡", (560, 417), "SPACE")
+        self.text("65.2", (675, 417), "SPACE").dxf.height = 7
+        self.text("14.3", (675, 415), "SPACE").dxf.height = 6
+        for index, annotation in enumerate(["+3.600", "±0.000", "1500×800", "9.32", "12m²", "5.2m", "标高-0.150"]):
+            self.text(annotation, (100+index*95, 180), "SPACE")
+        sheet = self.analyze()["sheets"][0]
+        rooms = {r["name"]: r["evidence"] for r in sheet["rooms"]}
+        self.assertEqual({"101", "B201", "301室", "办公区", "设备间", "配电间"}, set(rooms))
+        self.assertEqual("36.51", rooms["办公区"]["areaAnnotation"]["text"])
+        self.assertFalse(rooms["办公区"]["areaAnnotation"]["explicit"])
+        self.assertTrue(rooms["设备间"]["areaAnnotation"]["explicit"])
+        self.assertNotIn("areaAnnotation", rooms["配电间"])
+
+    def test_room_area_does_not_break_closed_boundary_or_cross_it(self):
+        self.frame()
+        self.rect(100, 100, 300, 300, "SPACE")
+        self.text("会议室", (175, 160), "SPACE")
+        self.text("28.67", (175, 148), "SPACE").dxf.height = 6
+        self.rect(400, 100, 600, 300, "SPACE")
+        self.text("茶水间", (475, 105), "SPACE")
+        self.text("10.5㎡", (475, 92), "SPACE")
+        rooms = self.analyze()["sheets"][0]["rooms"]
+        self.assertEqual(2, len(rooms))
+        by_name = {r["name"]: r for r in rooms}
+        self.assertEqual("CLOSED_BOUNDARY", by_name["会议室"]["evidence"]["boundary"])
+        self.assertEqual("28.67", by_name["会议室"]["evidence"]["areaAnnotation"]["text"])
+        self.assertNotIn("areaAnnotation", by_name["茶水间"]["evidence"])
+
+    def test_rotated_and_multiline_area_labels_on_general_text_layers(self):
+        self.frame()
+        self.text("办公室", (120, 180), "NOTES", 90)
+        self.text("15.3㎡", (134, 180), "NOTES", 90)
+        self.msp.add_mtext(r"会议室\P面积:16.58m²", dxfattribs={"insert": (500, 400), "char_height": 10})
+        rooms = self.analyze()["sheets"][0]["rooms"]
+        self.assertEqual({"办公室": "15.3㎡", "会议室": "面积:16.58m²"},
+                         {r["name"]: r["evidence"]["areaAnnotation"]["text"] for r in rooms})
+
+    def test_hidden_dxf_is_not_forced_on_and_empty_preview_is_diagnosed(self):
+        self.frame()
+        self.doc.layers.get("0").off()
+        result = self.analyze()
+        self.assertFalse(next(row["visible"] for row in result["layers"] if row["name"] == "0"))
+        self.assertEqual(0, result["sheets"][0]["drawingPaths"])
+        self.assertIn("EMPTY_PREVIEW", [issue["code"] for issue in result["issues"]])
+
     def test_frame_wins_over_title_cell_and_both_formats_work(self):
         self.frame(lines=True)
         self.rect(700, 10, 990, 90)

@@ -53,3 +53,5 @@ def render(doc, name, entities, bounds, output):
     text = backend.get_string(page, settings=layout.Settings(crop_at_margins=True, output_coordinate_space=1_000_000),
                               render_box=BoundingBox2d(((x, y), (xx, yy))))
     output.write_text(text, encoding="utf-8")
+    # The SVG backend emits a transparent page rectangle even for a blank sheet.
+    return text.count("<path ")

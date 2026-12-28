@@ -1,4 +1,4 @@
-<script setup lang="ts" generic="T extends { id: number; proposedCode: string; confirmed: boolean; action: string; selected: boolean; proposedName?: string; cadLocalId?: string }">
+<script setup lang="ts" generic="T extends { id: number; proposedCode: string; confirmed: boolean; action: string; selected: boolean; proposedName?: string; sourceText?: string; measurementWarning?: string; cadLocalId?: string }">
 import { computed, nextTick, ref, watch } from 'vue';
 import { isWithdrawn } from '../utils/cadReview';
 
@@ -28,6 +28,8 @@ const repeatedLabels = computed(() => {
   return duplicates;
 });
 const pending = computed(() => matches.value.filter(row => !row.confirmed));
+const suspected = computed(() => pending.value.filter(row =>
+  row.measurementWarning && row.action === 'CREATE' && row.proposedName === row.sourceText));
 const confirmed = computed(() => matches.value.filter(row => row.confirmed));
 const toConfirm = computed(() => chosen.value.filter(row => !row.confirmed));
 const toUndo = computed(() => chosen.value.filter(row => row.confirmed));
@@ -57,6 +59,7 @@ watch(() => props.focusRevision, async () => {
     <el-input v-model="search" clearable @input="ids = []" :placeholder="kind === 'R' ? '搜索房间名称 / 编号' : '搜索信息点编号'" />
     <div v-if="editable" class="batch">
       <template v-if="!deleted && !assigning">
+        <el-button v-if="suspected.length" link @click="ids = suspected.map(r => r.id)">选疑似标注 {{ suspected.length }}</el-button>
         <el-button link :disabled="!pending.length" @click="ids = pending.map(r => r.id)">选待确认 {{ pending.length }}</el-button>
         <el-button link :disabled="!confirmed.length" @click="ids = confirmed.map(r => r.id)">选已确认 {{ confirmed.length }}</el-button>
       </template>
@@ -89,6 +92,7 @@ watch(() => props.focusRevision, async () => {
           <slot :row="row" />
         </button>
         <span :class="{ pending: !row.confirmed }">{{ deleted ? '未纳入' : row.confirmed ? '已确认' : '待确认' }}</span>
+        <div v-if="$slots.note" class="candidate-note"><slot name="note" :row="row" /></div>
         <div v-if="activeKey === kind + row.id && kind === 'P'" class="point-id">系统 ID　{{ row.proposedCode || '待编号' }}</div>
         <div class="commands" v-if="!assigning && activeKey === kind + row.id">
           <el-button link @click="$emit('locate', row)">定位</el-button>
@@ -111,6 +115,8 @@ watch(() => props.focusRevision, async () => {
 .point-id { width: 100%; overflow-wrap: anywhere; color: var(--el-text-color-regular); user-select: all; }
 .candidate[data-current="true"] { box-shadow: inset 3px 0 var(--el-color-primary); }
 .batch { margin: 6px 0; color: #52657e; }
+.candidate-note { width: 100%; font-size: 12px; color: #875312; overflow-wrap: anywhere; }
+.candidate-note:empty { display: none; }
 .candidate { padding: 5px 7px; border-radius: 6px; color: #128056; }
 .candidate:hover, .active { background: var(--el-color-primary-light-9); }
 .label { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; background: none; border: 0; cursor: pointer; text-align: left; color: #51627a; overflow-wrap: anywhere; padding: 5px 0; }

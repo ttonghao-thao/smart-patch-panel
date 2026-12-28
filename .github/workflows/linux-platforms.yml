@@ -47,6 +47,7 @@ jobs:
             test -w /app/logs/old.log
             test "$(id -u)" != 0
             grep -q "^VERSION_CODENAME=noble" /etc/os-release'
+          docker exec smart-patch-cad-converter dwglayers --version
           docker exec smart-patch-cad-converter dwg2dxf --version
           docker exec -i smart-patch-cad-converter python - <<'PY'
           from pathlib import Path

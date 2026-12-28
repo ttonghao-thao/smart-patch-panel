@@ -47,6 +47,8 @@ import org.springframework.web.server.ResponseStatusException;
 public class CadImportService {
 
     private static final DateTimeFormatter JOB_TIME = DateTimeFormatter.ofPattern("yyyyMMddHHmmss");
+    private static final Pattern ROOM_MEASUREMENT = Pattern.compile(
+        "(?:[+±-]?\\d+\\.\\d+|(?:面积\\s*[:：=]?\\s*)?\\d+(?:\\.\\d+)?\\s*(?:㎡|m[²2]|平方米|平米))", Pattern.CASE_INSENSITIVE);
     private static final Pattern INFO_POINT_CODE = Pattern.compile("^[A-Za-z0-9-]+$");
     private static final Pattern ASCII_DXF_HEADER = Pattern.compile(
         "\\uFEFF?(?:[ \\t]*999[ \\t]*\\R[^\\r\\n]*\\R)*+[ \\t]*0[ \\t]*\\R[ \\t]*SECTION[ \\t]*\\R[ \\t]*2[ \\t]*\\R[ \\t]*\\w+",
@@ -198,6 +200,7 @@ public class CadImportService {
             layer.put("entityTypes", recognitionData.object(jsonValue(layer.get("entityTypes"))));
         }
         for (var sheet : list(result.get("sheets"))) {
+            sheet.put("previewIssue", recognitionData.previewIssue(safe(sheet.get("previewUrl"))));
             sheet.put("metadata", recognitionData.object(jsonValue(sheet.get("metadata"))));
             if (sheet.get("registration") != null) {
                 sheet.put("registration", recognitionData.object(jsonValue(sheet.get("registration"))));
@@ -263,6 +266,9 @@ public class CadImportService {
             ));
             for (String kind : List.of("rooms", "points")) {
                 for (var candidate : list(floor.get(kind))) {
+                    if ("rooms".equals(kind) && ROOM_MEASUREMENT.matcher(safe(candidate.get("sourceText"))).matches()) {
+                        candidate.put("measurementWarning", "疑似面积或标高，请改名或移出清单");
+                    }
                     if (candidate.get("evidence") != null) {
                         candidate.put("evidence", recognitionData.object(safe(candidate.get("evidence"))));
                     }
@@ -434,8 +440,13 @@ public class CadImportService {
     private String mapIssue(Map<String, Object> plan) {
         if (bool(plan.get("stale"))) return "户型图版本已变化，请刷新并重新保存关联方案";
         if (safe(plan.get("nextUrl")).isBlank()) return "缺少主图预览，请核对来源图纸";
-        if (bool(plan.get("aligned"))) return "";
         boolean keeping = plan.get("mapId") != null && !"UPDATE".equals(plan.get("policy"));
+        String previousUrl = safe(plan.get("previousUrl"));
+        if (keeping && previousUrl.startsWith("/uploads/") && previousUrl.endsWith(".svg")
+            && !recognitionData.previewIssue(previousUrl).isBlank()) {
+            return "已有底图无效，请核对原图后选择更新户型图";
+        }
+        if (bool(plan.get("aligned"))) return "";
         if (keeping || bool(plan.get("positioned"))) {
             return "无法证明新旧坐标一致。请核对同源图框，有既有定位时禁止覆盖；无定位时可显式更新";
         }
@@ -1042,6 +1053,63 @@ public class CadImportService {
             json(metadata), sheet.get("registration") == null ? null : json(sheet.get("registration")), sheet.get("geometryFileName"));
     }
 
+    Map<String, Object> repairableSheet(long jobId, long sheetId) {
+        var rows = jdbcTemplate.queryForList("""
+            select s.sheet_key, s.preview_url, s.layout_name, s.bounds_json, s.floor_label
+            from cad_import_sheets s
+            where s.id=? and s.job_id=? and s.sheet_key is not null
+              and exists (select 1 from cad_floor_candidates f where f.job_id=s.job_id and f.detected_label=s.floor_label)
+              and not exists (select 1 from cad_floor_candidates f join cad_entity_bindings b
+                on b.job_id=f.job_id and b.candidate_type='FLOOR' and b.candidate_id=f.id
+                where f.job_id=s.job_id and (f.detected_label=s.floor_label or f.primary_sheet_id=s.id))
+            """, sheetId, jobId);
+        if (rows.size() != 1 || recognitionData.previewIssue(safe(rows.get(0).get("preview_url"))).isBlank()) {
+            throw CadRecognitionData.conflict("仅可修复本任务未入账楼层的异常底图");
+        }
+        return rows.get(0);
+    }
+
+    void repairPreview(long id, long sheetId, Map<String, Object> parsed) {
+        var previous = repairableSheet(id, sheetId);
+        var matches = list(parsed.get("sheets")).stream()
+            .filter(s -> previous.get("sheet_key").equals(s.get("key"))
+                && java.util.Objects.equals(previous.get("layout_name"), s.get("layout"))
+                && previous.get("floor_label").equals(s.get("floorLabel"))).toList();
+        if (matches.size() != 1) throw CadRecognitionData.conflict("未找到相同图框，已保留原复核内容");
+        var sheet = matches.get(0);
+        String url = safe(sheet.get("previewUrl"));
+        String issue = recognitionData.previewIssue(url);
+        if (!issue.isBlank()) throw CadRecognitionData.conflict(issue + "，原复核内容已保留");
+        int updated = jdbcTemplate.update("""
+            update cad_import_sheets set preview_url=? where job_id=? and id=? and bounds_json=?::jsonb
+              and jsonb_exists_all(bounds_json,array['minX','minY','maxX','maxY'])
+            """, url, id, sheetId, json(sheet.get("bounds")));
+        if (updated != 1) throw CadRecognitionData.conflict("图框范围发生变化，已保留原复核内容");
+        // Preserve the candidate identity and every human decision. Attach only
+        // newly recovered source evidence for exactly the same label.
+        for (var room : list(sheet.get("rooms"))) {
+            if (room.get("evidence") instanceof Map<?, ?> evidence && evidence.get("areaAnnotation") != null) {
+                jdbcTemplate.update("""
+                    update cad_candidate_evidence e set evidence=jsonb_set(e.evidence,'{evidence,areaAnnotation}',?::jsonb)
+                    from cad_room_candidates r where r.job_id=? and r.source_sheet_id=? and r.engine_key=?
+                      and r.source_entity_handle=? and r.source_text=? and e.job_id=r.job_id
+                      and e.candidate_type='ROOM' and e.candidate_id=r.id and e.evidence#>'{evidence,areaAnnotation}' is null
+                    """, json(evidence.get("areaAnnotation")), id, sheetId, room.get("key"), room.get("handle"), room.get("text"));
+            }
+        }
+        // Only replace automatic defaults. Reviewer and profile choices survive.
+        if ("DWG".equals(parsed.get("sourceFormat")) && count(
+            "select count(*) from cad_import_layers where job_id=? and visible", id) == 0) {
+            for (var layer : list(parsed.get("layers"))) {
+                jdbcTemplate.update("""
+                    update cad_import_layers set visible=? where job_id=? and layer_name=?
+                    and classification_evidence not in ('REVIEWER','PROFILE')
+                    """, bool(layer.get("visible")), id, layer.get("name"));
+            }
+        }
+        setReviewStatusAfterPreview(id, number(findJob(id).get("buildingId")));
+    }
+
     private void setReviewStatusAfterPreview(long id, Long buildingId) {
         List<String> issues = validatePublishReadiness(id, buildingId);
         jdbcTemplate.update("""
@@ -1329,7 +1397,8 @@ public class CadImportService {
         String token = request.parseToken().toString();
         var run = one("""
             select id, report::text from cad_parse_runs where job_id = ? and parse_token = ?::uuid
-                and status = 'SUCCEEDED' and id = (select max(id) from cad_parse_runs where job_id = ? and status = 'SUCCEEDED')
+                and status = 'SUCCEEDED' and id = (select max(id) from cad_parse_runs where job_id = ? and status = 'SUCCEEDED'
+                    and not jsonb_exists(snapshot, 'repairSheetId'))
             """, id, token, id);
         var report = recognitionData.object(safe(run.get("report")));
         if (!report.containsKey("reparseDiff")) {
@@ -1512,7 +1581,7 @@ public class CadImportService {
             select report::text from cad_parse_runs where job_id = ? and parse_token::text = ?
                 and status = 'SUCCEEDED' and jsonb_exists(snapshot, 'selection')
                 and id > (select max(id) from cad_parse_runs where job_id = ? and status = 'SUCCEEDED'
-                    and not jsonb_exists(snapshot, 'selection')) and finished_at is not null
+                    and not jsonb_exists(snapshot, 'selection') and not jsonb_exists(snapshot, 'repairSheetId')) and finished_at is not null
             """, id, token, id);
         var files = list(recognitionData.object(safe(run.get("report"))).get("geometryFiles"));
         if (files.size() != 1) {
@@ -2192,6 +2261,7 @@ public class CadImportService {
                 select f.*, f.floor_key as "floorKey", f.proposed_floor_no as "proposedFloorNo",
                     f.primary_sheet_id as "primarySheetId", f.target_floor_id as "targetFloorId",
                     j.original_file_name as "originalFileName",
+                    (select preview_url from cad_import_sheets where job_id=j.id and id=f.primary_sheet_id) as "primaryUrl",
                     (select count(*) from cad_floor_candidates where job_id=j.id) as total
                 from cad_floor_candidates f join cad_import_jobs j on j.id=f.job_id
                 where f.job_id=? and f.id=any(?::bigint[])
@@ -2276,6 +2346,9 @@ public class CadImportService {
                 floor.get("primary_sheet_id"), jobId, floor.get("detected_label")
             ) == 0) {
                 issues.add(floor.get("proposed_name") + " 未选择主户型图或缺少平面图文件");
+            } else {
+                String issue = recognitionData.previewIssue(safe(floor.get("primaryUrl")));
+                if (!issue.isBlank()) issues.add(floor.get("proposed_name") + " " + issue + "，请先修复底图");
             }
             int duplicateRoomCodes = count(
                 """
@@ -2300,11 +2373,16 @@ public class CadImportService {
                 issues.add(floor.get("proposed_name") + " 有 " + unresolvedRooms + " 个房间未匹配");
             }
             List<Map<String, Object>> selectedRooms = jdbcTemplate.queryForList(
-                "select id, proposed_code, proposed_name, proposed_room_type, action, target_room_id from cad_room_candidates "
+                "select id, proposed_code, proposed_name, proposed_room_type, source_text, action, target_room_id from cad_room_candidates "
                     + "where floor_candidate_id = ? and selected and confirmed and action <> 'SKIP'",
                 floorCandidateId
             );
             for (Map<String, Object> room : selectedRooms) {
+                String name = safe(room.get("proposed_name"));
+                if ("CREATE".equals(room.get("action")) && name.equals(safe(room.get("source_text")))
+                    && ROOM_MEASUREMENT.matcher(name).matches()) {
+                    issues.add(floor.get("proposed_name") + " / " + room.get("proposed_code") + " “" + name + "”疑似面积或标高，请改名、取消确认或移出清单");
+                }
                 if ("MATCH".equals(room.get("action"))) {
                     if (effectiveFloorId == null || count(
                         "select count(*) from rooms where id = ? and floor_id = ?",

@@ -3,7 +3,7 @@ import { cadDiagnosis } from '../utils/cadDiagnosis';
 import { computed, ref, watch } from 'vue';
 import type { CadDiffChoice, CadPosition, CadRun } from '../types/cadRecognition';
 
-const props = defineProps<{ sheets: { sheetKey: string; sheetTitle: string; floorLabel: string }[]; runs: CadRun[]; issues: { code: string; message: string; sheetKey?: string }[]; editable: boolean }>();
+const props = defineProps<{ sheets: { sheetKey: string; sheetTitle: string; floorLabel: string; previewIssue?: string }[]; runs: CadRun[]; issues: { code: string; message: string; sheetKey?: string }[]; editable: boolean }>();
 const emit = defineEmits<{
   apply: [parseToken: string, roomKeys: string[], pointKeys: string[], other: boolean];
   adopt: [parseToken: string, choices: CadDiffChoice[]];
@@ -135,7 +135,10 @@ watch(() => report.value?.adoptions, () => { choices.value = choices.value.filte
       <el-button v-if="report?.reparseDiff && adoptable" class="metrics" type="primary" :disabled="!choices.length || choices.length > maxChoices"
         @click="emit('adopt', token, choices)">采纳选中的 {{ choices.length }} 项差异</el-button>
       <span v-if="choices.length > maxChoices" class="metric-item">每次最多提交 {{ maxChoices }} 项，请分批采纳。</span>
-      <p>当前候选成果 · {{ issues.length }} 条诊断 · 以下为复核提示，更新台账前会单独校验本层</p>
+      <p v-for="sheet in sheets.filter(s => s.previewIssue)" :key="sheet.sheetKey">
+        {{ sheet.sheetTitle || sheet.floorLabel }} · 当前底图异常 · {{ sheet.previewIssue }}
+      </p>
+      <p>当前候选成果 · {{ issues.length }} 条诊断 · 以下为识别时的提示，底图修复后保留原记录，更新台账前会单独校验本层</p>
       <details v-for="group in issueGroups" :key="group.name" class="metrics">
         <summary>{{ group.name }} · {{ group.rows.length }} 条</summary>
         <el-table :data="group.rows" max-height="450">

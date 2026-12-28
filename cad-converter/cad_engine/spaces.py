@@ -4,6 +4,7 @@ import hashlib
 import math
 import re
 from collections import Counter
+from dataclasses import replace
 from itertools import pairwise
 
 import cv2
@@ -188,6 +189,74 @@ def enclosed_spaces(entities, bounds, layer, labels, unit_code, issues):
     return found
 
 
+# Keep bare integers (e.g. 101) and alphanumeric room numbers eligible.
+# A unitless decimal is evidence only, never a measured floor area.
+AREA_TEXT = re.compile(r"(?:(?:建筑|使用|净)?面积\s*[:：=]?\s*)?(\d+(?:\.\d+)?)\s*(㎡|m[²2]|平方米|平米)?", re.I)
+MEASUREMENT = re.compile(r"(?:标高\s*[:：]?\s*[+±-]?|[+±-])\s*\d+(?:\.\d+)?\s*m?|"
+                         r"\d+(?:\.\d+)?\s*(?:mm|cm|m|毫米|厘米|米)|"
+                         r"\d+(?:\.\d+)?(?:\s*[x×*]\s*\d+(?:\.\d+)?){1,2}\s*(?:mm|cm|m)?", re.I)
+
+
+def split_annotations(labels):
+    names, annotations, inline = [], [], {}
+    for entity in labels:
+        text = entity.text.strip()
+        lines = [part.strip() for part in text.splitlines() if part.strip()]
+        if len(lines) == 2 and (match := AREA_TEXT.fullmatch(lines[1])) and not lines[1].isdecimal():
+            if (ROOM_LABELS.search(lines[0]) or SPACE_NAME.search(lines[0])) and not INSTRUCTION.search(lines[0]):
+                inline[entity.entity_id] = {"text": lines[1], "sourceHandle": entity.handle,
+                                            "explicit": bool(match[2] or "面积" in lines[1])}
+                names.append(replace(entity, text=lines[0]))
+                continue
+        area = AREA_TEXT.fullmatch(text)
+        if area and not text.isdecimal():
+            annotations.append((entity, bool(area[2] or "面积" in text)))
+        elif not MEASUREMENT.fullmatch(text):
+            names.append(entity)
+    return names, annotations, inline
+
+
+def attach_areas(rooms, annotations):
+    if not rooms or not annotations:
+        return
+    # Pair only unique matches in the label's local coordinate system. Text
+    # height is in drawing units and is independent of the drawing's scale.
+    index = STRtree([Point(e.point) for e, _ in annotations])
+    pairs = []
+    for room, label, polygon in rooms:
+        height = label.raw.dxf.get("char_height" if label.kind == "MTEXT" else "height", 0) if label.raw else 0
+        if not height or height <= 0:
+            continue
+        angle = math.radians(label.rotation)
+        c, s = math.cos(angle), math.sin(angle)
+        x, y = label.point
+        candidates = []
+        for i in index.query(box(x-3*height, y-3*height, x+3*height, y+3*height)):
+            entity, explicit = annotations[i]
+            if entity.layer != label.layer or entity.parent_id != label.parent_id or not entity.raw:
+                continue
+            if abs(math.remainder(entity.rotation-label.rotation, 360)) > 5:
+                continue
+            if polygon is not None and not polygon.covers(Point(entity.point)):
+                continue
+            dx, dy = entity.point[0]-x, entity.point[1]-y
+            if abs(dx*c + dy*s) > height or not .4*height <= dx*s - dy*c <= 2.5*height:
+                continue
+            if not explicit:
+                small = entity.raw.dxf.get("char_height" if entity.kind == "MTEXT" else "height", 0)
+                if not 0 < small < height or entity.raw.dxf.style != label.raw.dxf.style:
+                    continue
+            candidates.append(i)
+        pairs.append((room, candidates))
+    counts = Counter(i for _, hits in pairs for i in hits)
+    for room, hits in pairs:
+        if len(hits) == 1 and counts[hits[0]] == 1:
+            entity, explicit = annotations[hits[0]]
+            room["evidence"]["areaAnnotation"] = {
+                "text": entity.text.strip(), "sourceHandle": entity.handle, "explicit": explicit,
+            }
+
+
 def detect_rooms(entities: list[Entity], bounds, layer, issues, trace=None, unit_code=0):
     clip = box(*bounds)
     diagonal = size(bounds)
@@ -195,6 +264,11 @@ def detect_rooms(entities: list[Entity], bounds, layer, issues, trace=None, unit
         e for e in entities if e.point and e.text and len(e.text.strip()) <= 80 and not TITLE_RE.search(title_text(e.text))
         and (ROOM_LABELS.search(e.text) or SPACE_NAME.search(e.text.strip()) or (layer(e) == "ROOM_LABEL" and re.search(r"[\w\u4e00-\u9fff]", e.text)))
     ]
+    names, annotations, inline = split_annotations(labels)
+    if len(names) < len(labels):
+        issues.append({"code": "ROOM_MEASUREMENT_TEXT", "message": f"已排除 {len(labels)-len(names)} 条疑似面积、标高或尺寸标注"})
+    labels = names
+    labelled_rooms = []
     # Short functional labels are ambiguous outside a layer already used
     # repeatedly for room names. Keep them review-only even in context.
     name_layers = Counter(e.layer for e in labels)
@@ -289,6 +363,8 @@ def detect_rooms(entities: list[Entity], bounds, layer, issues, trace=None, unit
         paths = [tuple(polygon.exterior.coords), *(tuple(h.coords) for h in polygon.interiors)]
         room = room_row(ents[0] if len(names) == 1 else source, point, bounds, len(rooms),
                         "CLOSED_BOUNDARY" if source else "POLYGONIZED_WALL", warnings)
+        if len(ents) == 1 and not conflicts:
+            labelled_rooms.append((room, ents[0], polygon))
         if extra:
             room["evidence"].update(boundary="ENCLOSED_SPACE", **extra)
             room["confidenceLevel"] = "MEDIUM"
@@ -313,6 +389,24 @@ def detect_rooms(entities: list[Entity], bounds, layer, issues, trace=None, unit
         if i not in assigned and key not in seen:
             rooms.append(room_row(label, label.point, bounds, len(rooms), "LABEL_ONLY", ["尚无可校验的闭合边界"]))
             seen.add(key)
+            labelled_rooms.append((rooms[-1], label, None))
+    separate = []
+    for room, label, polygon in labelled_rooms:
+        if label.entity_id in inline:
+            room["evidence"]["areaAnnotation"] = inline[label.entity_id]
+        else:
+            separate.append((room, label, polygon))
+    # Explicit area labels on general annotation layers are not room candidates.
+    # Also consider those labels without promoting unrelated text to room names.
+    layers = {label.layer for _, label, _ in separate}
+    seen_ids = {e.entity_id for e, _ in annotations}
+    for entity in entities:
+        if entity.layer not in layers or not entity.point or not entity.text or entity.entity_id in seen_ids:
+            continue
+        text = entity.text.strip()
+        if len(text) <= 80 and not text.isdecimal() and (match := AREA_TEXT.fullmatch(text)):
+            annotations.append((entity, bool(match[2] or "面积" in text)))
+    attach_areas(separate, annotations)
     if trace is not None:
         trace.update(wallSegments=segments, doorBridges=bridges, rejectedPolygons=dict(excluded),
                      polygonize={"cells": len(cells.geoms), "cuts": len(cuts.geoms),

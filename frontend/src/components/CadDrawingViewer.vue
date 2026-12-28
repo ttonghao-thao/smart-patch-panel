@@ -22,7 +22,7 @@ import { Icon, Circle as CircleStyle, Fill, Stroke, Style, Text } from 'ol/style
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 
 const catalog = useBasicData('info-point-types')
-const props = defineProps<{ url?: string; picking?: boolean; reference?: CadPosition[]; widthMeters?: number; markers?: { key: string; x: number; y: number; label: string; serviceType?: string; confirmed: boolean; highlight?: boolean; textOnly?: boolean }[]; selectedKey?: string; shapes?: CadShape[];
+const props = defineProps<{ url?: string; backgroundOpacity?: number; picking?: boolean; reference?: CadPosition[]; widthMeters?: number; markers?: { key: string; x: number; y: number; label: string; serviceType?: string; confirmed: boolean; highlight?: boolean; textOnly?: boolean }[]; selectedKey?: string; shapes?: CadShape[];
   interaction?: 'box' | 'draw-room' | 'edit-room' | 'move-marker'; interactionKey?: string }>();
 const emit = defineEmits<{
   dimensions: [width: number, height: number];
@@ -163,6 +163,9 @@ async function imageExtent(url: string) {
   });
 }
 
+let background: ImageLayer<Static> | undefined;
+watch(() => props.backgroundOpacity, opacity => background?.setOpacity(opacity ?? 1));
+
 async function buildMap() {
   if (!target.value || !props.url) return;
   const revision = ++generation;
@@ -175,10 +178,12 @@ async function buildMap() {
   emit('dimensions', extent[2]!, extent[3]!);
   const projection = new Projection({ code: `CAD_STATIC_${Date.now()}`, units: 'pixels', extent });
   source = new Static({ url, projection, imageExtent: extent });
+  background = new ImageLayer({ source, opacity: props.backgroundOpacity ?? 1 });
+  source.on('imageloaderror', () => { if (generation === revision) imageError.value = true; });
   map = new OlMap({
     target: target.value,
     controls: [],
-    layers: [new ImageLayer({ source }), new VectorLayer({ source: shapes }), new VectorLayer({ source: vectors, declutter: true })],
+    layers: [background, new VectorLayer({ source: shapes }), new VectorLayer({ source: vectors, declutter: true })],
     view: new View({ projection, center: [(extent[2] || 100) / 2, (extent[3] || 100) / 2], zoom: 2, minZoom: 1, maxZoom: 8 })
   });
   map.getView().fit(extent, { padding: [20, 20, 20, 20] });
@@ -243,7 +248,7 @@ onBeforeUnmount(() => { generation++; map?.setTarget(undefined); });
   <div class="cad-viewer" :class="{ boxing: props.interaction === 'box' }">
     <div ref="target" class="cad-viewer__canvas" />
     <DrawingScaleBar class="cad-scale" :meters="widthMeters" :pixels="drawingPixels" />
-    <span v-if="imageError" class="cad-scale">图纸加载失败，请检查底图</span>
+    <span v-if="imageError" class="cad-scale">图纸加载失败，请检查底图 <el-button link type="primary" @click="map?.setTarget(undefined); buildMap()">重新加载</el-button></span>
     <div class="cad-viewer__tools">
       <el-button size="small" aria-label="放大CAD图" @click="zoom(1)">＋</el-button>
       <el-button size="small" aria-label="缩小CAD图" @click="zoom(-1)">－</el-button>

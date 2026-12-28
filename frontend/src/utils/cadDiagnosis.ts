@@ -1,5 +1,10 @@
 export function cadDiagnosis(code: string, message: string) {
   switch (code) {
+    case 'DWG_LAYER_RESTORED': return '已按原图校正图层显示，请核对墙体与设备';
+    case 'DWG_LAYER_UNVERIFIED': return '部分图层状态待核实，请与原图对照';
+    case 'EMPTY_PREVIEW': return '底图缺少图形，请在复核页修复底图，核对图层和外部参照';
+    case 'HIDDEN_PREVIEW': return '请在 CAD 图层中恢复底图显示';
+    case 'ROOM_MEASUREMENT_TEXT': return '疑似面积、标高或尺寸未单独创建房间，请核对房号与标注';
     case 'MULTIPORT_ORDER': return '待核对 · 对照引线和原始编号逐口确认，不按文字顺序自动推定';
     case 'OPEN_ROOM_BOUNDARY': return '待核对 · 检查断墙和开口，在图纸工具中补画或修改房间边界';
     case 'DOOR_BOUNDARY_BRIDGES': return '待核对 · 核实门洞两侧的房间边界，再按边界选点';

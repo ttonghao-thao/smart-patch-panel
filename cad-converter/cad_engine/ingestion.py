@@ -33,6 +33,36 @@ def validate(path: Path, max_bytes: int) -> str:
     raise ValueError("文件内容与 DWG/DXF 扩展名不匹配")
 
 
+def restore_dwg_layers(doc, flags: bytes, issues):
+    # LibreDWG 0.13.4 can negate every DXF layer colour. Read the original
+    # DWG flags rather than inferring visibility from colour or drawing content.
+    states = {}
+    for line in flags.splitlines():
+        if not re.fullmatch(rb"[ f][+-][ l]\t.+", line):
+            continue
+        try:
+            name = line[4:].decode("utf-8" if doc.dxfversion >= "AC1021" else doc.encoding).casefold()
+        except UnicodeError:
+            continue
+        value = (line[1:2] == b"+", line[:1] == b"f")
+        states[name] = value if states.get(name, value) == value else None
+    fixed = missing = 0
+    for layer in doc.layers:
+        state = states.get(layer.dxf.name.casefold())
+        if state is None:
+            missing += 1
+            continue
+        enabled, frozen = state
+        if (layer.is_on(), layer.is_frozen()) != state:
+            layer.on() if enabled else layer.off()
+            layer.freeze() if frozen else layer.thaw()
+            fixed += 1
+    if fixed:
+        issues.append({"code": "DWG_LAYER_RESTORED", "message": f"已按原图恢复 {fixed} 个图层的显示状态"})
+    if missing:
+        issues.append({"code": "DWG_LAYER_UNVERIFIED", "message": f"{missing} 个图层无法与原图对应，保留转换状态，请核对底图"})
+
+
 def load(source: Path, output: Path, max_bytes: int, stage):
     source_format = validate(source, max_bytes)
     with source.open("rb") as stream:
@@ -81,6 +111,17 @@ def load(source: Path, output: Path, max_bytes: int, stage):
             raise ValueError("DXF 结构受损，ezdxf 无法恢复图纸") from recovery_error
         issues.append({"code": "DXF_RECOVERED", "message": "原始 DXF 结构异常，已尝试恢复，请核对完整性"})
         doc.saveas(output / "recovered.dxf")
+    if source_format == "DWG":
+        reader = Path(binary).with_name("dwglayers")
+        if not reader.is_file():
+            raise ValueError("DWG 转换器缺少配套的 dwglayers，请更新转换器")
+        with (output / "libredwg.log").open("ab") as log:
+            flags = subprocess.run([str(reader), "-f", str(source)], cwd=output,
+                                   stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=log,
+                                   pass_fds=(int(lease),) if lease is not None else ())
+        if flags.returncode or not flags.stdout:
+            raise ValueError("无法读取 DWG 原始图层状态，请检查图纸或导出 DXF")
+        restore_dwg_layers(doc, flags.stdout, issues)
     audit_entries = itertools.islice(itertools.chain(auditor.errors, auditor.fixes), 50)
     for entry in audit_entries:
         issues.append({"code": "DXF_AUDIT", "message": str(entry.message)[:400]})
