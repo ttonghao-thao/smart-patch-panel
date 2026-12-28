@@ -140,7 +140,7 @@ public class ReportController {
                 like
             );
             case "patch-port-usage" -> jdbcTemplate.queryForList(
-                "select p.status, count(*) as count from ports p join devices d on d.id = p.device_id where d.device_type = 'ELECTRONIC_PATCH_PANEL' and lower(concat_ws(' ', d.device_id, p.port_name, p.port_id::text)) like ? group by p.status order by p.status",
+                "select p.status, count(*) as count from ports p join devices d on d.id = p.device_id where d.device_type in ('ELECTRONIC_PATCH_PANEL','PASSIVE_PATCH_PANEL') and lower(concat_ws(' ', d.device_id, p.port_name, p.port_id::text)) like ? group by p.status order by p.status",
                 like
             );
             case "department-info-points" -> jdbcTemplate.queryForList(
@@ -183,7 +183,7 @@ public class ReportController {
                 List.of(value, like)
             );
             case "patch-port-usage" -> new DrilldownQuery(
-                "select p.* from ports p join devices d on d.id = p.device_id where d.device_type = 'ELECTRONIC_PATCH_PANEL' and lower(p.status) = lower(?) and lower(concat_ws(' ', d.device_id, p.port_name, p.port_id::text)) like ?",
+                "select p.* from ports p join devices d on d.id = p.device_id where d.device_type in ('ELECTRONIC_PATCH_PANEL','PASSIVE_PATCH_PANEL') and lower(p.status) = lower(?) and lower(concat_ws(' ', d.device_id, p.port_name, p.port_id::text)) like ?",
                 "p.id desc",
                 List.of(value, like)
             );

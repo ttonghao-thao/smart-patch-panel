@@ -7,6 +7,8 @@ V26 在 dtu_controllers 增加 monitor_hidden，默认 false。仅影响监控�
 
 ## 运行 Schema
 
+[V41](../backend/src/main/resources/db/final-schema/V41__passive_patch_panel.sql) 新增内置 PASSIVE_PATCH_PANEL，允许安装和配置端口，无管理 IP。planned_port_links 的 wiring_confirmed_by 与 wiring_confirmed_at 成对保存现场确认人和时间。rack_link_locations 增加 panel_type，普通架没有控制 DTU。历史数据不推断转换。
+
 [V40](../backend/src/main/resources/db/final-schema/V40__cad_record_delete.sql) 仅为 cad_import_jobs 增加 deleted_at。逻辑删除限制任务访问，保留原图、复核历史与已发布台账。阻断条件见[接口](INTERFACES.md#cad)。
 
 [V39](../backend/src/main/resources/db/final-schema/V39__campus.sql) 追加 campus_plans、campus_drawings、campus_revisions、campus_building_refs。园区独立维护最新版本和发布版指针。每次写入增加版本，保存快照、整缆折线、操作人及时间。草稿与发布版楼栋引用取并集，按 buildings.id 限制删除，历史快照不阻止删除但恢复时重新校验。楼栋顺序号、管段序号只在对应快照内有效。光缆以园区内不重复编号区分，芯号为 1～12，UNKNOWN、USED、RESERVED、FREE 分别为未登记、在用、备用、空闲，端接为人工文字。不得推导实际通断。
@@ -66,7 +68,7 @@ V20 追加 `nms_switches.last_poll_diagnostic` 和 `switch_traps.port_check_diag
 | Device | devices | model_id引用型号，rack_id/start_u/u_height表示安装；profile_status为PENDING_MODEL/READY，与型号状态不同 |
 | Port | ports | 设备实例配置端口，通过model_port_id稳定关联型号端口 |
 
-SWITCH、DTU、ELECTRONIC_PATCH_PANEL、CABLE_MANAGER 保留专项处理。DTU 与配线架由 MQTT 建档。交换机、理线架与自定义资产由设备管理维护。自定义类型共用通用处理，支持按类型设置机柜安装、端口配置和管理 IP。理线架为 1U/2U/4U 无端口资产。
+SWITCH、DTU、ELECTRONIC_PATCH_PANEL、CABLE_MANAGER 保留专项处理。DTU 与电子配线架由 MQTT 建档。普通配线架使用通用型号流程，须配置 1～256 个端口。普通配线架、交换机、理线架与自定义资产由设备管理维护。自定义类型共用通用处理，支持按类型设置机柜安装、端口配置和管理 IP。理线架为 1U/2U/4U 无端口资产。
 
 `device_models.panel_rear_image_url` 保存可选的背面样张，优先于按类型和高度选择的默认图。1U 理线架、DTU、24 口配线架、24 口交换机以及 2U 48 口交换机各有独立的正背面样张。V11 更新旧内置图片路径，已有上传路径继续生效。背面没有型号端口、端口识别及规划端点。上架设备按 `model_id` 使用同一型号背面。 [V11 样张迁移](../backend/src/main/resources/db/final-schema/V11__rename_default_device_panel_images.sql)
 
@@ -113,7 +115,7 @@ V6 引入 `device_types`、`port_types`、`info_point_types`、`room_types`，�
 
 配置端口离线仍存在，采集接口数不是面板端口总数。仅唯一匹配的物理接口可绑定配置端口；逻辑接口、歧义、未知命名保持未绑定，不以IF_INDEX_EXACT补猜。medium_type区分COPPER/FIBER/UNKNOWN，VCT还要求真实CLI接口名和确认物理电口。
 
-配线架端口的dtu_port_states与nms_patch_panel_ports保存物理状态、jumper UID、合规状态/告警；这些与规划核验独立。台账保存上报的 16 位 UID（前 4 位 DTU 前缀、后 12 位硬件卡号），期望与实测按后 12 位卡号比对。ALARM不应被解释为精确实际对端，观测UID也不会自动成为期望映射。
+电子配线架端口的dtu_port_states与nms_patch_panel_ports保存物理状态、jumper UID、合规状态/告警；这些与规划核验独立。台账保存上报的 16 位 UID（前 4 位 DTU 前缀、后 12 位硬件卡号），期望与实测按后 12 位卡号比对。ALARM不应被解释为精确实际对端，观测UID也不会自动成为期望映射。
 
 证据：[NmsSnmpPollingService.java](../backend/src/main/java/com/smartpatch/panel/service/NmsSnmpPollingService.java)、[PortOverviewService.java](../backend/src/main/java/com/smartpatch/panel/service/PortOverviewService.java)、[V1__final_schema.sql](../backend/src/main/resources/db/final-schema/V1__final_schema.sql)。
 
@@ -121,6 +123,8 @@ V6 引入 `device_types`、`port_types`、`info_point_types`、`room_types`，�
 ## Link与核验
 
 planned_port_links表示期望关系：port_a_id为交换机ports.id，port_b_id为配线架ports.id。交换机↔配线架规划要求两端均为已确认的 RJ45 铜缆业务口。经配线架的 MANUAL 信息点可空/后补并可移动端点，STATIC 来自严格导入。V21 允许 MANUAL 与 STATIC 的 port_b_id 为空，表示直连。活动直连必须占用一个同楼栋信息点和一个 RJ45 铜缆业务交换机端口。直连无核验记录和配线架对端，link_endpoints 保留交换机侧观测。活动端口占用、资源有效性与位置关系由规划服务和数据库约束检查。
+
+普通架的 port_b_id 仍参与端口独占，两端展示 PASSIVE。已绑定信息点的 MANUAL 或 STATIC 规划可人工确认普通跳线和固定布线。变更信息点、移动端点或移柜清除确认，静态来源保持端点只读。无 planned_link_verifications 任务，RFID 和管理通信不适用。下表核验结论适用于电子架。
 
 static_links/static_link_nodes/static_link_segments保存导入的“交换机—配线架—信息点”基线；planned_link_verifications保存核验状态、原因、证据级别及时间，不是另一套物理跳线表。
 
@@ -210,7 +214,7 @@ access_assets 只投影资产编码、类型、品牌、型号、IP 和状态等
 
 V32 的管理域主键为 dtu_controllers.id。设备物理位置由 devices.rack_id、start_u 定义，真实控制沿用注册关系及 V18 panel_asset_ownership。控制器与面板可分柜安装。自动关系来自控制器安装 HOST 和实控面板所在柜 PANEL_CONTROL。人工关联 MANUAL 仅供运维组织。dtu_rack_scope 合并同一 DTU、同柜的多种来源，离线不解除，归档退出有效域。未上架不补位置。
 
-dtu_rack_relations 仅保存人工或显式默认配置。每对主键唯一，每柜最多一个显式默认。rack_domains 在无显式默认时取唯一候选，零候选为未关联，多候选待指定。失效默认须清理，不能转为人工关联。移除人工来源时保留自动事实。交换机和直连信息点采用安装柜默认域，经配线架的链路采用面板实际控制者。
+dtu_rack_relations 仅保存人工或显式默认配置。每对主键唯一，每柜最多一个显式默认。rack_domains 在无显式默认时取唯一候选，零候选为未关联，多候选待指定。失效默认须清理，不能转为人工关联。移除人工来源时保留自动事实。交换机和直连信息点采用安装柜默认域，经电子架的链路采用面板实际控制者，普通架无控制者。
 
 V33 的 ACTIVE planned_port_links 一行代表一条规划。port_a_id 为交换机端，rack_id 为交换机安装柜兼容锚点。port_b_id 为空表示直连，否则通过端口和设备定位配线架柜。rack_link_locations 提供双端位置。按柜分别计入，合并按 link ID 去重。活动端口、信息点独占，静态来源保留原有编辑限制。有效移柜保留资产、端口与规划 ID，更新版本和锚点。跨柜规划须显式解除后才能卸载或删除关联资产、机柜及上级空间。单柜卸载沿用原清理规则。历史告警保留事发位置。
 

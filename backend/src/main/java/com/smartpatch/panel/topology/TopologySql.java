@@ -11,7 +11,7 @@ final class TopologySql {
                 case when sw.id is not null then case when sw.online_status='ONLINE' and sw.collection_status='COMPLETE'
                     and sw.last_poll_time=sw.last_successful_poll_at and sw.last_poll_time between
                     now()-2*coalesce(sw.poll_seconds*1000,?)*interval '1 millisecond' and now()
-                    then 'ONLINE' else 'UNKNOWN' end else runtime.communication end status,
+                    then 'ONLINE' else 'UNKNOWN' end when d.device_type='PASSIVE_PATCH_PANEL' then 'NOT_APPLICABLE' else runtime.communication end status,
                 coalesce(sw.last_poll_time,runtime.last_success_at) observed_at,null::text point_type,null::text registered_mac,d.device_type type_code
             from devices d left join nms_switches sw on sw.device_id=d.id
             left join (select device_id,min(communication) communication,max(last_success_at) last_success_at

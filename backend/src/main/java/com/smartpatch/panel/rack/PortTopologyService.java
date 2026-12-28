@@ -45,7 +45,7 @@ public class PortTopologyService {
                        switch_device.u_height as switch_u_height,
                        switch_port.port_id as switch_port_id,
                        switch_port.port_name as switch_port_name,
-                       panel_device.device_id as panel_device_id,
+                       panel_device.device_id as panel_device_id, panel_device.device_type as panel_type,
                        panel_device.start_u as panel_start_u,
                        panel_device.u_height as panel_u_height,
                        panel_port.port_id as panel_port_id,
@@ -69,8 +69,8 @@ public class PortTopologyService {
                        building.name as info_point_building_name,
                        floor.name as info_point_floor_name,
                        room.name as info_point_room_name,
-                       case when link.port_b_id is null then 'DIRECT' else coalesce(verification.state, 'PENDING') end as verification_state,
-                       case when link.port_b_id is null then 'NOT_APPLICABLE' else coalesce(verification.reason_code, 'AWAITING_EVIDENCE') end as verification_reason_code,
+                       case when link.port_b_id is null then 'DIRECT' when panel_device.device_type='PASSIVE_PATCH_PANEL' then 'PASSIVE' else coalesce(verification.state, 'PENDING') end as verification_state,
+                       case when link.port_b_id is null or panel_device.device_type='PASSIVE_PATCH_PANEL' then 'NOT_APPLICABLE' else coalesce(verification.reason_code, 'AWAITING_EVIDENCE') end as verification_reason_code,
                        coalesce(verification.verification_level, 'NONE') as verification_level,
                        verification.panel_status,
                        verification.panel_jumper_uid,
@@ -221,7 +221,7 @@ public class PortTopologyService {
             staticLinkId,
             label
         );
-        if (portBId != null) verificationService.request(((Number) link.get("id")).longValue(), "PLAN_CREATED");
+        if (portBId != null && !endpoints.passive()) verificationService.request(((Number) link.get("id")).longValue(), "PLAN_CREATED");
         publishChange(Map.of(),link);
         return link;
     }
@@ -335,7 +335,7 @@ public class PortTopologyService {
         Map<String, Object> updated = jdbcTemplate.queryForMap(
             """
                 update planned_port_links
-                set info_point_id = ?, version = version + 1, updated_at = now()
+                set info_point_id = ?, wiring_confirmed_by = null, wiring_confirmed_at = null, version = version + 1, updated_at = now()
                 where id = ? and ? in (rack_id,port_rack(port_b_id)) and status = 'ACTIVE' and source = 'MANUAL'
                 returning *,port_rack(port_b_id) as panel_rack_id
                 """,
@@ -405,7 +405,7 @@ public class PortTopologyService {
         Map<String, Object> updated = jdbcTemplate.queryForMap(
             """
                 update planned_port_links
-                set rack_id = ?, port_a_id = ?, port_b_id = ?, version = version + 1, updated_at = now()
+                set rack_id = ?, port_a_id = ?, port_b_id = ?, wiring_confirmed_by = null, wiring_confirmed_at = null, version = version + 1, updated_at = now()
                 where id = ? and ? in (rack_id,port_rack(port_b_id)) and status = 'ACTIVE' and source = 'MANUAL' and version = ?
                 returning *,port_rack(port_b_id) as panel_rack_id
                 """,
@@ -425,7 +425,9 @@ public class PortTopologyService {
         payload.put("newPanelPortId", endpoints.panelPortId());
         payload.put("infoPointId", nullable(existing.get("info_point_id")));
         audit(operator, "RACK_PLANNED_LINK_ENDPOINT_MOVE", linkId, payload, "手动规划端点已移动");
-        if (candidateB != null) verificationService.request(linkId, "PLAN_ENDPOINT_MOVED");
+        if (endpoints.passive()) {
+            jdbcTemplate.update("delete from planned_link_verifications where planned_link_id = ?", linkId);
+        } else if (candidateB != null) verificationService.request(linkId, "PLAN_ENDPOINT_MOVED");
         publishChange(existing,updated);
         return plannedLink(endpoints.switchRackId(), linkId);
     }
@@ -433,6 +435,24 @@ public class PortTopologyService {
     @Transactional
     public void deletePlannedLink(Long rackId, Long linkId) {
         deletePlannedLink(rackId, linkId, null);
+    }
+
+    @Transactional
+    public Map<String, Object> confirmWiring(Long rackId, Long linkId, Long expectedVersion, String operator) {
+        var existing = activeLinkForUpdate(rackId, linkId);
+        if (expectedVersion == null) throw badRequest("请提供当前规划版本");
+        checkVersion(existing, expectedVersion);
+        if (existing.get("info_point_id") == null || !Boolean.TRUE.equals(jdbcTemplate.queryForObject(
+            "select is_passive_panel(?)", Boolean.class, existing.get("port_b_id")))) {
+            throw badRequest("仅已绑定信息点的普通配线架链路可人工确认");
+        }
+        var updated = jdbcTemplate.queryForMap("""
+            update planned_port_links set wiring_confirmed_by=?, wiring_confirmed_at=now(), version=version+1
+            where id=? returning *,port_rack(port_b_id) as panel_rack_id
+            """, operator, linkId);
+        audit(operator, "RACK_WIRING_CONFIRM", linkId, updated, "普通配线架接线已人工确认");
+        publishChange(existing, updated);
+        return updated;
     }
 
     private void checkVersion(Map<String, Object> existing, Long expectedVersion) {
@@ -562,7 +582,7 @@ public class PortTopologyService {
             .orElseThrow(() -> badRequest("端口不存在，请刷新后重新选择"));
         if (portBId == null) {
             if (!isSwitch(normalize(String.valueOf(first.get("device_type"))))) throw badRequest("直连必须选择交换机端口");
-            return new EndpointPair(portAId, null, number(first.get("rack_id")));
+            return new EndpointPair(portAId, null, number(first.get("rack_id")), false);
         }
         Map<String, Object> second = rows.stream()
             .filter(row -> ((Number) row.get("id")).longValue() == portBId)
@@ -572,8 +592,8 @@ public class PortTopologyService {
         String secondType = String.valueOf(second.get("device_type"));
         validateLinkTypePair("SWITCH_PATCH", firstType, secondType);
         return isSwitch(normalize(firstType))
-            ? new EndpointPair(portAId, portBId, number(first.get("rack_id")))
-            : new EndpointPair(portBId, portAId, number(second.get("rack_id")));
+            ? new EndpointPair(portAId, portBId, number(first.get("rack_id")), "PASSIVE_PATCH_PANEL".equals(secondType))
+            : new EndpointPair(portBId, portAId, number(second.get("rack_id")), "PASSIVE_PATCH_PANEL".equals(firstType));
     }
 
     private void validateInfoPoint(Long rackId, Long panelPortId, Long infoPointId, Long excludedLinkId) {
@@ -729,6 +749,6 @@ public class PortTopologyService {
         return new RackConflictException(message);
     }
 
-    public record EndpointPair(Long switchPortId, Long panelPortId, Long switchRackId) {
+    public record EndpointPair(Long switchPortId, Long panelPortId, Long switchRackId, boolean passive) {
     }
 }

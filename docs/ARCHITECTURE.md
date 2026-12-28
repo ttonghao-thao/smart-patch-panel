@@ -132,7 +132,7 @@ AccessController 在写事务内检查关系、版本和循环，历史由数据
 
 RackController 按一次可重复读事务组装多个 RackVisualizationService 快照。PortTopologyService 锁定活动规划、按端口主键顺序校验双方设备、物理位置和占用，并锁定所选信息点。端点变更取新旧两端机柜并集，由 RackEventPublisher 在提交后通知。DeviceController 统一处理两个位置更新入口。RackDeletionGuard 覆盖机柜及上级空间删除。
 
-实控核验沿用 PlannedLinkVerificationService 和 Worker，映射沿用 NmsMappingSyncService。全量按真实 DTU 活动面板映射统计，包括未上架目标。管理域无下发语义。交换机采集、Trap、MAC、VCT 独立运行。link_endpoints 生成新事件定位，按原有事件键去重。页面按链路 ID 联动核验与健康详情。
+普通架通过 PortTopologyService 共用手工及静态规划校验，人工确认在事务内保存、审计，提交后通知涉及机柜。普通架不参加设备核验和映射，同一规划从电子架移到普通架时移除旧核验记录，不操作设备侧映射。电子架实控核验沿用 PlannedLinkVerificationService 和 Worker，映射沿用 NmsMappingSyncService。全量按真实 DTU 活动面板映射统计，包括未上架目标。管理域无下发语义。交换机采集、Trap、MAC、VCT 独立运行。link_endpoints 生成新事件定位，按原有事件键去重。页面按链路 ID 联动核验与健康详情。
 
 ## MIB-01 采集边界
 

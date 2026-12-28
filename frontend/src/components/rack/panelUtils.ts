@@ -1,6 +1,7 @@
 import type { DevicePort, PortStatus } from '../../types/rackWorkbench';
 
 export const PORT_STATUS_COLOR: Record<PortStatus, string> = {
+  passive: '#0284c7',
   direct: '#0d9488',
   idle: '#94a3b8',
   pending: '#64748b',
@@ -17,6 +18,7 @@ export function portColor(port: DevicePort) {
 
 export function statusLabel(status?: PortStatus) {
   return {
+    passive: '普通配线架 · 已规划',
     direct: '直连信息点',
     idle: '空闲',
     pending: '核验中',

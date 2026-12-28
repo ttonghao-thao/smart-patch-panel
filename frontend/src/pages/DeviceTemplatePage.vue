@@ -93,6 +93,7 @@ const portCatalog = useBasicData('port-types');
 const specialized = new Set(['DTU', 'ELECTRONIC_PATCH_PANEL', 'SWITCH', 'CABLE_MANAGER']);
 const modelDefaults: Record<string, { layout: string; portCount: number }> = {
   DTU: { layout: 'DTU_RACK_1U', portCount: 4 },
+  PASSIVE_PATCH_PANEL: { layout: 'GENERIC', portCount: 24 },
   ELECTRONIC_PATCH_PANEL: { layout: 'ELECTRONIC_PATCH_24', portCount: 24 },
   SWITCH: { layout: 'SWITCH_24_4', portCount: 28 },
   CABLE_MANAGER: { layout: 'CABLE_MANAGER', portCount: 0 }
@@ -1165,7 +1166,7 @@ onMounted(async () => {
       </el-form-item>
       <el-form-item v-if="createType?.supports_ports" label="端口数量预设" required>
         <div>
-          <el-input-number v-model="createForm.port_count" :min="specialized.has(createForm.device_category) ? 1 : 0" :max="256" />
+          <el-input-number v-model="createForm.port_count" :min="specialized.has(createForm.device_category) || createForm.device_category === 'PASSIVE_PATCH_PANEL' ? 1 : 0" :max="256" />
           <div class="field-tip">仅用于创建待配置草稿，不限制识别数量；最终数量以“保存并完成型号”时确认的端口列表为准。</div>
         </div>
       </el-form-item>

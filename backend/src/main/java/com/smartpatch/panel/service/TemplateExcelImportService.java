@@ -45,6 +45,9 @@ public class TemplateExcelImportService {
     private static final List<String> RACK_HEADERS = java.util.stream.Stream.concat(
         STATIC_LINK_HEADERS.stream(),java.util.stream.Stream.of("交换机机柜编号","配线架机柜编号")).toList();
 
+    private static final List<String> PANEL_HEADERS = java.util.stream.Stream.concat(
+        RACK_HEADERS.stream(), java.util.stream.Stream.of("配线架类型")).toList();
+
     public static final List<String> INFO_POINT_HEADERS = List.of(
         "楼栋名称", "楼层名称", "楼层号", "房间名称", "房间号", "房间类型", "信息点ID", "信息点IP", "信息点MAC",
         "信息点主机名称", "部门", "联系人", "电话", "类型", "重要程度"
@@ -164,6 +167,15 @@ public class TemplateExcelImportService {
                     errors.add("直连不能填写配线架机柜编号");
                 }
                 refs.put("direct", direct);
+                String declared = data.get("U 配线架类型");
+                if (direct && StringUtils.hasText(declared)) errors.add("直连不能填写配线架类型");
+                if (panelDevice != null) {
+                    String type = panelDevice.type();
+                    refs.put("panelType", type);
+                    if (StringUtils.hasText(declared) && !declared.equals(panelLabel(type))) {
+                        errors.add("配线架类型与台账不符，当前为" + panelLabel(type));
+                    }
+                }
                 LocationRef origin = direct ? switchLocation : panelLocation;
                 if (origin != null && pointLocation != null && !origin.buildingId().equals(pointLocation.buildingId())) {
                     errors.add("信息点必须属于机柜所在楼栋");
@@ -193,17 +205,25 @@ public class TemplateExcelImportService {
         return storePreview("static-links", rows);
     }
 
+    private String panelLabel(String type) {
+        return switch (type) {
+            case "PASSIVE_PATCH_PANEL" -> "普通配线架";
+            case "ELECTRONIC_PATCH_PANEL" -> "电子配线架";
+            default -> type;
+        };
+    }
+
     public byte[] staticLinkTemplate() throws IOException {
-        return templateWorkbook("静态链路信息", RACK_HEADERS);
+        return templateWorkbook("静态链路信息", PANEL_HEADERS);
     }
 
     public byte[] exportRackPlans() throws IOException {
         var fields = List.of("id","switch_path","switch_code","switch_port","panel_path","panel_code","panel_port",
-            "point_code","switch_domain","link_domain","controlling_dtu_id","port_a_id","port_b_id","info_point_id");
+            "point_code","switch_domain","link_domain","controlling_dtu_id","port_a_id","port_b_id","info_point_id","panel_type");
         var rows = jdbcTemplate.queryForList("select * from rack_link_locations order by id").stream()
-            .map(row -> fields.stream().map(key -> exportText(row.get(key))).toList()).toList();
+            .map(row -> fields.stream().map(key -> "panel_type".equals(key) && row.get(key) != null ? panelLabel(row.get(key).toString()) : exportText(row.get(key))).toList()).toList();
         return workbook("规划链路",List.of("链路ID","交换机机柜","交换机","交换机端口","配线架机柜","配线架","配线架端口",
-            "信息点","交换机默认域","链路管理域","实际控制DTU主键","交换机端口主键","配线架端口主键","信息点主键"),rows);
+            "信息点","交换机默认域","链路管理域","实际控制DTU主键","交换机端口主键","配线架端口主键","信息点主键","配线架类型"),rows);
     }
 
     public byte[] infoPointTemplate() throws IOException {
@@ -469,7 +489,7 @@ public class TemplateExcelImportService {
         Long panelPortId = number(row.refs().get("panelPortId"));
         Long infoPointId = number(row.refs().get("infoPointId"));
         var locked=jdbcTemplate.queryForList("""
-            select p.id,d.rack_id,r.code from ports p join devices d on d.id=p.device_id join racks r on r.id=d.rack_id
+            select p.id,d.rack_id,r.code,d.device_type from ports p join devices d on d.id=p.device_id join racks r on r.id=d.rack_id
             where p.id in (?,?) order by p.id for update of p,d
             """,switchPortId,panelPortId);
         if (locked.size() != (panelPortId == null ? 1 : 2)) {
@@ -477,6 +497,9 @@ public class TemplateExcelImportService {
         }
         for (var endpoint : locked) {
             boolean sw=switchPortId.equals(endpoint.get("id"));
+            if (!sw && !row.refs().get("panelType").equals(endpoint.get("device_type"))) {
+                throw new RackConflictException("预检后配线架类型已变化，请重新导入");
+            }
             String expected=data.get(sw ? "S 交换机机柜编号" : "T 配线架机柜编号");
             Long expectedRack = sw ? rackId : number(row.refs().get("panelRackId"));
             if (!java.util.Objects.equals(expectedRack, endpoint.get("rack_id"))
@@ -552,7 +575,9 @@ public class TemplateExcelImportService {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Excel 缺少 Sheet：" + sheetName);
             }
             if (headers.equals(STATIC_LINK_HEADERS) && sheet.getRow(0)!=null
-                && "交换机机柜编号".equals(text(sheet.getRow(0).getCell(18),formatter))) headers=RACK_HEADERS;
+                && "交换机机柜编号".equals(text(sheet.getRow(0).getCell(18),formatter))) {
+                headers = "配线架类型".equals(text(sheet.getRow(0).getCell(20), formatter)) ? PANEL_HEADERS : RACK_HEADERS;
+            }
             validateHeaders(sheet.getRow(0), formatter, headers);
             List<ExcelRow> rows = new ArrayList<>();
             for (int rowIndex = 1; rowIndex <= sheet.getLastRowNum(); rowIndex++) {
@@ -595,6 +620,24 @@ public class TemplateExcelImportService {
                 for (int column = 0; column < headers.size(); column++) {
                     row.createCell(column).setCellValue(column < values.size() ? values.get(column) : "");
                 }
+            }
+            if (headers.equals(PANEL_HEADERS)) {
+                sheet.createFreezePane(0, 1);
+                var helper = sheet.getDataValidationHelper();
+                var choices = helper.createExplicitListConstraint(new String[]{"普通配线架", "电子配线架"});
+                var range = new org.apache.poi.ss.util.CellRangeAddressList(1, 1048575, 20, 20);
+                var validation = helper.createValidation(choices, range);
+                validation.setEmptyCellAllowed(true);
+                validation.setShowErrorBox(true);
+                sheet.addValidationData(validation);
+                var guide = workbook.createSheet("填写说明");
+                guide.setColumnWidth(0, 110 * 256);
+                var notes = List.of("仅在“静态链路信息”表填写，每行一条规划。设备、端口和信息点须已建档并可用。",
+                    "直连信息点：H–M、T、U 留空。经配线架：填全 A–R，M 填配线架端口 ID。",
+                    "跨柜须填 S、T 机柜编号。U 可选，留空按设备台账识别，填写时须与台账一致。",
+                    "普通配线架：普通跳线和固定布线，导入后到机柜核对并人工确认，无 RFID 核验。",
+                    "电子配线架：按设备的 RFID 观测核验。导入不会代替现场确认。");
+                for (int i = 0; i < notes.size(); i++) guide.createRow(i).createCell(0).setCellValue(notes.get(i));
             }
             workbook.write(output);
             return output.toByteArray();
@@ -808,7 +851,7 @@ public class TemplateExcelImportService {
         if (!"ACTIVE".equalsIgnoreCase(String.valueOf(row.get("rack_status")))) {
             errors.add(role + "所在机柜未启用：" + deviceIdentifier);
         }
-        return new DeviceRef(number(row.get("device_id")), number(row.get("rack_id")));
+        return new DeviceRef(number(row.get("device_id")), number(row.get("rack_id")), String.valueOf(row.get("device_type")));
     }
 
     private PortRef resolvePort(
@@ -1086,7 +1129,7 @@ public class TemplateExcelImportService {
     private record LocationRef(Long buildingId, Long floorId, Long roomId) {
     }
 
-    private record DeviceRef(Long deviceId, Long rackId) {
+    private record DeviceRef(Long deviceId, Long rackId, String type) {
     }
 
     private record PortRef(Long portId, Integer businessPortId, String name) {
@@ -1120,6 +1163,7 @@ public class TemplateExcelImportService {
         Map<String, Object> toMap() {
             Map<String, Object> result = new LinkedHashMap<>();
             result.put("rowIndex", rowIndex);
+            if (refs.containsKey("panelType")) result.put("panelType", refs.get("panelType"));
             if (refs.containsKey("direct")) result.put("direct", refs.get("direct"));
             result.put("valid", valid);
             result.put("data", data);

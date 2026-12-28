@@ -25,6 +25,89 @@ import org.springframework.transaction.support.TransactionTemplate;
 @EnabledIfEnvironmentVariable(named = "RFID_TEST_POSTGRES_URL", matches = ".+")
 class LinkHealthPostgresTest {
 
+    private void passiveFixture(JdbcTemplate jdbc) {
+        jdbc.execute("""
+            delete from planned_port_links;
+            update devices set profile_status='READY';
+            insert into devices(id,device_id,device_type,rack_id,start_u,u_height,profile_status)
+                values(3,'PP-01','PASSIVE_PATCH_PANEL',1,3,1,'READY');
+            insert into ports(id,device_id,port_id,port_name,port_type) values(3,3,7,'P7','RJ45');
+            update ports set port_purpose='BUSINESS';
+            insert into info_points(id,code,name,room_id,floor_id) values(1,'P1','P1',1,1);
+            """);
+    }
+
+    @Test
+    void passiveWiringIsConfirmedByVersionAndNeverRequestsRfid() throws Exception {
+        withLedger(jdbc -> {
+            passiveFixture(jdbc);
+            var verifier = mock(com.smartpatch.panel.rack.PlannedLinkVerificationService.class);
+            var topology = new com.smartpatch.panel.rack.PortTopologyService(jdbc,
+                mock(com.smartpatch.panel.rack.RackEventPublisher.class), new NmsOperationAuditService(jdbc, new ObjectMapper()), verifier);
+            var link = topology.createPlannedLink(1L, 1L, 3L, 1L, "");
+            long id = ((Number) link.get("id")).longValue();
+            long version = ((Number) link.get("version")).longValue();
+            assertEquals("PASSIVE", link.get("verification_state"));
+            assertEquals("NOT_APPLICABLE", link.get("verification_reason_code"));
+            assertEquals(null, link.get("rfid"));
+            assertEquals(2L, new com.smartpatch.panel.rack.PortLinkStatusService(jdbc).statusesForRack(1L)
+                .stream().filter(p -> "PASSIVE".equals(p.state().name())).count());
+            var overview = new PortOverviewService(jdbc, new ObjectMapper(), null, null, null);
+            for (long endpoint : new long[]{1L, 3L}) {
+                var port = overview.detail(endpoint);
+                assertEquals("PASSIVE", port.get("state"));
+                assertEquals("NOT_APPLICABLE", port.get("verificationStatus"));
+                assertEquals(false, port.get("ledAvailable"));
+            }
+            assertEquals("ops", topology.confirmWiring(1L, id, version, "ops").get("wiring_confirmed_by"));
+            org.junit.jupiter.api.Assertions.assertNotNull(overview.detail(3L).get("wiringConfirmedAt"));
+            assertEquals(1, jdbc.queryForObject(
+                "select count(*) from nms_operation_logs where action='RACK_WIRING_CONFIRM' and operator_name='ops'", Integer.class));
+            var mobile = new com.smartpatch.panel.controller.MobileInfoPointController(jdbc).detail("P1");
+            org.assertj.core.api.Assertions.assertThat(mobile.get("passiveLinks").toString())
+                .contains("switch_code=QA-SW", "panel_code=PP-01", "panel_port=P7");
+            assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                () -> topology.confirmWiring(1L, id, version, "ops"));
+            topology.updateManualInfoPoint(1L, id, null, "ops", "trace");
+            assertEquals(null, topology.plannedLinks(1L).get(0).get("wiring_confirmed_at"));
+            new LinkHealthService(jdbc).compute(false, new Long[]{id}, new Long[0]);
+            assertEquals("NOT_APPLICABLE/NOT_APPLICABLE", jdbc.queryForObject(
+                "select (evidence->>'rfid')||'/'||(evidence->>'management') from link_health_states where planned_link_id=?", String.class, id));
+            verifyNoInteractions(verifier);
+        });
+    }
+
+    @Test
+    void passiveTemplateRoundTripChecksTypeAndRetainsBothCopperSegments() throws Exception {
+        withLedger(jdbc -> {
+            passiveFixture(jdbc);
+            var verifier = mock(com.smartpatch.panel.rack.PlannedLinkVerificationService.class);
+            var topology = new com.smartpatch.panel.rack.PortTopologyService(jdbc,
+                mock(com.smartpatch.panel.rack.RackEventPublisher.class), mock(NmsOperationAuditService.class), verifier);
+            var service = new TemplateExcelImportService(jdbc, new DataSourceTransactionManager(jdbc.getDataSource()),
+                topology, java.time.Duration.ofMinutes(10), 5, 100);
+            for (String type : new String[]{"电子配线架", "普通配线架", ""}) {
+                try (var book = new org.apache.poi.xssf.usermodel.XSSFWorkbook(new java.io.ByteArrayInputStream(service.staticLinkTemplate()));
+                     var out = new java.io.ByteArrayOutputStream()) {
+                    var row = book.getSheetAt(0).createRow(1);
+                    var cells = new String[]{"核验测试楼","一层","配线间","配线间","QA-SW","3","GE0/0/3",
+                        "核验测试楼","一层","配线间","配线间","PP-01","7","核验测试楼","一层","配线间","配线间","P1","QA","QA",type};
+                    for (int i=0; i<cells.length; i++) row.createCell(i).setCellValue(cells[i]);
+                    book.write(out);
+                    var preview = service.validateStaticLinks(new org.springframework.mock.web.MockMultipartFile(
+                        "file", "links.xlsx", "application/octet-stream", out.toByteArray()));
+                    assertEquals(type.equals("电子配线架") ? 0 : 1, preview.get("validCount"), preview::toString);
+                    if (!type.isEmpty()) continue;
+                    var committed = service.commitStaticLinks(Map.of("importId", preview.get("importId"), "onlyValid", true));
+                    assertEquals(1, committed.get("imported"), committed::toString);
+                }
+            }
+            assertEquals(2, jdbc.queryForObject("select count(*) from static_link_segments where medium='copper'",Integer.class));
+            assertEquals("PASSIVE", topology.plannedLinks(1L).get(0).get("verification_state"));
+            verifyNoInteractions(verifier);
+        });
+    }
+
     @Test
     void directPointHasNoPanelVerificationOrSyntheticPeer() throws Exception {
         withLedger(jdbc -> {

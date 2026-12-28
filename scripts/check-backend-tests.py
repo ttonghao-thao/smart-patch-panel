@@ -9,13 +9,13 @@ SOURCES = BACKEND / "src/test/java"
 # Minimum counts prevent unrelated new tests from masking lost integration coverage.
 INTEGRATION_MINIMUM = {
     "service.AssetOwnershipPostgresTest": 6,
-    "service.MonitoringPostgresTest": 57,
+    "service.MonitoringPostgresTest": 58,
     "service.SppOperationsPostgresTest": 5,
     "service.CadUploadPostgresTest": 25,
     "service.CampusPostgresTest": 2,
     "service.BasicDataPostgresTest": 2,
     "service.DtuConfigTaskPostgresTest": 1,
-    "service.LinkHealthPostgresTest": 17,
+    "service.LinkHealthPostgresTest": 19,
     "rack.RfidLedgerPostgresTest": 1,
     "rack.MultiRackPostgresTest": 22,
 }

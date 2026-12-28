@@ -16,6 +16,7 @@ import {
   isRackRangeAvailable,
   linkVisibleForMode,
   mapPortStatus,
+  mapDeviceType,
   occupiedUnitNumbers,
   occupiedRackUnits,
   rackUnitRange,
@@ -282,6 +283,11 @@ describe('rack workbench model', () => {
     expect(rackPageSource).toContain('await http.put(`/devices/${device.id}/rack-placement`, { rackId: null, startU: null })');
     expect(rackPageSource).toContain('设备资产、端口和 DTU 关系会保留');
     expect(rackPageSource).not.toContain('await http.delete(`/devices/${device.id}`)');
+  });
+
+  it('renders passive panels as selectable patch endpoints without claiming an RFID match', () => {
+    expect(mapDeviceType('PASSIVE_PATCH_PANEL')).toBe('patchPanel');
+    expect(mapPortStatus('PASSIVE')).toBe('passive');
   });
 
   it('keeps direct plans distinct from idle and verified panel ports', () => {

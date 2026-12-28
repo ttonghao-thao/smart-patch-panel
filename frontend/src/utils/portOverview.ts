@@ -1,6 +1,6 @@
 import type { TagProps } from 'element-plus';
 
-export type PortState = 'ILLEGAL_CONNECT' | 'ILLEGAL_DISCONNECT' | 'DIRECT' | 'CORRECT' | 'ERROR' | 'UNKNOWN' | 'PENDING' | 'IDLE';
+export type PortState = 'ILLEGAL_CONNECT' | 'ILLEGAL_DISCONNECT' | 'PASSIVE' | 'DIRECT' | 'CORRECT' | 'ERROR' | 'UNKNOWN' | 'PENDING' | 'IDLE';
 
 const STATE_META: Record<PortState, { label: string; type: TagProps['type'] }> = {
   ILLEGAL_CONNECT: { label: '非法插入', type: 'danger' },
@@ -8,6 +8,7 @@ const STATE_META: Record<PortState, { label: string; type: TagProps['type'] }> =
   CORRECT: { label: '正确连接', type: 'success' },
   ERROR: { label: '错误', type: 'danger' },
   UNKNOWN: { label: '未知', type: 'warning' },
+  PASSIVE: { label: '普通配线架 · 已规划', type: 'info' },
   DIRECT: { label: '直连信息点', type: 'info' },
   PENDING: { label: '核验中', type: 'info' },
   IDLE: { label: '空闲', type: 'info' }
@@ -91,6 +92,7 @@ export function verificationReasonText(reason: unknown) {
 }
 
 export function deviceTypeLabel(type: unknown) {
+  if (type === 'PASSIVE_PATCH_PANEL') return '普通配线架';
   return String(type) === 'ELECTRONIC_PATCH_PANEL' ? '配线架' : String(type) === 'SWITCH' ? '交换机' : String(type || '-');
 }
 

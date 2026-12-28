@@ -251,7 +251,7 @@ public class DeviceModelManagementService {
         int portCount = cableManager ? 0 : confirmedPortCount == null
             ? requiredInt(payload.get("port_count"), "端口数量不能为空")
             : confirmedPortCount;
-        if (portCount < (specialized && supportsPorts ? 1 : 0) || portCount > MAX_PORT_COUNT
+        if (portCount < ((specialized || "PASSIVE_PATCH_PANEL".equals(deviceCategory)) && supportsPorts ? 1 : 0) || portCount > MAX_PORT_COUNT
             || (!supportsPorts && portCount != 0)) {
             throw badRequest("端口数量不符合该设备类型的配置要求");
         }

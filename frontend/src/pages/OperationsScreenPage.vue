@@ -86,7 +86,7 @@ const metrics = computed(() => [
   { label: '楼栋 / 机柜', value: countPair(overview.value?.assets.buildings, overview.value?.assets.racks), caption: '全局资源', to: '/building-workbench' },
   { label: 'DTU 在线率', value: percent(dtuPercent.value), caption: countPair(dtuUsage.value?.online, dtuUsage.value?.total) + ' 在线', tone: dtuPercent.value === null ? '' : offlineDtus.value ? 'warning' : 'good', to: '/workbench/dtu-monitor' },
   { label: 'DTU 离线', value: count(offlineDtus.value), caption: '未归档 DTU', tone: offlineDtus.value ? 'warning' : '', to: { path: '/workbench/dtu-monitor', query: { onlineStatus: 'OFFLINE' } } },
-  { label: '配线架端口使用率', value: percent(portPercent.value), caption: countPair(portUsage.value?.used, portUsage.value?.total) + ' 已用', to: { path: '/ports', query: { deviceType: 'ELECTRONIC_PATCH_PANEL' } } },
+  { label: '电子配线架端口使用率', value: percent(portPercent.value), caption: countPair(portUsage.value?.used, portUsage.value?.total) + ' 已用', to: { path: '/ports', query: { deviceType: 'ELECTRONIC_PATCH_PANEL' } } },
   { label: '异常配线架端口', value: count(portUsage.value?.abnormal), caption: '异常独立统计', tone: portUsage.value?.abnormal ? 'danger' : '', to: { path: '/ports', query: { deviceType: 'ELECTRONIC_PATCH_PANEL' } } },
   { label: '活跃告警', value: count(overview.value?.alertSummary?.total), caption: '严重 ' + count(overview.value?.alertSummary ? (overview.value.alertSummary.bySeverity.CRITICAL ?? 0) : undefined), tone: overview.value?.alertSummary?.total ? 'danger' : '', to: { path: '/phase2/alerts', query: { active: '1' } } }
 ]);
@@ -374,7 +374,7 @@ onUnmounted(() => {
         <section class="screen-panel capacity-panel" aria-labelledby="screen-capacity">
           <header class="panel-header"><h2 id="screen-capacity">资源容量</h2></header>
           <div class="capacity-content panel-scroll">
-            <div class="capacity-line"><span>配线架端口</span><strong>{{ percent(portPercent) }}</strong></div>
+            <div class="capacity-line"><span>电子配线架端口</span><strong>{{ percent(portPercent) }}</strong></div>
             <div v-if="portPercent !== null" class="capacity-track" role="progressbar" aria-label="配线架端口使用率"
               :aria-valuenow="portPercent"><i :style="{ width: portPercent + '%' }"></i></div>
             <dl class="capacity-metrics">

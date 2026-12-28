@@ -28,7 +28,7 @@ public class LinkAlarmCorrelationService {
                     ('DISCONNECTED_DOWN',evidence->>'diagnosis'='DISCONNECTED_DOWN',
                         evidence->>'business'='UP' and evidence->>'rfid'='CORRECT'),
                     ('SUSPECTED_SWITCH_PORT_MOVE',evidence->>'diagnosis'='SUSPECTED_SWITCH_PORT_MOVE',
-                        evidence->>'business'='UP' and (l.port_b_id is null or evidence->>'rfid'='CORRECT')
+                        evidence->>'business'='UP' and (evidence->>'rfid' in ('NOT_APPLICABLE','CORRECT'))
                             and evidence->>'terminal'='MATCH'),
                     ('LINK_QUALITY',evidence->>'quality'='DEGRADED',evidence->>'quality'='NORMAL')
                 ) s(kind,problem,restored)

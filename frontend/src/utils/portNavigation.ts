@@ -1,5 +1,5 @@
 export type NavigationDevice = Record<string, any>;
-export type NavigationType = 'ALL' | 'ELECTRONIC_PATCH_PANEL' | 'SWITCH' | 'OTHER';
+export type NavigationType = 'ALL' | 'PASSIVE_PATCH_PANEL' | 'ELECTRONIC_PATCH_PANEL' | 'SWITCH' | 'OTHER';
 
 export type NavigationGroup = {
   key: string;
@@ -26,6 +26,7 @@ export function navigationGroupKey(device: NavigationDevice) {
   if (device.deviceType === 'ELECTRONIC_PATCH_PANEL') {
     return `panel-dtu:${device.dtuId ?? 'orphan'}`;
   }
+  if (device.deviceType === 'PASSIVE_PATCH_PANEL') return `passive-rack:${device.rackId ?? 'unplaced'}`;
   if (device.deviceType !== 'SWITCH') return `other-rack:${device.rackId ?? 'unplaced'}`;
   return `switch-rack:${device.rackId ?? 'unplaced'}`;
 }
@@ -62,14 +63,14 @@ export function buildNavigationSections(
       .includes(keyword);
   });
 
-  return (['ELECTRONIC_PATCH_PANEL', 'SWITCH', 'OTHER'] as const)
+  return (['ELECTRONIC_PATCH_PANEL', 'PASSIVE_PATCH_PANEL', 'SWITCH', 'OTHER'] as const)
     .filter((deviceType) => navigationType === 'ALL' || navigationType === deviceType)
     .map((deviceType) => buildSection(visible.filter((device) => navigationCategory(device) === deviceType), deviceType))
     .filter((section) => section.deviceCount > 0);
 }
 
 export function navigationCategory(device: NavigationDevice) {
-  if (device.deviceType === 'ELECTRONIC_PATCH_PANEL' || device.deviceType === 'SWITCH') return device.deviceType;
+  if (device.deviceType === 'ELECTRONIC_PATCH_PANEL' || device.deviceType === 'PASSIVE_PATCH_PANEL' || device.deviceType === 'SWITCH') return device.deviceType;
   return 'OTHER';
 }
 
@@ -103,7 +104,7 @@ function buildSection(
 
   return {
     key: navigationSectionKey(deviceType),
-    label: deviceType === 'ELECTRONIC_PATCH_PANEL' ? '配线架' : deviceType === 'SWITCH' ? '交换机' : '其他设备',
+    label: deviceType === 'PASSIVE_PATCH_PANEL' ? '普通配线架' : deviceType === 'ELECTRONIC_PATCH_PANEL' ? '配线架' : deviceType === 'SWITCH' ? '交换机' : '其他设备',
     deviceType,
     groups,
     deviceCount: devices.length,

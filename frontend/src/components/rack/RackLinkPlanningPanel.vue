@@ -522,6 +522,18 @@ function clearInfoPointSelection() {
   selectedInfoPointPk.value = undefined;
 }
 
+async function confirmWiring(link: PortLink) {
+  try {
+    await ElMessageBox.confirm(ledgerPath(link), '已现场核对普通跳线与固定布线？', { confirmButtonText: '确认接线' });
+    if (!writable()) return;
+    await http.post(`/racks/${link.rack_id}/planned-links/${link.id}/confirm-wiring`, { expectedVersion: link.version });
+    ElMessage.success('已记录现场确认');
+    emit('refresh');
+  } catch (error) {
+    if (error !== 'cancel' && error !== 'close') ElMessage.error(readApiErrorMessage(error, '接线确认失败'));
+  }
+}
+
 async function reverifyLink(link: PortLink) {
   verifyingLinkId.value = Number(link.id);
   try {
@@ -878,7 +890,7 @@ async function removeLink(link: PortLink) {
             <el-option v-for="r in availableRacks" :key="r.rack_id" :label="r.path" :value="r.rack_id" />
           </el-select>
           <el-select v-model="panelDevicePk" filterable placeholder="配线架">
-            <el-option v-for="detail in panelDevices" :key="detail.device.id" :label="detail.device.deviceId" :value="detail.device.id" />
+            <el-option v-for="detail in panelDevices" :key="detail.device.id" :label="detail.device.deviceId + (detail.device.deviceType === 'PASSIVE_PATCH_PANEL' ? ' · 普通配线架' : '')" :value="detail.device.id" />
           </el-select>
           <el-select v-model="panelPortPk" filterable placeholder="端口" :disabled="!panelDevicePk">
             <el-option v-for="port in panelPorts.filter(eligible)" :key="port.id" :label="portLabel(port)" :value="port.id" />
@@ -916,6 +928,7 @@ async function removeLink(link: PortLink) {
         <el-select v-model="linkStateFilter" clearable placeholder="全部核验状态">
           <el-option label="核验中" value="PENDING" />
           <el-option label="直连信息点" value="DIRECT" />
+          <el-option label="普通配线架" value="PASSIVE" />
           <el-option label="正确连接" value="CORRECT" />
           <el-option label="非法插入" value="ILLEGAL_CONNECT" />
           <el-option label="非法拔出" value="ILLEGAL_DISCONNECT" />
@@ -967,12 +980,13 @@ async function removeLink(link: PortLink) {
         </el-table-column>
         <el-table-column label="核验状态" width="140">
           <template #default="{row}">
-            <RfidStatus :state="ledgerState(row)" />
+            <span v-if="row.verification_state === 'PASSIVE'">{{ row.wiring_confirmed_at ? '已人工确认' : row.info_point_id ? '待人工确认' : '待绑定信息点' }}</span>
+            <RfidStatus v-else :state="ledgerState(row)" />
             <small v-if="row.verification_state === 'PENDING' && sampleFor(row)"> 核验中</small>
           </template>
         </el-table-column>
         <el-table-column label="映射状态" min-width="115" show-overflow-tooltip>
-          <template #default="{row}">{{ !row.port_b_id ? 'RFID 不适用' : row.mapping_version ? mappingStatusLabel(row.mapping_sync_status) : '未配置' }}</template>
+          <template #default="{row}">{{ !row.port_b_id || row.verification_state === 'PASSIVE' ? 'RFID 不适用' : row.mapping_version ? mappingStatusLabel(row.mapping_sync_status) : '未配置' }}</template>
         </el-table-column>
         <el-table-column label="操作" width="116" fixed="right">
           <template #default="{row}">
@@ -1010,7 +1024,9 @@ async function removeLink(link: PortLink) {
             </el-dropdown>
             <el-button v-if="selectedLink.port_b_id && selectedLink.dtu_id" type="primary" plain :disabled="mappingBusy"
               :loading="reading" @click="syncPlannedLinkMapping(selectedLink, 'CURRENT')">采用当前 UID</el-button>
-            <el-button v-if="selectedLink.port_b_id" type="primary" :loading="verifyingLinkId === Number(selectedLink.id)"
+            <el-button v-if="selectedLink.verification_state === 'PASSIVE' && selectedLink.info_point_id && !selectedLink.wiring_confirmed_at"
+              type="primary" @click="confirmWiring(selectedLink)">现场确认接线</el-button>
+            <el-button v-if="selectedLink.port_b_id && selectedLink.verification_state !== 'PASSIVE'" type="primary" :loading="verifyingLinkId === Number(selectedLink.id)"
               @click="reverifyLink(selectedLink)">重新核验</el-button>
           </template>
         </div>
@@ -1080,7 +1096,8 @@ async function removeLink(link: PortLink) {
       <p v-if="!direct && selectedPanel">
         {{ selectedSwitch?.device.rackId!==selectedPanel.device.rackId?'跨柜规划':'柜内规划' }}
         · {{ rackLabel(domains, selectedSwitch?.device.rackId) }} → {{ rackLabel(domains, selectedPanel?.device.rackId) }}
-        · RFID 目标 {{ selectedPanel.device.dtuCode || '未确认' }} / {{ selectedPanel.device.deviceId }} / {{ selectedPanelPort?.port_id }}
+        <span v-if="selectedPanel.device.deviceType === 'PASSIVE_PATCH_PANEL'"> · 普通配线架，规划后需人工确认接线</span>
+        <span v-else> · RFID 目标 {{ selectedPanel.device.dtuCode || '未确认' }} / {{ selectedPanel.device.deviceId }} / {{ selectedPanelPort?.port_id }}</span>
         <strong v-if="selectedPanel.device.controllingDtuId && selectedPanel.device.controllingDtuId!==domains?.racks.find(r=>r.rack_id===selectedSwitch?.device.rackId)?.default_dtu_id"> · 两端管理域不同或待指定</strong>
         · 规划不代表实际接线
       </p>

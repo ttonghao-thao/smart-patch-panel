@@ -101,6 +101,7 @@ export function mapPortStatus(state?: PortLinkState | string): PortStatus {
     case 'FAILED':
     case 'ABNORMAL':
       return 'error';
+    case 'PASSIVE': return 'passive';
     case 'DIRECT': return 'direct';
     case 'UNKNOWN':
       return 'unknown';
@@ -114,7 +115,7 @@ export function mapPortStatus(state?: PortLinkState | string): PortStatus {
 export function mapDeviceType(type?: string): RackDeviceType {
   const text = (type || '').toUpperCase();
   if (text === 'CABLE_MANAGER') return 'cableManager';
-  if (text === 'ELECTRONIC_PATCH_PANEL') return 'patchPanel';
+  if (text === 'ELECTRONIC_PATCH_PANEL' || text === 'PASSIVE_PATCH_PANEL') return 'patchPanel';
   if (text === 'DTU') return 'dtu';
   if (text === 'SWITCH') return 'switch';
   return 'unsupported';
@@ -154,7 +155,7 @@ export function portSummary(ports: DevicePort[]) {
   return ports.reduce((summary, port) => {
     summary[port.status] += 1;
     return summary;
-  }, { 'illegal-connect': 0, 'illegal-disconnect': 0, direct: 0, idle: 0, pending: 0, normal: 0, error: 0, unknown: 0 } as Record<PortStatus, number>);
+  }, { 'illegal-connect': 0, 'illegal-disconnect': 0, passive: 0, direct: 0, idle: 0, pending: 0, normal: 0, error: 0, unknown: 0 } as Record<PortStatus, number>);
 }
 
 function toWorkbenchDevice(

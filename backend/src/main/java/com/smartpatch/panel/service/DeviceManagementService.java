@@ -357,7 +357,9 @@ public class DeviceManagementService {
         long pending = records.stream().filter(row -> !"READY".equals(row.get("profileStatus"))).count();
         long unplaced = records.stream().filter(row -> row.get("rackId") == null).count();
         long inconsistent = groups.stream().filter(group -> "INCONSISTENT".equals(group.get("panelModelStatus"))).count();
-        return Map.of("dtus", dtuCount, "panels", panelCount, "switches", switches.size(), "cableManagers", records.stream().filter(row -> "CABLE_MANAGER".equals(row.get("deviceType"))).count(), "pendingProfiles", pending,
+        return Map.of("dtus", dtuCount, "panels", panelCount,
+            "passivePanels", records.stream().filter(row -> "PASSIVE_PATCH_PANEL".equals(row.get("deviceType"))).count(),
+            "switches", switches.size(), "cableManagers", records.stream().filter(row -> "CABLE_MANAGER".equals(row.get("deviceType"))).count(), "pendingProfiles", pending,
             "unplaced", unplaced, "inconsistentGroups", inconsistent, "orphanPanels", orphanPanels.size());
     }
 

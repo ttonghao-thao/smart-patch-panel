@@ -64,7 +64,7 @@ class BasicDataPostgresTest {
             }
             org.flywaydb.core.Flyway.configure().dataSource(source).schemas(schema)
                 .locations("classpath:db/final-schema").load().migrate();
-            assertEquals("40", jdbc.queryForObject("select version from flyway_schema_history order by installed_rank desc limit 1", String.class));
+            assertEquals("41", jdbc.queryForObject("select version from flyway_schema_history order by installed_rank desc limit 1", String.class));
             var registry = new ResourceRegistry();
             var service = new BasicDataService(jdbc, registry, new GenericCrudService(jdbc, registry));
             for (String type : java.util.List.of("device-types","info-point-types")) {
@@ -77,7 +77,9 @@ class BasicDataPostgresTest {
                 assertTrue(service.page(type,1,10,"").toString().contains("iconKey=mdi:phone"));
                 assertNull(service.update(type,id,java.util.Collections.singletonMap("iconKey",null)).get("iconKey"));
             }
-            assertEquals(4, service.options("device-types").size());
+            assertEquals(5, service.options("device-types").size());
+            assertTrue(jdbc.queryForObject("select builtin and supports_ports and supports_rack and not supports_ip " +
+                "from device_types where code='PASSIVE_PATCH_PANEL'", Boolean.class));
             assertTrue(service.options("port-types").stream().anyMatch(row -> "SFP+".equals(row.get("code"))));
             if (historical) {
                 assertEquals("#345678", jdbc.queryForObject(

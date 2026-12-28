@@ -102,6 +102,7 @@ public class PortOverviewService {
             Map.of("value", "ERROR", "label", "错误"),
             Map.of("value", "UNKNOWN", "label", "未知"),
             Map.of("value", "PENDING", "label", "核验中"),
+            Map.of("value", "PASSIVE", "label", "普通配线架"),
             Map.of("value", "DIRECT", "label", "直连信息点"),
             Map.of("value", "IDLE", "label", "空闲")
         ));
@@ -242,10 +243,11 @@ public class PortOverviewService {
         List<Map<String, Object>> visible = matching.stream().filter(row -> row.get("id") != null).toList();
 
         Map<String, Object> summary = new LinkedHashMap<>();
+        summary.put("passivePanels", devices.values().stream().filter(device -> "PASSIVE_PATCH_PANEL".equals(device.get("deviceType"))).count());
         summary.put("patchPanels", devices.values().stream().filter(device -> "ELECTRONIC_PATCH_PANEL".equals(device.get("deviceType"))).count());
         summary.put("switches", devices.values().stream().filter(device -> "SWITCH".equals(device.get("deviceType"))).count());
         summary.put("ports", visible.size());
-        for (String state : List.of("CORRECT", "ERROR", "ILLEGAL_CONNECT", "ILLEGAL_DISCONNECT", "UNKNOWN", "PENDING", "DIRECT", "IDLE")) {
+        for (String state : List.of("CORRECT", "ERROR", "ILLEGAL_CONNECT", "ILLEGAL_DISCONNECT", "UNKNOWN", "PENDING", "DIRECT", "PASSIVE", "IDLE")) {
             summary.put(state.toLowerCase(Locale.ROOT), visible.stream().filter(port -> state.equals(port.get("state"))).count());
         }
 
@@ -432,7 +434,7 @@ public class PortOverviewService {
                    switch_port.port_no as "snmpPortNo", switch_port.admin_status as "adminStatus",
                    switch_port.oper_status as "operStatus", switch_port.speed_mbps as "speedMbps",
                    switch_port.last_poll_time as "portLastPollTime", switch_port.binding_method as "snmpBindingMethod",
-                   planned.id as "plannedLinkId", planned.source as "plannedSource",
+                   planned.wiring_confirmed_at as "wiringConfirmedAt", planned.id as "plannedLinkId", planned.source as "plannedSource",
                    planned.link_label as "plannedLinkLabel", planned.peer_port_id as "plannedPeerPortId",
                    planned.info_point_id as "infoPointDbId", info.code as "infoPointCode", info.name as "infoPointName",
                    planned_peer.port_id as "plannedPeerBusinessPortId", planned_peer.port_name as "plannedPeerPortName",
@@ -464,7 +466,7 @@ public class PortOverviewService {
             left join nms_switch_ports switch_port
               on switch_port.switch_id = nms_switch.id and switch_port.device_port_id = port.id
             left join lateral (
-                select link.id, link.source, link.link_label, link.info_point_id,
+                select link.id, link.source, link.link_label, link.info_point_id, link.wiring_confirmed_at,
                        case when link.port_a_id = port.id then link.port_b_id else link.port_a_id end as peer_port_id
                 from planned_port_links link
                 where link.status = 'ACTIVE' and port.id in (link.port_a_id, link.port_b_id)
@@ -504,7 +506,8 @@ public class PortOverviewService {
         boolean illegal = Boolean.TRUE.equals(port.get("alarmActive")) || "ILLEGAL".equals(rawStatus);
         String verificationState = normalizeUpper(string(port.get("verificationState")));
         boolean direct = plannedPeer == null && port.get("plannedLinkId") != null;
-        String state = direct ? "DIRECT" : aggregateState(plannedPeer, verificationState, deviceType, rawStatus, illegal);
+        boolean passive = "PASSIVE_PATCH_PANEL".equals(deviceType) || "PASSIVE_PATCH_PANEL".equals(port.get("plannedPeerDeviceType"));
+        String state = passive && plannedPeer != null ? "PASSIVE" : direct ? "DIRECT" : aggregateState(plannedPeer, verificationState, deviceType, rawStatus, illegal);
         if ("ELECTRONIC_PATCH_PANEL".equals(deviceType)) {
             state = com.smartpatch.panel.rack.PortLinkStatusService.display(plannedPeer != null,
                 Boolean.TRUE.equals(port.get("sampleOnline")), number(port.get("physicalSample")), panelAge,
@@ -513,7 +516,7 @@ public class PortOverviewService {
         port.put("state", state);
         port.put("rawStatus", rawStatus == null || rawStatus.isBlank() ? "UNKNOWN" : rawStatus);
         port.put("plannedStatus", !direct && plannedPeer == null ? "NONE" : "PLANNED");
-        port.put("verificationStatus", plannedPeer == null ? "NOT_APPLICABLE" : verificationState == null ? "PENDING" : verificationState);
+        port.put("verificationStatus", passive || plannedPeer == null ? "NOT_APPLICABLE" : verificationState == null ? "PENDING" : verificationState);
         port.put("telemetryKnown", telemetryKnown(port, deviceType, rawStatus));
         port.put("ledAvailable", "ELECTRONIC_PATCH_PANEL".equals(deviceType)
             && Boolean.TRUE.equals(port.get("panelOnline"))

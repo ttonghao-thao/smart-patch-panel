@@ -283,7 +283,7 @@ function port(id:number) {
       <div class="rack-state-strip">
         <span v-if="stale" class="warning" role="alert">{{ stale }}</span>
         <span v-else-if="disconnected">实时连接中断，正在重连</span>
-        <span v-if="view==='multi'">当前 {{ snapshots.length }} 柜 · DTU {{ devices.filter(d=>d.device.deviceType==='DTU').length }} · 面板 {{ devices.filter(d=>d.device.deviceType==='ELECTRONIC_PATCH_PANEL').length }} · 交换机 {{ devices.filter(d=>d.device.deviceType==='SWITCH').length }} · 跨柜规划 {{ links.filter(l=>l.crossRack).length }}</span>
+        <span v-if="view==='multi'">当前 {{ snapshots.length }} 柜 · DTU {{ devices.filter(d=>d.device.deviceType==='DTU').length }} · 面板 {{ devices.filter(d=>['ELECTRONIC_PATCH_PANEL','PASSIVE_PATCH_PANEL'].includes(d.device.deviceType || '')).length }} · 交换机 {{ devices.filter(d=>d.device.deviceType==='SWITCH').length }} · 跨柜规划 {{ links.filter(l=>l.crossRack).length }}</span>
         <RfidSummary v-if="view==='multi'" :ports="devices.flatMap(d => d.ports)" />
         <span v-else>RS-485 单总线 · {{ buses.length }} 台控制器 · 按上报位置排序</span>
       </div>

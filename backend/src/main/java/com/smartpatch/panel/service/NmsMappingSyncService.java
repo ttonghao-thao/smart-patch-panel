@@ -548,7 +548,7 @@ public class NmsMappingSyncService {
                        panel_port.port_id as panel_port_id
                 from planned_port_links link
                 join ports panel_port on panel_port.id = link.port_b_id
-                join devices panel_device on panel_device.id = panel_port.device_id
+                join devices panel_device on panel_device.id = panel_port.device_id and panel_device.device_type <> 'PASSIVE_PATCH_PANEL'
                 join dtu_panels on dtu_panels.device_id = panel_device.id and dtu_panels.active = true
                 join dtu_controllers dtu on dtu.id = dtu_panels.dtu_id and dtu.archived = false
                   and (panel_device.customer_id is null or panel_device.customer_id=dtu.customer_id)

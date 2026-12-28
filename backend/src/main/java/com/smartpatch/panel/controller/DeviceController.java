@@ -60,7 +60,7 @@ public class DeviceController extends BaseCrudController<Device> {
         entity.setProfileStatus("READY");
         devicePlacementService.validate(entity, null);
         if (java.util.Set.of("DTU", "ELECTRONIC_PATCH_PANEL").contains(entity.getDeviceType())) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "DTU 和配线架须通过 MQTT 注册");
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "DTU 和电子配线架须通过 MQTT 注册");
         }
         Device created = super.create(entity);
         devicePortProvisioningService.provisionMissingPorts(created);
@@ -386,7 +386,8 @@ public class DeviceController extends BaseCrudController<Device> {
             if (target!=null) {
                 jdbcTemplate.update("""
                     with moved as (
-                        update planned_port_links l set rack_id=port_rack(l.port_a_id),version=version+1,updated_at=now()
+                        update planned_port_links l set rack_id=port_rack(l.port_a_id),version=version+1,updated_at=now(),
+                            wiring_confirmed_by=null,wiring_confirmed_at=null
                         where exists(select from ports where device_id=? and id in (l.port_a_id,l.port_b_id))
                           and status='ACTIVE' returning id,rack_id
                     ) update planned_link_verifications v set rack_id=m.rack_id from moved m where v.planned_link_id=m.id

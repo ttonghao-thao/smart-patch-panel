@@ -20,6 +20,15 @@ import org.springframework.transaction.annotation.Transactional;
 @EnabledIfEnvironmentVariable(named="SPP_OPS_POSTGRES_TEST",matches="1")
 @Transactional
 class MonitoringPostgresTest {
+    @Autowired com.smartpatch.panel.controller.RackTopologyController rackTopology;
+
+    @Test @WithMockUser(roles="VIEWER")
+    void viewerCannotConfirmPassivePanelWiring() {
+        org.assertj.core.api.Assertions.assertThatThrownBy(() ->
+            rackTopology.confirmWiring(1L, 1L, java.util.Map.of("expectedVersion", 1L), () -> "viewer"))
+            .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+    }
+
     @Autowired com.smartpatch.panel.controller.SearchController search;
     @Autowired com.smartpatch.panel.controller.InfoPointController points;
 

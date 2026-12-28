@@ -38,7 +38,13 @@ public class MobileInfoPointController {
                 code
             );
             var staticLinks = jdbcTemplate.queryForList("select * from static_links where info_point_id = ? order by id desc", point.get("id"));
-            return Map.of("point", point, "staticLinks", staticLinks);
+            var passiveLinks = jdbcTemplate.queryForList("""
+                select loc.switch_code, loc.switch_port, loc.panel_code, loc.panel_port,
+                       l.static_link_id, l.wiring_confirmed_at
+                from rack_link_locations loc join planned_port_links l on l.id=loc.id
+                where loc.info_point_id=? and loc.panel_type='PASSIVE_PATCH_PANEL'
+                """, point.get("id"));
+            return Map.of("point", point, "staticLinks", staticLinks, "passiveLinks", passiveLinks);
         } catch (EmptyResultDataAccessException ex) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Info point not found");
         }

@@ -119,8 +119,8 @@ public class PortLinkStatusService {
         List<Map<String, Object>> plannedRows = jdbcTemplate.queryForList(
             """
                 select link.id, link.port_a_id, link.port_b_id,
-                       case when link.port_b_id is null then 'DIRECT' else coalesce(verification.state, 'PENDING') end as verification_state,
-                       case when link.port_b_id is null then 'NOT_APPLICABLE' else coalesce(verification.reason_code, 'AWAITING_EVIDENCE') end as reason_code
+                       case when link.port_b_id is null then 'DIRECT' when is_passive_panel(link.port_b_id) then 'PASSIVE' else coalesce(verification.state, 'PENDING') end as verification_state,
+                       case when link.port_b_id is null or is_passive_panel(link.port_b_id) then 'NOT_APPLICABLE' else coalesce(verification.reason_code, 'AWAITING_EVIDENCE') end as reason_code
                 from planned_port_links link
                 left join planned_link_verifications verification on verification.planned_link_id = link.id
                 where ? in (link.rack_id,port_rack(link.port_b_id)) and link.status = 'ACTIVE'

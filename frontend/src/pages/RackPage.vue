@@ -196,6 +196,8 @@ interface RoomOption {
 }
 
 interface ImportPreviewRow {
+  direct?: boolean;
+  panelType?: string;
   rowIndex: number;
   valid: boolean;
   data: Record<string, string>;
@@ -243,7 +245,7 @@ const staticLinkColumns = [
   'O 楼层名称',
   'P 房间名称',
   'Q 房间类型',
-  'R 信息点ID', 'S 交换机机柜编号', 'T 配线架机柜编号'
+  'R 信息点ID', 'S 交换机机柜编号', 'T 配线架机柜编号', 'U 配线架类型'
 ];
 
 const snapshot = computed(() => rackStore.snapshot);
@@ -1096,7 +1098,11 @@ async function commitStaticLinkImport() {
     staticLinkImportDialogVisible.value = false;
     const message = `静态链路导入完成：成功 ${data.imported || 0} 条，失败 ${data.failed || 0} 条`;
     if (data.failed) {
-      ElMessage.warning(message);
+      const failures: ImportPreviewRow[] = data.failures || [];
+      const reasons = failures.slice(0, 5).map(row => `第 ${row.rowIndex} 行：${row.errors?.join('、')}`);
+      void ElMessageBox.confirm(reasons.join('。') || '请重新上传校验', message, {
+        type: 'warning', confirmButtonText: '下载失败明细', cancelButtonText: '关闭'
+      }).then(() => downloadImportErrors({ ...preview, rows: failures }, 'static-link-commit-errors.csv')).catch(() => {});
     } else {
       ElMessage.success(message);
     }
@@ -1147,7 +1153,8 @@ function downloadImportErrors(preview: ImportPreview | undefined, filename: stri
 }
 
 function csvCell(value: unknown) {
-  const text = String(value ?? '');
+  const raw = String(value ?? '');
+  const text = /^\s*[=+@-]/.test(raw) ? "'" + raw : raw;
   return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 
@@ -1295,14 +1302,14 @@ function readError(error: unknown) {
           </span>
         </div>
         <div v-if="snapshot" class="rack-state-strip">
-          <span v-if="localScope && !snapshot.devices.some(d=>d.deviceType==='ELECTRONIC_PATCH_PANEL')">无电子配线架 / 直连管理</span>
+          <span v-if="localScope && !snapshot.devices.some(d=>['ELECTRONIC_PATCH_PANEL','PASSIVE_PATCH_PANEL'].includes(d.deviceType || ''))">无配线架 / 直连管理</span>
           <RfidSummary :ports="allPorts" />
           <span>直连 {{ statusCounts.DIRECT }}</span>
           <span>链路核验中 {{ statusCounts.PENDING }}</span>
           <template v-for="m in membership" :key="m.dtu_id">
             <small v-if="rackStore.heartbeats[m.dtu_id]">{{ m.code }} · {{ rackStore.heartbeats[m.dtu_id].onlineStatus }} · 心跳 {{ rackStore.heartbeats[m.dtu_id].heartbeatTime }}</small>
           </template>
-          <span title="未选线路弱化，颜色表示配线架 RFID 核验状态">规划链路 {{ snapshot.plannedLinks.length }}</span>
+          <span title="未选线路弱化，颜色表示规划状态或电子配线架 RFID 核验状态">规划链路 {{ snapshot.plannedLinks.length }}</span>
         </div>
       </template>
       <template #empty>
@@ -1462,7 +1469,7 @@ function readError(error: unknown) {
     </div>
     <el-alert
       v-if="staticLinkImportPreview?.invalidCount"
-      title="交换机和配线架必须位于配线间。H–M 六列全空表示直连，部分填写将报错。请核对接入方式后提交。"
+      title="交换机和配线架必须位于配线间。直连时 H–M、T、U 留空。经配线架时填全 A–R，跨柜加填 S、T。U 可选，按台账区分普通架和电子架，普通架导入后需人工确认接线。"
       type="warning"
       show-icon
       :closable="false"
@@ -1484,7 +1491,7 @@ function readError(error: unknown) {
         </template>
       </el-table-column>
       <el-table-column label="接入方式" width="110">
-        <template #default="{ row }">{{ row.valid ? (row.direct ? '直连信息点' : '经配线架') : '—' }}</template>
+        <template #default="{ row }">{{ row.valid ? (row.direct ? '直连信息点' : row.panelType === 'PASSIVE_PATCH_PANEL' ? '普通配线架' : row.panelType === 'ELECTRONIC_PATCH_PANEL' ? '电子配线架' : '经配线架') : '—' }}</template>
       </el-table-column>
       <el-table-column label="错误原因" min-width="260" fixed>
         <template #default="{ row }">{{ (row.errors || []).join('；') || '-' }}</template>

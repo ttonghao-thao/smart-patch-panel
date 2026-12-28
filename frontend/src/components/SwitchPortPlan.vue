@@ -63,7 +63,8 @@ watch([port, expanded], async ([source, open], _, cleanup) => {
         <MenuLink v-if="port.crossRack" :to="{path:'/racks',query:{rackId:port.peerRackId,portId:port.plannedPeerPortId}}">
           跨柜 · {{ port.peerRackName }}
         </MenuLink>
-        <template v-if="panelPeer(port)">
+        <p v-if="port.state === 'PASSIVE'">普通配线架 · {{ port.wiringConfirmedAt ? '已人工确认' : port.infoPointCode ? '待人工确认' : '待绑定信息点' }}</p>
+        <template v-else-if="panelPeer(port)">
           <p>
             <b :class="{ matched: port.state === 'CORRECT' }">配线架 {{ wiringLabel(port) }}</b>
             <small v-if="port.verifiedAt">　核验于 <OpsTime :value="port.verifiedAt" /></small>

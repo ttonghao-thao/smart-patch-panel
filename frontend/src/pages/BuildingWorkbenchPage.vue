@@ -92,7 +92,8 @@ interface InfoPointTopology {
   patchPanelPort?: string;
   infoPointName?: string;
   relationStatus?: string;
-  comparisonStatus?: 'DIRECT' | 'MATCHED' | 'NOT_CONNECTED' | 'MISMATCH' | 'UNKNOWN' | 'NO_STATIC' | 'STATIC_INVALID';
+  wiringConfirmedAt?: string;
+  comparisonStatus?: 'PASSIVE' | 'DIRECT' | 'MATCHED' | 'NOT_CONNECTED' | 'MISMATCH' | 'UNKNOWN' | 'NO_STATIC' | 'STATIC_INVALID';
   staticLinkCode?: string;
   staticLinkName?: string;
   relationCode?: string;
@@ -310,6 +311,7 @@ const topologyLineClass = computed(() => `topology-line--${topologyComparisonSta
 const showTopologyCross = computed(() => ['MISMATCH', 'STATIC_INVALID'].includes(topologyComparisonStatus.value));
 const topologyStatusTagType = computed(() => topologyComparisonStatus.value === 'MATCHED'
   ? 'success'
+  : topologyComparisonStatus.value === 'PASSIVE' ? 'info'
   : (['MISMATCH', 'STATIC_INVALID'].includes(topologyComparisonStatus.value) ? 'danger' : 'warning'));
 const floorDialogTitle = computed(() => (floorDialogMode.value === 'edit' ? '修改楼层名称' : '创建楼层'));
 const roomDialogTitle = computed(() => (roomDialogMode.value === 'edit' ? '修改房间' : '创建房间'));
@@ -1644,6 +1646,7 @@ function relationStatusText(value?: string) {
     MATCHED: '配线架 UID 匹配',
     NOT_CONNECTED: '尚未开始配线架 RFID 核验',
     MISMATCH: '配线架 RFID 核验异常',
+    PASSIVE: '普通配线架 · RFID 不适用',
     DIRECT: '直连信息点 · RFID 不适用',
     NO_STATIC: '未配置静态链路',
     STATIC_INVALID: '静态链路数据异常'
@@ -2205,7 +2208,7 @@ onBeforeUnmount(() => {
             </div>
             <div class="topology-line" :class="topologyLineClass">
               <span v-if="showTopologyCross" class="topology-cross">×</span>
-              <span class="topology-line-label">配线架 RFID 核验</span>
+              <span class="topology-line-label">{{ topologyComparisonStatus === 'PASSIVE' ? '普通跳线' : '配线架 RFID 核验' }}</span>
             </div>
             <div class="topology-node" :class="{ missing: !hasTopologyPatchPanel }">
               <strong>{{ hasTopologyPatchPanel ? activeInfoPointTopology.patchPanelName : '配线架' }}</strong>
@@ -2224,7 +2227,8 @@ onBeforeUnmount(() => {
           </section>
 
           <div class="info-point-status-row">
-            <el-tag v-if="topologyComparisonStatus !== 'DIRECT'" :type="activeInfoPointTopology.hasTopology ? 'info' : 'warning'">
+            <el-tag v-if="topologyComparisonStatus === 'PASSIVE'" type="info">{{ activeInfoPointTopology.wiringConfirmedAt ? '已人工确认' : '待人工确认' }}</el-tag>
+            <el-tag v-else-if="topologyComparisonStatus !== 'DIRECT'" :type="activeInfoPointTopology.hasTopology ? 'info' : 'warning'">
               {{ activeInfoPointTopology.hasTopology ? '静态链路已配置' : '静态链路未配置' }}
             </el-tag>
             <el-tag :type="topologyStatusTagType">{{ relationStatusText(topologyComparisonStatus) }}</el-tag>

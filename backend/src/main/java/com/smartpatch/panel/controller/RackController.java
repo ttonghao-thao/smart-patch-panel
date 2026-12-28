@@ -128,7 +128,7 @@ public class RackController extends BaseCrudController<Rack> {
                     select endpoint.rack_id, count(*) total,
                            count(*) filter (where v.state='ERROR') errors,
                            count(*) filter (where v.state='UNKNOWN') unknown_count,
-                           count(*) filter (where l.port_b_id is not null and coalesce(v.state,'PENDING')='PENDING') pending
+                           count(*) filter (where l.port_b_id is not null and not is_passive_panel(l.port_b_id) and coalesce(v.state,'PENDING')='PENDING') pending
                     from planned_port_links l
                     left join ports p on p.id=l.port_b_id
                     left join devices d on d.id=p.device_id

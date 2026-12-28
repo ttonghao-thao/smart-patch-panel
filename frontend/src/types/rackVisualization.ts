@@ -1,4 +1,4 @@
-export type PortLinkState = 'DIRECT' | 'IDLE' | 'PENDING' | 'CORRECT' | 'ERROR' | 'UNKNOWN';
+export type PortLinkState = 'PASSIVE' | 'DIRECT' | 'IDLE' | 'PENDING' | 'CORRECT' | 'ERROR' | 'UNKNOWN';
 export type RackViewMode = '2d' | '3d';
 
 export interface RackRecord {
@@ -154,6 +154,9 @@ export interface PortLink {
   switch_u_height?: number | null;
   switch_port_id?: number | null;
   switch_port_name?: string | null;
+  panel_type?: string | null;
+  wiring_confirmed_at?: string | null;
+  wiring_confirmed_by?: string | null;
   panel_device_id?: string | null;
   panel_start_u?: number | null;
   panel_u_height?: number | null;

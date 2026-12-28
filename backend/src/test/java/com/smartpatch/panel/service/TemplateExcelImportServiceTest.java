@@ -149,7 +149,10 @@ class TemplateExcelImportServiceTest {
 
         try (Workbook workbook = new XSSFWorkbook(new ByteArrayInputStream(service.staticLinkTemplate()))) {
             var header = workbook.getSheet("静态链路信息").getRow(0);
-            assertEquals(20, header.getLastCellNum());
+            assertEquals(21, header.getLastCellNum());
+            assertEquals("配线架类型", header.getCell(20).getStringCellValue());
+            assertEquals(1, workbook.getSheetAt(0).getDataValidations().size());
+            assertTrue(workbook.getSheet("填写说明").getRow(3).getCell(0).getStringCellValue().contains("普通配线架"));
             assertEquals("交换机机柜编号",header.getCell(18).getStringCellValue());
             assertEquals("配线架机柜编号",header.getCell(19).getStringCellValue());
             assertEquals(TemplateExcelImportService.STATIC_LINK_HEADERS, rowValues(header, 18));
@@ -209,7 +212,7 @@ class TemplateExcelImportServiceTest {
             List.of(Map.of("id", 33L, "status", "ACTIVE"))
         );
         when(jdbcTemplate.queryForList(contains("select p.id,d.rack_id,r.code"), any(Object[].class)))
-            .thenReturn(List.of(Map.of("id",11L,"rack_id",7L),Map.of("id",22L,"rack_id",7L)));
+            .thenReturn(List.of(Map.of("id",11L,"rack_id",7L),Map.of("id",22L,"rack_id",7L,"device_type","ELECTRONIC_PATCH_PANEL")));
         when(jdbcTemplate.queryForObject(contains("insert into static_links"), eq(Long.class), any(Object[].class))).thenReturn(44L);
         when(jdbcTemplate.queryForObject(contains("insert into static_link_nodes"), eq(Long.class), any(Object[].class))).thenReturn(51L, 52L, 53L);
         when(topologyService.createStaticPlannedLink(7L, 11L, 22L, 33L, 44L, "IP-001 配线链路"))
@@ -259,7 +262,7 @@ class TemplateExcelImportServiceTest {
         when(topologyService.createStaticPlannedLink(7L, 11L, 22L, 33L, 44L, "IP-001 配线链路"))
             .thenReturn(Map.of("id", 55L));
         when(jdbcTemplate.queryForList(contains("select p.id,d.rack_id,r.code"), any(Object[].class)))
-            .thenReturn(List.of(Map.of("id",11L,"code","A","rack_id",7L),Map.of("id",22L,"code","B","rack_id",8L)));
+            .thenReturn(List.of(Map.of("id",11L,"code","A","rack_id",7L),Map.of("id",22L,"code","B","rack_id",8L,"device_type","ELECTRONIC_PATCH_PANEL")));
         TemplateExcelImportService service = new TemplateExcelImportService(jdbcTemplate, topologyService);
 
         Map<String, Object> preview = service.validateStaticLinks(workbook(

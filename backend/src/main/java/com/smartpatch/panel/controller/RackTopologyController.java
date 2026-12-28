@@ -141,6 +141,13 @@ public class RackTopologyController {
         return statusService.statusesForRack(rackId);
     }
 
+    @PostMapping("/planned-links/{linkId}/confirm-wiring")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
+    public Map<String, Object> confirmWiring(@PathVariable Long rackId, @PathVariable Long linkId,
+        @RequestBody Map<String, Object> payload, Principal principal) {
+        return topologyService.confirmWiring(rackId, linkId, number(payload, "expectedVersion", "expected_version"), principal.getName());
+    }
+
     @PostMapping("/planned-links/{linkId}/verify")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     public Map<String, Object> verifyPlannedLink(@PathVariable Long rackId, @PathVariable Long linkId, Principal principal) {

@@ -30,7 +30,7 @@ class ReportControllerTest {
         ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
         verify(jdbcTemplate).queryForList(sql.capture(), any(Object[].class));
         assertThat(sql.getValue())
-            .contains("join devices", "device_type = 'ELECTRONIC_PATCH_PANEL'")
+            .contains("join devices", "device_type in ('ELECTRONIC_PATCH_PANEL','PASSIVE_PATCH_PANEL')")
             .doesNotContain("from ports group by");
         assertThat(result)
             .containsEntry("semantics", "CURRENT_INVENTORY")

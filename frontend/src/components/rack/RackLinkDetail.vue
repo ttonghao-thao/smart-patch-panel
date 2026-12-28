@@ -19,7 +19,8 @@ const props = defineProps<{
   mappingLabel: string;
 }>();
 defineEmits<{ refresh: [] }>();
-const tab = ref(props.link.port_b_id ? 'rfid' : 'switch');
+const passive = computed(() => props.link.verification_state === 'PASSIVE');
+const tab = ref(props.link.port_b_id && !passive.value ? 'rfid' : 'switch');
 const row = computed(() => props.failure ? undefined : props.result?.rows.find(r => r.planned_link_id === props.link.id));
 const evidence = computed(() => row.value?.evidence);
 const location = computed(() => {
@@ -59,8 +60,11 @@ const samePort = computed(() => !!evidence.value?.business && evidence.value.bus
     </header>
     <div class="states">
       <span>业务链路 <b :class="evidence?.business">{{ linkLabel(evidence?.business) }}</b></span>
-      <span v-if="link.port_b_id">RFID 核验 <b><RfidStatus :state="sample?.displayStatus ?? row?.rfid?.displayStatus ?? evidence?.rfid" /></b></span>
-      <span v-if="link.port_b_id">DTU 管理通信 <b :class="evidence?.management">{{ linkLabel(evidence?.management) }}</b></span>
+      <span v-if="passive">接线 <b>{{ link.wiring_confirmed_at ? '已人工确认' : link.info_point_id ? '待人工确认' : '待绑定信息点' }}</b>
+        {{ link.wiring_confirmed_by }} <OpsTime v-if="link.wiring_confirmed_at" :value="link.wiring_confirmed_at" />
+      </span>
+      <span v-else-if="link.port_b_id">RFID 核验 <b><RfidStatus :state="sample?.displayStatus ?? row?.rfid?.displayStatus ?? evidence?.rfid" /></b></span>
+      <span v-if="link.port_b_id && !passive">DTU 管理通信 <b :class="evidence?.management">{{ linkLabel(evidence?.management) }}</b></span>
     </div>
     <div class="conclusion" :class="row?.status" aria-live="polite">
       <template v-if="row">
@@ -80,7 +84,7 @@ const samePort = computed(() => !!evidence.value?.business && evidence.value.bus
       <summary>规划路径 <span>{{ link.source === 'STATIC' ? '静态导入' : link.source === 'MANUAL' ? '手动创建' : '' }} · 查看端口与位置</span></summary>
       <p v-if="evidence?.switch_port_id">SNMP 端口 #{{ evidence.switch_port_id }}</p>
       <p>链路 #{{ link.id }} · 交换机端口 ID {{ link.switch_port_id ?? '—' }} <template v-if="link.port_b_id"> · 配线架端口 ID {{ link.panel_port_id ?? '—' }}</template></p>
-      <p v-if="row?.link_domain">{{ link.port_b_id ? '实控 DTU' : '直连默认域' }} {{ row.link_domain }}</p>
+      <p v-if="row?.link_domain && !passive">{{ link.port_b_id ? '实控 DTU' : '直连默认域' }} {{ row.link_domain }}</p>
       <MenuLink v-if="row?.cross_rack" :to="{path:'/racks',query:{rackId:row.panel_rack_id,portId:row.port_b_id}}">定位配线架</MenuLink>
     </details>
     <div class="path" aria-label="规划路径">
@@ -90,10 +94,10 @@ const samePort = computed(() => !!evidence.value?.business && evidence.value.bus
         <small>{{ units(link.switch_start_u, link.switch_u_height) }}</small>
         <small v-if="link.crossRack || row?.cross_rack">{{ rackLabel(domains,link.switchRackId,link.switchRackName) || row?.switch_path }}</small>
       </div>
-      <span :class="{unbound: !link.port_b_id && !link.info_point_id}">{{ link.port_b_id ? '跳线' : '直连信息点' }}</span>
+      <span :class="{unbound: !link.port_b_id && !link.info_point_id}">{{ passive ? '普通跳线' : link.port_b_id ? '跳线' : '直连信息点' }}</span>
       <template v-if="link.port_b_id">
         <div>
-          <el-icon><SetUp /></el-icon>电子配线架
+          <el-icon><SetUp /></el-icon>{{ passive ? '普通配线架' : '电子配线架' }}
           <b>{{ link.panel_device_id || '—' }} / {{ link.panel_port_name || '—' }}</b>
           <small>{{ units(link.panel_start_u, link.panel_u_height) }}</small>
           <small v-if="link.crossRack || row?.cross_rack">{{ rackLabel(domains,link.panelRackId,link.panelRackName) || row?.panel_path }}</small>
@@ -108,7 +112,7 @@ const samePort = computed(() => !!evidence.value?.business && evidence.value.bus
     </div>
 
     <el-tabs v-model="tab">
-      <el-tab-pane v-if="link.port_b_id" label="RFID 核验" name="rfid">
+      <el-tab-pane v-if="link.port_b_id && !passive" label="RFID 核验" name="rfid">
           <dl>
             <dt>台账核验结论</dt><dd :title="link.verification_reason_code">{{ verificationReasonText(link.verification_reason_code) }} <OpsTime v-if="link.verified_at" :value="link.verified_at" /></dd>
             <template v-if="sample">

@@ -53,7 +53,7 @@ function linkText(link: PortLink) {
       <div class="detail-header">
         <div>
           <h3>{{ selectedDevice.deviceId }}{{ selectedPort ? ' / ' + selectedPort.portName : '' }}</h3>
-          <p>{{ ({ cableManager: '理线架', switch: '交换机', patchPanel: '电子配线架', dtu: 'DTU' } as Record<string,string>)[selectedDevice.type] || selectedDevice.type }} · U{{ selectedDevice.uStart }}{{ selectedDevice.uHeight > 1 ? '–U' + (selectedDevice.uStart + selectedDevice.uHeight - 1) : '' }}</p>
+          <p>{{ ({ cableManager: '理线架', switch: '交换机', patchPanel: selectedDevice.typeCode === 'PASSIVE_PATCH_PANEL' ? '普通配线架' : '电子配线架', dtu: 'DTU' } as Record<string,string>)[selectedDevice.type] || selectedDevice.type }} · U{{ selectedDevice.uStart }}{{ selectedDevice.uHeight > 1 ? '–U' + (selectedDevice.uStart + selectedDevice.uHeight - 1) : '' }}</p>
         </div>
         <slot name="device-actions"></slot>
       </div>
@@ -71,7 +71,8 @@ function linkText(link: PortLink) {
       <div v-if="summary && selectedDevice.type !== 'cableManager'" class="detail-summary">
         <span><i class="port-dot idle"></i>空闲 {{ summary.idle }}</span>
         <span><i class="port-dot correct"></i>正确连接 {{ summary.normal }}</span>
-        <template v-if="selectedDevice.type === 'patchPanel'">
+        <span v-if="summary.passive">普通架规划 {{ summary.passive }}</span>
+        <template v-if="selectedDevice.typeCode === 'ELECTRONIC_PATCH_PANEL'">
           <span><i class="port-dot error"></i>非法插入 {{ summary['illegal-connect'] }}</span>
           <span><i class="port-dot illegal-disconnect"></i>非法拔出 {{ summary['illegal-disconnect'] }}</span>
         </template>

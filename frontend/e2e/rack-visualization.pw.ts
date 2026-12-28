@@ -33,7 +33,7 @@ function device(id: number, rackId: number, startU: number, modelIndex: number, 
   };
 }
 
-async function installRackApi(page: Page, role = 'ADMIN', live = false, direct = false) {
+async function installRackApi(page: Page, role = 'ADMIN', live = false, direct = false, passive = false) {
   const user = { menuPaths: assignableMenus.join(','), id: 1, username: 'rack-review', name: '机柜验收', role, active: true };
   const racks: RackRecord[] = [
     { id: 22, code: 'EMPTY-22', name: '空机柜', capacityU: 22 },
@@ -67,6 +67,11 @@ async function installRackApi(page: Page, role = 'ADMIN', live = false, direct =
   });
   if (live) Object.assign(staticLink, { switch_diagnostic_status: 'OBSERVED', switch_admin_status: 'UP', switch_oper_status: 'DOWN' });
   if (direct) Object.assign(staticLink, { switch_diagnostic_status: 'STALE', switch_admin_status: 'UP', switch_oper_status: 'UP' });
+  if (passive) {
+    details[3].device.deviceType = 'PASSIVE_PATCH_PANEL';
+    Object.assign(manual, { verification_state: 'PASSIVE', info_point_id: 9, info_point_code: 'IP-09' });
+    Object.assign(staticLink, { verification_state: 'PASSIVE', info_point_id: 10, info_point_code: 'IP-10' });
+  }
   const links = [manual, staticLink];
   const writes: { path: string; data: Record<string, unknown> }[] = [];
   const available = device(16, 43, 0, 3);
@@ -132,6 +137,9 @@ async function installRackApi(page: Page, role = 'ADMIN', live = false, direct =
         return route.fulfill({ json: available.device });
       }
       if (path === '/api/devices/16/rack-placement') details.splice(details.indexOf(available), 1);
+      if (passive && path.endsWith('/confirm-wiring')) {
+        Object.assign(staticLink, { wiring_confirmed_by: 'rack-review', wiring_confirmed_at: '2026-12-28T10:00:00Z', version: 4 });
+      }
       if (path.endsWith('/endpoint')) manual.port_a_id = data.targetPortId;
       if (path === '/api/racks/43/planned-links') links.push({
         ...manual, id: 3, port_a_id: data.portAId, port_b_id: data.portBId
@@ -1271,6 +1279,54 @@ test('link drawer separates samples and requests fresh single-link mapping data'
   await drawer.getByRole('button',{name:'重新核验'}).click();
   await expect.poll(() => verified).toBe(true);
   await expect(page.getByText(/正在等待目标端口的 RFID 读数/)).toBeVisible();
+});
+
+test('passive panel static template, import preview and rejected commit', async ({ page }) => {
+  await installRackApi(page);
+  await page.route('**/rack/static-links/import/template', route => route.fulfill({
+    contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', body: 'template'
+  }));
+  const row = { rowIndex: 2, valid: true, direct: false, panelType: 'PASSIVE_PATCH_PANEL', data: { 'L 配线架ID': 'PP-01' } };
+  await page.route('**/rack/static-links/import/validate', route => route.fulfill({ json: {
+    importId: 'test-import', total: 1, validCount: 1, invalidCount: 0, rows: [row]
+  } }));
+  await page.route('**/rack/static-links/import/commit', route => {
+    expect(route.request().postDataJSON()).toEqual({ importId: 'test-import', onlyValid: true });
+    return route.fulfill({ json: { imported: 0, failed: 1, failures: [{ ...row, valid: false, errors: ['预检后配线架类型已变化'] }] } });
+  });
+  await openRack(page, 43);
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: '静态链路模板' }).click();
+  expect((await download).suggestedFilename()).toBe('static-links-template.xlsx');
+  const chooser = page.waitForEvent('filechooser');
+  await page.locator('button').filter({ hasText: '静态链路导入' }).click();
+  await (await chooser).setFiles({ name: 'links.xlsx', mimeType: 'application/octet-stream', buffer: Buffer.from('fixture') });
+  const preview = page.getByRole('dialog', { name: '静态链路信息导入预览' });
+  await expect(preview.getByText('普通配线架', { exact: true })).toBeVisible();
+  await preview.getByText('只导入校验通过的数据').click();
+  await expect(page.getByText('第 2 行：预检后配线架类型已变化')).toBeVisible();
+});
+
+for (const role of ['ADMIN', 'VIEWER']) test('passive panel wiring ' + role, async ({ page }) => {
+  const writes = await installRackApi(page, role, false, false, true);
+  await openRack(page, 43);
+  const row = page.locator('.ledger-body tbody tr').filter({ hasText: 'IP-10' });
+  await expect(row).toContainText('待人工确认');
+  await row.getByText('详情').click();
+  const drawer = page.getByRole('dialog', { name: '链路详情与诊断' });
+  await expect(drawer.locator('.path')).toContainText('普通跳线');
+  await expect(drawer.locator('.path')).toContainText('普通配线架');
+  await expect(drawer.getByText(/重新核验|采用当前 UID|RFID 核验|DTU 管理通信/)).toHaveCount(0);
+  const button = drawer.getByRole('button', { name: '现场确认接线' });
+  if (role === 'ADMIN') {
+    await button.click();
+    await page.getByRole('button', { name: '确认接线', exact: true }).click();
+    await expect(row).toContainText('已人工确认');
+    expect(writes).toEqual([{ path: '/api/racks/43/planned-links/2/confirm-wiring', data: { expectedVersion: 3 } }]);
+  } else {
+    await expect(button).toHaveCount(0);
+    expect(writes).toEqual([]);
+  }
 });
 
 test('link drawer supports direct read-only diagnosis and retry', async ({ page }) => {

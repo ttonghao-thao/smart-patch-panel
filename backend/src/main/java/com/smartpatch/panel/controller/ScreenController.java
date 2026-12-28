@@ -73,7 +73,7 @@ public class ScreenController {
             "rooms", count("rooms", "1 = 1"),
             "racks", count("racks", "1 = 1"),
             "dtus", count("devices", "upper(device_type) = 'DTU'"),
-            "patchPanels", count("devices", "upper(device_type) = 'ELECTRONIC_PATCH_PANEL'"),
+            "patchPanels", count("devices", "upper(device_type) in ('ELECTRONIC_PATCH_PANEL','PASSIVE_PATCH_PANEL')"),
             "switches", count("devices", "upper(device_type) = 'SWITCH'"),
             "infoPoints", count("info_points", "1 = 1")
         ));
