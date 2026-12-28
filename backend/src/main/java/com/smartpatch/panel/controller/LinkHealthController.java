@@ -80,13 +80,15 @@ public class LinkHealthController {
             select p.planned_link_id,p.info_point_id,
                 (select count(*) from access_tree t where t.link_id=p.planned_link_id) as registered_count,
                 p.location,p.rack_id,p.port_a_id,p.status,p.computed_at,
+                loc.panel_type,plan.wiring_confirmed_at,plan.wiring_confirmed_by,
                 loc.panel_rack_id,loc.port_b_id,loc.cross_rack,loc.switch_path,loc.panel_path,loc.link_domain,loc.controlling_dtu_id,
                 p.evidence::text as evidence,(select count(*) from matches) as total,
                 (select json_agg(t)::text from (select c.*, trap.port_check_diagnostic from link_event_correlations c
                     left join switch_traps trap on trap.id=c.trap_id
                     where c.planned_link_id=p.planned_link_id and c.plan_version=p.plan_version
                     order by c.observed_at desc,c.id desc limit 10) t) as timeline
-            from page p left join rack_link_locations loc on loc.id=p.planned_link_id
+            from page p join planned_port_links plan on plan.id=p.planned_link_id
+            left join rack_link_locations loc on loc.id=p.planned_link_id
             """,params);
         com.smartpatch.panel.rack.PortLinkStatusService.attachRfid(jdbc.getJdbcTemplate(), rows, panelAge);
         for (var row : rows) {

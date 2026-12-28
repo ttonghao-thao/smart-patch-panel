@@ -63,6 +63,13 @@ class LinkHealthPostgresTest {
             org.junit.jupiter.api.Assertions.assertNotNull(overview.detail(3L).get("wiringConfirmedAt"));
             assertEquals(1, jdbc.queryForObject(
                 "select count(*) from nms_operation_logs where action='RACK_WIRING_CONFIRM' and operator_name='ops'", Integer.class));
+            var api = new com.smartpatch.panel.controller.LinkHealthController(
+                new org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate(jdbc), new ObjectMapper());
+            var rows = (java.util.List<?>) api.search(id,null,1L,null,null,null,null,"","",1,20).get("rows");
+            var diagnostic = (Map<?, ?>) rows.get(0);
+            assertEquals("PASSIVE_PATCH_PANEL", diagnostic.get("panel_type"));
+            assertEquals("ops", diagnostic.get("wiring_confirmed_by"));
+            org.junit.jupiter.api.Assertions.assertNotNull(diagnostic.get("wiring_confirmed_at"));
             var mobile = new com.smartpatch.panel.controller.MobileInfoPointController(jdbc).detail("P1");
             org.assertj.core.api.Assertions.assertThat(mobile.get("passiveLinks").toString())
                 .contains("switch_code=QA-SW", "panel_code=PP-01", "panel_port=P7");

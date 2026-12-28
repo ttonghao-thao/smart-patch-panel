@@ -98,7 +98,7 @@
 
 机柜 GET /api/racks/{rackId}/available-info-points 的 panelPortId 与 switchPortId 二选一。直连用 switchPortId。直连返回 port_b_id=null、verification_state=DIRECT、verification_reason_code=NOT_APPLICABLE，端口概览 state=DIRECT、plannedStatus=PLANNED。链路诊断的 management、rfid 为 NOT_APPLICABLE。直连没有重新核验或映射下发能力。
 
-LINK-04 普通架规划返回 panel_type=PASSIVE_PATCH_PANEL、verification_state=PASSIVE、verification_reason_code=NOT_APPLICABLE 和可空 wiring_confirmed_by、wiring_confirmed_at。两端口 state=PASSIVE，verificationStatus、诊断 management 和 rfid 为 NOT_APPLICABLE。端口详情、信息点 operation-detail 的 topology 返回 wiringConfirmedAt，信息点 comparisonStatus 为 PASSIVE。移动端详情追加 passiveLinks，含活动普通架两端编号、端口名、static_link_id 和 wiring_confirmed_at。设备和端口概览 summary.passivePanels 单计普通架，端口 summary.passive 计可见规划端口。
+LINK-04 GET /api/link-health 的 rows 增加可空 panel_type、wiring_confirmed_at、wiring_confirmed_by，来自当前规划，独立于诊断缓存和业务在线状态。普通架规划返回 panel_type=PASSIVE_PATCH_PANEL、verification_state=PASSIVE、verification_reason_code=NOT_APPLICABLE 和可空 wiring_confirmed_by、wiring_confirmed_at。两端口 state=PASSIVE，verificationStatus、诊断 management 和 rfid 为 NOT_APPLICABLE。端口详情、信息点 operation-detail 的 topology 返回 wiringConfirmedAt，信息点 comparisonStatus 为 PASSIVE。移动端详情追加 passiveLinks，含活动普通架两端编号、端口名、static_link_id 和 wiring_confirmed_at。设备和端口概览 summary.passivePanels 单计普通架，端口 summary.passive 计可见规划端口。
 
 POST /api/racks/{rackId}/planned-links/{linkId}/confirm-wiring 需要机柜写权限和 expectedVersion。仅允许有信息点的活动普通架规划。锁定规划后校验版本，记录当前用户和时间，递增版本并写 RACK_WIRING_CONFIRM 审计，返回更新行。缺版本或类型不适用返回 400，过期返回 409，非所在柜或非活动返回 404。
 

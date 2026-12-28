@@ -15,7 +15,7 @@ import SwitchLinkSummary from '../components/SwitchLinkSummary.vue';
 import SwitchPortPlan from '../components/SwitchPortPlan.vue';
 import { overviewLink, panelPeer, wiringLabel } from '../utils/switchPort';
 import RfidStatus from '../components/rack/RfidStatus.vue';
-import { type SwitchPurposeRequest, portPurposes, portPurposeLabel, mappingSyncMeta, mappingVersionSuffix, peerLabel, portStateMeta, verificationReasonText } from '../utils/portOverview';
+import { type SwitchPurposeRequest, passiveWiringLabel, portPurposes, portPurposeLabel, mappingSyncMeta, mappingVersionSuffix, peerLabel, portStateMeta, verificationReasonText } from '../utils/portOverview';
 import {
   buildNavigationSections,
   navigationCategory,
@@ -66,6 +66,10 @@ const devices = ref<DataRow[]>([]);
 const selectedDeviceId = ref<number>();
 const selectedDevice = ref<DataRow>();
 const summary = ref<DataRow>({});
+const electronicPanelLabel = computed(() => {
+  const label = deviceCatalog.label('ELECTRONIC_PATCH_PANEL');
+  return label === '配线架' ? '电子配线架' : label;
+});
 const refreshedAt = ref('');
 const navigationKeyword = ref('');
 const deviceCatalog = useBasicData('device-types');
@@ -657,7 +661,7 @@ onUnmounted(() => {
 <template>
   <section class="port-overview-page" data-workbench-page v-loading="loading">
     <div class="ui-metric-grid port-metrics">
-      <div class="ui-metric"><span>{{ deviceCatalog.label('ELECTRONIC_PATCH_PANEL') }}</span><strong>{{ summary.patchPanels || 0 }}</strong></div>
+      <div class="ui-metric"><span>{{ electronicPanelLabel }}</span><strong>{{ summary.patchPanels || 0 }}</strong></div>
       <div class="ui-metric"><span>{{ deviceCatalog.label('SWITCH') }}</span><strong>{{ summary.switches || 0 }}</strong></div>
       <div class="ui-metric"><span>端口总数</span><strong>{{ summary.ports || 0 }}</strong></div>
       <div class="ui-metric state-correct"><span>正确连接</span><strong>{{ summary.correct || 0 }}</strong></div>
@@ -666,6 +670,7 @@ onUnmounted(() => {
       <div class="ui-metric state-error"><span>错误</span><strong>{{ summary.error || 0 }}</strong></div>
       <div class="ui-metric state-unknown"><span>未知</span><strong>{{ summary.unknown || 0 }}</strong></div>
       <div v-if="summary.passivePanels" class="ui-metric"><span>普通配线架</span><strong>{{ summary.passivePanels }}</strong></div>
+      <div v-if="summary.passive" class="ui-metric state-passive"><span>普通架规划端口</span><strong>{{ summary.passive }}</strong></div>
       <div class="ui-metric state-direct"><span>直连信息点</span><strong>{{ summary.direct || 0 }}</strong></div>
       <div class="ui-metric state-pending"><span>核验中</span><strong>{{ summary.pending || 0 }}</strong></div>
       <div class="ui-metric state-idle"><span>空闲</span><strong>{{ summary.idle || 0 }}</strong></div>
@@ -733,7 +738,7 @@ onUnmounted(() => {
           <el-input v-model="navigationKeyword" clearable :prefix-icon="Search" placeholder="搜索设备ID / DTU / 机柜" />
           <div class="navigation-tabs">
             <button type="button" :class="{ active: navigationType === 'ALL' }" @click="selectNavigationType('ALL')">全部 {{ deviceCounts.all }}</button>
-            <button type="button" :class="{ active: navigationType === 'ELECTRONIC_PATCH_PANEL' }" @click="selectNavigationType('ELECTRONIC_PATCH_PANEL')">{{ deviceCatalog.label('ELECTRONIC_PATCH_PANEL') }} {{ deviceCounts.panels }}</button>
+            <button type="button" :class="{ active: navigationType === 'ELECTRONIC_PATCH_PANEL' }" @click="selectNavigationType('ELECTRONIC_PATCH_PANEL')">{{ electronicPanelLabel }} {{ deviceCounts.panels }}</button>
             <button v-if="deviceCounts.passive" type="button" :class="{ active: navigationType === 'PASSIVE_PATCH_PANEL' }" @click="selectNavigationType('PASSIVE_PATCH_PANEL')">普通配线架 {{ deviceCounts.passive }}</button>
             <button type="button" :class="{ active: navigationType === 'SWITCH' }" @click="selectNavigationType('SWITCH')">{{ deviceCatalog.label('SWITCH') }} {{ deviceCounts.switches }}</button>
             <button type="button" :class="{ active: navigationType === 'OTHER' }" @click="selectNavigationType('OTHER')">其他设备 {{ deviceCounts.others }}</button>
@@ -759,7 +764,7 @@ onUnmounted(() => {
                       <div><strong>{{ device.deviceId }}</strong><el-tag v-if="['SWITCH','ELECTRONIC_PATCH_PANEL'].includes(device.deviceType)" size="small" :type="deviceOnline(device) ? 'success' : 'warning'">{{ deviceRuntime(device) }}</el-tag></div>
                       <span>{{ deviceCatalog.label(device.deviceType) }} · {{ device.modelCode || '未配置型号' }} · {{ device.portCount }} 口</span>
                       <span v-if="device.deviceType === 'ELECTRONIC_PATCH_PANEL'">address={{ device.panelAddress ?? '—' }} · position={{ device.panelPosition ?? '—' }}</span>
-                      <span v-else-if="device.deviceType === 'SWITCH'">{{ device.startU == null ? '未上架' : `U${device.startU}` }} · {{ plannedDtuSummary(device) }}</span>
+                      <span v-else-if="device.deviceType === 'SWITCH'">{{ device.startU == null ? '未上架' : `U${device.startU}` }}<template v-if="device.plannedDtuRelations?.length"> · {{ plannedDtuSummary(device) }}</template></span>
                       <em :class="{ danger: abnormalCount(device) > 0 }">异常 {{ abnormalCount(device) }}</em>
                     </button>
                   </div>
@@ -794,26 +799,29 @@ onUnmounted(() => {
                 <div class="port-card__title"><strong>{{ port.businessPortId }}</strong><span>{{ port.portName }}</span></div>
                 <template v-if="['ELECTRONIC_PATCH_PANEL', 'PASSIVE_PATCH_PANEL'].includes(selectedDevice.deviceType)">
                   <span :title="port.infoPointCode">信息点：{{ port.infoPointCode || '—' }}</span>
-                  <span :title="peerLabel(port)">交换机：{{ peerLabel(port) }}</span>
+                  <span :title="peerLabel(port)">{{ selectedDevice.deviceType === 'PASSIVE_PATCH_PANEL' ? '' : '交换机：' }}{{ peerLabel(port) }}</span>
                 </template>
                 <template v-else-if="selectedDevice.deviceType === 'SWITCH'">
                   <span :title="peerLabel(port)">{{ port.plannedPeerPortId || port.state === 'DIRECT' ? peerLabel(port) : '未配置规划' }}</span>
                   <span :class="'network-' + overviewLink(port).tone">{{ overviewLink(port).link }}</span>
-                  <span class="port-state-label">{{ wiringLabel(port) }}</span>
+                  <span class="port-state-label">{{ port.state === 'PASSIVE' ? '普通架 · ' + passiveWiringLabel(port) : wiringLabel(port) }}</span>
                 </template>
-                <span v-if="selectedDevice.deviceType !== 'SWITCH'" class="port-state-label"><RfidStatus :state="port.state" /></span>
+                <span v-if="selectedDevice.deviceType === 'PASSIVE_PATCH_PANEL' && port.state === 'PASSIVE'" class="port-state-label">{{ passiveWiringLabel(port) }}</span>
+                <span v-else-if="selectedDevice.deviceType !== 'SWITCH'" class="port-state-label"><RfidStatus :state="port.state" /></span>
               </button>
             </div>
           </div>
           <footer class="state-legend ui-action-row">
-            <span class="state-correct">● 正确连接</span>
-            <span class="state-illegal_connect">● 非法插入</span>
-            <span class="state-illegal_disconnect">● 非法拔出</span>
-            <span class="state-error">● 错误</span>
-            <span class="state-unknown">● 未知</span>
-            <span v-if="summary.passive" class="state-passive">● 普通架规划 {{ summary.passive }}</span>
-            <span class="state-direct">● 直连信息点</span>
-            <span class="state-pending">核验中</span>
+            <template v-if="selectedDevice.deviceType !== 'PASSIVE_PATCH_PANEL'">
+              <span class="state-correct">● 正确连接</span>
+              <span class="state-illegal_connect">● 非法插入</span>
+              <span class="state-illegal_disconnect">● 非法拔出</span>
+              <span class="state-error">● 错误</span>
+              <span class="state-unknown">● 未知</span>
+              <span class="state-direct">● 直连信息点</span>
+              <span class="state-pending">核验中</span>
+            </template>
+            <span v-if="summary.passive" class="state-passive">● 普通架规划</span>
             <span class="state-idle">● 空闲</span>
             <span class="last-refreshed">上次读取 {{ formatDateTime(refreshedAt) }}</span>
           </footer>
@@ -847,7 +855,7 @@ onUnmounted(() => {
             <section v-if="selectedPort.deviceType === 'PASSIVE_PATCH_PANEL' && selectedPort.plannedPeerPortId" class="detail-section">
               <strong>交换机 {{ peerLabel(selectedPort) }}</strong>
               <p>信息点 {{ selectedPort.infoPointCode || '待绑定' }}</p>
-              <p v-if="selectedPort.infoPointCode">{{ selectedPort.wiringConfirmedAt ? '已人工确认' : '待人工确认' }}</p>
+              <p>{{ passiveWiringLabel(selectedPort) }}</p>
             </section>
             <section v-if="selectedPort.deviceType === 'ELECTRONIC_PATCH_PANEL'" class="detail-section">
               <strong>规划对端 {{ peerLabel(selectedPort) }}</strong>

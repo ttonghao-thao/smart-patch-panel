@@ -10,6 +10,12 @@ export interface Asset {
   rack?: string; room?: string; floor?: string; building?: string; start_u?: number;
   switch_id?: number; observed_at?: string; point_type?: string; registered_mac?: string;
 }
+export function assetKindLabel(asset: Asset) {
+  if (asset.type_code === 'PASSIVE_PATCH_PANEL') return '普通配线架';
+  if (asset.type_code === 'ELECTRONIC_PATCH_PANEL') return '电子配线架';
+  return kinds[asset.kind];
+}
+
 export interface Path {
   id: string; nodes: string[]; evidence: 'PLANNED_LINK'|'FDB'|'LLDP'|'RS485'|'AC'|'WIRELESS'|'MANUAL'|'CONFLICT';
   detail: {

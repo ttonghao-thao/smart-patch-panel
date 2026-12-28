@@ -299,9 +299,10 @@ const allPorts = computed(() => (snapshot.value?.deviceDetails || []).flatMap((d
   detail.ports
 ));
 const statusCounts = computed(() => {
-  const counts = { DIRECT: 0, PENDING: 0 };
+  const counts = { DIRECT: 0, PASSIVE: 0, PENDING: 0 };
   for (const link of snapshot.value?.plannedLinks || []) {
     if (!link.port_b_id) counts.DIRECT++;
+    else if (link.panel_type === 'PASSIVE_PATCH_PANEL' || link.verification_state === 'PASSIVE') counts.PASSIVE++;
     else if ((link.verification_state ?? 'PENDING') === 'PENDING') counts.PENDING++;
   }
   return counts;
@@ -340,12 +341,14 @@ async function loadVisualization() {
     return;
   }
   const requested=selectedRackId.value;
+  // The selection watcher writes the new rack to the URL while its snapshot loads.
+  const target = numericQuery(route.query.rackId) === requested ? route.query : {};
+  const routePortId = numericQuery(target.portId);
+  const routeDeviceId = numericQuery(target.deviceId);
   await rackStore.load(requested);
   if(requested!==selectedRackId.value) return;
   await loadDtuOptions();
   if(requested!==selectedRackId.value) return;
-  const routePortId = numericQuery(route.query.portId);
-  const routeDeviceId = numericQuery(route.query.deviceId);
   const routePortExists = Boolean(routePortId && rackStore.snapshot?.deviceDetails.some((detail) =>
     detail.ports.some((port) => Number(port.id) === routePortId)
   ));
@@ -1096,7 +1099,7 @@ async function commitStaticLinkImport() {
       onlyValid: true
     });
     staticLinkImportDialogVisible.value = false;
-    const message = `静态链路导入完成：成功 ${data.imported || 0} 条，失败 ${data.failed || 0} 条`;
+    const message = `静态链路导入完成：成功 ${data.imported || 0} 条，提交失败 ${data.failed || 0} 条，跳过预检错误 ${preview.invalidCount || 0} 条`;
     if (data.failed) {
       const failures: ImportPreviewRow[] = data.failures || [];
       const reasons = failures.slice(0, 5).map(row => `第 ${row.rowIndex} 行：${row.errors?.join('、')}`);
@@ -1303,9 +1306,10 @@ function readError(error: unknown) {
         </div>
         <div v-if="snapshot" class="rack-state-strip">
           <span v-if="localScope && !snapshot.devices.some(d=>['ELECTRONIC_PATCH_PANEL','PASSIVE_PATCH_PANEL'].includes(d.deviceType || ''))">无配线架 / 直连管理</span>
-          <RfidSummary :ports="allPorts" />
+          <RfidSummary v-if="allPorts.some(port => port.rfid)" :ports="allPorts" />
+          <span v-if="statusCounts.PASSIVE">普通架规划 {{ statusCounts.PASSIVE }}</span>
           <span>直连 {{ statusCounts.DIRECT }}</span>
-          <span>链路核验中 {{ statusCounts.PENDING }}</span>
+          <span v-if="statusCounts.PENDING">链路核验中 {{ statusCounts.PENDING }}</span>
           <template v-for="m in membership" :key="m.dtu_id">
             <small v-if="rackStore.heartbeats[m.dtu_id]">{{ m.code }} · {{ rackStore.heartbeats[m.dtu_id].onlineStatus }} · 心跳 {{ rackStore.heartbeats[m.dtu_id].heartbeatTime }}</small>
           </template>
@@ -1458,7 +1462,7 @@ function readError(error: unknown) {
   </el-dialog>
 
   <el-dialog v-model="staticLinkImportDialogVisible" title="静态链路信息导入预览" width="min(1280px, calc(100vw - 32px))">
-    <el-alert :title="`预览有效至 ${previewExpiry(staticLinkImportPreview)}，仅在当前 Backend 进程内有效；过期、服务重启或请求切换到其他实例后需重新上传校验。已提交的数据不受影响。`" type="info" show-icon :closable="false" class="import-alert" />
+    <el-alert :title="`预览有效至 ${previewExpiry(staticLinkImportPreview)}，过期、服务重启或请求切换到其他实例后需重新上传校验。已提交的数据不受影响。`" type="info" show-icon :closable="false" class="import-alert" />
     <div v-if="staticLinkImportPreview" class="import-dialog-summary">
       <el-tag type="info">总数 {{ staticLinkImportPreview.total }}</el-tag>
       <el-tag type="success">可导入 {{ staticLinkImportPreview.validCount }}</el-tag>

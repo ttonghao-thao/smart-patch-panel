@@ -1281,6 +1281,15 @@ test('link drawer separates samples and requests fresh single-link mapping data'
   await expect(page.getByText(/正在等待目标端口的 RFID 读数/)).toBeVisible();
 });
 
+test('passive panel deep link keeps its target through rack loading', async ({ page }) => {
+  await installRackApi(page, 'VIEWER', false, false, true);
+  await page.goto('/racks?rackId=43&portId=1401');
+  const panel = page.locator('.device-detail-panel');
+  await expect(panel.locator('h3')).toContainText('PP-1U-14');
+  await expect(panel).toContainText('IP-09');
+  await expect(page).toHaveURL(/portId=1401/);
+});
+
 test('passive panel static template, import preview and rejected commit', async ({ page }) => {
   await installRackApi(page);
   await page.route('**/rack/static-links/import/template', route => route.fulfill({

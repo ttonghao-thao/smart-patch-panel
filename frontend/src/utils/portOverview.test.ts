@@ -2,9 +2,15 @@ import { describe, expect, it } from 'vitest';
 import pageSource from '../pages/PortOverviewPage.vue?raw';
 import routerSource from '../router/index.ts?raw';
 import resourceConfigSource from '../pages/resourceConfigs/base.ts?raw';
-import { deviceTypeLabel, mappingSyncMeta, mappingVersionSuffix, peerLabel, portStateMeta, verificationReasonText } from './portOverview';
+import { passiveWiringLabel, deviceTypeLabel, mappingSyncMeta, mappingVersionSuffix, peerLabel, portStateMeta, verificationReasonText } from './portOverview';
 
 describe('port overview', () => {
+  it('distinguishes ordinary panel planning from a confirmed connection', () => {
+    expect(passiveWiringLabel({})).toBe('待绑定信息点');
+    expect(passiveWiringLabel({ infoPointCode: 'P2' })).toBe('待人工确认');
+    expect(passiveWiringLabel({ infoPointCode: 'P2', wiringConfirmedAt: '2026-12-29T00:00:00Z' })).toBe('已人工确认');
+  });
+
   it('maps device and aggregate states for the front-panel view', () => {
     expect(deviceTypeLabel('ELECTRONIC_PATCH_PANEL')).toBe('配线架');
     expect(deviceTypeLabel('SWITCH')).toBe('交换机');

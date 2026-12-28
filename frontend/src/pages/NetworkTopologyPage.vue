@@ -8,7 +8,7 @@ import TopologyCanvas from '../components/topology/TopologyCanvas.vue';
 import OpsTime from '../components/operations/OpsTime.vue';
 import { errorText, queryId } from '../utils/operations';
 import { linkLabel } from '../utils/linkHealth';
-import { kinds, layout, levels, location, pointProjection, project, roaming, views, type Graph, type View } from '../utils/networkTopology';
+import { assetKindLabel, kinds, layout, levels, location, pointProjection, project, roaming, views, type Graph, type View } from '../utils/networkTopology';
 
 const route = useRoute(), router = useRouter();
 const workbench = ref<InstanceType<typeof WorkbenchLayout>>();
@@ -97,6 +97,7 @@ const impact = computed(()=>{
 });
 const path = computed(()=>paths.value.find(p=>p.id===pathId.value) || (paths.value.length===1 ? paths.value[0] : undefined));
 const detail = computed(()=>path.value?.detail);
+const passivePath = computed(() => path.value?.nodes.some(id => data.value.byId.get(id)?.type_code === 'PASSIVE_PATCH_PANEL'));
 const root = computed(()=>data.value.byId.get(path.value?.nodes[0] || ''));
 const scene = computed(()=>layout(data.value,expanded.value,!!focus.value || all.value || !!query.value.trim() || issues.value,path.value));
 const stats = computed(()=>{
@@ -218,7 +219,7 @@ function collapse() {
       </div>
       <template #inspector>
         <aside>
-          <h3 v-if="asset">{{ asset.name }} · {{ kinds[asset.kind] }}</h3>
+          <h3 v-if="asset">{{ asset.name }} · {{ assetKindLabel(asset) }}</h3>
           <template v-if="asset">
             <p v-if="focus && !paths.length">暂无关联路径</p>
             <p>{{ location(asset) }} {{ asset.start_u ? asset.start_u+'U':'' }}</p>
@@ -260,11 +261,12 @@ function collapse() {
             <p v-if="detail.chassis">邻居 · {{ detail.chassis }} / {{ detail.remote_port || '—' }}</p>
             <p v-if="detail.station_ip || detail.station_type">{{ detail.station_type }} {{ detail.station_ip }}</p>
             <p v-if="path.evidence==='RS485'">地址 {{ detail.address ?? '—' }} · 级联位置 {{ detail.position ?? '—' }} · {{ linkLabel(detail.status) }}</p>
-            <p v-if="detail.cross_rack">跨柜规划 · {{ detail.switch_path }} → {{ detail.panel_path }} · 实控 {{ detail.link_domain }}</p>
+            <p v-if="detail.cross_rack">跨柜规划 · {{ detail.switch_path }} → {{ detail.panel_path }}<template v-if="!passivePath"> · 实控 {{ detail.link_domain }}</template></p>
             <template v-if="detail.source_port">
               <p>交换机口 {{ detail.source_port }} · {{ detail.oper_status || '未知' }}<br>{{ detail.role }}</p>
               <p v-if="detail.planned_link_id">规划 #{{ detail.planned_link_id }} · {{ linkLabel(detail.status) }}<br>
-                {{ detail.panel_port ? '配线架口 '+detail.panel_port+' · '+linkLabel(detail.rfid) : '直连 · RFID 不适用' }}<br>{{ linkLabel(detail.diagnosis) }}</p>
+                <template v-if="passivePath">普通配线架口 {{ detail.panel_port }} · 普通跳线</template>
+                <template v-else>{{ detail.panel_port ? '配线架口 '+detail.panel_port+' · '+linkLabel(detail.rfid) : '直连 · RFID 不适用' }}</template><br>{{ linkLabel(detail.diagnosis) }}</p>
               <p>交换机口总流量（Mbps）<br>入 {{ detail.in_mbps ?? '--' }} · 出 {{ detail.out_mbps ?? '--' }}<br>
                 速率 {{ detail.speed_mbps ?? '--' }} · <OpsTime :value="detail.observed_at" /></p>
               <MenuLink v-if="root?.switch_id" :to="{path:'/nms/switch-ops',query:{switchId:root.switch_id,devicePortId:detail.device_port_id}}">端口详情</MenuLink>

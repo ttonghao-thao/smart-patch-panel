@@ -524,7 +524,7 @@ function clearInfoPointSelection() {
 
 async function confirmWiring(link: PortLink) {
   try {
-    await ElMessageBox.confirm(ledgerPath(link), '已现场核对普通跳线与固定布线？', { confirmButtonText: '确认接线' });
+    await ElMessageBox.confirm(ledgerPath(link), '已现场核对普通跳线与固定布线？', { confirmButtonText: '确认接线', cancelButtonText: '取消' });
     if (!writable()) return;
     await http.post(`/racks/${link.rack_id}/planned-links/${link.id}/confirm-wiring`, { expectedVersion: link.version });
     ElMessage.success('已记录现场确认');

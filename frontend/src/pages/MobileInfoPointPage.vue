@@ -8,6 +8,10 @@ const route = useRoute();
 const loading = ref(false);
 const detail = ref<any>();
 
+function plannedPath(id: number) {
+  return detail.value.passiveLinks?.some((path: { static_link_id?: number }) => path.static_link_id === id);
+}
+
 const failure = ref(false);
 let request = 0;
 async function loadDetail() {
@@ -45,13 +49,13 @@ watch(() => route.params.code, loadDetail, { immediate: true });
         <el-descriptions-item label="房间类型">{{ detail.point.room_type_name || '-' }}</el-descriptions-item>
         <el-descriptions-item label="信息点用途"><SppIcon context="point" :code="detail.point.service_type" :icon-key="detail.point.iconKey" :color="detail.point.color" /> {{ detail.point.service_type_name || '-' }}</el-descriptions-item>
       </el-descriptions>
-      <article v-for="path in detail.passiveLinks" :key="path.panel_code">
+      <article v-for="path in detail.passiveLinks" :key="[path.static_link_id, path.panel_code, path.panel_port].join('/')">
         <h3>普通配线架 · {{ path.wiring_confirmed_at ? '已人工确认' : '待人工确认' }}</h3>
         <p>{{ path.switch_code }} / {{ path.switch_port }} → {{ path.panel_code }} / {{ path.panel_port }} → {{ detail.point.code }}</p>
       </article>
       <article v-for="link in detail.staticLinks" :key="link.link_code">
-        <h3>{{ link.link_code }} · {{ link.status }}</h3>
-        <p>{{ link.start_label || '起点未登记' }} → {{ link.end_label || '终点未登记' }}</p>
+        <h3>静态台账 · {{ link.link_code }} · {{ link.status === 'ACTIVE' ? '启用' : link.status }}</h3>
+        <p v-if="!plannedPath(link.id)">{{ link.start_label || '起点未登记' }} → {{ link.end_label || '终点未登记' }}</p>
       </article>
       <p v-if="!detail.staticLinks?.length && !detail.passiveLinks?.length">未登记静态链路</p>
       <p v-if="detail.point.ip_address || detail.point.mac_address">台账 {{ [detail.point.ip_address, detail.point.mac_address].filter(Boolean).join(' · ') }}</p>

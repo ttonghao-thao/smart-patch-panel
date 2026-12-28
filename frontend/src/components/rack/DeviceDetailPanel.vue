@@ -33,7 +33,7 @@ function linkText(link: PortLink) {
   const a = portById.value.get(String(link.port_a_id));
   if (link.port_b_id == null) return `${link.switch_device_id} / ${link.switch_port_name} → ${link.info_point_code}（直连）`;
   const b = portById.value.get(String(link.port_b_id));
-  return `${a?.device.deviceId || link.switch_device_id || link.device_a_id || '设备'} / ${a?.port.portName || link.switch_port_name || link.port_a_name || link.switch_port_id || '端口未知'} → ${b?.device.deviceId || link.panel_device_id || link.device_b_id || '设备'} / ${b?.port.portName || link.panel_port_name || link.port_b_name || link.panel_port_id || '端口未知'}`;
+  return `${a?.device.deviceId || link.switch_device_id || link.device_a_id || '设备'} / ${a?.port.portName || link.switch_port_name || link.port_a_name || link.switch_port_id || '端口未知'} → ${b?.device.deviceId || link.panel_device_id || link.device_b_id || '设备'} / ${b?.port.portName || link.panel_port_name || link.port_b_name || link.panel_port_id || '端口未知'}${link.info_point_code ? ' → ' + link.info_point_code : ''}`;
 }
 </script>
 
@@ -70,20 +70,24 @@ function linkText(link: PortLink) {
 
       <div v-if="summary && selectedDevice.type !== 'cableManager'" class="detail-summary">
         <span><i class="port-dot idle"></i>空闲 {{ summary.idle }}</span>
-        <span><i class="port-dot correct"></i>正确连接 {{ summary.normal }}</span>
+        <span v-if="selectedDevice.typeCode !== 'PASSIVE_PATCH_PANEL'"><i class="port-dot correct"></i>正确连接 {{ summary.normal }}</span>
         <span v-if="summary.passive">普通架规划 {{ summary.passive }}</span>
         <template v-if="selectedDevice.typeCode === 'ELECTRONIC_PATCH_PANEL'">
           <span><i class="port-dot error"></i>非法插入 {{ summary['illegal-connect'] }}</span>
           <span><i class="port-dot illegal-disconnect"></i>非法拔出 {{ summary['illegal-disconnect'] }}</span>
         </template>
-        <span v-else><i class="port-dot error"></i>错误 {{ summary.error }}</span>
-        <span><i class="port-dot unknown"></i>未知 {{ summary.unknown }}</span>
+        <span v-else-if="selectedDevice.typeCode !== 'PASSIVE_PATCH_PANEL'"><i class="port-dot error"></i>错误 {{ summary.error }}</span>
+        <span v-if="selectedDevice.typeCode !== 'PASSIVE_PATCH_PANEL' || summary.unknown"><i class="port-dot unknown"></i>未知 {{ summary.unknown }}</span>
         <span v-if="summary.pending">核验中 {{ summary.pending }}</span>
       </div>
 
       <section class="detail-section">
         <el-descriptions v-if="selectedPort" :column="1" border size="small">
-          <el-descriptions-item label="规划连接">
+          <el-descriptions-item v-if="selectedPort.status === 'passive' && plannedLinks[0]" label="规划对端">
+            <template v-if="selectedDevice.type === 'switch'">{{ plannedLinks[0].panel_device_id }} / {{ plannedLinks[0].panel_port_name }}</template>
+            <template v-else>{{ plannedLinks[0].switch_device_id }} / {{ plannedLinks[0].switch_port_name }}</template>
+          </el-descriptions-item>
+          <el-descriptions-item v-else label="规划连接">
             {{ selectedPort.status === 'direct' ? plannedLinks[0]?.info_point_code : selectedPort.plannedLinkedTo ? `${selectedPort.plannedLinkedTo.deviceId} / ${selectedPort.plannedLinkedTo.portId}` : '-' }}
           </el-descriptions-item>
           <el-descriptions-item v-if="plannedLinks[0]?.verified_at" label="核验时间">{{ new Date(plannedLinks[0].verified_at).toLocaleString() }}</el-descriptions-item>
@@ -100,11 +104,11 @@ function linkText(link: PortLink) {
             <div>实控 DTU {{ snapshot.devices.find(d => d.id === selectedDevice?.sourceId)?.dtuCode || '未确认' }}</div>
             {{ selectedPort.rfid.sampledAt ? new Date(selectedPort.rfid.sampledAt).toLocaleString() : '尚无采样' }}
           </el-descriptions-item>
-          <el-descriptions-item label="资源状态">{{ selectedPort.resourceStatus || '-' }}</el-descriptions-item>
+          <el-descriptions-item v-if="selectedPort.status !== 'passive' || selectedPort.resourceStatus !== 'FREE'" label="资源状态">{{ selectedPort.resourceStatus || '-' }}</el-descriptions-item>
         </el-descriptions>
         <el-descriptions v-else :column="1" border size="small">
           <el-descriptions-item label="型号">{{ selectedDevice.model || '-' }}</el-descriptions-item>
-          <el-descriptions-item v-if="selectedDevice.type !== 'cableManager'" label="IP">{{ selectedDevice.ipAddress || '-' }}</el-descriptions-item>
+          <el-descriptions-item v-if="selectedDevice.type !== 'cableManager' && selectedDevice.typeCode !== 'PASSIVE_PATCH_PANEL'" label="IP">{{ selectedDevice.ipAddress || '-' }}</el-descriptions-item>
           <el-descriptions-item v-if="selectedDevice.type !== 'cableManager'" label="端口数量">{{ selectedDevice.ports.length }}</el-descriptions-item>
         </el-descriptions>
       </section>
@@ -119,6 +123,7 @@ function linkText(link: PortLink) {
           <div v-for="link in plannedLinks" :key="`planned-${link.id}`" class="link-row">
             <RfidStatus :state="selectedPort.rfid?.displayStatus ?? link.rfid?.displayStatus ?? link.verification_state" />
             <span>{{ linkText(link) }}</span>
+            <span v-if="link.verification_state === 'PASSIVE'">{{ link.wiring_confirmed_at ? '已人工确认' : link.info_point_id ? '待人工确认' : '待绑定信息点' }}</span>
           </div>
           <el-empty v-if="!plannedLinks.length" description="该端口暂无规划链路" :image-size="52" />
         </div>

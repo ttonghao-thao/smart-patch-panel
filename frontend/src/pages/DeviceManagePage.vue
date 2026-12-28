@@ -212,6 +212,7 @@ function uRange(asset: DeviceAsset) {
 function openCreate() {
   editing.value = undefined;
   form.value = emptyForm();
+  if (relationTab.value === 'PASSIVE_PATCH_PANEL') form.value.deviceType = relationTab.value;
   dialogVisible.value = true;
 }
 
@@ -247,7 +248,12 @@ async function save() {
     };
     if (editing.value) await http.put(`/devices/${editing.value.id}`, payload);
     else await http.post('/devices', payload);
-    ElMessage.success(editing.value ? '设备资料与安装位置已保存' : '交换机已新增');
+    if (!editing.value) {
+      const type = payload.deviceType;
+      relationTab.value = type === 'PASSIVE_PATCH_PANEL' || type === 'SWITCH' ? type : 'OTHER';
+      if (relationTab.value === 'OTHER') otherTypeFilter.value = '';
+    }
+    ElMessage.success(editing.value ? '设备资料与安装位置已保存' : `${typeLabel(payload.deviceType)}已新增`);
     dialogVisible.value = false;
     await loadData();
   } catch (error) {

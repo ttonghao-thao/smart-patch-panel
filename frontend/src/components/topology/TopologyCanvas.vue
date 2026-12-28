@@ -2,7 +2,7 @@
 import { onMounted, onUnmounted, ref, watch } from 'vue';
 import { resolveIcon, ink, background } from '../../icons/registry'
 import { useBasicData } from '../../composables/useBasicData'
-import { type Asset, colors, kinds, type layout, type Path } from '../../utils/networkTopology';
+import { type Asset, colors, assetKindLabel, type layout, type Path } from '../../utils/networkTopology';
 import { linkLabel } from '../../utils/linkHealth';
 import { useAuthStore } from '../../stores/auth';
 
@@ -135,13 +135,13 @@ watch(()=>props.resetKey,fit);
         </g>
         <g v-for="n in scene.nodes" :key="n.id" :transform="'translate('+n.x+' '+n.y+')'" style="cursor:pointer"
           tabindex="0" role="button" :aria-label="n.name" @click="emit('select',n.id)" @keydown.enter.stop="emit('select',n.id)">
-          <title>{{ n.name }} · {{ kinds[n.kind] }} · {{ linkLabel(n.status) }}</title>
+          <title>{{ n.name }} · {{ assetKindLabel(n) }} · {{ linkLabel(n.status) }}</title>
           <rect x="-95" y="-35" width="190" height="70" rx="11" :fill="focus===n.id?'#dbeaff':'white'"
             :stroke="focus===n.id || selected===n.id || path?.nodes.includes(n.id) ? '#265dd0':'#c5d2e3'" :stroke-width="selected===n.id?2.5:1.3"/>
           <rect x="-84" y="-19" width="38" height="38" rx="9" :fill="background(nodeColor(n))"/>
           <path transform="translate(-77 -12)" :d="symbol(n).path" :data-icon="symbol(n).key" :fill="nodeColor(n)"/>
           <text x="-37" y="-5" font-size="13" font-weight="600" fill="#19263b">{{ shortName(n.name) }}</text>
-          <text x="-37" y="17" font-size="12" fill="#52647b">{{ kinds[n.kind] }}{{ n.count?' · '+n.count+' 下级':'' }}</text>
+          <text x="-37" y="17" font-size="12" fill="#52647b">{{ assetKindLabel(n) }}{{ n.count?' · '+n.count+' 下级':'' }}</text>
           <circle v-if="n.status" cx="83" cy="13" r="4" :fill="colors[n.status] || colors.UNKNOWN"/>
         </g>
       </g>

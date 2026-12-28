@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { layout, pointProjection, project, roaming, type Graph } from './networkTopology';
+import { assetKindLabel, layout, pointProjection, project, roaming, type Graph } from './networkTopology';
+
+it('uses the recorded panel type in topology without inferring it from connectivity', () => {
+  const panel = { id: 'p', kind: 'PANEL', name: 'PP' } as const;
+  expect(assetKindLabel(panel)).toBe('配线架');
+  expect(assetKindLabel({ ...panel, type_code: 'PASSIVE_PATCH_PANEL' })).toBe('普通配线架');
+  expect(assetKindLabel({ ...panel, type_code: 'ELECTRONIC_PATCH_PANEL' })).toBe('电子配线架');
+});
 
 const graph:Graph = {
   wirelessStatus:'DISABLED',

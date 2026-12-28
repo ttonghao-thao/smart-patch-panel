@@ -75,8 +75,9 @@ watch([() => JSON.stringify(props.filter), status, current, size, query, retry],
           <span v-if="row.registered_count">登记接入 {{ row.registered_count }} 台</span>
           #{{ row.planned_link_id }} · {{ row.location }}
           <span v-if="row.cross_rack">跨柜规划 · {{ row.switch_path }} → {{ row.panel_path }}</span>
-          <span v-if="row.link_domain">{{ row.port_b_id ? '实控 DTU' : '直连默认域' }} {{ row.link_domain }}</span>
-          <span>管理 {{ linkLabel(row.evidence.management) }} · 业务 {{ linkLabel(row.evidence.business) }}</span>
+          <span v-if="row.panel_type === 'PASSIVE_PATCH_PANEL'">普通配线架 · {{ row.wiring_confirmed_at ? '已人工确认' : row.info_point_id ? '待人工确认' : '待绑定信息点' }}</span>
+          <span v-else-if="row.link_domain">{{ row.port_b_id ? '实控 DTU' : '直连默认域' }} {{ row.link_domain }}</span>
+          <span><template v-if="row.panel_type !== 'PASSIVE_PATCH_PANEL'">管理 {{ linkLabel(row.evidence.management) }} · </template>业务 {{ linkLabel(row.evidence.business) }}</span>
           <strong>{{ linkLabel(row.evidence.diagnosis) }}</strong>
         </summary>
         <div class="line">
@@ -86,11 +87,16 @@ watch([() => JSON.stringify(props.filter), status, current, size, query, retry],
         </div>
         <div class="metrics">
           <MenuLink v-if="row.info_point_id" :to="{path:'/info-points',query:{infoPointId:row.info_point_id}}">信息点接入详情</MenuLink>
-          <div v-if="row.port_b_id">RFID · <RfidStatus :state="row.rfid?.displayStatus ?? row.evidence.rfid" />
+          <div v-if="row.panel_type === 'PASSIVE_PATCH_PANEL'">
+            <template v-if="row.wiring_confirmed_at">接线确认 · {{ row.wiring_confirmed_by }} <OpsTime :value="row.wiring_confirmed_at" /></template>
+            <template v-else-if="!row.info_point_id">请先在机柜管理中绑定信息点</template>
+            <template v-else>请在机柜管理中核对接线并确认</template>
+          </div>
+          <div v-else-if="row.port_b_id">RFID · <RfidStatus :state="row.rfid?.displayStatus ?? row.evidence.rfid" />
             <template v-if="row.rfid">{{ row.rfid.uid }} <OpsTime v-if="row.rfid.sampledAt" :value="new Date(row.rfid.sampledAt).toISOString()" /></template>
             <template v-else>{{ row.evidence.uid }} <OpsTime :value="row.evidence.panel_observed_at" /></template></div>
           <div v-else>直连信息点</div>
-          <div>交换机端口 #{{ row.evidence.switch_port_id ?? '—' }} · {{ linkLabel(row.evidence.business) }} <OpsTime :value="row.evidence.last_poll_time" /></div>
+          <div>交换机端口{{ row.evidence.switch_port_id ? ' #' + row.evidence.switch_port_id : '（暂无 SNMP 端口记录）' }} · {{ linkLabel(row.evidence.business) }} <OpsTime :value="row.evidence.last_poll_time" /></div>
           <div>登记 MAC · {{ row.evidence.expected_mac || '—' }} · {{ linkLabel(row.evidence.terminal) }}
             <span v-if="row.evidence.lost_event_id">事件 #{{ row.evidence.lost_event_id }}</span>
           </div>

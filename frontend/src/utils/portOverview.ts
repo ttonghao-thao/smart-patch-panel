@@ -96,6 +96,11 @@ export function deviceTypeLabel(type: unknown) {
   return String(type) === 'ELECTRONIC_PATCH_PANEL' ? '配线架' : String(type) === 'SWITCH' ? '交换机' : String(type || '-');
 }
 
+export function passiveWiringLabel(port: Record<string, any>) {
+  if (!port.infoPointCode) return '待绑定信息点';
+  return port.wiringConfirmedAt ? '已人工确认' : '待人工确认';
+}
+
 export function peerLabel(port: Record<string, any>) {
   if (port.state === 'DIRECT') return `直连 · ${port.infoPointCode || '信息点'}`;
   const device = port.plannedPeerDeviceId;

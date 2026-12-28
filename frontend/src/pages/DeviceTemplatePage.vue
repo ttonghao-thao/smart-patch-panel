@@ -161,6 +161,7 @@ const panelBusy = computed(() => uploading.value || rearUploading.value || detec
 const portEditDisabled = computed(() => !canOperate.value || panelBusy.value);
 const isCableManager = computed(() => form.device_category === 'CABLE_MANAGER');
 const selectedType = computed(() => deviceCatalog.entries.value.find((type) => type.code === form.device_category));
+const isPassivePanel = computed(() => form.device_category === 'PASSIVE_PATCH_PANEL');
 const isSpecialized = computed(() => specialized.has(form.device_category || ''));
 const canConfigurePorts = computed(() => !isCableManager.value && selectedType.value?.supports_ports !== false);
 const createType = computed(() => deviceCatalog.entries.value.find((type) => type.code === createForm.device_category));
@@ -387,7 +388,7 @@ function validateTemplate() {
     ElMessage.warning('请输入型号ID');
     return false;
   }
-  if ((isSpecialized.value || templatePorts.value.length > 0) && !form.panel_image_url?.trim()) {
+  if ((isSpecialized.value || isPassivePanel.value || templatePorts.value.length > 0) && !form.panel_image_url?.trim()) {
     ElMessage.warning('请上传设备样张');
     return false;
   }
@@ -395,7 +396,7 @@ function validateTemplate() {
     ElMessage.warning('请先确认设备正面样张已加载');
     return false;
   }
-  if (canConfigurePorts.value && ((isSpecialized.value && templatePorts.value.length < 1) || templatePorts.value.length > MAX_PORTS)) {
+  if (canConfigurePorts.value && (((isSpecialized.value || isPassivePanel.value) && templatePorts.value.length < 1) || templatePorts.value.length > MAX_PORTS)) {
     ElMessage.warning('请确认1到256个有效端口后再保存');
     return false;
   }
@@ -497,6 +498,18 @@ async function uploadRearImage({ file }: { file: File }) {
   } finally {
     rearUploading.value = false;
   }
+}
+
+const pendingCopperPorts = computed(() => templatePorts.value.filter(port =>
+  /^P?\d+$/i.test(port.port_name || '') && port.port_type === 'RJ45' && (!port.port_purpose || port.port_purpose === 'UNKNOWN')));
+
+async function confirmCopperPorts() {
+  const ports = pendingCopperPorts.value;
+  try {
+    await ElMessageBox.confirm(`已核对 ${ports.length} 个待确认的 RJ45 端口均为业务口？保存型号后将影响沿用该型号用途的设备。`,
+      '确认端口用途', { confirmButtonText: '设为业务口', cancelButtonText: '取消' });
+  } catch { return; }
+  if (isPassivePanel.value && !portEditDisabled.value) ports.forEach(port => { port.port_purpose = 'BUSINESS'; });
 }
 
 async function detectCurrentPanelImage() {
@@ -978,6 +991,7 @@ onMounted(async () => {
                 <div class="template-upload-line">
                   <el-input v-model="form.panel_image_url" placeholder="上传后自动生成路径" readonly />
                   <el-select
+                    v-if="!isPassivePanel"
                     :model-value="matchingDefaultSamples.some((sample) => sample.imageUrl === form.panel_image_url) ? form.panel_image_url : ''"
                     placeholder="选择默认样张"
                     :disabled="!canConfigurePanel || !form.id || panelBusy || matchingDefaultSamples.length === 0"
@@ -1037,13 +1051,17 @@ onMounted(async () => {
       </div>
       <div class="toolbar-actions">
         <el-button v-if="panelReady" :icon="zoomed ? ZoomOut : ZoomIn" :disabled="!!drawingMode" @click="zoomed = !zoomed">{{ zoomed ? '适合宽度' : '放大样张' }}</el-button>
-        <el-button v-if="canOperate && canConfigurePorts && isSpecialized" :icon="MagicStick" :loading="detecting" :disabled="panelBusy || !form.id || !panelReady" @click="detectCurrentPanelImage">识别端口</el-button>
+        <el-button v-if="canOperate && canConfigurePorts && (isSpecialized || isPassivePanel)" :icon="MagicStick" :loading="detecting" :disabled="panelBusy || !form.id || !panelReady" @click="detectCurrentPanelImage">识别端口</el-button>
         <el-button v-if="canOperate && canConfigurePorts" :icon="Plus" :type="drawingMode === 'add' ? 'primary' : 'default'" :disabled="panelBusy || !form.id || !panelReady || templatePorts.length >= MAX_PORTS" @click="addTemplatePort">{{ drawingMode === 'add' ? '结束新增' : '新增端口' }}</el-button>
         <el-button v-if="canOperate && canConfigurePorts" :icon="Crop" :type="drawingMode === 'redraw' ? 'primary' : 'default'" :disabled="panelBusy || !panelReady || !selectedTemplatePort" @click="redrawTemplatePort">{{ drawingMode === 'redraw' ? '取消重画' : '重画选中端口' }}</el-button>
         <el-button v-if="canOperate" type="primary" :icon="Select" :loading="portsSaving" :disabled="!form.id || panelBusy" @click="savePorts">保存并完成型号</el-button>
       </div>
     </div>
 
+    <div v-if="isPassivePanel && canOperate && panelSide === 'front' && pendingCopperPorts.length" class="panel-draw-help">
+      {{ pendingCopperPorts.length }} 个数字或 P 加数字命名的 RJ45 端口用途待核对。其他端口请逐个设置，只有业务口可规划。
+      <el-button link type="primary" :disabled="panelBusy" @click="confirmCopperPorts">批量确认业务口</el-button>
+    </div>
     <div v-show="panelSide === 'front'" class="template-editor-layout" @keydown.esc="stopDrawing">
       <p v-if="canOperate && (drawingMode || pendingPosition.length)" class="panel-draw-help" role="status">
         <template v-if="drawingMode === 'add'">在样张中拖出端口框。可以连续框选多个端口，完成后点击「结束新增」。</template>
@@ -1132,10 +1150,10 @@ onMounted(async () => {
             <el-table-column label="高" min-width="140">
               <template #default="{ row }"><el-input-number v-if="panelReady" v-model="row.height" :min="1" :max="frontImageHeight" :precision="2" :disabled="portEditDisabled" /></template>
             </el-table-column>
-            <el-table-column label="灯 X" min-width="140">
+            <el-table-column v-if="!isPassivePanel" label="灯 X" min-width="140">
               <template #default="{ row }"><el-input-number v-if="panelReady" v-model="row.indicator_center_x" :min="0" :max="frontImageWidth" :precision="2" :disabled="portEditDisabled" /></template>
             </el-table-column>
-            <el-table-column label="灯 Y" min-width="140">
+            <el-table-column v-if="!isPassivePanel" label="灯 Y" min-width="140">
               <template #default="{ row }"><el-input-number v-if="panelReady" v-model="row.indicator_center_y" :min="0" :max="frontImageHeight" :precision="2" :disabled="portEditDisabled" /></template>
             </el-table-column>
             <el-table-column label="操作" width="96" fixed="right">
