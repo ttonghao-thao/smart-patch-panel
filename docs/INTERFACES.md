@@ -100,9 +100,11 @@
 
 手动规划在选择信息点前调用预检，提交时再次校验。规划业务校验失败返回 HTTP 400 和安全的 message。端口须为 RJ45 铜缆业务口，UNKNOWN 用途须先核实。直连不要求信息点 IP、MAC、主机名或联系人。
 
+页面的直连信息点包括无中间端口和经普通架端口两种请求。下文接口中的直连指无中间端口，包含经无端口理线架走线。经普通架时仍传真实 portBId，查询信息点使用 panelPortId。
+
 机柜 GET /api/racks/{rackId}/available-info-points 的 panelPortId 与 switchPortId 二选一。直连用 switchPortId。直连返回 port_b_id=null、verification_state=DIRECT、verification_reason_code=NOT_APPLICABLE，端口概览 state=DIRECT、plannedStatus=PLANNED。链路诊断的 management、rfid 为 NOT_APPLICABLE。直连没有重新核验或映射下发能力。
 
-LINK-04 GET /api/link-health 的 rows 增加可空 panel_type、wiring_confirmed_at、wiring_confirmed_by，来自当前规划，独立于诊断缓存和业务在线状态。普通架规划返回 panel_type=PASSIVE_PATCH_PANEL、verification_state=PASSIVE、verification_reason_code=NOT_APPLICABLE 和可空 wiring_confirmed_by、wiring_confirmed_at。两端口 state=PASSIVE，verificationStatus、诊断 management 和 rfid 为 NOT_APPLICABLE。端口详情、信息点 operation-detail 的 topology 返回 wiringConfirmedAt，信息点 comparisonStatus 为 PASSIVE。移动端详情追加 passiveLinks，含活动普通架两端编号、端口名、static_link_id 和 wiring_confirmed_at。设备和端口概览 summary.passivePanels 单计普通架，端口 summary.passive 计可见规划端口。
+LINK-04 GET /api/link-health 的 rows 增加可空 panel_type、wiring_confirmed_at、wiring_confirmed_by，来自当前规划，独立于诊断缓存和业务在线状态。panel_type 保留原设备类型编码（内置普通架为 PASSIVE_PATCH_PANEL）。内置及符合[端口规则](DOMAIN_MODEL.md#运行-schema)的自定义普通架规划返回 verification_state=PASSIVE、verification_reason_code=NOT_APPLICABLE 和可空 wiring_confirmed_by、wiring_confirmed_at。两端口 state=PASSIVE，verificationStatus、诊断 management 和 rfid 为 NOT_APPLICABLE。端口详情、信息点 operation-detail 的 topology 返回 wiringConfirmedAt，信息点 comparisonStatus 为 PASSIVE。移动端详情追加 passiveLinks，含活动普通架两端编号、端口名、static_link_id 和 wiring_confirmed_at。设备和端口概览 summary.passivePanels 单计内置普通架，端口 summary.passive 计可见规划端口。
 
 POST /api/racks/{rackId}/planned-links/{linkId}/confirm-wiring 需要机柜写权限和 expectedVersion。仅允许有信息点的活动普通架规划。锁定规划后校验版本，记录当前用户和时间，递增版本并写 RACK_WIRING_CONFIRM 审计，返回更新行。缺版本或类型不适用返回 400，过期返回 409，非所在柜或非活动返回 404。
 
@@ -241,7 +243,7 @@ OTA固件包为v3 4.9的`.tar.gz`应用包，内含`firmware/firmware.json`、`b
 GET `/api/information-points/import/template`和`/api/rack/static-links/import/template`返回现行空XLSX。对应POST validate接受multipart字段file（xlsx/xls），返回importId、createdAt、expiresAt、total、validCount、invalidCount、rows[{rowIndex,valid,data,errors}]；POST commit JSON引用importId，onlyValid默认true，信息点duplicateStrategy为overwrite/skip/error（默认overwrite，未知值也回落overwrite）。成功/失败行数以返回结果为准，不能按HTTP200宣称整批成功。
 
 - 信息点Sheet匹配“信息点”，15列顺序：楼栋名称、楼层名称、楼层号、房间名称、房间号、房间类型、信息点ID、信息点IP、信息点MAC、信息点主机名称、部门、联系人、电话、类型、重要程度。
-- 静态链路Sheet匹配“静态链路信息”，原 A–R 共 18 列，顺序分三组：交换机7列（楼栋名称、楼层名称、房间名称、房间类型、交换机ID、交换机端口ID、交换机端口名）；配线架6列（楼栋名称、楼层名称、房间名称、房间类型、配线架ID、配线架端口）；信息点5列（楼栋名称、楼层名称、房间名称、房间类型、信息点ID）。直连时 H–M 六列全空，其他列必填。经配线架时 A–R 必填。下载模板另含 S“交换机机柜编号”、T“配线架机柜编号”、U“配线架类型”及填写说明。跨柜必填 S、T，兼容旧 20 列和同柜 18 列。直连 T、U 留空。U 可选普通配线架或电子配线架，留空按台账识别，冲突拒绝。预览经架行增加 panelType 设备类型码。提交逐行锁定端口并复核机柜及类型。已解除的静态记录保留，重新导入生成独立编号。预览有效行返回 direct 布尔值。直连静态记录仅包含信息点、交换机端口两个节点与一个线段。不创建缺失位置。
+- 静态链路Sheet匹配“静态链路信息”，原 A–R 共 18 列，顺序分三组：交换机7列（楼栋名称、楼层名称、房间名称、房间类型、交换机ID、交换机端口ID、交换机端口名）；配线架6列（楼栋名称、楼层名称、房间名称、房间类型、配线架ID、配线架端口）；信息点5列（楼栋名称、楼层名称、房间名称、房间类型、信息点ID）。直连时 H–M 六列全空，其他列必填。经配线架时 A–R 必填。下载模板另含 S“交换机机柜编号”、T“配线架机柜编号”、U“配线架类型”及填写说明。跨柜必填 S、T，兼容旧 20 列和同柜 18 列。直连 T、U 留空。U 可选普通配线架或电子配线架，自定义普通架兼容原类型编码，留空按台账识别，冲突拒绝。预览经架行增加 panelType 设备类型码。提交逐行锁定端口并复核机柜及类型。已解除的静态记录保留，重新导入生成独立编号。预览有效行返回 direct 布尔值。直连静态记录仅包含信息点、交换机端口两个节点与一个线段。不创建缺失位置。
 - 表头数量/顺序严格；静态附件旧4列及IODemo/demo不是当前模板。信息点导出同15列，可重新导入。端口ID含义见[领域标识](DOMAIN_MODEL.md#ports)，不能传数据库主键代替模板中的业务端口编号。
 - 预览为Backend进程内有界缓存，默认有效30分钟、最多100份且合计50000行，默认每60秒清理过期项；容量满返回429。提交开始即原子占用并移除importId，同一预览的并发或重复提交只有一个请求可执行；每行独立事务，整批可能部分成功。Backend重启、预览过期、正在/已经提交或请求切换实例后，提交返回400并要求重新上传校验；已提交数据不会撤销。多实例部署需粘性会话或接受重新校验。
 

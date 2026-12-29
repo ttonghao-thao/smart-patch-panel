@@ -46,7 +46,7 @@ public class PlannedLinkVerificationService {
                     trigger_source, query_command_id, requested_at, verified_at, attempt_count, last_error, updated_at
                 )
                 select id, rack_id, 'PENDING', 'AWAITING_EVIDENCE', 'NONE', ?, ?, now(), null, 0, null, now()
-                from planned_port_links where id = ? and status = 'ACTIVE'
+                from planned_port_links where id = ? and status = 'ACTIVE' and not is_passive_panel(port_b_id)
                 on conflict (planned_link_id) do update set
                     rack_id = excluded.rack_id,
                     state = 'PENDING',
@@ -165,7 +165,7 @@ public class PlannedLinkVerificationService {
             """
                 select link.id
                 from planned_port_links link
-                join ports panel_port on panel_port.id = link.port_b_id
+                join ports panel_port on panel_port.id = link.port_b_id and not is_passive_panel(panel_port.id)
                 join dtu_panels panel on panel.device_id = panel_port.device_id and panel.active = true
                 where link.status = 'ACTIVE' and panel.dtu_id = ? and panel.panel_id = ? and panel_port.port_id = ?
                 """,
@@ -183,7 +183,7 @@ public class PlannedLinkVerificationService {
             select distinct v.planned_link_id
             from planned_link_verifications v
             join planned_port_links link on link.id = v.planned_link_id and link.status = 'ACTIVE'
-            join ports p on p.id = link.port_b_id
+            join ports p on p.id = link.port_b_id and not is_passive_panel(p.id)
             left join dtu_panels panel on panel.device_id = p.device_id and panel.active
             left join dtu_controllers dtu on dtu.id = panel.dtu_id
             left join commands cmd on cmd.id = v.query_command_id
@@ -210,7 +210,7 @@ public class PlannedLinkVerificationService {
                 from planned_port_links link
                 join planned_link_verifications v on v.planned_link_id = link.id
                 left join commands cmd on cmd.id = v.query_command_id
-                join ports panel_port on panel_port.id = link.port_b_id
+                join ports panel_port on panel_port.id = link.port_b_id and not is_passive_panel(panel_port.id)
                 left join dtu_panels panel on panel.device_id = panel_port.device_id and panel.active = true
                 left join dtu_controllers dtu on dtu.id = panel.dtu_id
                 left join dtu_port_states panel_state on panel_state.dtu_id = panel.dtu_id

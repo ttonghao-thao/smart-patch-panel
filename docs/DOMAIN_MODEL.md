@@ -7,6 +7,8 @@ V26 在 dtu_controllers 增加 monitor_hidden，默认 false。仅影响监控�
 
 ## 运行 Schema
 
+[V43](../backend/src/main/resources/db/final-schema/V43__passive_link_endpoints.sql) 统一普通配线架端口角色。沿用原规划识别范围，类型编码含 PATCH、PANEL 或配线，排除 SWITCH、交换机、DTU 和 ELECTRONIC_PATCH_PANEL。is_passive_panel_type、is_passive_panel 与 rack_link_locations 对内置普通架和此范围内的自定义架采用相同接线规则。保留资产编码、型号、端口、已有规划与历史证据。仅有上架能力或端口不能判定为配线架。
+
 [V42](../backend/src/main/resources/db/final-schema/V42__panel_medium.sql) 为 device_models 增加 panel_medium。仅 ELECTRONIC_PATCH_PANEL 和 PASSIVE_PATCH_PANEL 使用 COPPER 或 FIBER，已有两类均回填 COPPER。其他类型含自定义 PANEL 保持 NULL。RFID 由这两个类型编码区分，不重复存储。devices、dtu_controllers 默认型号、nms_patch_panels 的引用禁止绑定 FIBER，已引用型号不能改变配线架类型和介质。型号端口是物理接口，不推算芯位、读卡通道或实际接线。
 
 [V41](../backend/src/main/resources/db/final-schema/V41__passive_patch_panel.sql) 新增内置 PASSIVE_PATCH_PANEL，允许安装和配置端口，无管理 IP。planned_port_links 的 wiring_confirmed_by 与 wiring_confirmed_at 成对保存现场确认人和时间。rack_link_locations 增加 panel_type，普通架没有控制 DTU。历史数据不推断转换。

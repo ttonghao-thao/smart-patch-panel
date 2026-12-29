@@ -1,3 +1,4 @@
+import { isPassivePanelType } from './panelModel';
 import type {
   DeviceDetail,
   PortLink,
@@ -115,7 +116,7 @@ export function mapPortStatus(state?: PortLinkState | string): PortStatus {
 export function mapDeviceType(type?: string): RackDeviceType {
   const text = (type || '').toUpperCase();
   if (text === 'CABLE_MANAGER') return 'cableManager';
-  if (text === 'ELECTRONIC_PATCH_PANEL' || text === 'PASSIVE_PATCH_PANEL') return 'patchPanel';
+  if (text === 'ELECTRONIC_PATCH_PANEL' || isPassivePanelType(text)) return 'patchPanel';
   if (text === 'DTU') return 'dtu';
   if (text === 'SWITCH') return 'switch';
   return 'unsupported';
@@ -178,7 +179,7 @@ function toWorkbenchDevice(
     rearImageUrl: deviceRearImageUrl(device.deviceType, detail?.model?.panel_rear_image_url || (model?.system_default === false ? frontImageUrl : undefined), device.uHeight),
     originalWidth,
     originalHeight,
-    type: device.genericDevice ? 'generic' : mapDeviceType(device.deviceType ?? undefined),
+    type: device.genericDevice && !isPassivePanelType(device.deviceType) ? 'generic' : mapDeviceType(device.deviceType ?? undefined),
     uStart: Number(device.startU || 1),
     uHeight: Number(device.uHeight || 1),
     status: device.status,

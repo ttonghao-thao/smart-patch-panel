@@ -69,8 +69,8 @@ public class PortTopologyService {
                        building.name as info_point_building_name,
                        floor.name as info_point_floor_name,
                        room.name as info_point_room_name,
-                       case when link.port_b_id is null then 'DIRECT' when panel_device.device_type='PASSIVE_PATCH_PANEL' then 'PASSIVE' else coalesce(verification.state, 'PENDING') end as verification_state,
-                       case when link.port_b_id is null or panel_device.device_type='PASSIVE_PATCH_PANEL' then 'NOT_APPLICABLE' else coalesce(verification.reason_code, 'AWAITING_EVIDENCE') end as verification_reason_code,
+                       case when link.port_b_id is null then 'DIRECT' when is_passive_panel_type(panel_device.device_type) then 'PASSIVE' else coalesce(verification.state, 'PENDING') end as verification_state,
+                       case when link.port_b_id is null or is_passive_panel_type(panel_device.device_type) then 'NOT_APPLICABLE' else coalesce(verification.reason_code, 'AWAITING_EVIDENCE') end as verification_reason_code,
                        coalesce(verification.verification_level, 'NONE') as verification_level,
                        verification.panel_status,
                        verification.panel_jumper_uid,
@@ -115,6 +115,7 @@ public class PortTopologyService {
                 left join buildings building on building.id = floor.building_id
                 left join rooms room on room.id = info_point.room_id
                 left join planned_link_verifications verification on verification.planned_link_id = link.id
+                    and panel_device.device_type = 'ELECTRONIC_PATCH_PANEL'
                 where ? in (link.rack_id,port_rack(link.port_b_id)) and link.status = 'ACTIVE'
                 order by link.id
                 """,
@@ -501,7 +502,7 @@ public class PortTopologyService {
         String b = normalize(deviceTypeB);
         boolean hasDtu = isDtu(a) || isDtu(b);
         boolean hasSwitch = isSwitch(a) || isSwitch(b);
-        boolean hasPatch = isPatchPanel(a) || isPatchPanel(b);
+        boolean hasPatch = isSwitch(a) != isSwitch(b) && isPatchPanel(isSwitch(a) ? b : a);
         if ("SWITCH_PATCH".equals(type)) {
             if (!(hasSwitch && hasPatch) || hasDtu) {
                 throw badRequest("交换机-配线架链路只能连接交换机端口和配线架端口");
@@ -592,8 +593,8 @@ public class PortTopologyService {
         String secondType = String.valueOf(second.get("device_type"));
         validateLinkTypePair("SWITCH_PATCH", firstType, secondType);
         return isSwitch(normalize(firstType))
-            ? new EndpointPair(portAId, portBId, number(first.get("rack_id")), "PASSIVE_PATCH_PANEL".equals(secondType))
-            : new EndpointPair(portBId, portAId, number(second.get("rack_id")), "PASSIVE_PATCH_PANEL".equals(firstType));
+            ? new EndpointPair(portAId, portBId, number(first.get("rack_id")), !"ELECTRONIC_PATCH_PANEL".equals(secondType))
+            : new EndpointPair(portBId, portAId, number(second.get("rack_id")), !"ELECTRONIC_PATCH_PANEL".equals(firstType));
     }
 
     private void validateInfoPoint(Long rackId, Long panelPortId, Long infoPointId, Long excludedLinkId) {

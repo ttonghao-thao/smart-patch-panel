@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { isPassivePanelType } from '../utils/panelModel';
 import MenuLink from '../components/MenuLink.vue';
 import { useRoute, useRouter } from 'vue-router'
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue';
@@ -97,7 +98,7 @@ const impact = computed(()=>{
 });
 const path = computed(()=>paths.value.find(p=>p.id===pathId.value) || (paths.value.length===1 ? paths.value[0] : undefined));
 const detail = computed(()=>path.value?.detail);
-const passivePath = computed(() => path.value?.nodes.some(id => data.value.byId.get(id)?.type_code === 'PASSIVE_PATCH_PANEL'));
+const passivePath = computed(() => path.value?.nodes.some(id => isPassivePanelType(data.value.byId.get(id)?.type_code)));
 const root = computed(()=>data.value.byId.get(path.value?.nodes[0] || ''));
 const scene = computed(()=>layout(data.value,expanded.value,!!focus.value || all.value || !!query.value.trim() || issues.value,path.value));
 const stats = computed(()=>{

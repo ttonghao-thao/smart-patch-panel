@@ -42,7 +42,7 @@ public class MobileInfoPointController {
                 select loc.switch_code, loc.switch_port, loc.panel_code, loc.panel_port,
                        l.static_link_id, l.wiring_confirmed_at
                 from rack_link_locations loc join planned_port_links l on l.id=loc.id
-                where loc.info_point_id=? and loc.panel_type='PASSIVE_PATCH_PANEL'
+                where loc.info_point_id=? and is_passive_panel_type(loc.panel_type)
                 """, point.get("id"));
             return Map.of("point", point, "staticLinks", staticLinks, "passiveLinks", passiveLinks);
         } catch (EmptyResultDataAccessException ex) {

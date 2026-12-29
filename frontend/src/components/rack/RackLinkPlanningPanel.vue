@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { isPassivePanelType } from '../../utils/panelModel';
 import { useAuthStore } from '../../stores/auth';
 import { displayTime } from '../../utils/operations';
 import { readUiPreference, writeUiPreference } from '../../utils/uiPreferences';
@@ -101,15 +102,20 @@ interface MappingSyncPreview {
 
 const switchDevicePk = ref<number>();
 const switchPortPk = ref<number>();
-type LinkMode = 'DIRECT' | 'PASSIVE_PATCH_PANEL' | 'ELECTRONIC_PATCH_PANEL' | 'OTHER';
-const linkMode = ref<LinkMode>('ELECTRONIC_PATCH_PANEL');
-const direct = computed(() => linkMode.value === 'DIRECT');
-const panelLabel = computed(() => linkMode.value === 'PASSIVE_PATCH_PANEL' ? '普通配线架'
-  : linkMode.value === 'ELECTRONIC_PATCH_PANEL' ? '电子配线架' : '其他配线架');
+const linkMode = ref<'DIRECT' | 'ELECTRONIC'>('ELECTRONIC');
+const viaPanel = ref(false);
+// Only a path without a panel port uses portBId=null.
+const direct = computed(() => linkMode.value === 'DIRECT' && !viaPanel.value);
+const panelLabel = computed(() => linkMode.value === 'DIRECT' ? '普通配线架' : '电子配线架');
 
-function panelMode(detail: DeviceDetail): LinkMode {
-  const type = detail.device.deviceType?.toUpperCase();
-  return type === 'PASSIVE_PATCH_PANEL' || type === 'ELECTRONIC_PATCH_PANEL' ? type : 'OTHER';
+function setPath(panel?: DeviceDetail) {
+  linkMode.value = panel?.device.deviceType === 'ELECTRONIC_PATCH_PANEL' ? 'ELECTRONIC' : 'DIRECT';
+  viaPanel.value = !!panel && linkMode.value === 'DIRECT';
+}
+
+function changeMode() {
+  viaPanel.value = false;
+  clearPanelSelection();
 }
 
 function clearPanelSelection() {
@@ -227,9 +233,9 @@ function changeRack(side:string,id:number) {
 }
 const switchDevices = computed(()=>allDetails.value.filter(d=>isSwitch(d) && (!switchRack.value || switchRack.value===d.device.rackId)));
 const allPanels = computed(() => allDetails.value.filter(isPanel));
-const hasOtherPanels = computed(() => allPanels.value.some(d => panelMode(d) === 'OTHER'));
 const panelDevices = computed(() => allPanels.value.filter(d =>
-  panelMode(d) === linkMode.value && (!panelRack.value || panelRack.value === d.device.rackId)
+  (!panelRack.value || panelRack.value === d.device.rackId)
+  && (viaPanel.value ? isPassivePanelType(d.device.deviceType) : d.device.deviceType === 'ELECTRONIC_PATCH_PANEL')
 ));
 function eligible(p:RackPort) {
   return (!p.port_purpose || p.port_purpose==='BUSINESS') && p.port_type==='RJ45'
@@ -239,6 +245,14 @@ const selectedSwitch = computed(() => switchDevices.value.find((detail) => detai
 const selectedPanel = computed(() => panelDevices.value.find((detail) => detail.device.id === panelDevicePk.value));
 const switchPorts = computed(() => selectedSwitch.value?.ports || []);
 const panelPorts = computed(() => selectedPanel.value?.ports || []);
+const panelPortHint = computed(() => {
+  if (!selectedPanel.value || panelPorts.value.some(eligible)) return '';
+  if (!panelPorts.value.length) return '该设备尚未配置端口，请核对设备型号。';
+  if (panelPorts.value.some(p => p.port_type === 'RJ45' && p.port_purpose === 'UNKNOWN')) {
+    return 'RJ45 端口用途待核对，请在设备型号管理中确认业务端口。';
+  }
+  return '没有可用的 RJ45 业务端口，请检查端口用途、占用和启用状态。';
+});
 const selectedSwitchPort = computed(() => switchPorts.value.find((port) => port.id === switchPortPk.value));
 const selectedPanelPort = computed(() => panelPorts.value.find((port) => port.id === panelPortPk.value));
 const buildingId = computed(() => Number(props.snapshot.rack.buildingId || 0));
@@ -340,7 +354,7 @@ function isSwitch(detail: DeviceDetail) {
 
 function isPanel(detail: DeviceDetail) {
   const type = String(detail.device.deviceType || '').toUpperCase();
-  return type.includes('PATCH') || type.includes('PANEL');
+  return type === 'ELECTRONIC_PATCH_PANEL' || isPassivePanelType(type);
 }
 
 function portLabel(port: RackPort) {
@@ -426,7 +440,7 @@ function selectEndpointPorts(switchPortId: number, panelPortId: number | null) {
   if (!switchDetail || (panelPortId != null && !panelDetail)) return false;
   switchRack.value=switchDetail.device.rackId || undefined;
   panelRack.value=panelDetail?.device.rackId || undefined;
-  linkMode.value = panelDetail ? panelMode(panelDetail) : 'DIRECT';
+  setPath(panelDetail);
   switchDevicePk.value = switchDetail.device.id;
   panelDevicePk.value = panelDetail?.device.id;
   switchPortPk.value = switchPortId;
@@ -800,7 +814,7 @@ function startEndpoint(portId?: number) {
     switchDevicePk.value = item.device.id;
     switchPortPk.value = portId;
   } else if (isPanel(item)) {
-    linkMode.value = panelMode(item);
+    setPath(item);
     panelRack.value = item.device.rackId || undefined;
     panelDevicePk.value = item.device.id;
     panelPortPk.value = portId;
@@ -875,15 +889,15 @@ async function removeLink(link: PortLink) {
         </el-tag>
       </div>
 
-      <el-radio-group v-model="linkMode" aria-label="链路场景" size="small" @change="clearPanelSelection">
+      <el-radio-group v-model="linkMode" aria-label="链路场景" size="small" @change="changeMode">
         <el-radio-button value="DIRECT">直连信息点</el-radio-button>
-        <el-radio-button value="PASSIVE_PATCH_PANEL">普通配线架</el-radio-button>
-        <el-radio-button value="ELECTRONIC_PATCH_PANEL">电子配线架</el-radio-button>
-        <el-radio-button v-if="hasOtherPanels" value="OTHER">其他配线架</el-radio-button>
+        <el-radio-button value="ELECTRONIC">电子配线架</el-radio-button>
       </el-radio-group>
-      <p v-if="direct" class="planning-mode-help">交换机 → 普通跳线 → 信息点。请选择 RJ45 业务端口和同楼栋信息点。</p>
-      <p v-else-if="linkMode === 'PASSIVE_PATCH_PANEL'" class="planning-mode-help">交换机 → 普通跳线 → 普通配线架 → 网线 → 信息点。接线后需人工确认。</p>
-      <p v-else-if="linkMode === 'ELECTRONIC_PATCH_PANEL'" class="planning-mode-help">交换机 → RFID 跳线 → 电子配线架 → 网线 → 信息点。可通过 RFID 核验配线架端。</p>
+      <template v-if="linkMode === 'DIRECT'">
+        <el-checkbox v-model="viaPanel" @change="clearPanelSelection">经过普通配线架端口</el-checkbox>
+        <p class="planning-mode-help">{{ viaPanel ? '从其他设备中选择配线架及端口，接线后需人工确认。' : '直接连接或经过无端口理线架时，只需选择交换机端口和信息点。' }}</p>
+      </template>
+      <p v-else class="planning-mode-help">交换机 → RFID 跳线 → 电子配线架 → 网线 → 信息点。可通过 RFID 核验配线架端。</p>
 
       <div class="endpoint-block">
         <strong><span class="step-index">1</span>交换机端口</strong>
@@ -918,7 +932,8 @@ async function removeLink(link: PortLink) {
             <el-option v-for="port in panelPorts.filter(eligible)" :key="port.id" :label="portLabel(port)" :value="port.id" />
           </el-select>
         </div>
-        <p v-if="!panelDevices.length" class="planning-mode-help">未找到{{ panelLabel }}，请切换机柜或先在设备管理中登记并上架。</p>
+        <p v-if="!panelDevices.length" class="planning-mode-help">未找到{{ panelLabel }}，请切换机柜或在设备管理{{ viaPanel ? '的「其他设备」' : '' }}中核对上架位置。</p>
+        <p v-else-if="panelPortHint" class="planning-mode-help">{{ panelPortHint }}</p>
         <div v-if="selectedPanelPort" class="endpoint-confirm">
           <span>设备ID：<b>{{ selectedPanel?.device.deviceId }}</b></span>
           <span>U位：<b>{{ uPosition(selectedPanel) }}</b></span>
@@ -1119,7 +1134,7 @@ async function removeLink(link: PortLink) {
       <p v-if="!direct && selectedPanel">
         {{ selectedSwitch?.device.rackId!==selectedPanel.device.rackId?'跨柜规划':'柜内规划' }}
         · {{ rackLabel(domains, selectedSwitch?.device.rackId) }} → {{ rackLabel(domains, selectedPanel?.device.rackId) }}
-        <span v-if="selectedPanel.device.deviceType === 'PASSIVE_PATCH_PANEL'"> · 普通配线架，规划后需人工确认接线</span>
+        <span v-if="viaPanel"> · 普通配线架，规划后需人工确认接线</span>
         <span v-else> · RFID 目标 {{ selectedPanel.device.dtuCode || '未确认' }} / {{ selectedPanel.device.deviceId }} / {{ selectedPanelPort?.port_id }}</span>
         <strong v-if="selectedPanel.device.controllingDtuId && selectedPanel.device.controllingDtuId!==domains?.racks.find(r=>r.rack_id===selectedSwitch?.device.rackId)?.default_dtu_id"> · 两端管理域不同或待指定</strong>
         · 规划不代表实际接线

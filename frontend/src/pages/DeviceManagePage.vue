@@ -32,9 +32,8 @@ const deviceCatalog = useBasicData('device-types');
 const otherTypeFilter = ref('');
 const manualTypes = computed(() => deviceCatalog.options().filter(({ code }) => !['DTU', 'ELECTRONIC_PATCH_PANEL'].includes(code)));
 const selectedDeviceType = computed(() => deviceCatalog.entries.value.find(({ code }) => code === form.value.deviceType));
-const passivePanels = computed(() => allAssets.value.filter(asset => asset.deviceType === 'PASSIVE_PATCH_PANEL'));
 const otherDevices = computed(() => allAssets.value.filter(({ deviceType }) =>
-  !['DTU', 'ELECTRONIC_PATCH_PANEL', 'PASSIVE_PATCH_PANEL', 'SWITCH'].includes(deviceType)));
+  !['DTU', 'ELECTRONIC_PATCH_PANEL', 'SWITCH'].includes(deviceType)));
 const otherAssets = computed(() => otherDevices.value.filter(({ deviceType }) =>
   !otherTypeFilter.value || deviceType === otherTypeFilter.value));
 const canOperate = computed(() => ['SUPER_ADMIN', 'ADMIN'].includes(String(auth.user?.role || '').toUpperCase()));
@@ -45,7 +44,7 @@ const saving = ref(false);
 const dialogVisible = ref(false);
 const modelDialogVisible = ref(false);
 const viewMode = ref<'RELATION' | 'RACK'>('RELATION');
-const relationTab = ref<'DTU' | 'SWITCH' | 'PASSIVE_PATCH_PANEL' | 'OTHER'>('DTU');
+const relationTab = ref<'DTU' | 'SWITCH' | 'OTHER'>('DTU');
 const keyword = ref('');
 const customerFilter = ref('');
 const rackFilter = ref<number>();
@@ -214,7 +213,9 @@ function uRange(asset: DeviceAsset) {
 function openCreate() {
   editing.value = undefined;
   form.value = emptyForm();
-  if (relationTab.value === 'PASSIVE_PATCH_PANEL') form.value.deviceType = relationTab.value;
+  if (relationTab.value === 'OTHER') {
+    form.value.deviceType = manualTypes.value.find(type => type.code === otherTypeFilter.value)?.code || '';
+  }
   dialogVisible.value = true;
 }
 
@@ -252,7 +253,7 @@ async function save() {
     else await http.post('/devices', payload);
     if (!editing.value) {
       const type = payload.deviceType;
-      relationTab.value = type === 'PASSIVE_PATCH_PANEL' || type === 'SWITCH' ? type : 'OTHER';
+      relationTab.value = type === 'SWITCH' ? type : 'OTHER';
       if (relationTab.value === 'OTHER') otherTypeFilter.value = '';
     }
     ElMessage.success(editing.value ? '设备资料与安装位置已保存' : `${typeLabel(payload.deviceType)}已新增`);
@@ -319,7 +320,6 @@ onUnmounted(() => {
       <div class="ui-metric"><span>{{ deviceCatalog.label('DTU') }}</span><strong>{{ summary.dtus || 0 }}</strong></div>
       <div class="ui-metric"><span>{{ typeLabel('ELECTRONIC_PATCH_PANEL') }}</span><strong>{{ summary.panels || 0 }}</strong></div>
       <div class="ui-metric"><span>{{ deviceCatalog.label('SWITCH') }}</span><strong>{{ summary.switches || 0 }}</strong></div>
-      <div v-if="summary.passivePanels" class="ui-metric"><span>普通配线架</span><strong>{{ summary.passivePanels }}</strong></div>
       <div class="ui-metric"><span>其他设备</span><strong>{{ otherDevices.length }}</strong></div>
       <div class="ui-metric warning"><span>待完善型号</span><strong>{{ summary.pendingProfiles || 0 }}</strong></div>
       <div class="ui-metric"><span>未上架</span><strong>{{ summary.unplaced || 0 }}</strong></div>
@@ -423,11 +423,11 @@ onUnmounted(() => {
             </el-table>
             <el-alert v-if="orphanPanels.length" class="orphan-alert" type="error" :closable="false" title="发现未关联 DTU 的配线架资产"><template #default>{{ orphanPanels.map((panel) => panel.deviceId).join('、') }}。请检查 MQTT REGISTER 与 dtu_panels 关系数据。</template></el-alert>
           </el-tab-pane>
-          <el-tab-pane v-for="tab in [{ label: typeLabel('SWITCH'), name: 'SWITCH' }, { label: '普通配线架', name: 'PASSIVE_PATCH_PANEL' }, { label: '其他设备', name: 'OTHER' }]" :key="tab.name" :label="tab.label" :name="tab.name">
+          <el-tab-pane v-for="tab in [{ label: typeLabel('SWITCH'), name: 'SWITCH' }, { label: '其他设备', name: 'OTHER' }]" :key="tab.name" :label="tab.label" :name="tab.name">
             <el-select v-if="tab.name === 'OTHER'" v-model="otherTypeFilter" placeholder="设备类型" clearable>
-              <el-option v-for="type in deviceCatalog.entries.value.filter(({ code }) => !['DTU', 'ELECTRONIC_PATCH_PANEL', 'PASSIVE_PATCH_PANEL', 'SWITCH'].includes(code))" :key="type.code" :label="type.name" :value="type.code" />
+              <el-option v-for="type in deviceCatalog.entries.value.filter(({ code }) => !['DTU', 'ELECTRONIC_PATCH_PANEL', 'SWITCH'].includes(code))" :key="type.code" :label="type.name" :value="type.code" />
             </el-select>
-            <el-table class="asset-table ui-table" :data="tab.name === 'SWITCH' ? switches : tab.name === 'PASSIVE_PATCH_PANEL' ? passivePanels : otherAssets" table-layout="fixed">
+            <el-table class="asset-table ui-table" :data="tab.name === 'SWITCH' ? switches : otherAssets" table-layout="fixed">
               <el-table-column label="设备ID" min-width="155" show-overflow-tooltip>
                 <template #default="{ row }">
                   <TypeIcon :code="row.deviceType" />
@@ -437,7 +437,7 @@ onUnmounted(() => {
               <el-table-column v-if="tab.name==='SWITCH'" label="默认管理域" min-width="120"><template #default="{row}">{{ row.rackId ? row.defaultDomain : '未上架' }}</template></el-table-column>
               <el-table-column v-if="tab.name !== 'SWITCH'" label="设备类型" min-width="140" show-overflow-tooltip><template #default="{ row }">{{ typeLabel(row.deviceType) }}</template></el-table-column>
               <el-table-column label="厂商 / 型号" min-width="190" show-overflow-tooltip><template #default="{ row }">{{ brandName(row) }} / {{ row.modelCode || '待完善' }}</template></el-table-column>
-              <el-table-column v-if="tab.name !== 'OTHER'" label="端口数" align="center" width="90" show-overflow-tooltip><template #default="{ row }">{{ row.portCount ?? '-' }}</template></el-table-column>
+              <el-table-column label="端口数" align="center" width="90" show-overflow-tooltip><template #default="{ row }">{{ row.portCount ?? '-' }}</template></el-table-column>
               <el-table-column v-if="tab.name === 'SWITCH'" prop="ipAddress" label="管理IP" min-width="140" show-overflow-tooltip><template #default="{ row }">{{ row.ipAddress || '-' }}</template></el-table-column>
               <el-table-column label="安装位置" min-width="194" show-overflow-tooltip><template #default="{ row }">{{ installation(row) }}</template></el-table-column>
               <el-table-column label="高度" align="center" width="90" show-overflow-tooltip><template #default="{ row }">{{ row.uHeight }}U</template></el-table-column>

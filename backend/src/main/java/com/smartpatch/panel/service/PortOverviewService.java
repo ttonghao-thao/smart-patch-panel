@@ -434,7 +434,7 @@ public class PortOverviewService {
                    switch_port.port_no as "snmpPortNo", switch_port.admin_status as "adminStatus",
                    switch_port.oper_status as "operStatus", switch_port.speed_mbps as "speedMbps",
                    switch_port.last_poll_time as "portLastPollTime", switch_port.binding_method as "snmpBindingMethod",
-                   planned.wiring_confirmed_at as "wiringConfirmedAt", planned.id as "plannedLinkId", planned.source as "plannedSource",
+                   planned.passive as "passiveEndpoint", planned.wiring_confirmed_at as "wiringConfirmedAt", planned.id as "plannedLinkId", planned.source as "plannedSource",
                    planned.link_label as "plannedLinkLabel", planned.peer_port_id as "plannedPeerPortId",
                    planned.info_point_id as "infoPointDbId", info.code as "infoPointCode", info.name as "infoPointName",
                    planned_peer.port_id as "plannedPeerBusinessPortId", planned_peer.port_name as "plannedPeerPortName",
@@ -467,6 +467,7 @@ public class PortOverviewService {
               on switch_port.switch_id = nms_switch.id and switch_port.device_port_id = port.id
             left join lateral (
                 select link.id, link.source, link.link_label, link.info_point_id, link.wiring_confirmed_at,
+                       is_passive_panel(link.port_b_id) as passive,
                        case when link.port_a_id = port.id then link.port_b_id else link.port_a_id end as peer_port_id
                 from planned_port_links link
                 where link.status = 'ACTIVE' and port.id in (link.port_a_id, link.port_b_id)
@@ -506,7 +507,7 @@ public class PortOverviewService {
         boolean illegal = Boolean.TRUE.equals(port.get("alarmActive")) || "ILLEGAL".equals(rawStatus);
         String verificationState = normalizeUpper(string(port.get("verificationState")));
         boolean direct = plannedPeer == null && port.get("plannedLinkId") != null;
-        boolean passive = "PASSIVE_PATCH_PANEL".equals(deviceType) || "PASSIVE_PATCH_PANEL".equals(port.get("plannedPeerDeviceType"));
+        boolean passive = Boolean.TRUE.equals(port.remove("passiveEndpoint"));
         String state = passive && plannedPeer != null ? "PASSIVE" : direct ? "DIRECT" : aggregateState(plannedPeer, verificationState, deviceType, rawStatus, illegal);
         if ("ELECTRONIC_PATCH_PANEL".equals(deviceType)) {
             state = com.smartpatch.panel.rack.PortLinkStatusService.display(plannedPeer != null,

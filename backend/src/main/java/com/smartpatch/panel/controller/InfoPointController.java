@@ -305,7 +305,7 @@ public class InfoPointController extends BaseCrudController<InfoPoint> {
             from planned_port_links l join ports p on p.id=l.port_a_id join devices d on d.id=p.device_id
             join info_points ip on ip.id=l.info_point_id
             left join ports pp on pp.id=l.port_b_id left join devices pd on pd.id=pp.device_id
-            where l.info_point_id=? and l.status='ACTIVE' and (l.port_b_id is null or pd.device_type='PASSIVE_PATCH_PANEL')
+            where l.info_point_id=? and l.status='ACTIVE' and (l.port_b_id is null or is_passive_panel_type(pd.device_type))
             """, id);
         if (!direct.isEmpty()) {
             topology = new LinkedHashMap<>(direct.get(0));

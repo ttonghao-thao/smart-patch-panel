@@ -88,3 +88,40 @@ test('refreshes device runtime status every ten seconds and prioritizes a manual
     releaseSlowOverview();
   }
 });
+
+test('groups built-in and custom copper panels with other mounted devices', async ({ page }) => {
+  const user = { menuPaths: assignableMenus.join(','), id: 1, username: 'admin', name: '管理员', role: 'ADMIN', active: true };
+  await page.addInitScript(profile => {
+    localStorage.setItem('smart_patch_token', 'device-test');
+    localStorage.setItem('smart_patch_user', JSON.stringify(profile));
+  }, user);
+  const types = [
+    { code: 'PASSIVE_PATCH_PANEL', name: '普通配线架' },
+    { code: 'CAT6_PANEL', name: '六类非屏蔽配线架' },
+    { code: 'CABLE_MANAGER', name: '理线架' }
+  ];
+  const assets = types.map(({ code }, i) => ({
+    id: i + 1, deviceId: 'DEV-' + i, deviceType: code, portCount: [24, 3, 0][i],
+    rackId: 1, rackName: '核心机柜', startU: 24 + i, uHeight: 1, profileStatus: 'READY'
+  }));
+  await page.route(url => url.pathname.startsWith('/api/'), route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith('/auth/me')) return route.fulfill({ json: user });
+    if (path.endsWith('/management-overview')) return route.fulfill({ json: { assets, summary: { passivePanels: 1 } } });
+    if (path.endsWith('/device-types/options')) return route.fulfill({ json: types.map(t => ({ ...t, enabled: true })) });
+    if (path.endsWith('/realtime/tickets')) return route.fulfill({ status: 503 });
+    return route.fulfill({ json: { records: [] } });
+  });
+  await page.goto('/devices');
+  await expect(page.getByRole('tab', { name: '普通配线架' })).toHaveCount(0);
+  await page.getByRole('tab', { name: '其他设备' }).click();
+  await expect(page.locator('.ui-metric').filter({ hasText: '其他设备' })).toContainText('3');
+  const table = page.getByRole('tabpanel', { name: '其他设备' });
+  await expect(table.getByText('端口数')).toBeVisible();
+  await expect(table.getByRole('row').filter({ hasText: '六类非屏蔽配线架' })).toContainText('U25');
+  await expect(table.getByText('3', { exact: true })).toBeVisible();
+  await table.locator('.el-select').click();
+  await page.getByRole('option', { name: '普通配线架' }).click();
+  await expect(table.getByText('DEV-0')).toBeVisible();
+  await expect(table.getByText('DEV-1')).toHaveCount(0);
+});

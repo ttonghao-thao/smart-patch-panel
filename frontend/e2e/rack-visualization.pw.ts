@@ -75,7 +75,9 @@ async function installRackApi(page: Page, role = 'ADMIN', live = false, direct =
   if (passive === 'mixed') {
     const ordinary = device(17, 43, 25, 1);
     ordinary.device.deviceType = 'PASSIVE_PATCH_PANEL';
-    details.push(ordinary);
+    const custom = device(18, 43, 23, 1);
+    Object.assign(custom.device, { deviceType: 'CAT6_PANEL', genericDevice: true, deviceId: 'CAT6-18' });
+    details.push(ordinary, custom);
   }
   const links = [manual, staticLink];
   const writes: { path: string; data: Record<string, unknown> }[] = [];
@@ -1394,7 +1396,7 @@ test('keeps rack controls on one row and moves controller location into details'
   expect(await toolbar.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
 });
 
-for (const [scenario, portBId] of [['直连信息点', null], ['普通配线架', 1702], ['电子配线架', 1402]] as const) {
+for (const [scenario, portBId] of [['直连信息点', null], ['普通配线架', 1702], ['六类非屏蔽配线架', 1802], ['电子配线架', 1402]] as const) {
   test('creates rack scenario ' + scenario, async ({ page }) => {
     const writes = await installRackApi(page, 'ADMIN', false, false, 'mixed');
     await page.route('**/available-info-points?*', route => route.fulfill({ json: [{ id: 42, infoPointId: 'TP-42' }] }));
@@ -1411,23 +1413,34 @@ for (const [scenario, portBId] of [['直连信息点', null], ['普通配线架'
     await choose(1, '端口', '端口ID 2 · GE2');
     const next = dialog.getByRole('button', { name: '继续选择信息点' });
     const modes = dialog.getByRole('radiogroup');
-    await modes.getByText('普通配线架').click();
+    await expect(modes.getByRole('radio')).toHaveCount(2);
+    await modes.getByText('直连信息点').click();
+    await expect(dialog).toContainText('理线架');
+    const via = dialog.getByText('经过普通配线架端口');
+    await via.click();
     await choose(2, '普通配线架', 'PP-1U-17');
     await choose(2, '端口', '端口ID 2 · P2');
     await expect(next).toBeEnabled();
     await modes.getByText('电子配线架').click();
     await expect(next).toBeDisabled();
-    await modes.getByText(scenario).click();
+    const electronic = portBId === 1402;
+    if (!electronic) await modes.getByText('直连信息点').click();
     if (portBId) {
-      await dialog.locator('.endpoint-block').last().getByText(scenario, { exact: true }).click();
-      await expect(page.getByRole('option')).toHaveText([portBId === 1702 ? 'PP-1U-17' : 'PP-1U-14']);
-      await page.getByRole('option').click();
+      if (!electronic) await via.click();
+      await expect(next).toBeDisabled();
+      await dialog.locator('.endpoint-block').last().getByText(electronic ? '电子配线架' : '普通配线架', { exact: true }).click();
+      await expect(page.getByRole('option')).toHaveText(electronic ? ['PP-1U-14'] : ['PP-1U-17', 'CAT6-18']);
+      await page.getByRole('option', { name: portBId === 1802 ? 'CAT6-18' : electronic ? 'PP-1U-14' : 'PP-1U-17' }).click();
       await choose(2, '端口', '端口ID 2 · P2');
     } else {
       await expect(dialog.locator('.endpoint-block')).toHaveCount(1);
     }
     await next.click();
     const plan = page.getByRole('dialog', { name: '创建规划' });
+    if (portBId && !electronic) {
+      await expect(plan).toContainText('人工确认');
+      await expect(plan).not.toContainText('RFID');
+    }
     if (!portBId) await expect(plan.getByRole('button', { name: '创建直连' })).toBeDisabled();
     await plan.getByText('TP-42', { exact: true }).click();
     await plan.getByRole('button', { name: portBId ? '创建完整规划' : '创建直连' }).click();
@@ -1436,3 +1449,16 @@ for (const [scenario, portBId] of [['直连信息点', null], ['普通配线架'
     expect(writes.find(w => w.path === path + '/precheck')?.data).toEqual({ portAId: 1102, portBId });
   });
 }
+
+test('selects a custom panel from the rack without RFID', async ({ page }) => {
+  await installRackApi(page, 'ADMIN', false, false, 'mixed');
+  await openRack(page, 43);
+  await useMode(page, '设备布局');
+  await port(page, 1102).click();
+  await expect(port(page, 1802)).toHaveClass(/planning-eligible/);
+  await port(page, 1802).click();
+  const plan = page.getByRole('dialog', { name: '创建规划' });
+  await expect(plan).toContainText('CAT6-18');
+  await expect(plan).toContainText('人工确认');
+  await expect(plan).not.toContainText('RFID');
+});

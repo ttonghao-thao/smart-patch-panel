@@ -1,3 +1,4 @@
+import { isPassivePanelType } from './panelModel';
 export const kinds = {
   ACCESS:'接入设备', SWITCH: '交换机', PANEL: '配线架', POINT: '信息点', GROUP: '待确认组', MAC: '终端 MAC',
   AP: '无线 AP', BRIDGE: '邻居网桥', NEIGHBOR: '邻居', DTU: 'DTU', BUS: '管理口'
@@ -11,7 +12,7 @@ export interface Asset {
   switch_id?: number; observed_at?: string; point_type?: string; registered_mac?: string;
 }
 export function assetKindLabel(asset: Asset) {
-  if (asset.type_code === 'PASSIVE_PATCH_PANEL') return '普通配线架';
+  if (isPassivePanelType(asset.type_code)) return '普通配线架';
   if (asset.type_code === 'ELECTRONIC_PATCH_PANEL') return '电子配线架';
   return kinds[asset.kind];
 }

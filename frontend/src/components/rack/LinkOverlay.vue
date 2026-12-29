@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { isPassivePanelType } from '../../utils/panelModel';
 import { computed, onMounted, onUnmounted, ref, useId } from 'vue';
 import type { LinkMode } from '../../types/rackWorkbench';
 import type { RackVisualizationSnapshot, PortLink } from '../../types/rackVisualization';
@@ -151,7 +152,7 @@ function nearestValidPort(pointer: { x: number; y: number }, link: PortLink, mov
     const type = String(detail.device.deviceType || '').toUpperCase();
     const correctType = movingEnd === 'SWITCH'
       ? type.includes('SWITCH')
-      : (type.includes('PATCH') || type.includes('PANEL'));
+      : (type === 'ELECTRONIC_PATCH_PANEL' || isPassivePanelType(type));
     if (!correctType) return;
     detail.ports.forEach((port) => {
       if (occupied.has(Number(port.id)) || ['INACTIVE', 'DISABLED'].includes(String(port.status || '').toUpperCase())) return;

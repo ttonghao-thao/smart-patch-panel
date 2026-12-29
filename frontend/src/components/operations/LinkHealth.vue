@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { isPassivePanelType } from '../../utils/panelModel';
 import MenuLink from '../MenuLink.vue';
 import { onUnmounted, ref, watch } from 'vue';
 import http from '../../api/http';
@@ -75,9 +76,9 @@ watch([() => JSON.stringify(props.filter), status, current, size, query, retry],
           <span v-if="row.registered_count">登记接入 {{ row.registered_count }} 台</span>
           #{{ row.planned_link_id }} · {{ row.location }}
           <span v-if="row.cross_rack">跨柜规划 · {{ row.switch_path }} → {{ row.panel_path }}</span>
-          <span v-if="row.panel_type === 'PASSIVE_PATCH_PANEL'">普通配线架 · {{ row.wiring_confirmed_at ? '已人工确认' : row.info_point_id ? '待人工确认' : '待绑定信息点' }}</span>
+          <span v-if="isPassivePanelType(row.panel_type)">普通配线架 · {{ row.wiring_confirmed_at ? '已人工确认' : row.info_point_id ? '待人工确认' : '待绑定信息点' }}</span>
           <span v-else-if="row.link_domain">{{ row.port_b_id ? '实控 DTU' : '直连默认域' }} {{ row.link_domain }}</span>
-          <span><template v-if="row.panel_type !== 'PASSIVE_PATCH_PANEL'">管理 {{ linkLabel(row.evidence.management) }} · </template>业务 {{ linkLabel(row.evidence.business) }}</span>
+          <span><template v-if="!isPassivePanelType(row.panel_type)">管理 {{ linkLabel(row.evidence.management) }} · </template>业务 {{ linkLabel(row.evidence.business) }}</span>
           <strong>{{ linkLabel(row.evidence.diagnosis) }}</strong>
         </summary>
         <div class="line">
@@ -87,7 +88,7 @@ watch([() => JSON.stringify(props.filter), status, current, size, query, retry],
         </div>
         <div class="metrics">
           <MenuLink v-if="row.info_point_id" :to="{path:'/info-points',query:{infoPointId:row.info_point_id}}">信息点接入详情</MenuLink>
-          <div v-if="row.panel_type === 'PASSIVE_PATCH_PANEL'">
+          <div v-if="isPassivePanelType(row.panel_type)">
             <template v-if="row.wiring_confirmed_at">接线确认 · {{ row.wiring_confirmed_by }} <OpsTime :value="row.wiring_confirmed_at" /></template>
             <template v-else-if="!row.info_point_id">请先在机柜管理中绑定信息点</template>
             <template v-else>请在机柜管理中核对接线并确认</template>

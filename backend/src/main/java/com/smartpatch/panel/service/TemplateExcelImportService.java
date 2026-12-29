@@ -172,7 +172,7 @@ public class TemplateExcelImportService {
                 if (panelDevice != null) {
                     String type = panelDevice.type();
                     refs.put("panelType", type);
-                    if (StringUtils.hasText(declared) && !declared.equals(panelLabel(type))) {
+                    if (StringUtils.hasText(declared) && !declared.equals(panelLabel(type)) && !declared.equals(type)) {
                         errors.add("配线架类型与台账不符，当前为" + panelLabel(type));
                     }
                 }
@@ -206,11 +206,7 @@ public class TemplateExcelImportService {
     }
 
     private String panelLabel(String type) {
-        return switch (type) {
-            case "PASSIVE_PATCH_PANEL" -> "普通配线架";
-            case "ELECTRONIC_PATCH_PANEL" -> "电子配线架";
-            default -> type;
-        };
+        return "ELECTRONIC_PATCH_PANEL".equals(type) ? "电子配线架" : "普通配线架";
     }
 
     public byte[] staticLinkTemplate() throws IOException {

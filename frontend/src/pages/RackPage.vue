@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { isPassivePanelType } from '../utils/panelModel';
 import { panelModelLabel } from '../utils/panelModel';
 import { reconcileRack } from '../utils/rackUpdates';
 import { Delete, Download, Edit, Plus, Refresh, Upload } from '@element-plus/icons-vue';
@@ -713,7 +714,7 @@ function portContext(portId: number) {
     const port = detail.ports.find((item) => Number(item.id) === portId);
     if (!port) continue;
     const type = String(detail.device.deviceType || '').toUpperCase();
-    const kind = type.includes('SWITCH') ? 'SWITCH' : (type.includes('PATCH') || type.includes('PANEL') ? 'PANEL' : 'OTHER');
+    const kind = type.includes('SWITCH') ? 'SWITCH' : (type === 'ELECTRONIC_PATCH_PANEL' || isPassivePanelType(type) ? 'PANEL' : 'OTHER');
     return { detail, port, kind } as const;
   }
   return undefined;
@@ -1306,7 +1307,7 @@ function readError(error: unknown) {
           </span>
         </div>
         <div v-if="snapshot" class="rack-state-strip">
-          <span v-if="localScope && !snapshot.devices.some(d=>['ELECTRONIC_PATCH_PANEL','PASSIVE_PATCH_PANEL'].includes(d.deviceType || ''))">无配线架 / 直连管理</span>
+          <span v-if="localScope && !snapshot.devices.some(d=>d.deviceType === 'ELECTRONIC_PATCH_PANEL' || isPassivePanelType(d.deviceType))">无配线架 / 直连管理</span>
           <RfidSummary v-if="allPorts.some(port => port.rfid)" :ports="allPorts" />
           <span v-if="statusCounts.PASSIVE">普通架规划 {{ statusCounts.PASSIVE }}</span>
           <span>直连 {{ statusCounts.DIRECT }}</span>
@@ -1496,7 +1497,7 @@ function readError(error: unknown) {
         </template>
       </el-table-column>
       <el-table-column label="接入方式" width="110">
-        <template #default="{ row }">{{ row.valid ? (row.direct ? '直连信息点' : row.panelType === 'PASSIVE_PATCH_PANEL' ? '普通配线架' : row.panelType === 'ELECTRONIC_PATCH_PANEL' ? '电子配线架' : '经配线架') : '—' }}</template>
+        <template #default="{ row }">{{ row.valid ? (row.direct ? '直连信息点' : isPassivePanelType(row.panelType) ? '普通配线架' : row.panelType === 'ELECTRONIC_PATCH_PANEL' ? '电子配线架' : '经配线架') : '—' }}</template>
       </el-table-column>
       <el-table-column label="错误原因" min-width="260" fixed>
         <template #default="{ row }">{{ (row.errors || []).join('；') || '-' }}</template>

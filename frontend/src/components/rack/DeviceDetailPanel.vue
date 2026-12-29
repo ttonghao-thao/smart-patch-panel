@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { isPassivePanelType } from '../../utils/panelModel';
 import MibEvidence from '../MibEvidence.vue'
 import { computed } from 'vue';
 import type { DevicePort, Rack, RackDevice } from '../../types/rackWorkbench';
@@ -53,7 +54,7 @@ function linkText(link: PortLink) {
       <div class="detail-header">
         <div>
           <h3>{{ selectedDevice.deviceId }}{{ selectedPort ? ' / ' + selectedPort.portName : '' }}</h3>
-          <p>{{ ({ cableManager: '理线架', switch: '交换机', patchPanel: selectedDevice.typeCode === 'PASSIVE_PATCH_PANEL' ? '普通配线架' : '电子配线架', dtu: 'DTU' } as Record<string,string>)[selectedDevice.type] || selectedDevice.type }} · U{{ selectedDevice.uStart }}{{ selectedDevice.uHeight > 1 ? '–U' + (selectedDevice.uStart + selectedDevice.uHeight - 1) : '' }}</p>
+          <p>{{ ({ cableManager: '理线架', switch: '交换机', patchPanel: isPassivePanelType(selectedDevice.typeCode) ? '普通配线架' : '电子配线架', dtu: 'DTU' } as Record<string,string>)[selectedDevice.type] || selectedDevice.type }} · U{{ selectedDevice.uStart }}{{ selectedDevice.uHeight > 1 ? '–U' + (selectedDevice.uStart + selectedDevice.uHeight - 1) : '' }}</p>
         </div>
         <slot name="device-actions"></slot>
       </div>
@@ -70,14 +71,14 @@ function linkText(link: PortLink) {
 
       <div v-if="summary && selectedDevice.type !== 'cableManager'" class="detail-summary">
         <span><i class="port-dot idle"></i>空闲 {{ summary.idle }}</span>
-        <span v-if="selectedDevice.typeCode !== 'PASSIVE_PATCH_PANEL'"><i class="port-dot correct"></i>正确连接 {{ summary.normal }}</span>
+        <span v-if="!isPassivePanelType(selectedDevice.typeCode)"><i class="port-dot correct"></i>正确连接 {{ summary.normal }}</span>
         <span v-if="summary.passive">普通架规划 {{ summary.passive }}</span>
         <template v-if="selectedDevice.typeCode === 'ELECTRONIC_PATCH_PANEL'">
           <span><i class="port-dot error"></i>非法插入 {{ summary['illegal-connect'] }}</span>
           <span><i class="port-dot illegal-disconnect"></i>非法拔出 {{ summary['illegal-disconnect'] }}</span>
         </template>
-        <span v-else-if="selectedDevice.typeCode !== 'PASSIVE_PATCH_PANEL'"><i class="port-dot error"></i>错误 {{ summary.error }}</span>
-        <span v-if="selectedDevice.typeCode !== 'PASSIVE_PATCH_PANEL' || summary.unknown"><i class="port-dot unknown"></i>未知 {{ summary.unknown }}</span>
+        <span v-else-if="!isPassivePanelType(selectedDevice.typeCode)"><i class="port-dot error"></i>错误 {{ summary.error }}</span>
+        <span v-if="!isPassivePanelType(selectedDevice.typeCode) || summary.unknown"><i class="port-dot unknown"></i>未知 {{ summary.unknown }}</span>
         <span v-if="summary.pending">核验中 {{ summary.pending }}</span>
       </div>
 
@@ -108,7 +109,7 @@ function linkText(link: PortLink) {
         </el-descriptions>
         <el-descriptions v-else :column="1" border size="small">
           <el-descriptions-item label="型号">{{ selectedDevice.model || '-' }}</el-descriptions-item>
-          <el-descriptions-item v-if="selectedDevice.type !== 'cableManager' && selectedDevice.typeCode !== 'PASSIVE_PATCH_PANEL'" label="IP">{{ selectedDevice.ipAddress || '-' }}</el-descriptions-item>
+          <el-descriptions-item v-if="selectedDevice.type !== 'cableManager' && !isPassivePanelType(selectedDevice.typeCode)" label="IP">{{ selectedDevice.ipAddress || '-' }}</el-descriptions-item>
           <el-descriptions-item v-if="selectedDevice.type !== 'cableManager'" label="端口数量">{{ selectedDevice.ports.length }}</el-descriptions-item>
         </el-descriptions>
       </section>

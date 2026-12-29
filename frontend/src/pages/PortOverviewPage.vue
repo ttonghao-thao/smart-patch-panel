@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { isPassivePanelType } from '../utils/panelModel';
 import MenuLink from '../components/MenuLink.vue';
 import { Aim, Close, Filter, Refresh, Search } from '@element-plus/icons-vue';
 import { ElMessage } from 'element-plus';
@@ -800,22 +801,22 @@ onUnmounted(() => {
             <div v-else class="port-grid" :style="portGridStyle(selectedDevice)">
               <button v-for="(port, index) in selectedDevice.ports" :key="port.id" type="button" class="port-card" :class="[stateClass(port.state), { 'is-selected': selectedPort?.id === port.id }]" :aria-pressed="selectedPort?.id === port.id" :style="portPosition(port, index, selectedDevice)" @click="openPort(port, $event)">
                 <div class="port-card__title"><strong>{{ port.businessPortId }}</strong><span>{{ port.portName }}</span></div>
-                <template v-if="['ELECTRONIC_PATCH_PANEL', 'PASSIVE_PATCH_PANEL'].includes(selectedDevice.deviceType)">
+                <template v-if="selectedDevice.deviceType === 'ELECTRONIC_PATCH_PANEL' || isPassivePanelType(selectedDevice.deviceType)">
                   <span :title="port.infoPointCode">信息点：{{ port.infoPointCode || '—' }}</span>
-                  <span :title="peerLabel(port)">{{ selectedDevice.deviceType === 'PASSIVE_PATCH_PANEL' ? '' : '交换机：' }}{{ peerLabel(port) }}</span>
+                  <span :title="peerLabel(port)">{{ isPassivePanelType(selectedDevice.deviceType) ? '' : '交换机：' }}{{ peerLabel(port) }}</span>
                 </template>
                 <template v-else-if="selectedDevice.deviceType === 'SWITCH'">
                   <span :title="peerLabel(port)">{{ port.plannedPeerPortId || port.state === 'DIRECT' ? peerLabel(port) : '未配置规划' }}</span>
                   <span :class="'network-' + overviewLink(port).tone">{{ overviewLink(port).link }}</span>
                   <span class="port-state-label">{{ port.state === 'PASSIVE' ? '普通架 · ' + passiveWiringLabel(port) : wiringLabel(port) }}</span>
                 </template>
-                <span v-if="selectedDevice.deviceType === 'PASSIVE_PATCH_PANEL' && port.state === 'PASSIVE'" class="port-state-label">{{ passiveWiringLabel(port) }}</span>
+                <span v-if="isPassivePanelType(selectedDevice.deviceType) && port.state === 'PASSIVE'" class="port-state-label">{{ passiveWiringLabel(port) }}</span>
                 <span v-else-if="selectedDevice.deviceType !== 'SWITCH'" class="port-state-label"><RfidStatus :state="port.state" /></span>
               </button>
             </div>
           </div>
           <footer class="state-legend ui-action-row">
-            <template v-if="selectedDevice.deviceType !== 'PASSIVE_PATCH_PANEL'">
+            <template v-if="!isPassivePanelType(selectedDevice.deviceType)">
               <span class="state-correct">● 正确连接</span>
               <span class="state-illegal_connect">● 非法插入</span>
               <span class="state-illegal_disconnect">● 非法拔出</span>
@@ -855,7 +856,7 @@ onUnmounted(() => {
               <RfidStatus :state="selectedPort.state" />
             </div>
             <p>{{ locationLabel(selectedPort) }}</p>
-            <section v-if="selectedPort.deviceType === 'PASSIVE_PATCH_PANEL' && selectedPort.plannedPeerPortId" class="detail-section">
+            <section v-if="isPassivePanelType(selectedPort.deviceType) && selectedPort.plannedPeerPortId" class="detail-section">
               <strong>交换机 {{ peerLabel(selectedPort) }}</strong>
               <p>信息点 {{ selectedPort.infoPointCode || '待绑定' }}</p>
               <p>{{ passiveWiringLabel(selectedPort) }}</p>
@@ -896,7 +897,7 @@ onUnmounted(() => {
             </details>
           </section>
 
-          <details v-if="selectedPort.deviceType !== 'SWITCH'" class="detail-fold"><summary>规划与核验证据</summary><div class="relation-grid"><div><strong>规划关系 · {{ selectedPort.plannedStatus }}</strong><span>来源：{{ selectedPort.plannedSource || '—' }}</span><span>本柜 {{ selectedPort.rackName || '未上架' }} · 管理域 {{ selectedPort.linkDomain || '—' }}</span><span>对端 {{ peerLabel(selectedPort) }}</span><MenuLink keep-text v-if="selectedPort.crossRack" :to="{path:'/racks',query:{rackId:selectedPort.peerRackId,portId:selectedPort.plannedPeerPortId}}">跨柜 · {{ selectedPort.peerRackName }}</MenuLink><span>信息点：{{ selectedPort.infoPointCode || '—' }}</span></div></div><p v-if="selectedPort.deviceType !== 'PASSIVE_PATCH_PANEL'">原因码 {{ selectedPort.verificationReasonCode || '—' }} · 证据级别 {{ selectedPort.verificationLevel || '—' }}</p></details>
+          <details v-if="selectedPort.deviceType !== 'SWITCH'" class="detail-fold"><summary>规划与核验证据</summary><div class="relation-grid"><div><strong>规划关系 · {{ selectedPort.plannedStatus }}</strong><span>来源：{{ selectedPort.plannedSource || '—' }}</span><span>本柜 {{ selectedPort.rackName || '未上架' }} · 管理域 {{ selectedPort.linkDomain || '—' }}</span><span>对端 {{ peerLabel(selectedPort) }}</span><MenuLink keep-text v-if="selectedPort.crossRack" :to="{path:'/racks',query:{rackId:selectedPort.peerRackId,portId:selectedPort.plannedPeerPortId}}">跨柜 · {{ selectedPort.peerRackName }}</MenuLink><span>信息点：{{ selectedPort.infoPointCode || '—' }}</span></div></div><p v-if="!isPassivePanelType(selectedPort.deviceType)">原因码 {{ selectedPort.verificationReasonCode || '—' }} · 证据级别 {{ selectedPort.verificationLevel || '—' }}</p></details>
 
           <details v-if="selectedPort.deviceType === 'ELECTRONIC_PATCH_PANEL'" class="detail-fold"><summary>原始状态</summary><dl class="detail-list"><div><dt>MQTT 原始状态</dt><dd>{{ selectedPort.mqttStatus || '—' }}</dd></div><div><dt>物理状态</dt><dd>{{ selectedPort.physicalStatus || '—' }}</dd></div><div><dt>合规状态</dt><dd>{{ selectedPort.complianceStatus || '—' }}</dd></div><div><dt>活动端口告警</dt><dd>{{ selectedPort.activeAlarmType || '—' }}</dd></div><div><dt>最后 MQTT</dt><dd>{{ formatDateTime(selectedPort.mqttLastSeenAt) }}</dd></div></dl></details>
 

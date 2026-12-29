@@ -25,7 +25,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 @EnabledIfEnvironmentVariable(named = "RFID_TEST_POSTGRES_URL", matches = ".+")
 class LinkHealthPostgresTest {
 
-    private void passiveFixture(JdbcTemplate jdbc) {
+    private void passiveFixture(JdbcTemplate jdbc, String type) {
         jdbc.execute("""
             delete from planned_port_links;
             update devices set profile_status='READY';
@@ -35,12 +35,17 @@ class LinkHealthPostgresTest {
             update ports set port_purpose='BUSINESS';
             insert into info_points(id,code,name,room_id,floor_id) values(1,'P1','P1',1,1);
             """);
+        if ("CAT6_PANEL".equals(type)) {
+            jdbc.update("insert into device_types(code,name) values(?, '六类非屏蔽配线架')", type);
+            jdbc.update("update devices set device_type=? where id=3", type);
+        }
     }
 
-    @Test
-    void passiveWiringIsConfirmedByVersionAndNeverRequestsRfid() throws Exception {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"PASSIVE_PATCH_PANEL", "CAT6_PANEL"})
+    void passiveWiringIsConfirmedByVersionAndNeverRequestsRfid(String type) throws Exception {
         withLedger(jdbc -> {
-            passiveFixture(jdbc);
+            passiveFixture(jdbc, type);
             var verifier = mock(com.smartpatch.panel.rack.PlannedLinkVerificationService.class);
             var topology = new com.smartpatch.panel.rack.PortTopologyService(jdbc,
                 mock(com.smartpatch.panel.rack.RackEventPublisher.class), new NmsOperationAuditService(jdbc, new ObjectMapper()), verifier);
@@ -67,7 +72,7 @@ class LinkHealthPostgresTest {
                 new org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate(jdbc), new ObjectMapper());
             var rows = (java.util.List<?>) api.search(id,null,1L,null,null,null,null,"","",1,20).get("rows");
             var diagnostic = (Map<?, ?>) rows.get(0);
-            assertEquals("PASSIVE_PATCH_PANEL", diagnostic.get("panel_type"));
+            assertEquals(type, diagnostic.get("panel_type"));
             assertEquals("ops", diagnostic.get("wiring_confirmed_by"));
             org.junit.jupiter.api.Assertions.assertNotNull(diagnostic.get("wiring_confirmed_at"));
             var mobile = new com.smartpatch.panel.controller.MobileInfoPointController(jdbc).detail("P1");
@@ -84,10 +89,11 @@ class LinkHealthPostgresTest {
         });
     }
 
-    @Test
-    void passiveTemplateRoundTripChecksTypeAndRetainsBothCopperSegments() throws Exception {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"PASSIVE_PATCH_PANEL", "CAT6_PANEL"})
+    void passiveTemplateRoundTripChecksTypeAndRetainsBothCopperSegments(String panelType) throws Exception {
         withLedger(jdbc -> {
-            passiveFixture(jdbc);
+            passiveFixture(jdbc, panelType);
             var verifier = mock(com.smartpatch.panel.rack.PlannedLinkVerificationService.class);
             var topology = new com.smartpatch.panel.rack.PortTopologyService(jdbc,
                 mock(com.smartpatch.panel.rack.RackEventPublisher.class), mock(NmsOperationAuditService.class), verifier);
