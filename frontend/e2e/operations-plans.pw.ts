@@ -21,7 +21,7 @@ const buildings = [
   { id: 2, name: '综合办公楼', floor_count: 0, rack_count: 0, dtu_total: 0, dtu_online: 0, alert_count: 0 }
 ];
 
-async function setup(page: Page) {
+async function setup(page: Page, geometryGate?: Promise<void>) {
   page.on('pageerror', error => console.error(error.message));
   await page.addInitScript(() => {
     localStorage.setItem('smart_patch_token', 'isolated');
@@ -69,6 +69,7 @@ async function setup(page: Page) {
     }
     if (path.endsWith('/geometry')) {
       counts.geometry++;
+      if (id === 5) await geometryGate;
       return send([
         { id: 1, featureType: 'ROOM', targetId: id * 10, sheetId: id,
           geometry: { type: 'Polygon', coordinates: [[[5, 10], [35, 10], [35, 42], [5, 42], [5, 10]]] } },
@@ -321,4 +322,25 @@ test('dark overview and alert layer without a coordinate', async ({ page }, info
   await page.locator('.floor-navigator button').nth(3).click();
   await expect(page.locator('.plan-message')).toContainText('无图纸');
   await capture('missing-map');
+});
+
+test('CAD 底图不等待几何数据，坐标返回后补齐机柜并保留信息点', async ({ page }) => {
+  let resume!: () => void;
+  const gate = new Promise<void>(resolve => { resume = resolve; });
+  try {
+    const counts = await setup(page, gate);
+    await page.locator('.floor-navigator button').first().click();
+    await page.getByText('2D 平面图').click();
+    await expect(page.locator('.plan-image')).toBeVisible();
+    await expect(page.locator('.marker-info')).toHaveCount(3);
+    await expect(page.getByText('正在加载房间与机柜位置')).toBeVisible();
+    await expect(page.locator('.rack-pin')).toHaveCount(0);
+    const requests = counts.details;
+    resume();
+    await expect(page.locator('.rack-pin')).toHaveCount(1);
+    await expect(page.locator('.marker-info')).toHaveCount(3);
+    expect(counts.details).toBe(requests);
+  } finally {
+    resume();
+  }
 });

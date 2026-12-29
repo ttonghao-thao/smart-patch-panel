@@ -14,12 +14,26 @@ export interface ScreenPlan {
   texture?: CanvasTexture;
   features: ProjectedFeature[];
   locations: ReturnType<typeof rackLocations>;
+  geometryLoading?: boolean;
   geometryError?: boolean;
   details?: { markers: FloorMarker[]; points: InfoPointDetail[]; error: boolean };
 }
 
 // 只对转换器输出的透明 SVG 适配中性色线条，保留彩色图层和有底色的原图。
 function paperSvg(source: string) {
+  const monochrome = /^(?:#(?:fff(?:fff)?|000(?:000)?)|white|black)$/i;
+  const recolor = (css: string) => css.replace(/\b(stroke|fill)\s*:\s*([^;}\s]+)/gi,
+    (match, key, value) => monochrome.test(value) ? key + ':#213e59' : match);
+  // SheetBackend 以集中样式、透明底和 class 路径输出。只改样式区，避免展开整张路径树。
+  const end = source.indexOf('</defs>');
+  if (end > 0 && source.includes('<defs><style>')) {
+    const body = source.slice(end + 7);
+    const background = /^<rect [^>]* fill-opacity="0(?:\.0+)?"\s*\/>/.exec(body);
+    if (background && !/<(?:rect|style)\b|\s(?:stroke|fill)\s*=/.test(body.slice(background[0].length))) {
+      return source.slice(0, end).replace(/<style>([^<]*)<\/style>/g,
+        (_, css) => '<style>' + recolor(css) + '</style>') + source.slice(end);
+    }
+  }
   const doc = new DOMParser().parseFromString(source, 'image/svg+xml');
   if (doc.documentElement.localName !== 'svg' || doc.querySelector('parsererror')) throw Error('无效图纸');
   if (Array.from(doc.querySelectorAll('rect')).some(rect => {
@@ -27,15 +41,13 @@ function paperSvg(source: string) {
     return !/^(none|transparent|#[0-9a-f]{6}00)$/i.test(fill)
       && Number(rect.getAttribute('fill-opacity') ?? 1) !== 0 && Number(rect.getAttribute('opacity') ?? 1) !== 0;
   })) return source;
-  const monochrome = /^(?:#(?:fff(?:fff)?|000(?:000)?)|white|black)$/i;
   for (const node of doc.querySelectorAll('path, line, polyline, polygon, g, text')) {
     for (const attr of ['stroke', 'fill']) {
       if (monochrome.test(node.getAttribute(attr) || '')) node.setAttribute(attr, '#213e59');
     }
   }
   for (const style of doc.querySelectorAll('style')) {
-    style.textContent = style.textContent?.replace(/\b(stroke|fill)\s*:\s*([^;}\s]+)/gi,
-      (match, key, value) => monochrome.test(value) ? key + ':#213e59' : match) || '';
+    style.textContent = recolor(style.textContent || '');
   }
   return new XMLSerializer().serializeToString(doc);
 }
@@ -75,7 +87,19 @@ function release(plan?: ScreenPlan) {
   if (plan?.url) URL.revokeObjectURL(plan.url);
 }
 
-export function useScreenPlans(ids: () => number[], detailId: () => number | undefined, changed: (id: number) => void) {
+async function loadGeometry(id: number, sheetId: number, signal: AbortSignal) {
+  try {
+    const result = await http.get<PublishedDrawingFeature[]>('/cad/floors/' + id + '/geometry', { signal });
+    const bound = result.data.filter(feature => feature.targetId &&
+      (feature.featureType === 'ROOM' || feature.featureType === 'CABINET'));
+    const features = projectFeatures(bound, sheetId);
+    return { features, locations: rackLocations(features) };
+  } catch {
+    return { geometryError: true };
+  }
+}
+
+export function useScreenPlans(ids: () => number[], selectedId: () => number | undefined, detailId: () => number | undefined, changed: (id: number) => void) {
   const plans = shallowReactive(new Map<number, ScreenPlan>());
   const controllers = new Map<number, AbortController>();
   const queue = new Set<number>();
@@ -86,7 +110,8 @@ export function useScreenPlans(ids: () => number[], detailId: () => number | und
     const { signal } = controller;
     controllers.set(id, controller);
     const previous = plans.get(id);
-    const next: ScreenPlan = { status: '加载中', features: [], locations: new Map() };
+    const next = shallowReactive<ScreenPlan>({ status: '加载中', features: [], locations: new Map() });
+    let published = false;
     if (!previous) plans.set(id, { ...next });
     const timeout = window.setTimeout(() => controller.abort(), 30000);
     try {
@@ -96,6 +121,12 @@ export function useScreenPlans(ids: () => number[], detailId: () => number | und
         next.status = '无图纸';
       } else {
         next.asset = asset;
+        let geometryReady = false;
+        const geometry = asset.sourceType === 'CAD_IMPORT' && asset.sourceSheetId
+          ? loadGeometry(id, asset.sourceSheetId, signal).then(result => {
+            Object.assign(next, result);
+            geometryReady = true;
+          }) : undefined;
         const cached = previous?.asset;
         if (previous?.texture && cached?.id === asset.id && cached.versionNo === asset.versionNo &&
           cached.fileUrl === asset.fileUrl) {
@@ -105,34 +136,37 @@ export function useScreenPlans(ids: () => number[], detailId: () => number | und
           Object.assign(next, await drawing(asset, signal, size));
         }
         next.status = '已加载';
-        if (asset.sourceType === 'CAD_IMPORT' && asset.sourceSheetId) {
-          try {
-            const result = await http.get<PublishedDrawingFeature[]>('/cad/floors/' + id + '/geometry', { signal });
-            const bound = result.data.filter(feature => feature.targetId &&
-              (feature.featureType === 'ROOM' || feature.featureType === 'CABINET'));
-            next.features = projectFeatures(bound, asset.sourceSheetId);
-            next.locations = rackLocations(next.features);
-          } catch {
-            next.geometryError = true;
+        if (geometry) {
+          if (controllers.get(id) !== controller) return;
+          if (!geometryReady && previous?.texture !== next.texture) {
+            next.geometryLoading = true;
+            plans.set(id, next);
+            published = true;
+            release(previous);
+            changed(id);
           }
+          await geometry;
+          next.geometryLoading = false;
         }
       }
     } catch {
+      controller.abort();
       next.status = '加载失败';
     } finally {
       window.clearTimeout(timeout);
       if (controllers.get(id) === controller) {
         controllers.delete(id);
-        if (previous?.texture !== next.texture) release(previous);
-        plans.set(id, { ...next });
+        if (!published && previous?.texture !== next.texture) release(previous);
+        plans.set(id, next);
         changed(id);
-      } else if (previous?.texture !== next.texture) release(next);
+      } else if (!published && previous?.texture !== next.texture) release(next);
     }
   }
 
   function drain() {
     while (running < 3 && queue.size) {
-      const id = queue.values().next().value!;
+      const selected = selectedId();
+      const id = selected != null && queue.has(selected) ? selected : queue.values().next().value!;
       queue.delete(id);
       running++;
       void load(id).finally(() => { running--; drain(); });
@@ -177,7 +211,7 @@ export function useScreenPlans(ids: () => number[], detailId: () => number | und
         p.floorId === floorId && p.mapAssetId === id && inPlan(p.xPercent, p.yPercent)) : [],
       error: rooms.status === 'rejected' || points.status === 'rejected'
     };
-    plans.set(floorId, { ...plan, details });
+    plan.details = details;
   }, { immediate: true });
 
   onBeforeUnmount(() => {

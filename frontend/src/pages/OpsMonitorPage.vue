@@ -27,7 +27,9 @@ import {
   type MonitorRange
 } from '../utils/opsMonitor';
 
-type DtuOption = Record<string, any> & {
+type DtuOption = {
+  online_status: string;
+  monitor_hidden: boolean;
   id: number;
   code: string;
   customer_id?: string;
@@ -59,6 +61,8 @@ let snapshotRequest = 0;
 let trendRequest = 0;
 const SNAPSHOT_REFRESH_INTERVAL_MS = 5000;
 const TREND_REFRESH_INTERVAL_MS = 60_000;
+let disposed = false;
+let snapshotPending = false;
 let snapshotTimer: number | undefined;
 let trendTimer: number | undefined;
 
@@ -100,8 +104,8 @@ const metricCards = computed(() => [
 ]);
 
 async function loadDtus() {
-  const { data } = await http.get('/ops-monitor/dtus');
-  const records = ((data.records || []) as DtuOption[]).filter(item => !item.monitor_hidden);
+  const { data } = await http.get<{ records: DtuOption[] }>('/ops-monitor/dtus', { params: { view: 'monitor' } });
+  const records = (data.records || []).filter(item => !item.monitor_hidden);
   dtus.value = offlineOnly.value ? records.filter((item) => String(item.online_status).toUpperCase() !== 'ONLINE') : records;
   if (!selectedDtuId.value || !dtus.value.some((item) => Number(item.id) === selectedDtuId.value)) {
     selectedDtuId.value = dtus.value[0] ? Number(dtus.value[0].id) : undefined;
@@ -116,15 +120,18 @@ async function loadDiscoverCustomerIds() {
     discoverCustomerIds.value = enabledConfigs
       .map((item: Record<string, any>) => String(item.customer_id || '').trim())
       .filter((value: string, index: number, values: string[]) => Boolean(value) && values.indexOf(value) === index);
-  } catch {
-    hasEnabledMqttConfig.value = false;
-    discoverCustomerIds.value = [];
+  } catch (error) {
+    const message = '读取 MQTT 客户端配置失败';
+    if (!disposed) ElMessage.error(readApiErrorMessage(error, { fallback: message, serverError: message }));
+    return false;
   }
+  return true;
 }
 
 async function loadSnapshot() {
   const id = selectedDtuId.value;
   const request = ++snapshotRequest;
+  snapshotPending = !!id;
   if (!id) {
     snapshot.value = {};
     snapshotError.value = '';
@@ -137,6 +144,8 @@ async function loadSnapshot() {
     snapshotError.value = '';
   } catch (error) {
     if (request === snapshotRequest) snapshotError.value = readApiErrorMessage(error, '设备指标读取失败');
+  } finally {
+    if (request === snapshotRequest) snapshotPending = false;
   }
 }
 
@@ -171,8 +180,11 @@ async function loadCurrentData() {
 async function loadPage() {
   loading.value = true;
   try {
-    await Promise.all([loadDtus(), loadDiscoverCustomerIds()]);
-    await loadCurrentData();
+    const previous = selectedDtuId.value;
+    await loadDtus();
+    if (disposed) return;
+    if (previous !== selectedDtuId.value) void changeDtu();
+    else void loadCurrentData();
     loadError.value = '';
   } catch (error) {
     loadError.value = readApiErrorMessage(error, 'DTU 列表读取失败');
@@ -182,19 +194,27 @@ async function loadPage() {
 }
 
 async function discoverDtus() {
-  if (!hasEnabledMqttConfig.value) {
-    ElMessage.warning('请先在系统配置中启用 MQTT 客户端');
-    return;
-  }
+  if (discovering.value) return;
   discovering.value = true;
   let published = false;
   try {
+    const id = selectedDtuId.value;
+    if (!await loadDiscoverCustomerIds() || disposed) return;
+    if (id !== selectedDtuId.value) {
+      ElMessage.warning('监控设备已切换，请重新发起发现');
+      return;
+    }
+    if (!hasEnabledMqttConfig.value) {
+      ElMessage.warning('请先在系统配置中启用 MQTT 客户端');
+      return;
+    }
     const { data } = await http.post('/mqtt/broadcast/discover', { customerId: discoverCustomerId.value });
     published = true;
     const requestId = String(data.requestId || data.msgId || '');
     ElMessage.info(`已发布 DTU 发现广播：${requestId || 'discover'}，正在等待设备注册`);
     const timeoutMs = (Number(data.timeoutSeconds) || 5) * 1000 + 250;
     await new Promise((resolve) => window.setTimeout(resolve, timeoutMs));
+    if (disposed) return;
     const { data: discovery } = await http.get(`/mqtt/broadcast/discover/${encodeURIComponent(requestId)}`);
     const responseCount = Number(discovery.responseCount || 0);
     if (responseCount > 0) {
@@ -203,7 +223,7 @@ async function discoverDtus() {
       ElMessage.warning('DTU 发现已超时：没有设备返回 REGISTER');
     }
     await loadDtus();
-    await loadCurrentData();
+    if (!disposed) await loadCurrentData();
   } catch (error) {
     ElMessage.error(readApiErrorMessage(
       error,
@@ -368,12 +388,13 @@ watch(offlineOnly, () => { void loadPage(); });
 onMounted(() => {
   void loadPage();
   snapshotTimer = window.setInterval(() => {
-    void loadSnapshot();
+    if (!snapshotPending) void loadSnapshot();
   }, SNAPSHOT_REFRESH_INTERVAL_MS);
   trendTimer = window.setInterval(async () => {
     const previous = selectedDtuId.value;
     try {
       await loadDtus();
+      if (disposed) return;
       if (previous !== selectedDtuId.value) {
         await changeDtu();
         return;
@@ -388,6 +409,7 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
+  disposed = true;
   snapshotRequest += 1;
   trendRequest += 1;
   chartObserver?.disconnect();

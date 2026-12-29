@@ -25,7 +25,7 @@ const racks = computed(() => props.floor.racks.flatMap(rack => {
 }));
 const missing = computed(() => props.floor.racks.length - racks.value.length);
 watch(() => props.floor.id, () => { zoom.value = 1; });
-watch([() => props.focusRequest, () => props.selectedRackId, () => props.plan?.url], async () => {
+watch([() => props.focusRequest, () => props.selectedRackId, () => props.plan?.url, () => props.plan?.locations], async () => {
   if (!props.selectedRackId) return;
   await nextTick();
   viewport.value?.querySelector('.rack-pin.selected')?.scrollIntoView({ block: 'center', inline: 'center' });
@@ -59,7 +59,8 @@ watch([() => props.focusRequest, () => props.selectedRackId, () => props.plan?.u
       </div>
       <footer>
         <span v-if="plan.geometryError || plan.details?.error">部分图层加载失败 · 请刷新</span>
-        <span v-if="selectedRackId && !plan.locations.has(selectedRackId)">所选机柜无可靠坐标，仅列表展示</span>
+        <span v-if="plan.geometryLoading">正在加载房间与机柜位置</span>
+        <span v-else-if="selectedRackId && !plan.locations.has(selectedRackId)">所选机柜无可靠坐标，仅列表展示</span>
         <span v-else-if="missing">{{ missing }} 台机柜无可靠坐标，仅列表展示</span>
         <span v-else>{{ floor.name }} · {{ plan.asset?.fileName }}</span>
       </footer>

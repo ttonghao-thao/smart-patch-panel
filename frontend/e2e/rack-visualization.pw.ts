@@ -1462,3 +1462,23 @@ test('selects a custom panel from the rack without RFID', async ({ page }) => {
   await expect(plan).toContainText('人工确认');
   await expect(plan).not.toContainText('RFID');
 });
+
+test('机柜快照返回时不打断正在鉴权的菜单跳转', async ({ page, baseURL }) => {
+  expect(new URL(baseURL!).hostname).toBe('127.0.0.1');
+  await installRackApi(page);
+  let releaseSnapshot!: () => void;
+  const snapshot = new Promise<void>(resolve => { releaseSnapshot = resolve; });
+  await page.route('**/api/racks/43/visualization', async route => {
+    await snapshot;
+    await route.fallback();
+  });
+  await openRack(page, 43);
+  await page.waitForURL(/view=single/);
+  await page.route('**/api/auth/me', async route => {
+    releaseSnapshot();
+    await expect(stage(page)).toBeVisible();
+    await route.fallback();
+  }, { times: 1 });
+  await page.locator('.el-menu-item').getByText('DTU监控大屏').click();
+  await expect(page.locator('.ops-monitor-page')).toBeVisible();
+});

@@ -48,6 +48,16 @@ public class OpsMonitorController {
             """));
     }
 
+    @GetMapping(value = "/dtus", params = "view=monitor")
+    public Map<String, Object> monitorDtus() {
+        return Map.of("records", jdbcTemplate.queryForList("""
+            select id, code, customer_id, online_status, monitor_hidden
+            from dtu_controllers
+            where archived = false and not monitor_hidden
+            order by coalesce(heartbeat_time, last_register_at, updated_at, created_at) desc, id desc
+            """));
+    }
+
     @GetMapping("/dtus")
     public Map<String, Object> dtus() {
         return Map.of("records", jdbcTemplate.queryForList(

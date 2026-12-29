@@ -429,6 +429,7 @@ DTU_PORT_OFFLINE 在 last_payload 中提供 firstHop，含 status（normal、err
 | GET /api/dtu-ports/cascades | 登录后返回所有可见控制器的 {summary, warning} 数组，按控制器主键升序。summary.code 为 dtu_id，dtuStatus 为控制器通信状态。controller 包含 customerId、deviceId（资产主键）、rack、startU、lastOnlineAt、canDelete、rs485Status。rs485Status 为有效在线汇总对应的 RS-485 状态，证据失效时为空。大屏以资产主键调用离线资产删除。 |
 | GET /api/dtu-ports/{id}/cascade | 登录后读取单台 DTU 的 summary 和 warning。summary.expected 为配置数，panels 按 position 升序排列，空值排最后，management_port 为 1，position 为只读物理顺序。单台及批量级联均不再返回历史人工字段 confirmed_position。已移除返回 404。 |
 | PUT /api/dtu-ports/{id}/panels/{rowId} | ADMIN、SUPER_ADMIN 仅维护管理口 port，接受 1 或空，逻辑管理口始终为 1。rowId 为 dtu_panels.id。提交非空 position 或归属变化返回 409，省略或 null 不改变位置。 |
+| GET /api/ops-monitor/dtus?view=monitor | 权限沿用原列表，仅返回未归档且未隐藏的控制器，records 含 id、code、customer_id、online_status、monitor_hidden，顺序沿用原列表。省略 view 保留原完整列表及 OTA 字段。 |
 | DELETE /api/ops-monitor/dtus/{id} | ADMIN、SUPER_ADMIN 从监控列表移除 OFFLINE 控制器，在线或重复移除返回 409。GET /api/ops-monitor/dtus 通过 monitor_hidden 标记，固件页仍可查。成功无响应体。 |
 | PUT /api/dtu-ports/{id}/{port} | ADMIN 或 SUPER_ADMIN。空对象登记实际管理口。管理口仅接受 1。可提交 panelRowId（dtu_panels.id）。提交非空 position 返回 409，省略或 null 不改变位置。 |
 | GET /api/nms/observations | 全局数量与接收状态。可选 switchId 限定健康明细。COMPLETE、PARTIAL、FAILED、UNKNOWN 与查询时计算的 STALE 区分。未支持或无效指标不补零。 |

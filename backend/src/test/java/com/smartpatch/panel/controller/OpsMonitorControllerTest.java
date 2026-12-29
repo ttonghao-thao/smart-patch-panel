@@ -30,6 +30,18 @@ class OpsMonitorControllerTest {
     );
 
     @Test
+    void monitorListReadsVisibleControllersWithoutOtaHistory() {
+        var rows = List.of(Map.<String, Object>of("id", 9L, "code", "DTU_001"));
+        when(jdbcTemplate.queryForList(any(String.class))).thenReturn(rows);
+        assertThat(controller.monitorDtus()).containsEntry("records", rows);
+        var sql = ArgumentCaptor.forClass(String.class);
+        verify(jdbcTemplate).queryForList(sql.capture());
+        assertThat(sql.getValue()).contains("customer_id", "online_status", "archived = false and not monitor_hidden",
+            "order by coalesce(heartbeat_time, last_register_at, updated_at, created_at) desc, id desc")
+            .doesNotContain("mqtt_messages", "commands");
+    }
+
+    @Test
     void dtuListUsesSharedIdentityAndIncludesLatestOtaStatus() {
         when(jdbcTemplate.queryForList(any(String.class))).thenReturn(List.of(Map.of(
             "id", 9L,

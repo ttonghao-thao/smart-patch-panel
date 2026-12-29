@@ -11,12 +11,18 @@ for (const role of ['ADMIN', 'VIEWER']) {
       localStorage.smart_patch_token = 'local-test';
       localStorage.smart_patch_user = JSON.stringify(profile);
     }, user);
+    let resumeTrend!: () => void;
+    const trend = new Promise<void>(resolve => { resumeTrend = resolve; });
+    const calls: URL[] = [];
     let runtime = false;
     let conflict = true;
     const deleted: string[] = [];
     await page.route(url => url.pathname.startsWith('/api/'), async route => {
       const request = route.request();
-      const path = new URL(request.url()).pathname;
+      const url = new URL(request.url());
+      calls.push(url);
+      const path = url.pathname;
+      if (path.endsWith('/trend')) await trend;
       if (request.method() === 'DELETE') {
         if (conflict) {
           conflict = false;
@@ -58,6 +64,17 @@ for (const role of ['ADMIN', 'VIEWER']) {
     const table = page.locator('.bus-panel');
     const summaries = table.locator('.summary');
     await expect(summaries).toHaveCount(3);
+    expect(calls.find(url => url.pathname === '/api/ops-monitor/dtus')?.searchParams.get('view')).toBe('monitor');
+    expect(calls.some(url => url.pathname.endsWith('/customer-options'))).toBe(false);
+    await expect(page.locator('.trend-chart-frame .el-loading-mask')).toBeVisible();
+    await expect(page.locator('.ops-monitor-page > .el-loading-mask')).toBeHidden();
+    resumeTrend();
+    if (role === 'ADMIN') {
+      await page.route('**/api/ops-monitor/customer-options?*', route => route.fulfill({ status: 503 }));
+      await page.getByRole('button', { name: 'DTU发现' }).click();
+      await expect(page.getByText('读取 MQTT 客户端配置失败')).toBeVisible();
+      expect(calls.some(url => url.pathname.endsWith('/broadcast/discover'))).toBe(false);
+    }
     await expect(summaries.first()).toContainText('A01 / U6');
     await expect(summaries.first()).toContainText('2026-12-19 10:03:04');
     await expect(summaries.first()).toContainText('在线 2 · 离线 1 · 未知 0');

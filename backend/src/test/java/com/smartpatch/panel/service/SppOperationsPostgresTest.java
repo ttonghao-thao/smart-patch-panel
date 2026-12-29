@@ -198,6 +198,7 @@ class SppOperationsPostgresTest {
             assertThat(menuStatus(token, "GET", "/users")).isEqualTo(403);
             assertThat(menuStatus(token, "POST", "/users")).isEqualTo(403);
             assertThat(menuStatus(token, "GET", "/devices")).isEqualTo(403);
+            assertThat(menuStatus(token, "GET", "/ops-monitor/dtus?view=monitor")).isEqualTo(403);
             for (String endpoint : List.of("/buildings", "/rooms")) {
                 assertThat(menuStatus(token, "GET", endpoint)).isEqualTo(403);
                 assertThat(menuStatus(token, "GET", endpoint + "/options")).isEqualTo(200);
@@ -224,6 +225,7 @@ class SppOperationsPostgresTest {
             assertThat(menuStatus(token, "GET", "/system/mqtt-configs")).isEqualTo(403);
             assertThat(menuStatus(token, "GET", "/phase2/mqtt-configs")).isEqualTo(403);
             assertThat(menuStatus(token, "GET", "/ops-monitor/customer-options")).isEqualTo(200);
+            assertThat(menuStatus(token, "GET", "/ops-monitor/dtus?view=monitor")).isEqualTo(200);
             accounts.delete(user.getId());
             jdbc.queryForObject(insert, Long.class, user.getUsername());
             assertThat(menuStatus(token, "GET", "/auth/me")).isEqualTo(401);

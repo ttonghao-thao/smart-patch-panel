@@ -4,7 +4,7 @@ import { panelModelLabel } from '../utils/panelModel';
 import { reconcileRack } from '../utils/rackUpdates';
 import { Delete, Download, Edit, Plus, Refresh, Upload } from '@element-plus/icons-vue';
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
-import { useRoute, useRouter } from 'vue-router';
+import { isNavigationFailure, NavigationFailureType, onBeforeRouteLeave, useRoute, useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import http, { downloadBlob, listResource } from '../api/http';
 import RfidSummary from '../components/rack/RfidSummary.vue';
@@ -26,6 +26,13 @@ import type { DevicePort as WorkbenchPort, RackDevice as WorkbenchDevice, RackWo
 
 const route = useRoute();
 const router = useRouter();
+let disposed = false;
+let leaving = false;
+// 菜单鉴权期间，快照触发的 query 同步会取消正在进行的导航。
+onBeforeRouteLeave(() => { leaving = true; });
+const stopNavigationWatch = router.afterEach((_to, _from, failure) => {
+  if (!isNavigationFailure(failure, NavigationFailureType.cancelled)) leaving = false;
+});
 const auth = useAuthStore();
 const canOperate = computed(() => ['SUPER_ADMIN', 'ADMIN'].includes(String(auth.user?.role || '').toUpperCase()));
 const rackStore = useRackVisualizationStore();
@@ -338,6 +345,7 @@ function numericQuery(value: unknown) {
 }
 
 async function loadVisualization() {
+  if (disposed) return;
   if (!selectedRackId.value) {
     rackStore.snapshot = null;
     return;
@@ -348,9 +356,7 @@ async function loadVisualization() {
   const routePortId = numericQuery(target.portId);
   const routeDeviceId = numericQuery(target.deviceId);
   await rackStore.load(requested);
-  if(requested!==selectedRackId.value) return;
-  await loadDtuOptions();
-  if(requested!==selectedRackId.value) return;
+  if (disposed || requested !== selectedRackId.value) return;
   const routePortExists = Boolean(routePortId && rackStore.snapshot?.deviceDetails.some((detail) =>
     detail.ports.some((port) => Number(port.id) === routePortId)
   ));
@@ -370,26 +376,35 @@ async function loadVisualization() {
   if (view.value === 'single') void rackStore.connect(selectedRackId.value);
 }
 
-async function loadDeviceModels() {
-  const data = await listResource<any>('/phase2/device-models', 1, 200);
-  deviceModels.value = data.records.filter(model => model.panel_medium !== 'FIBER');
-}
-
-async function loadAvailableDevices() {
-  const { data } = await http.get('/devices/available-for-rack');
-  availableDevices.value = data.records || [];
-}
-
-async function loadDtuOptions() {
-  if (!selectedRackId.value) {
-    dtuOptions.value = [];
-    return;
+const optionsLoading = ref(false);
+let optionsVersion = 0;
+async function showDeviceDialog() {
+  const rackId = selectedRackId.value;
+  const version = ++optionsVersion;
+  optionsLoading.value = true;
+  switchDialogVisible.value = true;
+  try {
+    const [models, available, controllers] = await Promise.all([
+      listResource<any>('/phase2/device-models', 1, 200),
+      switchDialogMode.value === 'create' ? http.get('/devices/available-for-rack') : undefined,
+      http.get<{ records: DtuOption[] }>('/devices/dtu-options-for-rack', { params: { rackId } })
+    ]);
+    if (disposed || version !== optionsVersion) return;
+    if (selectedRackId.value !== rackId) {
+      switchDialogVisible.value = false;
+      return;
+    }
+    deviceModels.value = models.records.filter(model => model.panel_medium !== 'FIBER');
+    availableDevices.value = available?.data.records || [];
+    dtuOptions.value = controllers.data.records || [];
+  } catch (error) {
+    if (!disposed && version === optionsVersion && switchDialogVisible.value) {
+      switchDialogVisible.value = false;
+      ElMessage.error(readError(error));
+    }
+  } finally {
+    if (version === optionsVersion) optionsLoading.value = false;
   }
-  const requested = selectedRackId.value;
-  const { data } = await http.get<{ records: DtuOption[] }>('/devices/dtu-options-for-rack', {
-    params: { rackId: selectedRackId.value }
-  });
-  if (requested === selectedRackId.value) dtuOptions.value = data.records || [];
 }
 
 async function loadLocationOptions() {
@@ -413,7 +428,7 @@ async function loadLocationOptions() {
 
 async function refreshAll() {
   void collaboration.value?.load();
-  await Promise.all([loadDomains(), loadLocationOptions(), loadDeviceModels(), loadAvailableDevices()]);
+  await Promise.all([loadDomains(), loadLocationOptions()]);
   const previousRack = selectedRackId.value;
   await loadRacks();
   if (view.value==='multi' && !ids.value.length) chooseGroup();
@@ -581,6 +596,7 @@ watch(selectedRackId, async (rackId, previous) => {
 watch(
   () => [selectedRackId.value, rackStore.selectedDeviceId, rackStore.selectedPortId, view.value, ids.value.join(','), dtu.value] as const,
   ([rackId, deviceId, portId]) => {
+    if (leaving || disposed) return;
     const query = { ...route.query } as Record<string, string | undefined>;
     query.view = view.value;
     query.racks = view.value === 'multi' ? ids.value.join(',') : undefined;
@@ -624,6 +640,10 @@ onMounted(() => {
   void refreshAll();
 });
 onUnmounted(() => {
+  disposed = true;
+  stopNavigationWatch();
+  rackStore.loadVersion++;
+  rackStore.loading = false;
   window.clearInterval(calibration);
   window.removeEventListener('keydown', onRackKeydown);
   rackStore.disconnect();
@@ -806,7 +826,7 @@ function openSwitchDialog(unit: number) {
     startU: Math.min(unit, capacity),
     uHeight: 1
   };
-  switchDialogVisible.value = true;
+  void showDeviceDialog();
 }
 
 function onAvailableDeviceChange() {
@@ -873,11 +893,11 @@ function openEditDeviceDialog(deviceId?: number | string) {
     startU: Number(device.startU || 1),
     uHeight: Number(device.uHeight || 1)
   };
-  switchDialogVisible.value = true;
+  void showDeviceDialog();
 }
 
 async function saveSwitch() {
-  if (savingSwitch.value) {
+  if (savingSwitch.value || optionsLoading.value) {
     return;
   }
   if (!selectedRackId.value) {
@@ -946,7 +966,6 @@ async function saveSwitch() {
     switchDialogVisible.value = false;
     rackStore.selectDevice(data.id);
     ElMessage.success(switchDialogMode.value === 'edit' ? '设备安装位置已保存' : '设备已上架');
-    await loadAvailableDevices();
     await loadVisualization();
     rackStore.selectDevice(data.id);
   } catch (error) {
@@ -1019,7 +1038,6 @@ async function deleteSelectedDevice() {
     rackStore.selectDevice();
     rackStore.selectPort();
     ElMessage.success('设备已从机柜移除，设备资产仍保留');
-    await loadAvailableDevices();
     await loadRacks();
     await loadVisualization();
   } catch (error) {
@@ -1356,7 +1374,8 @@ function readError(error: unknown) {
   </section>
 
   <el-dialog v-model="switchDialogVisible" :title="switchDialogTitle" width="min(720px, calc(100vw - 32px))">
-    <el-form label-width="120px" class="crud-form">
+    <el-skeleton v-if="optionsLoading" animated :rows="5" />
+    <el-form v-else label-width="120px" class="crud-form">
       <el-form-item label="设备类型" required>
         <el-select v-if="switchDialogMode === 'create'" v-model="switchForm.deviceType" class="full-input" placeholder="请选择设备类型" @change="onDeviceTypeChange">
           <el-option v-for="option in availableDeviceTypeOptions" :key="option.value" :label="option.label" :value="option.value" />
@@ -1406,12 +1425,12 @@ function readError(error: unknown) {
         </div>
       </el-form-item>
     </el-form>
-    <div v-if="selectedDeviceModel?.panel_image_url" class="switch-image-preview">
+    <div v-if="!optionsLoading && selectedDeviceModel?.panel_image_url" class="switch-image-preview">
       <img :src="selectedDeviceModel.panel_image_url" alt="" />
     </div>
     <template #footer>
       <el-button @click="switchDialogVisible = false">取消</el-button>
-      <el-button type="primary" :icon="Plus" :loading="savingSwitch" :disabled="savingSwitch" @click="saveSwitch">保存</el-button>
+      <el-button type="primary" :icon="Plus" :loading="savingSwitch" :disabled="savingSwitch || optionsLoading" @click="saveSwitch">保存</el-button>
     </template>
   </el-dialog>
 

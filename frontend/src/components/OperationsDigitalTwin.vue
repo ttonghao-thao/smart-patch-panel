@@ -75,6 +75,7 @@ let needsRender = true;
 const selectedFloor = computed(() => props.data.floors.find(f => f.id === props.selectedFloorId));
 const { plans, refresh } = useScreenPlans(
   () => props.data.floors.map(f => f.id),
+  () => props.selectedFloorId,
   () => sceneMode.value === 'plan' ? props.selectedFloorId : undefined,
   id => {
     const entry = floorEntries.find(item => item.floor.id === id);
@@ -722,7 +723,7 @@ onUnmounted(disposeScene);
       <button v-if="sceneMode !== 'plan' && webglAvailable" type="button" title="整栋视图自动旋转" :aria-pressed="autoRotate" @click="autoRotate = !autoRotate">自动旋转</button>
     </div>
 
-    <span v-if="sceneMode !== 'plan' && selectedRackId && selectedPlan && !selectedPlan.locations.has(selectedRackId) && selectedPlan.status !== '加载中'"
+    <span v-if="sceneMode !== 'plan' && selectedRackId && selectedPlan && !selectedPlan.geometryLoading && !selectedPlan.locations.has(selectedRackId) && selectedPlan.status !== '加载中'"
       class="missing-pin" role="status">所选机柜无可靠坐标，仅列表展示</span>
     <div v-if="hoveredRack && sceneMode !== 'plan'" class="digital-twin-hover-card">
       <strong>{{ hoveredRack.name }}</strong>
