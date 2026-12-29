@@ -21,7 +21,7 @@
 | NET / MIB / ACCESS | NetworkTopology、AccessDevices 组件 → /nms/topology/graph、/nms/mib、/nms/access → [topology](../backend/src/main/java/com/smartpatch/panel/topology) 下 TopologyQueryService、MibController、AccessPolling | [证据边界](DECISIONS.md#mib-01-网络证据边界)、[接入](INTERFACES.md#v23-信息点接入) · spp-network-operations、link-health |
 | 指令、告警、工单、通知 | ServiceCommand、AlertCenter、WorkOrder、NotificationRecords → /service/commands、/alerts、/work-orders、/phase2 → ServiceCommandQueryController、AlertCenterController、WorkOrderActionService、Phase2CrudController | [写入约束](INTERFACES.md#关键rest写入契约) · ServiceCommandQueryControllerTest、WorkOrderActionControllerTest |
 | 报表与 Excel | ReportCenter 及台账导入入口 → ReportController、TemplateImportController、TemplateExcelImportService | [导入导出](INTERFACES.md#import) · ReportControllerTest、ImportExportControllerTest |
-| DEP / CI | [主栈](../docker-compose.yml)、[Broker](../mosquitto/compose.yml)、[应用配置](../backend/src/main/resources/application.yml)、[CI](../.github/workflows/ci.yml) | [环境变量](CONFIGURATION.md)、[部署与核验](DEPLOYMENT.md)、[回归入口](regression/README.md) |
+| DEP / CI | [离线分包](../scripts/package-offline.sh)、[升级](../scripts/deploy-offline.sh)、 [主栈](../docker-compose.yml)、[Broker](../mosquitto/compose.yml)、[应用配置](../backend/src/main/resources/application.yml)、[CI](../.github/workflows/ci.yml) | [环境变量](CONFIGURATION.md)、[部署与核验](DEPLOYMENT.md)、[回归入口](regression/README.md) |
 
 ## 使用边界
 

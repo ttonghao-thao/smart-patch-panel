@@ -24,6 +24,15 @@ read_compose_json() {
   "${compose[@]}" config --format json | python3 -c "$@"
 }
 
+service_images() {
+  read_compose_json '
+import json, sys
+services = json.load(sys.stdin)["services"]
+for name in sys.argv[1:]:
+    print(services[name]["image"])
+' "$@"
+}
+
 verify_endpoint() {
   local path="$1"
   if ! "${compose[@]}" exec -T frontend wget -T 10 -q -O - "http://127.0.0.1$path" |
@@ -41,13 +50,17 @@ if sys.argv[1] == "/api/health" and payload.get("status") != "UP":
   printf 'Nginx probe passed: %s (%s)\n' "$path" "$APP_BUILD_VERSION"
 }
 
-start_and_verify() {
+start_services() {
   if ! "${compose[@]}" up "$@" --no-build --wait --wait-timeout 300; then
     "${compose[@]}" ps -a || true
     printf 'Compose did not reach the expected startup state. See container logs.\n' >&2
     exit 1
   fi
   "${compose[@]}" ps
+}
+
+start_and_verify() {
+  start_services "$@"
 
   verify_endpoint /api/health
   verify_endpoint /build-info.json
@@ -62,8 +75,12 @@ linux_platform() {
 }
 
 release_images() {
-  export APP_BUILD_VERSION="$1"
-  export BACKEND_IMAGE="smart-patch-panel-backend:$1-$2"
-  export FRONTEND_IMAGE="smart-patch-panel-frontend:$1-$2"
-  export CAD_CONVERTER_IMAGE="smart-patch-panel-cad-converter:$1-$2"
+  if [[ "$3" != cad ]]; then
+    export APP_BUILD_VERSION="$1"
+    export BACKEND_IMAGE="smart-patch-panel-backend:$1-$2"
+    export FRONTEND_IMAGE="smart-patch-panel-frontend:$1-$2"
+  fi
+  if [[ "$3" != core ]]; then
+    export CAD_CONVERTER_IMAGE="smart-patch-panel-cad-converter:$1-$2"
+  fi
 }

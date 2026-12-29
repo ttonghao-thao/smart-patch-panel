@@ -2,7 +2,8 @@
 
 ## 恢复检查点
 
-- 2026-12-29 · fix/spp-v3 · [LINK-04 新建链路](FRONTEND_UI.md#机柜和设备样张) 已分三种路径，待部署后复核现场设备和端口候选。
+- 2026-12-29 · fix/spp-v3 · [DEP-06](changes/2026-12-29-dep06.md) 已完成本地回归和分包脚本受控验证，待双架构实测镜像层、升级与挂载。首次更新需覆盖三个业务镜像。
+- [LINK-04 新建链路](FRONTEND_UI.md#机柜和设备样张) 已分三种路径，待部署后复核现场设备和端口候选。
 - [LIST-01 业务列表](changes/2026-12-29-table-layout.md) 前端本地验证，待部署后用现场名称、角色和窄屏复核。UI-02 整体验收仍按原计划执行。
 - [LINK-05 型号阶段](changes/2026-12-29-panel-medium.md) 本地通过。部署前排查 PASSIVE_PATCH_PANEL 自定义同码，备份后前后端同步升级至 [V42](DOMAIN_MODEL.md#schema)。现场复核设备类型与型号引用锁定、铜缆 DTU 绑定、旧模板及跨柜确认。[第二阶段评审稿](LINK-05.md)已整理，先确认 Q1～Q4 和接线图，尚未编码。
 - [CAD-20](changes/2026-12-28-cad20.md) 待同步更新 CAD 转换器并复核现场底图。接续 [CAD-17/18](changes/2026-12-27-cad18.md) 和 [GIS-02](changes/2026-12-27-gis02.md)，部署后复核现场 51 点旧任务、逐层入账、失败任务入口、删除审计与已发布资产。
@@ -116,6 +117,7 @@
 | DETAIL-01 详情优化任务 | 已实施 · 本地走查 | 全菜单展示 | [方案](详情优化任务.md) | [回归与现场边界](changes/2026-12-28-detail.md) |
 | AUTH-02 权限复核 | 本地联调 | 菜单隔离、只读操作、共享查询与撤权 | [实施和验证](changes/2026-12-27-menu-audit.md) | 多实例跨进程撤权待单独验证 |
 | AUTH-01 用户授权 | 本地联调 | 固定 admin、两类可分配角色、按菜单授权 | [实施和验证](changes/2026-12-26-account-access.md) | 云端升级前复核现有账号权限 |
+| DEP-06 镜像精简与分包升级 | 本地验证 | 前后端复制权限、CAD 依赖裁剪、核心与 CAD 独立升级 | [记录](changes/2026-12-29-dep06.md) · [手册](DEPLOYMENT.md#partial-upgrade) | 待 Linux 双架构与目标机验收 |
 | DEP-05 独立 Broker | 本地验证 | SPP 独立启停，30 秒最多重试 10 次，启用行测试恢复订阅 | [实施记录](changes/2026-12-20-mqtt-independent.md) | 待现场迁移与 DTU 验证 |
 | DEP-04 基础镜像与按需构建 | 验证通过 · 隔离 ARM64 | 基础镜像单独导入、跳过 CAD、无缓存更新和分步启停 | [脚本与验证](changes/2026-12-20-platform-deployment-plan.md#dep04) · [分步手册](DEPLOYMENT.md#step-by-step) | 待原生 x86 及目标机复验 |
 | DEP-03 Linux ARM64 支持 | 验证通过 · 本地隔离 | x86 与 ARM64 统一 JRE，保留 Compose 入口 | [实施和回归](changes/2026-12-20-platform-deployment-plan.md) | 待原生 x86 整栈、目标 ARM、设备和恢复验收。Windows 仍按 P01 延期。 |

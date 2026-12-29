@@ -1,6 +1,6 @@
 # 云端容器部署
 
-[预装基础镜像](#local-images) · [完全分步操作](#step-by-step) · [独立 Mosquitto](#broker) · [完整离线安装](#offline) · [云端验收](#云端验收)
+[预装基础镜像](#local-images) · [完全分步操作](#step-by-step) · [独立 Mosquitto](#broker) · [完整离线安装](#offline) · [分包升级](#partial-upgrade) · [云端验收](#云端验收)
 
 ## 首次部署
 
@@ -68,16 +68,16 @@ docker load -i smart-patch-panel-infra-linux-arm64.tar
 首次构建或 CAD 有更新时，在项目根目录使用已配置好的 .env 执行以下命令。
 
 ```bash
-./scripts/build-and-redeploy.sh --local --no-cache
+./scripts/build-and-redeploy.sh --local
 ```
 
 日常更新前后端，直接复用 .env 中 CAD_CONVERTER_IMAGE 对应的本机镜像。
 
 ```bash
-./scripts/build-and-redeploy.sh --local --no-cache --skip-cad
+./scripts/build-and-redeploy.sh --local --skip-cad
 ```
 
-脚本的 `--local` 在构建前检查要复用的本地运行镜像和架构，启动时禁止拉取和构建。它不检查独立 Mosquitto。去掉 `--no-cache` 可使用构建缓存。不加参数时仍构建三个业务镜像并启动。
+脚本的 `--local` 在构建前检查要复用的本地运行镜像和架构，启动时禁止拉取和构建。它不检查独立 Mosquitto。默认复用构建缓存，排查缓存问题时另加 `--no-cache`。不加参数时仍构建三个业务镜像并启动。
 
 <a id="step-by-step"></a>
 ## 完全分步操作
@@ -105,7 +105,7 @@ docker compose --env-file .env down
 ### 2. 单独构建 CAD（按需）
 
 ```bash
-docker compose --env-file .env build --no-cache cad-converter
+docker compose --env-file .env build cad-converter
 ```
 
 首次缺少 CAD 镜像，或转换接口、识别逻辑、依赖及 Dockerfile 有变更时执行。已有兼容镜像可跳过。Compose 从 `cad-converter/` 构建，读取 `CAD_CONVERTER_IMAGE` 和 `CAD_PIP_INDEX_URL`。
@@ -113,7 +113,7 @@ docker compose --env-file .env build --no-cache cad-converter
 ### 3. 仅构建前后端
 
 ```bash
-./scripts/build-and-redeploy.sh .env --build-only --no-cache --skip-cad
+./scripts/build-and-redeploy.sh .env --build-only --skip-cad
 ```
 
 脚本为前后端写入相同的构建版本。记下输出的 `Build version`。`--build-only` 不启动服务，也不预检本地运行镜像。`--skip-cad` 只跳过 CAD 构建，第 4 步仍会启动 CAD 服务。
@@ -185,6 +185,31 @@ ${EDITOR:-vi} .env
 按首次部署设置密钥、Origin、Broker 和持久化目录。脚本校验文件、平台及镜像层，使用包内业务镜像版本，覆盖环境文件中的三个业务镜像名和 APP_BUILD_VERSION。Mosquitto 由[独立项目](#broker)按需启动。镜像导入会更新本机同名 PostgreSQL、Redis 和 Mosquitto 标签，建议使用专用主机。启动禁止联网拉取和源码构建。失败时先查校验清单、架构、Docker 空间和容器日志。
 
 升级时解压到新目录，沿用原 Compose 项目名，恢复原环境文件，确保所有 HOST_* 挂载仍指向原数据和日志目录（优先使用绝对路径）。备份数据库和文件后执行新包的部署脚本。回退使用旧包与同一时间点的备份。离线包不含源码，不执行 build-and-redeploy.sh。
+
+<a id="partial-upgrade"></a>
+## 已部署环境分包升级
+
+仅适用于已安装、Compose 配置与接口兼容的服务。首次部署、项目目录迁移或需联动调整服务配置时用[完整离线包](#offline)。同架构联网构建机按需执行以下任一命令。分包使用已提交源码，按提交和架构标记镜像，不拉取 PostgreSQL、Redis、Mosquitto，也不打包未选服务。基础镜像和编译依赖仍需可用或已缓存。
+
+```bash
+./scripts/package-offline.sh --core-only
+./scripts/package-offline.sh --cad-only
+```
+
+上级目录分别生成 `smart-patch-panel-core-<12位提交>-linux-<架构>.tar.gz` 或 `smart-patch-panel-cad-<12位提交>-linux-<架构>.tar.gz`。前者同步升级 Backend、Frontend，后者仅升级 CAD。首次应用本次三个镜像的精简需分别交付两个包或使用完整包。此后 CAD 未变化可只发核心包。
+
+目标机先备份数据库、挂载数据、原配置和镜像版本。用受信渠道核对归档 SHA256。每个包解压到各自的空目录，禁止覆盖已安装目录。保留原 Compose 项目名和所有挂载路径，示例将 `/srv/smart-patch-panel` 换成实际安装目录。
+
+```bash
+package='smart-patch-panel-core-<版本>-linux-arm64.tar.gz'
+sha256sum "$package"
+tar -xzf "$package"
+./smart-patch-panel/scripts/deploy-offline.sh --upgrade /srv/smart-patch-panel
+```
+
+脚本默认读取安装目录的 `.env`，自定义环境文件可在安装目录参数后追加绝对路径。校验包内文件、架构、所选服务镜像名和现有容器，再导入并比较镜像层。启动限定所选服务，禁用拉取、构建和依赖启动。核心包要求原 PostgreSQL、Redis 可用，并经 Nginx 核对两个版本端点。CAD 等待容器健康，升级前等待转换任务结束，之后复测楼层和园区导入。分包不自动修改现场配置，验收后将输出的版本变量同步至部署环境文件，保留未升级服务的实际标签。旧完整包的部署脚本会重新指定旧版全部镜像，不能用于日常重启。
+
+失败时停止后续升级，检查服务日志及实际版本。镜像导入不等于服务切换，启动失败也不会自动回滚。无数据变化时可用上一版兼容分包回退，涉及迁移或持久化数据变化时按同一时间点恢复数据库、文件和镜像。
 
 ## 现有部署更新
 

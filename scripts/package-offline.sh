@@ -3,8 +3,15 @@
 set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 source scripts/compose-env.sh
-if [[ $# -gt 1 || ( $# -eq 1 && "$1" != --infra-only ) ]]; then
-  echo "Usage: ./scripts/package-offline.sh [--infra-only]" >&2
+case "${1:-}" in
+  "") scope=full; services=(backend frontend cad-converter); count=6 ;;
+  --core-only) scope=core; services=(backend frontend); count=2 ;;
+  --cad-only) scope=cad; services=(cad-converter); count=1 ;;
+  --infra-only) scope=infra ;;
+  *) scope=invalid ;;
+esac
+if [[ $# -gt 1 || "$scope" == invalid ]]; then
+  echo "Usage: ./scripts/package-offline.sh [--infra-only|--core-only|--cad-only]" >&2
   exit 2
 fi
 platform="$(linux_platform)"
@@ -21,18 +28,14 @@ pull_infra() {
 temp="$(mktemp -d)"
 trap 'rm -rf -- "$temp"' EXIT
 
-if [[ "${1:-}" == --infra-only ]]; then
+if [[ "$scope" == infra ]]; then
   output="$PWD/../smart-patch-panel-infra-linux-$arch.tar"
   [[ ! -e "$output" ]] || { echo "Already exists: $output" >&2; exit 1; }
   pull_infra
-  read_compose_json '
-import json, sys
-services = json.load(sys.stdin)["services"]
-for name in sys.argv[1:]:
-    print(services[name]["image"])
-' "${infra[@]}" > "$temp/infra.list"
+  service_images "${infra[@]}" > "$temp/infra.list"
   "${broker[@]}" config --images >> "$temp/infra.list"
-  mapfile -t images < "$temp/infra.list"
+  images=()
+  while IFS= read -r image; do images+=("$image"); done < "$temp/infra.list"
   for image in "${images[@]}"; do
     if [[ "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$image")" != "$platform" ]]; then
       echo "Expected $platform image: $image" >&2
@@ -51,26 +54,34 @@ if [[ -n "$(git status --porcelain)" ]]; then
 fi
 revision="$(git rev-parse HEAD)"
 version="${revision:0:12}"
-output="$PWD/../smart-patch-panel-$version-linux-$arch.tar.gz"
+suffix=""
+if [[ "$scope" != full ]]; then suffix="-$scope"; fi
+output="$PWD/../smart-patch-panel$suffix-$version-linux-$arch.tar.gz"
 [[ ! -e "$output" ]] || { echo "Already exists: $output" >&2; exit 1; }
 mkdir "$temp/smart-patch-panel"
-git archive "$revision" backend frontend cad-converter docker-compose.yml compose.trap.yml \
+git archive "$revision" "${services[@]}" docker-compose.yml compose.trap.yml \
   redis/redis.conf mosquitto/mosquitto.conf mosquitto/compose.yml mosquitto/.env.example .env.example scripts/compose-env.sh \
   scripts/deploy-offline.sh scripts/prepare-host-volumes.sh | tar -x -C "$temp/smart-patch-panel"
 cd "$temp/smart-patch-panel"
-release_images "$version" "$arch"
-"${compose[@]}" build backend frontend cad-converter
-pull_infra
-{ "${compose[@]}" config --images && "${broker[@]}" config --images; } | sort -u > images.list
-mapfile -t images < images.list
+release_images "$version" "$arch" "$scope"
+"${compose[@]}" build "${services[@]}"
+printf '%s\n' "$scope" > .scope
+if [[ "$scope" == full ]]; then
+  pull_infra
+  { "${compose[@]}" config --images && "${broker[@]}" config --images; } | sort -u > images.list
+else
+  service_images "${services[@]}" > images.list
+fi
+images=()
+while IFS= read -r image; do images+=("$image"); done < images.list
 # Manifest IDs differ across Docker image stores. Compare ordered filesystem layer digests.
 docker image inspect --format '{{.Os}}/{{.Architecture}} {{json .RootFS.Layers}}' "${images[@]}" > images.layers
-awk -v target="$platform" '$1 != target {exit 1} END {if (NR != 6) exit 1}' images.layers ||
-  { echo "Expected six images for $platform" >&2; exit 1; }
+awk -v expected="$count" -v target="$platform" '$1 != target {exit 1} END {if (NR != expected) exit 1}' images.layers ||
+  { echo "Expected $count images for $platform" >&2; exit 1; }
 docker save -o images.tar "${images[@]}"
 printf '%s\n' "$revision" > .deployment-commit
 printf '%s\n' "$platform" > .platform
-sha256sum images.tar images.list images.layers .platform .deployment-commit docker-compose.yml \
+sha256sum .scope images.tar images.list images.layers .platform .deployment-commit docker-compose.yml \
   compose.trap.yml redis/redis.conf mosquitto/mosquitto.conf mosquitto/compose.yml mosquitto/.env.example scripts/*.sh .env.example > SHA256SUMS
 tar -C "$temp" -czf "$temp/package.tar.gz" --exclude='smart-patch-panel/backend' \
   --exclude='smart-patch-panel/frontend' --exclude='smart-patch-panel/cad-converter' smart-patch-panel

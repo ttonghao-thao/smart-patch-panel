@@ -59,6 +59,35 @@ jobs:
           PY
           docker exec smart-patch-cad-converter python -m cad_engine.runtime_check \
             --require-resource-limits --dwg /tmp/example_2007.dwg --dwg /tmp/sample_2018.dwg
+      - name: Verify scoped offline upgrades and report image sizes
+        run: |
+          set -euo pipefail
+          installed="$RUNNER_TEMP/verify/smart-patch-panel"
+          for scope in core cad; do
+            ./scripts/package-offline.sh "--$scope-only"
+            target="$RUNNER_TEMP/$scope"
+            mkdir "$target"
+            tar -xzf "../smart-patch-panel-$scope-${GITHUB_SHA:0:12}-linux-${{ matrix.arch }}.tar.gz" -C "$target"
+            cd "$target/smart-patch-panel"
+            test ! -e backend
+            test ! -e frontend
+            test ! -e cad-converter
+            if [[ "$scope" == core ]]; then
+              test "$(wc -l < images.list)" -eq 2
+              unchanged=(smart-patch-cad-converter)
+            else
+              test "$(wc -l < images.list)" -eq 1
+              unchanged=(smart-patch-backend smart-patch-frontend)
+            fi
+            before="$(docker inspect -f '{{.Id}} {{.State.StartedAt}}' "${unchanged[@]}")"
+            ./scripts/deploy-offline.sh --upgrade "$installed"
+            test "$before" = "$(docker inspect -f '{{.Id}} {{.State.StartedAt}}' "${unchanged[@]}")"
+            while read -r image; do
+              docker image inspect --format '{{.RepoTags}} {{.Size}}' "$image"
+              docker history --format '{{.Size}} {{.CreatedBy}}' "$image"
+            done < images.list
+            cd "$GITHUB_WORKSPACE"
+          done
       - name: Rebuild frontend and backend with the local CAD image
         run: |
           set -euo pipefail
