@@ -301,9 +301,11 @@ public class InfoPointController extends BaseCrudController<InfoPoint> {
                    d.start_u as "switchStartU", d.u_height as "switchUHeight", ip.code as "infoPointName",
                    pd.device_id as "patchPanelName", pp.port_name as "patchPanelPort", pp.port_id as "patchPanelBusinessPortId",
                    pd.rack_id as "patchPanelRackId", pd.start_u as "patchPanelStartU", pd.u_height as "patchPanelUHeight",
+                   route.device_id as "routeDeviceCode", route.start_u as "routeStartU",
                    l.wiring_confirmed_at as "wiringConfirmedAt"
             from planned_port_links l join ports p on p.id=l.port_a_id join devices d on d.id=p.device_id
             join info_points ip on ip.id=l.info_point_id
+            left join devices route on route.id=l.route_device_id
             left join ports pp on pp.id=l.port_b_id left join devices pd on pd.id=pp.device_id
             where l.info_point_id=? and l.status='ACTIVE' and (l.port_b_id is null or is_passive_panel_type(pd.device_type))
             """, id);

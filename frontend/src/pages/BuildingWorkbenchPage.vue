@@ -88,6 +88,8 @@ interface InfoPointTopology {
   rs485BusNo?: number;
   switchName?: string;
   switchPort?: string;
+  routeDeviceCode?: string;
+  routeStartU?: number;
   patchPanelName?: string;
   patchPanelPort?: string;
   infoPointName?: string;
@@ -2198,6 +2200,7 @@ onBeforeUnmount(() => {
           <h3 v-if="activeDialogInfoPoint">{{ pointLabel(activeDialogInfoPoint) }} · {{ serviceTypeText(activeDialogInfoPoint.serviceType) }}</h3>
           <section v-if="topologyComparisonStatus === 'DIRECT'" class="info-point-status-row">
             <strong>{{ activeInfoPointTopology.switchName }} / {{ activeInfoPointTopology.switchPort }}</strong>
+            <span v-if="activeInfoPointTopology.routeDeviceCode">→ {{ activeInfoPointTopology.routeDeviceCode }} · U{{ activeInfoPointTopology.routeStartU }}</span>
             → <TypeIcon point :code="activeDialogInfoPoint?.serviceType" /> {{ activeInfoPointTopology.infoPointName }}
           </section>
           <section v-else-if="activeInfoPointTopology.hasTopology" class="info-point-topology">

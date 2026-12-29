@@ -57,7 +57,8 @@ public class RackTopologyController {
             number(payload, "portAId", "port_a_id"),
             number(payload, "portBId", "port_b_id"),
             number(payload, "infoPointId", "info_point_id"),
-            String.valueOf(payload.getOrDefault("label", payload.getOrDefault("link_label", "")))
+            String.valueOf(payload.getOrDefault("label", payload.getOrDefault("link_label", ""))),
+            routeDevice(payload)
         );
     }
 
@@ -70,7 +71,7 @@ public class RackTopologyController {
         return topologyService.precheckManualLink(
             rackId,
             number(payload, "portAId", "port_a_id"),
-            number(payload, "portBId", "port_b_id")
+            number(payload, "portBId", "port_b_id"), routeDevice(payload)
         );
     }
 
@@ -87,7 +88,8 @@ public class RackTopologyController {
             linkId,
             number(payload, "infoPointId", "info_point_id"),
             principal == null ? "system" : principal.getName(),
-            traceId(payload), number(payload, "expectedVersion", "expected_version")
+            traceId(payload), number(payload, "expectedVersion", "expected_version"),
+            payload.containsKey("routeDeviceId") || payload.containsKey("route_device_id"), routeDevice(payload)
         );
     }
 
@@ -224,6 +226,17 @@ public class RackTopologyController {
     @GetMapping("/mapping-sync/commands/{commandId}")
     public Map<String, Object> mappingCommandStatus(@PathVariable Long rackId, @PathVariable Long commandId) {
         return mappingSyncService.commandStatus(rackId, commandId);
+    }
+
+    private Long routeDevice(Map<String, Object> payload) {
+        Object value = payload.getOrDefault("routeDeviceId", payload.get("route_device_id"));
+        if (value == null) return null;
+        try {
+            return Long.valueOf(value.toString());
+        } catch (NumberFormatException e) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                org.springframework.http.HttpStatus.BAD_REQUEST, "途经设备编号无效");
+        }
     }
 
     private Long number(Map<String, Object> payload, String camel, String snake) {

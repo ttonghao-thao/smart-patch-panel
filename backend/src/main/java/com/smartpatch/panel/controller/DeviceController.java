@@ -114,6 +114,9 @@ public class DeviceController extends BaseCrudController<Device> {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "设备型号必须属于" + requiredDeviceType + "设备类型");
         }
         var affected = checkPlacement(id, existing.getRackId(), entity.getRackId());
+        if (!java.util.Objects.equals(existing.getModelId(), entity.getModelId())) {
+            checkRouteReferences(id, false);
+        }
         Device updated = super.update(id, entity);
         refreshPlacement(id, existing.getRackId(), updated.getRackId(), affected);
         devicePortProvisioningService.provisionMissingPorts(updated);
@@ -191,6 +194,7 @@ public class DeviceController extends BaseCrudController<Device> {
         if (!"MANUAL".equals(existing.getSourceType()) || java.util.Set.of("DTU", "ELECTRONIC_PATCH_PANEL").contains(existing.getDeviceType())) {
             throw new RackConflictException("MQTT 同步的 DTU 和配线架不允许删除");
         }
+        checkRouteReferences(id, false);
         cleanDeviceResources(id);
         int deleted = deviceMapper.deleteById(id);
         if (deleted == 0) {
@@ -350,12 +354,21 @@ public class DeviceController extends BaseCrudController<Device> {
         return deviceManagementService.setPanelModel(dtuDeviceId, number.longValue());
     }
 
+    private void checkRouteReferences(Long id, boolean moving) {
+        jdbcTemplate.queryForList("select id from devices where id=? for update", id);
+        var links = jdbcTemplate.queryForList("""
+            select id from planned_port_links where status='ACTIVE' and route_device_id is not null
+              and (route_device_id=? or (? and port_a_id in (select id from ports where device_id=?)))
+            """, Long.class, id, moving, id);
+        if (!links.isEmpty()) throw new RackConflictException("请先编辑直连链路并移除途经设备，链路 ID " + links);
+    }
+
     private java.util.Set<Long> checkPlacement(Long id, Long previous, Long target) {
         var affected = new java.util.HashSet<Long>();
         if (previous != null) affected.add(previous);
         if (target != null) affected.add(target);
         if (java.util.Objects.equals(previous,target)) return affected;
-        jdbcTemplate.queryForList("select id from devices where id=? for update",id);
+        checkRouteReferences(id, true);
         var blocked = jdbcTemplate.queryForList("""
             select l.id from planned_port_links l
             join rack_location origin on origin.rack_id=l.rack_id

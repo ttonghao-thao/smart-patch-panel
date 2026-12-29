@@ -27,6 +27,7 @@ export interface RackRecord {
 }
 
 export interface RackDevice {
+  routeEligible?: boolean;
   genericDevice?: boolean;
   id: number;
   rackId?: number | null;
@@ -132,6 +133,9 @@ export interface DeviceDetail {
 }
 
 export interface PortLink {
+  route_device_id?: number | null;
+  route_device_code?: string | null;
+  route_start_u?: number | null;
   rfid?: RackRfid | null;
   switchRackId?: number;
   panelRackId?: number | null;

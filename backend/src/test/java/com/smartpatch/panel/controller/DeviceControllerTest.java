@@ -163,6 +163,7 @@ class DeviceControllerTest {
         verify(jdbc).update(contains("update planned_port_links l set rack_id=port_rack(l.port_a_id)"),eq(10L));
         verify(jdbc).update(contains("update nms_switches set rack_id"),eq(3L),eq(10L));
         verify(jdbc).queryForList(contains("select id from devices"),eq(10L));
+        verify(jdbc).queryForList(contains("route_device_id=?"),eq(Long.class),eq(10L),eq(true),eq(10L));
         verify(jdbc).queryForList(contains("select distinct d.rack_id"),eq(Long.class),eq(10L));
         verify(jdbc).queryForList(contains("from dtu_controllers c join dtu_rack_relations"),eq(Long.class),eq(3L),eq(10L));
         verify(jdbc).queryForList(contains("select l.id"),eq(Long.class),eq(3L),eq(10L),eq(3L));

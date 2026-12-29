@@ -73,7 +73,7 @@ class PortTopologyServiceTest {
         when(jdbcTemplate.queryForList(contains("select floor.building_id"), eq(Long.class), eq(7L), eq(22L))).thenReturn(List.of(5L));
         when(jdbcTemplate.queryForObject(contains("from info_points info_point"), eq(Integer.class), eq(33L), eq(5L), eq(null), eq(null))).thenReturn(1);
         when(jdbcTemplate.queryForList(contains("select port_id"), eq(Long.class), eq(null), eq(null), eq(null), eq(null))).thenReturn(List.of());
-        when(jdbcTemplate.queryForMap(contains("insert into planned_port_links"), eq(7L), eq(11L), eq(22L), eq(33L), eq("STATIC"), eq(44L), eq("IP-001 配线链路")))
+        when(jdbcTemplate.queryForMap(contains("insert into planned_port_links"), eq(7L), eq(11L), eq(22L), eq(33L), eq("STATIC"), eq(44L), eq("IP-001 配线链路"), eq(null)))
             .thenReturn(Map.of("id", 55L, "rack_id", 7L));
 
         Map<String, Object> result = topologyService.createStaticPlannedLink(7L, 11L, 22L, 33L, 44L, "IP-001 配线链路");

@@ -44,7 +44,12 @@ public class MobileInfoPointController {
                 from rack_link_locations loc join planned_port_links l on l.id=loc.id
                 where loc.info_point_id=? and is_passive_panel_type(loc.panel_type)
                 """, point.get("id"));
-            return Map.of("point", point, "staticLinks", staticLinks, "passiveLinks", passiveLinks);
+            var routedLinks = jdbcTemplate.queryForList("""
+                select loc.id, loc.switch_code, loc.switch_port, d.device_id as route_device_code, d.start_u as route_start_u
+                from rack_link_locations loc join planned_port_links l on l.id=loc.id
+                join devices d on d.id=l.route_device_id where loc.info_point_id=?
+                """, point.get("id"));
+            return Map.of("point", point, "staticLinks", staticLinks, "passiveLinks", passiveLinks, "routedLinks", routedLinks);
         } catch (EmptyResultDataAccessException ex) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Info point not found");
         }

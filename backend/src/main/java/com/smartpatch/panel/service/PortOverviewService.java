@@ -436,6 +436,7 @@ public class PortOverviewService {
                    switch_port.last_poll_time as "portLastPollTime", switch_port.binding_method as "snmpBindingMethod",
                    planned.passive as "passiveEndpoint", planned.wiring_confirmed_at as "wiringConfirmedAt", planned.id as "plannedLinkId", planned.source as "plannedSource",
                    planned.link_label as "plannedLinkLabel", planned.peer_port_id as "plannedPeerPortId",
+                   route.device_id as "routeDeviceCode", route.start_u as "routeStartU",
                    planned.info_point_id as "infoPointDbId", info.code as "infoPointCode", info.name as "infoPointName",
                    planned_peer.port_id as "plannedPeerBusinessPortId", planned_peer.port_name as "plannedPeerPortName",
                    planned_device.rack_id as "peerRackId",peer_rack.name as "peerRackName",
@@ -466,7 +467,7 @@ public class PortOverviewService {
             left join nms_switch_ports switch_port
               on switch_port.switch_id = nms_switch.id and switch_port.device_port_id = port.id
             left join lateral (
-                select link.id, link.source, link.link_label, link.info_point_id, link.wiring_confirmed_at,
+                select link.id, link.source, link.link_label, link.info_point_id, link.route_device_id, link.wiring_confirmed_at,
                        is_passive_panel(link.port_b_id) as passive,
                        case when link.port_a_id = port.id then link.port_b_id else link.port_a_id end as peer_port_id
                 from planned_port_links link
@@ -474,6 +475,7 @@ public class PortOverviewService {
                 order by link.id limit 1
             ) planned on true
             left join info_points info on info.id = planned.info_point_id
+            left join devices route on route.id=planned.route_device_id
             left join ports planned_peer on planned_peer.id = planned.peer_port_id
             left join devices planned_device on planned_device.id = planned_peer.device_id
             left join racks peer_rack on peer_rack.id=planned_device.rack_id

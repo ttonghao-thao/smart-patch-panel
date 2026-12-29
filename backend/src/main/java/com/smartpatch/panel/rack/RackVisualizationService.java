@@ -52,7 +52,8 @@ public class RackVisualizationService {
         rack.put("managementDomainIds", sources.stream().map(item -> item.get("dtu_id")).toList());
         List<Map<String, Object>> devices = jdbcTemplate.queryForList(
             """
-                select d.id, d.rack_id as "rackId", d.device_id as "deviceId",
+                select exists(select from rack_route_devices rd where rd.id=d.id) as "routeEligible",
+                       d.id, d.rack_id as "rackId", d.device_id as "deviceId",
                        d.device_type as "deviceType", (dtype.builtin = false) as "genericDevice", d.source_type as "sourceType", d.customer_id as "customerId",
                        owner.dtu_id as "controllingDtuId",
                        d.vendor, d.model, d.model_id as "modelId",

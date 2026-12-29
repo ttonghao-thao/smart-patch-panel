@@ -35,7 +35,8 @@ public class PortTopologyService {
     public List<Map<String, Object>> plannedLinks(Long rackId) {
         var links = jdbcTemplate.queryForList(
             """
-                select link.*, switch_device.rack_id as "switchRackId",panel_device.rack_id as "panelRackId",
+                select link.*, route.device_id as route_device_code, route.start_u as route_start_u,
+                       switch_device.rack_id as "switchRackId",panel_device.rack_id as "panelRackId",
                        coalesce(switch_device.rack_id<>panel_device.rack_id,false) as "crossRack",
                        sr.rack_name as "switchRackName",pr.rack_name as "panelRackName",
                        sr.default_dtu_id as "defaultManagementDomainId",sr.domain_label as "switchDomain",
@@ -87,6 +88,7 @@ public class PortTopologyService {
                        changes.changed_at as switch_changed_at,
                        verification.verified_at
                 from planned_port_links link
+                left join devices route on route.id=link.route_device_id
                 join ports switch_port on switch_port.id = link.port_a_id
                 left join ports panel_port on panel_port.id = link.port_b_id
                 join devices switch_device on switch_device.id = switch_port.device_id
@@ -127,6 +129,12 @@ public class PortTopologyService {
 
     @Transactional
     public Map<String, Object> createPlannedLink(Long rackId, Long portAId, Long portBId, Long infoPointId, String label) {
+        return createPlannedLink(rackId, portAId, portBId, infoPointId, label, null);
+    }
+
+    @Transactional
+    public Map<String, Object> createPlannedLink(Long rackId, Long portAId, Long portBId, Long infoPointId,
+        String label, Long routeDeviceId) {
         if (portBId == null && infoPointId == null) throw badRequest("直连必须绑定信息点");
         Map<String, Object> link = createPlannedLinkRecord(
             rackId,
@@ -135,7 +143,7 @@ public class PortTopologyService {
             infoPointId,
             "MANUAL",
             null,
-            label
+            label, routeDeviceId
         );
         return plannedLink(rackId, ((Number) link.get("id")).longValue());
     }
@@ -155,7 +163,7 @@ public class PortTopologyService {
         if (infoPointId == null) {
             throw badRequest("静态链路必须绑定信息点");
         }
-        return createPlannedLinkRecord(rackId, portAId, portBId, infoPointId, "STATIC", staticLinkId, label);
+        return createPlannedLinkRecord(rackId, portAId, portBId, infoPointId, "STATIC", staticLinkId, label, null);
     }
 
     public EndpointPair validatePlannedLink(Long rackId, Long portAId, Long portBId, Long infoPointId) {
@@ -203,15 +211,16 @@ public class PortTopologyService {
         Long infoPointId,
         String source,
         Long staticLinkId,
-        String label
+        String label, Long routeDeviceId
     ) {
         EndpointPair endpoints = validatePlannedLink(rackId, portAId, portBId, infoPointId);
+        validateRoute(endpoints.switchRackId(), portBId, routeDeviceId);
         Map<String, Object> link = jdbcTemplate.queryForMap(
             """
                 insert into planned_port_links(
-                    rack_id, port_a_id, port_b_id, info_point_id, source, static_link_id, link_label
+                    rack_id, port_a_id, port_b_id, info_point_id, source, static_link_id, link_label, route_device_id
                 )
-                values (?, ?, ?, ?, ?, ?, ?)
+                values (?, ?, ?, ?, ?, ?, ?, ?)
                 returning *,port_rack(port_b_id) as panel_rack_id
                 """,
             endpoints.switchRackId(),
@@ -220,7 +229,7 @@ public class PortTopologyService {
             infoPointId,
             source,
             staticLinkId,
-            label
+            label, routeDeviceId
         );
         if (portBId != null && !endpoints.passive()) verificationService.request(((Number) link.get("id")).longValue(), "PLAN_CREATED");
         publishChange(Map.of(),link);
@@ -301,8 +310,20 @@ public class PortTopologyService {
         );
     }
 
-    public Map<String, Object> precheckManualLink(Long rackId, Long portAId, Long portBId) {
+    private void validateRoute(Long rackId, Long portBId, Long routeDeviceId) {
+        if (routeDeviceId == null) return;
+        if (portBId != null) throw badRequest("只有直连信息点可登记无端口途经设备");
+        if (jdbcTemplate.queryForList("""
+            select d.id from devices d join rack_route_devices r on r.id=d.id
+            where d.id=? and r.rack_id=? for share of d
+            """, Long.class, routeDeviceId, rackId).isEmpty()) {
+            throw badRequest("请选择交换机所在机柜已上架的无端口设备");
+        }
+    }
+
+    public Map<String, Object> precheckManualLink(Long rackId, Long portAId, Long portBId, Long routeDeviceId) {
         EndpointPair endpoints = validatePlannedLink(rackId, portAId, portBId, null);
+        validateRoute(endpoints.switchRackId(), portBId, routeDeviceId);
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("switchPortId", endpoints.switchPortId());
         result.put("panelPortId", endpoints.panelPortId());
@@ -324,10 +345,19 @@ public class PortTopologyService {
     @Transactional
     public Map<String, Object> updateManualInfoPoint(Long rackId, Long linkId, Long infoPointId,
         String operator, String traceId, Long expectedVersion) {
+        return updateManualInfoPoint(rackId, linkId, infoPointId, operator, traceId, expectedVersion, false, null);
+    }
+
+    @Transactional
+    public Map<String, Object> updateManualInfoPoint(Long rackId, Long linkId, Long infoPointId,
+        String operator, String traceId, Long expectedVersion, boolean changeRoute, Long routeDeviceId) {
         Map<String, Object> existing = activeLinkForUpdate(rackId, linkId);
         checkVersion(existing, expectedVersion);
         requireManual(existing);
         Long panelPortId = number(existing.get("port_b_id"));
+        Long oldRoute = number(existing.get("route_device_id"));
+        Long route = changeRoute ? routeDeviceId : oldRoute;
+        validateRoute(number(existing.get("rack_id")), panelPortId, route);
         if (infoPointId != null) {
             validateInfoPoint(rackId, panelPortId == null ? number(existing.get("port_a_id")) : panelPortId, infoPointId, linkId);
         } else if (panelPortId == null) {
@@ -336,16 +366,18 @@ public class PortTopologyService {
         Map<String, Object> updated = jdbcTemplate.queryForMap(
             """
                 update planned_port_links
-                set info_point_id = ?, wiring_confirmed_by = null, wiring_confirmed_at = null, version = version + 1, updated_at = now()
+                set info_point_id = ?, route_device_id = ?, wiring_confirmed_by = null, wiring_confirmed_at = null, version = version + 1, updated_at = now()
                 where id = ? and ? in (rack_id,port_rack(port_b_id)) and status = 'ACTIVE' and source = 'MANUAL'
                 returning *,port_rack(port_b_id) as panel_rack_id
                 """,
-            infoPointId,
+            infoPointId, route,
             linkId,
             rackId
         );
         audit(operator, "RACK_PLANNED_LINK_INFO_POINT_UPDATE", linkId, Map.of(
             "traceId", safe(traceId),
+            "oldRouteDeviceId", nullable(oldRoute),
+            "newRouteDeviceId", nullable(route),
             "oldInfoPointId", nullable(existing.get("info_point_id")),
             "newInfoPointId", nullable(infoPointId)
         ), "手动规划信息点已更新");
@@ -403,6 +435,7 @@ public class PortTopologyService {
             number(existing.get("info_point_id")),
             linkId
         );
+        validateRoute(endpoints.switchRackId(), candidateB, number(existing.get("route_device_id")));
         Map<String, Object> updated = jdbcTemplate.queryForMap(
             """
                 update planned_port_links

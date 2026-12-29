@@ -53,7 +53,7 @@ const samePort = computed(() => !!evidence.value?.business && evidence.value.bus
 <template>
   <article class="selected-link-detail">
     <header>
-      <strong>{{ link.switch_device_id }} / {{ link.switch_port_name }} → {{ link.info_point_code || link.panel_device_id || '未绑定信息点' }}</strong>
+      <strong>{{ link.switch_device_id }} / {{ link.switch_port_name }} → <template v-if="link.route_device_code">{{ link.route_device_code }} → </template>{{ link.info_point_code || link.panel_device_id || '未绑定信息点' }}</strong>
       <el-tag v-if="link.status" size="small">{{ link.status === 'ACTIVE' ? '规划生效' : link.status }}</el-tag>
       <span>{{ location || row?.location }}</span>
       <el-button link type="primary" @click="$emit('refresh')">{{ failure ? '重试' : '刷新诊断' }}</el-button>
@@ -94,7 +94,11 @@ const samePort = computed(() => !!evidence.value?.business && evidence.value.bus
         <small>{{ units(link.switch_start_u, link.switch_u_height) }}</small>
         <small v-if="link.crossRack || row?.cross_rack">{{ rackLabel(domains,link.switchRackId,link.switchRackName) || row?.switch_path }}</small>
       </div>
-      <span :class="{unbound: !link.port_b_id && !link.info_point_id}">{{ passive ? '普通跳线' : link.port_b_id ? '跳线' : '直连信息点' }}</span>
+      <span :class="{unbound: !link.port_b_id && !link.info_point_id}">{{ link.route_device_code ? '途经' : passive ? '普通跳线' : link.port_b_id ? '跳线' : '直连信息点' }}</span>
+      <template v-if="link.route_device_code">
+        <div>走线设备<b>{{ link.route_device_code }}</b><small>U{{ link.route_start_u }} · 不占用端口</small></div>
+        <span>直连</span>
+      </template>
       <template v-if="link.port_b_id">
         <div>
           <el-icon><SetUp /></el-icon>{{ passive ? '普通配线架' : '电子配线架' }}

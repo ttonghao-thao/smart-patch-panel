@@ -102,6 +102,9 @@ export function passiveWiringLabel(port: Record<string, any>) {
 }
 
 export function peerLabel(port: Record<string, any>) {
+  if (port.state === 'DIRECT' && port.routeDeviceCode) {
+    return `经 ${port.routeDeviceCode} · U${port.routeStartU} → ${port.infoPointCode || '信息点'}`;
+  }
   if (port.state === 'DIRECT') return `直连 · ${port.infoPointCode || '信息点'}`;
   const device = port.plannedPeerDeviceId;
   const businessPort = port.plannedPeerBusinessPortId;

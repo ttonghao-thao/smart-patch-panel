@@ -102,6 +102,8 @@
 
 页面的直连信息点包括无中间端口和经普通架端口两种请求。下文接口中的直连指无中间端口，包含经无端口理线架走线。经普通架时仍传真实 portBId，查询信息点使用 panelPortId。
 
+机柜快照 device.routeEligible 标识无端口走线候选。POST /api/racks/{rackId}/planned-links 及其 /precheck 接受可选 routeDeviceId（设备主键），仅限无中间端口的手工直连，须符合[同柜走线规则](DOMAIN_MODEL.md#运行-schema)。PUT /api/racks/{rackId}/planned-links/{linkId}/info-point 省略该字段保留原值，显式 null 清除，沿用版本检查与写权限。规划行返回 route_device_id、route_device_code、route_start_u。端口概览与信息点 topology 使用 routeDeviceCode、routeStartU。移动端信息点 routedLinks 返回已登记的途经走线。静态导入列保持不变。
+
 机柜 GET /api/racks/{rackId}/available-info-points 的 panelPortId 与 switchPortId 二选一。直连用 switchPortId。直连返回 port_b_id=null、verification_state=DIRECT、verification_reason_code=NOT_APPLICABLE，端口概览 state=DIRECT、plannedStatus=PLANNED。链路诊断的 management、rfid 为 NOT_APPLICABLE。直连没有重新核验或映射下发能力。
 
 LINK-04 GET /api/link-health 的 rows 增加可空 panel_type、wiring_confirmed_at、wiring_confirmed_by，来自当前规划，独立于诊断缓存和业务在线状态。panel_type 保留原设备类型编码（内置普通架为 PASSIVE_PATCH_PANEL）。内置及符合[端口规则](DOMAIN_MODEL.md#运行-schema)的自定义普通架规划返回 verification_state=PASSIVE、verification_reason_code=NOT_APPLICABLE 和可空 wiring_confirmed_by、wiring_confirmed_at。两端口 state=PASSIVE，verificationStatus、诊断 management 和 rfid 为 NOT_APPLICABLE。端口详情、信息点 operation-detail 的 topology 返回 wiringConfirmedAt，信息点 comparisonStatus 为 PASSIVE。移动端详情追加 passiveLinks，含活动普通架两端编号、端口名、static_link_id 和 wiring_confirmed_at。设备和端口概览 summary.passivePanels 单计内置普通架，端口 summary.passive 计可见规划端口。

@@ -73,6 +73,10 @@ async function installRackApi(page: Page, role = 'ADMIN', live = false, direct =
     Object.assign(staticLink, { verification_state: 'PASSIVE', info_point_id: 10, info_point_code: 'IP-10' });
   }
   if (passive === 'mixed') {
+    details[4].device.routeEligible = true;
+    if (direct) Object.assign(manual, {
+      route_device_id: 15, route_device_code: 'CM-1U-15', route_start_u: 1, info_point_id: 42, info_point_code: 'TP-42'
+    });
     const ordinary = device(17, 43, 25, 1);
     ordinary.device.deviceType = 'PASSIVE_PATCH_PANEL';
     const custom = device(18, 43, 23, 1);
@@ -1345,6 +1349,28 @@ for (const role of ['ADMIN', 'VIEWER']) test('passive panel wiring ' + role, asy
   }
 });
 
+test('shows and clears a direct route without changing the point', async ({ page }) => {
+  const writes = await installRackApi(page, 'ADMIN', false, true, 'mixed');
+  await page.route('**/available-info-points?*', route => route.fulfill({ json: [{ id: 42, infoPointId: 'TP-42' }] }));
+  await openRack(page, 43);
+  const row = page.locator('.ledger-body tbody tr').first();
+  await expect(row).toContainText('经 CM-1U-15 · U1');
+  await row.getByText('详情').click();
+  const drawer = page.getByRole('dialog', { name: '链路详情与诊断' });
+  await expect(drawer.locator('.path')).toContainText('CM-1U-15');
+  await expect(drawer.getByText('RFID 核验')).toHaveCount(0);
+  await drawer.getByText('更多操作').click();
+  await page.getByText('编辑直连走线与信息点').click();
+  const plan = page.getByRole('dialog', { name: '编辑直连走线与信息点' });
+  const picker = plan.locator('.planning-path-node .el-select');
+  await expect(picker).toContainText('CM-1U-15');
+  await picker.hover();
+  await picker.locator('.el-select__clear').click();
+  await plan.getByRole('button', { name: '保存直连' }).click();
+  await expect.poll(() => writes.find(w => w.path.endsWith('/1/info-point'))?.data)
+    .toEqual({ infoPointId: 42, expectedVersion: 3, routeDeviceId: null });
+});
+
 test('link drawer supports direct read-only diagnosis and retry', async ({ page }) => {
   const writes = await installRackApi(page, 'VIEWER', false, true);
   await page.route('**/api/link-health?*', route => route.fulfill({status:500, json:{ message:'读取失败' }}), {times:1});
@@ -1396,7 +1422,7 @@ test('keeps rack controls on one row and moves controller location into details'
   expect(await toolbar.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
 });
 
-for (const [scenario, portBId] of [['直连信息点', null], ['普通配线架', 1702], ['六类非屏蔽配线架', 1802], ['电子配线架', 1402]] as const) {
+for (const [scenario, portBId] of [['直连信息点', null], ['途经理线架', null], ['普通配线架', 1702], ['六类非屏蔽配线架', 1802], ['电子配线架', 1402]] as const) {
   test('creates rack scenario ' + scenario, async ({ page }) => {
     const writes = await installRackApi(page, 'ADMIN', false, false, 'mixed');
     await page.route('**/available-info-points?*', route => route.fulfill({ json: [{ id: 42, infoPointId: 'TP-42' }] }));
@@ -1416,6 +1442,12 @@ for (const [scenario, portBId] of [['直连信息点', null], ['普通配线架'
     await expect(modes.getByRole('radio')).toHaveCount(2);
     await modes.getByText('直连信息点').click();
     await expect(dialog).toContainText('理线架');
+    const chooseRoute = async () => {
+      await dialog.getByText('理线架等无端口设备（可选）').click();
+      await expect(page.getByRole('option')).toHaveText(['CM-1U-15 · CM-1U · U1']);
+      await page.getByRole('option').click();
+    };
+    await chooseRoute();
     const via = dialog.getByText('经过普通配线架端口');
     await via.click();
     await choose(2, '普通配线架', 'PP-1U-17');
@@ -1435,8 +1467,11 @@ for (const [scenario, portBId] of [['直连信息点', null], ['普通配线架'
     } else {
       await expect(dialog.locator('.endpoint-block')).toHaveCount(1);
     }
+    const routed = scenario === '途经理线架';
+    if (routed) await chooseRoute();
     await next.click();
     const plan = page.getByRole('dialog', { name: '创建规划' });
+    if (routed) await expect(plan).toContainText('CM-1U-15');
     if (portBId && !electronic) {
       await expect(plan).toContainText('人工确认');
       await expect(plan).not.toContainText('RFID');
@@ -1446,7 +1481,9 @@ for (const [scenario, portBId] of [['直连信息点', null], ['普通配线架'
     await plan.getByRole('button', { name: portBId ? '创建完整规划' : '创建直连' }).click();
     const path = '/api/racks/43/planned-links';
     await expect.poll(() => writes.find(w => w.path === path)?.data).toMatchObject({ portAId: 1102, portBId, infoPointId: 42 });
-    expect(writes.find(w => w.path === path + '/precheck')?.data).toEqual({ portAId: 1102, portBId });
+    const routeDeviceId = routed ? 15 : undefined;
+    expect(writes.find(w => w.path === path)?.data.routeDeviceId).toBe(routeDeviceId);
+    expect(writes.find(w => w.path === path + '/precheck')?.data).toEqual({ portAId: 1102, portBId, routeDeviceId });
   });
 }
 

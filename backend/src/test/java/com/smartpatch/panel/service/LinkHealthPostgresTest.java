@@ -122,6 +122,42 @@ class LinkHealthPostgresTest {
     }
 
     @Test
+    void directRouteUsesSharedPortlessAssetOnly() throws Exception {
+        withLedger(jdbc -> {
+            passiveFixture(jdbc, "PASSIVE_PATCH_PANEL");
+            jdbc.execute("""
+                insert into devices(id,device_id,device_type,rack_id,start_u,u_height,model_id)
+                    select 4,'CM','CABLE_MANAGER',1,4,1,id from device_models where device_category='CABLE_MANAGER' limit 1;
+                insert into ports(id,device_id,port_id,port_name,port_type,port_purpose) values(5,1,5,'P5','RJ45','BUSINESS');
+                insert into info_points(id,code,name,room_id,floor_id) values(2,'P2','P2',1,1);
+                """);
+            var verifier = mock(com.smartpatch.panel.rack.PlannedLinkVerificationService.class);
+            var topology = new com.smartpatch.panel.rack.PortTopologyService(jdbc,
+                mock(com.smartpatch.panel.rack.RackEventPublisher.class), mock(NmsOperationAuditService.class), verifier);
+            var api = new com.smartpatch.panel.controller.RackTopologyController(topology, null, null, null);
+            assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                () -> topology.precheckManualLink(1L, 1L, 3L, 4L));
+            assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                () -> topology.createPlannedLink(1L, 1L, null, 1L, "", 3L));
+            var link = api.createPlannedLink(1L, java.util.Map.of("portAId",1,"infoPointId",1,"routeDeviceId",4));
+            assertEquals("DIRECT", link.get("verification_state"));
+            assertEquals("CM", link.get("route_device_code"));
+            assertEquals(4, link.get("route_start_u"));
+            assertEquals(null, link.get("port_b_id"));
+            var port = new PortOverviewService(jdbc, new ObjectMapper(), null, null, null).detail(1L);
+            assertEquals("CM", port.get("routeDeviceCode"));
+            assertEquals(null, port.get("plannedPeerPortId"));
+            var mobile = new com.smartpatch.panel.controller.MobileInfoPointController(jdbc).detail("P1");
+            assertEquals(1, ((java.util.List<?>) mobile.get("routedLinks")).size());
+            topology.createPlannedLink(1L, 5L, null, 2L, "", 4L);
+            long id = ((Number) link.get("id")).longValue();
+            assertEquals(4L, topology.updateManualInfoPoint(1L,id,1L,"ops","trace").get("route_device_id"));
+            assertEquals(null, topology.updateManualInfoPoint(1L,id,1L,"ops","trace",null,true,null).get("route_device_id"));
+            org.mockito.Mockito.verifyNoInteractions(verifier);
+        });
+    }
+
+    @Test
     void directPointHasNoPanelVerificationOrSyntheticPeer() throws Exception {
         withLedger(jdbc -> {
             jdbc.execute("""

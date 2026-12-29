@@ -56,7 +56,9 @@ watch([port, expanded], async ([source, open], _, cleanup) => {
   <section class="switch-plan">
     <h3>规划与核验</h3>
     <template v-if="port">
-      <p v-if="port.state === 'DIRECT'">直连信息点 {{ port.infoPointCode }}</p>
+      <p v-if="port.state === 'DIRECT'">
+        <template v-if="port.routeDeviceCode">经 {{ port.routeDeviceCode }} · U{{ port.routeStartU }} → </template>直连信息点 {{ port.infoPointCode }}
+      </p>
       <template v-else-if="port.plannedPeerPortId">
         <p>规划对端　{{ peerLabel(port) }}</p>
         <p v-if="port.infoPointCode">信息点　{{ port.infoPointCode }}</p>
