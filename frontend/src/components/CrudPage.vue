@@ -48,6 +48,14 @@ const formRef = ref<FormInstance>();
 const form = reactive<EntityRow>({});
 const remoteOptions = ref<Record<string, { label: string; value: string | number | boolean }[]>>({});
 const lookupOptions = ref<Record<string, Map<string | number | boolean, string>>>({});
+const deviceTypes = computed(() => props.config.apiPath === '/system/device-types');
+const enabledLocked = ref(false);
+const assetFields = ['supports_rack', 'supports_ports', 'supports_ip'];
+const assetLockReason = computed(() => {
+  if (!deviceTypes.value || !editingId.value) return '';
+  if (form.builtin) return '系统内置类型，以下三项不可修改。';
+  return form.assetCapabilitiesLocked ? '已有设备或型号使用此类型，以下三项不可修改。' : '';
+});
 const editPasswordMask = '********';
 const maskedPasswordFields = new Set<string>();
 
@@ -130,7 +138,11 @@ function markPasswordEdited(field: CrudField) {
 
 function buildSubmitPayload() {
   const payload = { ...form };
-  if (props.config.apiPath === '/system/device-types') delete payload.category_name;
+  if (deviceTypes.value) {
+    delete payload.category_name;
+    delete payload.assetCapabilitiesLocked;
+    if (assetLockReason.value) assetFields.forEach(key => delete payload[key]);
+  }
   if (props.config.apiPath === '/system/info-point-types') delete payload.color;
   props.config.fields.filter((field) => field.multipleCsv).forEach((field) => {
     payload[field.prop] = (form[field.prop] || []).join(',');
@@ -148,6 +160,7 @@ async function openCreate() {
     return;
   }
   editingId.value = null;
+  enabledLocked.value = false;
   resetForm();
   dialogVisible.value = true;
   await Promise.all([loadRemoteOptions(), loadCreateDefaults()]);
@@ -159,6 +172,7 @@ function openEdit(row: EntityRow) {
     return;
   }
   editingId.value = Number(row.id);
+  enabledLocked.value = deviceTypes.value && Boolean(row.builtin && row.enabled);
   resetForm(row);
   dialogVisible.value = true;
   void loadRemoteOptions();
@@ -276,6 +290,8 @@ function selectOptions(field: CrudField) {
 }
 
 function isFieldDisabled(field: CrudField) {
+  if (enabledLocked.value && field.prop === 'enabled') return true;
+  if (assetLockReason.value && assetFields.includes(field.prop)) return true;
   if (fixedAdmin.value && ['username', 'active', 'role'].includes(field.prop)) return true;
   if (field.readonly) {
     return true;
@@ -408,41 +424,56 @@ async function loadLookupOptions() {
       />
     </div>
 
-    <el-dialog v-model="dialogVisible" :title="editingId ? `编辑${config.title}` : `新增${config.title}`" width="min(720px, calc(100vw - 32px))">
+    <el-dialog v-model="dialogVisible" :title="editingId ? `编辑${config.title}` : `新增${config.title}`" :class="{ 'device-type-dialog': deviceTypes }"
+      :width="deviceTypes ? 'min(820px, 96vw)' : 'min(720px, calc(100vw - 32px))'">
       <el-form ref="formRef" :model="form" :rules="rules" label-width="120px" class="crud-form">
-        <el-form-item v-for="field in visibleFields" :key="field.prop" :label="field.label" :prop="field.prop">
-          <el-checkbox-group class="menu-grants" v-if="field.prop === 'menuPaths'" v-model="form.menuPaths">
-            <el-checkbox v-for="option in menuOptions" :key="String(option.value)" :value="option.value">{{ option.label }}</el-checkbox>
-          </el-checkbox-group>
-          <SppIconPicker v-else-if="field.prop==='iconKey'" v-model="form.iconKey" :context="context" :code="form.code" :color="form.color" :disabled="isFieldDisabled(field)" />
-          <el-input-number
-            v-else-if="field.type === 'number'"
-            v-model="form[field.prop]"
-            :min="field.min ?? 0"
-            :disabled="isFieldDisabled(field)"
-            controls-position="right"
-            class="full-input"
-          />
-          <el-select v-else-if="field.type === 'select'" v-model="form[field.prop]" class="full-input" filterable clearable :multiple="field.multipleCsv" :disabled="isFieldDisabled(field)">
-            <el-option
-              v-for="option in selectOptions(field)"
-              :key="String(option.value)"
-              :label="option.label"
-              :value="option.value"
+        <template v-for="field in visibleFields" :key="field.prop">
+          <div v-if="field.sectionTitle" class="type-heading">
+            <h3>{{ field.sectionTitle }}</h3>
+            <span v-if="field.prop === 'supports_rack' && assetLockReason">{{ assetLockReason }}</span>
+          </div>
+          <div v-if="field.type === 'switch' && field.hint" class="type-option" :class="{ capability: field.prop !== 'enabled' }">
+            <div>
+              <span>{{ field.label }}</span>
+              <el-switch v-model="form[field.prop]" :aria-label="field.label" :disabled="isFieldDisabled(field)" />
+            </div>
+            <p>{{ enabledLocked && field.prop === 'enabled' ? '系统内置类型必须保持启用。' : field.hint }}</p>
+          </div>
+          <el-form-item v-else :label="field.label" :prop="field.prop">
+            <el-checkbox-group class="menu-grants" v-if="field.prop === 'menuPaths'" v-model="form.menuPaths">
+              <el-checkbox v-for="option in menuOptions" :key="String(option.value)" :value="option.value">{{ option.label }}</el-checkbox>
+            </el-checkbox-group>
+            <SppIconPicker v-else-if="field.prop==='iconKey'" v-model="form.iconKey" :context="context" :code="form.code" :color="form.color" :disabled="isFieldDisabled(field)" />
+            <el-input-number
+              v-else-if="field.type === 'number'"
+              v-model="form[field.prop]"
+              :min="field.min ?? 0"
+              :disabled="isFieldDisabled(field)"
+              controls-position="right"
+              class="full-input"
             />
-          </el-select>
-          <el-switch v-else-if="field.type === 'switch'" v-model="form[field.prop]" :disabled="isFieldDisabled(field)" />
-          <el-input
-            v-else
-            v-model="form[field.prop]"
-            :type="fieldComponent(field)"
-            :rows="3"
-            :placeholder="field.placeholder"
-            :disabled="isFieldDisabled(field)"
-            @focus="beginPasswordEdit(field)"
-            @input="markPasswordEdited(field)"
-          />
-        </el-form-item>
+            <el-select v-else-if="field.type === 'select'" v-model="form[field.prop]" class="full-input" filterable clearable :multiple="field.multipleCsv" :disabled="isFieldDisabled(field)">
+              <el-option
+                v-for="option in selectOptions(field)"
+                :key="String(option.value)"
+                :label="option.label"
+                :value="option.value"
+              />
+            </el-select>
+            <el-switch v-else-if="field.type === 'switch'" v-model="form[field.prop]" :disabled="isFieldDisabled(field)" />
+            <el-input
+              v-else
+              v-model="form[field.prop]"
+              :type="fieldComponent(field)"
+              :rows="3"
+              :placeholder="field.placeholder"
+              :disabled="isFieldDisabled(field)"
+              @focus="beginPasswordEdit(field)"
+              @input="markPasswordEdited(field)"
+            />
+            <p v-if="field.hint" class="field-hint">{{ field.hint }}</p>
+          </el-form-item>
+        </template>
       </el-form>
       <template #footer>
         <el-button :disabled="saving" @click="dialogVisible = false">取消</el-button>
@@ -451,3 +482,51 @@ async function loadLookupOptions() {
     </el-dialog>
   </section>
 </template>
+
+<style scoped>
+:deep(.device-type-dialog) {
+  margin-block: 3vh;
+  max-height: 94dvh;
+  display: flex;
+  flex-direction: column;
+}
+:deep(.device-type-dialog .el-dialog__body) {
+  overflow-y: auto;
+  padding: 2px 4px;
+}
+.device-type-dialog .crud-form {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  column-gap: 24px;
+}
+.device-type-dialog .el-form-item,
+.type-option { grid-column: span 3; }
+.device-type-dialog .el-form-item:has(textarea),
+.type-heading { grid-column: 1 / -1; }
+.type-heading {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  border-top: 1px solid var(--el-border-color-light);
+  padding: 12px 0 6px;
+}
+.type-heading h3 { margin: 0; }
+.type-option { margin-bottom: 14px; }
+.type-option.capability { grid-column: span 2; }
+.type-option > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-weight: 500;
+}
+.type-heading span, .type-option p, .field-hint {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--el-text-color-regular);
+}
+@media (max-width: 720px) {
+  .device-type-dialog .crud-form > * { grid-column: 1 / -1; }
+  .device-type-dialog .crud-form { column-gap: 0; }
+}
+</style>

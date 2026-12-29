@@ -345,6 +345,7 @@ I29 内部契约已由用户批准。`jobId` 按正十进制 ASCII 字符串传�
 ## 基础资料、环境配置与 DTU 任务
 
 - `/api/system/{device-types,port-types,info-point-types,room-types}` 提供分页查询与 `options`，后者同时返回启用及停用分类供业务显示。创建、编辑和删除限管理员。品牌继续使用 `/api/system/device-brands`。
+- `GET /api/system/device-types` 分页记录额外返回只读布尔值 `assetCapabilitiesLocked`。内置或已有设备、型号引用时为真。前端不回传该值，锁定时省略 `supports_rack`、`supports_ports`、`supports_ip`，保存时后端仍校验实际变更及当前引用。接入关系开关独立，`options` 不变。
 - 房间写入可提供 `classificationCode`；后端派生原有 `roomType`、`normalRoom`、`wiringRoom`。楼栋工作台 `roomType` 接受基础类别及细分编码。信息点接口的 `serviceType` 支持启用的自定义码；端口型号及实例增加 `port_purpose`。
 - 邮件配置保留 `/api/phase2/notification-configs`。新增 `smtp_security` 取值 NONE、STARTTLS_OPTIONAL、STARTTLS、TLS。管理员使用 `POST /api/system/mail/{id}/test` 提交 `email`。SMTP 接受后记录时间；通知记录使用 `GET /api/system/notifications`，支持关键词、状态和日期。
 - 测试指令使用 `/api/system/test-commands` 和 `/api/system/test-command-logs`，原控制测试接口及角色保留。生产指令查询排除有控制测试来源标记的指令。

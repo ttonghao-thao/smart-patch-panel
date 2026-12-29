@@ -37,6 +37,11 @@ class BasicDataPostgresTest {
         }
     }
 
+    private boolean assetLocked(BasicDataService service, String code) {
+        var rows = (java.util.List<?>) service.page("device-types", 1, 10, code).get("records");
+        return (Boolean) ((Map<?, ?>) rows.get(0)).get("assetCapabilitiesLocked");
+    }
+
     private void verifyMigration(boolean historical) throws Exception {
         var source = new DriverManagerDataSource(System.getenv("RFID_TEST_POSTGRES_URL"),
             System.getenv("RFID_TEST_POSTGRES_USER"), System.getenv("RFID_TEST_POSTGRES_PASSWORD"));
@@ -78,6 +83,17 @@ class BasicDataPostgresTest {
                 assertNull(service.update(type,id,java.util.Collections.singletonMap("iconKey",null)).get("iconKey"));
             }
             assertEquals(5, service.options("device-types").size());
+            assertTrue(assetLocked(service, "SWITCH"));
+            long customId = ((Number) service.create("device-types",
+                Map.of("code", "CUSTOM", "name", "自定义设备", "supports_ip", true)).get("id")).longValue();
+            assertFalse(assetLocked(service, "CUSTOM"));
+            jdbc.update("insert into device_brands(id,code,name) values (9001,'QA','QA')");
+            jdbc.update("insert into device_models(brand_id,model_code,device_category,port_count) values (9001,'QA','CUSTOM',1)");
+            assertTrue(assetLocked(service, "CUSTOM"));
+            assertThrows(ResponseStatusException.class, () ->
+                service.update("device-types", customId, Map.of("supports_ip", false)));
+            assertEquals(true, service.update("device-types", customId,
+                Map.of("supports_management", true)).get("supports_management"));
             assertTrue(jdbc.queryForObject("select builtin and supports_ports and supports_rack and not supports_ip " +
                 "from device_types where code='PASSIVE_PATCH_PANEL'", Boolean.class));
             assertTrue(service.options("port-types").stream().anyMatch(row -> "SFP+".equals(row.get("code"))));

@@ -15,6 +15,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
@@ -63,7 +64,15 @@ public class BasicDataService {
     @SuppressWarnings("unchecked")
     public Map<String, Object> page(String type, int current, int size, String keyword) {
         var result = crud.page(GROUP, type, current, size, keyword);
-        ((List<Map<String, Object>>) result.get("records")).forEach(this::present);
+        var records = (List<Map<String, Object>>) result.get("records");
+        records.forEach(this::present);
+        if ("device-types".equals(type)) {
+            var codes = records.stream().filter(row -> !Boolean.TRUE.equals(row.get("builtin")))
+                .map(row -> (String) row.get("code")).toList();
+            var referenced = referencedDeviceTypes(codes);
+            records.forEach(row -> row.put("assetCapabilitiesLocked",
+                Boolean.TRUE.equals(row.get("builtin")) || referenced.contains(row.get("code"))));
+        }
         return result;
     }
 
@@ -153,9 +162,17 @@ public class BasicDataService {
         };
     }
 
+    private Set<String> referencedDeviceTypes(List<String> codes) {
+        if (codes.isEmpty()) return Set.of();
+        return Set.copyOf(new NamedParameterJdbcTemplate(jdbc).queryForList("""
+            select device_type from devices where device_type in (:codes)
+            union select device_category from device_models where device_category in (:codes)
+            """, Map.of("codes", codes), String.class));
+    }
+
     private boolean referenced(String type, String code) {
+        if ("device-types".equals(type)) return referencedDeviceTypes(List.of(code)).contains(code);
         String sql = switch (type) {
-            case "device-types" -> "select exists(select 1 from devices where device_type = ? union all select 1 from device_models where device_category = ?)";
             case "port-types" -> "select exists(select 1 from ports where port_type = ? union all select 1 from device_model_ports where port_type = ?)";
             case "room-types" -> "select exists(select 1 from rooms where classification_code = ?)";
             default -> throw badRequest("无效分类");

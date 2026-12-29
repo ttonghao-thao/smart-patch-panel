@@ -2,6 +2,7 @@ import type { CrudConfig, CrudField } from '../../types/resource';
 import type { ResourceConfigMap } from './shared';
 
 function catalog(key: string, title: string, fields: CrudField[] = [], defaults: Record<string, unknown> = {}): CrudConfig {
+  const deviceTypes = key === 'device-types';
   const icons = key === 'device-types' || key === 'info-point-types'
   return {
     title,
@@ -21,8 +22,8 @@ function catalog(key: string, title: string, fields: CrudField[] = [], defaults:
       { prop: 'name', label: '名称', required: true },
       ...(icons ? [{ prop:'iconKey', label:'图标' }] : []),
       ...fields,
-      { prop: 'enabled', label: '启用', type: 'switch' },
-      { prop: 'sort_order', label: '排序', type: 'number' },
+      { prop: 'enabled', label: '启用', type: 'switch', sectionTitle: deviceTypes ? '使用设置' : undefined, hint: deviceTypes ? '启用后可在新增设备时选择此类型。' : undefined },
+      { prop: 'sort_order', label: '排序', type: 'number', hint: deviceTypes ? '数字越小，列表中越靠前。' : undefined },
       { prop: 'remark', label: '备注', type: 'textarea' }
     ],
     defaults: { enabled: true, sort_order: 0, ...defaults }
@@ -31,12 +32,12 @@ function catalog(key: string, title: string, fields: CrudField[] = [], defaults:
 
 export const basicDataResourceConfigs: ResourceConfigMap = {
   deviceTypes: catalog('device-types', '设备类型', [
-    { prop: 'supports_access', label: '允许接入登记', type: 'switch' },
-    { prop: 'supports_downstream', label: '允许下挂设备', type: 'switch' },
-    { prop: 'supports_management', label: '可管理设备', type: 'switch' },
-    { prop: 'supports_rack', label: '支持上架', type: 'switch' },
-    { prop: 'supports_ports', label: '支持端口', type: 'switch' },
-    { prop: 'supports_ip', label: '支持管理 IP', type: 'switch' }
+    { prop: 'supports_access', label: '允许接入登记', type: 'switch', sectionTitle: '接入关系', hint: '可登记设备所接的信息点或上级设备。' },
+    { prop: 'supports_downstream', label: '允许下挂设备', type: 'switch', hint: '可作为上级设备，例如 IP 电话下接电脑。' },
+    { prop: 'supports_management', label: '允许管理其他设备', type: 'switch', hint: '可管理其他设备，如 AC 管理 AP。' },
+    { prop: 'supports_rack', label: '支持机柜上架', type: 'switch', sectionTitle: '资产能力', hint: '可将设备安装到机柜，记录占用的 U 位。' },
+    { prop: 'supports_ports', label: '支持端口配置', type: 'switch', hint: '可在设备型号中设置端口数量和布局。' },
+    { prop: 'supports_ip', label: '支持管理 IP', type: 'switch', hint: '可在设备台账中记录管理 IP 地址。' }
   ], { supports_access:true, supports_downstream:false, supports_management:false, supports_rack: true, supports_ports: true, supports_ip: true }),
   portTypes: catalog('port-types', '端口类型', [
     { prop: 'interface_category', label: '接口分类', type: 'select', required: true, options: [

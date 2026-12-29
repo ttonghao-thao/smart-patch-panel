@@ -11,6 +11,8 @@ export interface CrudField {
   type?: FieldType;
   required?: boolean;
   placeholder?: string;
+  hint?: string;
+  sectionTitle?: string;
   min?: number;
   options?: SelectOption[];
   multipleCsv?: boolean;
