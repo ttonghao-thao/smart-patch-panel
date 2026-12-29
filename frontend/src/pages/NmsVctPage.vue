@@ -383,7 +383,7 @@ void capabilities.run(signal => http.get('/nms-vct/capabilities',{signal}).then(
         <h3>线对结果</h3>
         <el-table :data="pairRows" empty-text="设备未返回可显示的线对结果">
           <el-table-column label="线对" prop="name" width="75" />
-          <el-table-column label="状态" min-width="100"><template #default="{row}"><OpsStatus v-if="row.state" :value="row.state" /><span v-else>—</span></template></el-table-column>
+          <el-table-column label="状态" align="center" min-width="100"><template #default="{row}"><OpsStatus v-if="row.state" :value="row.state" /><span v-else>—</span></template></el-table-column>
           <el-table-column label="长度" min-width="95"><template #default="{row}">{{ meters(row.length) }}</template></el-table-column>
           <el-table-column label="故障距离" min-width="100"><template #default="{row}">{{ meters(row.distance) }}</template></el-table-column>
           <el-table-column label="说明" min-width="120"><template #default="{row}">{{ displayValue(row.error) }}</template></el-table-column>

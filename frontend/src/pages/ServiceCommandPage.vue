@@ -151,15 +151,15 @@ onMounted(async () => { await loadOptions(); await load(); });
     </div>
 
     <el-table :data="rows" v-loading="loading" class="command-table" empty-text="暂无符合条件的指令记录">
-      <el-table-column label="指令号" min-width="190"><template #default="{ row }"><div class="command-no">{{ row.command_no }}</div></template></el-table-column>
+      <el-table-column label="指令号" min-width="210" show-overflow-tooltip><template #default="{ row }"><span class="command-no">{{ row.command_no }}</span></template></el-table-column>
       <el-table-column prop="command_type" label="指令类型" min-width="150" show-overflow-tooltip />
-      <el-table-column label="对象" min-width="180" show-overflow-tooltip><template #default="{ row }"><div class="target-name">{{ row.target_name || '-' }}</div></template></el-table-column>
+      <el-table-column label="对象" min-width="180" show-overflow-tooltip><template #default="{ row }"><span class="target-name">{{ row.target_name || '-' }}</span></template></el-table-column>
       <el-table-column label="位置" min-width="210" show-overflow-tooltip><template #default="{ row }">{{ locationLabel(row) }}</template></el-table-column>
-      <el-table-column prop="execution_channel" label="通道" width="80" />
-      <el-table-column label="状态" width="116"><template #default="{ row }"><el-tag :type="commandStatusType(row)">{{ row.status || '-' }}</el-tag></template></el-table-column>
+      <el-table-column prop="execution_channel" label="通道" align="center" width="80" />
+      <el-table-column label="状态" align="center" width="138"><template #default="{ row }"><el-tag :type="commandStatusType(row)">{{ row.status || '-' }}</el-tag></template></el-table-column>
       <el-table-column prop="issued_by" label="操作人" min-width="110" show-overflow-tooltip />
-      <el-table-column label="创建时间" min-width="168"><template #default="{ row }">{{ formatDateTime(row.created_at) }}</template></el-table-column>
-      <el-table-column label="操作" width="76" fixed="right"><template #default="{ row }"><el-button link type="primary" :icon="View" @click="showDetail(row)">详情</el-button></template></el-table-column>
+      <el-table-column label="创建时间" width="176"><template #default="{ row }">{{ formatDateTime(row.created_at) }}</template></el-table-column>
+      <el-table-column label="操作" align="center" width="76" fixed="right"><template #default="{ row }"><el-button link type="primary" :icon="View" @click="showDetail(row)">详情</el-button></template></el-table-column>
     </el-table>
     <div class="command-pagination"><span>共 {{ total }} 条</span><el-pagination v-model:current-page="current" v-model:page-size="size" :total="total" :page-sizes="[20, 50, 100]" layout="sizes, prev, pager, next" @current-change="load" @size-change="search" /></div>
   </section>
@@ -189,7 +189,7 @@ onMounted(async () => { await loadOptions(); await load(); });
 .service-command-page { display: flex; flex-direction: column; gap: 16px; min-height: 0; }
 .command-filter-grid { display: grid; grid-template-columns: repeat(4, minmax(150px, 1fr)); gap: 12px; align-items: center; }
 .time-field-select { min-width: 150px; }.time-range { grid-column: span 2; width: 100%; }.command-filter-actions { display: flex; justify-content: flex-end; gap: 8px; grid-column: span 2; }
-.command-table { width: 100%; }.command-table :deep(.cell),.command-table :deep(.el-tag) { font-size: 14px; }.command-no { font: inherit; }.target-name { color: var(--el-text-color-regular); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.command-table { width: 100%; }.command-table :deep(.cell),.command-table :deep(.el-tag) { font-size: 14px; }.command-no { font: inherit; }.target-name { color: var(--el-text-color-regular); }
 .command-pagination { display: flex; justify-content: flex-end; align-items: center; gap: 14px; color: var(--el-text-color-secondary); }.command-payload { margin: 0; max-height: 260px; overflow: auto; white-space: pre-wrap; word-break: break-word; }
 .command-times { display: flex; flex-wrap: wrap; gap: 8px 18px; }.command-times span { display: inline-flex; gap: 6px; white-space: nowrap; }.command-times b { color: var(--el-text-color-secondary); }.result-note { display: block; margin-top: 5px; color: var(--el-text-color-secondary); line-height: 1.5; }
 @media (max-width: 1280px) { .command-filter-grid { grid-template-columns: repeat(3, minmax(150px, 1fr)); } }

@@ -19,6 +19,7 @@ import {
   User
 } from '@element-plus/icons-vue';
 import { assignableMenus, canView, menuOptionsKey } from '../utils/menuAccess';
+import { ElMessageBox } from 'element-plus';
 import GlobalSearch from '../components/GlobalSearch.vue';
 import { searchKey, type SearchState } from '../utils/globalSearch';
 import { provide, reactive, computed, onMounted, onUnmounted, ref, watch } from 'vue';
@@ -256,7 +257,18 @@ function logout() {
   router.push('/login');
 }
 
+// Element Plus 的溢出提示依赖悬停。触屏只处理被截断的文本，保留按钮及选行交互。
+function readClippedCell(event: PointerEvent) {
+  if (event.pointerType !== 'touch' || !(event.target instanceof Element)) return;
+  const cell = event.target.closest<HTMLElement>('td .cell.el-tooltip');
+  if (!cell || cell.scrollWidth <= cell.clientWidth || cell.querySelector('button, a, input, [role="button"]')) return;
+  void ElMessageBox.alert(cell.innerText, '完整内容', {
+    customClass: 'table-cell-preview', confirmButtonText: '知道了'
+  }).catch(() => {});
+}
+
 onMounted(async () => {
+  document.addEventListener('pointerup', readClippedCell);
   compactViewportQuery = window.matchMedia('(max-width: 760px)');
   syncViewport();
   compactViewportQuery.addEventListener('change', syncViewport);
@@ -276,6 +288,7 @@ onMounted(async () => {
 });
 
 onUnmounted(() => {
+  document.removeEventListener('pointerup', readClippedCell);
   disposed = true;
   compactViewportQuery?.removeEventListener('change', syncViewport);
   alertSocket?.close();

@@ -563,18 +563,18 @@ watch([linkedFloorId, roomId, linkedPointId, () => route.query.locate], () => {
             <summary>联系资料</summary>{{ [row.personName, row.department, row.phone].filter(Boolean).join(' · ') }}
           </details>
           <details class="detail-fold"><summary>链路诊断</summary><LinkHealth :filter="{pointId:Number(row.id)}" /></details></template></el-table-column>
-      <el-table-column prop="code" label="信息点ID" width="130" fixed />
+      <el-table-column prop="code" label="信息点ID" width="150" fixed show-overflow-tooltip />
       <el-table-column label="登记直挂 / 下挂终端" min-width="170" show-overflow-tooltip>
         <template #default="{row}">{{ summaries[row.id]?.direct || '—' }} / {{ summaries[row.id]?.downstream ?? '—' }}</template>
       </el-table-column>
       <el-table-column label="可见 MAC" width="105"><template #default="{row}">{{ summaries[row.id]?.mac_count ?? '未知' }}</template></el-table-column>
-      <el-table-column prop="ipAddress" label="台账 IP" min-width="130" />
-      <el-table-column prop="macAddress" label="台账 MAC" min-width="150" />
-      <el-table-column prop="hostName" label="主机名称" min-width="140" />
-      <el-table-column prop="serviceType" label="用途" min-width="134">
+      <el-table-column prop="ipAddress" label="台账 IP" width="145" show-overflow-tooltip />
+      <el-table-column prop="macAddress" label="台账 MAC" width="172" show-overflow-tooltip />
+      <el-table-column prop="hostName" label="主机名称" min-width="160" show-overflow-tooltip />
+      <el-table-column prop="serviceType" label="用途" min-width="134" show-overflow-tooltip>
         <template #default="{ row }"><TypeIcon point :code="row.serviceType" /> {{ serviceTypeText(row.serviceType) }}</template>
       </el-table-column>
-      <el-table-column prop="importanceLevel" label="重要程度" width="110">
+      <el-table-column prop="importanceLevel" label="重要程度" align="center" width="110">
         <template #default="{ row }">
           <el-tag v-if="row.importanceLevel" :type="row.importanceLevel === 'IMPORTANT' ? 'danger' : 'info'" size="small">
             {{ row.importanceLevel === 'IMPORTANT' ? '重要' : '普通' }}
@@ -582,10 +582,10 @@ watch([linkedFloorId, roomId, linkedPointId, () => route.query.locate], () => {
           <span v-else>-</span>
         </template>
       </el-table-column>
-      <el-table-column label="位置信息" min-width="360">
+      <el-table-column label="位置信息" min-width="260" show-overflow-tooltip>
         <template #default="{ row }">{{ combinedLocation(row) }}</template>
       </el-table-column>
-      <el-table-column v-if="canOperate" label="操作" width="170" fixed="right">
+      <el-table-column v-if="canOperate" label="操作" align="center" width="170" fixed="right">
         <template #default="{ row }">
           <el-button size="small" :icon="Edit" @click="openEdit(row)">编辑</el-button>
           <el-button size="small" type="danger" :icon="Delete" :loading="deletingId === row.id" @click="deletePoint(row)">删除</el-button>
@@ -697,8 +697,8 @@ watch([linkedFloorId, roomId, linkedPointId, () => route.query.locate], () => {
         class="import-preview-table"
         :row-class-name="importRowClass"
       >
-        <el-table-column prop="rowIndex" label="行号" width="72" fixed />
-        <el-table-column label="状态" width="86" fixed>
+        <el-table-column prop="rowIndex" label="行号" align="center" width="72" fixed />
+        <el-table-column label="状态" align="center" width="86" fixed>
           <template #default="{ row }">
             <el-tag :type="row.valid ? 'success' : 'danger'" size="small">{{ row.valid ? '通过' : '错误' }}</el-tag>
           </template>

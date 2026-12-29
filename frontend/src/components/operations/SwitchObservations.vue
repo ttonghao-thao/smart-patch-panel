@@ -69,7 +69,7 @@ watch(() => [props.traps,props.switchId,props.devicePortId], (_,__,cleanup) => {
         <h3>端口性能 · 最近 24 次采集</h3>
         <el-table :data="result.rows" max-height="250" size="small" empty-text="暂无历史样本">
           <el-table-column label="时间" min-width="148"><template #default="{row}"><OpsTime :value="row.sampled_at"/></template></el-table-column>
-          <el-table-column v-for="(name,key) in {speed_mbps:'速率 Mbps',utilization:'利用率 %',errors_per_sec:'错误 / 秒'}" :key="key" :label="name">
+          <el-table-column v-for="(name,key) in {speed_mbps:'速率 Mbps',utilization:'利用率 %',errors_per_sec:'错误 / 秒'}" :key="key" :label="name" min-width="112" align="right">
             <template #default="{row}">{{row[key] ?? '—'}}</template>
           </el-table-column>
         </el-table>
@@ -109,12 +109,12 @@ watch(() => [props.traps,props.switchId,props.devicePortId], (_,__,cleanup) => {
               <span v-else>仅摘要</span>
             </template>
           </el-table-column>
-          <el-table-column label="ifIndex"><template #default="{row}">{{row.if_index ?? '—'}}</template></el-table-column>
+          <el-table-column label="ifIndex" min-width="100"><template #default="{row}">{{row.if_index ?? '—'}}</template></el-table-column>
           <el-table-column label="最近端口复查" min-width="150" show-overflow-tooltip>
             <template #default="{row}">{{row.port_check_diagnostic || labels[row.port_check] || row.port_check || '—'}}</template>
           </el-table-column>
-          <el-table-column prop="total" label="接收数" />
-          <el-table-column prop="events" label="去重后" />
+          <el-table-column prop="total" label="接收数" min-width="88" align="right" />
+          <el-table-column prop="events" label="去重后" min-width="88" align="right" />
           <el-table-column label="处理状态" min-width="112"><template #default="{row}">{{labels[row.state]}}</template></el-table-column>
         </el-table>
       </template>

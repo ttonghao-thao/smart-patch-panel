@@ -37,7 +37,7 @@ describe('device management relationship views', () => {
     expect(source).not.toContain('row.locationLabel }}<small');
     expect(source).toContain('table-layout="fixed"');
     expect(source).toContain('show-overflow-tooltip');
-    expect(source.match(/label="操作" width="\d+" fixed="right"/g)).toHaveLength(3);
+    expect(source.match(/label="操作" align="center" :?width="(?:canOpenRack \? \d+ : )?\d+" fixed="right"/g)).toHaveLength(3);
     expect(source).toMatch(/\.operation-cell\s*\{[^}]*white-space: nowrap/);
     expect(source).toMatch(/\.operation-cell \.el-button\s*\{\s*flex: 0 0 auto/);
   });

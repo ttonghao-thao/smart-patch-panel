@@ -269,7 +269,7 @@ async function remove(asset: DeviceAsset) {
   const label = typeLabel(asset.deviceType);
   const impact = cascade ? '将一并删除全部归属配线架（包括筛选隐藏项）、控制器运行记录、端口及链路。' : '将清理关联端口与链路。';
   try {
-    await ElMessageBox.confirm(`确认删除${label}「${asset.deviceId}」？${impact}${offline ? '设备再次上报后可能重新登记。' : ''}`, `删除${label}`, { type: 'warning', confirmButtonText: '确认删除' });
+    await ElMessageBox.confirm(`确认删除${label}「${asset.deviceId}」？${impact}${offline ? '设备再次上报后可能重新登记。' : ''}`, `删除${label}`, { type: 'warning', confirmButtonText: '确认删除', cancelButtonText: '取消' });
     const { data } = await http.delete(`/devices/${asset.id}${offline ? '/offline' : ''}`);
     ElMessage.success(cascade ? `已删除 DTU 和 ${data.deletedPanels} 台配线架` : `${label}已删除`);
     await loadData();
@@ -397,17 +397,26 @@ onUnmounted(() => {
                 </template>
               </el-table-column>
               <el-table-column label="安装位置" min-width="194" show-overflow-tooltip><template #default="{ row }">{{ installation(row) }}</template></el-table-column>
-              <el-table-column label="配置" width="82"><template #default="{ row }"><el-tag :type="profileType(row.profileStatus)" size="small">{{ row.profileStatus === 'READY' ? '已完善' : '待完善' }}</el-tag></template></el-table-column>
-              <el-table-column label="运行" width="68"><template #default="{ row }"><el-tag :type="runtimeType(row.runtimeStatus)" size="small">{{ row.runtimeStatus === 'ONLINE' ? '在线' : row.runtimeStatus === 'OFFLINE' ? '离线' : row.runtimeStatus === 'UNREACHABLE' ? '不可达' : '未知' }}</el-tag></template></el-table-column>
-              <el-table-column v-if="canRemoveOffline" label="操作" width="320" fixed="right">
+              <el-table-column label="配置" align="center" width="82"><template #default="{ row }"><el-tag :type="profileType(row.profileStatus)" size="small">{{ row.profileStatus === 'READY' ? '已完善' : '待完善' }}</el-tag></template></el-table-column>
+              <el-table-column label="运行" align="center" width="86"><template #default="{ row }"><el-tag :type="runtimeType(row.runtimeStatus)" size="small">{{ row.runtimeStatus === 'ONLINE' ? '在线' : row.runtimeStatus === 'OFFLINE' ? '离线' : row.runtimeStatus === 'UNREACHABLE' ? '不可达' : '未知' }}</el-tag></template></el-table-column>
+              <el-table-column v-if="canRemoveOffline" label="操作" align="center" :width="canOpenRack ? 272 : 248" fixed="right">
                 <template #default="{ row }">
                   <div v-if="row.id" class="operation-cell">
-                    <template v-if="canOperate">
-                      <el-button link type="primary" :icon="Edit" @click="openEdit(row)">编辑</el-button>
-                      <el-button v-if="row.rowKind === 'DTU'" link type="primary" :icon="Setting" @click="openPanelModel(row.group)">统一配线架型号</el-button>
+                    <el-button link type="primary" :icon="Edit" @click="openEdit(row)">编辑</el-button>
+                    <el-button v-if="row.rowKind === 'DTU'" link type="primary" :icon="Setting" @click="openPanelModel(row.group)">统一配线架型号</el-button>
+                    <el-dropdown v-if="row.rowKind === 'DTU' && canOpenRack && row.rackId && row.runtimeStatus === 'OFFLINE'" trigger="click">
+                      <el-button link>更多</el-button>
+                      <template #dropdown>
+                        <el-dropdown-menu>
+                          <el-dropdown-item @click="goRack(row)">查看机柜</el-dropdown-item>
+                          <el-dropdown-item @click="remove(row)">删除</el-dropdown-item>
+                        </el-dropdown-menu>
+                      </template>
+                    </el-dropdown>
+                    <template v-else>
                       <el-button v-if="canOpenRack && row.rackId" link @click="goRack(row)">查看机柜</el-button>
+                      <el-button v-if="row.runtimeStatus === 'OFFLINE'" link type="danger" :icon="Delete" @click="remove(row)">删除</el-button>
                     </template>
-                    <el-button v-if="row.runtimeStatus === 'OFFLINE'" link type="danger" :icon="Delete" @click="remove(row)">删除</el-button>
                   </div>
                 </template>
               </el-table-column>
@@ -426,14 +435,14 @@ onUnmounted(() => {
                 </template>
               </el-table-column>
               <el-table-column v-if="tab.name==='SWITCH'" label="默认管理域" min-width="120"><template #default="{row}">{{ row.rackId ? row.defaultDomain : '未上架' }}</template></el-table-column>
-              <el-table-column v-if="tab.name !== 'SWITCH'" label="设备类型" min-width="115"><template #default="{ row }">{{ typeLabel(row.deviceType) }}</template></el-table-column>
+              <el-table-column v-if="tab.name !== 'SWITCH'" label="设备类型" min-width="140" show-overflow-tooltip><template #default="{ row }">{{ typeLabel(row.deviceType) }}</template></el-table-column>
               <el-table-column label="厂商 / 型号" min-width="190" show-overflow-tooltip><template #default="{ row }">{{ brandName(row) }} / {{ row.modelCode || '待完善' }}</template></el-table-column>
-              <el-table-column v-if="tab.name !== 'OTHER'" label="端口数" width="90" show-overflow-tooltip><template #default="{ row }">{{ row.portCount ?? '-' }}</template></el-table-column>
+              <el-table-column v-if="tab.name !== 'OTHER'" label="端口数" align="center" width="90" show-overflow-tooltip><template #default="{ row }">{{ row.portCount ?? '-' }}</template></el-table-column>
               <el-table-column v-if="tab.name === 'SWITCH'" prop="ipAddress" label="管理IP" min-width="140" show-overflow-tooltip><template #default="{ row }">{{ row.ipAddress || '-' }}</template></el-table-column>
               <el-table-column label="安装位置" min-width="194" show-overflow-tooltip><template #default="{ row }">{{ installation(row) }}</template></el-table-column>
-              <el-table-column label="高度" width="90" show-overflow-tooltip><template #default="{ row }">{{ row.uHeight }}U</template></el-table-column>
-              <el-table-column label="配置" width="82"><template #default="{ row }"><el-tag :type="profileType(row.profileStatus)" size="small">{{ row.profileStatus === 'READY' ? '已完善' : '待完善' }}</el-tag></template></el-table-column>
-              <el-table-column v-if="canOperate" label="操作" width="240" fixed="right"><template #default="{ row }"><div class="operation-cell"><el-button link type="primary" :icon="Edit" @click="openEdit(row)">编辑</el-button><el-button v-if="canOpenRack && row.rackId" link @click="goRack(row)">查看机柜</el-button><el-button link type="danger" :icon="Delete" @click="remove(row)">删除</el-button></div></template></el-table-column>
+              <el-table-column label="高度" align="center" width="90" show-overflow-tooltip><template #default="{ row }">{{ row.uHeight }}U</template></el-table-column>
+              <el-table-column label="配置" align="center" width="82"><template #default="{ row }"><el-tag :type="profileType(row.profileStatus)" size="small">{{ row.profileStatus === 'READY' ? '已完善' : '待完善' }}</el-tag></template></el-table-column>
+              <el-table-column v-if="canOperate" label="操作" align="center" :width="canOpenRack ? 218 : 144" fixed="right"><template #default="{ row }"><div class="operation-cell"><el-button link type="primary" :icon="Edit" @click="openEdit(row)">编辑</el-button><el-button v-if="canOpenRack && row.rackId" link @click="goRack(row)">查看机柜</el-button><el-button link type="danger" :icon="Delete" @click="remove(row)">删除</el-button></div></template></el-table-column>
             </el-table>
           </el-tab-pane>
         </el-tabs>
@@ -454,8 +463,8 @@ onUnmounted(() => {
             <el-table-column label="设备类型" width="110" show-overflow-tooltip><template #default="{ row }">{{ typeLabel(row.deviceType) }}</template></el-table-column>
             <el-table-column label="所属 DTU / RS485" min-width="210" show-overflow-tooltip><template #default="{ row }"><template v-if="row.deviceType === 'ELECTRONIC_PATCH_PANEL'">{{ row.parentDtuDeviceId || '-' }} · 位置 {{ row.chainPosition ?? '未上报' }}</template><template v-else>-</template></template></el-table-column>
             <el-table-column label="型号" min-width="170" show-overflow-tooltip><template #default="{ row }">{{ row.modelCode || '待完善' }}</template></el-table-column>
-            <el-table-column label="运行" width="95" show-overflow-tooltip><template #default="{ row }"><el-tag v-if="row.runtimeStatus" :type="runtimeType(row.runtimeStatus)">{{ row.runtimeStatus === 'ONLINE' ? '在线' : row.runtimeStatus === 'OFFLINE' ? '离线' : row.runtimeStatus === 'UNREACHABLE' ? '不可达' : '未知' }}</el-tag><span v-else>-</span></template></el-table-column>
-            <el-table-column v-if="canOperate" label="操作" width="100" fixed="right"><template #default="{ row }"><div class="operation-cell"><el-button link type="primary" :icon="Edit" @click="openEdit(row)">编辑</el-button></div></template></el-table-column>
+            <el-table-column label="运行" align="center" width="95" show-overflow-tooltip><template #default="{ row }"><el-tag v-if="row.runtimeStatus" :type="runtimeType(row.runtimeStatus)">{{ row.runtimeStatus === 'ONLINE' ? '在线' : row.runtimeStatus === 'OFFLINE' ? '离线' : row.runtimeStatus === 'UNREACHABLE' ? '不可达' : '未知' }}</el-tag><span v-else>-</span></template></el-table-column>
+            <el-table-column v-if="canOperate" label="操作" align="center" width="100" fixed="right"><template #default="{ row }"><div class="operation-cell"><el-button link type="primary" :icon="Edit" @click="openEdit(row)">编辑</el-button></div></template></el-table-column>
           </el-table>
         </div>
       </template>
@@ -541,7 +550,7 @@ onUnmounted(() => {
     <el-dialog v-model="modelDialogVisible" title="统一 DTU 配线架型号" width="min(700px, calc(100vw - 32px))">
       <el-descriptions :column="1" border><el-descriptions-item label="所属 DTU">{{ targetGroup?.dtu?.deviceId }}</el-descriptions-item><el-descriptions-item label="租户">{{ targetGroup?.dtu?.customerId || '-' }}</el-descriptions-item><el-descriptions-item label="活动配线架">{{ targetGroup?.activePanelCount || 0 }} 台</el-descriptions-item></el-descriptions>
       <el-form class="model-form" label-width="112px"><el-form-item label="目标配线架型号" required><el-select v-model="panelModelId" class="full" filterable><el-option v-for="model in panelModels" :key="model.id" :label="`${model.model_code} · ${model.port_count}口 · ${model.u_height}U`" :value="model.id" /></el-select></el-form-item><el-form-item label="影响说明"><div>仅可选择电子铜缆配线架。将更新所有活动配线架，并作为此 DTU 后续 MQTT 同步配线架的默认型号。</div><div v-if="selectedPanelModel" class="field-tip">目标：{{ selectedPanelModel.model_code }}，{{ selectedPanelModel.port_count }}口，{{ selectedPanelModel.u_height }}U。若造成机柜 U 位冲突或减少已关联端口，系统会拒绝提交。</div></el-form-item></el-form>
-      <el-table :data="targetGroup?.panels || []" size="small" border><el-table-column prop="deviceId" label="配线架" /><el-table-column label="RS485" width="180"><template #default="{ row }">位置 {{ row.chainPosition ?? '未上报' }} / 地址 {{ row.modbusAddress ?? '-' }}</template></el-table-column><el-table-column label="当前型号"><template #default="{ row }">{{ row.modelCode || '待完善' }}</template></el-table-column><el-table-column label="状态" width="90"><template #default="{ row }"><el-tag :type="row.panelActive ? 'success' : 'info'">{{ row.panelActive ? '活动' : '非活动' }}</el-tag></template></el-table-column></el-table>
+      <el-table :data="targetGroup?.panels || []" size="small" border><el-table-column prop="deviceId" label="配线架" min-width="170" show-overflow-tooltip /><el-table-column label="RS485" width="180"><template #default="{ row }">位置 {{ row.chainPosition ?? '未上报' }} / 地址 {{ row.modbusAddress ?? '-' }}</template></el-table-column><el-table-column label="当前型号" min-width="160" show-overflow-tooltip><template #default="{ row }">{{ row.modelCode || '待完善' }}</template></el-table-column><el-table-column label="状态" align="center" width="90"><template #default="{ row }"><el-tag :type="row.panelActive ? 'success' : 'info'">{{ row.panelActive ? '活动' : '非活动' }}</el-tag></template></el-table-column></el-table>
       <template #footer><el-button @click="modelDialogVisible = false">取消</el-button><el-button type="primary" :loading="saving" @click="savePanelModel">确认批量更新</el-button></template>
     </el-dialog>
   </section>
@@ -616,6 +625,7 @@ onUnmounted(() => {
 
 .operation-cell {
   display: flex;
+  justify-content: center;
   align-items: center;
   gap: 6px;
   white-space: nowrap;

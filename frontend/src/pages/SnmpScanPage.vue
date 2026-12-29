@@ -280,7 +280,7 @@ void loadJobs().then(schedule);
       <div v-if="preview.data.value">
         <h3>有效目标 · {{ preview.data.value.total }} 台</h3>
         <el-table :data="preview.data.value.records" max-height="275">
-          <el-table-column label="设备编码" prop="device_id" /><el-table-column label="管理 IP" prop="ip_address" />
+          <el-table-column label="设备编码" prop="device_id" min-width="160" show-overflow-tooltip /><el-table-column label="管理 IP" prop="ip_address" min-width="145" show-overflow-tooltip />
           <el-table-column label="SNMP" prop="snmp_version" width="85" />
         </el-table>
       </div>

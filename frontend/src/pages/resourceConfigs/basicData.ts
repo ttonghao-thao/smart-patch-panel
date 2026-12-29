@@ -9,13 +9,13 @@ function catalog(key: string, title: string, fields: CrudField[] = [], defaults:
     apiPath: '/system/' + key,
     writeRoles: ['SUPER_ADMIN', 'ADMIN'],
     columns: [
-      ...(icons ? [{ prop:'iconKey', label:'图标', width:80 }] : []),
-      { prop: 'code', label: '编码', width: 230 },
-      { prop: 'name', label: '名称' },
-      { prop: 'builtin', label: '内置', type: 'boolean' },
-      { prop: 'enabled', label: '已启用', type: 'boolean' },
-      { prop: 'sort_order', label: '排序' },
-      { prop: 'remark', label: '备注' }
+      ...(icons ? [{ prop: 'iconKey', label: '图标', width: 64, align: 'center' as const }] : []),
+      { prop: 'code', label: '编码', width: deviceTypes ? 230 : 160 },
+      { prop: 'name', label: '名称', minWidth: 180 },
+      { prop: 'builtin', label: '来源', width: 100, align: 'center', type: 'boolean' },
+      { prop: 'enabled', label: '状态', width: 88, align: 'center', type: 'boolean' },
+      { prop: 'sort_order', label: '排序', width: 72, align: 'center' },
+      { prop: 'remark', label: '备注', minWidth: 160 }
     ],
     fields: [
       { prop: 'code', label: '编码', required: true, readonlyOnEdit: true },

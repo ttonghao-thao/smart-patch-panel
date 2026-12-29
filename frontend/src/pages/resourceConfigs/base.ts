@@ -7,9 +7,9 @@ export const baseResourceConfigs: ResourceConfigMap = {
       apiPath: '/system/device-brands',
       description: '维护交换机设备商；品牌编号和品牌名称均不可重复',
       columns: [
-        { prop: 'code', label: '品牌编号' },
-        { prop: 'name', label: '品牌名称' },
-        { prop: 'remark', label: '备注' }
+        { prop: 'code', label: '品牌编号', width: 180 },
+        { prop: 'name', label: '品牌名称', minWidth: 200 },
+        { prop: 'remark', label: '备注', minWidth: 180 }
       ],
       fields: [
         { prop: 'code', label: '品牌编号', required: true, placeholder: '例如 HUAWEI' },
@@ -60,17 +60,17 @@ export const baseResourceConfigs: ResourceConfigMap = {
       title: '用户管理',
       apiPath: '/users',
       columns: [
-        { prop: 'username', label: '用户名' },
-        { prop: 'name', label: '姓名' },
-        { prop: 'role', label: '角色', options: [
+        { prop: 'username', label: '用户名', minWidth: 120 },
+        { prop: 'name', label: '姓名', minWidth: 110 },
+        { prop: 'role', label: '角色', width: 120, options: [
           { label: '超级管理员', value: 'SUPER_ADMIN' },
           { label: '普通管理员', value: 'ADMIN' },
           { label: '只读用户', value: 'VIEWER' }
         ] },
-        { prop: 'active', label: '状态', type: 'boolean', width: 100 },
-        { prop: 'menuPaths', label: '授权范围', width: 260 },
-        { prop: 'email', label: '邮箱' },
-        { prop: 'phone', label: '电话' }
+        { prop: 'active', label: '状态', width: 88, align: 'center', type: 'boolean' },
+        { prop: 'menuPaths', label: '授权范围', minWidth: 210 },
+        { prop: 'email', label: '邮箱', minWidth: 180 },
+        { prop: 'phone', label: '电话', width: 140 }
       ],
       fields: [
         { prop: 'username', label: '用户名', required: true },
@@ -93,7 +93,7 @@ export const baseResourceConfigs: ResourceConfigMap = {
       title: '楼栋管理',
       apiPath: '/buildings',
       columns: [
-        { prop: 'id', label: 'ID', width: 80 },
+        { prop: 'id', label: 'ID', minWidth: 80 },
         { prop: 'code', label: '楼栋编码' },
         { prop: 'name', label: '楼栋名称' },
         { prop: 'floorCount', label: '楼层数量' },
@@ -113,7 +113,7 @@ export const baseResourceConfigs: ResourceConfigMap = {
       title: '楼层管理',
       apiPath: '/floors',
       columns: [
-        { prop: 'id', label: 'ID', width: 80 },
+        { prop: 'id', label: 'ID', minWidth: 80 },
         { prop: 'buildingId', label: '楼栋编码', lookupApiPath: '/buildings', lookupLabelFields: ['code', 'name'] },
         { prop: 'name', label: '楼层名称' },
         { prop: 'floorNo', label: '楼层号' },
@@ -137,7 +137,7 @@ export const baseResourceConfigs: ResourceConfigMap = {
       title: '房间管理',
       apiPath: '/rooms',
       columns: [
-        { prop: 'id', label: 'ID', width: 80 },
+        { prop: 'id', label: 'ID', minWidth: 80 },
         { prop: 'floorId', label: '楼栋编码 / 楼层', lookupApiPath: '/floors/options', lookupLabelFields: ['buildingCode', 'name', 'floorNo'] },
         { prop: 'code', label: '房间编码' },
         { prop: 'name', label: '房间名称' },
@@ -164,7 +164,7 @@ export const baseResourceConfigs: ResourceConfigMap = {
       title: '机柜管理',
       apiPath: '/racks',
       columns: [
-        { prop: 'id', label: 'ID', width: 80 },
+        { prop: 'id', label: 'ID', minWidth: 80 },
         { prop: 'roomId', label: '房间 ID' },
         { prop: 'code', label: '机柜编码' },
         { prop: 'name', label: '机柜名称' },
@@ -199,7 +199,7 @@ export const baseResourceConfigs: ResourceConfigMap = {
       title: '设备管理',
       apiPath: '/devices',
       columns: [
-        { prop: 'id', label: 'ID', width: 80 },
+        { prop: 'id', label: 'ID', minWidth: 80 },
         { prop: 'rackId', label: '机柜 ID' },
         { prop: 'deviceId', label: '设备ID' },
         { prop: 'deviceType', label: '类型' },
@@ -243,7 +243,7 @@ export const baseResourceConfigs: ResourceConfigMap = {
       title: '信息点管理',
       apiPath: '/info-points',
       columns: [
-        { prop: 'id', label: 'ID', width: 80 },
+        { prop: 'id', label: 'ID', minWidth: 80 },
         { prop: 'floorId', label: '楼栋编码 / 楼层', lookupApiPath: '/floors/options', lookupLabelFields: ['buildingCode', 'name', 'floorNo'] },
         { prop: 'roomId', label: '房间 ID' },
         { prop: 'code', label: '信息点ID' },

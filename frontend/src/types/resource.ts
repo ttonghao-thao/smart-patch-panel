@@ -28,6 +28,8 @@ export interface CrudColumn {
   prop: string;
   label: string;
   width?: number | string;
+  minWidth?: number | string;
+  align?: 'left' | 'center' | 'right';
   type?: 'boolean' | 'datetime';
   options?: SelectOption[];
   lookupApiPath?: string;

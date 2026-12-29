@@ -6,7 +6,7 @@ export const phase2ResourceConfigs: ResourceConfigMap = {
       apiPath: '/phase2/dtus',
       readOnly: true,
       columns: [
-        { prop: 'id', label: 'ID', width: 80 },
+        { prop: 'id', label: 'ID', minWidth: 80 },
         { prop: 'code', label: '编码' },
         { prop: 'name', label: '名称' },
         { prop: 'ip_address', label: 'IP' },
@@ -31,16 +31,16 @@ export const phase2ResourceConfigs: ResourceConfigMap = {
       defaultsApiPath: '/system/mqtt-configs/defaults',
       description: '维护 smart-patch-panel MQTT 客户端；同时只能启用一条运行配置，启用新配置会自动停用原配置',
       columns: [
-        { prop: 'broker_uri', label: 'Broker URI', width: 190 },
-        { prop: 'customer_id', label: '租户ID', width: 150 },
-        { prop: 'enabled', label: '是否启用', width: 100, type: 'boolean' },
-        { prop: 'mqtt_status', label: '连接 / 探测', width: 130, options: [
+        { prop: 'broker_uri', label: 'Broker URI', minWidth: 168 },
+        { prop: 'customer_id', label: '租户ID', minWidth: 100 },
+        { prop: 'enabled', label: '状态', width: 80, align: 'center', type: 'boolean' },
+        { prop: 'mqtt_status', label: '连接 / 探测', width: 100, align: 'center', options: [
           { label: '正常', value: 'NORMAL' },
           { label: '异常', value: 'ABNORMAL' },
           { label: '未测试', value: 'UNKNOWN' }
         ] },
-        { prop: 'last_tested_at', label: '状态时间', width: 175, type: 'datetime' },
-        { prop: 'last_test_message', label: '连接说明', width: 280 }
+        { prop: 'last_tested_at', label: '状态时间', width: 170, type: 'datetime' },
+        { prop: 'last_test_message', label: '连接说明', minWidth: 170 }
       ],
       fields: [
         { prop: 'client_id', label: '客户端 ID', required: true, readonly: true, placeholder: '本系统全局唯一，取自环境变量 APP_MQTT_CLIENT_ID，新增与编辑均只读' },
@@ -63,7 +63,7 @@ export const phase2ResourceConfigs: ResourceConfigMap = {
       apiPath: '/phase2/dtu-bindings',
       description: '绑定 DTU、机柜和智能配线架设备',
       columns: [
-        { prop: 'id', label: 'ID', width: 80 },
+        { prop: 'id', label: 'ID', minWidth: 80 },
         { prop: 'dtu_id', label: 'DTU ID' },
         { prop: 'rack_id', label: '机柜 ID' },
         { prop: 'device_id', label: '配线架设备 ID' },
@@ -82,13 +82,14 @@ export const phase2ResourceConfigs: ResourceConfigMap = {
       apiPath: '/phase2/commands',
       readOnly: true,
       description: '只读展示控制接口产生的真实指令记录；下发请使用受控业务入口',
+      operationWidth: 108,
       columns: [
-        { prop: 'id', label: 'ID', width: 80 },
-        { prop: 'command_no', label: '指令编号' },
-        { prop: 'command_type', label: '类型' },
-        { prop: 'target_type', label: '目标类型' },
-        { prop: 'status', label: '状态' },
-        { prop: 'issued_by', label: '下发人' }
+        { prop: 'id', label: 'ID', width: 80, align: 'center' },
+        { prop: 'command_no', label: '指令编号', minWidth: 200 },
+        { prop: 'command_type', label: '类型', minWidth: 156 },
+        { prop: 'target_type', label: '目标类型', minWidth: 130 },
+        { prop: 'status', label: '状态', width: 130, align: 'center' },
+        { prop: 'issued_by', label: '下发人', minWidth: 110 }
       ],
       fields: [
         { prop: 'command_no', label: '指令编号', required: true },
@@ -117,10 +118,10 @@ export const phase2ResourceConfigs: ResourceConfigMap = {
       description: '记录指令状态变化和执行结果',
       readOnly: true,
       columns: [
-        { prop: 'id', label: 'ID', width: 80 },
-        { prop: 'command_id', label: '指令 ID' },
-        { prop: 'status', label: '状态' },
-        { prop: 'message', label: '消息' }
+        { prop: 'id', label: 'ID', width: 80, align: 'center' },
+        { prop: 'command_id', label: '指令 ID', width: 110, align: 'center' },
+        { prop: 'status', label: '状态', width: 130, align: 'center' },
+        { prop: 'message', label: '消息', minWidth: 260 }
       ],
       fields: [
         { prop: 'command_id', label: '指令 ID', type: 'number', required: true },
@@ -133,7 +134,7 @@ export const phase2ResourceConfigs: ResourceConfigMap = {
       apiPath: '/phase2/alerts',
       readOnly: true,
       columns: [
-        { prop: 'id', label: 'ID', width: 80 },
+        { prop: 'id', label: 'ID', minWidth: 80 },
         { prop: 'alert_no', label: '告警编号' },
         { prop: 'alert_type', label: '类型' },
         { prop: 'severity', label: '级别' },
@@ -154,7 +155,7 @@ export const phase2ResourceConfigs: ResourceConfigMap = {
       title: '设备品牌',
       apiPath: '/phase2/device-brands',
       columns: [
-        { prop: 'id', label: 'ID', width: 80 },
+        { prop: 'id', label: 'ID', minWidth: 80 },
         { prop: 'code', label: '品牌编号' },
         { prop: 'name', label: '品牌名称' },
         { prop: 'remark', label: '备注' }
@@ -171,7 +172,7 @@ export const phase2ResourceConfigs: ResourceConfigMap = {
       apiPath: '/phase2/device-models',
       readOnly: true,
       columns: [
-        { prop: 'id', label: 'ID', width: 80 },
+        { prop: 'id', label: 'ID', minWidth: 80 },
         { prop: 'brand_id', label: '品牌 ID' },
         { prop: 'model_code', label: '设备型号' },
         { prop: 'device_category', label: '类别' },
@@ -207,7 +208,7 @@ export const phase2ResourceConfigs: ResourceConfigMap = {
       readOnly: true,
       description: '维护设备型号前面板端口坐标',
       columns: [
-        { prop: 'id', label: 'ID', width: 80 },
+        { prop: 'id', label: 'ID', minWidth: 80 },
         { prop: 'model_id', label: '型号 ID' },
         { prop: 'port_name', label: '端口名' },
         { prop: 'port_type', label: '类型' },
@@ -236,12 +237,13 @@ export const phase2ResourceConfigs: ResourceConfigMap = {
       title: '邮件通知配置',
       apiPath: '/phase2/notification-configs',
       description: '配置 SMTP 后，告警会推送给已绑定邮箱的启用用户',
+      operationWidth: 244,
       columns: [
-        { prop: 'id', label: 'ID', width: 80 },
-        { prop: 'config_key', label: '配置键' },
-        { prop: 'smtp_host', label: 'SMTP' },
-        { prop: 'from_address', label: '发件人' },
-        { prop: 'enabled', label: '启用', type: 'boolean' }
+        { prop: 'id', label: 'ID', width: 80, align: 'center' },
+        { prop: 'config_key', label: '配置键', minWidth: 150 },
+        { prop: 'smtp_host', label: 'SMTP', minWidth: 190 },
+        { prop: 'from_address', label: '发件人', minWidth: 210 },
+        { prop: 'enabled', label: '启用', width: 88, align: 'center', type: 'boolean' }
       ],
       fields: [
         { prop: 'config_key', label: '配置键', required: true },
@@ -267,15 +269,15 @@ export const phase2ResourceConfigs: ResourceConfigMap = {
       apiPath: '/system/notifications',
       readOnly: true,
       columns: [
-        { prop: 'created_at', label: '记录时间', width: 175, type: 'datetime' },
-        { prop: 'target_email', label: '目标邮箱', width: 190 },
-        { prop: 'status', label: '投递阶段', width: 130, options: [
+        { prop: 'created_at', label: '记录时间', width: 176, type: 'datetime' },
+        { prop: 'target_email', label: '目标邮箱', minWidth: 190 },
+        { prop: 'status', label: '投递阶段', width: 130, align: 'center', options: [
           { value: 'pending', label: '待发送' }, { value: 'success', label: 'SMTP 已接受' },
           { value: 'failed', label: '失败' }, { value: 'skipped', label: '已跳过' }
         ] },
-        { prop: 'error_message', label: '失败原因', width: 210 },
-        { prop: 'title', label: '标题', width: 170 },
-        { prop: 'sent_at', label: 'SMTP 接受时间', width: 175, type: 'datetime' }
+        { prop: 'error_message', label: '失败原因', minWidth: 210 },
+        { prop: 'title', label: '标题', minWidth: 180 },
+        { prop: 'sent_at', label: 'SMTP 接受时间', width: 176, type: 'datetime' }
       ],
       fields: [
         { prop: 'event_type', label: '事件', required: true },
@@ -291,7 +293,7 @@ export const phase2ResourceConfigs: ResourceConfigMap = {
       title: '帮助文档',
       apiPath: '/phase2/help-documents',
       columns: [
-        { prop: 'id', label: 'ID', width: 80 },
+        { prop: 'id', label: 'ID', minWidth: 80 },
         { prop: 'doc_key', label: '文档键' },
         { prop: 'title', label: '标题' },
         { prop: 'sort_order', label: '排序' }

@@ -1489,8 +1489,8 @@ function readError(error: unknown) {
       class="import-preview-table"
       :row-class-name="staticLinkRowClass"
     >
-      <el-table-column prop="rowIndex" label="行号" width="72" fixed />
-      <el-table-column label="状态" width="86" fixed>
+      <el-table-column prop="rowIndex" label="行号" align="center" width="72" fixed />
+      <el-table-column label="状态" align="center" width="86" fixed>
         <template #default="{ row }">
           <el-tag :type="row.valid ? 'success' : 'danger'" size="small">{{ row.valid ? '通过' : '错误' }}</el-tag>
         </template>

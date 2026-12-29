@@ -57,9 +57,9 @@ async function change(action: string, rack?: DomainRack) {
         <el-button link @click="emit('locate',row.rack_id); visible=false">{{ row.path }}</el-button>
       </template></el-table-column>
       <el-table-column label="来源 / 实控面板" min-width="130"><template #default="{row}">{{ sourceLabel(members.get(row.rack_id)) }} · {{ members.get(row.rack_id)?.panel_count || 0 }}</template></el-table-column>
-      <el-table-column label="本域交换机" width="100"><template #default="{row}">{{ row.default_dtu_id === controller ? row.switch_count : 0 }}</template></el-table-column>
+      <el-table-column label="本域交换机" align="center" width="100"><template #default="{row}">{{ row.default_dtu_id === controller ? row.switch_count : 0 }}</template></el-table-column>
       <el-table-column label="默认域 / 候选" min-width="120"><template #default="{row}">{{ row.domain_label }}<br>{{ row.domains }}</template></el-table-column>
-      <el-table-column v-if="canOperate" label="操作" width="200"><template #default="{row}">
+      <el-table-column v-if="canOperate" label="操作" align="center" width="200"><template #default="{row}">
         <el-button v-if="members.get(row.rack_id)?.sources.includes('MANUAL')" link type="danger" @click="change('REMOVE',row)">解除人工关联</el-button>
         <el-button v-else link type="primary" @click="change('ADD',row)">添加关联</el-button>
         <el-button v-if="members.has(row.rack_id) && row.explicit_default !== controller" link type="primary" @click="change('DEFAULT',row)">设默认</el-button>

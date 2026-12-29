@@ -5,13 +5,14 @@ export const phase3ResourceConfigs: ResourceConfigMap = {
     title: '工单管理',
     apiPath: '/phase3/work-orders',
     readOnly: true,
+    operationWidth: 100,
     columns: [
-      { prop: 'id', label: 'ID', width: 80 },
-      { prop: 'order_no', label: '工单号' },
-      { prop: 'title', label: '标题' },
-      { prop: 'priority', label: '优先级' },
-      { prop: 'assignee', label: '处理人' },
-      { prop: 'status', label: '状态' }
+      { prop: 'id', label: 'ID', width: 80, align: 'center' },
+      { prop: 'order_no', label: '工单号', minWidth: 180 },
+      { prop: 'title', label: '标题', minWidth: 210 },
+      { prop: 'priority', label: '优先级', width: 100, align: 'center' },
+      { prop: 'assignee', label: '处理人', minWidth: 120 },
+      { prop: 'status', label: '状态', width: 120, align: 'center' }
     ],
     fields: [
       { prop: 'order_no', label: '工单号', required: true },
@@ -31,11 +32,11 @@ export const phase3ResourceConfigs: ResourceConfigMap = {
     apiPath: '/phase3/work-order-logs',
     readOnly: true,
     columns: [
-      { prop: 'id', label: 'ID', width: 80 },
-      { prop: 'work_order_id', label: '工单 ID' },
-      { prop: 'action', label: '动作' },
-      { prop: 'operator_name', label: '操作人' },
-      { prop: 'message', label: '说明' }
+      { prop: 'id', label: 'ID', width: 80, align: 'center' },
+      { prop: 'work_order_id', label: '工单 ID', width: 110, align: 'center' },
+      { prop: 'action', label: '动作', minWidth: 130 },
+      { prop: 'operator_name', label: '操作人', minWidth: 110 },
+      { prop: 'message', label: '说明', minWidth: 240 }
     ],
     fields: [
       { prop: 'work_order_id', label: '工单 ID', type: 'number', required: true },

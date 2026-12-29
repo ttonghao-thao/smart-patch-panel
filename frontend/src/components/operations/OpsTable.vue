@@ -104,7 +104,8 @@ onBeforeUnmount(() => {
       @header-dragend="resize" @selection-change="(rows: OpsRow[]) => emit('selection', rows)">
       <el-table-column v-if="selectable" type="selection" width="42" :selectable="selectable" />
       <el-table-column v-for="column in ordered.filter(visible)" :key="column.key" :prop="column.key"
-        :label="column.label" :width="preference(column.key)?.width" :min-width="column.width || 100"
+        :label="column.label" :align="column.display === 'status' || column.key === 'actions' ? 'center' : 'left'"
+        :width="preference(column.key)?.width ?? (column.display || column.key === 'actions' ? column.width : undefined)" :min-width="column.width || 100"
         :show-overflow-tooltip="!column.display && column.key !== 'actions'">
         <template #default="{ row }">
           <slot :name="column.key" :row="row">

@@ -436,14 +436,16 @@ onUnmounted(() => {
           <template #default="{ row }">
             <div class="device-cell">
               <span class="device-avatar">{{ String(row.code || 'DTU').slice(-3) }}</span>
-              <span><strong>{{ row.code }}</strong><small>{{ row.name || '未命名 DTU' }}</small></span>
+              <el-tooltip :content="[row.code, row.name].filter(Boolean).join(' · ')" :show-after="350">
+                <span class="device-identity"><strong>{{ row.code }}</strong><small>{{ row.name || '未命名 DTU' }}</small></span>
+              </el-tooltip>
             </div>
           </template>
         </el-table-column>
-        <el-table-column prop="customer_id" label="customer_id" min-width="140">
+        <el-table-column prop="customer_id" label="customer_id" min-width="140" show-overflow-tooltip>
           <template #default="{ row }"><code>{{ row.customer_id || '-' }}</code></template>
         </el-table-column>
-        <el-table-column label="在线" width="90">
+        <el-table-column label="在线" align="center" width="108">
           <template #default="{ row }"><el-tag :type="onlineTag(row.online_status)" size="small">{{ row.online_status || 'UNKNOWN' }}</el-tag></template>
         </el-table-column>
         <el-table-column label="当前版本" min-width="120">
@@ -458,10 +460,10 @@ onUnmounted(() => {
         <el-table-column label="校验值" min-width="150">
           <template #default><span class="checksum" :title="firmwarePackage?.checksum">{{ shortChecksum(firmwarePackage?.checksum) }}</span></template>
         </el-table-column>
-        <el-table-column label="强制" width="75">
+        <el-table-column label="强制" align="center" width="75">
           <template #default>{{ forceUpgrade ? '是' : '否' }}</template>
         </el-table-column>
-        <el-table-column label="状态" min-width="190">
+        <el-table-column label="状态" align="center" min-width="190">
           <template #default="{ row }">
             <div class="ota-state-cell">
               <span><el-tag :type="otaTag(row.uiStatus)" size="small">{{ row.awaitingReport ? '已下发，等待设备上报' : otaLabel(row.uiStatus) }}</el-tag></span>
@@ -469,7 +471,7 @@ onUnmounted(() => {
             </div>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="170" fixed="right">
+        <el-table-column label="操作" align="center" :width="canOperate ? 164 : 96" fixed="right">
           <template #default="{ row }">
             <div class="row-actions">
               <el-button size="small" :icon="View" @click="openDetail(row)">详情</el-button>
@@ -505,6 +507,7 @@ onUnmounted(() => {
     <el-empty v-if="!detailRow" description="设备已不在当前监控列表中" />
     <el-descriptions v-else class="detail-fields" :column="2" border>
       <el-descriptions-item label="DTU ID">{{ detailRow.code }}</el-descriptions-item>
+      <el-descriptions-item label="设备名称">{{ detailRow.name || '—' }}</el-descriptions-item>
 
       <el-descriptions-item label="当前版本">{{ detailRow.firmware_version || '-' }}</el-descriptions-item>
       <el-descriptions-item label="目标版本">{{ localTargets[detailRow.id] || detailRow.target_firmware_version || '未上报' }}</el-descriptions-item>
@@ -607,10 +610,24 @@ onUnmounted(() => {
   font-weight: 700;
 }
 
-.device-cell > span:last-child {
+.device-identity {
   display: grid;
-  gap: 2px;
+  min-width: 0;
+  line-height: 18px;
 }
+
+.device-identity > * {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.row-actions {
+  justify-content: center;
+  gap: 8px;
+}
+
+.row-actions .el-button + .el-button { margin-left: 0; }
 
 .device-cell small {
   color: #94a3b8;

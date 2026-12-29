@@ -988,7 +988,7 @@ async function removeLink(link: PortLink) {
         <el-table-column label="映射状态" min-width="115" show-overflow-tooltip>
           <template #default="{row}">{{ !row.port_b_id || row.verification_state === 'PASSIVE' ? 'RFID 不适用' : row.mapping_version ? mappingStatusLabel(row.mapping_sync_status) : '未配置' }}</template>
         </el-table-column>
-        <el-table-column label="操作" width="116" fixed="right">
+        <el-table-column label="操作" align="center" width="116" fixed="right">
           <template #default="{row}">
             <el-button link type="primary" @click.stop="chooseLink(row)">定位</el-button>
             <el-button link type="primary" @click.stop="chooseLink(row); diagnosticId=row.id">详情</el-button>
@@ -1068,7 +1068,7 @@ async function removeLink(link: PortLink) {
           <el-table-column label="硬件采样时间" min-width="148"><template #default="{row}">{{ new Date(row.physical_payload_timestamp).toLocaleString() }}</template></el-table-column>
           <el-table-column label="原期望 UID" min-width="152"><template #default="{row}">{{ row.expected_jumper_uid || '未设置' }}</template></el-table-column>
           <el-table-column label="实测 → 新期望 UID" min-width="156"><template #default="{row}">{{ row.observed_uid || '空端口' }}</template></el-table-column>
-          <el-table-column label="操作" width="80"><template #default="{row}">
+          <el-table-column label="操作" align="center" width="80"><template #default="{row}">
             <el-tag :type="!row.observed_uid ? 'danger' : row.expected_jumper_uid === row.observed_uid ? 'info' : 'warning'">
               {{ !row.changed ? '保持' : row.observed_uid ? '更新' : '清除' }}
             </el-tag>

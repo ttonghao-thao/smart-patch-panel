@@ -104,11 +104,11 @@ watch(() => props.selectionRevision, () => { if (props.selection && props.canOpe
     </div>
     <el-alert v-if="error" :title="error" type="error" :closable="false" />
     <el-table :data="templates" empty-text="所选范围还没有自定义模板">
-      <el-table-column prop="templateName" label="模板" min-width="120" />
+      <el-table-column prop="templateName" label="模板" min-width="120" show-overflow-tooltip />
       <el-table-column label="类别" min-width="110"><template #default="{ row }">{{ categories[row.category] }}</template></el-table-column>
-      <el-table-column label="范围" width="115"><template #default="{ row }">{{ row.buildingId ? '楼栋' : '全局' }} · V{{ row.version }}</template></el-table-column>
-      <el-table-column prop="portCount" label="端口数" width="84" />
-      <el-table-column v-if="canOperate" label="操作" width="190">
+      <el-table-column label="范围" align="center" width="115"><template #default="{ row }">{{ row.buildingId ? '楼栋' : '全局' }} · V{{ row.version }}</template></el-table-column>
+      <el-table-column prop="portCount" label="端口数" align="center" width="84" />
+      <el-table-column v-if="canOperate" label="操作" align="center" width="190">
         <template #default="{ row }">
           <el-button link @click="edit(row)">编辑</el-button><el-button link @click="copy(row)">复制到当前范围</el-button>
           <el-button link type="danger" @click="remove(row)">停用</el-button>
@@ -121,9 +121,9 @@ watch(() => props.selectionRevision, () => { if (props.selection && props.canOpe
     <el-tabs>
       <el-tab-pane :label="`图例候选（${legends.length}）`">
         <el-table :data="legends" max-height="370">
-          <el-table-column label="图例说明" prop="label" min-width="160" />
-          <el-table-column label="类别"><template #default="{ row }">{{ categories[row.category] }}</template></el-table-column>
-          <el-table-column label="操作" width="180"><template #default="{ row }">
+          <el-table-column label="图例说明" prop="label" min-width="160" show-overflow-tooltip />
+          <el-table-column label="类别" min-width="115"><template #default="{ row }">{{ categories[row.category] }}</template></el-table-column>
+          <el-table-column label="操作" align="center" width="180"><template #default="{ row }">
             <el-button link @click="emit('locate', row.sheetKey, row.key)">定位</el-button>
             <el-button v-if="canOperate" link type="primary" @click="learnLegend(row)">确认并创建模板</el-button>
           </template></el-table-column>
@@ -131,10 +131,10 @@ watch(() => props.selectionRevision, () => { if (props.selection && props.canOpe
       </el-tab-pane>
       <el-tab-pane :label="`未知符号（${unknown.length} 组）`">
         <el-table :data="unknown" max-height="370">
-          <el-table-column prop="key" label="分组" min-width="175" />
-          <el-table-column prop="count" label="实例数" width="90" />
-          <el-table-column label="图块"><template #default="{ row }">{{ row.blockAliases.join('、') || '散线图形' }}</template></el-table-column>
-          <el-table-column label="操作" width="270"><template #default="{ row }">
+          <el-table-column prop="key" label="分组" min-width="175" show-overflow-tooltip />
+          <el-table-column prop="count" label="实例数" align="center" width="90" />
+          <el-table-column label="图块" min-width="160" show-overflow-tooltip><template #default="{ row }">{{ row.blockAliases.join('、') || '散线图形' }}</template></el-table-column>
+          <el-table-column label="操作" align="center" width="270"><template #default="{ row }">
             <el-button v-if="row.members[0]" link @click="emit('locate', row.members[0].sheetKey, row.members[0].key)">查看实例</el-button>
             <el-button v-if="canOperate" link type="primary" @click="learnUnknown(row)">学习为模板</el-button>
             <el-button v-if="canOperate && row.members[0]" link @click="emit('reprocess', row.members[0])">重新匹配本图</el-button>
@@ -153,7 +153,7 @@ watch(() => props.selectionRevision, () => { if (props.selection && props.canOpe
           <el-option v-for="building in buildings" :key="building.id" :label="building.name" :value="building.id" />
         </el-select>
       </el-form-item>
-      <el-form-item label="类别"><el-select v-model="form.category"><el-option v-for="(label, value) in categories" :key="value" :label="label" :value="value" /></el-select></el-form-item>
+      <el-form-item label="类别" min-width="115"><el-select v-model="form.category"><el-option v-for="(label, value) in categories" :key="value" :label="label" :value="value" /></el-select></el-form-item>
       <el-form-item v-if="form.category === 'INFORMATION_POINT'" label="信息点用途"><el-select v-model="form.serviceType"><el-option v-for="value in serviceTypes" :key="value" :label="value" :value="value" /></el-select></el-form-item>
       <el-form-item v-if="form.category === 'INFORMATION_POINT'" label="明确端口数"><el-input-number v-model="form.portCount" :min="1" :max="16" :precision="0" /></el-form-item>
       <el-form-item label="块名别名"><el-input v-model="blockAliases" placeholder="多个别名用逗号分隔" /></el-form-item>

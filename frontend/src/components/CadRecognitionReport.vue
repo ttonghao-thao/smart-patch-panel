@@ -117,8 +117,8 @@ watch(() => report.value?.adoptions, () => { choices.value = choices.value.filte
               <span v-for="(count, state) in sheet[kind]?.counts" :key="state" class="metric-item">{{ states[state] }} {{ count }}</span>
               <el-table v-if="sheet[kind]?.changes.length" :data="visibleChanges(sheet[kind].changes, pages[`${kind}:${sheet.sheetKey}`])" max-height="260">
                 <el-table-column label="差异" width="115"><template #default="{ row }">{{ states[row.state] }}</template></el-table-column>
-                <el-table-column label="候选"><template #default="{ row }">{{ row.label || row.key }}</template></el-table-column>
-                <el-table-column label="复核编号"><template #default="{ row }">{{ row.candidateIds.join('、') }}</template></el-table-column>
+                <el-table-column label="候选" min-width="160" show-overflow-tooltip><template #default="{ row }">{{ row.label || row.key }}</template></el-table-column>
+                <el-table-column label="复核编号" min-width="160" show-overflow-tooltip><template #default="{ row }">{{ row.candidateIds.join('、') }}</template></el-table-column>
                 <el-table-column label="选择" width="150" v-if="adoptable || report.adoptions?.length"><template #default="{ row }">
                   <el-checkbox :model-value="made(candidateChoice(sheet.sheetKey, kind, row)) || chosen(candidateChoice(sheet.sheetKey, kind, row))"
                     :disabled="!adoptable || made(candidateChoice(sheet.sheetKey, kind, row))"

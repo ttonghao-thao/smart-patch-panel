@@ -1789,16 +1789,28 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
     <el-card v-show="tab === 'tasks'" shadow="never">
       <el-table :data="jobs" max-height="300" @row-dblclick="(row: CadJob) => openJob(row.id)">
         <el-table-column prop="jobNo" label="任务号" min-width="206" show-overflow-tooltip />
-        <el-table-column prop="buildingName" label="目标楼栋" min-width="115" show-overflow-tooltip />
-        <el-table-column prop="originalFileName" label="CAD 文件" min-width="175" show-overflow-tooltip />
+        <el-table-column prop="buildingName" label="目标楼栋" min-width="140" show-overflow-tooltip />
+        <el-table-column prop="originalFileName" label="CAD 文件" min-width="190" show-overflow-tooltip />
         <el-table-column label="大小" width="98"><template #default="{ row }">{{ formatSize(row.fileSize) }}</template></el-table-column>
-        <el-table-column label="状态" width="98"><template #default="{ row }"><el-tag :type="statusType(row.status)">{{ statusLabels[row.status] || row.status }}</el-tag></template></el-table-column>
+        <el-table-column label="状态" align="center" width="98"><template #default="{ row }"><el-tag :type="statusType(row.status)">{{ statusLabels[row.status] || row.status }}</el-tag></template></el-table-column>
         <el-table-column label="进度" width="132"><template #default="{ row }"><span v-if="['NEEDS_REVIEW','READY_TO_PUBLISH','PUBLISHED'].includes(row.status)">识别完成</span><el-progress v-else :percentage="row.progress" /></template></el-table-column>
-        <el-table-column label="操作" width="300" fixed="right"><template #default="{ row }"><el-button link type="primary" @click="toggleJob(row)">{{ detail?.id === row.id ? '收起' : '查看' }}</el-button><el-button link type="primary" @click="showJob(row, true)">查看识别报告</el-button>
-          <el-button link type="primary" class="review-entry" :disabled="reviewBlocked(row)" @click="showJob(row, false)">进入复核</el-button>
-          <el-button v-if="canOperate" link type="danger" :loading="removingRecord === row.id"
-            :disabled="loading || saving || publishing || ['QUEUED', 'PARSING', 'PUBLISHING'].includes(row.status)"
-            @dblclick.stop @click.stop="removeRecord(row)">删除</el-button></template></el-table-column>
+        <el-table-column label="操作" align="center" :width="canOperate ? 190 : 228" fixed="right">
+          <template #default="{ row }">
+            <el-button link type="primary" @click="toggleJob(row)">{{ detail?.id === row.id ? '收起' : '查看' }}</el-button>
+            <el-button link type="primary" class="review-entry" :disabled="reviewBlocked(row)" @click="showJob(row, false)">进入复核</el-button>
+            <el-dropdown v-if="canOperate" trigger="click" style="margin-left: 12px; vertical-align: middle" @dblclick.stop>
+              <el-button link :loading="removingRecord === row.id">更多</el-button>
+              <template #dropdown>
+                <el-dropdown-menu>
+                  <el-dropdown-item @click="showJob(row, true)">查看识别报告</el-dropdown-item>
+                  <el-dropdown-item :disabled="loading || saving || publishing || ['QUEUED', 'PARSING', 'PUBLISHING'].includes(row.status)"
+                    @click="removeRecord(row)">删除</el-dropdown-item>
+                </el-dropdown-menu>
+              </template>
+            </el-dropdown>
+            <el-button v-else link type="primary" @click="showJob(row, true)">查看识别报告</el-button>
+          </template>
+        </el-table-column>
       </el-table>
     </el-card>
 
@@ -1841,8 +1853,8 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
         </el-select>
       </div>
       <el-table :data="displayLayers" max-height="560" empty-text="打开图纸任务后配置该图的 CAD 图层">
-        <el-table-column prop="layerName" label="源图层" min-width="160" />
-        <el-table-column prop="entityCount" label="图元数" width="87" />
+        <el-table-column prop="layerName" label="源图层" min-width="160" show-overflow-tooltip />
+        <el-table-column prop="entityCount" label="图元数" align="center" width="87" />
         <el-table-column label="分类" min-width="150"><template #default="{ row }">
           <el-select v-model="row.category" :disabled="!editable"><el-option v-for="(label, value) in layerCategory" :key="value" :label="label" :value="value" /></el-select>
         </template></el-table-column>
@@ -2342,7 +2354,7 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
         <el-table-column label="图纸标题" min-width="180"><template #default="{ row }"><el-input v-model="row.title" /></template></el-table-column>
         <el-table-column label="楼层号" width="100"><template #default="{ row }"><el-input-number v-model="row.floorNo" :controls="false" style="width: 80px" /></template></el-table-column>
         <el-table-column v-for="key in ['minX', 'minY', 'maxX', 'maxY']" :key="key" :label="key" width="145"><template #default="{ row }"><el-input-number v-model="row[key]" :controls="false" style="width: 125px" /></template></el-table-column>
-        <el-table-column label="操作" width="120"><template #default="{ row, $index }"><el-button link @click="regions.push({ ...row })">复制</el-button><el-button link @click="regions.splice($index, 1)">删除</el-button></template></el-table-column>
+        <el-table-column label="操作" align="center" width="120"><template #default="{ row, $index }"><el-button link @click="regions.push({ ...row })">复制</el-button><el-button link @click="regions.splice($index, 1)">删除</el-button></template></el-table-column>
       </el-table>
       <template #footer><el-button :disabled="!editable || dirty || !regions.length" @click="replaceRegions">按区域清单重新解析</el-button></template>
     </el-dialog>
@@ -2355,10 +2367,10 @@ onBeforeUnmount(() => pollTimer && window.clearTimeout(pollTimer));
         <el-button type="primary" :loading="ruleSaving" :disabled="!ruleForm.sourcePattern.trim()" @click="saveRule">{{ editingRuleId ? '保存修改' : '新增规则' }}</el-button>
       </el-form>
       <el-table :data="recognitionRules" max-height="360">
-        <el-table-column prop="sourcePattern" label="来源格式" min-width="180" />
-        <el-table-column prop="serviceType" label="信息点用途" min-width="160" />
-        <el-table-column label="状态" width="90"><template #default="{ row }"><el-tag :type="row.enabled ? 'success' : 'info'">{{ row.enabled ? '启用' : '停用' }}</el-tag></template></el-table-column>
-        <el-table-column label="操作" width="150"><template #default="{ row }"><el-button link @click="editRule(row)">编辑</el-button><el-button link type="danger" @click="deleteRule(row)">删除</el-button></template></el-table-column>
+        <el-table-column prop="sourcePattern" label="来源格式" min-width="180" show-overflow-tooltip />
+        <el-table-column prop="serviceType" label="信息点用途" min-width="160" show-overflow-tooltip />
+        <el-table-column label="状态" align="center" width="90"><template #default="{ row }"><el-tag :type="row.enabled ? 'success' : 'info'">{{ row.enabled ? '启用' : '停用' }}</el-tag></template></el-table-column>
+        <el-table-column label="操作" align="center" width="150"><template #default="{ row }"><el-button link @click="editRule(row)">编辑</el-button><el-button link type="danger" @click="deleteRule(row)">删除</el-button></template></el-table-column>
       </el-table>
     </el-dialog>
   </div>

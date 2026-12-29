@@ -72,7 +72,12 @@ test('failed and cancelled jobs keep diagnostics but cannot enter review', async
     const entry = row.getByRole('button', { name: '进入复核' });
     await expect(entry).toBeDisabled();
     await expect(entry).toHaveCSS('color', 'rgb(192, 196, 204)');
-    await expect(row.getByRole('button', { name: '查看识别报告' })).toBeEnabled();
+    await row.getByRole('button', { name: '更多' }).click();
+    const report = page.getByRole('menuitem', { name: '查看识别报告' });
+    await expect(report).toBeVisible();
+    await expect(report).toBeEnabled();
+    await row.getByRole('button', { name: '更多' }).click();
+    await expect(report).toBeHidden();
     if (job.id === 41) await row.getByRole('button', { name: '查看', exact: true }).click();
     await expect(row.getByRole('button', { name: '收起' })).toBeVisible();
     await expect(page.getByRole('tab', { name: '图纸复核' })).toHaveClass(/is-disabled/);

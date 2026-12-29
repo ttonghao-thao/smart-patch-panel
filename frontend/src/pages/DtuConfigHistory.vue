@@ -205,12 +205,12 @@ function evidence(attempt: Attempt) {
     <template v-if="legacy">
       <el-alert title="旧记录可查阅已有下发事实。原始目标快照缺失，禁止按旧记录重试。" :closable="false" type="info" />
       <el-table :data="oldRows" v-loading="loading">
-        <el-table-column prop="message_id" label="原始消息／指令编号" min-width="220" />
-        <el-table-column prop="customer_id" label="租户" />
-        <el-table-column prop="config_version" label="版本" />
-        <el-table-column prop="dtu_code" label="设备" />
-        <el-table-column prop="transport_status" label="原记录状态" />
-        <el-table-column prop="created_at" label="记录时间" min-width="170" />
+        <el-table-column prop="message_id" label="原始消息／指令编号" min-width="220" show-overflow-tooltip />
+        <el-table-column prop="customer_id" label="租户" min-width="132" show-overflow-tooltip />
+        <el-table-column prop="config_version" label="版本" min-width="120" show-overflow-tooltip />
+        <el-table-column prop="dtu_code" label="设备" min-width="150" show-overflow-tooltip />
+        <el-table-column prop="transport_status" label="原记录状态" width="156" show-overflow-tooltip />
+        <el-table-column prop="created_at" label="记录时间" min-width="170" show-overflow-tooltip />
       </el-table>
     </template>
     <template v-else>
@@ -228,16 +228,16 @@ function evidence(attempt: Attempt) {
         <el-button type="primary" @click="reloadFirst">查询</el-button>
       </div>
       <el-table :data="rows" v-loading="loading" empty-text="暂无配置任务">
-        <el-table-column label="任务编号" min-width="100"><template #default="{ row }"><el-button link type="primary" @click="router.push(base + '/' + row.id)">{{ row.task_no }}</el-button></template></el-table-column>
-        <el-table-column prop="customer_id" label="租户" min-width="100" />
-        <el-table-column prop="config_version" label="配置版本" min-width="100" />
-        <el-table-column label="范围" width="90"><template #default="{ row }">{{ row.scope === 'ALL' ? '全部' : '指定' }}</template></el-table-column>
+        <el-table-column label="任务编号" min-width="190" show-overflow-tooltip><template #default="{ row }"><el-button link type="primary" @click="router.push(base + '/' + row.id)">{{ row.task_no }}</el-button></template></el-table-column>
+        <el-table-column prop="customer_id" label="租户" min-width="100" show-overflow-tooltip />
+        <el-table-column prop="config_version" label="配置版本" min-width="100" show-overflow-tooltip />
+        <el-table-column label="范围" align="center" width="90"><template #default="{ row }">{{ row.scope === 'ALL' ? '全部' : '指定' }}</template></el-table-column>
         <el-table-column label="目标 / 成功 / 失败 / 未知 / 等待" min-width="215"><template #default="{ row }">{{ row.target_count }} / {{ row.success_count }} / {{ row.failed_count }} / {{ row.unknown_count }} / {{ row.waiting_count }}</template></el-table-column>
-        <el-table-column label="状态" width="105"><template #default="{ row }">{{ taskStates[row.status] || row.status }}</template></el-table-column>
-        <el-table-column prop="issued_by" label="操作人" width="100" />
-        <el-table-column prop="created_at" label="创建时间" min-width="175" />
-        <el-table-column prop="last_retry_at" label="最近重试" min-width="175" />
-        <el-table-column label="操作" width="145"><template #default="{ row }"><el-tooltip v-if="hasRetry(row)" :content="retryClosed" placement="top"><span><el-button link type="primary" disabled>重试失败及未知</el-button></span></el-tooltip></template></el-table-column>
+        <el-table-column label="状态" align="center" width="105"><template #default="{ row }">{{ taskStates[row.status] || row.status }}</template></el-table-column>
+        <el-table-column prop="issued_by" label="操作人" width="100" show-overflow-tooltip />
+        <el-table-column prop="created_at" label="创建时间" width="176" show-overflow-tooltip />
+        <el-table-column prop="last_retry_at" label="最近重试" width="176" show-overflow-tooltip />
+        <el-table-column label="操作" align="center" width="145"><template #default="{ row }"><el-tooltip v-if="hasRetry(row)" :content="retryClosed" placement="top"><span><el-button link type="primary" disabled>重试失败及未知</el-button></span></el-tooltip></template></el-table-column>
       </el-table>
     </template>
   </template>
@@ -269,12 +269,12 @@ function evidence(attempt: Attempt) {
         <el-tooltip v-if="hasRetry(task)" :content="retryClosed" placement="top"><span><el-button type="primary" disabled>重试失败及未知</el-button></span></el-tooltip>
       </div>
       <el-table :data="targets" row-key="id" v-loading="loading">
-        <el-table-column prop="dtu_code" label="设备编号" min-width="140" />
-        <el-table-column prop="dtu_name" label="名称" min-width="110" />
-        <el-table-column label="执行状态" min-width="110"><template #default="{ row }">{{ targetStates[row.status] }}</template></el-table-column>
-        <el-table-column prop="attempt_no" label="尝试次数" width="100" />
-        <el-table-column prop="actual_version" label="回包报告版本" min-width="125" />
-        <el-table-column label="操作" width="150"><template #default="{ row }">
+        <el-table-column prop="dtu_code" label="设备编号" min-width="140" show-overflow-tooltip />
+        <el-table-column prop="dtu_name" label="名称" min-width="160" show-overflow-tooltip />
+        <el-table-column label="执行状态" align="center" min-width="110"><template #default="{ row }">{{ targetStates[row.status] }}</template></el-table-column>
+        <el-table-column prop="attempt_no" label="尝试次数" align="center" width="100" />
+        <el-table-column prop="actual_version" label="回包报告版本" min-width="125" show-overflow-tooltip />
+        <el-table-column label="操作" align="center" width="150"><template #default="{ row }">
           <el-button link type="primary" @click="showAttempts(row)">尝试记录</el-button>
         </template></el-table-column>
       </el-table>
@@ -291,14 +291,14 @@ function evidence(attempt: Attempt) {
           <pre>{{ evidence(row) }}</pre>
         </div>
       </template></el-table-column>
-      <el-table-column prop="round_no" label="轮次" width="70" />
-      <el-table-column prop="attempt_no" label="尝试" width="70" />
-      <el-table-column label="执行状态" min-width="100"><template #default="{ row }">{{ targetStates[row.status] }}</template></el-table-column>
-      <el-table-column prop="issued_by" label="操作人" width="100" />
-      <el-table-column prop="published_at" label="发送时间" min-width="165" />
-      <el-table-column prop="responded_at" label="响应时间" min-width="165" />
-      <el-table-column prop="error_code" label="错误码" width="85" />
-      <el-table-column prop="error_message" label="原因" min-width="135" />
+      <el-table-column prop="round_no" label="轮次" align="center" width="70" />
+      <el-table-column prop="attempt_no" label="尝试" align="center" width="70" />
+      <el-table-column label="执行状态" align="center" min-width="100"><template #default="{ row }">{{ targetStates[row.status] }}</template></el-table-column>
+      <el-table-column prop="issued_by" label="操作人" width="100" show-overflow-tooltip />
+      <el-table-column prop="published_at" label="发送时间" min-width="165" show-overflow-tooltip />
+      <el-table-column prop="responded_at" label="响应时间" min-width="165" show-overflow-tooltip />
+      <el-table-column prop="error_code" label="错误码" min-width="150" show-overflow-tooltip />
+      <el-table-column prop="error_message" label="原因" min-width="210" show-overflow-tooltip />
     </el-table>
     <el-pagination v-model:current-page="attemptPage" :page-size="pageSize" :total="attemptTotal" layout="total, prev, pager, next" @current-change="loadAttempts" />
   </el-dialog>
@@ -307,7 +307,7 @@ function evidence(attempt: Attempt) {
       <p>{{ preview.task.task_no }} · 版本 {{ preview.task.config_version }} · 可重试 {{ picked.length }} 台</p>
       <pre>{{ JSON.stringify(preview.task.items, null, 2) }}</pre>
       <el-table :data="preview.targets" max-height="320">
-        <el-table-column prop="dtu_code" label="设备" />
+        <el-table-column prop="dtu_code" label="设备" min-width="150" show-overflow-tooltip />
         <el-table-column label="资格" min-width="230"><template #default="{ row }">{{ row.reason || '可定向重试' }}</template></el-table-column>
       </el-table>
       <el-checkbox v-if="preview.task.force_apply" v-model="confirmForce">确认原任务强制应用，相同配置版本也会重新应用</el-checkbox>

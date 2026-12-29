@@ -60,14 +60,17 @@ test('告警关闭前确认对象，取消不提交，已关闭行只保留详�
   });
   await page.goto('/phase2/alerts');
   await expect(page.locator('tr').filter({ hasText: 'LAB-1' }).getByRole('button')).toHaveText(['详情']);
-  const close = page.locator('tr').filter({ hasText: 'LAB-0' }).getByText('关闭');
+  const close = async () => {
+    await page.locator('tr').filter({ hasText: 'LAB-0' }).getByText('更多').click();
+    await page.getByRole('menuitem', { name: '关闭' }).click();
+  };
   const box = page.locator('.el-message-box:visible');
-  await close.click();
+  await close();
   await expect(box).toContainText('LAB-0 · 端口告警');
   await box.getByText('取消').click();
   await expect(box).toHaveCount(0);
   expect(requests).toBe(0);
-  await close.click();
+  await close();
   await box.locator('.el-message-box__btns').getByText('关闭').click();
   await expect.poll(() => requests).toBe(1);
 });

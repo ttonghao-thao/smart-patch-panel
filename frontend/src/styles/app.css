@@ -290,6 +290,24 @@ body {
   width: 100%;
 }
 
+@media (max-width: 760px) {
+  .pagination-row .el-pagination {
+    max-width: 100%;
+    flex-wrap: wrap;
+    row-gap: 6px;
+    justify-content: center;
+  }
+}
+
+@media (max-width: 480px) {
+  .pagination-row .el-pagination__total { flex: 1 0 30%; }
+  .pagination-row .el-pagination__sizes { flex: 1 0 52%; }
+  .pagination-row .el-pager {
+    max-width: calc(100% - 64px);
+    overflow-x: auto;
+  }
+}
+
 .pagination-row {
   display: flex;
   justify-content: flex-end;
@@ -439,6 +457,7 @@ body {
 
 .crud-operation-actions {
   display: flex;
+  justify-content: center;
   align-items: center;
   flex-wrap: nowrap;
   gap: 8px;
@@ -455,15 +474,21 @@ body {
 }
 
 .crud-operation-actions--equal .el-button {
+  padding-inline: 0;
   flex: 1 1 0;
   min-width: 0;
 }
 
-.cell-text {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.workspace .el-table:not(.el-table--small, .ui-table) .el-table__row > td.el-table__cell:not(.el-table__expanded-cell) {
+  height: 40px;
+  padding-block: 4px;
+}
+
+.table-cell-preview .el-message-box__message {
+  max-height: 60vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 
 .crud-form {

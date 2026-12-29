@@ -184,28 +184,34 @@ onUnmounted(() => {
     <el-table v-loading="loading" :data="alerts" border stripe>
       <el-table-column prop="alert_no" label="编号" min-width="158" show-overflow-tooltip />
       <el-table-column prop="alert_type" label="类型" min-width="140" show-overflow-tooltip />
-      <el-table-column prop="severity" label="级别" />
-      <el-table-column prop="title" label="标题" min-width="210" />
-      <el-table-column prop="lifecycle_status" label="闭环状态">
+      <el-table-column prop="severity" label="级别" width="112" align="center" show-overflow-tooltip />
+      <el-table-column prop="title" label="标题" min-width="210" show-overflow-tooltip />
+      <el-table-column prop="lifecycle_status" label="闭环状态" width="142" align="center">
         <template #default="{ row }">
           <el-tag :type="lifecycleTag(row)">{{ row.lifecycle_status || 'ACTIVE' }}</el-tag>
         </template>
       </el-table-column>
-      <el-table-column prop="occurrence_count" label="次数" width="80" />
-      <el-table-column prop="last_seen_at" label="最后出现" min-width="160" />
-      <el-table-column label="操作" :width="auth.canWrite ? 410 : 84">
+      <el-table-column prop="occurrence_count" label="次数" width="72" align="center" />
+      <el-table-column prop="last_seen_at" label="最后出现" width="180" show-overflow-tooltip />
+      <el-table-column label="操作" align="center" fixed="right" :width="auth.canWrite ? 216 : 84">
         <template #default="{ row }">
           <el-button size="small" @click="openDetail(row.id)">详情</el-button>
           <template v-if="auth.canWrite && !['IGNORED', 'CLOSED'].includes(row.lifecycle_status)">
             <el-button size="small" type="primary" :disabled="submitting" @click="lifecycle(row, 'convert')">转工单</el-button>
-            <template v-if="row.lifecycle_status !== 'RECOVERED'">
-              <el-button v-if="!row.lifecycle_status || row.lifecycle_status === 'ACTIVE'" size="small" :disabled="submitting" @click="lifecycle(row, 'ack')">确认</el-button>
-              <el-button v-if="row.lifecycle_status !== 'PROCESSING'" size="small" type="warning" :disabled="submitting" @click="lifecycle(row, 'process')">处理</el-button>
-              <el-button v-if="row.source_type !== 'PLANNED_LINK'" size="small" type="success" :disabled="submitting" @click="lifecycle(row, 'recover')">恢复</el-button>
-              <span v-else>自动验证恢复</span>
-              <el-button size="small" type="info" :disabled="submitting" @click="lifecycle(row, 'ignore')">忽略</el-button>
-            </template>
-            <el-button size="small" type="primary" :disabled="submitting" @click="lifecycle(row, 'close')">关闭</el-button>
+            <el-button v-if="row.lifecycle_status === 'RECOVERED'" size="small" :disabled="submitting" @click="lifecycle(row, 'close')">关闭</el-button>
+            <el-dropdown v-else trigger="click" style="margin-left: 10px; vertical-align: middle">
+              <el-button size="small" :disabled="submitting">更多</el-button>
+              <template #dropdown>
+                <el-dropdown-menu>
+                  <el-dropdown-item v-if="!row.lifecycle_status || row.lifecycle_status === 'ACTIVE'" @click="lifecycle(row, 'ack')">确认</el-dropdown-item>
+                  <el-dropdown-item v-if="row.lifecycle_status !== 'PROCESSING'" @click="lifecycle(row, 'process')">处理</el-dropdown-item>
+                  <el-dropdown-item v-if="row.source_type !== 'PLANNED_LINK'" @click="lifecycle(row, 'recover')">恢复</el-dropdown-item>
+                  <el-dropdown-item v-else disabled>自动验证恢复</el-dropdown-item>
+                  <el-dropdown-item @click="lifecycle(row, 'ignore')">忽略</el-dropdown-item>
+                  <el-dropdown-item @click="lifecycle(row, 'close')">关闭</el-dropdown-item>
+                </el-dropdown-menu>
+              </template>
+            </el-dropdown>
           </template>
         </template>
       </el-table-column>
@@ -258,8 +264,8 @@ onUnmounted(() => {
             <el-table-column label="关联设备" min-width="150">
               <template #default="{row}">{{ row.panel_id ?? '—' }}</template>
             </el-table-column>
-            <el-table-column label="级联位置" width="90"><template #default="{row}">{{ row.position ?? '—' }}</template></el-table-column>
-            <el-table-column label="通信地址" width="90"><template #default="{row}">{{ row.address ?? '—' }}</template></el-table-column>
+            <el-table-column label="级联位置" align="center" width="90"><template #default="{row}">{{ row.position ?? '—' }}</template></el-table-column>
+            <el-table-column label="通信地址" align="center" width="90"><template #default="{row}">{{ row.address ?? '—' }}</template></el-table-column>
             <el-table-column label="通信状态" min-width="112"><template #default="{row}">
               {{ ({ONLINE:'在线',OFFLINE:'离线',UNKNOWN:'未知',UNREACHABLE:'上级不可达'} as Record<string,string>)[row.communication] }}
               <small v-if="row.register_missing"> · 注册缺报</small>

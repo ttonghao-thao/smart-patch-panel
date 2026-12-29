@@ -10,6 +10,14 @@ import { createLatestRequestGuard, sameReportRequest, type ReportRequestSnapshot
 
 const auth = useAuthStore();
 
+function reportColumn(key: string) {
+  if (key === 'count') return { width: 112, align: 'right' as const };
+  if (key === 'id') return { width: 88, align: 'center' as const };
+  if (key.endsWith('_at')) return { width: 180 };
+  if (key === 'ip_address') return { width: 150 };
+  return { minWidth: Math.max(150, key.length * 9 + 24) };
+}
+
 const reportType = ref('info-point-usage');
 const rows = ref<Record<string, any>[]>([]);
 const drillRows = ref<Record<string, any>[]>([]);
@@ -199,11 +207,11 @@ onUnmounted(() => chart?.dispose());
     <details class="detail-fold"><summary>统计口径</summary>{{ generatedRequest?.semantics || selectedReport.semantics }}</details>
     <div v-show="showChart" ref="chartEl" class="report-chart"></div>
     <el-table :data="rows" border stripe class="data-table">
-      <el-table-column v-for="key in Object.keys(rows[0] || {})" :key="key" :prop="key" :label="key" />
+      <el-table-column v-for="key in Object.keys(rows[0] || {})" :key="key" :prop="key" :label="key" v-bind="reportColumn(key)" show-overflow-tooltip />
     </el-table>
     <h3 v-if="drillContext">{{ drillContext.value }} · 明细 <el-button link type="primary" @click="returnToSummary">返回汇总</el-button></h3>
     <el-table v-if="drillContext" v-loading="drillLoading" :data="drillRows" border stripe class="data-table phase2-table">
-      <el-table-column v-for="key in Object.keys(drillRows[0] || {})" :key="key" :prop="key" :label="key" />
+      <el-table-column v-for="key in Object.keys(drillRows[0] || {})" :key="key" :prop="key" :label="key" v-bind="reportColumn(key)" show-overflow-tooltip />
     </el-table>
     <el-pagination
       v-if="drillContext && drillTotal > drillSize"

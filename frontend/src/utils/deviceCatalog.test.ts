@@ -1,3 +1,4 @@
+import { resourceConfigs } from '../pages/resourceConfigs';
 import { describe, expect, it } from 'vitest';
 import crudPageSource from '../components/CrudPage.vue?raw';
 import adminLayoutSource from '../layout/AdminLayout.vue?raw';
@@ -213,9 +214,17 @@ describe('current system management requirements', () => {
     expect(apiErrorSource).toContain("return resolved.forbidden || '当前账号没有执行此操作的权限'");
   });
 
-  it('lets CRUD table columns stretch to fill the available width', () => {
+  it('reserves fixed space for short fields and shares extra width between text columns', () => {
     expect(crudPageSource).toContain(':fit="true"');
-    expect(crudPageSource).toContain(':min-width="column.width"');
-    expect(crudPageSource).not.toContain(':width="column.width"');
+    expect(crudPageSource).toContain(':width="column.width"');
+    expect(crudPageSource).toContain(':min-width="column.minWidth"');
+    for (const key of ['systemDeviceBrands', 'deviceTypes', 'portTypes', 'infoPointTypes', 'roomTypes',
+      'users', 'mqttConfigs', 'commands', 'commandLogs', 'notificationConfigs', 'notificationEvents', 'workOrders', 'workOrderLogs']) {
+      const { columns } = resourceConfigs[key];
+      expect(columns.some(column => column.minWidth), key).toBe(true);
+      for (const column of columns) {
+        expect([column.width, column.minWidth].filter(Boolean), key + '.' + column.prop).toHaveLength(1);
+      }
+    }
   });
 });

@@ -962,22 +962,22 @@ onMounted(async () => {
     <div class="device-template-grid">
       <aside class="device-template-list">
         <el-table :data="models" border height="360" highlight-current-row :current-row-key="selectedModelId" row-key="id" @row-click="selectModel">
-          <el-table-column prop="model_code" label="设备型号" min-width="140" />
-          <el-table-column prop="brand_name" label="品牌" min-width="110" />
-          <el-table-column label="类型" width="144">
+          <el-table-column prop="model_code" label="设备型号" min-width="180" show-overflow-tooltip />
+          <el-table-column prop="brand_name" label="品牌" min-width="130" show-overflow-tooltip />
+          <el-table-column label="类型" width="152" show-overflow-tooltip>
             <template #default="{ row }">
               {{ modelLabel(row) }}
             </template>
           </el-table-column>
-          <el-table-column label="端口数量" width="96">
+          <el-table-column label="端口数量" align="center" width="96">
             <template #default="{ row }">
               {{ row.port_count || 0 }}
             </template>
           </el-table-column>
-          <el-table-column label="设备高度" width="96">
+          <el-table-column label="设备高度" align="center" width="96">
             <template #default="{ row }">{{ Number(row.u_height || 1) }}U</template>
           </el-table-column>
-          <el-table-column label="状态" width="88">
+          <el-table-column label="状态" align="center" width="88">
             <template #default="{ row }">
               <el-tag v-if="row.configuration_status === 'READY'" size="small" type="success">已完成</el-tag>
               <el-tag v-else size="small" type="warning">待配置</el-tag>
@@ -1210,7 +1210,7 @@ onMounted(async () => {
             <el-table-column v-if="!isPassivePanel && !isFiber" label="灯 Y" min-width="140">
               <template #default="{ row }"><el-input-number v-if="panelReady" v-model="row.indicator_center_y" :min="0" :max="frontImageHeight" :precision="2" :disabled="portEditDisabled" /></template>
             </el-table-column>
-            <el-table-column label="操作" width="96" fixed="right">
+            <el-table-column label="操作" align="center" width="96" fixed="right">
               <template #default="{ row, $index }">
                 <el-button v-if="canOperate" size="small" type="danger" plain :icon="Delete" :disabled="portEditDisabled" @click.stop="removeTemplatePort(row, $index)">删除</el-button>
               </template>

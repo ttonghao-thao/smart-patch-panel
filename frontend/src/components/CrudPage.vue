@@ -374,21 +374,20 @@ async function loadLookupOptions() {
         :key="column.prop"
         :prop="column.prop"
         :label="column.label"
-        :min-width="column.width"
+        :width="column.width"
+        :min-width="column.minWidth"
+        :align="column.align"
+        :show-overflow-tooltip="column.prop !== 'iconKey'"
       >
         <template #default="{ row }">
           <SppIcon v-if="column.prop==='iconKey'" :context="context" :code="row.code" :icon-key="row.iconKey" :color="row.color" :size="25" />
-          <div v-else-if="deviceTypes && column.prop === 'name' && isPanelModel(row.code)">
-            {{ row.name }}
-            <div class="field-hint">{{ row.code === 'ELECTRONIC_PATCH_PANEL' ? '电子配线架 · 支持 RFID' : '普通配线架 · 无 RFID' }}，介质在设备型号中选择</div>
-          </div>
           <el-tag v-else-if="shouldRenderTag(column)"  :type="tagType(row[column.prop])" effect="light" size="small">
             {{ renderValue(row, column) }}
           </el-tag>
-          <span v-else class="cell-text">{{ renderValue(row, column) }}</span>
+          <span v-else>{{ renderValue(row, column) }}</span>
         </template>
       </el-table-column>
-      <el-table-column v-if="canWrite || $slots['row-actions']" label="操作" :width="config.operationWidth || 170" fixed="right">
+      <el-table-column v-if="canWrite || $slots['row-actions']" label="操作" align="center" :width="config.operationWidth || 156" fixed="right">
         <template #default="{ row }">
           <div
             :class="[
@@ -399,7 +398,7 @@ async function loadLookupOptions() {
             <slot name="row-actions" :row="row" :reload="loadData"></slot>
             <el-button v-if="canWrite" size="small" :icon="Edit" :disabled="saving || deletingId !== null" @click="openEdit(row)">编辑</el-button>
             <el-button
-              v-if="canWrite && !(config.apiPath === '/users' && row.username === 'admin')"
+              v-if="canWrite && !row.builtin && !(config.apiPath === '/users' && row.username === 'admin')"
               size="small"
               type="danger"
               :icon="Delete"
@@ -435,6 +434,9 @@ async function loadLookupOptions() {
         <template v-for="field in visibleFields" :key="field.prop">
           <div v-if="field.sectionTitle" class="type-heading">
             <h3>{{ field.sectionTitle }}</h3>
+            <span v-if="field.prop === 'supports_rack' && editingId && isPanelModel(form.code)">
+              {{ form.code === 'ELECTRONIC_PATCH_PANEL' ? '电子配线架支持 RFID 读卡。' : '普通配线架不支持 RFID 读卡。' }}
+            </span>
             <span v-if="field.prop === 'supports_rack' && assetLockReason">{{ assetLockReason }}</span>
           </div>
           <div v-if="field.type === 'switch' && field.hint" class="type-option" :class="{ capability: field.prop !== 'enabled' }">

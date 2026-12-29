@@ -2,7 +2,8 @@
 
 ## 恢复检查点
 
-- 2026-12-29 · fix/spp-v3 · [LINK-05 型号阶段](changes/2026-12-29-panel-medium.md) 本地通过。部署前排查 PASSIVE_PATCH_PANEL 自定义同码，备份后前后端同步升级至 [V42](DOMAIN_MODEL.md#schema)。现场复核设备类型与型号引用锁定、铜缆 DTU 绑定、旧模板及跨柜确认。[第二阶段评审稿](LINK-05.md)已整理，先确认 Q1～Q4 和接线图，尚未编码。
+- 2026-12-29 · fix/spp-v3 · [LIST-01 业务列表](changes/2026-12-29-table-layout.md) 前端本地验证，待部署后用现场名称、角色和窄屏复核。UI-02 整体验收仍按原计划执行。
+- [LINK-05 型号阶段](changes/2026-12-29-panel-medium.md) 本地通过。部署前排查 PASSIVE_PATCH_PANEL 自定义同码，备份后前后端同步升级至 [V42](DOMAIN_MODEL.md#schema)。现场复核设备类型与型号引用锁定、铜缆 DTU 绑定、旧模板及跨柜确认。[第二阶段评审稿](LINK-05.md)已整理，先确认 Q1～Q4 和接线图，尚未编码。
 - [CAD-20](changes/2026-12-28-cad20.md) 待同步更新 CAD 转换器并复核现场底图。接续 [CAD-17/18](changes/2026-12-27-cad18.md) 和 [GIS-02](changes/2026-12-27-gis02.md)，部署后复核现场 51 点旧任务、逐层入账、失败任务入口、删除审计与已发布资产。
 - P0 先查 [DEP-01、CI-01](#platform) 与 [CAD 阻塞](#cad)。生产 SHA、镜像、迁移、备份恢复和真实设备未在本轮核实。CI 由用户按交付 SHA 离线确认。P01 继续延期。
 - 接续按[模块索引](MODULE_INDEX.md)查下表与[技术债](TECH_DEBT.md)，需要此前测试或旧编号时查[近期任务记录](#近期任务记录)。工作区与交付提交以 Git 为准。
@@ -122,6 +123,7 @@
 | CI-01 工作流解析与远端诊断 | 已拆分大屏基线 · P0 | 按[工作流](../.github/workflows/ci.yml)分支过滤触发，fix/spp-v3 直接推送不匹配 | [工作流修复和验证](changes/2026-12-13-ci.md) | 用户离线按交付 SHA 核实五项作业结论及后端全量执行数、失败、错误和跳过数 |
 | SEARCH-01 后台全局搜索 | 本地通过，现场待验 | 管理菜单共用搜索，综合大屏除外，信息点直达网络拓扑 | [方案与验收](SPP-global-search-design.md) · [离线原型](spp-global-search-prototype.html) | [实施记录](changes/2026-12-26-global-search.md) · [部署回归](regression/README.md#search)。 |
 | UI-01 五页 UI 原型 | 验证通过 · P1 · DEP-01 | 前端原型方案，建立统一主题、分栏和权限 | 五页原型已实现并有本地验证。 [原型记录](changes/2026-11-29-frontend-ui-prototype.md) | 云端按三种分辨率验证实际数据、角色及实时刷新，确认后解锁 UI-02。 |
+| LIST-01 业务列表 | 本地回归 · 待部署 | 名称与解释分开，按内容分配列宽 | [实施与验收](changes/2026-12-29-table-layout.md) · [列表规则](FRONTEND_UI.md#业务列表) | 复核现场长名称、权限、触屏和已保存的列偏好。 |
 | UI-02 UI 规范推广 | 待实施 · P2 · UI-01 云端确认 | 项目原 NEXT：将已确认规则应用到型号编辑等页面 | SPP 等专项已有独立交付，不视为所有页面已推广。 [UI 规范](FRONTEND_UI.md) | 先明确剩余页面和各页验收范围，再按影响逐页实施。复验表格、操作入口、权限与布局。 |
 | SCREEN-01 综合运营大屏 | 验证通过 · P1 · DEP-01、现场告警 | 双主题三栏、图纸 3D/2D、告警定位及六项指标 | 本地隔离浏览器验证，生产实图待验。 [专项变更](changes/2026-11-30-operations-screen.md) | 在目标云端验证真实告警、设备定位、楼层下钻和不同角色的可见性。 [回归](regression/operations-screen-digital-twin.md) |
 | REQ-01 历史需求适用性及边界 | 待确认 · P2 · 需求责任方 | 早期功能表包含 SNMP/LLDP、全网链路和跨楼宇 GIS，保留来源与现行状态映射 | 已核对功能表、旧缺口分析、PROJECT_CORE 和有效 ADR；当前 SNMP、规划链路与独立诊断已有实现。两份工作簿的第 6、8 行对楼层电子地图及弱电间描述有差异。 [历史差异](archive/reference/2026-06-09-full-requirements-gap-analysis.md) · [有效边界](PROJECT_CORE.md) | 用户明确恢复前保持当前范围。复核实际比例、放线估算、图纸导入范围、多柜跨柜连接及旧表其他条款；按原始逐行覆盖保留未确认项。 [原始覆盖表](archive/baseline-2026-09-12/reports/CODE_DOCUMENTATION_CONSISTENCY.md#82-功能工作簿逐行覆盖判定) |

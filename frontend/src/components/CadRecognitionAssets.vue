@@ -46,7 +46,7 @@ function open(row: CadAsset) {
     <el-table-column label="类别" width="75"><template #default="{ row }">{{ kindLabels[row.kind] }}</template></el-table-column>
     <el-table-column label="候选" min-width="115"><template #default="{ row }">{{ row.label || row.category || row.handle }}</template></el-table-column>
     <el-table-column label="处理" min-width="116"><template #default="{ row }">{{ actions[decisions[key(row)]?.action || row.decision?.action || 'PENDING'] }}</template></el-table-column>
-    <el-table-column label="操作" width="95"><template #default="{ row }">
+    <el-table-column label="操作" align="center" width="95"><template #default="{ row }">
       <el-button link @click="emit('locate', key(row))">定位</el-button><el-button v-if="editable" link type="primary" @click="open(row)">复核</el-button>
     </template></el-table-column>
   </el-table>

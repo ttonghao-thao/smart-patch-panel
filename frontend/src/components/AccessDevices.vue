@@ -180,11 +180,11 @@ async function poll(r:Row) {
           <div v-if="row.asset_code">资产 {{ row.asset_code }}</div>
         </template></el-table-column>
         <el-table-column label="规划位置" min-width="150"><template #default="{row}">{{ [row.switch_code,row.port_name,row.point_code].filter(Boolean).join(' / ') || '未绑定' }}</template></el-table-column>
-        <el-table-column prop="path" label="登记路径" min-width="180" />
+        <el-table-column prop="path" label="登记路径" min-width="200" show-overflow-tooltip />
         <el-table-column label="角色 / 转发" min-width="140"><template #default="{row}">{{ modes[role(row)] }} / {{ modes[transport(row)] }}</template></el-table-column>
-        <el-table-column prop="ip" label="管理 IP" width="145" />
-        <el-table-column label="采集状态" min-width="130"><template #default="{row}">{{ states[row.state] || '未配置' }}</template></el-table-column>
-        <el-table-column v-if="operate" label="操作" width="200" fixed="right"><template #default="{row}">
+        <el-table-column prop="ip" label="管理 IP" width="145" show-overflow-tooltip />
+        <el-table-column label="采集状态" align="center" min-width="130"><template #default="{row}">{{ states[row.state] || '未配置' }}</template></el-table-column>
+        <el-table-column v-if="operate" label="操作" align="center" width="200" fixed="right"><template #default="{row}">
           <el-button v-if="admin" link type="primary" @click="edit(row)">编辑</el-button>
           <el-button v-if="admin" link @click="source(row)">配置</el-button>
           <el-button v-if="row.enabled" link :disabled="busy" @click="perform(()=>poll(row))">立即采集</el-button>
@@ -195,11 +195,11 @@ async function poll(r:Row) {
       <el-table :data="events" max-height="62vh" stripe>
         <el-table-column type="expand"><template #default="{row}"><pre class="evidence">{{ row.context }}</pre></template></el-table-column>
         <el-table-column label="时间" width="178"><template #default="{row}"><OpsTime :value="row.at_time" /></template></el-table-column>
-        <el-table-column prop="kind" label="事件" width="130" />
-        <el-table-column prop="identity" label="身份" />
-        <el-table-column prop="previous_value" label="变化前" show-overflow-tooltip />
-        <el-table-column prop="current_value" label="变化后" show-overflow-tooltip />
-        <el-table-column prop="actor" label="来源" />
+        <el-table-column prop="kind" label="事件" width="130" show-overflow-tooltip />
+        <el-table-column prop="identity" label="身份" min-width="170" show-overflow-tooltip />
+        <el-table-column prop="previous_value" label="变化前" min-width="160" show-overflow-tooltip />
+        <el-table-column prop="current_value" label="变化后" min-width="160" show-overflow-tooltip />
+        <el-table-column prop="actor" label="来源" min-width="120" show-overflow-tooltip />
       </el-table>
       <el-button v-if="events.length && events.length%100===0" :loading="busy" @click="perform(()=>refresh(true))">加载更多</el-button>
     </template>
