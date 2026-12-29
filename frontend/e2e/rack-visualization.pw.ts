@@ -33,7 +33,7 @@ function device(id: number, rackId: number, startU: number, modelIndex: number, 
   };
 }
 
-async function installRackApi(page: Page, role = 'ADMIN', live = false, direct = false, passive = false) {
+async function installRackApi(page: Page, role = 'ADMIN', live = false, direct = false, passive: boolean | 'mixed' = false) {
   const user = { menuPaths: assignableMenus.join(','), id: 1, username: 'rack-review', name: '机柜验收', role, active: true };
   const racks: RackRecord[] = [
     { id: 22, code: 'EMPTY-22', name: '空机柜', capacityU: 22 },
@@ -67,10 +67,15 @@ async function installRackApi(page: Page, role = 'ADMIN', live = false, direct =
   });
   if (live) Object.assign(staticLink, { switch_diagnostic_status: 'OBSERVED', switch_admin_status: 'UP', switch_oper_status: 'DOWN' });
   if (direct) Object.assign(staticLink, { switch_diagnostic_status: 'STALE', switch_admin_status: 'UP', switch_oper_status: 'UP' });
-  if (passive) {
+  if (passive === true) {
     details[3].device.deviceType = 'PASSIVE_PATCH_PANEL';
     Object.assign(manual, { verification_state: 'PASSIVE', info_point_id: 9, info_point_code: 'IP-09' });
     Object.assign(staticLink, { verification_state: 'PASSIVE', info_point_id: 10, info_point_code: 'IP-10' });
+  }
+  if (passive === 'mixed') {
+    const ordinary = device(17, 43, 25, 1);
+    ordinary.device.deviceType = 'PASSIVE_PATCH_PANEL';
+    details.push(ordinary);
   }
   const links = [manual, staticLink];
   const writes: { path: string; data: Record<string, unknown> }[] = [];
@@ -137,7 +142,7 @@ async function installRackApi(page: Page, role = 'ADMIN', live = false, direct =
         return route.fulfill({ json: available.device });
       }
       if (path === '/api/devices/16/rack-placement') details.splice(details.indexOf(available), 1);
-      if (passive && path.endsWith('/confirm-wiring')) {
+      if (passive === true && path.endsWith('/confirm-wiring')) {
         Object.assign(staticLink, { wiring_confirmed_by: 'rack-review', wiring_confirmed_at: '2026-12-28T10:00:00Z', version: 4 });
       }
       if (path.endsWith('/endpoint')) manual.port_a_id = data.targetPortId;
@@ -1388,3 +1393,46 @@ test('keeps rack controls on one row and moves controller location into details'
   await expect(toolbar.getByText('更多')).toBeInViewport();
   expect(await toolbar.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
 });
+
+for (const [scenario, portBId] of [['直连信息点', null], ['普通配线架', 1702], ['电子配线架', 1402]] as const) {
+  test('creates rack scenario ' + scenario, async ({ page }) => {
+    const writes = await installRackApi(page, 'ADMIN', false, false, 'mixed');
+    await page.route('**/available-info-points?*', route => route.fulfill({ json: [{ id: 42, infoPointId: 'TP-42' }] }));
+    await openRack(page, 43);
+    await useMode(page, '设备布局');
+    await page.getByRole('button', { name: '新建链路' }).click();
+    const dialog = page.getByRole('dialog', { name: '新建链路' });
+    const choose = async (step: number, placeholder: string, option: string) => {
+      const block = dialog.locator('.endpoint-block').nth(step - 1);
+      await block.getByText(placeholder, { exact: true }).click();
+      await page.getByRole('option', { name: option, exact: true }).click();
+    };
+    await choose(1, '交换机', 'SW-1U-11');
+    await choose(1, '端口', '端口ID 2 · GE2');
+    const next = dialog.getByRole('button', { name: '继续选择信息点' });
+    const modes = dialog.getByRole('radiogroup');
+    await modes.getByText('普通配线架').click();
+    await choose(2, '普通配线架', 'PP-1U-17');
+    await choose(2, '端口', '端口ID 2 · P2');
+    await expect(next).toBeEnabled();
+    await modes.getByText('电子配线架').click();
+    await expect(next).toBeDisabled();
+    await modes.getByText(scenario).click();
+    if (portBId) {
+      await dialog.locator('.endpoint-block').last().getByText(scenario, { exact: true }).click();
+      await expect(page.getByRole('option')).toHaveText([portBId === 1702 ? 'PP-1U-17' : 'PP-1U-14']);
+      await page.getByRole('option').click();
+      await choose(2, '端口', '端口ID 2 · P2');
+    } else {
+      await expect(dialog.locator('.endpoint-block')).toHaveCount(1);
+    }
+    await next.click();
+    const plan = page.getByRole('dialog', { name: '创建规划' });
+    if (!portBId) await expect(plan.getByRole('button', { name: '创建直连' })).toBeDisabled();
+    await plan.getByText('TP-42', { exact: true }).click();
+    await plan.getByRole('button', { name: portBId ? '创建完整规划' : '创建直连' }).click();
+    const path = '/api/racks/43/planned-links';
+    await expect.poll(() => writes.find(w => w.path === path)?.data).toMatchObject({ portAId: 1102, portBId, infoPointId: 42 });
+    expect(writes.find(w => w.path === path + '/precheck')?.data).toEqual({ portAId: 1102, portBId });
+  });
+}
