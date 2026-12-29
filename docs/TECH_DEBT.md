@@ -6,6 +6,7 @@ DOC-03 基线 14a649a。P0 为发布前置，P1 为下次相关变更优先，P2
 
 | 优先级与范围 | 证据、成因和影响 | 整改与关闭判据 |
 |---|---|---|
+| P1 · LINK-05 光纤设备接入 | 现有 DTU 上报不能仅凭型号推出光纤接口、芯位与 RFID 通道对应关系。光纤型号暂不绑定资产。 | 按[实机待确认项](LINK-05.md#实施前集中确认)核对寄存器、卡数、正背面及协议限制，再验证上行规划、映射与独立告警。 |
 | P0 · CI-01 分支覆盖 | [工作流](../.github/workflows/ci.yml)的 push 仅含 main 和 fix/cad-recognition-audit，pull_request 面向 main。fix/spp-v3 直接推送不匹配，交付可能没有同 SHA 五项结果 | 单独决定候选分支及工作流覆盖，核对实际运行 SHA 与五项结果。不能用另一提交或仅本地结果结项 |
 | P0 · AUTH-01 升级 | [V37](../backend/src/main/resources/db/final-schema/V37__account_menus.sql) 将旧 OPERATOR 转为 ADMIN，并给存量非超级账号初始全菜单。旧权限不会原样保留，直接开放可能扩权 | 按[升级步骤](DEPLOYMENT.md#schema-与-spp-运维升级)在限制访问期间逐账号复核，留存授权清单和越权拒绝结果。禁止重写已发布迁移 |
 | P1 · AUTH-02 多处维护菜单 | [前端](../frontend/src/utils/menuAccess.ts)、[后端](../backend/src/main/java/com/smartpatch/panel/security/MenuAccess.java)各持有授权集合，V37 另存迁移时快照。GIS 新增侧栏入口却继承 CAD。菜单个数不能代替权限集合 | 本次三处 16 个键一致。新增入口时做集合、子路由归属、共享只读、直达和写入拒绝契约测试。历史迁移仅作升级预期 |

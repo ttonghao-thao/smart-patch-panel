@@ -19,7 +19,7 @@ import dtuConfigSource from '../pages/DtuConfigPage.vue?raw';
 describe('current system management requirements', () => {
   it('configures cable manager samples without offering port recognition or port creation', () => {
     expect(devicePortSource).toContain("CABLE_MANAGER: { layout: 'CABLE_MANAGER', portCount: 0 }");
-    expect(devicePortSource).toContain('v-if="canOperate && canConfigurePorts && (isSpecialized || isPassivePanel)" :icon="MagicStick"');
+    expect(devicePortSource).toContain('v-if="canOperate && canConfigurePorts && !isFiber && selectedModel?.panel_medium !== \'FIBER\' && (isSpecialized || isPassivePanel)" :icon="MagicStick"');
     expect(devicePortSource).toContain('v-if="canOperate && canConfigurePorts" :icon="Plus"');
     expect(devicePortSource).toContain('v-if="canConfigurePorts && canOperate" class="port-coordinate-table-card"');
     expect(devicePortSource).toContain('理线架仅占U位');
@@ -86,7 +86,7 @@ describe('current system management requirements', () => {
 
   it('supports one model workbench with protected port recognition and atomic completion', () => {
     expect(devicePortSource).toContain('<h2>设备型号列表</h2>');
-    expect(devicePortSource).toContain("canOperate ? '端口识别' : '正面样张'");
+    expect(devicePortSource).toContain("canOperate ? (isFiber ? '光纤端口配置' : '端口识别') : '正面样张'");
     expect(devicePortSource).toContain("http.get('/device-model-management/models')");
     expect(devicePortSource).toContain("http.post('/device-model-management/models', createForm)");
     expect(devicePortSource).toContain('/device-model-management/models/${form.id}/configuration');

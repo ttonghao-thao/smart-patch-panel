@@ -155,7 +155,7 @@ async function loadReferenceData(signal: AbortSignal) {
     http.get('/racks/overview', { signal })
   ]);
   if (signal.aborted) return;
-  models.value = modelData.records || [];
+  models.value = (modelData.records || []).filter(model => model.panel_medium !== 'FIBER');
   brands.value = brandData.records || [];
   racks.value = rackData.data.records || [];
 }
@@ -189,6 +189,8 @@ function onDtuExpandChange(row: { treeKey: string }, expanded: boolean) {
 }
 
 function typeLabel(type?: string) {
+  if (type === 'ELECTRONIC_PATCH_PANEL') return '电子配线架';
+  if (type === 'PASSIVE_PATCH_PANEL') return '普通铜缆配线架';
   return deviceCatalog.label(type);
 }
 
@@ -315,7 +317,7 @@ onUnmounted(() => {
   <section class="device-page" v-loading="loading && !hasOverview">
     <div class="ui-metric-grid asset-metrics">
       <div class="ui-metric"><span>{{ deviceCatalog.label('DTU') }}</span><strong>{{ summary.dtus || 0 }}</strong></div>
-      <div class="ui-metric"><span>{{ deviceCatalog.label('ELECTRONIC_PATCH_PANEL') }}</span><strong>{{ summary.panels || 0 }}</strong></div>
+      <div class="ui-metric"><span>{{ typeLabel('ELECTRONIC_PATCH_PANEL') }}</span><strong>{{ summary.panels || 0 }}</strong></div>
       <div class="ui-metric"><span>{{ deviceCatalog.label('SWITCH') }}</span><strong>{{ summary.switches || 0 }}</strong></div>
       <div v-if="summary.passivePanels" class="ui-metric"><span>普通配线架</span><strong>{{ summary.passivePanels }}</strong></div>
       <div class="ui-metric"><span>其他设备</span><strong>{{ otherDevices.length }}</strong></div>
@@ -507,7 +509,7 @@ onUnmounted(() => {
         <el-divider content-position="left">设备身份</el-divider>
         <el-form-item label="设备ID" required><el-input v-model="form.deviceId" maxlength="32" :disabled="form.sourceType === 'MQTT'" /></el-form-item>
         <el-form-item v-if="form.sourceType === 'MQTT'" label="租户ID"><el-input :model-value="form.customerId" disabled /></el-form-item>
-        <el-form-item label="设备类型"><el-input v-if="editing" :model-value="typeLabel(form.deviceType)" disabled /><el-select v-else v-model="form.deviceType" @change="form.modelId = undefined; form.uHeight = undefined"><el-option v-for="type in manualTypes" :key="type.code" :label="type.name" :value="type.code" /></el-select></el-form-item>
+        <el-form-item label="设备类型"><el-input v-if="editing" :model-value="typeLabel(form.deviceType)" disabled /><el-select v-else v-model="form.deviceType" @change="form.modelId = undefined; form.uHeight = undefined"><el-option v-for="type in manualTypes" :key="type.code" :label="typeLabel(type.code)" :value="type.code" /></el-select></el-form-item>
         <el-divider content-position="left">型号与管理资料</el-divider>
         <el-form-item label="设备型号" required><template v-if="form.deviceType === 'ELECTRONIC_PATCH_PANEL'"><el-input :model-value="editing?.group?.effectivePanelModelCode || editing?.modelCode || '由所属 DTU 的统一配线架型号管理'" disabled /><div class="field-tip">请在所属 DTU 行使用“统一配线架型号”修改。</div></template><el-select v-else v-model="form.modelId" class="full" filterable @change="onModelChange"><el-option v-for="model in filteredModels" :key="model.id" :label="model.model_code" :value="model.id" /></el-select></el-form-item>
         <el-form-item label="厂商"><el-input :model-value="brandName({ modelId: form.modelId })" disabled /></el-form-item>
@@ -538,7 +540,7 @@ onUnmounted(() => {
 
     <el-dialog v-model="modelDialogVisible" title="统一 DTU 配线架型号" width="min(700px, calc(100vw - 32px))">
       <el-descriptions :column="1" border><el-descriptions-item label="所属 DTU">{{ targetGroup?.dtu?.deviceId }}</el-descriptions-item><el-descriptions-item label="租户">{{ targetGroup?.dtu?.customerId || '-' }}</el-descriptions-item><el-descriptions-item label="活动配线架">{{ targetGroup?.activePanelCount || 0 }} 台</el-descriptions-item></el-descriptions>
-      <el-form class="model-form" label-width="112px"><el-form-item label="目标配线架型号" required><el-select v-model="panelModelId" class="full" filterable><el-option v-for="model in panelModels" :key="model.id" :label="`${model.model_code} · ${model.port_count}口 · ${model.u_height}U`" :value="model.id" /></el-select></el-form-item><el-form-item label="影响说明"><div>将以一个事务更新所有活动配线架，并作为该 DTU 后续 MQTT 同步配线架的默认型号。</div><div v-if="selectedPanelModel" class="field-tip">目标：{{ selectedPanelModel.model_code }}，{{ selectedPanelModel.port_count }}口，{{ selectedPanelModel.u_height }}U。若造成机柜 U 位冲突或减少已关联端口，系统会拒绝提交。</div></el-form-item></el-form>
+      <el-form class="model-form" label-width="112px"><el-form-item label="目标配线架型号" required><el-select v-model="panelModelId" class="full" filterable><el-option v-for="model in panelModels" :key="model.id" :label="`${model.model_code} · ${model.port_count}口 · ${model.u_height}U`" :value="model.id" /></el-select></el-form-item><el-form-item label="影响说明"><div>仅可选择电子铜缆配线架。将更新所有活动配线架，并作为此 DTU 后续 MQTT 同步配线架的默认型号。</div><div v-if="selectedPanelModel" class="field-tip">目标：{{ selectedPanelModel.model_code }}，{{ selectedPanelModel.port_count }}口，{{ selectedPanelModel.u_height }}U。若造成机柜 U 位冲突或减少已关联端口，系统会拒绝提交。</div></el-form-item></el-form>
       <el-table :data="targetGroup?.panels || []" size="small" border><el-table-column prop="deviceId" label="配线架" /><el-table-column label="RS485" width="180"><template #default="{ row }">位置 {{ row.chainPosition ?? '未上报' }} / 地址 {{ row.modbusAddress ?? '-' }}</template></el-table-column><el-table-column label="当前型号"><template #default="{ row }">{{ row.modelCode || '待完善' }}</template></el-table-column><el-table-column label="状态" width="90"><template #default="{ row }"><el-tag :type="row.panelActive ? 'success' : 'info'">{{ row.panelActive ? '活动' : '非活动' }}</el-tag></template></el-table-column></el-table>
       <template #footer><el-button @click="modelDialogVisible = false">取消</el-button><el-button type="primary" :loading="saving" @click="savePanelModel">确认批量更新</el-button></template>
     </el-dialog>

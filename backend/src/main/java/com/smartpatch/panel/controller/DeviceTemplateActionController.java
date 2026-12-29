@@ -84,7 +84,9 @@ public class DeviceTemplateActionController {
                 select dm.*, db.code as brand_code, db.name as brand_name, db.name as vendor,
                        (select count(*) from device_model_ports model_port
                         where model_port.model_id = dm.id and model_port.visual_role = 'PORT') as actual_port_count,
-                       (select count(*) from devices device where device.model_id = dm.id) as device_count
+                       (select count(*) from devices device where device.model_id = dm.id) as device_count,
+                       (exists(select from dtu_controllers where default_panel_model_id = dm.id)
+                        or exists(select from nms_patch_panels where model_id = dm.id)) as panel_referenced
                 from device_models dm
                 left join device_brands db on db.id = dm.brand_id
                 where dm.id = ?
@@ -181,12 +183,19 @@ public class DeviceTemplateActionController {
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     @Transactional
     public Map<String, Object> updateTemplate(@PathVariable Long id, @RequestBody Map<String, Object> payload) {
-        Map<String, Object> existing = jdbcTemplate.queryForMap("select * from device_models where id = ?", id);
-        assertLegacyTemplateSupported(existing);
+        Map<String, Object> existing = jdbcTemplate.queryForMap("select * from device_models where id = ? for update", id);
+        if ("FIBER".equals(existing.get("panel_medium"))) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请通过设备型号管理配置光纤配线架");
+        }
+        assertLegacyTemplateSupported(Map.of("device_category", existing.get("device_category")));
         assertLegacyTemplateSupported(payload);
         Map<String, Object> merged = new LinkedHashMap<>(existing);
         merged.putAll(payload);
         Map<String, Object> values = validateTemplatePayload(merged, Boolean.TRUE.equals(existing.get("system_default")));
+        if (!values.get("device_category").equals(existing.get("device_category"))
+            && (existing.get("panel_medium") != null || isPanel(string(values.get("device_category"))))) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请通过设备型号管理修改配线架类型");
+        }
         jdbcTemplate.update(
             """
                 update device_models
@@ -226,6 +235,14 @@ public class DeviceTemplateActionController {
         Long count = jdbcTemplate.queryForObject("select count(*) from device_models where id = ? and system_default = true", Long.class, id);
         if (count != null && count > 0) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "系统默认设备模板不可删除");
+        }
+        if (!jdbcTemplate.queryForList("""
+            select id from device_models m where m.id = ? and panel_medium is not null and
+                (exists(select from devices where model_id = m.id)
+                or exists(select from dtu_controllers where default_panel_model_id = m.id)
+                or exists(select from nms_patch_panels where model_id = m.id))
+            """, Long.class, id).isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "设备或 DTU 已使用此配线架型号，不能删除");
         }
         int deleted = jdbcTemplate.update("delete from device_models where id = ?", id);
         if (deleted == 0) {
@@ -449,6 +466,7 @@ public class DeviceTemplateActionController {
             String.valueOf(model.getOrDefault("model_code", ""))
         );
         var ports = devicePanelTemplateService.generate(resolvedLayout, count);
+        validateLegacyPanelPorts(string(model.get("device_category")), ports.stream().map(port -> port.portType()).toList());
         double originalWidth = toDouble(model.get("standard_width"), PANEL_IMAGE_WIDTH);
         double originalHeight = toDouble(model.get("standard_height"), PANEL_IMAGE_HEIGHT);
         jdbcTemplate.update("delete from device_model_ports where model_id = ?", id);
@@ -526,9 +544,10 @@ public class DeviceTemplateActionController {
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     @Transactional
     public Map<String, Object> replacePorts(@PathVariable Long id, @RequestBody Map<String, Object> payload) {
-        assertPortConfigurationSupported(id);
+        String category = assertPortConfigurationSupported(id);
         @SuppressWarnings("unchecked")
         var ports = (java.util.List<Map<String, Object>>) payload.getOrDefault("ports", java.util.List.of());
+        validateLegacyPanelPorts(category, ports.stream().map(p -> string(p.getOrDefault("port_type", "RJ45"))).toList());
         List<Long> existingPortIds = jdbcTemplate.queryForList(
             "select id from device_model_ports where model_id = ?",
             Long.class,
@@ -613,9 +632,10 @@ public class DeviceTemplateActionController {
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     @Transactional
     public Map<String, Object> importDetectedPorts(@PathVariable Long id, @RequestBody Map<String, Object> payload) {
-        assertPortConfigurationSupported(id);
+        String category = assertPortConfigurationSupported(id);
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> detections = (List<Map<String, Object>>) payload.getOrDefault("ports", List.of());
+        validateLegacyPanelPorts(category, detections.stream().map(p -> string(p.getOrDefault("type", "RJ45"))).toList());
         if (detections.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "识别结果不能为空");
         }
@@ -999,12 +1019,29 @@ public class DeviceTemplateActionController {
     }
 
     private void assertLegacyTemplateSupported(Map<String, Object> values) {
+        if (values.get("panel_medium") != null || values.containsKey("supports_rfid")) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请通过设备型号管理配置配线架属性");
+        }
         if ("CABLE_MANAGER".equalsIgnoreCase(String.valueOf(values.get("device_category")).trim())) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请通过设备型号管理完成理线架样张配置");
         }
     }
 
+    private boolean isPanel(String category) {
+        return "ELECTRONIC_PATCH_PANEL".equals(category) || "PASSIVE_PATCH_PANEL".equals(category);
+    }
+
+    private void validateLegacyPanelPorts(String category, List<String> types) {
+        if (isPanel(category) && !devicePortProvisioningService.compatiblePanelInterfaces("COPPER").containsAll(types)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "铜缆配线架请选择铜缆接口");
+        }
+    }
+
     private String assertPortConfigurationSupported(Long modelId) {
+        if (jdbcTemplate.queryForList("select panel_medium from device_models where id = ? for share",
+            String.class, modelId).contains("FIBER")) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "光纤配线架仅支持在型号管理中手工配置端口，暂不能应用到设备");
+        }
         List<String> categories = jdbcTemplate.queryForList(
             "select device_category from device_models where id = ?", String.class, modelId);
         if (categories.contains("CABLE_MANAGER")) {

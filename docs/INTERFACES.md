@@ -88,6 +88,10 @@
 | VCT | POST /api/nms-vct/manual使用query devicePortId优先、兼容switchPortId、impactConfirmed；202返回异步任务，GET /jobs/{jobId}读取，非同步检测值 |
 | 服务中心 | GET /api/service/commands聚合查询，位置来自当前资产；广播无单台位置；不提供生产页运行/取消入口 |
 
+`POST /api/device-model-management/models` 和完整 `PUT /api/device-model-management/models/{id}/configuration` 接收两个内置配线架编码。可选布尔值 supports_rfid 为真时后端选 ELECTRONIC_PATCH_PANEL，为假选 PASSIVE_PATCH_PANEL，省略则沿用提交编码。panel_medium 取 COPPER 或 FIBER，新增省略默认 COPPER，编辑省略保留原介质。非配线架禁止提交 RFID 或指定介质。受限 panel-configuration 不修改这些属性。读取时按 device_category 回显 RFID，型号和 visual-editor 返回 panel_medium。编辑器的 panel_referenced 表示 DTU 默认或 nms_patch_panels 引用，与 device_count 一起决定锁定。已引用时修改属性返回 409。设备、型号和模板操作的 ResponseStatusException 响应保留 HTTP 状态码，并返回 status 和 message，页面可显示具体限制原因。
+
+型号目录保留已完成的光纤型号。设备选型分页 `GET /api/phase2/device-models` 仅列出已完成且非光纤的型号。设备建档、DTU 选型、旧端口识别、模板配置与应用均拦截光纤。保存型号按 port_types.interface_category 与 media 同时校验，不将支持光模块的 SLOT 作为光纤接口。既有铜缆型号可保留未改类型的历史端口。
+
 `GET /api/device-models/supported-types` 返回 `standardUHeights`、`sampleWidth` 和 `sampleHeightPerU`。内置 1U 和 2U 选项的 `samples[].width`、`samples[].height` 对应实际 PNG 的 3200 × 300 和 3200 × 600 像素。`POST /api/device-models/panel-image` 接收 `modelId` 和 multipart `file`，按保存的高度优化图片。管理员可传 `uHeight` 指定待保存的高度。返回 `width`、`height` 为输出 PNG 画布像素，`originalWidth`、`originalHeight` 为上传源图像素。每次上传分配独立 `url`，配置保存后型号才引用该地址。已有上传路径继续可读。
 
 `PUT /api/device-model-management/models/{id}/rear-image` 接收 multipart `file` 与 `expectedVersion`，按型号在库的高度生成同规格画布。成功返回 `id`、`panel_rear_image_url` 和更新后的 `version`，与正面配置共用版本校验，冲突返回 409。上传即更新型号背面地址、版本和更新时间。型号目录、型号编辑和机柜可视化返回可空的 `panel_rear_image_url`。运维人员可上传正背面样张，输出按型号在库的 U 高确定。1U、2U、4U 分别为 3200 × 300、3200 × 600、3200 × 1200，将原图拉伸铺满目标画布。自建型号缺少背图时，型号页和机柜使用正面图，内置型号保留专用背图。正背面均接受 PNG、JPG、JPEG，大小上限取 `APP_UPLOAD_MAX_FILE_SIZE_BYTES`，输出 PNG 跟随现有持久化目录。

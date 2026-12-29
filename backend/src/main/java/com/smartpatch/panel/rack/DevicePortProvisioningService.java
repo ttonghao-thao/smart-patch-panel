@@ -19,6 +19,12 @@ public class DevicePortProvisioningService {
 
     private final JdbcTemplate jdbcTemplate;
 
+    public Set<String> compatiblePanelInterfaces(String medium) {
+        return Set.copyOf(jdbcTemplate.queryForList("""
+            select code from port_types where interface_category = ? and ? = any(string_to_array(media, ','))
+            """, String.class, medium, medium));
+    }
+
     public void provisionPortsForModel(Long modelId) {
         if (modelId == null) {
             return;

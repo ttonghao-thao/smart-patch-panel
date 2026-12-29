@@ -89,9 +89,10 @@ public class DevicePlacementService {
         }
         try {
             Map<String, Object> model = jdbcTemplate.queryForMap(
-                "select model_code as \"modelCode\", device_category as \"deviceCategory\", u_height as \"uHeight\" from device_models where id = ? and configuration_status = 'READY'",
+                "select panel_medium, model_code as \"modelCode\", device_category as \"deviceCategory\", u_height as \"uHeight\" from device_models where id = ? and configuration_status = 'READY' for share",
                 device.getModelId()
             );
+            if ("FIBER".equals(model.get("panel_medium"))) throw badRequest("光纤配线架暂仅支持型号配置，不能用于设备建档");
             String category = String.valueOf(model.get("deviceCategory"));
             if (!SPECIALIZED_DEVICE_TYPES.contains(category)) {
                 var type = jdbcTemplate.queryForMap("select enabled, supports_ip, supports_rack from device_types where code = ? for share", category);

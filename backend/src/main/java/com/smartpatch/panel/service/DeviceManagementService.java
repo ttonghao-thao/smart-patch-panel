@@ -250,12 +250,13 @@ public class DeviceManagementService {
     private Map<String, Object> requiredModel(Long modelId) {
         List<Map<String, Object>> rows = jdbcTemplate.queryForList("""
             select id as \"id\", model_code as \"modelCode\", device_category as \"deviceCategory\",
-                   u_height as \"uHeight\", port_count as \"portCount\"
-            from device_models where id = ? and configuration_status = 'READY'
+                   u_height as \"uHeight\", port_count as \"portCount\", panel_medium
+            from device_models where id = ? and configuration_status = 'READY' for share
             """, modelId);
         if (rows.isEmpty()) {
             throw badRequest("所选设备型号不存在或尚未完成端口配置，请刷新后重试");
         }
+        if ("FIBER".equals(rows.get(0).get("panel_medium"))) throw badRequest("光纤配线架暂不能绑定 DTU");
         return rows.get(0);
     }
 

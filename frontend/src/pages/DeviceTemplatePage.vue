@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import PanelModelFields from '../components/PanelModelFields.vue';
+import { isPanelModel, panelModelLabel } from '../utils/panelModel';
 import { portPurposes } from '../utils/portOverview';
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
 import { Crop, Delete, MagicStick, Plus, Refresh, Select, UploadFilled, ZoomIn, ZoomOut } from '@element-plus/icons-vue';
@@ -17,7 +19,9 @@ interface DeviceModel {
   brand_id?: number;
   vendor?: string;
   model_code?: string;
-  device_category?: DeviceType | string;
+  device_category?: DeviceType;
+  panel_medium?: string;
+  panel_referenced?: boolean;
   panel_image_url?: string;
   panel_rear_image_url?: string | null;
   originalImageUrl?: string;
@@ -146,6 +150,10 @@ const createForm = reactive({
   brand_id: undefined as number | undefined,
   model_code: '',
   device_category: 'SWITCH' as DeviceType,
+  panel_medium: undefined as string | undefined,
+  get supports_rfid() {
+    return isPanelModel(this.device_category) ? this.device_category === 'ELECTRONIC_PATCH_PANEL' : undefined;
+  },
   port_count: 24,
   u_height: 1,
   panel_layout: 'SWITCH_24_4',
@@ -162,11 +170,36 @@ const portEditDisabled = computed(() => !canOperate.value || panelBusy.value);
 const isCableManager = computed(() => form.device_category === 'CABLE_MANAGER');
 const selectedType = computed(() => deviceCatalog.entries.value.find((type) => type.code === form.device_category));
 const isPassivePanel = computed(() => form.device_category === 'PASSIVE_PATCH_PANEL');
+const isFiber = computed(() => form.panel_medium === 'FIBER');
+const panelLocked = computed(() => Boolean(form.device_count || form.panel_referenced));
+function typeOptions(current?: string) {
+  return deviceCatalog.options(current).filter(type => type.code !== 'PASSIVE_PATCH_PANEL')
+    .map(type => type.code === 'ELECTRONIC_PATCH_PANEL' ? { ...type, name: '配线架' } : type);
+}
+function modelLabel(model: DeviceModel) {
+  return panelModelLabel(model.device_category, model.panel_medium) || deviceCatalog.label(model.device_category);
+}
+function compatiblePort(code?: string | null) {
+  if (!form.panel_medium) return true;
+  const entry = portCatalog.byCode.value.get(code || '');
+  return entry?.interface_category === form.panel_medium && entry.media?.split(',').includes(form.panel_medium);
+}
+function changeMedium(medium: string) {
+  form.panel_medium = medium;
+  form.panel_layout = isFiber.value ? 'GENERIC' : defaultsFor(form.device_category || '').layout;
+  if (isFiber.value && form.panel_image_url?.startsWith('/device-panels/')) clearPanelPreview();
+  stopDrawing();
+}
+function changeDraftCategory(category: string) {
+  createForm.device_category = category;
+  createForm.panel_layout = defaultsFor(category).layout;
+  if (specialized.has(category) && !sampleFormat.uHeights.includes(createForm.u_height)) createForm.u_height = 1;
+}
 const isSpecialized = computed(() => specialized.has(form.device_category || ''));
 const canConfigurePorts = computed(() => !isCableManager.value && selectedType.value?.supports_ports !== false);
 const createType = computed(() => deviceCatalog.entries.value.find((type) => type.code === createForm.device_category));
 const uploadDisabled = computed(() => !canConfigurePanel.value || !form.id || panelBusy.value);
-const rearImageUrl = computed(() => deviceRearImageUrl(form.device_category, form.panel_rear_image_url || (!form.system_default && (form.rackFrontImageUrl || form.panel_image_url)) || undefined, form.u_height));
+const rearImageUrl = computed(() => deviceRearImageUrl(isFiber.value ? undefined : form.device_category, form.panel_rear_image_url || ((!form.system_default || isFiber.value) && (form.rackFrontImageUrl || form.panel_image_url)) || undefined, form.u_height));
 const editablePanelImageUrl = computed(() => form.originalImageUrl || form.panel_image_url || '');
 const panelReady = computed(() => Boolean(loadedPanel.value && loadedPanel.value.url === editablePanelImageUrl.value));
 const frontImageWidth = computed(() => panelReady.value ? loadedPanel.value!.width : Number(form.standard_width || RACK_FRONT_WIDTH));
@@ -188,6 +221,9 @@ function resetForm(type: DeviceType = 'SWITCH') {
     vendor: '',
     model_code: '',
     device_category: type,
+    panel_medium: undefined,
+    panel_referenced: false,
+    device_count: 0,
     panel_image_url: '',
     panel_rear_image_url: null,
     originalImageUrl: '',
@@ -214,6 +250,8 @@ function syncForm(model: DeviceModel) {
     vendor: model.vendor || '',
     model_code: model.model_code || '',
     device_category: model.device_category || 'SWITCH',
+    panel_medium: isPanelModel(model.device_category) ? model.panel_medium || 'COPPER' : undefined,
+    panel_referenced: model.panel_referenced,
     panel_image_url: model.panel_image_url || '',
     panel_rear_image_url: model.panel_rear_image_url,
     originalImageUrl: model.originalImageUrl || model.panel_image_url || '',
@@ -292,9 +330,11 @@ function selectModel(model: DeviceModel) {
 }
 
 function onTypeChange(value: DeviceType) {
+  form.device_category = value;
+  form.panel_medium = isPanelModel(value) ? form.panel_medium || 'COPPER' : undefined;
   const meta = defaultsFor(value);
   form.port_count = meta.portCount;
-  form.panel_layout = meta.layout;
+  form.panel_layout = isFiber.value ? 'GENERIC' : meta.layout;
   if (specialized.has(value) && !sampleFormat.uHeights.includes(Number(form.u_height))) form.u_height = 1;
   if (value === 'CABLE_MANAGER') {
     removedPortIds.value = Array.from(new Set([...removedPortIds.value, ...templatePorts.value.flatMap((port) => port.id ? [port.id] : [])]));
@@ -332,6 +372,7 @@ function openCreateDialog() {
     brand_id: brands.value[0]?.id,
     model_code: '',
     device_category: 'SWITCH',
+    panel_medium: undefined,
     port_count: 24,
     u_height: 1,
     panel_layout: 'SWITCH_24_4',
@@ -341,10 +382,9 @@ function openCreateDialog() {
 }
 
 function onCreateTypeChange(value: DeviceType) {
-  const meta = defaultsFor(value);
-  createForm.port_count = meta.portCount;
-  createForm.panel_layout = meta.layout;
-  if (specialized.has(value) && !sampleFormat.uHeights.includes(Number(createForm.u_height))) createForm.u_height = 1;
+  changeDraftCategory(value);
+  createForm.panel_medium = isPanelModel(value) ? createForm.panel_medium || 'COPPER' : undefined;
+  createForm.port_count = defaultsFor(value).portCount;
 }
 
 async function createModel() {
@@ -363,7 +403,7 @@ async function createModel() {
     editingModel.value = true;
     selectedModelId.value = Number(data.id);
     await loadModels(true);
-    ElMessage.success(createForm.device_category === 'CABLE_MANAGER' ? '型号基础资料已创建，请选择或上传样张后保存完成' : '型号基础资料已创建，请继续上传样张、识别并保存端口');
+    ElMessage.success(createForm.panel_medium === 'FIBER' ? '请上传光纤配线架样张并手工框选端口' : createForm.device_category === 'CABLE_MANAGER' ? '型号基础资料已创建，请选择或上传样张后保存完成' : '型号基础资料已创建，请继续上传样张、识别并保存端口');
   } catch (error) {
     ElMessage.error(resolveOperationError(error, '设备型号创建失败'));
   } finally {
@@ -398,6 +438,13 @@ function validateTemplate() {
   }
   if (canConfigurePorts.value && (((isSpecialized.value || isPassivePanel.value) && templatePorts.value.length < 1) || templatePorts.value.length > MAX_PORTS)) {
     ElMessage.warning('请确认1到256个有效端口后再保存');
+    return false;
+  }
+  const mismatch = templatePorts.value.find(port => !compatiblePort(port.port_type)
+    && (isFiber.value || !port.id || selectedModel.value?.panel_medium !== 'COPPER'));
+  if (mismatch) {
+    selectTemplatePort(mismatch);
+    ElMessage.warning(`请为端口 ${mismatch.port_name} 选择${isFiber.value ? '光纤' : '铜缆'}接口`);
     return false;
   }
   const invalidPort = templatePorts.value.find((port) => !portBox(port));
@@ -757,7 +804,7 @@ function stopDrawing() {
   drawingMode.value = undefined;
 }
 
-function addPortDraft(box: DeviceImageBox, type = 'RJ45', row = 1, name?: string) {
+function addPortDraft(box: DeviceImageBox, type = isFiber.value ? '' : 'RJ45', row = 1, name?: string) {
   const orders = new Set(templatePorts.value.map((port) => Number(port.port_order || 0)));
   const nextOrder = Math.max(0, ...orders) + 1;
   let order = nextOrder <= MAX_PORTS ? nextOrder : 1;
@@ -810,6 +857,8 @@ async function savePorts() {
       brand_id: form.brand_id,
       model_code: form.model_code,
       device_category: form.device_category,
+      panel_medium: form.panel_medium,
+      supports_rfid: isPanelModel(form.device_category) ? !isPassivePanel.value : undefined,
       panel_image_url: form.panel_image_url,
       // The value entered when creating a draft is only a preset. The confirmed
       // port list is authoritative when the model is completed.
@@ -915,9 +964,9 @@ onMounted(async () => {
         <el-table :data="models" border height="360" highlight-current-row :current-row-key="selectedModelId" row-key="id" @row-click="selectModel">
           <el-table-column prop="model_code" label="设备型号" min-width="140" />
           <el-table-column prop="brand_name" label="品牌" min-width="110" />
-          <el-table-column label="类型" width="92">
+          <el-table-column label="类型" width="144">
             <template #default="{ row }">
-              {{ deviceCatalog.label(row.device_category) }}
+              {{ modelLabel(row) }}
             </template>
           </el-table-column>
           <el-table-column label="端口数量" width="96">
@@ -940,8 +989,9 @@ onMounted(async () => {
       <main class="device-template-detail">
         <template v-if="!canConfigurePanel">
           <h3>{{ form.model_code || '请选择设备型号' }}</h3>
-          <p v-if="form.id">{{ selectedType?.name }} · {{ selectedModel?.brand_name }} · {{ form.u_height }}U
+          <p v-if="form.id">{{ modelLabel(form) }} · {{ selectedModel?.brand_name }} · {{ form.u_height }}U
             <span v-if="canConfigurePorts"> · 正面端口 {{ templatePorts.length }}</span>
+            <span v-if="isFiber"> · 仅限型号管理，暂不支持设备接入</span>
           </p>
           <el-button v-if="form.id && canManageModel" type="primary" :disabled="panelBusy" @click="editingModel = true">编辑型号</el-button>
         </template>
@@ -954,8 +1004,8 @@ onMounted(async () => {
             </el-col>
             <el-col :span="8">
               <el-form-item label="设备类型" required>
-                <el-select v-model="form.device_category" :disabled="!canManageModel || panelBusy" @change="onTypeChange">
-                  <el-option v-for="type in deviceCatalog.options(form.device_category)" :key="type.code" :label="type.name" :value="type.code" :disabled="!type.enabled" />
+                <el-select :model-value="isPassivePanel ? 'ELECTRONIC_PATCH_PANEL' : form.device_category" :disabled="!canManageModel || panelBusy || panelLocked" @change="onTypeChange">
+                  <el-option v-for="type in typeOptions(form.device_category)" :key="type.code" :label="type.name" :value="type.code" :disabled="!type.enabled" />
                 </el-select>
               </el-form-item>
             </el-col>
@@ -965,6 +1015,10 @@ onMounted(async () => {
                   <el-option v-for="brand in brands" :key="brand.id" :label="`${brand.code} / ${brand.name}`" :value="brand.id" />
                 </el-select>
               </el-form-item>
+            </el-col>
+            <el-col v-if="isPanelModel(form.device_category)" :span="24">
+              <PanelModelFields :category="form.device_category" :medium="form.panel_medium" :locked="panelLocked"
+                :busy="panelBusy" @category-change="onTypeChange" @medium-change="changeMedium" />
             </el-col>
             <el-col v-if="canConfigurePorts" :span="8">
               <el-form-item label="端口数量">
@@ -991,7 +1045,7 @@ onMounted(async () => {
                 <div class="template-upload-line">
                   <el-input v-model="form.panel_image_url" placeholder="上传后自动生成路径" readonly />
                   <el-select
-                    v-if="!isPassivePanel"
+                    v-if="!isPassivePanel && !isFiber"
                     :model-value="matchingDefaultSamples.some((sample) => sample.imageUrl === form.panel_image_url) ? form.panel_image_url : ''"
                     placeholder="选择默认样张"
                     :disabled="!canConfigurePanel || !form.id || panelBusy || matchingDefaultSamples.length === 0"
@@ -1012,7 +1066,7 @@ onMounted(async () => {
         <div v-if="canConfigurePanel" class="toolbar-actions template-actions">
           <el-button :disabled="panelBusy" @click="editingModel = false; loadEditor()">退出编辑</el-button>
           <span v-if="selectedType" class="muted-text">
-            当前类型：{{ selectedType.name }}；{{ isCableManager ? '理线架仅占U位，保存样张即可完成型号，无需端口识别' : '只有完成端口确认的型号才可分配给设备' }}
+            当前类型：{{ modelLabel(form) }} · {{ isFiber ? '暂仅用于型号管理' : isCableManager ? '理线架仅占U位，保存样张即可完成型号，无需端口识别' : '只有完成端口确认的型号才可分配给设备' }}
           </span>
           <el-button v-if="canManageModel && !form.system_default" type="danger" plain :icon="Delete" :disabled="!form.id || panelBusy" @click="deleteCurrentModel">删除型号</el-button>
         </div>
@@ -1046,19 +1100,19 @@ onMounted(async () => {
     <div v-show="panelSide === 'front'" class="page-toolbar">
       <div>
         <h2 v-if="isCableManager">理线架样张</h2>
-        <h2 v-else>{{ canOperate ? '端口识别' : '正面样张' }}</h2>
+        <h2 v-else>{{ canOperate ? (isFiber ? '光纤端口配置' : '端口识别') : '正面样张' }}</h2>
         <p v-if="selectedTemplatePort && canConfigurePorts">{{ selectedTemplatePort.port_name }} · {{ selectedTemplatePort.needsPosition ? '待定位' : [selectedTemplatePort.x, selectedTemplatePort.y].join(', ') }}</p>
       </div>
       <div class="toolbar-actions">
         <el-button v-if="panelReady" :icon="zoomed ? ZoomOut : ZoomIn" :disabled="!!drawingMode" @click="zoomed = !zoomed">{{ zoomed ? '适合宽度' : '放大样张' }}</el-button>
-        <el-button v-if="canOperate && canConfigurePorts && (isSpecialized || isPassivePanel)" :icon="MagicStick" :loading="detecting" :disabled="panelBusy || !form.id || !panelReady" @click="detectCurrentPanelImage">识别端口</el-button>
+        <el-button v-if="canOperate && canConfigurePorts && !isFiber && selectedModel?.panel_medium !== 'FIBER' && (isSpecialized || isPassivePanel)" :icon="MagicStick" :loading="detecting" :disabled="panelBusy || !form.id || !panelReady" @click="detectCurrentPanelImage">识别端口</el-button>
         <el-button v-if="canOperate && canConfigurePorts" :icon="Plus" :type="drawingMode === 'add' ? 'primary' : 'default'" :disabled="panelBusy || !form.id || !panelReady || templatePorts.length >= MAX_PORTS" @click="addTemplatePort">{{ drawingMode === 'add' ? '结束新增' : '新增端口' }}</el-button>
         <el-button v-if="canOperate && canConfigurePorts" :icon="Crop" :type="drawingMode === 'redraw' ? 'primary' : 'default'" :disabled="panelBusy || !panelReady || !selectedTemplatePort" @click="redrawTemplatePort">{{ drawingMode === 'redraw' ? '取消重画' : '重画选中端口' }}</el-button>
         <el-button v-if="canOperate" type="primary" :icon="Select" :loading="portsSaving" :disabled="!form.id || panelBusy" @click="savePorts">保存并完成型号</el-button>
       </div>
     </div>
 
-    <div v-if="isPassivePanel && canOperate && panelSide === 'front' && pendingCopperPorts.length" class="panel-draw-help">
+    <div v-if="isPassivePanel && !isFiber && canOperate && panelSide === 'front' && pendingCopperPorts.length" class="panel-draw-help">
       {{ pendingCopperPorts.length }} 个数字或 P 加数字命名的 RJ45 端口用途待核对。其他端口请逐个设置，只有业务口可规划。
       <el-button link type="primary" :disabled="panelBusy" @click="confirmCopperPorts">批量确认业务口</el-button>
     </div>
@@ -1126,7 +1180,7 @@ onMounted(async () => {
             <el-table-column label="端口类型" min-width="130">
               <template #default="{ row }">
                 <el-select v-model="row.port_type" filterable placeholder="未确认" :disabled="portEditDisabled || portCatalog.error.value">
-                  <el-option v-for="option in portCatalog.options(row.port_type)" :key="option.code" :label="option.name" :value="option.code" :disabled="!option.enabled" />
+                  <el-option v-for="option in portCatalog.options(row.port_type).filter(option => compatiblePort(option.code))" :key="option.code" :label="option.name" :value="option.code" :disabled="!option.enabled" />
                 </el-select>
               </template>
             </el-table-column>
@@ -1150,10 +1204,10 @@ onMounted(async () => {
             <el-table-column label="高" min-width="140">
               <template #default="{ row }"><el-input-number v-if="panelReady" v-model="row.height" :min="1" :max="frontImageHeight" :precision="2" :disabled="portEditDisabled" /></template>
             </el-table-column>
-            <el-table-column v-if="!isPassivePanel" label="灯 X" min-width="140">
+            <el-table-column v-if="!isPassivePanel && !isFiber" label="灯 X" min-width="140">
               <template #default="{ row }"><el-input-number v-if="panelReady" v-model="row.indicator_center_x" :min="0" :max="frontImageWidth" :precision="2" :disabled="portEditDisabled" /></template>
             </el-table-column>
-            <el-table-column v-if="!isPassivePanel" label="灯 Y" min-width="140">
+            <el-table-column v-if="!isPassivePanel && !isFiber" label="灯 Y" min-width="140">
               <template #default="{ row }"><el-input-number v-if="panelReady" v-model="row.indicator_center_y" :min="0" :max="frontImageHeight" :precision="2" :disabled="portEditDisabled" /></template>
             </el-table-column>
             <el-table-column label="操作" width="96" fixed="right">
@@ -1167,11 +1221,11 @@ onMounted(async () => {
     </div>
   </section>
 
-  <el-dialog v-model="createDialogVisible" title="新增设备型号" width="560px" destroy-on-close>
-    <el-form label-width="96px">
+  <el-dialog v-model="createDialogVisible" title="新增设备型号" width="min(600px, 96vw)" class="model-create-dialog" destroy-on-close>
+    <el-form label-width="116px">
       <el-form-item label="设备类型" required>
-        <el-select v-model="createForm.device_category" @change="onCreateTypeChange">
-          <el-option v-for="type in deviceCatalog.options()" :key="type.code" :label="type.name" :value="type.code" />
+        <el-select :model-value="isPanelModel(createForm.device_category) ? 'ELECTRONIC_PATCH_PANEL' : createForm.device_category" @change="onCreateTypeChange">
+          <el-option v-for="type in typeOptions()" :key="type.code" :label="type.name" :value="type.code" />
         </el-select>
       </el-form-item>
       <el-form-item label="设备品牌" required>
@@ -1182,10 +1236,13 @@ onMounted(async () => {
       <el-form-item label="设备型号" required>
         <el-input v-model="createForm.model_code" maxlength="128" placeholder="请输入型号编码" />
       </el-form-item>
+      <PanelModelFields v-if="isPanelModel(createForm.device_category)" :category="createForm.device_category"
+        :medium="createForm.panel_medium" :busy="createSaving" @medium-change="createForm.panel_medium = $event"
+        @category-change="changeDraftCategory" />
       <el-form-item v-if="createType?.supports_ports" label="端口数量预设" required>
         <div>
           <el-input-number v-model="createForm.port_count" :min="specialized.has(createForm.device_category) || createForm.device_category === 'PASSIVE_PATCH_PANEL' ? 1 : 0" :max="256" />
-          <div class="field-tip">仅用于创建待配置草稿，不限制识别数量；最终数量以“保存并完成型号”时确认的端口列表为准。</div>
+          <div class="field-tip">{{ createForm.panel_medium === 'FIBER' ? '仅用于创建草稿，最终数量以手工确认的端口列表为准。' : '仅用于创建草稿，不限制识别数量。最终数量以“保存并完成型号”时确认的端口列表为准。' }}</div>
         </div>
       </el-form-item>
       <el-form-item label="设备高度" required>
@@ -1206,6 +1263,11 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+:global(.el-dialog.model-create-dialog) { margin-block: 3vh; max-height: 94dvh; display: flex; flex-direction: column; }
+:global(.model-create-dialog > .el-dialog__body) { overflow-y: auto; padding-right: 8px; }
+@media (max-width: 760px) {
+  .device-template-form .el-col { flex: 0 0 100%; max-width: 100%; }
+}
 .rear-panel-preview {
   padding: 16px;
   border-radius: var(--el-border-radius-base);

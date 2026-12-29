@@ -37,7 +37,7 @@ class CableManagerModelTest {
         Map<String, Object> values = payload(height);
         when(jdbc.update(contains("update device_models"), eq(3L), eq("CABLE-TEST"), eq("CABLE_MANAGER"),
             eq(values.get("panel_image_url")), eq(0), eq(height), eq("CABLE_MANAGER"), eq(1000), eq(height * 120),
-            eq(""), eq(7L), eq(0))).thenReturn(1);
+            eq(""), eq((String) null), eq(7L), eq(0))).thenReturn(1);
         when(jdbc.queryForList(contains("where model.id = ?"), eq(7L)))
             .thenReturn(List.of(Map.of("configuration_status", "READY", "port_count", 0)));
 

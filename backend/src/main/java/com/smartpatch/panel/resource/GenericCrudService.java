@@ -41,8 +41,8 @@ public class GenericCrudService {
         String where = buildWhere(resource, keyword, params);
         if ("device_models".equals(resource.tableName())) {
             where = StringUtils.hasText(where)
-                ? where + " and configuration_status = 'READY'"
-                : " where configuration_status = 'READY'";
+                ? where + " and configuration_status = 'READY' and panel_medium is distinct from 'FIBER'"
+                : " where configuration_status = 'READY' and panel_medium is distinct from 'FIBER'";
         }
 
         Long total = jdbcTemplate.queryForObject("select count(*) from " + resource.tableName() + where, Long.class, params.toArray());

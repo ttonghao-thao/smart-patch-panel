@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { isPanelModel } from '../utils/panelModel';
 import { menuOptionsKey } from '../utils/menuAccess';
 import SppIcon from '../icons/SppIcon.vue'
 import SppIconPicker from '../icons/SppIconPicker.vue'
@@ -377,6 +378,10 @@ async function loadLookupOptions() {
       >
         <template #default="{ row }">
           <SppIcon v-if="column.prop==='iconKey'" :context="context" :code="row.code" :icon-key="row.iconKey" :color="row.color" :size="25" />
+          <div v-else-if="deviceTypes && column.prop === 'name' && isPanelModel(row.code)">
+            {{ row.name }}
+            <div class="field-hint">{{ row.code === 'ELECTRONIC_PATCH_PANEL' ? '电子配线架 · 支持 RFID' : '普通配线架 · 无 RFID' }}，介质在设备型号中选择</div>
+          </div>
           <el-tag v-else-if="shouldRenderTag(column)"  :type="tagType(row[column.prop])" effect="light" size="small">
             {{ renderValue(row, column) }}
           </el-tag>

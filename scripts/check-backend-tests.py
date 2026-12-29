@@ -8,7 +8,7 @@ BACKEND = Path(__file__).resolve().parents[1] / "backend"
 SOURCES = BACKEND / "src/test/java"
 # Minimum counts prevent unrelated new tests from masking lost integration coverage.
 INTEGRATION_MINIMUM = {
-    "service.AssetOwnershipPostgresTest": 6,
+    "service.AssetOwnershipPostgresTest": 16,
     "service.MonitoringPostgresTest": 58,
     "service.SppOperationsPostgresTest": 5,
     "service.CadUploadPostgresTest": 25,

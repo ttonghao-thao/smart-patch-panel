@@ -73,7 +73,7 @@ class DeviceModelManagementServiceTest {
             "select count(*) from device_models where lower(model_code) = lower(?)", Long.class, "SW-48"))
             .thenReturn(0L);
         when(jdbcTemplate.queryForObject(contains("insert into device_models"), eq(Long.class),
-            eq(3L), eq("SW-48"), eq("SWITCH"), eq(48), eq(4), eq("SWITCH_24_4"), eq(480), eq("")))
+            eq(3L), eq("SW-48"), eq("SWITCH"), eq(48), eq(4), eq("SWITCH_24_4"), eq(480), eq(""), eq((String) null)))
             .thenReturn(7L);
         when(jdbcTemplate.queryForList(contains("where model.id = ?"), eq(7L)))
             .thenReturn(List.of(Map.of("id", 7L, "configuration_status", "DRAFT", "version", 0)));
@@ -107,7 +107,7 @@ class DeviceModelManagementServiceTest {
             .thenReturn(List.of(11L, 12L));
         when(jdbcTemplate.update(contains("update device_models"),
             eq(3L), eq("SW-48"), eq("SWITCH"), eq("/uploads/device-panels/sw-48-rack-front.png"),
-            eq(2), eq(1), eq("SWITCH_24_4"), eq(1000), eq(120), eq(""), eq(7L), eq(2)))
+            eq(2), eq(1), eq("SWITCH_24_4"), eq(1000), eq(120), eq(""), eq((String) null), eq(7L), eq(2)))
             .thenReturn(1);
         when(jdbcTemplate.queryForList(contains("where model.id = ?"), eq(7L)))
             .thenReturn(List.of(Map.of(
@@ -153,7 +153,7 @@ class DeviceModelManagementServiceTest {
             .thenReturn(List.of(11L));
         when(jdbcTemplate.update(contains("update device_models"),
             eq(3L), eq("SW-48"), eq("SWITCH"), eq("/uploads/device-panels/sw-48-rack-front.png"),
-            eq(1), eq(1), eq("SWITCH_24_4"), eq(1000), eq(120), eq(""), eq(7L), eq(2)))
+            eq(1), eq(1), eq("SWITCH_24_4"), eq(1000), eq(120), eq(""), eq((String) null), eq(7L), eq(2)))
             .thenReturn(1);
         when(jdbcTemplate.queryForList(contains("where model.id = ?"), eq(7L)))
             .thenReturn(List.of(Map.of("id", 7L, "configuration_status", "READY", "version", 3)));
@@ -221,7 +221,7 @@ class DeviceModelManagementServiceTest {
         when(jdbcTemplate.queryForObject(contains("from ports port"), eq(Long.class), eq(11L))).thenReturn(0L);
         when(jdbcTemplate.update(contains("update device_models"),
             eq(3L), eq("SW-48"), eq("SWITCH"), eq("/uploads/device-panels/sw-48-rack-front.png"),
-            eq(1), eq(1), eq("SWITCH_24_4"), eq(1000), eq(120), eq(""), eq(7L), eq(2)))
+            eq(1), eq(1), eq("SWITCH_24_4"), eq(1000), eq(120), eq(""), eq((String) null), eq(7L), eq(2)))
             .thenReturn(1);
         when(jdbcTemplate.queryForList(contains("where model.id = ?"), eq(7L)))
             .thenReturn(List.of(Map.of("id", 7L, "configuration_status", "READY", "version", 3)));

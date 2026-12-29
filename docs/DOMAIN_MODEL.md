@@ -7,6 +7,8 @@ V26 在 dtu_controllers 增加 monitor_hidden，默认 false。仅影响监控�
 
 ## 运行 Schema
 
+[V42](../backend/src/main/resources/db/final-schema/V42__panel_medium.sql) 为 device_models 增加 panel_medium。仅 ELECTRONIC_PATCH_PANEL 和 PASSIVE_PATCH_PANEL 使用 COPPER 或 FIBER，已有两类均回填 COPPER。其他类型含自定义 PANEL 保持 NULL。RFID 由这两个类型编码区分，不重复存储。devices、dtu_controllers 默认型号、nms_patch_panels 的引用禁止绑定 FIBER，已引用型号不能改变配线架类型和介质。型号端口是物理接口，不推算芯位、读卡通道或实际接线。
+
 [V41](../backend/src/main/resources/db/final-schema/V41__passive_patch_panel.sql) 新增内置 PASSIVE_PATCH_PANEL，允许安装和配置端口，无管理 IP。planned_port_links 的 wiring_confirmed_by 与 wiring_confirmed_at 成对保存现场确认人和时间。rack_link_locations 增加 panel_type，普通架没有控制 DTU。历史数据不推断转换。
 
 [V40](../backend/src/main/resources/db/final-schema/V40__cad_record_delete.sql) 仅为 cad_import_jobs 增加 deleted_at。逻辑删除限制任务访问，保留原图、复核历史与已发布台账。阻断条件见[接口](INTERFACES.md#cad)。
@@ -68,7 +70,7 @@ V20 追加 `nms_switches.last_poll_diagnostic` 和 `switch_traps.port_check_diag
 | Device | devices | model_id引用型号，rack_id/start_u/u_height表示安装；profile_status为PENDING_MODEL/READY，与型号状态不同 |
 | Port | ports | 设备实例配置端口，通过model_port_id稳定关联型号端口 |
 
-SWITCH、DTU、ELECTRONIC_PATCH_PANEL、CABLE_MANAGER 保留专项处理。DTU 与电子配线架由 MQTT 建档。普通配线架使用通用型号流程，须配置 1～256 个端口。普通配线架、交换机、理线架与自定义资产由设备管理维护。自定义类型共用通用处理，支持按类型设置机柜安装、端口配置和管理 IP。理线架为 1U/2U/4U 无端口资产。
+SWITCH、DTU、ELECTRONIC_PATCH_PANEL、CABLE_MANAGER 保留专项处理。DTU 与电子铜缆配线架由 MQTT 建档。两类光纤配线架暂限型号管理。普通配线架使用通用型号流程，须配置 1～256 个端口。普通配线架、交换机、理线架与自定义资产由设备管理维护。自定义类型共用通用处理，支持按类型设置机柜安装、端口配置和管理 IP。理线架为 1U/2U/4U 无端口资产。
 
 `device_models.panel_rear_image_url` 保存可选的背面样张，优先于按类型和高度选择的默认图。1U 理线架、DTU、24 口配线架、24 口交换机以及 2U 48 口交换机各有独立的正背面样张。V11 更新旧内置图片路径，已有上传路径继续生效。背面没有型号端口、端口识别及规划端点。上架设备按 `model_id` 使用同一型号背面。 [V11 样张迁移](../backend/src/main/resources/db/final-schema/V11__rename_default_device_panel_images.sql)
 

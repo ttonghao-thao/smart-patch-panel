@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { panelModelLabel } from '../utils/panelModel';
 import { reconcileRack } from '../utils/rackUpdates';
 import { Delete, Download, Edit, Plus, Refresh, Upload } from '@element-plus/icons-vue';
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
@@ -258,7 +259,7 @@ const selectedAvailableDevice = computed(() => availableDevices.value.find((devi
 const deviceCatalog = useBasicData('device-types');
 const deviceTypeOptions = computed(() => deviceCatalog.entries.value
   .filter((type) => deviceModels.value.some((model) => model.device_category === type.code))
-  .map((type) => ({ label: type.name, value: type.code })));
+  .map((type) => ({ label: panelModelLabel(type.code, 'COPPER') || type.name, value: type.code })));
 const availableDeviceTypeOptions = computed(() => deviceTypeOptions.value.filter((option) =>
   availableDevices.value.some((device) => String(device.device_type || '').toUpperCase() === option.value)
 ));
@@ -370,7 +371,7 @@ async function loadVisualization() {
 
 async function loadDeviceModels() {
   const data = await listResource<any>('/phase2/device-models', 1, 200);
-  deviceModels.value = data.records;
+  deviceModels.value = data.records.filter(model => model.panel_medium !== 'FIBER');
 }
 
 async function loadAvailableDevices() {

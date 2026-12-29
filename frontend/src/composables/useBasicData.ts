@@ -19,6 +19,8 @@ interface CatalogEntry {
   supports_rack?: boolean;
   supports_ports?: boolean;
   supports_ip?: boolean;
+  interface_category?: string;
+  media?: string;
 }
 
 const titles: Record<Catalog, string> = {

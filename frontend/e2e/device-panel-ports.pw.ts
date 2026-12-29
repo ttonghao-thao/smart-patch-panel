@@ -13,11 +13,11 @@ function storedPort(id: number, order: number, name: string, box: Box, imageHeig
     port_type: 'RJ45', port_purpose: 'UNKNOWN' };
 }
 
-async function openModel(page: Page, file: string, height: number, initialPorts: Port[], uploaded = false) {
+async function openModel(page: Page, file: string, height: number, initialPorts: Port[], uploaded = false, attributes: Record<string, unknown> = {}) {
   const user = { menuPaths: assignableMenus.join(','), id: 1, username: 'panel-review', name: '样张测试', role: 'ADMIN', active: true };
   const model = { id: 7, brand_id: 1, model_code: 'TEST-SW', device_category: 'SWITCH', brand_name: '系统默认',
     panel_image_url: `${uploaded ? '/uploads' : ''}/device-panels/${file}`, u_height: height, configuration_status: 'READY', version: 5,
-    port_count: initialPorts.length, standard_width: 1000, standard_height: 120 * height };
+    port_count: initialPorts.length, standard_width: 1000, standard_height: 120 * height, ...attributes };
   const submitted: Save[] = [];
   let ports = initialPorts;
   const reference = panelReference.find((entry: { file: string }) => entry.file === file);
@@ -37,10 +37,15 @@ async function openModel(page: Page, file: string, height: number, initialPorts:
     }
     if (path === '/api/device-models/7/visual-editor') return route.fulfill({ json: { model, ports } });
     if (path === '/api/system/device-types/options') {
-      return route.fulfill({ json: [{ id: 1, code: 'SWITCH', name: '交换机', builtin: true, enabled: true, supports_ports: true }] });
+      return route.fulfill({ json: [
+        ['SWITCH', '交换机'], ['ELECTRONIC_PATCH_PANEL', '配线架'], ['PASSIVE_PATCH_PANEL', '普通配线架'], ['PANEL', '自定义架']
+      ].map(([code, name], id) => ({ id, code, name, builtin: code !== 'PANEL', enabled: true, supports_ports: true })) });
     }
     if (path === '/api/system/port-types/options') {
-      return route.fulfill({ json: ['RJ45', 'SFP'].map((code, id) => ({ id, code, name: code, builtin: true, enabled: true })) });
+      return route.fulfill({ json: ['RJ45', 'SFP', 'LC'].map((code, id) => ({
+        id, code, name: code, builtin: true, enabled: true,
+        interface_category: ['COPPER', 'SLOT', 'FIBER'][id], media: ['COPPER', 'COPPER,FIBER', 'FIBER'][id]
+      })) });
     }
     if (path === '/api/system/device-brands') return route.fulfill({ json: { records: [{ id: 1, name: '系统默认', code: 'DEFAULT' }] } });
     if (path === '/api/device-models/7/ports/detect') {
@@ -175,3 +180,50 @@ for (const [height, count] of [[1, 24], [2, 48]]) {
       ({ id, x, y, width, height, indicator_center_x, indicator_center_y })));
   });
 }
+
+test('unifies panel creation, resets non-panel fields and locks DTU defaults', async ({ page }) => {
+  await openModel(page, 'default-panel-1u-24-front.png', 1, [], false,
+    { device_category: 'ELECTRONIC_PATCH_PANEL', panel_medium: 'COPPER', panel_referenced: true });
+  await expect(page.getByRole('switch', { name: '支持 RFID' })).toBeDisabled();
+  await expect(page.getByRole('radio', { name: '光纤' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: '识别端口' })).toBeVisible();
+  await page.getByRole('button', { name: '新增型号' }).click();
+  const dialog = page.getByRole('dialog');
+  const select = dialog.locator('.el-select').first();
+  await expect(dialog.getByText('支持 RFID')).toHaveCount(0);
+  await select.click();
+  await expect(page.getByRole('option', { name: '普通配线架' })).toHaveCount(0);
+  await page.getByRole('option', { name: '配线架', exact: true }).click();
+  await expect(dialog.getByText('电子铜缆配线架')).toBeVisible();
+  await dialog.locator('.el-switch').click();
+  await expect(dialog.getByText('普通铜缆配线架')).toBeVisible();
+  await dialog.getByText('光纤', { exact: true }).click();
+  await expect(dialog.getByText('普通光纤配线架')).toBeVisible();
+  await dialog.locator('.el-switch').click();
+  await expect(dialog.getByText('电子光纤配线架')).toBeVisible();
+  await select.click();
+  await page.getByRole('option', { name: '自定义架' }).click();
+  await expect(dialog.getByText('支持 RFID')).toHaveCount(0);
+  await dialog.getByPlaceholder('请输入型号编码').fill('TEST-CUSTOM');
+  const post = page.waitForRequest(req => req.method() === 'POST' && req.url().endsWith('/models'));
+  await dialog.getByText('创建并配置端口').click();
+  const payload = (await post).postDataJSON();
+  expect(payload.device_category).toBe('PANEL');
+  expect(payload).not.toHaveProperty('panel_medium');
+  expect(payload).not.toHaveProperty('supports_rfid');
+});
+
+test('optical panel only offers fiber connectors and manual positioning', async ({ page }) => {
+  const port = storedPort(21, 1, 'P1', { x: 80, y: 30, width: 40, height: 30 }, 150);
+  const saves = await openModel(page, 'default-panel-1u-24-front.png', 1, [{ ...port, port_type: 'LC' }], false,
+    { device_category: 'PASSIVE_PATCH_PANEL', panel_medium: 'FIBER' });
+  await expect(page.getByRole('button', { name: '识别端口' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '新增端口' })).toBeEnabled();
+  await page.locator('.port-coordinate-table .el-select').first().click();
+  await expect(page.getByRole('option', { name: 'LC' })).toBeVisible();
+  await expect(page.getByRole('option', { name: /RJ45|SFP/ })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: '保存并完成型号' }).click();
+  await expect.poll(() => saves.length).toBe(1);
+  expect(saves[0]).toMatchObject({ supports_rfid: false, panel_medium: 'FIBER', ports: [{ port_type: 'LC' }] });
+});

@@ -48,6 +48,7 @@
 | 数据库迁移基线 | 最终基线采用单一运行迁移链，版本维护在 [运行 Schema](DOMAIN_MODEL.md#schema)。旧链跨基线接管无通用升级路径 | [ADR-011](decisions/ADR-011-final-schema-baseline.md)、[ADR-033](decisions/ADR-033-reset-to-single-final-schema.md) |
 | 基础资料与业务身份 | 保留四种内置设备的身份及专项操作，新增通用分类。房间分类派生机柜资格，端口用途独立于接口。 | [基础资料](DOMAIN_MODEL.md#基础资料) |
 | DTU 参数任务 | 先持久化快照与执行关联再发布，按设备证据确认结果。v3 没有定向下发指令，只按租户广播；指定下发返回 400，定向重试返回 409，实现与历史记录保留。 | [任务契约](INTERFACES.md#dtu-config-tasks) |
+| LINK-05 型号与介质 | 型号页统一选择配线架，默认电子铜缆。保留内部类型编码，介质按型号维护。光纤先建型号，硬件与链路待确认。自定义设备不自动转换。 | [LINK-05 型号阶段](changes/2026-12-29-panel-medium.md) |
 | LINK-04 普通配线架 | 手工建档，保留端口占用和固定布线。接线由运维现场确认，无 DTU 和 RFID，不将导入或交换机在线视作实测匹配。 | [实施与验收](changes/2026-12-28-link04.md) |
 | LINK-02 直连 | 交换机到信息点可省略配线架，无端口理线架仅占用 U 位。直连独立计数，不推断 RFID 或实际接线。 | [接入与验收](changes/2026-12-15-direct-cli.md) |
 | 规划与核验证据 | 手工与静态来源分开，配线架实测 RFID 对比平台期望，交换机 SNMP 独立诊断，不构造精确实际跳线。详细规则只见DOMAIN_MODEL | [ADR-034](decisions/ADR-034-panel-rfid-ledger.md)、[ADR-014](decisions/ADR-014-manual-planning-static-actual-boundary.md)、[ADR-016](decisions/ADR-016-rfid-snmp-planned-link-verification.md) |
